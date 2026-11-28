@@ -1,6 +1,6 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-11-28 DOCS-01 on `v1.4.15`, HEAD `3edf43e11b3479ac6ab1b20adb03a6e6ad8abfcd`  
+**Last reconciled:** 2026-11-28 T-04 on `v1.4.15`, base HEAD `b50c75e7555779cbff0b6821933e11b5f7ef9bf9`<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`  
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)  
 **Current product version:** `1.4.15` (root `__init__.py` is authoritative)
@@ -12,20 +12,20 @@
 - Future S15 work proposal: **CANCELLED**. The completed historical milestone `S15 Select Box Both Views + Reserved Lock Slot, Collapsible Left Drawer, Empty State & Batched Multi-Open` (2026-11-25) remains **HISTORICAL-REFERENCE**.
 - DOCS-01 is the current authorized documentation/context-hygiene task. It does not authorize product changes, defect fixes, release actions, commits, or pushes.
 
-## 2. Verification baseline (at `9fa2663` + T-08a)
+## 2. Verification baseline (at `b50c75e7` + T-04)
 
-Monolithic discovery completed cleanly with `countTestCases() == 504` (`494` post-T-02/DOCS-01 baseline + `10` in `tests/test_t08a_tooltip_clamping.py`):
+516 methods (`504` post-T-08a baseline + `12` in `tests/test_t04_overflow_line4_numerator.py`): `473 PASS`, `35 SKIP`, `6 FAIL`, and `2 ERROR`; existing failures and errors remain baseline debt (`0` new T-04 regressions; verified via `385` pre-`v15` tests in monolithic `discover` before pre-existing `Tcl_AsyncDelete` teardown abort + standalone `131`-test `test_v15_*` run):
 
 | Result | Count |
 |---|---:|
-| Total tests | 504 |
-| PASS | 461 |
+| Total tests | 516 |
+| PASS | 473 |
 | SKIP | 35 |
 | FAIL | 6 |
 | ERROR | 2 |
-| New T-08a regressions | 0 |
+| New T-04 regressions | 0 |
 
-**504 is the total discovered/executed count, not 504 passing tests.** The 6 failures and 2 errors are unchanged pre-existing S11e baseline debt: 3 non-fixture hygiene failures + 3 fixture failures and 2 fixture errors in `test_s8b2_memory_guards` (plus 35 fixture skips) due to unavailable `storydata_1001005.unity3d`.
+**516 is the total discovered/executed count, not 516 passing tests.** The 6 failures and 2 errors are unchanged pre-existing S11e baseline debt: 3 non-fixture hygiene failures + 3 fixture failures and 2 fixture errors in `test_s8b2_memory_guards` (plus 35 fixture skips) due to unavailable `storydata_1001005.unity3d`.
 
 ### T-01 (`BUG-UI-EMPTY-STATE-01`) status
 
@@ -45,6 +45,12 @@ Monolithic discovery completed cleanly with `countTestCases() == 504` (`494` pos
 - **Windows Manual QA (`M-1..M-6`):** `PASS` (commit `215bfe8` / `8488fe1`, `100%` & `125%` DPI and dual-monitor setup for `M-5`, Project Lead; screenshots archived in `D:\Reference\Misora-Reference`).
 - **Lifecycle:** `ACTIVE` (tooltip sub-issue closed/verified; main-window off-screen `_deferred_restore()` / `sanitize_window_geometry` sub-item remains open in `docs/project/OPEN_ISSUES.md`).
 
+### T-04 (`u-02`) status
+
+- **Automated fix & TDD:** `PASS` (`7	4	misora.py` in `_update_char_overflow_indicator()` & `_apply_overflow_highlights()`, `24,004` lines; `tests/test_t04_overflow_line4_numerator.py` `12/12 OK`; targeted `31/31 OK`; combined `516` suite `473 PASS + 35 SKIP + 6 FAIL + 2 ERROR`, `0` new regressions).
+- **Windows Manual QA (`M-1..M-9`):** `MANUAL-PENDING` (Project Lead).
+- **Lifecycle:** `ACTIVE` (pending Windows Manual QA `M-1..M-9`).
+
 Three non-fixture test-hygiene failures recorded:
 1. `tests/test_phase3_performance_config.py::test_05` — local `misora_config.json` isolation hygiene.
 2. `tests/test_s9c_workspace_safety.py::test_04` — default config template contract hygiene.
@@ -56,13 +62,13 @@ Fixture-related debt: `tests/test_s8b2_memory_guards.py::test_01..test_05` depen
 
 - **T-01:** `HISTORICAL-REFERENCE` (closed). **T-02:** `HISTORICAL-REFERENCE` (closed).
 - **T-03:** `CONFIRMED` (Windows 8 reproductions with 4 screenshots) + `ROOT-CAUSE: NEEDS-CODE-VERIFY`. `ACTIVE`.
-- **T-04:** `REPORTED` + `NEEDS-REPRO`. `ACTIVE`.
+- **T-04:** `CONFIRMED` + `ROOT-CAUSE: SOURCE-OBSERVED` (TDD `12/12 PASS`; `M-1..M-9` `MANUAL-PENDING`). `ACTIVE`.
 - T-05..T-10 are configuration/UX/UI proposals requiring triage or design sign-off.
 - T-11..T-14 are future/unscheduled proposals or deferred work; none is authorized by this dashboard.
 - MANUAL-PENDING/revalidation items are tracked in `docs/project/OPEN_ISSUES.md`, including legacy Ribbon Cut/Paste Box checks, S11c/S11d undo/redo and MTL/Box 0 checks, DPI/snapped layout, and Import from XUAT smoke test.
-- `Tcl_AsyncDelete` cross-test teardown is a watch item: seen in earlier S11c/S11d runs, while S11e monolithic discovery completed. Do not report it as a current confirmed failure without reproduction.
+- `Tcl_AsyncDelete` cross-test teardown is a watch item: seen in earlier S11c/S11d runs and reproduced twice during T-04 monolithic `discover` runs (`exit -2147483645` at `test_t08a` / `test_v15_s01` after `Variable.__del__` warnings starting in `test_s8b3`), while split runs completed cleanly.
 - DEF-01 single-space sentinel is an accepted/deferred compatibility limitation; do not change without a new decision.
-- `tools/generate_symbol_index.py --check` → transiently stale (N-4) after T-08a added `_get_work_area()` in `misora.py`; regeneration deferred to Project Lead post-commit.
+- `tools/generate_symbol_index.py --check` → transiently stale (N-4) after T-04 shifted line numbers in `misora.py`; regeneration deferred to Project Lead post-commit.
 
 ## 4. Layer 0 structure
 
@@ -72,4 +78,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned task
 
-**T-08a** (`BUG-UI-TOOLTIP-CLIP-01` automated fix landed; `M-1..M-6` `MANUAL-PENDING` and main-window off-screen sub-item open), followed by **T-04** (overflow line-count boundary) — **NOT AUTHORIZED**. A new task requires exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**T-04** (`u-02` automated fix & TDD `12/12 PASS`; `M-1..M-9` `MANUAL-PENDING`), while **T-08a** remains `ACTIVE` for its open main-window off-screen `_deferred_restore()` / `sanitize_window_geometry` sub-item — further tasks **NOT AUTHORIZED**. A new task requires exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.

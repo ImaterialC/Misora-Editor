@@ -13631,13 +13631,14 @@ class MisoraApp(tk.Tk):
         line_count = metrics["line_count"]
         is_ov = bool(metrics["has_width_overflow"] or metrics["has_line_overflow"])
         ov_fg = "#c9184a" if self._is_light_theme() else "#ff5c7c"
+        d_prefix = ">" if (metrics["has_width_overflow"] and d_equiv <= DIALOGUE_MAX_DIGITS) else ""
         lbl.config(
-            text=f"{d_equiv}/{DIALOGUE_MAX_DIGITS}d · {line_count}/{DIALOGUE_MAX_LINES}L",
+            text=f"{d_prefix}{d_equiv}/{DIALOGUE_MAX_DIGITS}d · {line_count}/{DIALOGUE_MAX_LINES}L",
             fg=ov_fg if is_ov else t["fg_muted"],
         )
 
     def _apply_overflow_highlights(self, widget: Optional[tk.Text]) -> None:
-        """Apply inline pixel-calibrated horizontal overflow highlights on a Text widget (Box 0 & Preview immune)."""
+        """Apply inline horizontal (>54d) and full-line vertical (>= 4 lines) overflow highlights (Box 0 & Preview immune)."""
         if not widget or not widget.winfo_exists():
             return
         if widget is getattr(self, "txt_dialogue_preview", None):
@@ -13660,9 +13661,11 @@ class MisoraApp(tk.Tk):
             text = widget.get("1.0", "end-1c")
             metrics = self._measure_dialogue_metrics(text)
             for info in metrics["lines"]:
+                ln = info["line_no"]
                 ov_start = info["overflow_raw_start"]
-                if ov_start is not None:
-                    ln = info["line_no"]
+                if ln >= 4:
+                    widget.tag_add("line_overflow", f"{ln}.0", f"{ln}.end")
+                elif ov_start is not None:
                     widget.tag_add("line_overflow", f"{ln}.{ov_start}", f"{ln}.end")
         except Exception:
             pass
