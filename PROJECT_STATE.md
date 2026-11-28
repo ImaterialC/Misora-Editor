@@ -48,8 +48,8 @@
 ### T-04 (`u-02`) status
 
 - **Automated fix & TDD:** `PASS` (`7	4	misora.py` in `_update_char_overflow_indicator()` & `_apply_overflow_highlights()`, `24,004` lines; `tests/test_t04_overflow_line4_numerator.py` `12/12 OK`; targeted `31/31 OK`; combined `516` suite `473 PASS + 35 SKIP + 6 FAIL + 2 ERROR`, `0` new regressions).
-- **Windows Manual QA (`M-1..M-9`):** `MANUAL-PENDING` (Project Lead).
-- **Lifecycle:** `ACTIVE` (pending Windows Manual QA `M-1..M-9`).
+- **Windows Manual QA (`M-1..M-9`):** `PASS` (`v1.4.15` @ `02de57f148747d9dbf71574e0748fa66c80a8925`, Windows 11, Project Lead).
+- **Lifecycle:** `HISTORICAL-REFERENCE` (closed).
 
 Three non-fixture test-hygiene failures recorded:
 1. `tests/test_phase3_performance_config.py::test_05` — local `misora_config.json` isolation hygiene.
@@ -62,7 +62,7 @@ Fixture-related debt: `tests/test_s8b2_memory_guards.py::test_01..test_05` depen
 
 - **T-01:** `HISTORICAL-REFERENCE` (closed). **T-02:** `HISTORICAL-REFERENCE` (closed).
 - **T-03:** `CONFIRMED` (Windows 8 reproductions with 4 screenshots) + `ROOT-CAUSE: NEEDS-CODE-VERIFY`. `ACTIVE`.
-- **T-04:** `CONFIRMED` + `ROOT-CAUSE: SOURCE-OBSERVED` (TDD `12/12 PASS`; `M-1..M-9` `MANUAL-PENDING`). `ACTIVE`.
+- **T-04:** `HISTORICAL-REFERENCE` (closed; TDD `12/12 PASS`, Windows QA `M-1..M-9 PASS` @ `02de57f`).
 - T-05..T-10 are configuration/UX/UI proposals requiring triage or design sign-off.
 - T-11..T-14 are future/unscheduled proposals or deferred work; none is authorized by this dashboard.
 - MANUAL-PENDING/revalidation items are tracked in `docs/project/OPEN_ISSUES.md`, including legacy Ribbon Cut/Paste Box checks, S11c/S11d undo/redo and MTL/Box 0 checks, DPI/snapped layout, and Import from XUAT smoke test.
@@ -78,4 +78,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned task
 
-**T-04** (`u-02` automated fix & TDD `12/12 PASS`; `M-1..M-9` `MANUAL-PENDING`), while **T-08a** remains `ACTIVE` for its open main-window off-screen `_deferred_restore()` / `sanitize_window_geometry` sub-item — further tasks **NOT AUTHORIZED**. A new task requires exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Post-T-04 Stabilization, Reliability & Technical Debt Audit (Feature Freeze — Read-Only Scan)** — **NOT AUTHORIZED** for code edits; **T-08a** remains `ACTIVE` for its open main-window off-screen `_deferred_restore()` / `sanitize_window_geometry` sub-item. A new task requires exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
