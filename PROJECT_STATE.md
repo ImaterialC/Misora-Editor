@@ -1,9 +1,9 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-11-29 DOCS-02 on `v1.4.15`, base HEAD `8affb7c53b6af6047ace423c7e4d830a978eb644`<br>
+**Last reconciled:** 2026-11-29 STAB-W0-01 on `v1.4.15.1` (internal stabilization), base HEAD `41282820ce0554694fb92c39c7ea8fe7e6202cd5`<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
-**Current product version:** `1.4.15` (root `__init__.py` is authoritative)
+**Current version:** `1.4.15.1` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
 
 ## 1. Release and roadmap authority
 
@@ -11,23 +11,22 @@
 - Old S12 release audit: **PAUSED / SUPERSEDED**. Do not execute its historical plan as-is.
 - Future S15 work proposal: **CANCELLED**. The completed historical milestone `S15 Select Box Both Views + Reserved Lock Slot, Collapsible Left Drawer, Empty State & Batched Multi-Open` (2026-11-25) remains **HISTORICAL-REFERENCE**.
 - **DOCS-01** (`9fa26637`) reconciled T-02 QA, Option A roadmap, and `AGENTS.md` §7 (`50 -> 54`).
-- **DOCS-02** (current) is a **strictly docs-only** reconciliation charter on `v1.4.15` (`8affb7c5`). It authorizes **ZERO `.py` edits**, **ZERO code/STAB/dead-code-removal changes**, and **ZERO `git add`/`commit`/`push`/`reset --hard`**.
+- **DOCS-02** (`8affb7c5`) is `HISTORICAL-REFERENCE` (docs-only reconciliation on `v1.4.15`, superseded as current state by `STAB-W0-01`).
 
-## 2. Verification baseline (at `8affb7c5` — post-T-04)
+## 2. Verification baseline (STAB-W0-01 on `v1.4.15.1`)
 
-`516` discovered test methods (`countTestCases() == 516`; `504` post-T-08a + `12` in `tests/test_t04_overflow_line4_numerator.py`): split-run coverage yielded `473 PASS`, `35 SKIP`, `6 FAIL`, and `2 ERROR` (`0` new T-04 regressions), while monolithic `unittest discover` hit the pre-existing `Tcl_AsyncDelete` cross-test teardown abort (`exit -2147483645` after `Variable.__del__` warnings). `tools/generate_symbol_index.py --check` → `CHECK PASS` (`docs/architecture/MISORA_SYMBOL_INDEX.md`).
+`516` discovered test methods (`countTestCases() == 516`): split-run coverage yielded `476 PASS`, `35 SKIP`, `3 FAIL`, and `2 ERROR` (`0` new regressions; 3 non-fixture hygiene failures resolved), while monolithic `unittest discover` remains subject to the pre-existing `Tcl_AsyncDelete` cross-test teardown abort (`MAP-001`, reserved for Session 2).
 
 | Result | Count |
 |---|---:|
 | Total discovered (`countTestCases()`) | 516 |
-| Split-run PASS | 473 |
+| Split-run PASS | 476 |
 | Split-run SKIP | 35 |
-| Split-run FAIL | 6 |
+| Split-run FAIL | 3 |
 | Split-run ERROR | 2 |
-| Monolithic `discover` | `Tcl_AsyncDelete` abort |
-| New T-04 regressions | 0 |
+| Monolithic `discover` | `Tcl_AsyncDelete` abort (`MAP-001`) |
 
-**516 is the total discovered count, not 516 passing tests.** The 6 failures and 2 errors are unchanged pre-existing S11e baseline debt: 3 non-fixture hygiene failures + 3 fixture failures and 2 fixture errors in `test_s8b2_memory_guards` (plus 35 fixture skips) due to unavailable `storydata_1001005.unity3d`.
+**516 is the total discovered count, not 516 passing tests.** Remaining failures/errors/skips are strictly missing-fixture debt (`storydata_1001005.unity3d`: 3 FAIL + 2 ERROR in `test_s8b2_memory_guards` + 35 SKIP).
 
 ### T-01, T-02, T-04 (`HISTORICAL-REFERENCE` — closed)
 
@@ -41,16 +40,13 @@
 - **T-08b:** `ACTIVE` (`CONFIRMED` @ `3edf43e` + `ROOT-CAUSE: SOURCE-OBSERVED` at `minsize(980, 620)` / non-wrapping action bar, `MAP-043`).
 - **T-03 (`u-05`):** `ACTIVE` (`CONFIRMED` Windows 8 reproductions / 4 screenshots + `ROOT-CAUSE: SOURCE-OBSERVED` in `_set_as_active_card()` / pre-mutating callers `MAP-040` and pool-card recycling `MAP-041`; `_selected_boxes` hypothesis disproven).
 
-Three non-fixture test-hygiene failures recorded:
-1. `tests/test_phase3_performance_config.py::test_05` — local `misora_config.json` isolation hygiene.
-2. `tests/test_s9c_workspace_safety.py::test_04` — default config template contract hygiene.
-3. `tests/test_v15_s01_stability_remediation.py::test_probe_8` — hard-coded expected version `1.4.1` conflicts with `1.4.15`.
+Three non-fixture test-hygiene failures resolved in `STAB-W0-01` (`v1.4.15.1`): `test_phase3_performance_config.py::test_05`, `test_s9c_workspace_safety.py::test_04`, and `test_v15_s01_stability_remediation.py::test_probe_8_rebrand_and_derived_version`.
 
 Fixture-related debt: `tests/test_s8b2_memory_guards.py::test_01..test_05` depend on missing `storydata_1001005.unity3d` (3 FAIL + 2 ERROR); 35 fixture-dependent skips are also recorded. Do not invent fixture outcomes or weaken tests.
 
 ## 3. Post-T-04 audit & issue posture
 
-- **Consolidated Audit Map:** [MASTER_AUDIT_MAP.md](file:///D:/Reference/Misora-Reference/audit_post_t04/MASTER_AUDIT_MAP.md) (in Repo B `D:\Reference\Misora-Reference`, HEAD `db575a36`, 25 immutable audit artifacts + 15-AI synthesis) logs **58 canonical entries** (`MAP-001..009` Wave 0 [9], `MAP-010..039`, `MAP-060..061`, `MAP-063..065` Wave 1 [35], `MAP-040..046` Wave 2 [7], `MAP-050..056` Wave 3 [7]) plus **1 separate `CONTRACT-QUESTION` note `CQ-01`** (retired `MAP-062` slot), all mirrored in `docs/project/OPEN_ISSUES.md`.
+- **Consolidated Audit Map:** `ImaterialC/Misora-Reference/audit_post_t04/MASTER_AUDIT_MAP.md` (in Repo B `ImaterialC/Misora-Reference`, commit `63035967`, 25 immutable audit artifacts + 15-AI synthesis) logs **58 canonical entries** (`MAP-001..009` Wave 0 [9], `MAP-010..039`, `MAP-060..061`, `MAP-063..065` Wave 1 [35], `MAP-040..046` Wave 2 [7], `MAP-050..056` Wave 3 [7]) plus **1 separate `CONTRACT-QUESTION` note `CQ-01`** (retired `MAP-062` slot), all mirrored in `docs/project/OPEN_ISSUES.md`.
 - T-05..T-10 remain configuration/UX/UI proposals requiring triage or design sign-off; T-11..T-14 remain deferred/unscheduled.
 - `Tcl_AsyncDelete` (`MAP-001` watch umbrella) distinguishes `MisoraApp`/Tk object-retention candidates (`MAP-007..009`) from independent dialog/worker teardown (`MAP-004`).
 - `DEF-01` single-space sentinel (`" "`), `T-12` S11b2 Option A sync waiver (~2.899 s), `F-GPT-03` exit/close safety compliance, and Feature Freeze remain intact.

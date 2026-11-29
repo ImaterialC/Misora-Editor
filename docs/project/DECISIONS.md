@@ -4,7 +4,7 @@
 
 | ID | Date | Lifecycle | Area | Binding decision |
 |---|---|---|---|---|
-| DEC-01A | 2026-11-28 | `ACTIVE` | Release authority | Current product version is `1.4.15`. The `v1.5.0` release campaign is `CANCELLED`; release status is `NOT RELEASED`; version promotion is `NOT AUTHORIZED`. Reconsideration requires a new explicit Project Lead-approved release charter and new gates. |
+| DEC-01A | 2026-11-29 | `ACTIVE` | Release authority | Latest released product version is `1.4.15`; current internal stabilization code version is `1.4.15.1`. The `v1.5.0` release campaign is `CANCELLED`; release status is `NOT RELEASED`; version promotion is `NOT AUTHORIZED`. Reconsideration requires a new explicit Project Lead-approved release charter and new gates. |
 | DEC-01 | 2026-11-28 | `SUPERSEDED` | Historical release gate | Old wording “v1.5.0 STRICTLY ON HOLD” is superseded as current status by DEC-01A. Preserve it in the verbatim S11e `PROJECT_STATE.md` archive; do not display it as active authority. |
 | DEC-02 | 2026-11-28 | `ACTIVE` | Documentation layers | Maintain lean Layer 0 (`AGENTS.md` <= 6 KiB, `PROJECT_STATE.md` <= 15 KiB), on-demand router/ledgers/index, and opt-in verbatim history. Never delete history or load archives by default. |
 | DEC-03 | 2026-11-28 | `ACTIVE` | Q-17 tooltips | Single-box 350 ms `ToolTip` with concise `Name — Action (Shortcut)` across approved coverage tiers. Multi-stage timed tooltips remain rejected due to timer/lifecycle risk. |
@@ -20,6 +20,7 @@
 | DEC-13 | 2026-11-28 | `ACTIVE` | Evidence/lifecycle model | Evidence and lifecycle labels are separate axes. A repeated report is not confirmation. T-01..T-04 remain REPORTED / NEEDS-REPRO until current-version evidence exists. |
 | DEC-14 | 2026-11-28 | `ACTIVE` | Context loading | Layer 0 always contains AGENTS and Project State. Router selects only 1–3 relevant Layer 1 references. Source slices are Layer 2; archives are Layer 3 opt-in. |
 | DEC-15 | 2026-11-28 | `ACTIVE` | Archive integrity | Old root AGENTS and Project State are copied as raw bytes before root replacement; archives are not decorated or normalized. Record SHA-256/byte parity separately; keep HISTORY_INDEX outside the verbatim files. |
+| DEC-16 | 2026-11-29 | `ACTIVE` | Stabilization versioning | Internal stabilization slices increment a project-specific 4th version segment (`1.4.15.1`, `1.4.15.2`, ...) per completed code-change session (explicitly NOT SemVer 2.0.0). Docs-only follow-up commits (e.g., N-4 symbol-index regeneration) do NOT increment the version. |
 
 ## Decision status vocabulary
 

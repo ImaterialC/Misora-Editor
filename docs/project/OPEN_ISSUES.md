@@ -1,6 +1,6 @@
 # Misora — Open Issues, Test Debt & Manual QA Ledger
 
-**Baseline context:** `v1.4.15 @ 8affb7c53b6af6047ace423c7e4d830a978eb644` (`DOCS-02` reconciled; historical `S11e` baseline `ead65077a2a6cf3a664543cfb50f855268a29e2a`, `DOCS-01` `9fa26637`)<br>
+**Baseline context:** `v1.4.15.1` (`STAB-W0-01` internal stabilization patch on base `41282820ce0554694fb92c39c7ea8fe7e6202cd5`; latest released `v1.4.15`; historical `S11e` `ead65077a2a6cf3a664543cfb50f855268a29e2a`)<br>
 **Purpose:** Preserve reports, proposals, test debt, fixture blockers, manual QA, and deferred limitations without conflating them.
 
 ## Status model — separate axes
@@ -64,12 +64,13 @@ An item may carry multiple evidence notes, e.g. `REPORTED + NEEDS-REPRO`. Do not
 
 Manual results must record exact version, OS/DPI, steps, expected vs actual, fixture/path context, and operator confirmation. Unit tests alone do not close manual QA.
 
-## E. Automated test hygiene debt — recorded S11e baseline
+## E. Automated test hygiene debt — STAB-W0-01 reconciled
 
-**Three non-fixture failures recorded:**
-1. `tests/test_phase3_performance_config.py::test_05` — local `misora_config.json` isolation hygiene.
-2. `tests/test_s9c_workspace_safety.py::test_04` — default config template contract hygiene.
-3. `tests/test_v15_s01_stability_remediation.py::test_probe_8` — hard-coded expected version `1.4.1` vs current `1.4.15`.
+**Three non-fixture failures resolved in `STAB-W0-01` (`v1.4.15.1`):**
+1. `tests/test_phase3_performance_config.py::test_05` — resolved by restoring clean `misora_config.default.json`.
+2. `tests/test_s9c_workspace_safety.py::test_04` — resolved by restoring clean `misora_config.default.json`.
+3. `tests/test_v15_s01_stability_remediation.py::test_probe_8_rebrand_and_derived_version` — resolved via dynamic `__version__` + modal `_about_dialog` check.
+*(Post-patch verification tally: targeted 8-suite gate `56/56 OK`; 7-batch split-run across `516` tests = `476 PASS + 35 SKIP + 3 FAIL + 2 ERROR`, `0` new regressions; monolithic `discover` remains subject to `MAP-001` `Tcl_AsyncDelete` abort.)*
 
 **Fixture-dependent failures/errors and skips:**
 - Missing proprietary `storydata_1001005.unity3d` was recorded as causing 3 failures + 2 errors in `tests/test_s8b2_memory_guards.py::test_01..test_05`, and 35 skips across fixture-gated tests.
@@ -83,7 +84,7 @@ Manual results must record exact version, OS/DPI, steps, expected vs actual, fix
 
 ### E.2 Phase 6 test hygiene — `tests/test_v15_s02_fonts_ruler_metrics.py:253`
 
-Recorded test at line 253 uses a hardcoded font-metric expectation that may drift if system fonts or DPI differ across machines. Watch item — not a current failure, but a fragility note for future cross-environment runs.
+Stale `50x3` docstring at line 253 updated to `54d x 3` in `STAB-W0-01`. Underlying font-metric fragility remains a watch item for cross-environment runs.
 
 ## F. DEF-01..DEF-10 — deferred core limitations / blocked definitions
 
@@ -129,7 +130,7 @@ No issue in this ledger authorizes implementation. A new task requires exact bas
 
 ## K. Post-T-04 Audit Map (`MAP-001..065` — 58 Canonical Entries + `CQ-01`, `DOCS-02` Reconciled @ `8affb7c5`)
 
-Consolidated from the 25-artifact Post-T-04 audit in [MASTER_AUDIT_MAP.md](file:///D:/Reference/Misora-Reference/audit_post_t04/MASTER_AUDIT_MAP.md) (Repo B `db575a36`). **Feature Freeze remains active: ZERO code/STAB/dead-code-removal edits are authorized here.**
+Consolidated from the 25-artifact Post-T-04 audit in `ImaterialC/Misora-Reference/audit_post_t04/MASTER_AUDIT_MAP.md` (Repo B `63035967`). **Feature Freeze remains active: ZERO code/STAB/dead-code-removal edits are authorized here.**
 
 ### K.1 Wave 0 — Test Reliability, Teardown & Worker Lifecycle (`MAP-001..009`, 9 entries)
 

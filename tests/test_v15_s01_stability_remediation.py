@@ -11,7 +11,7 @@ Failing-first verification suite for v1.5 S01 (v1.4.1):
 - BUG-05: Idempotent, producer-safe MisoraLogger.close() even when _file_queue is full.
 - BUG-06: Atomic _is_saving guard placement in save_bundle_story().
 - BONUS-03: On-demand polling & elimination of double bundle load in BulkFileDelta.
-- U00 / U04: Single-source __version__ == "1.4.1" and "Misora: Story Editor" rebrand.
+- U00 / U04: Derived single-source __version__ parity and "Misora: Story Editor" rebrand.
 """
 
 import importlib.util
@@ -421,21 +421,39 @@ class TestV15S01StabilityRemediation(unittest.TestCase):
         self.assertIs(self.app.current_doc, new_doc)
         self.assertFalse(self.app.is_dirty)
 
-    def test_probe_8_rebrand_and_derived_version_1_4_1(self):
-        """[Probe 8 — U00 / U04] __version__ == '1.4.1', derived parity, and 'Misora: Story Editor' rebrand."""
-        self.assertEqual(_read_root_version(), "1.4.1")
-        self.assertEqual(misora.__version__, "1.4.1")
-        self.assertEqual(splash._VERSION, "1.4.1")
-        self.assertEqual(mtl_engine.APP_VERSION, "1.4.1")
+    def test_probe_8_rebrand_and_derived_version(self):
+        """[Probe 8 — U00 / U04] Derived single-source __version__ parity and 'Misora: Story Editor' rebrand."""
+        root_ver = _read_root_version()
+        self.assertRegex(root_ver, r"^\d+\.\d+\.\d+(?:\.\d+)?$")
+        self.assertEqual(misora.__version__, root_ver)
+        self.assertEqual(splash._VERSION, root_ver)
+        self.assertEqual(mtl_engine.APP_VERSION, root_ver)
 
         self.assertIn("Misora: Story Editor", self.app.title())
-        with patch.object(misora.messagebox, "showinfo") as mock_info:
-            self.app.on_about()
-            mock_info.assert_called_once()
-            title_arg, body_arg = mock_info.call_args[0][:2]
-            self.assertIn("Misora: Story Editor", title_arg)
-            self.assertIn("Misora: Story Editor", body_arg)
-            self.assertIn("Version 1.4.1", body_arg)
+        self.app.on_about()
+        about_dlg = getattr(self.app, "_about_dialog", None)
+        self.assertIsNotNone(about_dlg)
+        try:
+            self.assertTrue(about_dlg.winfo_exists())
+            self.assertIn("Misora: Story Editor", about_dlg.title())
+            texts = []
+            stack = [about_dlg]
+            while stack:
+                w = stack.pop()
+                stack.extend(w.winfo_children())
+                try:
+                    texts.append(str(w.cget("text")))
+                except Exception:
+                    pass
+            joined = "\n".join(texts)
+            self.assertIn("Misora: Story Editor", joined)
+            self.assertIn(f"v{root_ver}", joined)
+        finally:
+            try:
+                if about_dlg.winfo_exists():
+                    about_dlg.destroy()
+            except Exception:
+                pass
 
     # -------------------------------------------------------------------------
     # Regression Guards (MUST PASS both pre-patch and post-patch)

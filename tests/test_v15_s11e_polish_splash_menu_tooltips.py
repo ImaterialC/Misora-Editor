@@ -343,11 +343,12 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
             self.assertTrue(closed_on_err, "Startup exception must close active splash immediately")
 
     def test_probe_3_q13_priconneretl_and_cornelia_branding_splash_and_about(self) -> None:
-        """[Probe 3 — Q-13] Splash & About prominently display bold/larger PriconneRe:TL + Cornelia + v1.4.15 parity."""
-        self.assertEqual(_read_root_init_version(), "1.4.15")
-        self.assertEqual(misora.__version__, "1.4.15")
-        self.assertEqual(splash_mod._VERSION, "1.4.15")
-        self.assertEqual(mtl_mod.APP_VERSION, "1.4.15")
+        """[Probe 3 — Q-13] Splash & About prominently display bold/larger PriconneRe:TL + Cornelia + derived __version__ parity."""
+        root_ver = _read_root_init_version()
+        self.assertRegex(root_ver, r"^\d+\.\d+\.\d+(?:\.\d+)?$")
+        self.assertEqual(misora.__version__, root_ver)
+        self.assertEqual(splash_mod._VERSION, root_ver)
+        self.assertEqual(mtl_mod.APP_VERSION, root_ver)
 
         # 1. Splash screen canvas branding
         sp = splash_mod.MisoraSplashScreen(parent=self.app)
@@ -363,7 +364,7 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
             self.assertIn("PriconneRe:TL", joined)
             self.assertIn("Cornelia", joined)
             self.assertIn("Misora: Story Editor", joined)
-            self.assertIn("v1.4.15", joined)
+            self.assertIn(f"v{root_ver}", joined)
 
             brand_fonts = [f for t, f in text_items if "PriconneRe:TL" in t]
             self.assertTrue(brand_fonts)
@@ -385,7 +386,7 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         self.assertIn("PriconneRe:TL", joined_lbls)
         self.assertIn("Cornelia", joined_lbls)
         self.assertIn("Misora: Story Editor", joined_lbls)
-        self.assertIn("v1.4.15", joined_lbls)
+        self.assertIn(f"v{root_ver}", joined_lbls)
         self.assertIn("Support the Creator", joined_btns)
 
         brand_lbls = [w for w in labels if "PriconneRe:TL" in str(w.cget("text"))]
@@ -698,7 +699,7 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
                 app_g.destroy()
 
         root_ver = _read_root_init_version()
-        self.assertRegex(root_ver, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(root_ver, r"^\d+\.\d+\.\d+(?:\.\d+)?$")
         self.assertEqual(misora.__version__, root_ver)
         self.assertEqual(misora._get_app_version(), root_ver)
         self.assertEqual(splash_mod._VERSION, root_ver)

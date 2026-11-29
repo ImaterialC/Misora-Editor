@@ -88,7 +88,7 @@ class TestPhase4ImportExportPreview(unittest.TestCase):
 
         expected_version = getattr(root_mod, "__version__", None)
         self.assertIsInstance(expected_version, str)
-        self.assertRegex(expected_version, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(expected_version, r"^\d+\.\d+\.\d+(?:\.\d+)?$")
 
         self.assertEqual(misora.__version__, expected_version)
         self.assertEqual(misora._get_app_version(), expected_version)

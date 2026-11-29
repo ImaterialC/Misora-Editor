@@ -250,7 +250,7 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
         self.assertGreater(m_player["lines"][0]["pixel_width"], 0)
 
     def test_guard_2_box0_summary_stays_unmeasured(self):
-        """Guard 2: Box 0 Summary does not trigger dialogue 50x3 red overflow violation (DEF-04)."""
+        """Guard 2: Box 0 Summary does not trigger dialogue 54d x 3 red overflow violation (DEF-04)."""
         self._load_doc(("1234567890" * 6) + "\n2\n3\n4", include_box0=True)
         self.assertTrue(self.app.is_box0_active)
         self.assertEqual(self.app.txt_box0_summary.tag_ranges("line_overflow"), ())

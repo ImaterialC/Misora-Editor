@@ -2,12 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+This project uses a **project-specific four-part stabilization versioning** scheme (`1.4.15.1`, `1.4.15.2`, ...; NOT SemVer 2.0.0) on top of latest released `1.4.15` (`DEC-16`).
 
-## [Unreleased] (Target: v1.5.0)
+> **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
-> **Versioning Policy (`U00` — `A.b.c`):** `A` = major product pivot; `b` = official release milestone after all planned sessions and release gates pass; `c` = incremented `+1` per completed session (`1.4.1`..`1.4.15`, then official release `1.5.0`). `BLOCKED`/`REVERTED` sessions are documented without bumping a release version.
+## [1.4.15.1] — 2026-11-29 (STAB-W0-01 — Internal Stabilization Patch, NOT a Public Release)
+- **Test Hygiene & Version Activation (`__init__.py`, `misora_config.default.json`, `tests/`):**
+  - Activated 4-part internal stabilization version `"1.4.15.1"` in root `__init__.py` and updated 4-part version regex/derived-parity checks across `test_phase4_import_export_preview.py`, `test_p3_s02_hygiene.py`, `test_v15_s08_release_gate_stress.py`, and `test_v15_s11e_polish_splash_menu_tooltips.py` (with zero production functional changes).
+  - Resolved all 3 pre-existing non-fixture hygiene failures: restored clean `misora_config.default.json` (fixing `test_phase3_performance_config.py::test_05` and `test_s9c_workspace_safety.py::test_04` without touching local `misora_config.json`), updated `test_v15_s01_stability_remediation.py::test_probe_8_rebrand_and_derived_version` to derive `__version__` dynamically and inspect modal `self.app._about_dialog`, and fixed stale `50x3` docstring in `test_v15_s02_fonts_ruler_metrics.py:253` to `54d x 3`.
+  - Verification: targeted 8-suite gate `56/56 OK` (`127.834s`); 7-batch split-run across all `65` test files (`516` tests): `476 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`0` new regressions; remaining debt is strictly missing `storydata_1001005.unity3d` fixture; monolithic `unittest discover` remains subject to `MAP-001` `Tcl_AsyncDelete` abort reserved for Session 2).
 
 ### S11e (v1.4.15) — UI Polish, Branding & Usability (`Q-03`, `Q-05`, `Q-13`..`Q-17`)
 - **`Q-03` Per-Widget Word-Wrap Contract (`misora.py`):**
