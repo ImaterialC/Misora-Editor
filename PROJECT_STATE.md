@@ -1,9 +1,9 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-11-30 STAB-W0-02 on `v1.4.15.2` (internal stabilization), base HEAD `6176c162b1ddda730a9209d5993e47556fc1ee1b`<br>
+**Last reconciled:** 2026-11-30 STAB-W0-03 on `v1.4.15.3` (internal stabilization), base HEAD `9e6f929ef3104f046de953e4e33630d7509b4252`<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
-**Current version:** `1.4.15.2` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
+**Current version:** `1.4.15.3` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
 
 ## 1. Release and roadmap authority
 
@@ -13,20 +13,20 @@
 - **DOCS-01** (`9fa26637`) reconciled T-02 QA, Option A roadmap, and `AGENTS.md` §7 (`50 -> 54`).
 - **DOCS-02** (`8affb7c5`) is `HISTORICAL-REFERENCE` (docs-only reconciliation on `v1.4.15`, superseded as current state by `STAB-W0-01`).
 
-## 2. Verification baseline (STAB-W0-02 on `v1.4.15.2`)
+## 2. Verification baseline (STAB-W0-03 on `v1.4.15.3`)
 
-`525` discovered test methods (`countTestCases() == 525`): `N = 5` consecutive isolated monolithic `unittest discover -s tests` runs completed cleanly (`485 PASS`, `35 SKIP`, `3 FAIL`, `2 ERROR`; `0` new regressions, `0` `Tcl_AsyncDelete`, `0` `Tk_GetPixmap`, `0` `0x80000003` aborts; `MAP-001/002/005/007/008/009` resolved).
+`537` discovered test methods (`countTestCases() == 537`, `+12` in `test_stab_w0_03_timer_dialog_hygiene`): targeted 8-suite gate `69/69 OK` (`12/12` + `57/57`); `1x` clean monolithic `unittest discover -s tests` run completed in `741.420s` (`497 PASS`, `35 SKIP`, `3 FAIL`, `2 ERROR`; `0` new regressions, `0` `Tcl_AsyncDelete`, `0` `Tk_GetPixmap`, `0` `0x80000003` aborts; `MAP-001..009` all resolved — **Wave 0 COMPLETE**).
 
 | Result | Count |
 |---|---:|
-| Total discovered (`countTestCases()`) | 525 |
-| Monolithic PASS (`5/5` runs) | 485 |
-| Monolithic SKIP (`5/5` runs) | 35 |
-| Monolithic FAIL (`5/5` runs) | 3 |
-| Monolithic ERROR (`5/5` runs) | 2 |
-| Monolithic `discover` | `5/5` clean (`0` aborts) |
+| Total discovered (`countTestCases()`) | 537 |
+| Monolithic PASS | 497 |
+| Monolithic SKIP | 35 |
+| Monolithic FAIL | 3 |
+| Monolithic ERROR | 2 |
+| Monolithic `discover` | `1/1` clean (`0` aborts) |
 
-**525 is the total discovered count, not 525 passing tests.** Remaining failures/errors/skips are strictly missing-fixture debt (`storydata_1001005.unity3d`: 3 FAIL + 2 ERROR in `test_s8b2_memory_guards` + 35 SKIP).
+**537 is the total discovered count, not 537 passing tests.** Remaining failures/errors/skips are strictly missing-fixture debt (`storydata_1001005.unity3d`: 3 FAIL + 2 ERROR in `test_s8b2_memory_guards` + 35 SKIP).
 
 ### T-01, T-02, T-04 (`HISTORICAL-REFERENCE` — closed)
 
@@ -59,4 +59,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned work
 
-**Next planned work: `STAB-W0-03` (MTL poll isolation, dialog teardown & daemon executor hygiene — `MAP-003`/`MAP-004`/`MAP-006`) — NOT AUTHORIZED for code edits.** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Next planned work: `PRE-W1-DOCS` (`DEC-17..21` — documentation governance & architecture refresh before Wave 1) — NOT AUTHORIZED for code edits.** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.

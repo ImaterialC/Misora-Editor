@@ -7,6 +7,22 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.3] — 2026-11-30 (STAB-W0-03 — Internal Stabilization Patch, NOT a Public Release)
+- **MTL Poll Isolation (`MAP-003` — `misora.py`):**
+  - Separated `_mtl_single_pending: int` (Dialogue-mode + 7-tuple All Script single-box refresh) from `_mtl_batch_pending: Dict[int, int]` (8-tuple per-generation All Script Translate All batch).
+  - `_cancel_mtl_all_batch()` pops the cancelled generation's count, increments `_mtl_all_batch_gen`, and cancels `_mtl_drawer_poll_id` when `_mtl_single_pending == 0`, `_mtl_batch_pending` has no active counts, and `_mtl_drawer_queue` is empty.
+- **Dialog Teardown & Daemon Executor Hygiene (`MAP-004` — `misora.py`):**
+  - `MTLSettingsDialog`: Unified `WM_DELETE_WINDOW`, `Cancel`, `<Escape>`, and `_on_save()` through ONE idempotent `_cleanup_and_close()` helper (cancelling `_poll_job`, marking `_closed = True`, releasing grab, and destroying), while retaining `_on_close(interactive=True)` and `_on_cancel()` compatibility wrappers.
+  - `MTLSettingsDialog._on_test_connection()`: Wrapped entire worker body (including `MTLEngine(cfg)`) in `try...except Exception`, posting `("test_result", seq, False, f"Error: {exc}")` so `_poll_worker_queue()` deterministically re-enables `btn_tst` and stops polling.
+  - `_mtl_all_executor`: Replaced non-daemon `ThreadPoolExecutor(max_workers=3)` with `_DaemonMTLPool` (3 daemon `threading.Thread` workers with separate `_shutdown_ev` and `_cancel_ev`) so `atexit` never hangs while preserving `.shutdown(wait, cancel_futures)` compatibility.
+  - `XuatCleanupDialog._cancel_async_work()`: Added defense-in-depth bounded join (`timeout=1.0`) of queue-only `_scan_thread`.
+- **ImportFromXUATDialog Callback Race (`MAP-006` — `misora.py`):**
+  - `_poll_xuat_index_queue()`: Invokes ALL queued pending callbacks `(cb_seq, cb)` with `(latest_idx, latest_err)` on both `xuat_index_ready` and `xuat_index_error`, preventing permanently disabled Reload/Apply buttons on superseded reloads.
+- **Regression Tests & Governance (`tests/test_stab_w0_03_timer_dialog_hygiene.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Added `tests/test_stab_w0_03_timer_dialog_hygiene.py` (12 hardened regression tests covering `MAP-003`, `MAP-004` dialog/worker/subprocess-exit gate, and `MAP-006`).
+  - Reconciled `AGENTS.md` §8, `PROJECT_STATE.md` (next planned work -> `PRE-W1-DOCS` `DEC-17..21`), and `docs/project/OPEN_ISSUES.md` (`MAP-001..009` Wave 0 complete).
+- **Verification:** `countTestCases() == 537`; targeted 8-suite gate `69/69 OK` (`12/12` in `39.555s` + `57/57` in `122.655s`); `1x` clean monolithic `unittest discover -s tests` run completed in `741.420s` (`497 PASS + 35 SKIP + 3 FAIL + 2 ERROR`, `0` `Tcl_AsyncDelete`, `0` `Tk_GetPixmap`, `0` `0x80000003` aborts; remaining debt strictly missing `storydata_1001005.unity3d` fixture).
+
 ## [1.4.15.2] — 2026-11-30 (STAB-W0-02 — Internal Stabilization Patch, NOT a Public Release)
 - **Tkinter Teardown, Excepthook & Widget-Cycle Fix (`MAP-007`, `MAP-008`, `MAP-009` — `misora.py`):**
   - Extracted idempotent `_teardown_app_resources()` consolidating duplicated teardown logic from `destroy()` and `_on_root_destroy()` (`MAP-009`), including `_close_splash_safely()`, worker cancellation/bounded join, `after` job sweep, non-interactive child `Toplevel` sweep via `list(self.winfo_children())`, and dialog-reference clearing.

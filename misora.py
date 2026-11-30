@@ -2302,7 +2302,8 @@ class MisoraApp(tk.Tk):
         self._filtered_glossary_items: List[Dict[str, str]] = list(NGUI_GLOSSARY_ITEMS)
         self._mtl_drawer_queue: queue.Queue = queue.Queue()
         self._mtl_drawer_poll_id: Optional[str] = None
-        self._mtl_drawer_pending: int = 0
+        self._mtl_single_pending: int = 0
+        self._mtl_batch_pending: Dict[int, int] = {}
         self._mtl_drawer_req_seq: int = 0
         self._mtl_drawer_latest_seq: Dict[str, int] = {}
         self._mtl_drawer_cache: "collections.OrderedDict[Tuple[str, str], str]" = collections.OrderedDict()
@@ -17890,7 +17891,7 @@ class MisoraApp(tk.Tk):
             engine_name,
         )
 
-        self._mtl_drawer_pending += 1
+        self._mtl_single_pending += 1
         translate_async(
             orig_text,
             cfg,
@@ -17910,7 +17911,17 @@ class MisoraApp(tk.Tk):
         try:
             while True:
                 msg = self._mtl_drawer_queue.get_nowait()
-                self._mtl_drawer_pending = max(0, self._mtl_drawer_pending - 1)
+                _meta = msg[1] if isinstance(msg, tuple) and len(msg) >= 2 and isinstance(msg[1], tuple) else None
+                _msg_mode = _meta[6] if _meta is not None and len(_meta) >= 7 else "dialogue"
+                is_batch = (_msg_mode == "all_script" and _meta is not None and len(_meta) >= 8)
+                if is_batch:
+                    _msg_bgen = _meta[7]
+                    if _msg_bgen in self._mtl_batch_pending:
+                        self._mtl_batch_pending[_msg_bgen] -= 1
+                        if self._mtl_batch_pending[_msg_bgen] <= 0:
+                            self._mtl_batch_pending.pop(_msg_bgen, None)
+                else:
+                    self._mtl_single_pending = max(0, self._mtl_single_pending - 1)
                 if not isinstance(msg, tuple) or len(msg) < 3:
                     continue
                 kind, req_meta, payload = msg[0], msg[1], msg[2]
@@ -17991,7 +18002,7 @@ class MisoraApp(tk.Tk):
         except queue.Empty:
             pass
 
-        if (self._mtl_drawer_pending > 0 or not self._mtl_drawer_queue.empty()) and self.winfo_exists() and not getattr(self, "_destroyed", False):
+        if (self._mtl_single_pending > 0 or any(self._mtl_batch_pending.values()) or not self._mtl_drawer_queue.empty()) and self.winfo_exists() and not getattr(self, "_destroyed", False):
             self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
 
     def _on_mtl_drawer_apply_engine(self, engine_name: str) -> bool:
@@ -18141,7 +18152,10 @@ class MisoraApp(tk.Tk):
         mid-flight; pending queued items abort immediately, no new requests start, and any late
         in-flight reply is discarded by batch_gen/doc_id/req_seq guards on arrival.
         """
-        self._mtl_all_batch_gen = getattr(self, "_mtl_all_batch_gen", 0) + 1
+        old_gen = getattr(self, "_mtl_all_batch_gen", 0)
+        self._mtl_all_batch_gen = old_gen + 1
+        if hasattr(self, "_mtl_batch_pending"):
+            self._mtl_batch_pending.pop(old_gen, None)
         cancel_ev = getattr(self, "_mtl_all_batch_cancel", None)
         if cancel_ev is not None:
             try:
@@ -18155,6 +18169,20 @@ class MisoraApp(tk.Tk):
             except Exception:
                 pass
             self._mtl_all_executor = None
+        if (
+            getattr(self, "_mtl_single_pending", 0) == 0
+            and not any(getattr(self, "_mtl_batch_pending", {}).values())
+            and getattr(self, "_mtl_drawer_queue", None) is not None
+            and self._mtl_drawer_queue.empty()
+            and getattr(self, "_mtl_drawer_poll_id", None) is not None
+        ):
+            try:
+                self.after_cancel(self._mtl_drawer_poll_id)
+            except tk.TclError:
+                pass
+            except Exception:
+                pass
+            self._mtl_drawer_poll_id = None
 
     def _on_mtl_all_engine_changed(self, _event=None) -> None:
         self._flush_mtl_all_scratchpad()
@@ -18306,7 +18334,7 @@ class MisoraApp(tk.Tk):
             eng,
             "all_script",
         )
-        self._mtl_drawer_pending += 1
+        self._mtl_single_pending += 1
         translate_async(
             orig_text,
             cfg,
@@ -18450,7 +18478,7 @@ class MisoraApp(tk.Tk):
             tasks.append((orig_text, req_meta))
 
         if tasks:
-            self._mtl_drawer_pending += len(tasks)
+            self._mtl_batch_pending[batch_gen] = self._mtl_batch_pending.get(batch_gen, 0) + len(tasks)
             out_q = self._mtl_drawer_queue
             use_monkeypatched_async = translate_async is not _ORIG_TRANSLATE_ASYNC
             pending_sem = threading.Semaphore(8)  # Finite pending-work bound (never 100s of queued Futures)
@@ -18488,8 +18516,68 @@ class MisoraApp(tk.Tk):
                 finally:
                     pending_sem.release()
 
-            executor = concurrent.futures.ThreadPoolExecutor(max_workers=3, thread_name_prefix="MisoraMTLAll")
-            self._mtl_all_executor = executor
+            class _DaemonMTLPool:
+                """Lightweight daemon-thread worker pool replacing ThreadPoolExecutor (MAP-004)."""
+
+                def __init__(self, max_workers: int, cancel_ev: threading.Event):
+                    self._q: queue.Queue = queue.Queue(maxsize=max_workers * 4)
+                    self._batch_cancel = cancel_ev
+                    self._shutdown_ev = threading.Event()
+                    self._cancel_ev = threading.Event()
+                    self._workers: List[threading.Thread] = []
+                    for i in range(max_workers):
+                        t = threading.Thread(
+                            target=self._worker_loop,
+                            name=f"MisoraMTLAll-{i}",
+                            daemon=True,
+                        )
+                        t.start()
+                        self._workers.append(t)
+
+                def _worker_loop(self) -> None:
+                    while not self._cancel_ev.is_set():
+                        if self._shutdown_ev.is_set() and self._q.empty():
+                            break
+                        try:
+                            fn, args = self._q.get(timeout=0.05)
+                        except queue.Empty:
+                            if self._shutdown_ev.is_set():
+                                break
+                            continue
+                        if self._cancel_ev.is_set():
+                            break
+                        try:
+                            fn(*args)
+                        except Exception:
+                            pass
+
+                def submit(self, fn: Any, *args: Any) -> None:
+                    if self._shutdown_ev.is_set() or self._cancel_ev.is_set():
+                        raise RuntimeError("Pool is shut down")
+                    while not self._shutdown_ev.is_set() and not self._cancel_ev.is_set():
+                        try:
+                            self._q.put((fn, args), timeout=0.05)
+                            return
+                        except queue.Full:
+                            continue
+                    raise RuntimeError("Pool is shut down")
+
+                def shutdown(self, wait: bool = False, cancel_futures: bool = False) -> None:
+                    self._shutdown_ev.set()
+                    if cancel_futures:
+                        self._cancel_ev.set()
+                        while not self._q.empty():
+                            try:
+                                self._q.get_nowait()
+                            except queue.Empty:
+                                break
+                    if wait:
+                        for t in self._workers:
+                            if t.is_alive():
+                                t.join(timeout=1.0)
+
+            executor = _DaemonMTLPool(max_workers=3, cancel_ev=batch_cancel)
+            self._mtl_all_executor = executor  # type: ignore[assignment]
 
             def _dispatch_loop() -> None:
                 try:
@@ -19196,12 +19284,11 @@ class MisoraApp(tk.Tk):
         if latest_applied:
             pending_cbs = list(getattr(self, "_xuat_index_callbacks", ()))
             self._xuat_index_callbacks = []
-            for cb_seq, cb in pending_cbs:
-                if cb_seq == self._xuat_index_seq:
-                    try:
-                        cb(latest_idx, latest_err)
-                    except Exception:
-                        pass
+            for _cb_seq, cb in pending_cbs:
+                try:
+                    cb(latest_idx, latest_err)
+                except Exception:
+                    pass
         elif self.winfo_exists() and not getattr(self, "_destroyed", False):
             self._xuat_index_poll_id = self.after(50, self._poll_xuat_index_queue)
 
@@ -22857,6 +22944,12 @@ class XuatCleanupDialog(tk.Toplevel):
         mgr = getattr(self.app, "_progress_mgr", None)
         if mgr is not None:
             mgr.cancel("archiving_scan", self._scan_gen - 1, "")
+        t = getattr(self, "_scan_thread", None)
+        if t is not None and t.is_alive():
+            try:
+                t.join(timeout=1.0)
+            except Exception:
+                pass
 
     def _on_close(self, interactive: bool = True) -> None:
         if getattr(self, "_closed", False):
@@ -22903,8 +22996,7 @@ class MTLSettingsDialog(tk.Toplevel):
         self.worker_queue: queue.Queue = queue.Queue()
         self._test_seq: int = 0
         self._poll_job: Optional[str] = None
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
-        self.bind("<Escape>", lambda _e=None: self._on_close())
+        self._closed: bool = False
 
         content = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
         content.pack(fill="both", expand=True)
@@ -23036,17 +23128,31 @@ class MTLSettingsDialog(tk.Toplevel):
         btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
         btn_bar.pack(fill="x", side="bottom")
 
-        self.protocol("WM_DELETE_WINDOW", self._on_cancel)
-        self.bind("<Escape>", lambda _e=None: self._on_cancel())
+        self.protocol("WM_DELETE_WINDOW", self._cleanup_and_close)
+        self.bind("<Escape>", lambda _e=None: self._cleanup_and_close())
 
-        ttk.Button(btn_bar, text="Cancel", style="TButton", command=self._on_cancel).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Cancel", style="TButton", command=self._cleanup_and_close).pack(side="right", padx=4)
         ttk.Button(btn_bar, text="Save & Apply", style="Pink.TButton", command=self._on_save).pack(side="right", padx=4)
 
         ttk.Button(btn_bar, text="AI Prompt Settings...", style="Small.TButton", command=self._open_ai_prompt).pack(side="left")
 
-    def _on_cancel(self) -> None:
+    def _cleanup_and_close(self) -> None:
+        """Idempotent cleanup: cancel poll, release grab, destroy (MAP-004)."""
+        if getattr(self, "_closed", False):
+            return
+        self._closed = True
+        if self._poll_job is not None:
+            try:
+                self.after_cancel(self._poll_job)
+            except (tk.TclError, Exception):
+                pass
+            self._poll_job = None
         safe_grab_release(self)
-        self.destroy()
+        if self.winfo_exists():
+            self.destroy()
+
+    def _on_cancel(self) -> None:
+        self._cleanup_and_close()
 
     def _open_ai_prompt(self):
         self.app.on_open_ai_prompt_settings()
@@ -23082,9 +23188,12 @@ class MTLSettingsDialog(tk.Toplevel):
         q = self.worker_queue
 
         def worker():
-            engine = MTLEngine(cfg)
-            ok, msg = engine.test_connection(cfg)
-            q.put(("test_result", seq, ok, msg))
+            try:
+                engine = MTLEngine(cfg)
+                ok, msg = engine.test_connection(cfg)
+                q.put(("test_result", seq, ok, msg))
+            except Exception as exc:
+                q.put(("test_result", seq, False, f"Error: {exc}"))
 
         t = threading.Thread(target=worker, daemon=True)
         t.start()
@@ -23120,24 +23229,10 @@ class MTLSettingsDialog(tk.Toplevel):
         if self.winfo_exists() and str(self.btn_tst.cget("state")) == "disabled":
             self._schedule_poll()
 
-    def _on_close(self):
-        if self._poll_job:
-            try:
-                self.after_cancel(self._poll_job)
-            except Exception:
-                pass
-            self._poll_job = None
-        safe_grab_release(self)
-        if self.winfo_exists():
-            self.destroy()
+    def _on_close(self, interactive: bool = True):
+        self._cleanup_and_close()
 
     def _on_save(self):
-        if self._poll_job:
-            try:
-                self.after_cancel(self._poll_job)
-            except Exception:
-                pass
-            self._poll_job = None
         prev_engine = getattr(self.app.mtl_config, "active_engine", None)
         self.app.mtl_config = self._get_draft_config()
         if prev_engine != self.app.mtl_config.active_engine and hasattr(self.app, "_cancel_mtl_all_batch"):
@@ -23147,8 +23242,7 @@ class MTLSettingsDialog(tk.Toplevel):
                 self.app._refresh_xuat_index_async()
         self.app._save_user_prefs()
         self.app.show_toast(f"✓ Saved MTL preferences ({self.app.mtl_config.active_engine})")
-        safe_grab_release(self)
-        self.destroy()
+        self._cleanup_and_close()
         messagebox.showinfo(
             "Settings Saved",
             f"Machine Translation settings ({self.app.mtl_config.active_engine}) have been saved.",
