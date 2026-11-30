@@ -14050,12 +14050,6 @@ class MisoraApp(tk.Tk):
         if len(new_boxes) != len(old_boxes):
             if old_locked_uids or not allow_unlocked_mismatch:
                 return False, set(), {}, set(), f"box count mismatch ({len(new_boxes)} != {len(old_boxes)})"
-            new_jp = {
-                _get_box_uid(b): b.clean_text
-                for b in new_boxes
-                if _get_box_uid(b) is not None
-            }
-            return True, set(), new_jp, set(), ""
 
         ref_sigs = self._build_doc_structural_signatures(ref_doc)
         new_sigs = self._build_doc_structural_signatures(new_doc)
@@ -14126,36 +14120,41 @@ class MisoraApp(tk.Tk):
 
     def _reload_diverged_entry_from_disk(self, file_path: Path, entry: Dict[str, Any]) -> bool:
         """Reload an inactive diverged open_documents entry from disk without switching tabs (DEC-21)."""
+        new_env = None
         try:
             old_doc = entry.get("doc")
             old_env = entry.get("env")
             old_jp = entry.get("original_jp_by_uid", {})
             old_uids = list(old_jp.keys()) if isinstance(old_jp, dict) else []
-            if hasattr(self, "_prune_document_caches"):
-                self._prune_document_caches(file_path, old_doc, extra_uids=old_uids)
-            if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
-                meta_key = self._norm_meta_path_key(file_path)
-                if meta_key:
-                    self._original_metadata_by_path.pop(meta_key, None)
+            sync_mgr = getattr(self, "sync_manager", None)
 
             if entry.get("is_bundle", False):
-                b_doc, b_env, b_obj, _ = load_bundle_story(file_path)
-                if old_env is not None and old_env is not b_env:
-                    dispose_unity_env(old_env)
+                b_doc, new_env, b_obj, _ = load_bundle_story(file_path)
                 new_jp = {
                     _get_box_uid(b): b.clean_text
                     for b in (getattr(b_doc, "boxes", None) or [])
                     if _get_box_uid(b) is not None
                 }
-                sync_mgr = getattr(self, "sync_manager", None)
                 if sync_mgr is not None:
                     if hasattr(sync_mgr, "register_jp_keys"):
                         sync_mgr.register_jp_keys(new_jp)
                     elif hasattr(sync_mgr, "register_jp_key"):
                         for b_uid, jp_txt in new_jp.items():
                             sync_mgr.register_jp_key(b_uid, jp_txt)
+                if old_doc is not b_doc and hasattr(self, "_prune_document_caches"):
+                    self._prune_document_caches(
+                        file_path,
+                        old_doc,
+                        extra_uids=[u for u in old_uids if u not in new_jp],
+                    )
+                if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+                    meta_key = self._norm_meta_path_key(file_path)
+                    if meta_key:
+                        self._original_metadata_by_path.pop(meta_key, None)
+                if old_env is not None and old_env is not new_env:
+                    dispose_unity_env(old_env)
                 entry["doc"] = b_doc
-                entry["env"] = b_env
+                entry["env"] = new_env
                 entry["obj"] = b_obj
                 entry["plain_text"] = ""
                 entry["dirty"] = False
@@ -14171,25 +14170,39 @@ class MisoraApp(tk.Tk):
                 return True
 
             decoded = read_text_file_strictly(file_path)
-            if old_env is not None:
-                dispose_unity_env(old_env)
-            entry["encoding"] = decoded.encoding
-            entry["has_bom"] = decoded.has_bom
-            entry["newline"] = decoded.newline
-            if decoded.text.startswith("#!priconne-story"):
-                v2_doc = StoryDocument.from_v2_text(decoded.text)
+            v2_doc = StoryDocument.from_v2_text(decoded.text) if decoded.text.startswith("#!priconne-story") else None
+            if v2_doc is not None:
                 new_jp = {
                     _get_box_uid(b): b.clean_text
                     for b in (getattr(v2_doc, "boxes", None) or [])
                     if _get_box_uid(b) is not None
                 }
-                sync_mgr = getattr(self, "sync_manager", None)
                 if sync_mgr is not None:
                     if hasattr(sync_mgr, "register_jp_keys"):
                         sync_mgr.register_jp_keys(new_jp)
                     elif hasattr(sync_mgr, "register_jp_key"):
                         for b_uid, jp_txt in new_jp.items():
                             sync_mgr.register_jp_key(b_uid, jp_txt)
+            else:
+                new_jp = {}
+
+            if old_doc is not v2_doc and hasattr(self, "_prune_document_caches"):
+                self._prune_document_caches(
+                    file_path,
+                    old_doc,
+                    extra_uids=[u for u in old_uids if u not in new_jp],
+                )
+            if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+                meta_key = self._norm_meta_path_key(file_path)
+                if meta_key:
+                    self._original_metadata_by_path.pop(meta_key, None)
+            if old_env is not None:
+                dispose_unity_env(old_env)
+
+            entry["encoding"] = decoded.encoding
+            entry["has_bom"] = decoded.has_bom
+            entry["newline"] = decoded.newline
+            if v2_doc is not None:
                 entry["doc"] = v2_doc
                 entry["env"] = None
                 entry["obj"] = None
@@ -14214,6 +14227,11 @@ class MisoraApp(tk.Tk):
             self._refresh_opened_files_list()
             return True
         except Exception as ex_reload:
+            if new_env is not None and new_env is not entry.get("env"):
+                try:
+                    dispose_unity_env(new_env)
+                except Exception:
+                    pass
             self.logger.exception(f"Failed reloading diverged file '{file_path.name}':", ex_reload)
             messagebox.showerror("Reload Failed", f"Failed to reload '{file_path.name}' from disk:\n{ex_reload}")
         return False
@@ -15433,15 +15451,17 @@ class MisoraApp(tk.Tk):
                 count=0,
                 regex_pattern=regex_pattern,
             )
-            if hits <= 0:
+            if hits <= 0 or new_tx == box.clean_text:
                 return False, 0, False
             doc.inject_box(box_index, None, new_tx)
             return True, hits, False
 
         new_seg_texts: List[str] = []
+        orig_seg_cleans: List[str] = []
         total_seg_hits = 0
         for seg in segs:
             seg_clean = game_to_xuat(seg.text)
+            orig_seg_cleans.append(seg_clean)
             new_seg_tx, seg_hits = self._apply_compiled_replacement(
                 seg_clean,
                 matcher,
@@ -15459,6 +15479,9 @@ class MisoraApp(tk.Tk):
 
         if total_seg_hits <= 0:
             return False, 0, True
+
+        if new_seg_texts == orig_seg_cleans:
+            return False, 0, False
 
         new_flat_text = "".join(new_seg_texts)
         doc.inject_box(box_index, None, new_flat_text, seg_texts=new_seg_texts)
@@ -15656,47 +15679,127 @@ class MisoraApp(tk.Tk):
             if self.current_doc and self.current_doc.boxes:
                 count = 0
                 skipped_locked = 0
-                self.undo_journal.begin_batch(f"Replace All '{find_text}' in {self.current_file_path.name}")
-                for idx, box in enumerate(self.current_doc.boxes):
-                    matches = matcher(box.clean_text)
-                    if matches:
+                cross_segment_skipped_count = 0
+                unchanged_matches = 0
+                replace_exc: Optional[Exception] = None
+                self.undo_journal.begin_batch(
+                    f"Replace All '{find_text}' in {self.current_file_path.name}",
+                    file_path=self.current_file_path,
+                )
+                try:
+                    for idx in range(len(self.current_doc.boxes)):
+                        box = self.current_doc.boxes[idx]
+                        flat_matches = matcher(box.clean_text)
+                        if not flat_matches:
+                            continue
                         if self.is_box_locked(idx):
                             skipped_locked += 1
                             continue
                         old_sp = box.speaker
                         old_tx = box.clean_text
-                        new_tx, _ = self._apply_compiled_replacement(
-                            box.clean_text, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
+                        box_uid = _get_box_uid(box)
+                        old_seg_texts = [game_to_xuat(s.text) for s in box.segs] if len(box.segs) > 1 else None
+                        box_mod, _, skipped_cross = self._replace_box_preserving_segments(
+                            self.current_doc,
+                            idx,
+                            matcher,
+                            replace_text,
+                            is_regex=use_regex,
+                            ignore_ws=ignore_ws,
                         )
-                        self.undo_journal.record(
-                            BoxEditDelta(
-                                box_index=idx,
-                                old_speaker=old_sp,
-                                new_speaker=old_sp,
-                                old_text=old_tx,
-                                new_text=new_tx,
-                                file_path=str(self.current_file_path),
-                                box_uid=box.uid,
-                                source="replace",
+                        if skipped_cross:
+                            cross_segment_skipped_count += 1
+                            continue
+                        if not box_mod:
+                            unchanged_matches += 1
+                            continue
+                        updated_box = next(
+                            (b for b in self.current_doc.boxes if _get_box_uid(b) == box_uid),
+                            self.current_doc.boxes[idx],
+                        )
+                        new_tx = updated_box.clean_text
+                        new_seg_texts = [game_to_xuat(s.text) for s in updated_box.segs] if len(updated_box.segs) > 1 else None
+                        if new_tx == old_tx and new_seg_texts == old_seg_texts:
+                            unchanged_matches += 1
+                            continue
+                        try:
+                            self.undo_journal.record(
+                                BoxEditDelta(
+                                    box_index=idx,
+                                    old_speaker=old_sp,
+                                    new_speaker=old_sp,
+                                    old_text=old_tx,
+                                    new_text=new_tx,
+                                    file_path=str(self.current_file_path),
+                                    box_uid=box_uid,
+                                    source="replace",
+                                    old_seg_texts=old_seg_texts,
+                                    new_seg_texts=new_seg_texts,
+                                )
                             )
-                        )
-                        self.current_doc.inject_box(idx, None, new_tx)
-                        self._modified_boxes.add(idx)
+                        except Exception:
+                            try:
+                                rollback_idx = next(
+                                    (i for i, b in enumerate(self.current_doc.boxes) if _get_box_uid(b) == box_uid),
+                                    idx,
+                                )
+                                self.current_doc.inject_box(rollback_idx, None, old_tx, seg_texts=old_seg_texts)
+                            except Exception as rb_exc:
+                                if getattr(self, "logger", None):
+                                    self.logger.exception(f"Rollback failed for box {idx}:", rb_exc)
+                            raise
                         count += 1
-                self.undo_journal.end_batch()
+                        self._modified_boxes.add(idx)
+                        if box_uid is not None:
+                            if not hasattr(self, "_modified_box_uids"):
+                                self._modified_box_uids = set()
+                            self._modified_box_uids.add(box_uid)
+                except Exception as exc:
+                    replace_exc = exc
+                finally:
+                    self.undo_journal.end_batch()
                 if count > 0:
                     self._mark_document_dirty(self.current_file_path)
                     self._dirty_state_changed()
                     self._update_views()
+                if replace_exc is not None:
+                    err_msg = f"Replace All error after {count} replacement(s): {replace_exc}"
+                    if getattr(self, "logger", None):
+                        self.logger.exception("Replace All error:", replace_exc)
+                    self.set_status(err_msg, is_error=True)
+                    messagebox.showerror("Replace All Error", err_msg)
+                    return
+                if count > 0:
                     msg = f"Replaced in {count} box(es) in {self.current_file_path.name}"
                     if skipped_locked > 0:
-                        msg += f" ({skipped_locked} locked boxes preserved)"
-                    self.lbl_status.config(text=msg)
+                        msg += f" ({skipped_locked} locked box(es) preserved)"
+                    if cross_segment_skipped_count > 0:
+                        msg += f" ({cross_segment_skipped_count} cross-segment match(es) skipped)"
+                    self.set_status(msg)
                     self.show_toast(f"✓ {msg}")
-                    self.logger.info("Search", f"Replaced all '{find_text}' -> '{replace_text}' in {count} boxes of {self.current_file_path.name}")
+                    if getattr(self, "logger", None):
+                        self.logger.info("Search", f"Replaced all '{find_text}' -> '{replace_text}' in {count} boxes of {self.current_file_path.name}")
+                elif skipped_locked > 0 and cross_segment_skipped_count > 0:
+                    self.set_status(f"All matching boxes: {skipped_locked} locked, {cross_segment_skipped_count} cross-segment skipped.")
+                    messagebox.showinfo(
+                        "Replace All",
+                        f"Matches were found, but {skipped_locked} box(es) are locked and {cross_segment_skipped_count} match(es) span across segment boundaries.",
+                    )
                 elif skipped_locked > 0:
-                    self.lbl_status.config(text=f"All matching boxes ({skipped_locked}) are locked.")
+                    self.set_status(f"All matching boxes ({skipped_locked}) are locked.")
                     messagebox.showinfo("Replace All", f"Matches were found in {skipped_locked} box(es), but they are all protected by Translation Lock.")
+                elif cross_segment_skipped_count > 0:
+                    self.set_status(f"{cross_segment_skipped_count} cross-segment match(es) skipped to preserve pause boundaries.")
+                    messagebox.showinfo(
+                        "Replace All",
+                        f"{cross_segment_skipped_count} match(es) span across segment boundaries and were skipped to preserve pause boundaries.",
+                    )
+                elif unchanged_matches > 0:
+                    self.set_status(f"No changes needed — {unchanged_matches} match(es) already equal replacement.")
+                    messagebox.showinfo(
+                        "Replace All",
+                        f"'{find_text}' found in {unchanged_matches} box(es), but no changes needed (text already matches replacement).",
+                    )
                 else:
                     messagebox.showinfo("Replace All", f"'{find_text}' not found in current file.")
             elif not self.current_doc and self.current_file_path:

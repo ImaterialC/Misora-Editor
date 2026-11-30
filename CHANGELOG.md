@@ -7,6 +7,24 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.5] — 2026-11-30 (STAB-W1-02 — Internal Stabilization Patch, NOT a Public Release)
+- **Single-File Replace All Hardening (`STAB-EXTRA-01` — `misora.py:on_replace_all`):**
+  - Batch exception safety: `begin_batch(file_path=...)` with `try/except/finally end_batch()`, error catch-and-surface via `logger.exception` + `set_status(is_error=True)` + `messagebox.showerror` (clean Tk callback return, no unhandled propagation).
+  - Transactional per-box mutation: pre-mutation snapshot (`old_sp`, `old_tx`, `box_uid`, `old_seg_texts`), `_replace_box_preserving_segments()` FIRST, re-resolve via `_get_box_uid`, `BoxEditDelta` with `old_seg_texts`/`new_seg_texts`, journal-error rollback via `inject_box(rollback_idx, None, old_tx, seg_texts=old_seg_texts)` using `new_speaker=None`, and `_modified_box_uids` tracking.
+  - No-op guard in `_replace_box_preserving_segments()`: single-segment `new_tx == box.clean_text` and multi-segment `new_seg_texts == orig_seg_cleans` checks prevent phantom deltas.
+  - Defense-in-depth post-replace `new_tx == old_tx and new_seg_texts == old_seg_texts` guard.
+  - Complete status feedback covering all combinations: replaced + locked + cross-segment skipped, all-locked + cross-segment, locked-only, cross-segment-only, unchanged matches ("No changes needed"), and not-found.
+  - Fresh-fetch `for idx in range(len(self.current_doc.boxes))` loop (never stale `enumerate` after `_rebuild_boxes()`).
+- **Micro-Polish #1 (`_snapshot_and_remap_doc_metadata` — `misora.py`):**
+  - Deleted premature 6-line `return True` block inside `if len(new_boxes) != len(old_boxes):` that bypassed `expected_doc` (`ref_doc`) structural-signature verification. Execution now flows to `ref_sigs`/`new_sigs` comparison, catching external disk modification when `new_sigs != ref_sigs` even when `len(new_boxes) == len(ref_boxes) != len(old_boxes)`.
+- **Micro-Polish #2 (`_reload_diverged_entry_from_disk` — `misora.py`):**
+  - Read & parse into local variables FIRST (`new_env = None` before `load_bundle_story()`; non-bundle `decoded` and `v2_doc` before entry mutation); register `new_jp` with `sync_manager` BEFORE pruning old caches or disposing `old_env`.
+  - Exception handler disposes `new_env` if allocated and not yet assigned to entry, guaranteeing `old_env` stays alive and `new_env` never leaks on post-load failure.
+- **Regression Tests & Governance (`tests/test_stab_w1_02_singlefile_replace_undo.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Added `tests/test_stab_w1_02_singlefile_replace_undo.py` (7 regression tests in 1 `TestCase` class with shared `MisoraApp` root).
+  - Updated `__init__.__version__` (`1.4.15.5`), `AGENTS.md` §8, `PROJECT_STATE.md` (next planned work -> `STAB-W1-03` `MAP-016`/`MAP-065`), and `docs/project/OPEN_ISSUES.md` (`STAB-EXTRA-01` resolved).
+- **Verification:** `countTestCases() == 552`; targeted 9-suite gate `72/72 OK` (`7/7` in `10.363s` + `65/65` in `83.408s`); monolithic `unittest discover -s tests` cleared `549` tests (`508 PASS + 35 SKIP + 4 FAIL + 2 ERROR`, `0` `Tcl_AsyncDelete`, `0` `0x80000003` aborts) before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` on trailing `test_v15_s11e_polish_splash_menu_tooltips` (which passed `100%` in the targeted gate).
+
 ## [1.4.15.4] — 2026-11-30 (STAB-W1-01 — Internal Stabilization Patch, NOT a Public Release)
 - **Multi-File Replace All Lock Safety & JP-Key Remap (`MAP-011` — `misora.py`):**
   - Synchronizes active-tab state via `_save_active_document_state()` prior to scanning and normalizes open-document candidate matching (`os.path.normcase(os.path.abspath(...))`), while preserving the `BUG-24` `"Unsaved Changes in Open Files"` guard on dirty open documents.

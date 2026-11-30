@@ -222,6 +222,6 @@ Consolidated from the 25-artifact Post-T-04 audit in `ImaterialC/Misora-Referenc
 
 | ID | Sev | Evidence | Target | Summary |
 |---|---|---|---|---|
-| **STAB-EXTRA-01** | P2-P3 | `SOURCE-OBSERVED + NEEDS-REPRO` | `misora.py:15268-15315` | Single-file Replace All silent error/sync edge cases. |
+| **STAB-EXTRA-01** | P2-P3 | `SOURCE-OBSERVED → RESOLVED` (`STAB-W1-02` `2026-11-30`) | `misora.py:on_replace_all, _replace_box_preserving_segments` | **RESOLVED:** Hardened single-file Replace All with batch exception safety (`try/finally end_batch`), transactional per-box mutation with journal-error rollback, multi-segment preservation via `_replace_box_preserving_segments`, no-op guard, `_modified_box_uids` tracking, and complete status feedback (locked/cross-segment/unchanged/not-found). Verified by `test_stab_w1_02_singlefile_replace_undo` (`7/7 PASS`). |
 | **STAB-EXTRA-02** | P3 | `SOURCE-OBSERVED + NEEDS-REPRO` | `misora.py:3090-3092` | `misora_config.json.tmp` orphan cleanup edge case. |
 | **STAB-EXTRA-03** | P4 | `SOURCE-OBSERVED` (`DEC-20`) | `misora.py:22447-22450` | No-op `finally` block (verification-only, `DEC-20`). |
