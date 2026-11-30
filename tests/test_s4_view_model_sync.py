@@ -11,6 +11,7 @@ TDD tests verifying:
 All tests use the HeadlessApp fixture established by prior slices (S1–S3).
 """
 
+import gc
 import sys
 import os
 import types
@@ -134,6 +135,9 @@ class S4TestBase(unittest.TestCase):
             self.root.destroy()
         except Exception:
             pass
+        self.app = None
+        self.root = None
+        gc.collect()
 
     def _make_mock_doc_with_boxes(self, n: int = 3):
         """Return a minimal stub StoryDocument with n dialogue boxes."""

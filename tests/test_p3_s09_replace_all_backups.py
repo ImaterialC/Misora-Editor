@@ -27,6 +27,7 @@ Regression Guards (MUST PASS both before and after patch):
 - Guard 2: Open document key finder normalizes paths across Windows casing.
 """
 
+import gc
 import os
 import shutil
 import sys
@@ -166,6 +167,7 @@ class TestP3S09ReplaceAllBackups(unittest.TestCase):
         misora.CONFIG_PATH = self.orig_config_path
         if self.tmp_dir.exists():
             shutil.rmtree(self.tmp_dir, ignore_errors=True)
+        gc.collect()
 
     # =========================================================================
     # DEFECT PROBES (MUST FAIL BEFORE PATCH, PASS AFTER PATCH)

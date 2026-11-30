@@ -13,6 +13,7 @@ TDD tests verifying:
 All tests use temporary directories and headless app fixtures without GUI popups.
 """
 
+import gc
 import sys
 import os
 import shutil
@@ -136,7 +137,10 @@ class S5TestBase(unittest.TestCase):
             self.root.destroy()
         except Exception:
             pass
+        self.app = None
+        self.root = None
         shutil.rmtree(self.temp_dir, ignore_errors=True)
+        gc.collect()
 
 
 # ===========================================================================

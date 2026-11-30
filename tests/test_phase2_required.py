@@ -50,6 +50,8 @@ class TestPhase2Required(unittest.TestCase):
 
     def setUp(self):
         self.tmp_dir = Path(tempfile.mkdtemp(prefix="p2req_"))
+        self._orig_config_path = misora_app.CONFIG_PATH
+        misora_app.CONFIG_PATH = self.tmp_dir / "misora_config_test.json"
         # Mock all dialogs globally for headless testing
         self._patches = [
             patch.object(misora_app.messagebox, "askyesno", return_value=True),
@@ -75,6 +77,7 @@ class TestPhase2Required(unittest.TestCase):
             except Exception:
                 pass
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
+        misora_app.CONFIG_PATH = self._orig_config_path
 
     # ------------------------------------------------------------------ #
     # Required test: copy→paste INSERT produces the expected boxes/speakers
@@ -437,6 +440,8 @@ class TestPhase2RequiredNoFixture(unittest.TestCase):
 
     def setUp(self):
         self.tmp_dir = Path(tempfile.mkdtemp(prefix="p2req_nofix_"))
+        self._orig_config_path = misora_app.CONFIG_PATH
+        misora_app.CONFIG_PATH = self.tmp_dir / "misora_config_test.json"
         self._patches = [
             patch.object(misora_app.messagebox, "askyesno", return_value=True),
             patch.object(misora_app.messagebox, "showinfo", return_value=None),
@@ -460,6 +465,7 @@ class TestPhase2RequiredNoFixture(unittest.TestCase):
             except Exception:
                 pass
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
+        misora_app.CONFIG_PATH = self._orig_config_path
 
     def test_38_on_box_copy_emits_csif(self):
         """on_box_copy always emits CSIF regardless of fixture presence."""

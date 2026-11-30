@@ -66,6 +66,8 @@ class _BasePhase1Test(unittest.TestCase):
 
     def setUp(self):
         self.tmp_dir = Path(tempfile.mkdtemp(prefix="misora_phase1_test_"))
+        self._orig_config_path = misora_app.CONFIG_PATH
+        misora_app.CONFIG_PATH = self.tmp_dir / "misora_config_test.json"
 
         # Patch every messagebox variant used by misora so they never block.
         self._patches = [
@@ -86,6 +88,7 @@ class _BasePhase1Test(unittest.TestCase):
         for p in self._patches:
             p.stop()
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
+        misora_app.CONFIG_PATH = self._orig_config_path
 
     # ------------------------------------------------------------------
     # Helpers

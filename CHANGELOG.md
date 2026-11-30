@@ -7,6 +7,21 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.2] — 2026-11-30 (STAB-W0-02 — Internal Stabilization Patch, NOT a Public Release)
+- **Tkinter Teardown, Excepthook & Widget-Cycle Fix (`MAP-007`, `MAP-008`, `MAP-009` — `misora.py`):**
+  - Extracted idempotent `_teardown_app_resources()` consolidating duplicated teardown logic from `destroy()` and `_on_root_destroy()` (`MAP-009`), including `_close_splash_safely()`, worker cancellation/bounded join, `after` job sweep, non-interactive child `Toplevel` sweep via `list(self.winfo_children())`, and dialog-reference clearing.
+  - Detaches all `tk.Variable`, `tk.Image`, `tkfont.Font`, and `ImageTk.PhotoImage` attributes + 3 container dicts (`var_log_categories`, `_theme_hex_vars`, `_mtl_drawer_engine_vars`) BEFORE `super().destroy()` on the main Tk thread (`MAP-007`), and breaks dead descendant widget/helper cycles in `destroy()` so `_tkinter.tkapp` finalizes synchronously on the main thread.
+  - `_install_exception_hooks()` captures `weakref.ref(self)` instead of `self` in `_sys_excepthook`; `_teardown_app_resources()` restores `sys.excepthook` to `_prev_excepthook` (`MAP-008`).
+  - `XuatCleanupDialog._on_prog` calls `XuatCleanupDialog._format_scan_progress(processed, total)` (zero `self` capture in `_worker`, `MAP-008`), and `XuatCleanupDialog._on_close(interactive=False)` is idempotent.
+  - `ImportFromXUATDialog._on_close()` pops `var_skip`/`var_scope` from all row lists before `.clear()`; `BatchTranslateDialog.destroy()` cancels `_poll_job` and detaches `var_engine`/`var_scope`/`var_delay` before `super().destroy()`.
+- **Test Hygiene (`MAP-002` — `tests/`):**
+  - Added `CONFIG_PATH` isolation to all `TestCase` classes in `test_phase1_manual_verification.py` and `test_phase2_required.py`.
+  - Added `gc.collect()` (and `self.app = None` / `self.root = None` where missing) in `tearDown()` of the 4 raw-`tk.Tk()` modules (`test_s4_view_model_sync.py`, `test_s5_bulk_replace_safety.py`, `test_p3_s03_binary_v2.py`, `test_p3_s09_replace_all_backups.py`).
+  - Added `tests/test_stab_w0_02_teardown_lifecycle.py` (9 hardened regression tests).
+- **Documentation (`MAP-001`, `MAP-005`):**
+  - `MAP-001` (`Tcl_AsyncDelete` diagnostic watch): `CONFIRMED → RESOLVED`; `MAP-005` (`04_priority_watch_audit.md` erratum `C-18`): `RECONCILED-DOC-ERRATUM` (zero Repo B edits).
+- **Verification:** `countTestCases() == 525`; `N = 5` consecutive isolated monolithic `unittest discover -s tests` runs completed cleanly (`485 PASS + 35 SKIP + 3 FAIL + 2 ERROR`, `0` `Tcl_AsyncDelete`, `0` `Tk_GetPixmap`, `0` `0x80000003` aborts; remaining debt is strictly missing `storydata_1001005.unity3d` fixture).
+
 ## [1.4.15.1] — 2026-11-29 (STAB-W0-01 — Internal Stabilization Patch, NOT a Public Release)
 - **Test Hygiene & Version Activation (`__init__.py`, `misora_config.default.json`, `tests/`):**
   - Activated 4-part internal stabilization version `"1.4.15.1"` in root `__init__.py` and updated 4-part version regex/derived-parity checks across `test_phase4_import_export_preview.py`, `test_p3_s02_hygiene.py`, `test_v15_s08_release_gate_stress.py`, and `test_v15_s11e_polish_splash_menu_tooltips.py` (with zero production functional changes).

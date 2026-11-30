@@ -5,6 +5,7 @@ Scope: BUG-01, BUG-03, BUG-04, BUG-09.
 """
 
 import base64
+import gc
 import hashlib
 import os
 import shutil
@@ -47,6 +48,7 @@ class TestP3S03BinaryV2(unittest.TestCase):
             self.root = None
         misora.CONFIG_PATH = self.orig_config_path
         self.tmp_dir.cleanup()
+        gc.collect()
 
     # =========================================================================
     # DEFECT PROBES (MUST FAIL BEFORE PATCH, PASS AFTER PATCH)
