@@ -1,6 +1,6 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-11-30 STAB-W0-03 on `v1.4.15.3` (internal stabilization), base HEAD `9e6f929ef3104f046de953e4e33630d7509b4252`<br>
+**Last reconciled:** 2026-11-30 `PRE-W1-DOCS` (`DEC-17..21`) on `v1.4.15.3` (`f8b8592b6f538b7d274a1dd342e787d32026dced`, post-`STAB-W0-03` + N-4)<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
 **Current version:** `1.4.15.3` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
@@ -59,4 +59,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned work
 
-**Next planned work: `PRE-W1-DOCS` (`DEC-17..21` — documentation governance & architecture refresh before Wave 1) — NOT AUTHORIZED for code edits.** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Next planned work: `STAB-W1-01` (`MAP-010`, `MAP-011` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
