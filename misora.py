@@ -13975,6 +13975,289 @@ class MisoraApp(tk.Tk):
     # -------------------------------------------------------------------------
     # Save & Patch Actions (Byte-Exact In-Place Repack)
     # -------------------------------------------------------------------------
+    @staticmethod
+    def _box_structural_signature(
+        box: Any,
+        text_override: Optional[str] = None,
+    ) -> Tuple[str, str, int, str, Tuple[int, ...]]:
+        """Build per-box structural identity signature (MAP-011 / DEC-21)."""
+        kind = str(getattr(box, "kind", "") or "")
+        speaker = str(getattr(box, "speaker", "") or "")
+        segs = getattr(box, "segs", None) or []
+        seg_count = len(segs)
+        text_val = getattr(box, "clean_text", "") if text_override is None else text_override
+        cmd_ids = tuple(
+            int(seg.record.cmd_id)
+            for seg in segs
+            if getattr(seg, "record", None) is not None
+        )
+        return (kind, speaker, seg_count, text_val, cmd_ids)
+
+    @classmethod
+    def _build_doc_structural_signatures(
+        cls,
+        doc: Any,
+        text_overrides: Optional[Dict[int, str]] = None,
+    ) -> List[Tuple[str, str, int, str, Tuple[int, ...]]]:
+        """Return ordered per-box structural signatures for a StoryDocument (MAP-011)."""
+        if not doc or not getattr(doc, "boxes", None):
+            return []
+        overrides = text_overrides or {}
+        return [
+            cls._box_structural_signature(box, text_override=overrides.get(i))
+            for i, box in enumerate(doc.boxes)
+        ]
+
+    def _snapshot_and_remap_doc_metadata(
+        self,
+        old_doc: Any,
+        old_entry: Optional[Dict[str, Any]],
+        new_doc: Any,
+        expected_doc: Optional[Any] = None,
+        allow_unlocked_mismatch: bool = False,
+    ) -> Tuple[bool, Set[int], Dict[int, str], Set[int], str]:
+        """Verify structural box identity and remap locks, JP keys, and modified UIDs (MAP-011).
+
+        len(new_doc.boxes) == len(old_doc.boxes) is ONLY a necessary pre-check, never
+        sufficient proof of identity. Requires full ordered structural signature parity
+        (allowing ordinal tie-breaking only when the full box sequence is unchanged)
+        alongside get_document_stable_locks() / restore_stable_locks().
+        Returns (ok, new_locked_uids, new_jp_by_uid, new_modified_uids, error_reason).
+        """
+        entry = old_entry if isinstance(old_entry, dict) else {}
+        old_locked_uids = set(entry.get("locked_box_uids", set()) or ())
+        old_jp_by_uid = dict(entry.get("original_jp_by_uid", {}) or {})
+        old_modified_uids = set(entry.get("modified_box_uids", set()) or ())
+
+        new_boxes = getattr(new_doc, "boxes", None) or []
+        if old_doc is None:
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        old_boxes = getattr(old_doc, "boxes", None) or []
+        ref_doc = expected_doc if expected_doc is not None else old_doc
+        ref_boxes = getattr(ref_doc, "boxes", None) or []
+
+        stable_locks = get_document_stable_locks(old_doc, old_locked_uids, old_jp_by_uid)
+
+        if len(new_boxes) != len(ref_boxes):
+            return False, set(), {}, set(), f"box count mismatch ({len(new_boxes)} != {len(ref_boxes)})"
+
+        if len(new_boxes) != len(old_boxes):
+            if old_locked_uids or not allow_unlocked_mismatch:
+                return False, set(), {}, set(), f"box count mismatch ({len(new_boxes)} != {len(old_boxes)})"
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        ref_sigs = self._build_doc_structural_signatures(ref_doc)
+        new_sigs = self._build_doc_structural_signatures(new_doc)
+
+        if new_sigs != ref_sigs:
+            if old_locked_uids or expected_doc is not None or not allow_unlocked_mismatch:
+                if sorted(new_sigs) == sorted(ref_sigs):
+                    reason = "boxes reordered or swapped on disk"
+                else:
+                    old_sigs = self._build_doc_structural_signatures(old_doc)
+                    locked_ambiguous = any(
+                        old_sigs.count(old_sigs[i]) > 1 or new_sigs.count(old_sigs[i]) > 1
+                        for i, b in enumerate(old_boxes)
+                        if _get_box_uid(b) in old_locked_uids
+                    )
+                    reason = (
+                        "ambiguous duplicate locked box under changed layout"
+                        if locked_ambiguous
+                        else "structural box signature mismatch"
+                    )
+                return False, set(), {}, set(), reason
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        if not old_locked_uids and allow_unlocked_mismatch:
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        for i, old_box in enumerate(old_boxes):
+            old_uid = _get_box_uid(old_box)
+            if old_uid is not None and old_uid in old_locked_uids:
+                if self._box_structural_signature(new_boxes[i]) != self._box_structural_signature(old_box):
+                    return False, set(), {}, set(), f"locked box {i} changed content or structure"
+
+        new_locked_uids: Set[int] = set()
+        new_jp_by_uid: Dict[int, str] = {}
+        new_modified_uids: Set[int] = set()
+
+        for i, new_box in enumerate(new_boxes):
+            new_uid = _get_box_uid(new_box)
+            if new_uid is None:
+                continue
+            old_box = old_boxes[i]
+            old_uid = _get_box_uid(old_box)
+            if old_uid is not None and old_uid in old_locked_uids:
+                new_locked_uids.add(new_uid)
+            if old_uid is not None and old_uid in old_modified_uids:
+                new_modified_uids.add(new_uid)
+            if old_uid is not None and old_uid in old_jp_by_uid:
+                new_jp_by_uid[new_uid] = old_jp_by_uid[old_uid]
+            else:
+                new_jp_by_uid[new_uid] = new_box.clean_text
+
+        if stable_locks:
+            verified_uids, unresolved = restore_stable_locks(new_doc, stable_locks, new_jp_by_uid)
+            if unresolved or verified_uids != new_locked_uids:
+                return False, set(), {}, set(), "stable lock verification failed"
+
+        return True, new_locked_uids, new_jp_by_uid, new_modified_uids, ""
+
+    def _reload_diverged_entry_from_disk(self, file_path: Path, entry: Dict[str, Any]) -> bool:
+        """Reload an inactive diverged open_documents entry from disk without switching tabs (DEC-21)."""
+        try:
+            old_doc = entry.get("doc")
+            old_env = entry.get("env")
+            old_jp = entry.get("original_jp_by_uid", {})
+            old_uids = list(old_jp.keys()) if isinstance(old_jp, dict) else []
+            if hasattr(self, "_prune_document_caches"):
+                self._prune_document_caches(file_path, old_doc, extra_uids=old_uids)
+            if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+                meta_key = self._norm_meta_path_key(file_path)
+                if meta_key:
+                    self._original_metadata_by_path.pop(meta_key, None)
+
+            if entry.get("is_bundle", False):
+                b_doc, b_env, b_obj, _ = load_bundle_story(file_path)
+                if old_env is not None and old_env is not b_env:
+                    dispose_unity_env(old_env)
+                new_jp = {
+                    _get_box_uid(b): b.clean_text
+                    for b in (getattr(b_doc, "boxes", None) or [])
+                    if _get_box_uid(b) is not None
+                }
+                sync_mgr = getattr(self, "sync_manager", None)
+                if sync_mgr is not None:
+                    if hasattr(sync_mgr, "register_jp_keys"):
+                        sync_mgr.register_jp_keys(new_jp)
+                    elif hasattr(sync_mgr, "register_jp_key"):
+                        for b_uid, jp_txt in new_jp.items():
+                            sync_mgr.register_jp_key(b_uid, jp_txt)
+                entry["doc"] = b_doc
+                entry["env"] = b_env
+                entry["obj"] = b_obj
+                entry["plain_text"] = ""
+                entry["dirty"] = False
+                entry["stale_disk_diverged"] = False
+                entry["boxes_count"] = len(b_doc.boxes)
+                entry["locked_box_uids"] = set()
+                entry["modified_box_uids"] = set()
+                entry["original_jp_by_uid"] = dict(new_jp)
+                entry["current_box_idx"] = 0
+                entry["is_box0_active"] = False
+                self._record_saved_checkpoint(file_path, b_doc, "")
+                self._refresh_opened_files_list()
+                return True
+
+            decoded = read_text_file_strictly(file_path)
+            if old_env is not None:
+                dispose_unity_env(old_env)
+            entry["encoding"] = decoded.encoding
+            entry["has_bom"] = decoded.has_bom
+            entry["newline"] = decoded.newline
+            if decoded.text.startswith("#!priconne-story"):
+                v2_doc = StoryDocument.from_v2_text(decoded.text)
+                new_jp = {
+                    _get_box_uid(b): b.clean_text
+                    for b in (getattr(v2_doc, "boxes", None) or [])
+                    if _get_box_uid(b) is not None
+                }
+                sync_mgr = getattr(self, "sync_manager", None)
+                if sync_mgr is not None:
+                    if hasattr(sync_mgr, "register_jp_keys"):
+                        sync_mgr.register_jp_keys(new_jp)
+                    elif hasattr(sync_mgr, "register_jp_key"):
+                        for b_uid, jp_txt in new_jp.items():
+                            sync_mgr.register_jp_key(b_uid, jp_txt)
+                entry["doc"] = v2_doc
+                entry["env"] = None
+                entry["obj"] = None
+                entry["plain_text"] = ""
+                entry["boxes_count"] = len(v2_doc.boxes)
+                entry["original_jp_by_uid"] = dict(new_jp)
+                self._record_saved_checkpoint(file_path, v2_doc, "")
+            else:
+                entry["doc"] = None
+                entry["env"] = None
+                entry["obj"] = None
+                entry["plain_text"] = decoded.text
+                entry["boxes_count"] = 0
+                entry["original_jp_by_uid"] = {}
+                self._record_saved_checkpoint(file_path, None, decoded.text)
+            entry["dirty"] = False
+            entry["stale_disk_diverged"] = False
+            entry["locked_box_uids"] = set()
+            entry["modified_box_uids"] = set()
+            entry["current_box_idx"] = 0
+            entry["is_box0_active"] = False
+            self._refresh_opened_files_list()
+            return True
+        except Exception as ex_reload:
+            self.logger.exception(f"Failed reloading diverged file '{file_path.name}':", ex_reload)
+            messagebox.showerror("Reload Failed", f"Failed to reload '{file_path.name}' from disk:\n{ex_reload}")
+        return False
+
+    def _handle_stale_disk_diverged_before_save(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+    ) -> Tuple[bool, bool]:
+        """Enforce DEC-21 save guard before DEC-18 or disk write when stale_disk_diverged is set.
+
+        Returns (proceed_with_save, restore_flag_if_save_fails).
+        """
+        if not isinstance(entry, dict) or not entry.get("stale_disk_diverged", False):
+            return True, False
+
+        ans = messagebox.askyesnocancel(
+            "Disk Copy Diverged",
+            f"'{file_path.name}' was updated on disk, but reloading its in-memory cache failed.\n\n"
+            "Yes: Reload from Disk (discard stale in-memory state)\n"
+            "No: Overwrite Disk with Stale Memory\n"
+            "Cancel: Abort Save",
+            default=messagebox.CANCEL,
+            icon=messagebox.WARNING,
+        )
+        if ans is None:
+            return False, False
+        if ans:
+            if is_active:
+                old_doc = entry.get("doc")
+                self.open_file(file_path, reload_from_disk=True)
+                matched_k = self._find_open_doc_key(file_path)
+                if matched_k and matched_k in self.open_documents:
+                    reloaded_entry = self.open_documents[matched_k]
+                    if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
+                        reloaded_entry["stale_disk_diverged"] = False
+            else:
+                self._reload_diverged_entry_from_disk(file_path, entry)
+            return False, False
+
+        entry["stale_disk_diverged"] = False
+        return True, True
+
     def on_save(self) -> bool:
         """Repack and save the active file in-place, with optional XUAT dictionary sync.
 
@@ -13986,9 +14269,17 @@ class MisoraApp(tk.Tk):
             return False
 
         self._flush_quick_edit_session()
+        cur_p = Path(self.current_file_path).resolve()
+        matched_k = self._find_open_doc_key(cur_p)
+        active_entry = self.open_documents.get(matched_k) if matched_k else None
+        proceed_save, restore_stale_on_fail = self._handle_stale_disk_diverged_before_save(
+            cur_p, active_entry, is_active=True
+        )
+        if not proceed_save:
+            return False
+
         try:
             backup_dir = self._get_backup_dir()
-            cur_p = Path(self.current_file_path).resolve()
 
             if not self.is_bundle_file and not self.current_doc:
                 if self.current_file_path.is_file() and backup_dir:
@@ -14130,6 +14421,8 @@ class MisoraApp(tk.Tk):
             return True
 
         except Exception as e:
+            if restore_stale_on_fail and isinstance(active_entry, dict):
+                active_entry["stale_disk_diverged"] = True
             self.logger.exception(f"Save/Patch failed for '{self.current_file_path}':", e)
             messagebox.showerror("Save Failed", f"Failed to repack or save:\n{e}")
             return False
@@ -14202,6 +14495,12 @@ class MisoraApp(tk.Tk):
             return False
 
         entry = self.open_documents[matched_k]
+        proceed_save, restore_stale_on_fail = self._handle_stale_disk_diverged_before_save(
+            cur_p, entry, is_active=False
+        )
+        if not proceed_save:
+            return False
+
         backup_dir = self._get_backup_dir()
         modified_uids = set(entry.get("modified_box_uids", set()))
 
@@ -14211,6 +14510,8 @@ class MisoraApp(tk.Tk):
                 obj = entry.get("obj")
                 doc = entry.get("doc")
                 if not doc:
+                    if restore_stale_on_fail and isinstance(entry, dict):
+                        entry["stale_disk_diverged"] = True
                     return False
                 if cur_p.is_file() and backup_dir:
                     bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
@@ -14274,6 +14575,8 @@ class MisoraApp(tk.Tk):
             self._refresh_opened_files_list()
             return True
         except Exception as exc:
+            if restore_stale_on_fail and isinstance(entry, dict):
+                entry["stale_disk_diverged"] = True
             self.logger.exception(f"Failed saving document entry '{cur_p}':", exc)
             return False
 
@@ -15096,6 +15399,71 @@ class MisoraApp(tk.Tk):
             res = res[:start] + replacement + res[end:]
         return res, len(matches)
 
+    def _replace_box_preserving_segments(
+        self,
+        doc: Any,
+        box_index: int,
+        matcher: Callable[[str], List[Any]],
+        replace_text: str,
+        is_regex: bool = False,
+        ignore_ws: bool = False,
+        regex_pattern: Optional[re.Pattern] = None,
+    ) -> Tuple[bool, int, bool]:
+        """Replace matches in a box while preserving multi-segment pause boundaries (MAP-011 / STAB-W1-02).
+
+        When len(box.segs) > 1, applies replacement independently per segment and passes
+        uniform clean/XUAT seg_texts to doc.inject_box(). If matcher hits box.clean_text
+        across a segment boundary with 0 per-segment hits, skips that boundary-spanning
+        match so pause boundaries are never flattened.
+        Returns (modified, replacements_applied, skipped_cross_segment).
+        """
+        box = doc.boxes[box_index]
+        flat_matches = matcher(box.clean_text)
+        if not flat_matches:
+            return False, 0, False
+
+        segs = getattr(box, "segs", None) or []
+        if len(segs) <= 1:
+            new_tx, hits = self._apply_compiled_replacement(
+                box.clean_text,
+                matcher,
+                replace_text,
+                is_regex=is_regex,
+                ignore_ws=ignore_ws,
+                count=0,
+                regex_pattern=regex_pattern,
+            )
+            if hits <= 0:
+                return False, 0, False
+            doc.inject_box(box_index, None, new_tx)
+            return True, hits, False
+
+        new_seg_texts: List[str] = []
+        total_seg_hits = 0
+        for seg in segs:
+            seg_clean = game_to_xuat(seg.text)
+            new_seg_tx, seg_hits = self._apply_compiled_replacement(
+                seg_clean,
+                matcher,
+                replace_text,
+                is_regex=is_regex,
+                ignore_ws=ignore_ws,
+                count=0,
+                regex_pattern=regex_pattern,
+            )
+            if seg_hits > 0:
+                new_seg_texts.append(new_seg_tx)
+                total_seg_hits += seg_hits
+            else:
+                new_seg_texts.append(seg_clean)
+
+        if total_seg_hits <= 0:
+            return False, 0, True
+
+        new_flat_text = "".join(new_seg_texts)
+        doc.inject_box(box_index, None, new_flat_text, seg_texts=new_seg_texts)
+        return True, total_seg_hits, False
+
     def _confirm_closed_files_for_op(self, op: Any, is_undo: bool = True) -> bool:
         """Prompt before modifying closed files on disk during Undo/Redo (BUG-24 / AGENTS.md §16)."""
         if not op or not hasattr(op, "deltas"):
@@ -15358,7 +15726,8 @@ class MisoraApp(tk.Tk):
                 else:
                     messagebox.showinfo("Replace All", f"'{find_text}' not found in current file.")
         else:
-            # Multi-file Replace All
+            # Multi-file Replace All (MAP-010 / MAP-011 / DEC-21)
+            self._save_active_document_state()
             target_roots: List[Path] = []
             if scope == "folder":
                 fp = self.folder_path_var.get().strip() or (str(self.selected_search_folder) if self.selected_search_folder else "")
@@ -15379,31 +15748,36 @@ class MisoraApp(tk.Tk):
             inc_bdl = bool(getattr(self, "var_inc_bundles", None) and self.var_inc_bundles.get())
             inc_txt = bool(getattr(self, "var_inc_text", None) and self.var_inc_text.get()) if getattr(self, "var_inc_text", None) is not None else True
 
-            seen_paths: Set[Path] = set()
+            seen_paths: Set[str] = set()
             candidate_files: List[Path] = []
             for root in target_roots:
                 root_p = Path(root).resolve()
                 if root_p.is_file():
-                    if root_p not in seen_paths:
-                        seen_paths.add(root_p)
+                    norm_fp = os.path.normcase(os.path.abspath(str(root_p)))
+                    if norm_fp not in seen_paths:
+                        seen_paths.add(norm_fp)
                         candidate_files.append(root_p)
                 elif root_p.is_dir():
                     if inc_bdl:
                         for pat in ("*.unity3d", "*.asset"):
                             for f in root_p.rglob(pat):
                                 fp = f.resolve()
-                                if fp not in seen_paths and fp.is_file():
-                                    seen_paths.add(fp)
+                                norm_fp = os.path.normcase(os.path.abspath(str(fp)))
+                                if norm_fp not in seen_paths and fp.is_file():
+                                    seen_paths.add(norm_fp)
                                     candidate_files.append(fp)
                     if inc_txt:
                         for f in root_p.rglob("*.txt"):
                             fp = f.resolve()
-                            if fp not in seen_paths and fp.is_file():
-                                seen_paths.add(fp)
+                            norm_fp = os.path.normcase(os.path.abspath(str(fp)))
+                            if norm_fp not in seen_paths and fp.is_file():
+                                seen_paths.add(norm_fp)
                                 candidate_files.append(fp)
 
+            active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
             matching_files: Dict[Path, int] = {}
             total_matches = 0
+            scan_errors: List[Tuple[str, str]] = []
 
             for cf in candidate_files:
                 try:
@@ -15414,9 +15788,41 @@ class MisoraApp(tk.Tk):
                             open_k = self._find_open_doc_key(cf)
                             locked_uids: Set[int] = set()
                             if open_k and open_k in self.open_documents:
-                                locked_uids = set(self.open_documents[open_k].get("locked_box_uids", set()))
-                            elif open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-                                locked_uids = set(getattr(self, "_locked_box_uids", set()))
+                                entry = self.open_documents[open_k]
+                                old_doc = entry.get("doc")
+                                old_locked_uids = set(entry.get("locked_box_uids", set()) or ())
+                                is_entry_dirty = bool(entry.get("dirty", False)) or (
+                                    open_k == active_k and bool(getattr(self, "is_dirty", False))
+                                )
+                                if old_doc is not None and old_locked_uids:
+                                    if not is_entry_dirty:
+                                        ok, target_locked_uids, _, _, err_reason = self._snapshot_and_remap_doc_metadata(
+                                            old_doc, entry, b_doc
+                                        )
+                                        if not ok:
+                                            scan_errors.append((str(cf), f"Locked box verification failed: {err_reason}"))
+                                            if getattr(self, "logger", None):
+                                                self.logger.warning(
+                                                    "Search",
+                                                    f"Skipped '{cf}' during Replace All scan: {err_reason}",
+                                                )
+                                            continue
+                                        locked_uids = target_locked_uids
+                                    else:
+                                        old_boxes = getattr(old_doc, "boxes", None) or []
+                                        disk_boxes = getattr(b_doc, "boxes", None) or []
+                                        if len(old_boxes) == len(disk_boxes):
+                                            for i, ob in enumerate(old_boxes):
+                                                ouid = _get_box_uid(ob)
+                                                if ouid in old_locked_uids and (
+                                                    self._box_structural_signature(disk_boxes[i])
+                                                    == self._box_structural_signature(ob)
+                                                ):
+                                                    duid = _get_box_uid(disk_boxes[i])
+                                                    if duid is not None:
+                                                        locked_uids.add(duid)
+                            elif open_k is not None and open_k == active_k:
+                                locked_uids = set(getattr(self, "_locked_box_uids", set()) or ())
 
                             c = 0
                             for box in b_doc.boxes:
@@ -15436,11 +15842,22 @@ class MisoraApp(tk.Tk):
                         if c > 0:
                             matching_files[cf] = c
                             total_matches += c
-                except Exception:
-                    pass
+                except Exception as scan_ex:
+                    scan_errors.append((str(cf), str(scan_ex)))
+                    if getattr(self, "logger", None):
+                        self.logger.warning("Search", f"Failed scanning '{cf}' during Replace All: {scan_ex}")
 
             if not matching_files:
-                messagebox.showinfo("Replace All", f"No matches for '{find_text}' found across {len(candidate_files)} files.")
+                no_match_msg = f"No matches for '{find_text}' found across {len(candidate_files)} files."
+                if scan_errors:
+                    err_lines = "\n".join(f"  • {Path(p).name}: {err}" for p, err in scan_errors[:5])
+                    if len(scan_errors) > 5:
+                        err_lines += f"\n  ... and {len(scan_errors) - 5} more (see log)"
+                    no_match_msg += f"\n\nSkipped/unreadable file(s) ({len(scan_errors)}):\n{err_lines}"
+                    self.lbl_status.config(
+                        text=f"Replace All: 0 matches ({len(scan_errors)} file(s) skipped/failed)."
+                    )
+                messagebox.showinfo("Replace All", no_match_msg)
                 return
 
             # Refuse/prompt before overwriting dirty open documents (BUG-24)
@@ -15448,7 +15865,7 @@ class MisoraApp(tk.Tk):
             for fp in matching_files:
                 open_k = self._find_open_doc_key(fp)
                 if open_k and open_k in self.open_documents:
-                    is_active_dirty = (open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None) and getattr(self, "is_dirty", False))
+                    is_active_dirty = (open_k == active_k and getattr(self, "is_dirty", False))
                     if self.open_documents[open_k].get("dirty", False) or is_active_dirty:
                         dirty_open.append(open_k)
 
@@ -15470,9 +15887,17 @@ class MisoraApp(tk.Tk):
                 f"Replace All across multiple files:\n\n"
                 f"Search query: '{find_text}'\n"
                 f"Replacement:  '{replace_text}'\n\n"
-                f"Found ~{total_matches} match(es) across {len(matching_files)} file(s).\n\n"
-                f"Proceed with replacement?"
+                f"Found ~{total_matches} match(es) across {len(matching_files)} file(s)."
             )
+            if scan_errors:
+                err_lines = "\n".join(f"  • {Path(p).name}: {err}" for p, err in scan_errors[:5])
+                if len(scan_errors) > 5:
+                    err_lines += f"\n  ... and {len(scan_errors) - 5} more (see log)"
+                confirm_msg += (
+                    f"\n\nWarning: {len(scan_errors)} file(s) failed scan/verification and will be skipped:\n"
+                    f"{err_lines}"
+                )
+            confirm_msg += "\n\nProceed with replacement?"
             ans = messagebox.askyesno(
                 "Confirm Multi-File Replace All",
                 confirm_msg,
@@ -15484,6 +15909,11 @@ class MisoraApp(tk.Tk):
 
             replaced_files_count = 0
             per_file_deltas: List[Any] = []
+            replace_errors: List[Tuple[str, str]] = []
+            refresh_errors: List[Tuple[str, str]] = []
+            cross_segment_skipped_count = 0
+            pre_replace_snapshots: Dict[Path, Dict[str, Any]] = {}
+            dirty_open_set = set(dirty_open)
 
             for fpath in matching_files:
                 try:
@@ -15494,21 +15924,54 @@ class MisoraApp(tk.Tk):
                             open_k = self._find_open_doc_key(fpath)
                             locked_uids = set()
                             if open_k and open_k in self.open_documents:
-                                locked_uids = set(self.open_documents[open_k].get("locked_box_uids", set()))
-                            elif open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-                                locked_uids = set(getattr(self, "_locked_box_uids", set()))
+                                entry = self.open_documents[open_k]
+                                old_doc = entry.get("doc")
+                                old_locked_uids = set(entry.get("locked_box_uids", set()) or ())
+                                old_jp_by_uid = dict(entry.get("original_jp_by_uid", {}) or {})
+                                old_modified_uids = set(entry.get("modified_box_uids", set()) or {})
+                                was_dirty = open_k in dirty_open_set
+                                if old_doc is not None:
+                                    if old_locked_uids or not was_dirty:
+                                        ok, mapped_locked_uids, _, _, err_reason = self._snapshot_and_remap_doc_metadata(
+                                            old_doc, entry, doc, allow_unlocked_mismatch=was_dirty
+                                        )
+                                        if not ok:
+                                            replace_errors.append((str(fpath), f"Aborted ({err_reason})"))
+                                            if getattr(self, "logger", None):
+                                                self.logger.warning(
+                                                    "Search",
+                                                    f"Aborted Replace All for '{fpath}': {err_reason}",
+                                                )
+                                            continue
+                                        locked_uids = mapped_locked_uids
+                                    pre_replace_snapshots[open_k] = {
+                                        "doc": old_doc,
+                                        "locked_box_uids": old_locked_uids,
+                                        "original_jp_by_uid": old_jp_by_uid,
+                                        "modified_box_uids": old_modified_uids,
+                                        "was_dirty": was_dirty,
+                                    }
+                            elif open_k is not None and open_k == active_k:
+                                locked_uids = set(getattr(self, "_locked_box_uids", set()) or ())
 
                             modified = False
-                            for idx, box in enumerate(doc.boxes):
-                                b_uid = _get_box_uid(box)
+                            for idx, _box in enumerate(doc.boxes):
+                                b_uid = _get_box_uid(_box)
                                 if b_uid is not None and b_uid in locked_uids:
                                     continue
-                                if matcher(box.clean_text):
-                                    new_box_tx, _ = self._apply_compiled_replacement(
-                                        box.clean_text, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
-                                    )
-                                    doc.inject_box(idx, None, new_box_tx)
+                                box_mod, _, skipped_cross = self._replace_box_preserving_segments(
+                                    doc,
+                                    idx,
+                                    matcher,
+                                    replace_text,
+                                    is_regex=use_regex,
+                                    ignore_ws=ignore_ws,
+                                )
+                                if skipped_cross:
+                                    cross_segment_skipped_count += 1
+                                if box_mod:
                                     modified = True
+
                             if modified:
                                 bak_dir = self._get_backup_dir()
                                 orig_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="orig")
@@ -15518,6 +15981,9 @@ class MisoraApp(tk.Tk):
 
                                 mod_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="mod")
                                 shutil.copy2(fpath, mod_bak_path)
+
+                                if open_k and open_k in pre_replace_snapshots:
+                                    pre_replace_snapshots[open_k]["expected_doc"] = doc
 
                                 per_file_deltas.append((str(fpath), str(orig_bak_path), str(mod_bak_path), True))
                                 replaced_files_count += 1
@@ -15547,7 +16013,9 @@ class MisoraApp(tk.Tk):
                             per_file_deltas.append((str(fpath), old_txt, new_txt))
                             replaced_files_count += 1
                 except Exception as ex:
-                    self.logger.error("Search", f"Failed replacing in {fpath}: {ex}")
+                    replace_errors.append((str(fpath), str(ex)))
+                    if getattr(self, "logger", None):
+                        self.logger.error("Search", f"Failed replacing in {fpath}: {ex}")
 
             # Refresh ALL affected open document caches (including inactive tabs) & do NOT mark disk-saved files dirty
             for item in per_file_deltas:
@@ -15560,27 +16028,102 @@ class MisoraApp(tk.Tk):
                     if is_bdl:
                         try:
                             b_doc, b_env, b_obj, _ = load_bundle_story(fp)
+                            snap = pre_replace_snapshots.get(open_k)
+                            old_doc = snap["doc"] if snap else entry.get("doc")
                             old_env = entry.get("env")
+                            old_jp_map = snap["original_jp_by_uid"] if snap else entry.get("original_jp_by_uid", {})
+                            old_uids_set: Set[int] = set()
+                            if isinstance(old_jp_map, dict):
+                                for u in old_jp_map.keys():
+                                    if u is not None:
+                                        old_uids_set.add(u)
+                            if old_doc is not None and getattr(old_doc, "boxes", None):
+                                for ob in old_doc.boxes:
+                                    ou = _get_box_uid(ob)
+                                    if ou is not None:
+                                        old_uids_set.add(ou)
+                            old_uids = list(old_uids_set)
+
+                            expected_doc = snap.get("expected_doc") if snap else None
+                            was_dirty = bool(snap.get("was_dirty")) if snap else False
+                            if snap is not None and old_doc is not None:
+                                remap_ok, new_locked_uids, new_jp_by_uid, new_mod_uids, remap_err = (
+                                    self._snapshot_and_remap_doc_metadata(
+                                        old_doc,
+                                        snap,
+                                        b_doc,
+                                        expected_doc=expected_doc,
+                                        allow_unlocked_mismatch=was_dirty,
+                                    )
+                                )
+                                if not remap_ok:
+                                    raise RuntimeError(f"Post-replace reload verification failed: {remap_err}")
+                            else:
+                                new_locked_uids = set(entry.get("locked_box_uids", set()) or ())
+                                new_jp_by_uid = {
+                                    _get_box_uid(b): b.clean_text
+                                    for b in (getattr(b_doc, "boxes", None) or [])
+                                    if _get_box_uid(b) is not None
+                                }
+                                new_mod_uids = set()
+
+                            has_prune = hasattr(self, "_prune_document_caches")
+                            if has_prune:
+                                self._prune_document_caches(open_k, old_doc, extra_uids=old_uids)
                             if old_env is not None and old_env is not b_env:
                                 dispose_unity_env(old_env)
+
+                            sync_mgr = getattr(self, "sync_manager", None)
+                            if sync_mgr is not None:
+                                if not has_prune and hasattr(sync_mgr, "unregister_jp_keys") and old_uids:
+                                    sync_mgr.unregister_jp_keys(old_uids)
+                                if hasattr(sync_mgr, "register_jp_keys"):
+                                    sync_mgr.register_jp_keys(new_jp_by_uid)
+                                elif hasattr(sync_mgr, "register_jp_key"):
+                                    for b_uid, jp_txt in new_jp_by_uid.items():
+                                        sync_mgr.register_jp_key(b_uid, jp_txt)
+
                             entry["doc"] = b_doc
                             entry["env"] = b_env
                             entry["obj"] = b_obj
                             entry["dirty"] = False
+                            entry["stale_disk_diverged"] = False
+                            entry["boxes_count"] = len(b_doc.boxes)
+                            entry["locked_box_uids"] = set(new_locked_uids)
+                            entry["original_jp_by_uid"] = dict(new_jp_by_uid)
+                            entry["modified_box_uids"] = set(new_mod_uids)
+                            if b_doc.boxes:
+                                entry["current_box_idx"] = max(0, min(int(entry.get("current_box_idx", 0)), len(b_doc.boxes) - 1))
+                            else:
+                                entry["current_box_idx"] = 0
+                                entry["is_box0_active"] = False
                             self._record_saved_checkpoint(open_k, b_doc)
-                            if open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
+                            if open_k == active_k:
                                 self.current_doc = b_doc
                                 self.current_unity_env = b_env
                                 self.current_text_obj = b_obj
                                 self.is_dirty = False
+                                self._locked_box_uids = set(new_locked_uids)
+                                self._original_jp_by_uid = dict(new_jp_by_uid)
+                                self._modified_box_uids = set(new_mod_uids)
+                                self.current_box_idx = entry["current_box_idx"]
+                                self.is_box0_active = bool(entry.get("is_box0_active", False) and b_doc.has_metadata())
+                                if hasattr(self, "_resync_box_indices_from_uids"):
+                                    self._resync_box_indices_from_uids()
                         except Exception as ex_refresh:
-                            self.logger.error("Search", f"Failed refreshing bundle cache for {fp}: {ex_refresh}")
+                            entry["stale_disk_diverged"] = True
+                            refresh_errors.append(
+                                (str(fp), f"Cache refresh failed (stale_disk_diverged): {ex_refresh}")
+                            )
+                            if getattr(self, "logger", None):
+                                self.logger.error("Search", f"Failed refreshing bundle cache for {fp}: {ex_refresh}")
                     else:
                         new_txt = item[2]
                         entry["plain_text"] = new_txt
                         entry["dirty"] = False
+                        entry["stale_disk_diverged"] = False
                         self._record_saved_checkpoint(open_k, None, plain_text=new_txt)
-                        if open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
+                        if open_k == active_k:
                             self._plain_text_content = new_txt
                             self.is_dirty = False
 
@@ -15592,14 +16135,34 @@ class MisoraApp(tk.Tk):
                     )
                 )
 
-            active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
             if active_k and any(Path(it[0]).resolve() == active_k for it in per_file_deltas):
                 self._update_views()
                 self._dirty_state_changed()
 
-            self.lbl_status.config(text=f"Bulk Replace Complete: Updated {replaced_files_count} file(s).")
-            self.logger.info("Search", f"Bulk replaced '{find_text}' -> '{replace_text}' in {replaced_files_count} file(s)")
-            messagebox.showinfo("Replace All Complete", f"Successfully replaced '{find_text}' across {replaced_files_count} file(s).")
+            all_issues = scan_errors + replace_errors + refresh_errors
+            status_msg = f"Bulk Replace Complete: Updated {replaced_files_count} file(s)."
+            summary_msg = f"Successfully replaced '{find_text}' across {replaced_files_count} file(s)."
+            if cross_segment_skipped_count > 0:
+                status_msg += f" ({cross_segment_skipped_count} cross-segment skipped)"
+                summary_msg += (
+                    f"\n\nSkipped {cross_segment_skipped_count} cross-segment match(es) "
+                    f"to preserve pause boundaries."
+                )
+            if all_issues:
+                issue_lines = "\n".join(f"  • {Path(p).name}: {err}" for p, err in all_issues[:8])
+                if len(all_issues) > 8:
+                    issue_lines += f"\n  ... and {len(all_issues) - 8} more (see log)"
+                status_msg += f" | {len(all_issues)} warning(s)/error(s)"
+                summary_msg += f"\n\nWarnings / Errors ({len(all_issues)}):\n{issue_lines}"
+
+            self.lbl_status.config(text=status_msg)
+            if getattr(self, "logger", None):
+                self.logger.info(
+                    "Search",
+                    f"Bulk replaced '{find_text}' -> '{replace_text}' in {replaced_files_count} file(s) "
+                    f"(issues={len(all_issues)}, cross_seg_skipped={cross_segment_skipped_count})",
+                )
+            messagebox.showinfo("Replace All Complete", summary_msg)
 
     # -------------------------------------------------------------------------
     # Undo / Redo Actions (#3A)

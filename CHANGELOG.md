@@ -7,6 +7,22 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.4] — 2026-11-30 (STAB-W1-01 — Internal Stabilization Patch, NOT a Public Release)
+- **Multi-File Replace All Lock Safety & JP-Key Remap (`MAP-011` — `misora.py`):**
+  - Synchronizes active-tab state via `_save_active_document_state()` prior to scanning and normalizes open-document candidate matching (`os.path.normcase(os.path.abspath(...))`), while preserving the `BUG-24` `"Unsaved Changes in Open Files"` guard on dirty open documents.
+  - Extracted shared `_snapshot_and_remap_doc_metadata()` (with `_box_structural_signature()` / `_build_doc_structural_signatures()`) combining ordered per-box structural signatures `(kind, speaker, len(segs), clean_text, cmd_ids)` with `get_document_stable_locks()` / `restore_stable_locks()`: preserves ordinal tie-breaking when the full ordered signature sequence matches 1:1 (legitimate repeated short lines), and aborts replacement safely for any file with box-count mismatch, swapped/reordered layout, or ambiguous duplicate locked boxes.
+  - Extracted shared `_replace_box_preserving_segments()` helper replacing per segment across `box.segs` with uniform `seg_texts=new_seg_texts` passed to `doc.inject_box()`, skipping cross-segment boundary matches (`cross_segment_skipped_count`) without flattening pause boundaries.
+  - Post-write `.unity3d` cache refresh verifies reloaded boxes, remaps `locked_box_uids` and `original_jp_by_uid` to fresh `Record.uid`s, updates `sync_manager` (`register_jp_keys` after `_prune_document_caches()`), and refreshes active tab state + `_resync_box_indices_from_uids()`.
+- **Cache Refresh Failure Guard (`DEC-21` — `misora.py`):**
+  - Sets `entry["stale_disk_diverged"] = True` if post-replace `load_bundle_story()` or verification fails after disk write, and surfaces the error in the completion summary.
+  - Added `_handle_stale_disk_diverged_before_save()` (with `_reload_diverged_entry_from_disk()` supporting both `.unity3d` bundles and `.txt` v2/plain-text files) evaluated FIRST in both `on_save()` and `_save_document_entry()` via `messagebox.askyesnocancel` (*Reload from Disk* / *Overwrite Disk with Stale Memory* / *Cancel*, defaulting to `CANCEL` and returning `False` on Cancel or Reload to preserve `AGENTS.md §6` close/exit invariants).
+- **Per-File Scan Error Visibility (`MAP-010` — `misora.py`):**
+  - Replaced silent `except Exception: pass` in `on_replace_all()` scan loop with `scan_errors` tracking + `self.logger.warning()`, surfacing skipped/unreadable file counts and details in both `"No matches"` and Replace All confirmation/completion dialogs.
+- **Regression Tests & Governance (`tests/test_stab_w1_01_multifile_replace_safety.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Added `tests/test_stab_w1_01_multifile_replace_safety.py` (8 regression tests covering all 7 `STAB-W1-01` scenarios).
+  - Updated `__init__.__version__` (`1.4.15.4`), `AGENTS.md` §8, `PROJECT_STATE.md` (next planned work -> `STAB-W1-02` `STAB-EXTRA-01`), and `docs/project/OPEN_ISSUES.md` (`MAP-010`, `MAP-011` resolved).
+- **Verification:** `countTestCases() == 545`; targeted 8-suite gate `62/62 OK` (`8/8` in `28.452s` + `54/54` in `117.314s`, `skipped=5`); monolithic `unittest discover -s tests` cleared `544` tests (`0` `Tcl_AsyncDelete`, `0` `Tk_GetPixmap`, `0` `0x80000003` aborts) before hitting Windows GDI `Fail to allocate bitmap` on the final test (`test_v15_s11e_polish_splash_menu_tooltips`, which passed `100%` in the targeted gate).
+
 ## [1.4.15.3] — 2026-11-30 (STAB-W0-03 — Internal Stabilization Patch, NOT a Public Release)
 - **MTL Poll Isolation (`MAP-003` — `misora.py`):**
   - Separated `_mtl_single_pending: int` (Dialogue-mode + 7-tuple All Script single-box refresh) from `_mtl_batch_pending: Dict[int, int]` (8-tuple per-generation All Script Translate All batch).

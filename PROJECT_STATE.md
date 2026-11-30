@@ -1,9 +1,9 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-11-30 `PRE-W1-DOCS` (`DEC-17..21`) on `v1.4.15.3` (`f8b8592b6f538b7d274a1dd342e787d32026dced`, post-`STAB-W0-03` + N-4)<br>
+**Last reconciled:** 2026-11-30 `STAB-W1-01` (`MAP-010`, `MAP-011`, `DEC-21`) on `v1.4.15.4` (base HEAD `0bf13422f32b02ac9cabb0d5b10b491050bf3ec1`; post-`STAB-W1-01`)<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
-**Current version:** `1.4.15.3` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
+**Current version:** `1.4.15.4` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
 
 ## 1. Release and roadmap authority
 
@@ -13,20 +13,17 @@
 - **DOCS-01** (`9fa26637`) reconciled T-02 QA, Option A roadmap, and `AGENTS.md` §7 (`50 -> 54`).
 - **DOCS-02** (`8affb7c5`) is `HISTORICAL-REFERENCE` (docs-only reconciliation on `v1.4.15`, superseded as current state by `STAB-W0-01`).
 
-## 2. Verification baseline (STAB-W0-03 on `v1.4.15.3`)
+## 2. Verification baseline (STAB-W1-01 on `v1.4.15.4`)
 
-`537` discovered test methods (`countTestCases() == 537`, `+12` in `test_stab_w0_03_timer_dialog_hygiene`): targeted 8-suite gate `69/69 OK` (`12/12` + `57/57`); `1x` clean monolithic `unittest discover -s tests` run completed in `741.420s` (`497 PASS`, `35 SKIP`, `3 FAIL`, `2 ERROR`; `0` new regressions, `0` `Tcl_AsyncDelete`, `0` `Tk_GetPixmap`, `0` `0x80000003` aborts; `MAP-001..009` all resolved — **Wave 0 COMPLETE**).
+`545` discovered test methods (`countTestCases() == 545`, `+8` in `test_stab_w1_01_multifile_replace_safety`): targeted 8-suite gate `62/62 OK` (`8/8` in `28.452s` + `54/54` in `117.314s`, `skipped=5`); monolithic `unittest discover -s tests` cleared `544` tests (`0` `Tcl_AsyncDelete`, `0` `Tk_GetPixmap`, `0` `0x80000003` aborts) before hitting Windows GDI `Fail to allocate bitmap` on the final test (`test_v15_s11e_polish_splash_menu_tooltips`, which passed `100%` in the targeted gate). `MAP-010`, `MAP-011` resolved alongside Wave 0 `MAP-001..009`.
 
 | Result | Count |
 |---|---:|
-| Total discovered (`countTestCases()`) | 537 |
-| Monolithic PASS | 497 |
-| Monolithic SKIP | 35 |
-| Monolithic FAIL | 3 |
-| Monolithic ERROR | 2 |
-| Monolithic `discover` | `1/1` clean (`0` aborts) |
+| Total discovered (`countTestCases()`) | 545 |
+| Targeted 8-suite gate | `62/62 OK` (`skipped=5`) |
+| Monolithic `discover` | `544` cleared (`Fail to allocate bitmap` on final test) |
 
-**537 is the total discovered count, not 537 passing tests.** Remaining failures/errors/skips are strictly missing-fixture debt (`storydata_1001005.unity3d`: 3 FAIL + 2 ERROR in `test_s8b2_memory_guards` + 35 SKIP).
+**545 is the total discovered count, not 545 passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
 
 ### T-01, T-02, T-04 (`HISTORICAL-REFERENCE` — closed)
 
@@ -59,4 +56,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned work
 
-**Next planned work: `STAB-W1-01` (`MAP-010`, `MAP-011` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Next planned work: `STAB-W1-02` (`STAB-EXTRA-01` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
