@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `f481ff2e892771295ec223745bb63282cc0a4009`
+- Indexed Source Revision: `18aa8509f84b4c24fa110f79dd820929f37bc89e`
 - Indexed Python files: 23
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,7 +12,7 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `cd529661ffdf27166e49198fafd15c913e407fc76836701983561dea349f2a0c` | 0 |
+| `__init__.py` | `4894073e85be847366f25f1d99b99a5f4dfba5545c840a0c0d428445363de8bf` | 0 |
 | `assets/__init__.py` | `d1ee6b7d89cf17c9445f6d1742643f74d8dd2000343900614faa341699fd753f` | 0 |
 | `assets/icon.py` | `38db1aa6463a8bf2417fdd4157a2e98aea7e4fc2f21f7eab199b24e3a3380e78` | 7 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
@@ -33,8 +33,8 @@
 | `core/workspace.py` | `b8ce1863c3975d1ee45a0269dc8d7deb4197de7a59a48b46df6bf1cddf64de7f` | 17 |
 | `core/xuat_cleanup.py` | `c489a6f64580826b6685671370a9ae101fa7e2661ef24445ca137e54bb76f2d2` | 32 |
 | `core/xuat_index.py` | `78b2b1a44e999bacd94d20be295c998b3f17ffae0c8e8738b5a69812818f43a2` | 33 |
-| `core/xunity_sync.py` | `a514738e701f3a6be2cac9c5e1a59d95539e5d0fba54479cbbf718fd2eaf58e0` | 22 |
-| `misora.py` | `0f096d968eb319017aefb4f0d4fb086abc1bb40aa8a4a47fb5b163bd91b95531` | 630 |
+| `core/xunity_sync.py` | `01cd5deeb13fa50e5f23a0981c44e8b82bd78544cf3494960a0a56c30ca30a74` | 22 |
+| `misora.py` | `6de2c510756f382c640a591a54b9ca6e63f25098b74e6848bcc1ddfa305a8ca3` | 630 |
 
 ## Symbols
 
@@ -343,28 +343,28 @@
 | XUAT / text IO | `core/xuat_index.py` | 389 | function | `build_xuat_index` | `roots: Iterable[Union[str, Path]], cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None` |
 | XUAT / text IO | `core/xuat_index.py` | 487 | function | `build_xuat_index_async` | `roots: Iterable[Union[str, Path]], out_queue: queue.Queue, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None` |
 | XUAT / text IO | `core/xuat_index.py` | 509 | function | `analyze_story_matches` | `doc: Any, orig_jp_map: Dict[int, str], xuat_index: XuatIndex` |
-| Other / unclassified | `core/xunity_sync.py` | 24 | class | `SyncMatch` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 35 | class | `BatchSyncTarget` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 46 | class | `BatchConflictItem` | `` |
-| AST / serialization | `core/xunity_sync.py` | 56 | class | `BatchMatchRecord` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 66 | class | `FileSnapshot` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 79 | class | `BatchSyncResult` | `` |
-| Bundle / persistence | `core/xunity_sync.py` | 97 | function | `_default_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
-| Other / unclassified | `core/xunity_sync.py` | 115 | function | `_normcase_path` | `path: Path` |
-| Other / unclassified | `core/xunity_sync.py` | 122 | function | `_select_write_newline` | `pairs: List[Tuple[str, str]], default_nl: Optional[str]` |
-| XUAT / text IO | `core/xunity_sync.py` | 135 | function | `split_xuat_line` | `line: str` |
-| XUAT / text IO | `core/xunity_sync.py` | 163 | function | `escape_xuat_value` | `val: str` |
-| Other / unclassified | `core/xunity_sync.py` | 171 | class | `XUnitySyncManager` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 177 | method | `XUnitySyncManager.__init__` | `self, project_root: Optional[Path]=None` |
-| Other / unclassified | `core/xunity_sync.py` | 182 | method | `XUnitySyncManager.register_jp_key` | `self, box_uid: Optional[int], jp_text: str` |
-| Other / unclassified | `core/xunity_sync.py` | 187 | method | `XUnitySyncManager.register_jp_keys` | `self, keys: Dict[int, str]` |
-| Other / unclassified | `core/xunity_sync.py` | 192 | method | `XUnitySyncManager.get_jp_key` | `self, box_uid: Optional[int], fallback: str=''` |
-| Other / unclassified | `core/xunity_sync.py` | 198 | method | `XUnitySyncManager.has_jp_key` | `self, box_uid: Optional[int]` |
-| Other / unclassified | `core/xunity_sync.py` | 202 | method | `XUnitySyncManager.clear_jp_keys` | `self` |
-| Other / unclassified | `core/xunity_sync.py` | 206 | method | `XUnitySyncManager.unregister_jp_keys` | `self, box_uids: Iterable[Optional[int]]` |
-| UI / Tk | `core/xunity_sync.py` | 215 | method | `XUnitySyncManager.preview_matches` | `self, japanese_key: str, search_roots: List[Path]` |
-| Other / unclassified | `core/xunity_sync.py` | 273 | method | `XUnitySyncManager.find_and_update` | `self, japanese_key: str, new_english_text: str, search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None` |
-| Other / unclassified | `core/xunity_sync.py` | 357 | method | `XUnitySyncManager.batch_sync` | `self, targets: List[BatchSyncTarget], search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None, conflict_callback: Optional[Callable[[List[BatchConflictItem]], bool]]=None, is_excluded_fn: Optional[Callable[[Path], bool]]=None, resolve_roots_fn: Optional[Callable[[Iterable[Union[str, Path]]], List[Path]]]=None, backup_path_fn: Optional[Callable[[Union[str, Path], Union[str, Path], str], Path]]=None` |
+| Other / unclassified | `core/xunity_sync.py` | 27 | class | `SyncMatch` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 38 | class | `BatchSyncTarget` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 50 | class | `BatchConflictItem` | `` |
+| AST / serialization | `core/xunity_sync.py` | 60 | class | `BatchMatchRecord` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 70 | class | `FileSnapshot` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 83 | class | `BatchSyncResult` | `` |
+| Bundle / persistence | `core/xunity_sync.py` | 101 | function | `_default_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
+| Other / unclassified | `core/xunity_sync.py` | 119 | function | `_normcase_path` | `path: Path` |
+| Other / unclassified | `core/xunity_sync.py` | 126 | function | `_select_write_newline` | `pairs: List[Tuple[str, str]], default_nl: Optional[str]` |
+| XUAT / text IO | `core/xunity_sync.py` | 139 | function | `split_xuat_line` | `line: str` |
+| XUAT / text IO | `core/xunity_sync.py` | 167 | function | `escape_xuat_value` | `val: str` |
+| Other / unclassified | `core/xunity_sync.py` | 189 | class | `XUnitySyncManager` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 195 | method | `XUnitySyncManager.__init__` | `self, project_root: Optional[Path]=None` |
+| Other / unclassified | `core/xunity_sync.py` | 201 | method | `XUnitySyncManager.register_jp_key` | `self, box_uid: Optional[int], jp_text: str` |
+| Other / unclassified | `core/xunity_sync.py` | 206 | method | `XUnitySyncManager.register_jp_keys` | `self, keys: Dict[int, str]` |
+| Other / unclassified | `core/xunity_sync.py` | 211 | method | `XUnitySyncManager.get_jp_key` | `self, box_uid: Optional[int], fallback: str=''` |
+| Other / unclassified | `core/xunity_sync.py` | 217 | method | `XUnitySyncManager.has_jp_key` | `self, box_uid: Optional[int]` |
+| Other / unclassified | `core/xunity_sync.py` | 221 | method | `XUnitySyncManager.clear_jp_keys` | `self` |
+| Other / unclassified | `core/xunity_sync.py` | 225 | method | `XUnitySyncManager.unregister_jp_keys` | `self, box_uids: Iterable[Optional[int]]` |
+| UI / Tk | `core/xunity_sync.py` | 234 | method | `XUnitySyncManager.preview_matches` | `self, japanese_key: str, search_roots: List[Path]` |
+| Other / unclassified | `core/xunity_sync.py` | 325 | method | `XUnitySyncManager.find_and_update` | `self, japanese_key: str, new_english_text: str, search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None` |
+| Other / unclassified | `core/xunity_sync.py` | 433 | method | `XUnitySyncManager.batch_sync` | `self, targets: List[BatchSyncTarget], search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None, conflict_callback: Optional[Callable[[List[BatchConflictItem]], bool]]=None, is_excluded_fn: Optional[Callable[[Path], bool]]=None, resolve_roots_fn: Optional[Callable[[Iterable[Union[str, Path]]], List[Path]]]=None, backup_path_fn: Optional[Callable[[Union[str, Path], Union[str, Path], str], Path]]=None` |
 | UI / Tk | `misora.py` | 159 | function | `_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
 | UI / Tk | `misora.py` | 181 | function | `_get_app_version` | `` |
 | UI / Tk | `misora.py` | 204 | function | `_get_work_area` | `x: int, y: int, fallback_widget: Optional[tk.Widget]=None` |
@@ -728,273 +728,273 @@
 | AST / serialization | `misora.py` | 13940 | method | `MisoraApp.on_revert_box` | `self` |
 | UI / Tk | `misora.py` | 13944 | method | `MisoraApp.on_insert_playername` | `self` |
 | XUAT / text IO | `misora.py` | 13947 | method | `MisoraApp._build_xuat_batch_targets` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str]` |
-| XUAT / text IO | `misora.py` | 14015 | method | `MisoraApp._clearable_xuat_sets` | `result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
-| AST / serialization | `misora.py` | 14036 | method | `MisoraApp._sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[Path]=None` |
-| AST / serialization | `misora.py` | 14120 | method | `MisoraApp._box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
-| UI / Tk | `misora.py` | 14138 | method | `MisoraApp._build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
-| UI / Tk | `misora.py` | 14152 | method | `MisoraApp._snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
-| Bundle / persistence | `misora.py` | 14262 | method | `MisoraApp._reload_diverged_entry_from_disk` | `self, file_path: Path, entry: Dict[str, Any]` |
-| Bundle / persistence | `misora.py` | 14380 | method | `MisoraApp._handle_stale_disk_diverged_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
-| Bundle / persistence | `misora.py` | 14420 | method | `MisoraApp.on_save` | `self` |
-| Bundle / persistence | `misora.py` | 14589 | method | `MisoraApp._save_active_document_state` | `self` |
-| UI / Tk | `misora.py` | 14628 | method | `MisoraApp._find_open_doc_key` | `self, path: Union[str, Path]` |
-| Bundle / persistence | `misora.py` | 14645 | method | `MisoraApp._save_document_entry` | `self, path: Union[str, Path]` |
-| Bundle / persistence | `misora.py` | 14742 | method | `MisoraApp.on_reload` | `self` |
-| Search | `misora.py` | 14749 | method | `MisoraApp.on_start_search` | `self` |
-| Search | `misora.py` | 14895 | method | `MisoraApp._reset_search_results_state` | `self` |
-| Search | `misora.py` | 14907 | method | `MisoraApp.on_cancel_search` | `self` |
-| Search | `misora.py` | 14919 | method | `MisoraApp._run_background_search` | `self, paths: List[Path], options: SearchOptions, mem_docs: Optional[Dict[Path, Any]]=None, search_seq: int=1, skip_paths: Optional[set]=None, initial_skipped: Optional[List[Tuple[Path, str]]]=None, cancel_event: Optional[threading.Event]=None` |
-| Search | `misora.py` | 15011 | method | `MisoraApp._process_search_queue` | `self` |
-| Search | `misora.py` | 15123 | method | `MisoraApp._render_search_results` | `self` |
-| UI / Tk | `misora.py` | 15186 | method | `MisoraApp._on_results_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 15205 | method | `MisoraApp._on_results_step` | `self, delta: int` |
-| UI / Tk | `misora.py` | 15218 | method | `MisoraApp._select_result_index` | `self, idx: int, jump: bool=True` |
-| Search | `misora.py` | 15306 | method | `MisoraApp.on_clear_search` | `self` |
-| UI / Tk | `misora.py` | 15319 | method | `MisoraApp._sync_recent_files_menu` | `self` |
-| UI / Tk | `misora.py` | 15340 | method | `MisoraApp._clear_recent_files` | `self` |
-| UI / Tk | `misora.py` | 15345 | method | `MisoraApp.on_open_file` | `self` |
-| UI / Tk | `misora.py` | 15383 | method | `MisoraApp.on_open_folder` | `self` |
-| UI / Tk | `misora.py` | 15392 | method | `MisoraApp._get_project_display_path` | `self` |
-| UI / Tk | `misora.py` | 15408 | method | `MisoraApp._on_folder_path_var_trace` | `self` |
-| UI / Tk | `misora.py` | 15425 | method | `MisoraApp._sync_scope_widgets` | `self` |
-| UI / Tk | `misora.py` | 15459 | method | `MisoraApp.on_browse_scope_path` | `self` |
-| UI / Tk | `misora.py` | 15467 | method | `MisoraApp.on_browse_project_folder` | `self` |
-| UI / Tk | `misora.py` | 15482 | method | `MisoraApp.on_show_find` | `self` |
-| UI / Tk | `misora.py` | 15493 | method | `MisoraApp.on_show_find_in_files` | `self` |
-| Search | `misora.py` | 15497 | method | `MisoraApp.on_show_replace` | `self` |
-| Search | `misora.py` | 15507 | method | `MisoraApp._hide_search_bar` | `self` |
-| Search | `misora.py` | 15514 | method | `MisoraApp._apply_compiled_replacement` | `self, text: str, matcher: Callable[[str], List[Any]], replacement: str, is_regex: bool=False, ignore_ws: bool=False, count: int=0, regex_pattern: Optional[re.Pattern]=None` |
-| AST / serialization | `misora.py` | 15561 | method | `MisoraApp._replace_box_preserving_segments` | `self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str, is_regex: bool=False, ignore_ws: bool=False, regex_pattern: Optional[re.Pattern]=None` |
-| UI / Tk | `misora.py` | 15631 | method | `MisoraApp._confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
-| Search | `misora.py` | 15671 | method | `MisoraApp.on_replace_next` | `self` |
-| Search | `misora.py` | 15788 | method | `MisoraApp.on_replace_all` | `self` |
-| UI / Tk | `misora.py` | 16414 | method | `MisoraApp.on_undo` | `self` |
-| UI / Tk | `misora.py` | 16443 | method | `MisoraApp.on_redo` | `self` |
-| Bundle / persistence | `misora.py` | 16473 | method | `MisoraApp._restore_bundle_atomic` | `src_bak_path: Union[str, Path], dst_path: Path` |
-| UI / Tk | `misora.py` | 16503 | method | `MisoraApp._apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
-| UI / Tk | `misora.py` | 16880 | method | `MisoraApp._sync_edit_menu_states` | `self` |
-| UI / Tk | `misora.py` | 16898 | method | `MisoraApp._switch_dock_tab` | `self, tab_name: str` |
-| UI / Tk | `misora.py` | 16917 | method | `MisoraApp._set_left_panel_visible` | `self, visible: bool` |
-| UI / Tk | `misora.py` | 16957 | method | `MisoraApp._on_toggle_left_panel` | `self` |
-| UI / Tk | `misora.py` | 16962 | method | `MisoraApp._toggle_dock_collapse` | `self` |
-| UI / Tk | `misora.py` | 16967 | method | `MisoraApp._refresh_opened_files_list` | `self` |
-| UI / Tk | `misora.py` | 16999 | method | `MisoraApp._on_opened_files_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 17016 | method | `MisoraApp._prune_document_caches` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
-| UI / Tk | `misora.py` | 17105 | method | `MisoraApp.close_file` | `self, file_path: Path` |
-| UI / Tk | `misora.py` | 17189 | method | `MisoraApp.close_others` | `self, keep_path: Path` |
-| UI / Tk | `misora.py` | 17197 | method | `MisoraApp.close_all_unmodified` | `self` |
-| UI / Tk | `misora.py` | 17208 | method | `MisoraApp.close_all_files` | `self` |
-| UI / Tk | `misora.py` | 17214 | method | `MisoraApp._close_all_documents_without_prompt` | `self` |
-| Bundle / persistence | `misora.py` | 17258 | method | `MisoraApp.on_save_project` | `self, save_as: bool=False` |
-| Bundle / persistence | `misora.py` | 17281 | method | `MisoraApp.save_project` | `self, workspace_path: Union[str, Path]` |
-| UI / Tk | `misora.py` | 17340 | method | `MisoraApp.on_open_project` | `self` |
-| UI / Tk | `misora.py` | 17351 | method | `MisoraApp.open_project` | `self, workspace_path: Union[str, Path]` |
-| UI / Tk | `misora.py` | 17492 | method | `MisoraApp._on_results_right_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 17510 | method | `MisoraApp._on_opened_files_right_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 17519 | method | `MisoraApp._show_file_context_menu` | `self, event: tk.Event, target_path: Path` |
-| UI / Tk | `misora.py` | 17573 | method | `MisoraApp._open_containing_folder` | `self, target_path: Path` |
-| UI / Tk | `misora.py` | 17583 | method | `MisoraApp._launch_editor_on_file` | `self, exe: str, target_path: Path` |
-| UI / Tk | `misora.py` | 17599 | method | `MisoraApp._choose_app_and_open` | `self, target_path: Path` |
-| UI / Tk | `misora.py` | 17605 | method | `MisoraApp._copy_to_clipboard` | `self, text: str` |
-| UI / Tk | `misora.py` | 17610 | method | `MisoraApp._sync_external_editor_menu` | `self` |
-| UI / Tk | `misora.py` | 17620 | method | `MisoraApp.on_set_external_editor` | `self` |
-| UI / Tk | `misora.py` | 17631 | method | `MisoraApp.on_clear_external_editor` | `self` |
-| UI / Tk | `misora.py` | 17639 | method | `MisoraApp.on_launch_datamine` | `self` |
-| UI / Tk | `misora.py` | 17709 | method | `MisoraApp.on_select_datamine_exe` | `self` |
-| UI / Tk | `misora.py` | 17725 | method | `MisoraApp.on_open_datamine_folder` | `self` |
-| Bundle / persistence | `misora.py` | 17734 | method | `MisoraApp.on_open_backups_folder` | `self` |
-| UI / Tk | `misora.py` | 17738 | method | `MisoraApp.on_open_project_folder` | `self` |
-| UI / Tk | `misora.py` | 17751 | method | `MisoraApp.on_open_bepinex_folder` | `self` |
-| UI / Tk | `misora.py` | 17755 | method | `MisoraApp.on_open_program_folder` | `self` |
-| XUAT / text IO | `misora.py` | 17758 | method | `MisoraApp.on_open_xuat_text_folder` | `self` |
-| UI / Tk | `misora.py` | 17788 | method | `MisoraApp.on_open_redirected_resources_folder` | `self` |
-| Search | `misora.py` | 17810 | method | `MisoraApp.on_open_selected_search_folder` | `self` |
-| UI / Tk | `misora.py` | 17817 | method | `MisoraApp.on_open_paths_dialog` | `self` |
-| UI / Tk | `misora.py` | 18024 | method | `MisoraApp._toggle_side_drawer_pin` | `self` |
-| UI / Tk | `misora.py` | 18034 | method | `MisoraApp.on_open_mtl_settings` | `self` |
-| UI / Tk | `misora.py` | 18038 | method | `MisoraApp.on_open_ai_prompt_settings` | `self` |
-| UI / Tk | `misora.py` | 18042 | method | `MisoraApp.on_open_translator_assistant` | `self` |
-| UI / Tk | `misora.py` | 18063 | method | `MisoraApp._build_mtl_tab` | `self, parent: tk.Frame` |
-| UI / Tk | `misora.py` | 18155 | method | `MisoraApp._build_mtl_all_script_pane` | `self, parent: tk.Frame` |
-| UI / Tk | `misora.py` | 18306 | method | `MisoraApp._apply_mtl_all_script_theme_tags` | `self` |
-| UI / Tk | `misora.py` | 18329 | method | `MisoraApp._set_mtl_drawer_mode` | `self, mode: str` |
-| UI / Tk | `misora.py` | 18373 | method | `MisoraApp._set_mtl_drawer_engine_enabled` | `self, engine_name: str, enabled: bool` |
-| UI / Tk | `misora.py` | 18382 | method | `MisoraApp._on_mtl_drawer_engine_toggled` | `self, engine_name: str` |
-| UI / Tk | `misora.py` | 18389 | method | `MisoraApp._rebuild_mtl_drawer_cards` | `self` |
-| UI / Tk | `misora.py` | 18536 | method | `MisoraApp._on_mtl_globe_open` | `self, engine_name: str` |
-| AST / serialization | `misora.py` | 18556 | method | `MisoraApp._get_mtl_drawer_active_box` | `self` |
-| AST / serialization | `misora.py` | 18565 | method | `MisoraApp._refresh_mtl_drawer_box` | `self` |
-| UI / Tk | `misora.py` | 18623 | method | `MisoraApp._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
-| UI / Tk | `misora.py` | 18630 | method | `MisoraApp._on_mtl_drawer_refresh_all` | `self` |
-| UI / Tk | `misora.py` | 18670 | method | `MisoraApp._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
-| UI / Tk | `misora.py` | 18674 | method | `MisoraApp._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False` |
-| UI / Tk | `misora.py` | 18731 | method | `MisoraApp._poll_mtl_drawer_queue` | `self` |
-| UI / Tk | `misora.py` | 18834 | method | `MisoraApp._on_mtl_drawer_apply_engine` | `self, engine_name: str` |
-| UI / Tk | `misora.py` | 18892 | method | `MisoraApp._is_mtl_empty_or_punct` | `text: str` |
-| UI / Tk | `misora.py` | 18901 | method | `MisoraApp._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
-| AST / serialization | `misora.py` | 18905 | method | `MisoraApp._find_box_index_by_uid` | `self, box_uid: Any` |
-| UI / Tk | `misora.py` | 18914 | method | `MisoraApp._flush_mtl_all_scratchpad` | `self` |
-| Bundle / persistence | `misora.py` | 18931 | method | `MisoraApp._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
-| UI / Tk | `misora.py` | 18974 | method | `MisoraApp._cancel_mtl_all_batch` | `self` |
-| UI / Tk | `misora.py` | 19013 | method | `MisoraApp._on_mtl_all_engine_changed` | `self, _event=None` |
-| UI / Tk | `misora.py` | 19018 | method | `MisoraApp._on_mtl_all_list_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 19040 | method | `MisoraApp._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False` |
-| AST / serialization | `misora.py` | 19125 | method | `MisoraApp._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False` |
-| UI / Tk | `misora.py` | 19175 | method | `MisoraApp._on_mtl_all_script_refresh_selected` | `self` |
-| UI / Tk | `misora.py` | 19193 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
-| UI / Tk | `misora.py` | 19245 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self` |
-| UI / Tk | `misora.py` | 19438 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
-| AST / serialization | `misora.py` | 19517 | method | `MisoraApp.on_translate_current_box` | `self` |
-| UI / Tk | `misora.py` | 19565 | method | `MisoraApp._poll_mtl_queue` | `self` |
-| UI / Tk | `misora.py` | 19674 | method | `MisoraApp.on_batch_translate` | `self` |
-| UI / Tk | `misora.py` | 19681 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
-| UI / Tk | `misora.py` | 19713 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str, source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False` |
-| AST / serialization | `misora.py` | 20061 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
-| UI / Tk | `misora.py` | 20075 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
-| XUAT / text IO | `misora.py` | 20118 | method | `MisoraApp._get_xuat_index_roots` | `self` |
-| XUAT / text IO | `misora.py` | 20127 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True` |
-| XUAT / text IO | `misora.py` | 20186 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
-| XUAT / text IO | `misora.py` | 20242 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
-| XUAT / text IO | `misora.py` | 20253 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| XUAT / text IO | `misora.py` | 20278 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
-| Bundle / persistence | `misora.py` | 20285 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
-| XUAT / text IO | `misora.py` | 20315 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 20330 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| UI / Tk | `misora.py` | 20358 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 20402 | method | `MisoraApp._get_word_wrap_params` | `self` |
-| UI / Tk | `misora.py` | 20408 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False` |
-| UI / Tk | `misora.py` | 20546 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
-| UI / Tk | `misora.py` | 20556 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
-| UI / Tk | `misora.py` | 20618 | method | `MisoraApp.on_register_unity3d_association` | `self` |
-| UI / Tk | `misora.py` | 20683 | method | `MisoraApp.on_about` | `self` |
-| UI / Tk | `misora.py` | 20794 | method | `MisoraApp.on_support_me` | `self` |
-| UI / Tk | `misora.py` | 20811 | class | `SupportMeDialog` | `` |
-| UI / Tk | `misora.py` | 20814 | method | `SupportMeDialog.__init__` | `self, parent: 'MisoraApp', gif_path: Optional[Path]=None` |
-| UI / Tk | `misora.py` | 20922 | method | `SupportMeDialog._hex_to_rgb` | `hex_color: str` |
-| UI / Tk | `misora.py` | 20932 | method | `SupportMeDialog._open_external_url` | `url: str` |
-| UI / Tk | `misora.py` | 20935 | method | `SupportMeDialog._init_gif_player` | `self` |
-| UI / Tk | `misora.py` | 20950 | method | `SupportMeDialog._render_static_fallback` | `self` |
-| UI / Tk | `misora.py` | 20970 | method | `SupportMeDialog._render_gif_frame` | `self, frame_idx: int` |
-| UI / Tk | `misora.py` | 21011 | method | `SupportMeDialog._advance_gif_frame` | `self` |
-| UI / Tk | `misora.py` | 21023 | method | `SupportMeDialog._close_gif_handle` | `self` |
-| UI / Tk | `misora.py` | 21037 | method | `SupportMeDialog._cleanup_resources` | `self` |
-| UI / Tk | `misora.py` | 21051 | method | `SupportMeDialog.close` | `self` |
-| UI / Tk | `misora.py` | 21059 | method | `SupportMeDialog.destroy` | `self` |
-| UI / Tk | `misora.py` | 21067 | class | `ScriptPastePreviewDialog` | `` |
-| UI / Tk | `misora.py` | 21070 | method | `ScriptPastePreviewDialog.__init__` | `self, parent: 'MisoraApp', parsed_result, start_idx: int, source_label: str='Script Paste'` |
-| UI / Tk | `misora.py` | 21137 | method | `ScriptPastePreviewDialog._build_ui` | `self, t: dict, fg_panel: str, fg_editor: str, total_doc_boxes: int, blocks: list, has_meta: bool` |
-| UI / Tk | `misora.py` | 21281 | method | `ScriptPastePreviewDialog._populate_tree` | `self` |
-| UI / Tk | `misora.py` | 21335 | method | `ScriptPastePreviewDialog.on_apply` | `self` |
-| UI / Tk | `misora.py` | 21343 | method | `ScriptPastePreviewDialog.on_cancel` | `self` |
-| UI / Tk | `misora.py` | 21352 | class | `AutoWordWrapDialog` | `` |
-| UI / Tk | `misora.py` | 21355 | method | `AutoWordWrapDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `misora.py` | 21392 | method | `AutoWordWrapDialog._build_ui` | `self, t: dict, sel_count: int, is_box0: bool, total_boxes: int` |
-| UI / Tk | `misora.py` | 21487 | method | `AutoWordWrapDialog._on_apply` | `self` |
-| UI / Tk | `misora.py` | 21496 | method | `AutoWordWrapDialog._on_close` | `self` |
-| XUAT / text IO | `misora.py` | 21507 | class | `ImportFromXUATDialog` | `` |
-| XUAT / text IO | `misora.py` | 21515 | method | `ImportFromXUATDialog.__init__` | `self, parent: 'MisoraApp', xuat_index: XuatIndex` |
-| XUAT / text IO | `misora.py` | 21564 | method | `ImportFromXUATDialog._build_ui` | `self` |
-| XUAT / text IO | `misora.py` | 21705 | method | `ImportFromXUATDialog._refresh_archive_optout_warning` | `self` |
-| XUAT / text IO | `misora.py` | 21715 | method | `ImportFromXUATDialog._on_rows_configure` | `self, _event: Optional[tk.Event]=None` |
-| XUAT / text IO | `misora.py` | 21719 | method | `ImportFromXUATDialog._on_canvas_configure` | `self, event: tk.Event` |
-| XUAT / text IO | `misora.py` | 21723 | method | `ImportFromXUATDialog._on_outer_mousewheel` | `self, event: tk.Event` |
-| Bundle / persistence | `misora.py` | 21728 | method | `ImportFromXUATDialog._on_reload_index` | `self` |
-| XUAT / text IO | `misora.py` | 21756 | method | `ImportFromXUATDialog._get_immutable_jp_key` | `self, box_idx: int, box: Box` |
-| XUAT / text IO | `misora.py` | 21769 | method | `ImportFromXUATDialog._norm_file_str` | `fp: Optional[Union[str, Path]]` |
-| XUAT / text IO | `misora.py` | 21777 | method | `ImportFromXUATDialog._get_current_doc_revision` | `self` |
-| XUAT / text IO | `misora.py` | 21784 | method | `ImportFromXUATDialog._capture_doc_identity` | `self, doc: Any` |
-| XUAT / text IO | `misora.py` | 21797 | method | `ImportFromXUATDialog._validate_document_identity` | `self` |
-| XUAT / text IO | `misora.py` | 21816 | method | `ImportFromXUATDialog._bind_mousewheel_recursive` | `self, widget: tk.Misc` |
-| XUAT / text IO | `misora.py` | 21828 | method | `ImportFromXUATDialog._build_section_header` | `self, title: str, t: dict` |
-| XUAT / text IO | `misora.py` | 21842 | method | `ImportFromXUATDialog._get_group_rows` | `self, group_key: str` |
-| XUAT / text IO | `misora.py` | 21851 | method | `ImportFromXUATDialog._make_tristate_group_header` | `self, title: str, group_key: str, t: dict` |
-| XUAT / text IO | `misora.py` | 21885 | method | `ImportFromXUATDialog._on_group_select_all` | `self, group_key: str` |
-| XUAT / text IO | `misora.py` | 21904 | method | `ImportFromXUATDialog._update_group_header_state` | `self, group_key: str` |
-| AST / serialization | `misora.py` | 21957 | method | `ImportFromXUATDialog._create_paired_box_row` | `self, *, row_list: List[Dict[str, Any]], header_text: str, left_label: str, right_label: str, left_text: str, lookup: XuatLookupResult, cand_idx: int, lines: int, is_locked: bool, lock_badge: str='', show_scope: bool=False, norm_key: str='', wrap_mode: str='none', group_key: Optional[str]=None, extra_data: Optional[Dict[str, Any]]=None` |
-| XUAT / text IO | `misora.py` | 22223 | method | `ImportFromXUATDialog._populate_rows` | `self` |
-| AST / serialization | `misora.py` | 22416 | method | `ImportFromXUATDialog._bind_paired_box_events` | `self, txt: tk.Text, has_v: bool, has_h: bool` |
-| XUAT / text IO | `misora.py` | 22462 | method | `ImportFromXUATDialog._step_candidate` | `self, row_idx: int, delta: int` |
-| XUAT / text IO | `misora.py` | 22466 | method | `ImportFromXUATDialog._step_section_candidate` | `self, row_list: List[Dict[str, Any]], row_idx: int, delta: int, apply_scope: bool=False` |
-| XUAT / text IO | `misora.py` | 22484 | method | `ImportFromXUATDialog._select_candidate` | `self, row_idx: int, cand_idx: int` |
-| XUAT / text IO | `misora.py` | 22487 | method | `ImportFromXUATDialog._select_section_candidate` | `self, row_list: List[Dict[str, Any]], row_idx: int, cand_idx: int` |
-| XUAT / text IO | `misora.py` | 22517 | method | `ImportFromXUATDialog._apply_conflict_scope` | `self, row_idx: int` |
-| XUAT / text IO | `misora.py` | 22539 | method | `ImportFromXUATDialog._set_filter` | `self, filter_key: str` |
-| AST / serialization | `misora.py` | 22570 | method | `ImportFromXUATDialog._format_box_list` | `nums: List[int]` |
-| XUAT / text IO | `misora.py` | 22575 | method | `ImportFromXUATDialog._on_apply_import` | `self` |
-| XUAT / text IO | `misora.py` | 22875 | method | `ImportFromXUATDialog._on_close` | `self` |
-| XUAT / text IO | `misora.py` | 22908 | class | `XuatCleanupSettingsDialog` | `` |
-| XUAT / text IO | `misora.py` | 22911 | method | `XuatCleanupSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
-| XUAT / text IO | `misora.py` | 22943 | method | `XuatCleanupSettingsDialog._build_ui` | `self, t: dict` |
-| XUAT / text IO | `misora.py` | 23013 | method | `XuatCleanupSettingsDialog._browse_dir` | `self` |
-| XUAT / text IO | `misora.py` | 23022 | method | `XuatCleanupSettingsDialog._reset_default_dir` | `self` |
-| XUAT / text IO | `misora.py` | 23026 | method | `XuatCleanupSettingsDialog._refresh_warning` | `self` |
-| Bundle / persistence | `misora.py` | 23039 | method | `XuatCleanupSettingsDialog._on_save` | `self` |
-| XUAT / text IO | `misora.py` | 23054 | method | `XuatCleanupSettingsDialog._on_close` | `self` |
-| XUAT / text IO | `misora.py` | 23065 | class | `XuatCleanupDialog` | `` |
-| XUAT / text IO | `misora.py` | 23070 | method | `XuatCleanupDialog.__init__` | `self, parent: 'MisoraApp', xuat_index: Optional[XuatIndex], doc: Any, applied_records: Sequence[AppliedXuatRecord]=(), source_fingerprints: Optional[Dict[Path, str]]=None, mode: str='post_import', protected_actors: Iterable[str]=(), xuat_roots: Optional[Sequence[Path]]=None` |
-| XUAT / text IO | `misora.py` | 23148 | method | `XuatCleanupDialog._build_ui` | `self, t: dict` |
-| XUAT / text IO | `misora.py` | 23396 | method | `XuatCleanupDialog._set_controls_busy` | `self, busy: bool` |
-| XUAT / text IO | `misora.py` | 23407 | method | `XuatCleanupDialog._start_async_scan` | `self` |
-| XUAT / text IO | `misora.py` | 23525 | method | `XuatCleanupDialog._format_scan_progress` | `processed: int, total: int` |
-| XUAT / text IO | `misora.py` | 23541 | method | `XuatCleanupDialog._poll_scan_queue` | `self` |
-| XUAT / text IO | `misora.py` | 23584 | method | `XuatCleanupDialog._apply_analysis_to_ui` | `self` |
-| XUAT / text IO | `misora.py` | 23615 | method | `XuatCleanupDialog._populate_candidates` | `self` |
-| XUAT / text IO | `misora.py` | 23635 | method | `XuatCleanupDialog._insert_treeview_batch` | `self, start_idx: int, expected_gen: int` |
-| XUAT / text IO | `misora.py` | 23668 | method | `XuatCleanupDialog._toggle_tree_item` | `self, iid: str` |
-| XUAT / text IO | `misora.py` | 23678 | method | `XuatCleanupDialog._on_tree_click` | `self, event: tk.Event` |
-| XUAT / text IO | `misora.py` | 23688 | method | `XuatCleanupDialog._on_tree_space` | `self, _event: tk.Event` |
-| XUAT / text IO | `misora.py` | 23695 | method | `XuatCleanupDialog._bulk_select` | `self, selected: bool` |
-| XUAT / text IO | `misora.py` | 23707 | method | `XuatCleanupDialog._refresh_safety_banner` | `self` |
-| XUAT / text IO | `misora.py` | 23721 | method | `XuatCleanupDialog._refresh_archive_warning` | `self` |
-| XUAT / text IO | `misora.py` | 23742 | method | `XuatCleanupDialog._browse_archive_dir` | `self` |
-| XUAT / text IO | `misora.py` | 23751 | method | `XuatCleanupDialog._on_toggle_applied` | `self` |
-| XUAT / text IO | `misora.py` | 23763 | method | `XuatCleanupDialog._on_duplicate_scope_changed` | `self` |
-| XUAT / text IO | `misora.py` | 23773 | method | `XuatCleanupDialog._on_execute_cleanup` | `self` |
-| XUAT / text IO | `misora.py` | 23879 | method | `XuatCleanupDialog._cancel_async_work` | `self` |
-| XUAT / text IO | `misora.py` | 23909 | method | `XuatCleanupDialog._on_close` | `self, interactive: bool=True` |
-| UI / Tk | `misora.py` | 23933 | class | `MTLSettingsDialog` | `` |
-| UI / Tk | `misora.py` | 23935 | method | `MTLSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `misora.py` | 24094 | method | `MTLSettingsDialog._cleanup_and_close` | `self` |
-| UI / Tk | `misora.py` | 24109 | method | `MTLSettingsDialog._on_cancel` | `self` |
-| UI / Tk | `misora.py` | 24112 | method | `MTLSettingsDialog._open_ai_prompt` | `self` |
-| UI / Tk | `misora.py` | 24115 | method | `MTLSettingsDialog._get_draft_config` | `self` |
-| UI / Tk | `misora.py` | 24136 | method | `MTLSettingsDialog._on_test_connection` | `self` |
-| UI / Tk | `misora.py` | 24157 | method | `MTLSettingsDialog._schedule_poll` | `self` |
-| UI / Tk | `misora.py` | 24167 | method | `MTLSettingsDialog._poll_worker_queue` | `self` |
-| UI / Tk | `misora.py` | 24187 | method | `MTLSettingsDialog._on_close` | `self, interactive: bool=True` |
-| Bundle / persistence | `misora.py` | 24190 | method | `MTLSettingsDialog._on_save` | `self` |
-| UI / Tk | `misora.py` | 24208 | class | `AIPromptSettingsDialog` | `` |
-| UI / Tk | `misora.py` | 24210 | method | `AIPromptSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `misora.py` | 24310 | method | `AIPromptSettingsDialog._on_cancel` | `self` |
-| UI / Tk | `misora.py` | 24314 | method | `AIPromptSettingsDialog._reset_default` | `self` |
-| UI / Tk | `misora.py` | 24318 | method | `AIPromptSettingsDialog._copy_prompt_now` | `self` |
-| UI / Tk | `misora.py` | 24322 | method | `AIPromptSettingsDialog._apply_settings_to_app` | `self` |
-| Bundle / persistence | `misora.py` | 24328 | method | `AIPromptSettingsDialog._save_and_close` | `self` |
-| UI / Tk | `misora.py` | 24340 | class | `TranslatorAssistantDialog` | `` |
-| UI / Tk | `misora.py` | 24345 | method | `TranslatorAssistantDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `misora.py` | 24476 | method | `TranslatorAssistantDialog._toggle_pin_top` | `self` |
-| UI / Tk | `misora.py` | 24483 | method | `TranslatorAssistantDialog._schedule_poll` | `self` |
-| UI / Tk | `misora.py` | 24493 | method | `TranslatorAssistantDialog._poll_worker_queue` | `self` |
-| UI / Tk | `misora.py` | 24564 | method | `TranslatorAssistantDialog._on_close` | `self` |
-| UI / Tk | `misora.py` | 24576 | method | `TranslatorAssistantDialog._on_engine_change` | `self, _event=None` |
-| AST / serialization | `misora.py` | 24580 | method | `TranslatorAssistantDialog.refresh_box` | `self` |
-| UI / Tk | `misora.py` | 24608 | method | `TranslatorAssistantDialog._on_prev` | `self` |
-| UI / Tk | `misora.py` | 24612 | method | `TranslatorAssistantDialog._on_next` | `self` |
-| UI / Tk | `misora.py` | 24616 | method | `TranslatorAssistantDialog._on_translate` | `self` |
-| UI / Tk | `misora.py` | 24659 | method | `TranslatorAssistantDialog._on_fetch_all` | `self` |
-| UI / Tk | `misora.py` | 24723 | method | `TranslatorAssistantDialog._use_comp_text` | `self, text: str` |
-| UI / Tk | `misora.py` | 24727 | method | `TranslatorAssistantDialog._on_apply` | `self` |
-| UI / Tk | `misora.py` | 24771 | method | `TranslatorAssistantDialog._on_apply_and_next` | `self` |
-| UI / Tk | `misora.py` | 24775 | method | `TranslatorAssistantDialog._on_copy` | `self` |
-| UI / Tk | `misora.py` | 24783 | class | `BatchTranslateDialog` | `` |
-| UI / Tk | `misora.py` | 24785 | method | `BatchTranslateDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `misora.py` | 24857 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
-| UI / Tk | `misora.py` | 24866 | method | `BatchTranslateDialog._schedule_poll` | `self` |
-| UI / Tk | `misora.py` | 24876 | method | `BatchTranslateDialog._on_close` | `self` |
-| UI / Tk | `misora.py` | 24898 | method | `BatchTranslateDialog.destroy` | `self` |
-| UI / Tk | `misora.py` | 24913 | method | `BatchTranslateDialog._start_batch` | `self` |
-| UI / Tk | `misora.py` | 24997 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
-| UI / Tk | `misora.py` | 25070 | function | `main` | `` |
+| XUAT / text IO | `misora.py` | 14018 | method | `MisoraApp._clearable_xuat_sets` | `result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
+| AST / serialization | `misora.py` | 14039 | method | `MisoraApp._sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[Path]=None` |
+| AST / serialization | `misora.py` | 14123 | method | `MisoraApp._box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
+| UI / Tk | `misora.py` | 14141 | method | `MisoraApp._build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
+| UI / Tk | `misora.py` | 14155 | method | `MisoraApp._snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
+| Bundle / persistence | `misora.py` | 14265 | method | `MisoraApp._reload_diverged_entry_from_disk` | `self, file_path: Path, entry: Dict[str, Any]` |
+| Bundle / persistence | `misora.py` | 14383 | method | `MisoraApp._handle_stale_disk_diverged_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| Bundle / persistence | `misora.py` | 14423 | method | `MisoraApp.on_save` | `self` |
+| Bundle / persistence | `misora.py` | 14592 | method | `MisoraApp._save_active_document_state` | `self` |
+| UI / Tk | `misora.py` | 14631 | method | `MisoraApp._find_open_doc_key` | `self, path: Union[str, Path]` |
+| Bundle / persistence | `misora.py` | 14648 | method | `MisoraApp._save_document_entry` | `self, path: Union[str, Path]` |
+| Bundle / persistence | `misora.py` | 14745 | method | `MisoraApp.on_reload` | `self` |
+| Search | `misora.py` | 14752 | method | `MisoraApp.on_start_search` | `self` |
+| Search | `misora.py` | 14898 | method | `MisoraApp._reset_search_results_state` | `self` |
+| Search | `misora.py` | 14910 | method | `MisoraApp.on_cancel_search` | `self` |
+| Search | `misora.py` | 14922 | method | `MisoraApp._run_background_search` | `self, paths: List[Path], options: SearchOptions, mem_docs: Optional[Dict[Path, Any]]=None, search_seq: int=1, skip_paths: Optional[set]=None, initial_skipped: Optional[List[Tuple[Path, str]]]=None, cancel_event: Optional[threading.Event]=None` |
+| Search | `misora.py` | 15014 | method | `MisoraApp._process_search_queue` | `self` |
+| Search | `misora.py` | 15126 | method | `MisoraApp._render_search_results` | `self` |
+| UI / Tk | `misora.py` | 15189 | method | `MisoraApp._on_results_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 15208 | method | `MisoraApp._on_results_step` | `self, delta: int` |
+| UI / Tk | `misora.py` | 15221 | method | `MisoraApp._select_result_index` | `self, idx: int, jump: bool=True` |
+| Search | `misora.py` | 15309 | method | `MisoraApp.on_clear_search` | `self` |
+| UI / Tk | `misora.py` | 15322 | method | `MisoraApp._sync_recent_files_menu` | `self` |
+| UI / Tk | `misora.py` | 15343 | method | `MisoraApp._clear_recent_files` | `self` |
+| UI / Tk | `misora.py` | 15348 | method | `MisoraApp.on_open_file` | `self` |
+| UI / Tk | `misora.py` | 15386 | method | `MisoraApp.on_open_folder` | `self` |
+| UI / Tk | `misora.py` | 15395 | method | `MisoraApp._get_project_display_path` | `self` |
+| UI / Tk | `misora.py` | 15411 | method | `MisoraApp._on_folder_path_var_trace` | `self` |
+| UI / Tk | `misora.py` | 15428 | method | `MisoraApp._sync_scope_widgets` | `self` |
+| UI / Tk | `misora.py` | 15462 | method | `MisoraApp.on_browse_scope_path` | `self` |
+| UI / Tk | `misora.py` | 15470 | method | `MisoraApp.on_browse_project_folder` | `self` |
+| UI / Tk | `misora.py` | 15485 | method | `MisoraApp.on_show_find` | `self` |
+| UI / Tk | `misora.py` | 15496 | method | `MisoraApp.on_show_find_in_files` | `self` |
+| Search | `misora.py` | 15500 | method | `MisoraApp.on_show_replace` | `self` |
+| Search | `misora.py` | 15510 | method | `MisoraApp._hide_search_bar` | `self` |
+| Search | `misora.py` | 15517 | method | `MisoraApp._apply_compiled_replacement` | `self, text: str, matcher: Callable[[str], List[Any]], replacement: str, is_regex: bool=False, ignore_ws: bool=False, count: int=0, regex_pattern: Optional[re.Pattern]=None` |
+| AST / serialization | `misora.py` | 15564 | method | `MisoraApp._replace_box_preserving_segments` | `self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str, is_regex: bool=False, ignore_ws: bool=False, regex_pattern: Optional[re.Pattern]=None` |
+| UI / Tk | `misora.py` | 15634 | method | `MisoraApp._confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
+| Search | `misora.py` | 15674 | method | `MisoraApp.on_replace_next` | `self` |
+| Search | `misora.py` | 15791 | method | `MisoraApp.on_replace_all` | `self` |
+| UI / Tk | `misora.py` | 16417 | method | `MisoraApp.on_undo` | `self` |
+| UI / Tk | `misora.py` | 16446 | method | `MisoraApp.on_redo` | `self` |
+| Bundle / persistence | `misora.py` | 16476 | method | `MisoraApp._restore_bundle_atomic` | `src_bak_path: Union[str, Path], dst_path: Path` |
+| UI / Tk | `misora.py` | 16506 | method | `MisoraApp._apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
+| UI / Tk | `misora.py` | 16883 | method | `MisoraApp._sync_edit_menu_states` | `self` |
+| UI / Tk | `misora.py` | 16901 | method | `MisoraApp._switch_dock_tab` | `self, tab_name: str` |
+| UI / Tk | `misora.py` | 16920 | method | `MisoraApp._set_left_panel_visible` | `self, visible: bool` |
+| UI / Tk | `misora.py` | 16960 | method | `MisoraApp._on_toggle_left_panel` | `self` |
+| UI / Tk | `misora.py` | 16965 | method | `MisoraApp._toggle_dock_collapse` | `self` |
+| UI / Tk | `misora.py` | 16970 | method | `MisoraApp._refresh_opened_files_list` | `self` |
+| UI / Tk | `misora.py` | 17002 | method | `MisoraApp._on_opened_files_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 17019 | method | `MisoraApp._prune_document_caches` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
+| UI / Tk | `misora.py` | 17108 | method | `MisoraApp.close_file` | `self, file_path: Path` |
+| UI / Tk | `misora.py` | 17192 | method | `MisoraApp.close_others` | `self, keep_path: Path` |
+| UI / Tk | `misora.py` | 17200 | method | `MisoraApp.close_all_unmodified` | `self` |
+| UI / Tk | `misora.py` | 17211 | method | `MisoraApp.close_all_files` | `self` |
+| UI / Tk | `misora.py` | 17217 | method | `MisoraApp._close_all_documents_without_prompt` | `self` |
+| Bundle / persistence | `misora.py` | 17261 | method | `MisoraApp.on_save_project` | `self, save_as: bool=False` |
+| Bundle / persistence | `misora.py` | 17284 | method | `MisoraApp.save_project` | `self, workspace_path: Union[str, Path]` |
+| UI / Tk | `misora.py` | 17343 | method | `MisoraApp.on_open_project` | `self` |
+| UI / Tk | `misora.py` | 17354 | method | `MisoraApp.open_project` | `self, workspace_path: Union[str, Path]` |
+| UI / Tk | `misora.py` | 17495 | method | `MisoraApp._on_results_right_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 17513 | method | `MisoraApp._on_opened_files_right_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 17522 | method | `MisoraApp._show_file_context_menu` | `self, event: tk.Event, target_path: Path` |
+| UI / Tk | `misora.py` | 17576 | method | `MisoraApp._open_containing_folder` | `self, target_path: Path` |
+| UI / Tk | `misora.py` | 17586 | method | `MisoraApp._launch_editor_on_file` | `self, exe: str, target_path: Path` |
+| UI / Tk | `misora.py` | 17602 | method | `MisoraApp._choose_app_and_open` | `self, target_path: Path` |
+| UI / Tk | `misora.py` | 17608 | method | `MisoraApp._copy_to_clipboard` | `self, text: str` |
+| UI / Tk | `misora.py` | 17613 | method | `MisoraApp._sync_external_editor_menu` | `self` |
+| UI / Tk | `misora.py` | 17623 | method | `MisoraApp.on_set_external_editor` | `self` |
+| UI / Tk | `misora.py` | 17634 | method | `MisoraApp.on_clear_external_editor` | `self` |
+| UI / Tk | `misora.py` | 17642 | method | `MisoraApp.on_launch_datamine` | `self` |
+| UI / Tk | `misora.py` | 17712 | method | `MisoraApp.on_select_datamine_exe` | `self` |
+| UI / Tk | `misora.py` | 17728 | method | `MisoraApp.on_open_datamine_folder` | `self` |
+| Bundle / persistence | `misora.py` | 17737 | method | `MisoraApp.on_open_backups_folder` | `self` |
+| UI / Tk | `misora.py` | 17741 | method | `MisoraApp.on_open_project_folder` | `self` |
+| UI / Tk | `misora.py` | 17754 | method | `MisoraApp.on_open_bepinex_folder` | `self` |
+| UI / Tk | `misora.py` | 17758 | method | `MisoraApp.on_open_program_folder` | `self` |
+| XUAT / text IO | `misora.py` | 17761 | method | `MisoraApp.on_open_xuat_text_folder` | `self` |
+| UI / Tk | `misora.py` | 17791 | method | `MisoraApp.on_open_redirected_resources_folder` | `self` |
+| Search | `misora.py` | 17813 | method | `MisoraApp.on_open_selected_search_folder` | `self` |
+| UI / Tk | `misora.py` | 17820 | method | `MisoraApp.on_open_paths_dialog` | `self` |
+| UI / Tk | `misora.py` | 18027 | method | `MisoraApp._toggle_side_drawer_pin` | `self` |
+| UI / Tk | `misora.py` | 18037 | method | `MisoraApp.on_open_mtl_settings` | `self` |
+| UI / Tk | `misora.py` | 18041 | method | `MisoraApp.on_open_ai_prompt_settings` | `self` |
+| UI / Tk | `misora.py` | 18045 | method | `MisoraApp.on_open_translator_assistant` | `self` |
+| UI / Tk | `misora.py` | 18066 | method | `MisoraApp._build_mtl_tab` | `self, parent: tk.Frame` |
+| UI / Tk | `misora.py` | 18158 | method | `MisoraApp._build_mtl_all_script_pane` | `self, parent: tk.Frame` |
+| UI / Tk | `misora.py` | 18309 | method | `MisoraApp._apply_mtl_all_script_theme_tags` | `self` |
+| UI / Tk | `misora.py` | 18332 | method | `MisoraApp._set_mtl_drawer_mode` | `self, mode: str` |
+| UI / Tk | `misora.py` | 18376 | method | `MisoraApp._set_mtl_drawer_engine_enabled` | `self, engine_name: str, enabled: bool` |
+| UI / Tk | `misora.py` | 18385 | method | `MisoraApp._on_mtl_drawer_engine_toggled` | `self, engine_name: str` |
+| UI / Tk | `misora.py` | 18392 | method | `MisoraApp._rebuild_mtl_drawer_cards` | `self` |
+| UI / Tk | `misora.py` | 18539 | method | `MisoraApp._on_mtl_globe_open` | `self, engine_name: str` |
+| AST / serialization | `misora.py` | 18559 | method | `MisoraApp._get_mtl_drawer_active_box` | `self` |
+| AST / serialization | `misora.py` | 18568 | method | `MisoraApp._refresh_mtl_drawer_box` | `self` |
+| UI / Tk | `misora.py` | 18626 | method | `MisoraApp._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
+| UI / Tk | `misora.py` | 18633 | method | `MisoraApp._on_mtl_drawer_refresh_all` | `self` |
+| UI / Tk | `misora.py` | 18673 | method | `MisoraApp._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
+| UI / Tk | `misora.py` | 18677 | method | `MisoraApp._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False` |
+| UI / Tk | `misora.py` | 18734 | method | `MisoraApp._poll_mtl_drawer_queue` | `self` |
+| UI / Tk | `misora.py` | 18837 | method | `MisoraApp._on_mtl_drawer_apply_engine` | `self, engine_name: str` |
+| UI / Tk | `misora.py` | 18895 | method | `MisoraApp._is_mtl_empty_or_punct` | `text: str` |
+| UI / Tk | `misora.py` | 18904 | method | `MisoraApp._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
+| AST / serialization | `misora.py` | 18908 | method | `MisoraApp._find_box_index_by_uid` | `self, box_uid: Any` |
+| UI / Tk | `misora.py` | 18917 | method | `MisoraApp._flush_mtl_all_scratchpad` | `self` |
+| Bundle / persistence | `misora.py` | 18934 | method | `MisoraApp._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
+| UI / Tk | `misora.py` | 18977 | method | `MisoraApp._cancel_mtl_all_batch` | `self` |
+| UI / Tk | `misora.py` | 19016 | method | `MisoraApp._on_mtl_all_engine_changed` | `self, _event=None` |
+| UI / Tk | `misora.py` | 19021 | method | `MisoraApp._on_mtl_all_list_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 19043 | method | `MisoraApp._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False` |
+| AST / serialization | `misora.py` | 19128 | method | `MisoraApp._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False` |
+| UI / Tk | `misora.py` | 19178 | method | `MisoraApp._on_mtl_all_script_refresh_selected` | `self` |
+| UI / Tk | `misora.py` | 19196 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
+| UI / Tk | `misora.py` | 19248 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self` |
+| UI / Tk | `misora.py` | 19441 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
+| AST / serialization | `misora.py` | 19520 | method | `MisoraApp.on_translate_current_box` | `self` |
+| UI / Tk | `misora.py` | 19568 | method | `MisoraApp._poll_mtl_queue` | `self` |
+| UI / Tk | `misora.py` | 19677 | method | `MisoraApp.on_batch_translate` | `self` |
+| UI / Tk | `misora.py` | 19684 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
+| UI / Tk | `misora.py` | 19716 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str, source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False` |
+| AST / serialization | `misora.py` | 20064 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
+| UI / Tk | `misora.py` | 20078 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
+| XUAT / text IO | `misora.py` | 20121 | method | `MisoraApp._get_xuat_index_roots` | `self` |
+| XUAT / text IO | `misora.py` | 20130 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True` |
+| XUAT / text IO | `misora.py` | 20189 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
+| XUAT / text IO | `misora.py` | 20245 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
+| XUAT / text IO | `misora.py` | 20256 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| XUAT / text IO | `misora.py` | 20281 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
+| Bundle / persistence | `misora.py` | 20288 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
+| XUAT / text IO | `misora.py` | 20318 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 20333 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| UI / Tk | `misora.py` | 20361 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 20405 | method | `MisoraApp._get_word_wrap_params` | `self` |
+| UI / Tk | `misora.py` | 20411 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False` |
+| UI / Tk | `misora.py` | 20549 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
+| UI / Tk | `misora.py` | 20559 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
+| UI / Tk | `misora.py` | 20621 | method | `MisoraApp.on_register_unity3d_association` | `self` |
+| UI / Tk | `misora.py` | 20686 | method | `MisoraApp.on_about` | `self` |
+| UI / Tk | `misora.py` | 20797 | method | `MisoraApp.on_support_me` | `self` |
+| UI / Tk | `misora.py` | 20814 | class | `SupportMeDialog` | `` |
+| UI / Tk | `misora.py` | 20817 | method | `SupportMeDialog.__init__` | `self, parent: 'MisoraApp', gif_path: Optional[Path]=None` |
+| UI / Tk | `misora.py` | 20925 | method | `SupportMeDialog._hex_to_rgb` | `hex_color: str` |
+| UI / Tk | `misora.py` | 20935 | method | `SupportMeDialog._open_external_url` | `url: str` |
+| UI / Tk | `misora.py` | 20938 | method | `SupportMeDialog._init_gif_player` | `self` |
+| UI / Tk | `misora.py` | 20953 | method | `SupportMeDialog._render_static_fallback` | `self` |
+| UI / Tk | `misora.py` | 20973 | method | `SupportMeDialog._render_gif_frame` | `self, frame_idx: int` |
+| UI / Tk | `misora.py` | 21014 | method | `SupportMeDialog._advance_gif_frame` | `self` |
+| UI / Tk | `misora.py` | 21026 | method | `SupportMeDialog._close_gif_handle` | `self` |
+| UI / Tk | `misora.py` | 21040 | method | `SupportMeDialog._cleanup_resources` | `self` |
+| UI / Tk | `misora.py` | 21054 | method | `SupportMeDialog.close` | `self` |
+| UI / Tk | `misora.py` | 21062 | method | `SupportMeDialog.destroy` | `self` |
+| UI / Tk | `misora.py` | 21070 | class | `ScriptPastePreviewDialog` | `` |
+| UI / Tk | `misora.py` | 21073 | method | `ScriptPastePreviewDialog.__init__` | `self, parent: 'MisoraApp', parsed_result, start_idx: int, source_label: str='Script Paste'` |
+| UI / Tk | `misora.py` | 21140 | method | `ScriptPastePreviewDialog._build_ui` | `self, t: dict, fg_panel: str, fg_editor: str, total_doc_boxes: int, blocks: list, has_meta: bool` |
+| UI / Tk | `misora.py` | 21284 | method | `ScriptPastePreviewDialog._populate_tree` | `self` |
+| UI / Tk | `misora.py` | 21338 | method | `ScriptPastePreviewDialog.on_apply` | `self` |
+| UI / Tk | `misora.py` | 21346 | method | `ScriptPastePreviewDialog.on_cancel` | `self` |
+| UI / Tk | `misora.py` | 21355 | class | `AutoWordWrapDialog` | `` |
+| UI / Tk | `misora.py` | 21358 | method | `AutoWordWrapDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `misora.py` | 21395 | method | `AutoWordWrapDialog._build_ui` | `self, t: dict, sel_count: int, is_box0: bool, total_boxes: int` |
+| UI / Tk | `misora.py` | 21490 | method | `AutoWordWrapDialog._on_apply` | `self` |
+| UI / Tk | `misora.py` | 21499 | method | `AutoWordWrapDialog._on_close` | `self` |
+| XUAT / text IO | `misora.py` | 21510 | class | `ImportFromXUATDialog` | `` |
+| XUAT / text IO | `misora.py` | 21518 | method | `ImportFromXUATDialog.__init__` | `self, parent: 'MisoraApp', xuat_index: XuatIndex` |
+| XUAT / text IO | `misora.py` | 21567 | method | `ImportFromXUATDialog._build_ui` | `self` |
+| XUAT / text IO | `misora.py` | 21708 | method | `ImportFromXUATDialog._refresh_archive_optout_warning` | `self` |
+| XUAT / text IO | `misora.py` | 21718 | method | `ImportFromXUATDialog._on_rows_configure` | `self, _event: Optional[tk.Event]=None` |
+| XUAT / text IO | `misora.py` | 21722 | method | `ImportFromXUATDialog._on_canvas_configure` | `self, event: tk.Event` |
+| XUAT / text IO | `misora.py` | 21726 | method | `ImportFromXUATDialog._on_outer_mousewheel` | `self, event: tk.Event` |
+| Bundle / persistence | `misora.py` | 21731 | method | `ImportFromXUATDialog._on_reload_index` | `self` |
+| XUAT / text IO | `misora.py` | 21759 | method | `ImportFromXUATDialog._get_immutable_jp_key` | `self, box_idx: int, box: Box` |
+| XUAT / text IO | `misora.py` | 21772 | method | `ImportFromXUATDialog._norm_file_str` | `fp: Optional[Union[str, Path]]` |
+| XUAT / text IO | `misora.py` | 21780 | method | `ImportFromXUATDialog._get_current_doc_revision` | `self` |
+| XUAT / text IO | `misora.py` | 21787 | method | `ImportFromXUATDialog._capture_doc_identity` | `self, doc: Any` |
+| XUAT / text IO | `misora.py` | 21800 | method | `ImportFromXUATDialog._validate_document_identity` | `self` |
+| XUAT / text IO | `misora.py` | 21819 | method | `ImportFromXUATDialog._bind_mousewheel_recursive` | `self, widget: tk.Misc` |
+| XUAT / text IO | `misora.py` | 21831 | method | `ImportFromXUATDialog._build_section_header` | `self, title: str, t: dict` |
+| XUAT / text IO | `misora.py` | 21845 | method | `ImportFromXUATDialog._get_group_rows` | `self, group_key: str` |
+| XUAT / text IO | `misora.py` | 21854 | method | `ImportFromXUATDialog._make_tristate_group_header` | `self, title: str, group_key: str, t: dict` |
+| XUAT / text IO | `misora.py` | 21888 | method | `ImportFromXUATDialog._on_group_select_all` | `self, group_key: str` |
+| XUAT / text IO | `misora.py` | 21907 | method | `ImportFromXUATDialog._update_group_header_state` | `self, group_key: str` |
+| AST / serialization | `misora.py` | 21960 | method | `ImportFromXUATDialog._create_paired_box_row` | `self, *, row_list: List[Dict[str, Any]], header_text: str, left_label: str, right_label: str, left_text: str, lookup: XuatLookupResult, cand_idx: int, lines: int, is_locked: bool, lock_badge: str='', show_scope: bool=False, norm_key: str='', wrap_mode: str='none', group_key: Optional[str]=None, extra_data: Optional[Dict[str, Any]]=None` |
+| XUAT / text IO | `misora.py` | 22226 | method | `ImportFromXUATDialog._populate_rows` | `self` |
+| AST / serialization | `misora.py` | 22419 | method | `ImportFromXUATDialog._bind_paired_box_events` | `self, txt: tk.Text, has_v: bool, has_h: bool` |
+| XUAT / text IO | `misora.py` | 22465 | method | `ImportFromXUATDialog._step_candidate` | `self, row_idx: int, delta: int` |
+| XUAT / text IO | `misora.py` | 22469 | method | `ImportFromXUATDialog._step_section_candidate` | `self, row_list: List[Dict[str, Any]], row_idx: int, delta: int, apply_scope: bool=False` |
+| XUAT / text IO | `misora.py` | 22487 | method | `ImportFromXUATDialog._select_candidate` | `self, row_idx: int, cand_idx: int` |
+| XUAT / text IO | `misora.py` | 22490 | method | `ImportFromXUATDialog._select_section_candidate` | `self, row_list: List[Dict[str, Any]], row_idx: int, cand_idx: int` |
+| XUAT / text IO | `misora.py` | 22520 | method | `ImportFromXUATDialog._apply_conflict_scope` | `self, row_idx: int` |
+| XUAT / text IO | `misora.py` | 22542 | method | `ImportFromXUATDialog._set_filter` | `self, filter_key: str` |
+| AST / serialization | `misora.py` | 22573 | method | `ImportFromXUATDialog._format_box_list` | `nums: List[int]` |
+| XUAT / text IO | `misora.py` | 22578 | method | `ImportFromXUATDialog._on_apply_import` | `self` |
+| XUAT / text IO | `misora.py` | 22878 | method | `ImportFromXUATDialog._on_close` | `self` |
+| XUAT / text IO | `misora.py` | 22911 | class | `XuatCleanupSettingsDialog` | `` |
+| XUAT / text IO | `misora.py` | 22914 | method | `XuatCleanupSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
+| XUAT / text IO | `misora.py` | 22946 | method | `XuatCleanupSettingsDialog._build_ui` | `self, t: dict` |
+| XUAT / text IO | `misora.py` | 23016 | method | `XuatCleanupSettingsDialog._browse_dir` | `self` |
+| XUAT / text IO | `misora.py` | 23025 | method | `XuatCleanupSettingsDialog._reset_default_dir` | `self` |
+| XUAT / text IO | `misora.py` | 23029 | method | `XuatCleanupSettingsDialog._refresh_warning` | `self` |
+| Bundle / persistence | `misora.py` | 23042 | method | `XuatCleanupSettingsDialog._on_save` | `self` |
+| XUAT / text IO | `misora.py` | 23057 | method | `XuatCleanupSettingsDialog._on_close` | `self` |
+| XUAT / text IO | `misora.py` | 23068 | class | `XuatCleanupDialog` | `` |
+| XUAT / text IO | `misora.py` | 23073 | method | `XuatCleanupDialog.__init__` | `self, parent: 'MisoraApp', xuat_index: Optional[XuatIndex], doc: Any, applied_records: Sequence[AppliedXuatRecord]=(), source_fingerprints: Optional[Dict[Path, str]]=None, mode: str='post_import', protected_actors: Iterable[str]=(), xuat_roots: Optional[Sequence[Path]]=None` |
+| XUAT / text IO | `misora.py` | 23151 | method | `XuatCleanupDialog._build_ui` | `self, t: dict` |
+| XUAT / text IO | `misora.py` | 23399 | method | `XuatCleanupDialog._set_controls_busy` | `self, busy: bool` |
+| XUAT / text IO | `misora.py` | 23410 | method | `XuatCleanupDialog._start_async_scan` | `self` |
+| XUAT / text IO | `misora.py` | 23528 | method | `XuatCleanupDialog._format_scan_progress` | `processed: int, total: int` |
+| XUAT / text IO | `misora.py` | 23544 | method | `XuatCleanupDialog._poll_scan_queue` | `self` |
+| XUAT / text IO | `misora.py` | 23587 | method | `XuatCleanupDialog._apply_analysis_to_ui` | `self` |
+| XUAT / text IO | `misora.py` | 23618 | method | `XuatCleanupDialog._populate_candidates` | `self` |
+| XUAT / text IO | `misora.py` | 23638 | method | `XuatCleanupDialog._insert_treeview_batch` | `self, start_idx: int, expected_gen: int` |
+| XUAT / text IO | `misora.py` | 23671 | method | `XuatCleanupDialog._toggle_tree_item` | `self, iid: str` |
+| XUAT / text IO | `misora.py` | 23681 | method | `XuatCleanupDialog._on_tree_click` | `self, event: tk.Event` |
+| XUAT / text IO | `misora.py` | 23691 | method | `XuatCleanupDialog._on_tree_space` | `self, _event: tk.Event` |
+| XUAT / text IO | `misora.py` | 23698 | method | `XuatCleanupDialog._bulk_select` | `self, selected: bool` |
+| XUAT / text IO | `misora.py` | 23710 | method | `XuatCleanupDialog._refresh_safety_banner` | `self` |
+| XUAT / text IO | `misora.py` | 23724 | method | `XuatCleanupDialog._refresh_archive_warning` | `self` |
+| XUAT / text IO | `misora.py` | 23745 | method | `XuatCleanupDialog._browse_archive_dir` | `self` |
+| XUAT / text IO | `misora.py` | 23754 | method | `XuatCleanupDialog._on_toggle_applied` | `self` |
+| XUAT / text IO | `misora.py` | 23766 | method | `XuatCleanupDialog._on_duplicate_scope_changed` | `self` |
+| XUAT / text IO | `misora.py` | 23776 | method | `XuatCleanupDialog._on_execute_cleanup` | `self` |
+| XUAT / text IO | `misora.py` | 23882 | method | `XuatCleanupDialog._cancel_async_work` | `self` |
+| XUAT / text IO | `misora.py` | 23912 | method | `XuatCleanupDialog._on_close` | `self, interactive: bool=True` |
+| UI / Tk | `misora.py` | 23936 | class | `MTLSettingsDialog` | `` |
+| UI / Tk | `misora.py` | 23938 | method | `MTLSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `misora.py` | 24097 | method | `MTLSettingsDialog._cleanup_and_close` | `self` |
+| UI / Tk | `misora.py` | 24112 | method | `MTLSettingsDialog._on_cancel` | `self` |
+| UI / Tk | `misora.py` | 24115 | method | `MTLSettingsDialog._open_ai_prompt` | `self` |
+| UI / Tk | `misora.py` | 24118 | method | `MTLSettingsDialog._get_draft_config` | `self` |
+| UI / Tk | `misora.py` | 24139 | method | `MTLSettingsDialog._on_test_connection` | `self` |
+| UI / Tk | `misora.py` | 24160 | method | `MTLSettingsDialog._schedule_poll` | `self` |
+| UI / Tk | `misora.py` | 24170 | method | `MTLSettingsDialog._poll_worker_queue` | `self` |
+| UI / Tk | `misora.py` | 24190 | method | `MTLSettingsDialog._on_close` | `self, interactive: bool=True` |
+| Bundle / persistence | `misora.py` | 24193 | method | `MTLSettingsDialog._on_save` | `self` |
+| UI / Tk | `misora.py` | 24211 | class | `AIPromptSettingsDialog` | `` |
+| UI / Tk | `misora.py` | 24213 | method | `AIPromptSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `misora.py` | 24313 | method | `AIPromptSettingsDialog._on_cancel` | `self` |
+| UI / Tk | `misora.py` | 24317 | method | `AIPromptSettingsDialog._reset_default` | `self` |
+| UI / Tk | `misora.py` | 24321 | method | `AIPromptSettingsDialog._copy_prompt_now` | `self` |
+| UI / Tk | `misora.py` | 24325 | method | `AIPromptSettingsDialog._apply_settings_to_app` | `self` |
+| Bundle / persistence | `misora.py` | 24331 | method | `AIPromptSettingsDialog._save_and_close` | `self` |
+| UI / Tk | `misora.py` | 24343 | class | `TranslatorAssistantDialog` | `` |
+| UI / Tk | `misora.py` | 24348 | method | `TranslatorAssistantDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `misora.py` | 24479 | method | `TranslatorAssistantDialog._toggle_pin_top` | `self` |
+| UI / Tk | `misora.py` | 24486 | method | `TranslatorAssistantDialog._schedule_poll` | `self` |
+| UI / Tk | `misora.py` | 24496 | method | `TranslatorAssistantDialog._poll_worker_queue` | `self` |
+| UI / Tk | `misora.py` | 24567 | method | `TranslatorAssistantDialog._on_close` | `self` |
+| UI / Tk | `misora.py` | 24579 | method | `TranslatorAssistantDialog._on_engine_change` | `self, _event=None` |
+| AST / serialization | `misora.py` | 24583 | method | `TranslatorAssistantDialog.refresh_box` | `self` |
+| UI / Tk | `misora.py` | 24611 | method | `TranslatorAssistantDialog._on_prev` | `self` |
+| UI / Tk | `misora.py` | 24615 | method | `TranslatorAssistantDialog._on_next` | `self` |
+| UI / Tk | `misora.py` | 24619 | method | `TranslatorAssistantDialog._on_translate` | `self` |
+| UI / Tk | `misora.py` | 24662 | method | `TranslatorAssistantDialog._on_fetch_all` | `self` |
+| UI / Tk | `misora.py` | 24726 | method | `TranslatorAssistantDialog._use_comp_text` | `self, text: str` |
+| UI / Tk | `misora.py` | 24730 | method | `TranslatorAssistantDialog._on_apply` | `self` |
+| UI / Tk | `misora.py` | 24774 | method | `TranslatorAssistantDialog._on_apply_and_next` | `self` |
+| UI / Tk | `misora.py` | 24778 | method | `TranslatorAssistantDialog._on_copy` | `self` |
+| UI / Tk | `misora.py` | 24786 | class | `BatchTranslateDialog` | `` |
+| UI / Tk | `misora.py` | 24788 | method | `BatchTranslateDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `misora.py` | 24860 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
+| UI / Tk | `misora.py` | 24869 | method | `BatchTranslateDialog._schedule_poll` | `self` |
+| UI / Tk | `misora.py` | 24879 | method | `BatchTranslateDialog._on_close` | `self` |
+| UI / Tk | `misora.py` | 24901 | method | `BatchTranslateDialog.destroy` | `self` |
+| UI / Tk | `misora.py` | 24916 | method | `BatchTranslateDialog._start_batch` | `self` |
+| UI / Tk | `misora.py` | 25000 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
+| UI / Tk | `misora.py` | 25073 | function | `main` | `` |
 
 ## Safe use
 
