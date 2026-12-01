@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `4ad5ac34950231470885880d85beaa39d208c9fc`
+- Indexed Source Revision: `f481ff2e892771295ec223745bb63282cc0a4009`
 - Indexed Python files: 23
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,7 +12,7 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `bf6c3f24e3f3e7c6080f1e51b26db54a0eb615416d145b6c626442fda57e043d` | 0 |
+| `__init__.py` | `cd529661ffdf27166e49198fafd15c913e407fc76836701983561dea349f2a0c` | 0 |
 | `assets/__init__.py` | `d1ee6b7d89cf17c9445f6d1742643f74d8dd2000343900614faa341699fd753f` | 0 |
 | `assets/icon.py` | `38db1aa6463a8bf2417fdd4157a2e98aea7e4fc2f21f7eab199b24e3a3380e78` | 7 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
@@ -27,13 +27,13 @@
 | `core/search_engine.py` | `d4dbaf5b258f049611203949bbbe0771ec2de31348262de2a6036903c0d9553f` | 9 |
 | `core/security.py` | `774ae8ad9c6233cd8bc8d7f18ef2517a873b7ccbdec49044f05640f3f11d18f6` | 4 |
 | `core/story_ast.py` | `29f025e3712a3c2bdaa7c2521a87c21d59175ab9deaa415af0beefb87c6deb43` | 44 |
-| `core/text_encoding.py` | `05f5ae747a4412353c7688db3a988c9507cb272c0cbf94e42c139569a7687c13` | 6 |
+| `core/text_encoding.py` | `eafb925602312ea1bb878defeec85fc44bbb59ff63cd7d125608459c9454b8cb` | 7 |
 | `core/undo_journal.py` | `04473445e536ecccf19d27b6170283a6e8ac4ec77ba922d330774fa6cda51648` | 37 |
 | `core/word_wrap.py` | `00f1b172ed99078463a0e25ded03005598eda79a7213fa2f456cccf124be371a` | 15 |
 | `core/workspace.py` | `b8ce1863c3975d1ee45a0269dc8d7deb4197de7a59a48b46df6bf1cddf64de7f` | 17 |
-| `core/xuat_cleanup.py` | `c67386319f50a781345b389d01cf32c37296587e5a84ecdc6d7de09c08a6478d` | 32 |
-| `core/xuat_index.py` | `ae0845114a08ecbd30110f5b9a1fe6d99d7475b35aec693b38a2d0140fcd226f` | 33 |
-| `core/xunity_sync.py` | `6db2fb6e245196af3e81fe1782648b8701deb71593724be75fc3ff1ba2a03132` | 21 |
+| `core/xuat_cleanup.py` | `c489a6f64580826b6685671370a9ae101fa7e2661ef24445ca137e54bb76f2d2` | 32 |
+| `core/xuat_index.py` | `78b2b1a44e999bacd94d20be295c998b3f17ffae0c8e8738b5a69812818f43a2` | 33 |
+| `core/xunity_sync.py` | `a514738e701f3a6be2cac9c5e1a59d95539e5d0fba54479cbbf718fd2eaf58e0` | 22 |
 | `misora.py` | `0f096d968eb319017aefb4f0d4fb086abc1bb40aa8a4a47fb5b163bd91b95531` | 630 |
 
 ## Symbols
@@ -203,11 +203,12 @@
 | AST / serialization | `core/story_ast.py` | 1088 | method | `StoryDocument.from_v2_text` | `cls, text: str` |
 | AST / serialization | `core/story_ast.py` | 1135 | method | `StoryDocument.to_v2_text` | `self` |
 | XUAT / text IO | `core/text_encoding.py` | 32 | class | `DecodedText` | `` |
-| XUAT / text IO | `core/text_encoding.py` | 41 | function | `_is_plausible_cp932` | `text: str` |
-| XUAT / text IO | `core/text_encoding.py` | 66 | function | `detect_encoding_and_decode` | `raw_bytes: bytes` |
-| XUAT / text IO | `core/text_encoding.py` | 143 | function | `encode_with_metadata` | `text: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
-| XUAT / text IO | `core/text_encoding.py` | 169 | function | `read_text_file_strictly` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/text_encoding.py` | 176 | function | `write_atomic_encoded` | `path: Union[str, Path], content: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
+| XUAT / text IO | `core/text_encoding.py` | 41 | function | `split_lines_preserve_eol` | `text: str` |
+| XUAT / text IO | `core/text_encoding.py` | 58 | function | `_is_plausible_cp932` | `text: str` |
+| XUAT / text IO | `core/text_encoding.py` | 83 | function | `detect_encoding_and_decode` | `raw_bytes: bytes` |
+| XUAT / text IO | `core/text_encoding.py` | 160 | function | `encode_with_metadata` | `text: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
+| XUAT / text IO | `core/text_encoding.py` | 186 | function | `read_text_file_strictly` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/text_encoding.py` | 193 | function | `write_atomic_encoded` | `path: Union[str, Path], content: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
 | Undo / document lifecycle | `core/undo_journal.py` | 24 | function | `_norm_path` | `p: Optional[Any]` |
 | AST / serialization | `core/undo_journal.py` | 37 | class | `BoxEditDelta` | `` |
 | AST / serialization | `core/undo_journal.py` | 52 | class | `BoxStructuralDelta` | `` |
@@ -277,38 +278,38 @@
 | Bundle / persistence | `core/workspace.py` | 232 | function | `compute_workspace_diff` | `open_documents: Dict[Path, Dict[str, Any]], target_paths: Iterable[Union[str, Path]], current_file_path: Optional[Path]=None, current_is_dirty: bool=False` |
 | Bundle / persistence | `core/workspace.py` | 285 | function | `save_workspace` | `workspace_path: Union[str, Path], session: WorkspaceSession` |
 | Bundle / persistence | `core/workspace.py` | 294 | function | `load_workspace` | `workspace_path: Union[str, Path]` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 54 | class | `StaleSourceError` | `` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 57 | method | `StaleSourceError.__init__` | `self, changed_files: List[Tuple[Path, str, Optional[str]]], message: str=''` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 72 | class | `ArchiveTargetError` | `` |
-| AST / serialization | `core/xuat_cleanup.py` | 77 | class | `AppliedXuatRecord` | `` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 87 | class | `CleanupCandidate` | `` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 103 | class | `CleanupAnalysis` | `` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 110 | method | `CleanupAnalysis.selected_candidates` | `self` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 115 | class | `ArchiveTargetValidation` | `` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 124 | class | `EmptyFileInfo` | `` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 131 | class | `CleanupReport` | `` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 146 | function | `_norm_path_key` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/xuat_cleanup.py` | 154 | function | `_default_backup_path` | `source_path: Path, backup_dir: Path, tag: str='xuat_cleanup'` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 170 | function | `default_archive_dir` | `base_dir: Union[str, Path]` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 175 | function | `_eol_label` | `nl: str` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 183 | function | `_bom_prefix_for_encoding` | `encoding: str, has_bom: bool` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 196 | function | `capture_source_fingerprints` | `paths: Iterable[Union[str, Path]]` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 213 | function | `verify_source_fingerprints` | `target_files: Iterable[Path], expected_fingerprints: Dict[Path, str]` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 243 | function | `_normalize_ext` | `ext: str` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 252 | function | `_resolve_per_file_archive_targets` | `archive_dir: Path, archive_ext: str, source_paths: Sequence[Path]` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 280 | function | `_is_path_inside` | `candidate: Path, parent: Path` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 289 | function | `validate_archive_target` | `archive_dir: Union[str, Path], archive_ext: str, strategy: str, source_paths: Sequence[Union[str, Path]], xuat_roots: Optional[Sequence[Union[str, Path]]]=None` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 361 | function | `is_xuat_file_meaningfully_empty` | `path_or_text: Union[str, Path]` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 383 | function | `_non_space_len` | `text: str` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 387 | function | `apply_duplicate_scope` | `candidates: Sequence[CleanupCandidate], duplicate_scope: str` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 395 | function | `_build_protected_actor_sets` | `xuat_index: XuatIndex, doc: Any, protected_actors: Iterable[str]=()` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 444 | function | `classify_cleanup_candidates` | `xuat_index: XuatIndex, doc: Any, applied_records: Sequence[AppliedXuatRecord]=(), duplicate_scope: str='selected_only', protected_actors: Iterable[str]=(), cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, int], None]]=None` |
-| Bundle / persistence | `core/xuat_cleanup.py` | 705 | function | `_atomic_write_verified_bytes` | `target_path: Path, data: bytes, verify_fn: Optional[Callable[[bytes], None]]=None` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 741 | function | `_build_archive_header` | `ts_str: str, op_id: str, source_label: str, decoded: DecodedText, story_name: str, reason: str` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 760 | function | `_write_combined_archive` | `archive_path: Path, sections: Sequence[Tuple[Path, str, DecodedText, List[str]]], op_id: str, ts_str: str, story_name: str, reason: str` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 801 | function | `_write_per_source_archive` | `archive_path: Path, rel_lbl: str, dec: DecodedText, raw_lines: Sequence[str], op_id: str, ts_str: str, story_name: str, reason: str` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 861 | function | `execute_cleanup` | `candidates: Sequence[CleanupCandidate], source_fingerprints: Dict[Path, str], archive_dir: Union[str, Path], archive_ext: str=DEFAULT_ARCHIVE_EXT, archive_strategy: str='combined', linebreak_policy: str='remove_line_break', safety_backup_enabled: bool=True, safety_backup_dir: Optional[Union[str, Path]]=None, backup_path_fn: Optional[Callable[[Path, Path, str], Path]]=None, allow_unarchived_deletion: bool=False, story_name: str='', reason: str='xuat_cleanup', xuat_roots: Optional[Sequence[Union[str, Path]]]=None, per_file_validator: Optional[Callable[[Path, str], None]]=None` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 1049 | function | `delete_empty_xuat_files` | `file_paths: Iterable[Union[str, Path]]` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 55 | class | `StaleSourceError` | `` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 58 | method | `StaleSourceError.__init__` | `self, changed_files: List[Tuple[Path, str, Optional[str]]], message: str=''` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 73 | class | `ArchiveTargetError` | `` |
+| AST / serialization | `core/xuat_cleanup.py` | 78 | class | `AppliedXuatRecord` | `` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 88 | class | `CleanupCandidate` | `` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 104 | class | `CleanupAnalysis` | `` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 111 | method | `CleanupAnalysis.selected_candidates` | `self` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 116 | class | `ArchiveTargetValidation` | `` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 125 | class | `EmptyFileInfo` | `` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 132 | class | `CleanupReport` | `` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 147 | function | `_norm_path_key` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/xuat_cleanup.py` | 155 | function | `_default_backup_path` | `source_path: Path, backup_dir: Path, tag: str='xuat_cleanup'` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 171 | function | `default_archive_dir` | `base_dir: Union[str, Path]` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 176 | function | `_eol_label` | `nl: str` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 184 | function | `_bom_prefix_for_encoding` | `encoding: str, has_bom: bool` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 197 | function | `capture_source_fingerprints` | `paths: Iterable[Union[str, Path]]` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 214 | function | `verify_source_fingerprints` | `target_files: Iterable[Path], expected_fingerprints: Dict[Path, str]` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 244 | function | `_normalize_ext` | `ext: str` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 253 | function | `_resolve_per_file_archive_targets` | `archive_dir: Path, archive_ext: str, source_paths: Sequence[Path]` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 281 | function | `_is_path_inside` | `candidate: Path, parent: Path` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 290 | function | `validate_archive_target` | `archive_dir: Union[str, Path], archive_ext: str, strategy: str, source_paths: Sequence[Union[str, Path]], xuat_roots: Optional[Sequence[Union[str, Path]]]=None` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 362 | function | `is_xuat_file_meaningfully_empty` | `path_or_text: Union[str, Path]` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 382 | function | `_non_space_len` | `text: str` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 386 | function | `apply_duplicate_scope` | `candidates: Sequence[CleanupCandidate], duplicate_scope: str` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 394 | function | `_build_protected_actor_sets` | `xuat_index: XuatIndex, doc: Any, protected_actors: Iterable[str]=()` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 443 | function | `classify_cleanup_candidates` | `xuat_index: XuatIndex, doc: Any, applied_records: Sequence[AppliedXuatRecord]=(), duplicate_scope: str='selected_only', protected_actors: Iterable[str]=(), cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, int], None]]=None` |
+| Bundle / persistence | `core/xuat_cleanup.py` | 704 | function | `_atomic_write_verified_bytes` | `target_path: Path, data: bytes, verify_fn: Optional[Callable[[bytes], None]]=None` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 740 | function | `_build_archive_header` | `ts_str: str, op_id: str, source_label: str, decoded: DecodedText, story_name: str, reason: str` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 759 | function | `_write_combined_archive` | `archive_path: Path, sections: Sequence[Tuple[Path, str, DecodedText, List[str]]], op_id: str, ts_str: str, story_name: str, reason: str` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 800 | function | `_write_per_source_archive` | `archive_path: Path, rel_lbl: str, dec: DecodedText, raw_lines: Sequence[str], op_id: str, ts_str: str, story_name: str, reason: str` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 860 | function | `execute_cleanup` | `candidates: Sequence[CleanupCandidate], source_fingerprints: Dict[Path, str], archive_dir: Union[str, Path], archive_ext: str=DEFAULT_ARCHIVE_EXT, archive_strategy: str='combined', linebreak_policy: str='remove_line_break', safety_backup_enabled: bool=True, safety_backup_dir: Optional[Union[str, Path]]=None, backup_path_fn: Optional[Callable[[Path, Path, str], Path]]=None, allow_unarchived_deletion: bool=False, story_name: str='', reason: str='xuat_cleanup', xuat_roots: Optional[Sequence[Union[str, Path]]]=None, per_file_validator: Optional[Callable[[Path, str], None]]=None` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 1051 | function | `delete_empty_xuat_files` | `file_paths: Iterable[Union[str, Path]]` |
 | XUAT / text IO | `core/xuat_index.py` | 50 | function | `_to_long_path` | `path: Path` |
 | XUAT / text IO | `core/xuat_index.py` | 65 | function | `_strip_long_path_prefix` | `path: Path` |
 | XUAT / text IO | `core/xuat_index.py` | 77 | function | `_is_excluded_xuat_file` | `path: Path` |
@@ -340,29 +341,30 @@
 | XUAT / text IO | `core/xuat_index.py` | 378 | method | `XuatIndex.__getitem__` | `self, key_text: str` |
 | XUAT / text IO | `core/xuat_index.py` | 384 | method | `XuatIndex.get` | `self, key_text: str, default: Optional[str]=None` |
 | XUAT / text IO | `core/xuat_index.py` | 389 | function | `build_xuat_index` | `roots: Iterable[Union[str, Path]], cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None` |
-| XUAT / text IO | `core/xuat_index.py` | 488 | function | `build_xuat_index_async` | `roots: Iterable[Union[str, Path]], out_queue: queue.Queue, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None` |
-| XUAT / text IO | `core/xuat_index.py` | 510 | function | `analyze_story_matches` | `doc: Any, orig_jp_map: Dict[int, str], xuat_index: XuatIndex` |
+| XUAT / text IO | `core/xuat_index.py` | 487 | function | `build_xuat_index_async` | `roots: Iterable[Union[str, Path]], out_queue: queue.Queue, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None` |
+| XUAT / text IO | `core/xuat_index.py` | 509 | function | `analyze_story_matches` | `doc: Any, orig_jp_map: Dict[int, str], xuat_index: XuatIndex` |
 | Other / unclassified | `core/xunity_sync.py` | 24 | class | `SyncMatch` | `` |
 | Other / unclassified | `core/xunity_sync.py` | 35 | class | `BatchSyncTarget` | `` |
 | Other / unclassified | `core/xunity_sync.py` | 46 | class | `BatchConflictItem` | `` |
 | AST / serialization | `core/xunity_sync.py` | 56 | class | `BatchMatchRecord` | `` |
 | Other / unclassified | `core/xunity_sync.py` | 66 | class | `FileSnapshot` | `` |
 | Other / unclassified | `core/xunity_sync.py` | 79 | class | `BatchSyncResult` | `` |
-| Bundle / persistence | `core/xunity_sync.py` | 96 | function | `_default_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
-| Other / unclassified | `core/xunity_sync.py` | 114 | function | `_normcase_path` | `path: Path` |
-| XUAT / text IO | `core/xunity_sync.py` | 121 | function | `split_xuat_line` | `line: str` |
-| XUAT / text IO | `core/xunity_sync.py` | 149 | function | `escape_xuat_value` | `val: str` |
-| Other / unclassified | `core/xunity_sync.py` | 157 | class | `XUnitySyncManager` | `` |
-| Other / unclassified | `core/xunity_sync.py` | 163 | method | `XUnitySyncManager.__init__` | `self, project_root: Optional[Path]=None` |
-| Other / unclassified | `core/xunity_sync.py` | 168 | method | `XUnitySyncManager.register_jp_key` | `self, box_uid: Optional[int], jp_text: str` |
-| Other / unclassified | `core/xunity_sync.py` | 173 | method | `XUnitySyncManager.register_jp_keys` | `self, keys: Dict[int, str]` |
-| Other / unclassified | `core/xunity_sync.py` | 178 | method | `XUnitySyncManager.get_jp_key` | `self, box_uid: Optional[int], fallback: str=''` |
-| Other / unclassified | `core/xunity_sync.py` | 184 | method | `XUnitySyncManager.has_jp_key` | `self, box_uid: Optional[int]` |
-| Other / unclassified | `core/xunity_sync.py` | 188 | method | `XUnitySyncManager.clear_jp_keys` | `self` |
-| Other / unclassified | `core/xunity_sync.py` | 192 | method | `XUnitySyncManager.unregister_jp_keys` | `self, box_uids: Iterable[Optional[int]]` |
-| UI / Tk | `core/xunity_sync.py` | 201 | method | `XUnitySyncManager.preview_matches` | `self, japanese_key: str, search_roots: List[Path]` |
-| Other / unclassified | `core/xunity_sync.py` | 262 | method | `XUnitySyncManager.find_and_update` | `self, japanese_key: str, new_english_text: str, search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None` |
-| Other / unclassified | `core/xunity_sync.py` | 346 | method | `XUnitySyncManager.batch_sync` | `self, targets: List[BatchSyncTarget], search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None, conflict_callback: Optional[Callable[[List[BatchConflictItem]], bool]]=None, is_excluded_fn: Optional[Callable[[Path], bool]]=None, resolve_roots_fn: Optional[Callable[[Iterable[Union[str, Path]]], List[Path]]]=None, backup_path_fn: Optional[Callable[[Union[str, Path], Union[str, Path], str], Path]]=None` |
+| Bundle / persistence | `core/xunity_sync.py` | 97 | function | `_default_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
+| Other / unclassified | `core/xunity_sync.py` | 115 | function | `_normcase_path` | `path: Path` |
+| Other / unclassified | `core/xunity_sync.py` | 122 | function | `_select_write_newline` | `pairs: List[Tuple[str, str]], default_nl: Optional[str]` |
+| XUAT / text IO | `core/xunity_sync.py` | 135 | function | `split_xuat_line` | `line: str` |
+| XUAT / text IO | `core/xunity_sync.py` | 163 | function | `escape_xuat_value` | `val: str` |
+| Other / unclassified | `core/xunity_sync.py` | 171 | class | `XUnitySyncManager` | `` |
+| Other / unclassified | `core/xunity_sync.py` | 177 | method | `XUnitySyncManager.__init__` | `self, project_root: Optional[Path]=None` |
+| Other / unclassified | `core/xunity_sync.py` | 182 | method | `XUnitySyncManager.register_jp_key` | `self, box_uid: Optional[int], jp_text: str` |
+| Other / unclassified | `core/xunity_sync.py` | 187 | method | `XUnitySyncManager.register_jp_keys` | `self, keys: Dict[int, str]` |
+| Other / unclassified | `core/xunity_sync.py` | 192 | method | `XUnitySyncManager.get_jp_key` | `self, box_uid: Optional[int], fallback: str=''` |
+| Other / unclassified | `core/xunity_sync.py` | 198 | method | `XUnitySyncManager.has_jp_key` | `self, box_uid: Optional[int]` |
+| Other / unclassified | `core/xunity_sync.py` | 202 | method | `XUnitySyncManager.clear_jp_keys` | `self` |
+| Other / unclassified | `core/xunity_sync.py` | 206 | method | `XUnitySyncManager.unregister_jp_keys` | `self, box_uids: Iterable[Optional[int]]` |
+| UI / Tk | `core/xunity_sync.py` | 215 | method | `XUnitySyncManager.preview_matches` | `self, japanese_key: str, search_roots: List[Path]` |
+| Other / unclassified | `core/xunity_sync.py` | 273 | method | `XUnitySyncManager.find_and_update` | `self, japanese_key: str, new_english_text: str, search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None` |
+| Other / unclassified | `core/xunity_sync.py` | 357 | method | `XUnitySyncManager.batch_sync` | `self, targets: List[BatchSyncTarget], search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None, conflict_callback: Optional[Callable[[List[BatchConflictItem]], bool]]=None, is_excluded_fn: Optional[Callable[[Path], bool]]=None, resolve_roots_fn: Optional[Callable[[Iterable[Union[str, Path]]], List[Path]]]=None, backup_path_fn: Optional[Callable[[Union[str, Path], Union[str, Path], str], Path]]=None` |
 | UI / Tk | `misora.py` | 159 | function | `_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
 | UI / Tk | `misora.py` | 181 | function | `_get_app_version` | `` |
 | UI / Tk | `misora.py` | 204 | function | `_get_work_area` | `x: int, y: int, fallback_widget: Optional[tk.Widget]=None` |
