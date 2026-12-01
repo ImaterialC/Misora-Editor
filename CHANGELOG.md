@@ -7,6 +7,18 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.7] — 2026-12-01 (STAB-W1-04 — Internal Stabilization Patch, NOT a Public Release)
+- **Collision-Free Empty & Whitespace v2 Round-Trip (`MAP-064` — `core/story_ast.py`):**
+  - Added `\e` empty-string sentinel at the top of `escape_arg()` and `unescape_arg()` (zero collision with literal `\e` -> `\\e` or DEF-01 binary `" "` -> `\s`).
+  - Replaced `str.splitlines()` and `if not l.strip():` in `StoryDocument.from_v2_text()` with strict ASCII line splitting (`\r\n`/`\n`/`\r`) and exact empty-line (`l == ""`) argument termination after preflight verified zero whitespace-padded blank separator lines across all 27 v2 test modules, enabling lossless round-trip for `""`, Unicode whitespace-only args (`\u00a0`, `\u2003`, `\u202f`), and `\x1c-\x1f` control characters.
+- **Strict `inject_box()` Segment Contract (`CQ-01` / `DEC-17` Option A1 — `core/story_ast.py`, `misora.py`):**
+  - Enforced pre-mutation validation in `StoryDocument.inject_box()`: raises `ValueError` BEFORE any speaker/kind/record mutation when `seg_texts is not None and len(seg_texts) != len(box.segs)`, while preserving the 3-branch flat-text redistribution fallback for `seg_texts is None`.
+  - Added defensive segment-length & `ValueError` guard in `MisoraApp._apply_delta(BoxEditDelta)` so mismatched deltas abort cleanly with warning + error status without mutating document state.
+- **Regression Tests & Governance (`tests/test_stab_w1_04_v2_empty_and_inject_contract.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Added `tests/test_stab_w1_04_v2_empty_and_inject_contract.py` (`7` zero-GDI tests covering `MAP-064` round-trip/sentinels/legacy golden parity/Paste-Script empty secondary segment and `CQ-01`/`DEC-17` contract + `_apply_delta` guard).
+  - Updated `__init__.__version__` (`1.4.15.7`), `AGENTS.md` §8, `PROJECT_STATE.md` (next planned work -> `STAB-W1-05` `MAP-036`), and `docs/project/OPEN_ISSUES.md` (`MAP-064`, `CQ-01` resolved).
+- **Verification:** `countTestCases() == 565`; targeted 8-suite gate `64/64 OK` (`7/7` in `0.003s` + `57/57` in `41.843s`, `skipped=2`); monolithic `unittest discover -s tests` cleared `559` tests (`519 PASS + 35 SKIP + 3 FAIL + 2 ERROR`, `0` `Tcl_AsyncDelete`, `0` `Tk_GetPixmap`, `0` `0x80000003` aborts, `0` new regressions) before hitting Windows GDI `Fail to allocate bitmap` on trailing `test_v15_s11e_polish_splash_menu_tooltips` (which passed `9/9 OK` in `32.148s` standalone).
+
 ## [1.4.15.6] — 2026-12-01 (STAB-W1-03 — Internal Stabilization Patch, NOT a Public Release)
 - **Speaker Rename Multi-Segment & Transactional Undo (`MAP-016`, `MAP-065` — `misora.py:_commit_speaker_edit`):**
   - Imported `PLAYER_PLACEHOLDER_RE` from `misora.core.story_ast` / `core.story_ast` and enforced speaker-only normalized no-op check (`norm_new_sp == old_sp`) BEFORE lock check (preventing spurious `<FocusOut>` lock toasts and `test_s7_undo_speaker_safety::test_08` regressions while syncing `{playername}` -> `{0}` in `speaker_var`), followed by Lock-Before-Unpin (`U-02`).
