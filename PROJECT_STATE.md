@@ -1,9 +1,9 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-12-01 `STAB-W1-07` (`MAP-022`, `MAP-038`, `MAP-063`) on `v1.4.15.10` (base HEAD `d487831c2f0163889616b466c62cc8540c72fb44`; post-STAB-W1-07)<br>
+**Last reconciled:** 2026-12-02 `STAB-W1-08` (`MAP-012`, `MAP-013`, `MAP-014`, `MAP-015`, `MAP-018`, `MAP-019`, `MAP-032`, `MAP-039`, `MAP-061`, `STAB-EXTRA-02`) on `v1.4.15.11` (base HEAD `d6aab3435bedd0c38c86d923b88a41e50e65e8eb`; post-STAB-W1-08)<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
-**Current version:** `1.4.15.10` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
+**Current version:** `1.4.15.11` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
 
 ## 1. Release and roadmap authority
 
@@ -13,17 +13,17 @@
 - **DOCS-01** (`9fa26637`) reconciled T-02 QA, Option A roadmap, and `AGENTS.md` §7 (`50 -> 54`).
 - **DOCS-02** (`8affb7c5`) is `HISTORICAL-REFERENCE` (docs-only reconciliation on `v1.4.15`, superseded as current state by `STAB-W0-01`).
 
-## 2. Verification baseline (STAB-W1-07 on `v1.4.15.10`)
+## 2. Verification baseline (STAB-W1-08 on `v1.4.15.11`)
 
-`585` discovered test methods (`countTestCases() == 585`, `+6` in `test_stab_w1_07_xuat_norm_escape_index`, `0` GDI handles): targeted 7-suite gate `52/52 OK` (`6/6` in `0.360s` + `46/46` in `38.639s`); monolithic `unittest discover -s tests` `cleared up to trailing `test_v15_s11e_polish_splash_menu_tooltips` before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` (`0x80000003`; standalone `test_v15_s11e` passed `9/9 OK` in `25.578s`)`. `MAP-022`, `MAP-063` resolved in `core/xunity_sync.py` and `misora.py`; `MAP-038` verified and closed in `core/xuat_index.py`.
+`596` discovered test methods (`countTestCases() == 596`, `+11` in `test_stab_w1_08_state_undo_lifecycle_safety`, `<= 1` shared Tk root): targeted 10-suite gate `90/90 OK` (`11/11` in `0.589s` + `43/43` `skipped=3` in `102.208s` + `36/36` in `76.867s`); monolithic `unittest discover -s tests` cleared up to trailing `test_v15_s11e_polish_splash_menu_tooltips` before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` (`0x80000003`; standalone `test_v15_s11e` passed `9/9 OK` in `29.308s`). `MAP-012..015`, `MAP-018..019`, `MAP-032`, `MAP-039`, `MAP-061`, and `STAB-EXTRA-02` resolved in `misora.py`.
 
 | Result | Count |
 |---|---:|
-| Total discovered (`countTestCases()`) | 585 |
-| Targeted 7-suite gate | `52/52 OK` (`6/6` + `46/46`) |
-| Monolithic `discover` | Cleared to trailing `test_v15_s11e` (`Fail to create pixmap with Tk_GetPixmap`, `9/9 OK` in `25.578s` standalone) |
+| Total discovered (`countTestCases()`) | 596 |
+| Targeted 10-suite gate | `90/90 OK` (`11/11` + `43/43` `skipped=3` + `36/36`) |
+| Monolithic `discover` | Cleared to trailing `test_v15_s11e` (`Fail to create pixmap with Tk_GetPixmap`, `9/9 OK` in `29.308s` standalone) |
 
-**585 is the total discovered count, not 585 passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
+**596 is the total discovered count, not 596 passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
 
 ### T-01, T-02, T-04 (`HISTORICAL-REFERENCE` — closed)
 
@@ -56,4 +56,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned work
 
-**Next planned work: `STAB-W1-08` (`MAP-012`, `MAP-013`, `MAP-014`, `MAP-015`, `MAP-018`, `MAP-019`, `MAP-032`, `MAP-039`, `MAP-061`, `STAB-EXTRA-02` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Next planned work: `STAB-W1-09` (`MAP-020`, `MAP-021` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.

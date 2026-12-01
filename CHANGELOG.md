@@ -7,6 +7,24 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.11] — 2026-12-02 (STAB-W1-08 — Internal Stabilization Patch, NOT a Public Release)
+- **Undo/Rollback State & Target-Switch Integrity (`MAP-012`, `MAP-013`, `MAP-014`, `MAP-032`, `DEC-21` — `misora.py`):**
+  - Removed silent `from_v2_text()` plain-text fallthrough in `BulkFileDelta` via `_sync_open_text_after_disk_restore()` and `_sync_open_bundle_after_disk_restore()`; failed AST reloads now log errors, set `stale_disk_diverged = True` and `dirty = True`, preserve existing `doc` / checkpoints, and reuse `_snapshot_and_remap_doc_metadata()` on successful reloads.
+  - Tracked `rollback_disk_failures` and `rollback_reload_failures` separately in `_apply_delta(BulkFileDelta)`, suppressing `"safely rolled back"` whenever any disk rollback or cache reload fails, and guarded `_evaluate_checkpoints_for_op()` so `stale_disk_diverged` entries cannot be false-cleaned.
+  - Added `_restore_failed_undo_op()` in `on_undo()` / `on_redo()` to restore `undo_journal` stack and revision consistency when `_apply_delta()` aborts or raises.
+  - Updated `open_file()` to return strict `bool` (`False` on missing/corrupt/cancelled flush, `True` on load/cache-hit) and added `_ensure_delta_target_active()` with canonical Windows path comparison (`_norm_meta_path_key`) across all 6 single-document delta branches.
+- **Checkpoint & Missing-Disk Close Lifecycle (`MAP-015`, `MAP-039` — `misora.py`):**
+  - Hardened `_record_saved_checkpoint()` to log `to_v2_text()` failures and invalidate stale `_saved_state_checkpoints` keys, and updated `_evaluate_checkpoints_for_op()` to guard corrupt/absent baselines with `undo_journal.is_clean()` fallback so freshly saved docs never strand false-dirty.
+  - Extracted `_reset_editor_to_empty_state()` and updated `close_file()` to try remaining open tabs via `open_file()` when closing an active tab, resetting cleanly when remaining tabs are missing on disk.
+- **Preferences/Exit, `.tmp` Orphan Cleanup & XUAT Dialog Teardown (`MAP-018`, `MAP-019`, `MAP-061`, `STAB-EXTRA-02` — `misora.py`):**
+  - Preserved `AGENTS.md §6` flush-failure exit abort in `_on_app_exit()` with structured warning logging (`MAP-061`); updated `_save_user_prefs()` to return `bool`, log exit save failures without blocking `destroy()`, and guard destroyed status/toast widgets against `tk.TclError` (`MAP-018`).
+  - Added `_cleanup_config_tmp_file()` (with read-only `os.chmod` retry + warning logging) for `misora_config.json.tmp` orphan cleanup in `_load_user_prefs()` and `_save_user_prefs()` (`STAB-EXTRA-02`).
+  - Extracted `_close_existing_xuat_cleanup_dialog()` with `winfo_exists()` / `tk.TclError` guards used by both `on_clean_archive_xuat()` and `ImportFromXUATDialog._on_apply_import()`, and hardened `XuatCleanupDialog._on_close()` to clear `_xuat_cleanup_dialog = None` only after verified teardown (`MAP-019`).
+- **Regression Tests & Governance (`tests/test_stab_w1_08_state_undo_lifecycle_safety.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Added `tests/test_stab_w1_08_state_undo_lifecycle_safety.py` (`11` consolidated tests: `7` zero-GDI logic tests + `4` tests on `1` shared withdrawn `tk.Tk()` root).
+  - Updated `__init__.__version__` (`1.4.15.11`), `AGENTS.md` §8, `PROJECT_STATE.md` (next planned work -> `STAB-W1-09` `MAP-020`, `MAP-021`), and `docs/project/OPEN_ISSUES.md` (closed all 10 `STAB-W1-08` items).
+- **Verification:** `countTestCases() == 596`; targeted 10-suite gate `90/90 OK` (`11/11` in `0.589s` + `43/43` `skipped=3` in `102.208s` + `36/36` in `76.867s`); monolithic `unittest discover -s tests` cleared to trailing `test_v15_s11e_polish_splash_menu_tooltips` (`Fail to create pixmap with Tk_GetPixmap`, `0x80000003`; standalone `test_v15_s11e` passed `9/9 OK` in `29.308s`).
+
 ## [1.4.15.10] — 2026-12-01 (STAB-W1-07 — Internal Stabilization Patch, NOT a Public Release)
 - **Escape Parity & Both-Sides 2-Tier XUAT Key Normalization (`MAP-063` — `core/xunity_sync.py`, `misora.py`):**
   - Updated `escape_xuat_value()` to preserve backslash parity before real newlines and odd-backslash literal `n`, preventing lost newlines on `"foo\\\nbar"` and spurious newlines on `r"foo\nbar"` while maintaining exact round-trip parity across `unescape_xuat_value()`'s range (`test_p3_s22` / `test_p3_s10` compatible).

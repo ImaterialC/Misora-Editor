@@ -2600,6 +2600,8 @@ class MisoraApp(tk.Tk):
         Aborts exit if Cancel is chosen or if any save fails.
         """
         if not self._flush_active_widget():
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", "Exit aborted: failed to flush active editor widget.")
             return
 
         dirty_paths = [
@@ -2634,7 +2636,20 @@ class MisoraApp(tk.Tk):
             pass
 
         self.logger.info("UI / Theme / Config", "Saving configuration on exit...")
-        self._save_user_prefs(silent=True)
+        if not self._save_user_prefs(silent=True):
+            if getattr(self, "logger", None):
+                self.logger.warning(
+                    "UI / Theme / Config",
+                    f"Preferences could not be saved on exit ('{CONFIG_PATH}'); continuing exit.",
+                )
+            try:
+                if hasattr(self, "winfo_exists") and self.winfo_exists():
+                    if hasattr(self, "set_status"):
+                        self.set_status("Warning: Failed to save preferences on exit.", is_error=True)
+                    elif hasattr(self, "lbl_status") and self.lbl_status is not None and self.lbl_status.winfo_exists():
+                        self.lbl_status.config(text="Warning: Failed to save preferences on exit.")
+            except tk.TclError:
+                pass
         self._cleanup_drag_and_drop()
         self.destroy()
 
@@ -2898,8 +2913,44 @@ class MisoraApp(tk.Tk):
     # -------------------------------------------------------------------------
     # Persistent Preferences & Contrast-Safe Theme Helpers (#2 & #13)
     # -------------------------------------------------------------------------
+    def _cleanup_config_tmp_file(self, tmp_path: Path) -> bool:
+        """Remove an orphaned config .tmp file safely, clearing read-only bits on Windows (STAB-EXTRA-02)."""
+        try:
+            if not tmp_path.exists():
+                return True
+        except OSError as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", f"Could not stat config temp file '{tmp_path}': {exc}")
+            return False
+        try:
+            tmp_path.unlink(missing_ok=True)
+            return True
+        except PermissionError as first_err:
+            try:
+                os.chmod(tmp_path, 0o666)
+                tmp_path.unlink(missing_ok=True)
+                return True
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning(
+                        "UI / Theme / Config",
+                        f"Failed removing orphan config temp file '{tmp_path}': {exc or first_err}",
+                    )
+                return False
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", f"Failed removing orphan config temp file '{tmp_path}': {exc}")
+            return False
+
     def _load_user_prefs(self) -> Dict[str, Any]:
         """Load saved font, theme & debug settings from misora_config.json."""
+        orphan_tmp = CONFIG_PATH.with_suffix(".json.tmp")
+        try:
+            if orphan_tmp.exists():
+                if self._cleanup_config_tmp_file(orphan_tmp) and getattr(self, "logger", None):
+                    self.logger.info("UI / Theme / Config", f"Removed orphaned config temp file '{orphan_tmp}'")
+        except OSError:
+            pass
         merged_theme = dict(DEFAULT_PREFS["theme"])
         merged_debug: Dict[str, Any] = {
             "log_to_file": False,
@@ -3044,8 +3095,9 @@ class MisoraApp(tk.Tk):
                     self.logger.error("UI / Theme / Config", f"Failed to preserve corrupt config: {bak_err}")
         return prefs
 
-    def _save_user_prefs(self, silent: bool = False) -> None:
+    def _save_user_prefs(self, silent: bool = False) -> bool:
         """Atomically persist current font, theme, path & MTL preferences to misora_config.json."""
+        tmp_path: Optional[Path] = None
         try:
             dbg_snapshot = self.logger.get_config_snapshot()
             self.prefs["debug"] = dbg_snapshot
@@ -3107,20 +3159,33 @@ class MisoraApp(tk.Tk):
             encoded_payload = json.dumps(payload, indent=2, ensure_ascii=False)
             CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = CONFIG_PATH.with_suffix(".json.tmp")
+            self._cleanup_config_tmp_file(tmp_path)
             tmp_path.write_text(encoded_payload, encoding="utf-8")
             os.replace(tmp_path, CONFIG_PATH)
             if not silent:
                 self.logger.debug("UI / Theme / Config", f"Saved config to {CONFIG_PATH}")
+            return True
         except DPAPISecurityError as sec_err:
             self.logger.error("UI / Theme / Config", f"DPAPI security failure: {sec_err}. Preferences save aborted to prevent secret leakage.")
             if not silent:
                 try:
-                    self.show_toast("Security Error: Failed to encrypt credentials. Save aborted.", is_error=True)
-                except Exception:
+                    if hasattr(self, "winfo_exists") and self.winfo_exists():
+                        self.show_toast("Security Error: Failed to encrypt credentials. Save aborted.", is_error=True)
+                except (tk.TclError, Exception):
                     pass
-            return
+            return False
         except Exception as e:
             self.logger.error("UI / Theme / Config", f"Failed to save config '{CONFIG_PATH}': {e}")
+            if not silent:
+                try:
+                    if hasattr(self, "winfo_exists") and self.winfo_exists():
+                        self.show_toast(f"Failed to save preferences: {e}", is_error=True)
+                except (tk.TclError, Exception):
+                    pass
+            return False
+        finally:
+            if tmp_path is not None:
+                self._cleanup_config_tmp_file(tmp_path)
 
     def _detect_active_preset_name(self) -> str:
         """Return matching preset name if current theme equals a preset, else 'Custom'."""
@@ -9619,15 +9684,15 @@ class MisoraApp(tk.Tk):
         try:
             return os.path.normcase(os.path.normpath(str(Path(fp).resolve())))
         except Exception:
-            return os.path.normcase(os.path.normpath(str(fp)))
+            return os.path.normcase(os.path.abspath(str(fp)))
 
-    def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> None:
+    def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
         """Open and display a .unity3d bundle or plain-text script file."""
         file_path = Path(file_path).resolve()
         if not file_path.is_file():
             self.logger.error("File I/O", f"Cannot find file: {file_path}")
             messagebox.showerror("File Error", f"Cannot find file: {file_path}")
-            return
+            return False
 
         staged = None
         ext = file_path.suffix.lower()
@@ -9677,7 +9742,7 @@ class MisoraApp(tk.Tk):
             except Exception as e:
                 self.logger.exception(f"Failed to open bundle '{file_path.name}':", e)
                 messagebox.showerror("Bundle Load Error", f"Failed to open '{file_path.name}':\n{e}")
-                return
+                return False
         else:
             try:
                 decoded = read_text_file_strictly(file_path)
@@ -9732,12 +9797,12 @@ class MisoraApp(tk.Tk):
             except Exception as e:
                 self.logger.exception(f"Failed to read '{file_path.name}':", e)
                 messagebox.showerror("File Load Error", f"Failed to read '{file_path.name}':\n{e}")
-                return
+                return False
 
         # Flush the previous context only after the target is ready. Resolve
         # the actual editor widget explicitly; focus must not decide this switch.
         if not self._flush_active_widget():
-            return
+            return False
 
         self._save_active_document_state()
         self._exit_raw_edit_mode(refresh=False)
@@ -9867,6 +9932,7 @@ class MisoraApp(tk.Tk):
             self.logger.info("File I/O", f"Opened v2 script '{file_path}' (boxes={len(doc.boxes)})")
         elif staged["kind"] == "text":
             self.logger.info("File I/O", f"Opened plain text file '{file_path}' ({len(plain_text)} chars)")
+        return True
 
     def _update_empty_state_visibility(self) -> None:
         """Show centered empty-state frame when 0 documents are open; pack only active view when >=1."""
@@ -10995,8 +11061,10 @@ class MisoraApp(tk.Tk):
             self._saved_state_checkpoints[key] = hashlib.sha256(
                 content.encode("utf-8", errors="replace")
             ).hexdigest()
-        except Exception:
-            pass
+        except Exception as exc:
+            self._saved_state_checkpoints.pop(key, None)
+            if getattr(self, "logger", None):
+                self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
 
     def _evaluate_checkpoints_for_op(self, op: Any) -> None:
         """After undo/redo delta loop: compare live fingerprints to saved checkpoints (S2).
@@ -11029,11 +11097,44 @@ class MisoraApp(tk.Tk):
         for p in touched:
             key = str(p)
             entry = self.open_documents.get(p)
+            if entry is None and hasattr(self, "_find_open_doc_key"):
+                open_k = self._find_open_doc_key(p)
+                if open_k is not None:
+                    entry = self.open_documents.get(open_k)
+                    key = str(open_k)
             if entry is not None:
-                if key not in self._saved_state_checkpoints:
-                    # No baseline — cannot determine clean; leave dirty flag as-is
+                if entry.get("stale_disk_diverged", False):
+                    entry["dirty"] = True
+                    if self.current_file_path:
+                        try:
+                            if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                                self.is_dirty = True
+                        except Exception:
+                            pass
                     continue
-                saved_fp = self._saved_state_checkpoints[key]
+                saved_fp = self._saved_state_checkpoints.get(key)
+                if not isinstance(saved_fp, str) or not saved_fp:
+                    # Baseline absent or invalidated (e.g. failed checkpoint snapshot):
+                    # consult undo_journal revision when file has recorded journal history.
+                    journal = getattr(self, "undo_journal", None)
+                    if journal is not None and hasattr(journal, "_lock"):
+                        try:
+                            with journal._lock:
+                                j_state = journal._get_state(p)
+                                has_history = bool(j_state.undo_stack or j_state.redo_stack or j_state.saved_revision != 0)
+                                is_clean = (j_state.revision == j_state.saved_revision)
+                            if has_history:
+                                entry["dirty"] = not is_clean
+                                if self.current_file_path:
+                                    try:
+                                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                                            self.is_dirty = not is_clean
+                                    except Exception:
+                                        pass
+                        except Exception as exc:
+                            if getattr(self, "logger", None):
+                                self.logger.warning("Checkpoint", f"Fallback dirty evaluation failed for '{key}': {exc}")
+                    continue
                 try:
                     doc = entry.get("doc")
                     if doc is not None:
@@ -11041,14 +11142,16 @@ class MisoraApp(tk.Tk):
                     else:
                         live_content = entry.get("plain_text", "")
                     live_fp = hashlib.sha256(live_content.encode("utf-8", errors="replace")).hexdigest()
-                except Exception:
+                except Exception as exc:
+                    if getattr(self, "logger", None):
+                        self.logger.warning("Checkpoint", f"Failed computing live checkpoint for '{key}': {exc}")
                     continue
 
                 is_clean = (live_fp == saved_fp)
                 entry["dirty"] = not is_clean
                 if self.current_file_path:
                     try:
-                        if Path(self.current_file_path).resolve() == p:
+                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
                             self.is_dirty = not is_clean
                     except Exception:
                         pass
@@ -16414,6 +16517,24 @@ class MisoraApp(tk.Tk):
     # -------------------------------------------------------------------------
     # Undo / Redo Actions (#3A)
     # -------------------------------------------------------------------------
+    def _restore_failed_undo_op(self, cur_fp: Optional[str], op: Any, was_undo: bool) -> None:
+        """Restore undo_journal stack & revision if applying an operation fails or aborts (MAP-013/032)."""
+        journal = getattr(self, "undo_journal", None)
+        if journal is None or not hasattr(journal, "_lock"):
+            return
+        with journal._lock:
+            state = journal._get_state(cur_fp)
+            if was_undo:
+                if state.redo_stack and state.redo_stack[-1] is op:
+                    state.redo_stack.pop()
+                    state.undo_stack.append(op)
+                    state.revision += 1
+            else:
+                if state.undo_stack and state.undo_stack[-1] is op:
+                    state.undo_stack.pop()
+                    state.redo_stack.append(op)
+                    state.revision -= 1
+
     def on_undo(self) -> None:
         """Undo the most recent operation from MasterUndoJournal (Rule 13, Part B.6)."""
         self._flush_quick_edit_session()
@@ -16433,8 +16554,39 @@ class MisoraApp(tk.Tk):
         if not op:
             self.lbl_status.config(text="Nothing to undo.")
             return
-        for delta in reversed(op.deltas):
-            self._apply_delta(delta, reverse=True, refresh_ui=False)
+        applied_count = 0
+        try:
+            for delta in reversed(op.deltas):
+                if self._apply_delta(delta, reverse=True, refresh_ui=False) is False:
+                    if applied_count == 0:
+                        self._restore_failed_undo_op(cur_fp, op, was_undo=True)
+                    self._update_views()
+                    self._sync_clean_view_to_current_box()
+                    self._dirty_state_changed()
+                    self._sync_edit_menu_states()
+                    msg = f"Undo aborted: {op.label}"
+                    if hasattr(self, "set_status"):
+                        self.set_status(msg, is_error=True)
+                    elif getattr(self, "lbl_status", None) is not None:
+                        self.lbl_status.config(text=msg)
+                    if getattr(self, "logger", None):
+                        self.logger.warning("Edit", msg)
+                    return
+                applied_count += 1
+        except Exception as exc:
+            self._restore_failed_undo_op(cur_fp, op, was_undo=True)
+            self._update_views()
+            self._sync_clean_view_to_current_box()
+            self._dirty_state_changed()
+            self._sync_edit_menu_states()
+            msg = f"Undo failed ({op.label}): {exc}"
+            if hasattr(self, "set_status"):
+                self.set_status(msg, is_error=True)
+            elif getattr(self, "lbl_status", None) is not None:
+                self.lbl_status.config(text=msg)
+            if getattr(self, "logger", None):
+                self.logger.error("Edit", msg)
+            return
         self._update_views()
         self._sync_clean_view_to_current_box()
         self._evaluate_checkpoints_for_op(op)
@@ -16462,8 +16614,39 @@ class MisoraApp(tk.Tk):
         if not op:
             self.lbl_status.config(text="Nothing to redo.")
             return
-        for delta in op.deltas:
-            self._apply_delta(delta, reverse=False, refresh_ui=False)
+        applied_count = 0
+        try:
+            for delta in op.deltas:
+                if self._apply_delta(delta, reverse=False, refresh_ui=False) is False:
+                    if applied_count == 0:
+                        self._restore_failed_undo_op(cur_fp, op, was_undo=False)
+                    self._update_views()
+                    self._sync_clean_view_to_current_box()
+                    self._dirty_state_changed()
+                    self._sync_edit_menu_states()
+                    msg = f"Redo aborted: {op.label}"
+                    if hasattr(self, "set_status"):
+                        self.set_status(msg, is_error=True)
+                    elif getattr(self, "lbl_status", None) is not None:
+                        self.lbl_status.config(text=msg)
+                    if getattr(self, "logger", None):
+                        self.logger.warning("Edit", msg)
+                    return
+                applied_count += 1
+        except Exception as exc:
+            self._restore_failed_undo_op(cur_fp, op, was_undo=False)
+            self._update_views()
+            self._sync_clean_view_to_current_box()
+            self._dirty_state_changed()
+            self._sync_edit_menu_states()
+            msg = f"Redo failed ({op.label}): {exc}"
+            if hasattr(self, "set_status"):
+                self.set_status(msg, is_error=True)
+            elif getattr(self, "lbl_status", None) is not None:
+                self.lbl_status.config(text=msg)
+            if getattr(self, "logger", None):
+                self.logger.error("Edit", msg)
+            return
         self._update_views()
         self._sync_clean_view_to_current_box()
         self._evaluate_checkpoints_for_op(op)
@@ -16503,7 +16686,187 @@ class MisoraApp(tk.Tk):
                         pass
                 raise
 
-    def _apply_delta(self, delta: Any, reverse: bool = False, refresh_ui: bool = True) -> None:
+    def _ensure_delta_target_active(self, target_file: Optional[Path]) -> bool:
+        """Ensure target_file is canonically active before applying a delta (MAP-014/032)."""
+        if not target_file:
+            return True
+        target_norm = self._norm_meta_path_key(target_file)
+        cur_path = getattr(self, "current_file_path", None)
+        cur_norm = self._norm_meta_path_key(cur_path) if cur_path else ""
+        if target_norm == cur_norm:
+            return True
+        opened = self.open_file(target_file)
+        new_cur = getattr(self, "current_file_path", None)
+        new_norm = self._norm_meta_path_key(new_cur) if new_cur else ""
+        if opened is False or new_norm != target_norm:
+            msg = f"Undo/Redo aborted: could not activate '{target_file.name}'"
+            if getattr(self, "logger", None):
+                self.logger.warning("Undo", f"{msg} (opened={opened!r}, active={new_cur!r})")
+            if hasattr(self, "set_status"):
+                self.set_status(msg, is_error=True)
+            return False
+        return True
+
+    def _sync_open_bundle_after_disk_restore(
+        self, open_k: Path, fp: Path, active_k: Optional[Path]
+    ) -> Tuple[bool, bool]:
+        """Reload open bundle entry after disk restore; set stale_disk_diverged on failure (MAP-012/013, DEC-21)."""
+        entry = self.open_documents[open_k]
+        try:
+            b_doc, b_env, b_obj, _ = load_bundle_story(fp)
+            old_doc = entry.get("doc")
+            old_env = entry.get("env")
+            old_jp_map = entry.get("original_jp_by_uid", {})
+            old_jp_uids = old_jp_map.keys() if isinstance(old_jp_map, dict) else ()
+            old_locked = set(entry.get("locked_box_uids", set()) or ())
+            if old_doc is not None and hasattr(self, "_snapshot_and_remap_doc_metadata"):
+                old_boxes = getattr(old_doc, "boxes", None) or []
+                new_boxes = getattr(b_doc, "boxes", None) or []
+                allow_mismatch = (not old_locked) and (len(old_boxes) != len(new_boxes))
+                remap_ok, new_locked_uids, new_jp_by_uid, _, remap_err = self._snapshot_and_remap_doc_metadata(
+                    old_doc,
+                    entry,
+                    b_doc,
+                    expected_doc=b_doc,
+                    allow_unlocked_mismatch=allow_mismatch,
+                )
+                if not remap_ok:
+                    raise RuntimeError(f"Metadata remap verification failed: {remap_err}")
+            else:
+                new_locked_uids = set(old_locked)
+                new_jp_by_uid = (
+                    {_get_box_uid(b): b.clean_text for b in b_doc.boxes if _get_box_uid(b) is not None}
+                    if b_doc and b_doc.boxes
+                    else {}
+                )
+            if hasattr(self, "_prune_document_caches"):
+                self._prune_document_caches(open_k, old_doc, extra_uids=old_jp_uids)
+            if old_env is not None and old_env is not b_env:
+                dispose_unity_env(old_env)
+            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                for b_uid, jp_txt in new_jp_by_uid.items():
+                    self.sync_manager.register_jp_key(b_uid, jp_txt)
+            entry["doc"] = b_doc
+            entry["env"] = b_env
+            entry["obj"] = b_obj
+            entry["dirty"] = False
+            entry["stale_disk_diverged"] = False
+            entry["boxes_count"] = len(b_doc.boxes)
+            entry["locked_box_uids"] = set(new_locked_uids)
+            entry["original_jp_by_uid"] = dict(new_jp_by_uid)
+            entry["modified_box_uids"] = set()
+            if b_doc.boxes:
+                entry["current_box_idx"] = max(0, min(int(entry.get("current_box_idx", 0)), len(b_doc.boxes) - 1))
+            else:
+                entry["current_box_idx"] = 0
+                entry["is_box0_active"] = False
+            self._record_saved_checkpoint(open_k, b_doc)
+            is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
+            if is_active:
+                self.current_doc = b_doc
+                self.current_unity_env = b_env
+                self.current_text_obj = b_obj
+                self.is_bundle_file = True
+                self._plain_text_content = ""
+                self.is_dirty = False
+                self._locked_box_uids = set(new_locked_uids)
+                self._original_jp_by_uid = dict(new_jp_by_uid)
+                self._modified_box_uids = set()
+                self._modified_boxes = set()
+                self.current_box_idx = entry["current_box_idx"]
+                self.is_box0_active = bool(entry.get("is_box0_active", False) and b_doc.has_metadata())
+                if hasattr(self, "_resync_box_indices_from_uids"):
+                    self._resync_box_indices_from_uids()
+                return True, True
+            return True, False
+        except Exception as ex_load:
+            entry["stale_disk_diverged"] = True
+            entry["dirty"] = True
+            is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
+            if is_active:
+                self.is_dirty = True
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", f"Failed reloading bundle cache for {fp}: {ex_load}")
+            return False, is_active
+
+    def _sync_open_text_after_disk_restore(
+        self, open_k: Path, fp: Path, text_to_set: str, active_k: Optional[Path]
+    ) -> Tuple[bool, bool]:
+        """Reload open v2 or plain-text entry after disk restore; never fall back v2 to plain_text (MAP-012)."""
+        entry = self.open_documents[open_k]
+        is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
+        if text_to_set.startswith("#!priconne-story") and entry.get("doc") is not None:
+            try:
+                v2_doc = StoryDocument.from_v2_text(text_to_set)
+                old_doc = entry.get("doc")
+                old_jp_map = entry.get("original_jp_by_uid", {})
+                old_jp_uids = old_jp_map.keys() if isinstance(old_jp_map, dict) else ()
+                old_locked = set(entry.get("locked_box_uids", set()) or ())
+                if old_doc is not None and hasattr(self, "_snapshot_and_remap_doc_metadata"):
+                    old_boxes = getattr(old_doc, "boxes", None) or []
+                    new_boxes = getattr(v2_doc, "boxes", None) or []
+                    allow_mismatch = (not old_locked) and (len(old_boxes) != len(new_boxes))
+                    remap_ok, new_locked_uids, new_jp_by_uid, _, remap_err = self._snapshot_and_remap_doc_metadata(
+                        old_doc,
+                        entry,
+                        v2_doc,
+                        expected_doc=v2_doc,
+                        allow_unlocked_mismatch=allow_mismatch,
+                    )
+                    if not remap_ok:
+                        raise RuntimeError(f"v2 metadata remap verification failed: {remap_err}")
+                else:
+                    new_locked_uids = set(old_locked)
+                    new_jp_by_uid = {
+                        _get_box_uid(b): b.clean_text
+                        for b in v2_doc.boxes
+                        if _get_box_uid(b) is not None
+                    }
+                if hasattr(self, "_prune_document_caches"):
+                    self._prune_document_caches(open_k, old_doc, extra_uids=old_jp_uids)
+                if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                    for b_uid, jp_txt in new_jp_by_uid.items():
+                        self.sync_manager.register_jp_key(b_uid, jp_txt)
+                entry["doc"] = v2_doc
+                entry["plain_text"] = ""
+                entry["dirty"] = False
+                entry["stale_disk_diverged"] = False
+                entry["boxes_count"] = len(v2_doc.boxes)
+                entry["locked_box_uids"] = set(new_locked_uids)
+                entry["original_jp_by_uid"] = dict(new_jp_by_uid)
+                self._record_saved_checkpoint(open_k, v2_doc)
+                if is_active:
+                    self.current_doc = v2_doc
+                    self._plain_text_content = ""
+                    self.is_dirty = False
+                    self._locked_box_uids = set(new_locked_uids)
+                    self._original_jp_by_uid = dict(new_jp_by_uid)
+                    if hasattr(self, "_resync_box_indices_from_uids"):
+                        self._resync_box_indices_from_uids()
+                    return True, True
+                return True, False
+            except Exception as ex_v2:
+                entry["stale_disk_diverged"] = True
+                entry["dirty"] = True
+                if is_active:
+                    self.is_dirty = True
+                msg = f"Failed parsing v2 script cache for '{fp.name}': {ex_v2}"
+                if getattr(self, "logger", None):
+                    self.logger.error("File I/O", msg)
+                if hasattr(self, "set_status"):
+                    self.set_status(msg, is_error=True)
+                return False, is_active
+        entry["plain_text"] = text_to_set
+        entry["dirty"] = False
+        entry["stale_disk_diverged"] = False
+        self._record_saved_checkpoint(open_k, None, plain_text=text_to_set)
+        if is_active:
+            self._plain_text_content = text_to_set
+            self.is_dirty = False
+            return True, True
+        return True, False
+
+    def _apply_delta(self, delta: Any, reverse: bool = False, refresh_ui: bool = True) -> bool:
         """Apply a recorded delta forwards or backwards, preserving cursor position."""
         prev_caret = None
         try:
@@ -16518,169 +16881,179 @@ class MisoraApp(tk.Tk):
             target_tx = delta.old_text if reverse else delta.new_text
             target_segs = delta.old_seg_texts if reverse else delta.new_seg_texts
             target_file = Path(delta.file_path) if delta.file_path else None
-            if target_file and target_file != self.current_file_path:
-                self.open_file(target_file)
-            if self.current_doc:
-                target_idx = delta.box_index
-                if delta.box_uid is not None:
-                    found_idx = next(
-                        (i for i, b in enumerate(self.current_doc.boxes) if b.segs and b.segs[0].record.uid == delta.box_uid),
-                        None
-                    )
-                    if found_idx is not None:
-                        target_idx = found_idx
-                if 0 <= target_idx < len(self.current_doc.boxes):
-                    target_box = self.current_doc.boxes[target_idx]
-                    if target_segs is not None and len(target_segs) != len(target_box.segs):
-                        msg = (
-                            f"Undo/Redo skipped for box #{target_idx + 1}: segment count mismatch "
-                            f"(delta={len(target_segs)}, box={len(target_box.segs)})"
-                        )
-                        if getattr(self, "logger", None):
-                            self.logger.warning("Undo", msg)
-                        if hasattr(self, "set_status"):
-                            self.set_status(msg, is_error=True)
-                        return
-                    try:
-                        self.current_doc.inject_box(target_idx, target_sp, target_tx, seg_texts=target_segs)
-                    except ValueError as exc:
-                        msg = f"Undo/Redo aborted for box #{target_idx + 1}: {exc}"
-                        if getattr(self, "logger", None):
-                            self.logger.warning("Undo", msg)
-                        if hasattr(self, "set_status"):
-                            self.set_status(msg, is_error=True)
-                        return
-                    self.current_box_idx = target_idx
-                    self._modified_boxes.add(target_idx)
-                    self._mark_document_dirty(target_file or self.current_file_path)
-                    if refresh_ui:
-                        self._update_views()
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            if not self.current_doc:
+                return False
+            target_idx = delta.box_index
+            if delta.box_uid is not None:
+                found_idx = next(
+                    (i for i, b in enumerate(self.current_doc.boxes) if b.segs and b.segs[0].record.uid == delta.box_uid),
+                    None
+                )
+                if found_idx is not None:
+                    target_idx = found_idx
+            if not (0 <= target_idx < len(self.current_doc.boxes)):
+                if getattr(self, "logger", None):
+                    self.logger.warning("Undo", f"Undo/Redo skipped: box index {target_idx} out of range")
+                return False
+            target_box = self.current_doc.boxes[target_idx]
+            if target_segs is not None and len(target_segs) != len(target_box.segs):
+                msg = (
+                    f"Undo/Redo skipped for box #{target_idx + 1}: segment count mismatch "
+                    f"(delta={len(target_segs)}, box={len(target_box.segs)})"
+                )
+                if getattr(self, "logger", None):
+                    self.logger.warning("Undo", msg)
+                if hasattr(self, "set_status"):
+                    self.set_status(msg, is_error=True)
+                return False
+            try:
+                self.current_doc.inject_box(target_idx, target_sp, target_tx, seg_texts=target_segs)
+            except ValueError as exc:
+                msg = f"Undo/Redo aborted for box #{target_idx + 1}: {exc}"
+                if getattr(self, "logger", None):
+                    self.logger.warning("Undo", msg)
+                if hasattr(self, "set_status"):
+                    self.set_status(msg, is_error=True)
+                return False
+            self.current_box_idx = target_idx
+            self._modified_boxes.add(target_idx)
+            self._mark_document_dirty(target_file or self.current_file_path)
+            if refresh_ui:
+                self._update_views()
         elif isinstance(delta, MetadataDelta):
             target_title = delta.old_title if reverse else delta.new_title
             target_sub = delta.old_subtitle if reverse else delta.new_subtitle
             target_summary = delta.old_summary if reverse else delta.new_summary
             target_file = Path(delta.file_path) if delta.file_path else None
-            if target_file and target_file != self.current_file_path:
-                self.open_file(target_file)
-            if self.current_doc:
-                self.current_doc.set_metadata(title=target_title, subtitle=target_sub, summary=target_summary)
-                self.is_box0_active = True
-                self.current_box_idx = 0
-                self._mark_document_dirty(target_file or self.current_file_path)
-                if refresh_ui:
-                    self._update_views()
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            if not self.current_doc:
+                return False
+            self.current_doc.set_metadata(title=target_title, subtitle=target_sub, summary=target_summary)
+            self.is_box0_active = True
+            self.current_box_idx = 0
+            self._mark_document_dirty(target_file or self.current_file_path)
+            if refresh_ui:
+                self._update_views()
         elif isinstance(delta, DocumentRecordsDelta):
             target_file = Path(delta.file_path) if delta.file_path else None
-            if target_file and target_file != self.current_file_path:
-                self.open_file(target_file)
+            if not self._ensure_delta_target_active(target_file):
+                return False
             self._exit_raw_edit_mode(refresh=False)
-            if self.current_doc:
-                target_recs = delta.old_records if reverse else delta.new_records
-                target_removed = delta.old_removed_records if reverse else delta.new_removed_records
-                self.current_doc.records = copy.deepcopy(target_recs)
-                self.current_doc.removed_records = set(target_removed)
-                self.current_doc._rebuild_boxes()
+            if not self.current_doc:
+                return False
+            target_recs = delta.old_records if reverse else delta.new_records
+            target_removed = delta.old_removed_records if reverse else delta.new_removed_records
+            self.current_doc.records = copy.deepcopy(target_recs)
+            self.current_doc.removed_records = set(target_removed)
+            self.current_doc._rebuild_boxes()
 
-                self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
-                self._original_jp_by_uid = dict(delta.old_jp_by_uid if reverse else delta.new_jp_by_uid)
-                if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                    for b_uid, jp_txt in self._original_jp_by_uid.items():
-                        self.sync_manager.register_jp_key(b_uid, jp_txt)
-                target_p = target_file or self.current_file_path
-                if target_p:
-                    cur_p = Path(target_p).resolve()
-                    if cur_p in self.open_documents:
-                        self.open_documents[cur_p]["locked_box_uids"] = set(self._locked_box_uids)
-                        self.open_documents[cur_p]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-                self._resync_box_indices_from_uids()
+            self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
+            self._original_jp_by_uid = dict(delta.old_jp_by_uid if reverse else delta.new_jp_by_uid)
+            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                for b_uid, jp_txt in self._original_jp_by_uid.items():
+                    self.sync_manager.register_jp_key(b_uid, jp_txt)
+            target_p = target_file or self.current_file_path
+            if target_p and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+            self._resync_box_indices_from_uids()
 
-                target_box_idx = delta.old_box_idx if reverse else delta.new_box_idx
-                if self.current_doc.boxes:
-                    self.current_box_idx = max(0, min(target_box_idx, len(self.current_doc.boxes) - 1))
-                else:
-                    self.current_box_idx = 0
-                target_is_box0 = delta.old_is_box0 if reverse else delta.new_is_box0
-                self.is_box0_active = bool(target_is_box0 and self.current_doc.has_metadata())
-                self._mark_document_dirty(target_p)
-                if refresh_ui:
-                    self._update_views()
+            target_box_idx = delta.old_box_idx if reverse else delta.new_box_idx
+            if self.current_doc.boxes:
+                self.current_box_idx = max(0, min(target_box_idx, len(self.current_doc.boxes) - 1))
+            else:
+                self.current_box_idx = 0
+            target_is_box0 = delta.old_is_box0 if reverse else delta.new_is_box0
+            self.is_box0_active = bool(target_is_box0 and self.current_doc.has_metadata())
+            self._mark_document_dirty(target_p)
+            if refresh_ui:
+                self._update_views()
         elif isinstance(delta, BoxSnapshotReplaceDelta):
             target_snap = delta.old_snapshot if reverse else delta.new_snapshot
             target_file = Path(delta.file_path) if delta.file_path else None
-            if target_file and target_file != self.current_file_path:
-                self.open_file(target_file)
-            if self.current_doc and 0 <= delta.box_index < len(self.current_doc.boxes):
-                old_uid = self.current_doc.boxes[delta.box_index].uid
-                self.current_doc.replace_box(delta.box_index, target_snap)
-                new_uid = self.current_doc.boxes[delta.box_index].uid
-                target_p = target_file or self.current_file_path
-                cur_p = Path(target_p).resolve() if target_p else None
-                if hasattr(self, "_original_jp_by_uid") and old_uid in self._original_jp_by_uid:
-                    jp_val = self._original_jp_by_uid.pop(old_uid)
-                    self._original_jp_by_uid[new_uid] = jp_val
-                    if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                        if hasattr(self.sync_manager, "unregister_jp_keys"):
-                            self.sync_manager.unregister_jp_keys([old_uid])
-                        self.sync_manager.register_jp_key(new_uid, jp_val)
-                    if cur_p and cur_p in self.open_documents:
-                        self.open_documents[cur_p]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
-                if hasattr(self, "_locked_box_uids") and old_uid in self._locked_box_uids:
-                    self._locked_box_uids.discard(old_uid)
-                    self._locked_box_uids.add(new_uid)
-                    if cur_p and cur_p in self.open_documents:
-                        self.open_documents[cur_p]["locked_box_uids"] = set(self._locked_box_uids)
-                if hasattr(self, "_modified_box_uids"):
-                    self._modified_box_uids.discard(old_uid)
-                    self._modified_box_uids.add(new_uid)
-                    if cur_p and cur_p in self.open_documents:
-                        self.open_documents[cur_p]["modified_box_uids"] = set(self._modified_box_uids)
-                self.is_box0_active = False
-                self.current_box_idx = delta.box_index
-                self._resync_box_indices_from_uids()
-                self._mark_document_dirty(target_p)
-                if refresh_ui:
-                    self._update_views()
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            if not self.current_doc or not (0 <= delta.box_index < len(self.current_doc.boxes)):
+                return False
+            old_uid = self.current_doc.boxes[delta.box_index].uid
+            self.current_doc.replace_box(delta.box_index, target_snap)
+            new_uid = self.current_doc.boxes[delta.box_index].uid
+            target_p = target_file or self.current_file_path
+            open_k = None
+            if target_p and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
+            if hasattr(self, "_original_jp_by_uid") and old_uid in self._original_jp_by_uid:
+                jp_val = self._original_jp_by_uid.pop(old_uid)
+                self._original_jp_by_uid[new_uid] = jp_val
+                if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                    if hasattr(self.sync_manager, "unregister_jp_keys"):
+                        self.sync_manager.unregister_jp_keys([old_uid])
+                    self.sync_manager.register_jp_key(new_uid, jp_val)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+            if hasattr(self, "_locked_box_uids") and old_uid in self._locked_box_uids:
+                self._locked_box_uids.discard(old_uid)
+                self._locked_box_uids.add(new_uid)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
+            if hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids.discard(old_uid)
+                self._modified_box_uids.add(new_uid)
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+            self.is_box0_active = False
+            self.current_box_idx = delta.box_index
+            self._resync_box_indices_from_uids()
+            self._mark_document_dirty(target_p)
+            if refresh_ui:
+                self._update_views()
         elif isinstance(delta, BoxStructuralDelta):
             target_file = Path(delta.file_path) if delta.file_path else None
-            if target_file and target_file != self.current_file_path:
-                self.open_file(target_file)
-            if self.current_doc:
-                is_insert = (delta.op_type == "insert") if not reverse else (delta.op_type != "insert")
-                indices = getattr(delta, "indices", None)
-                if is_insert:
-                    if indices is not None and len(indices) == len(delta.snapshots):
-                        for idx, snap in zip(indices, delta.snapshots):
-                            self.current_doc.insert_box(idx, snap)
-                        self.current_box_idx = indices[0] if indices else delta.box_index
-                    else:
-                        for offset, snap in enumerate(delta.snapshots):
-                            self.current_doc.insert_box(delta.box_index + offset, snap)
-                        self.current_box_idx = delta.box_index
+            if not self._ensure_delta_target_active(target_file):
+                return False
+            if not self.current_doc:
+                return False
+            is_insert = (delta.op_type == "insert") if not reverse else (delta.op_type != "insert")
+            indices = getattr(delta, "indices", None)
+            if is_insert:
+                if indices is not None and len(indices) == len(delta.snapshots):
+                    for idx, snap in zip(indices, delta.snapshots):
+                        self.current_doc.insert_box(idx, snap)
+                    self.current_box_idx = indices[0] if indices else delta.box_index
                 else:
-                    if indices is not None:
-                        delete_indices = list(indices)
-                    else:
-                        delete_indices = list(range(delta.box_index, delta.box_index + len(delta.snapshots)))
-                    self.current_doc.delete_boxes(delete_indices)
-                    target_box = indices[0] if indices else delta.box_index
-                    self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1))
-                self._resync_box_indices_from_uids()
-                self._mark_document_dirty(target_file or self.current_file_path)
-                if refresh_ui:
-                    self._update_views()
-                    self._sync_clean_view_to_current_box()
-                    self._dirty_state_changed()
+                    for offset, snap in enumerate(delta.snapshots):
+                        self.current_doc.insert_box(delta.box_index + offset, snap)
+                    self.current_box_idx = delta.box_index
+            else:
+                if indices is not None:
+                    delete_indices = list(indices)
+                else:
+                    delete_indices = list(range(delta.box_index, delta.box_index + len(delta.snapshots)))
+                self.current_doc.delete_boxes(delete_indices)
+                target_box = indices[0] if indices else delta.box_index
+                self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1))
+            self._resync_box_indices_from_uids()
+            self._mark_document_dirty(target_file or self.current_file_path)
+            if refresh_ui:
+                self._update_views()
+                self._sync_clean_view_to_current_box()
+                self._dirty_state_changed()
         elif isinstance(delta, PlainTextDelta):
             target_tx = delta.old_content if reverse else delta.new_content
             target_file = Path(delta.file_path) if delta.file_path else None
-            if target_file and target_file != self.current_file_path:
-                self.open_file(target_file)
+            if not self._ensure_delta_target_active(target_file):
+                return False
             self._plain_text_content = target_tx
             target_p = target_file or self.current_file_path
-            if target_p:
-                p_res = Path(target_p).resolve()
-                if p_res in self.open_documents:
-                    self.open_documents[p_res]["plain_text"] = target_tx
+            if target_p and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["plain_text"] = target_tx
             self._mark_document_dirty(target_p)
             if refresh_ui:
                 self._update_views()
@@ -16701,61 +17074,11 @@ class MisoraApp(tk.Tk):
                         self._restore_bundle_atomic(src_bak, fp)
                         applied_files.append((fp, True, prev_bak, None, False, None))
 
-                        # S9b & S09 & S01 BONUS-03: Synchronize in-memory cache using canonical keys 'env' and 'obj'
                         open_k = self._find_open_doc_key(fp)
                         if open_k and open_k in self.open_documents:
-                            try:
-                                b_doc, b_env, b_obj, _ = load_bundle_story(fp)
-                                entry = self.open_documents[open_k]
-                                old_doc = entry.get("doc")
-                                old_env = entry.get("env")
-                                old_jp_uids = (
-                                    entry.get("original_jp_by_uid", {}).keys()
-                                    if isinstance(entry.get("original_jp_by_uid"), dict)
-                                    else ()
-                                )
-                                if hasattr(self, "_prune_document_caches"):
-                                    self._prune_document_caches(open_k, old_doc, extra_uids=old_jp_uids)
-                                if old_env is not None and old_env is not b_env:
-                                    dispose_unity_env(old_env)
-                                new_jp_by_uid = (
-                                    {_get_box_uid(b): b.clean_text for b in b_doc.boxes if _get_box_uid(b) is not None}
-                                    if b_doc and b_doc.boxes
-                                    else {}
-                                )
-                                if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                                    for b_uid, jp_txt in new_jp_by_uid.items():
-                                        self.sync_manager.register_jp_key(b_uid, jp_txt)
-                                entry["doc"] = b_doc
-                                entry["env"] = b_env
-                                entry["obj"] = b_obj
-                                entry["dirty"] = False
-                                entry["boxes_count"] = len(b_doc.boxes)
-                                entry["original_jp_by_uid"] = dict(new_jp_by_uid)
-                                entry["modified_box_uids"] = set()
-                                if b_doc.boxes:
-                                    entry["current_box_idx"] = max(0, min(int(entry.get("current_box_idx", 0)), len(b_doc.boxes) - 1))
-                                else:
-                                    entry["current_box_idx"] = 0
-                                    entry["is_box0_active"] = False
-                                self._record_saved_checkpoint(open_k, b_doc)
-                                if open_k == active_k:
-                                    self.current_doc = b_doc
-                                    self.current_unity_env = b_env
-                                    self.current_text_obj = b_obj
-                                    self.is_bundle_file = True
-                                    self._plain_text_content = ""
-                                    self.is_dirty = False
-                                    self._original_jp_by_uid = dict(new_jp_by_uid)
-                                    self._modified_box_uids = set()
-                                    self._modified_boxes = set()
-                                    self.current_box_idx = entry["current_box_idx"]
-                                    self.is_box0_active = bool(entry.get("is_box0_active", False) and b_doc.has_metadata())
-                                    if hasattr(self, "_resync_box_indices_from_uids"):
-                                        self._resync_box_indices_from_uids()
-                                    active_updated = True
-                            except Exception as ex_load:
-                                self.logger.error("File I/O", f"Failed reloading bundle cache for {fp}: {ex_load}")
+                            _ok, was_active = self._sync_open_bundle_after_disk_restore(open_k, fp, active_k)
+                            if was_active:
+                                active_updated = True
                     else:
                         old_tx = item[1]
                         new_tx = item[2]
@@ -16782,46 +17105,14 @@ class MisoraApp(tk.Tk):
                             write_atomic_utf8(fp, text_to_set, encoding=enc)
                         applied_files.append((fp, False, prev_text, enc, has_bom, nl))
 
-                        # S5 & S09: Synchronize in-memory cache and checkpoints if open
                         if open_k and open_k in self.open_documents:
-                            entry = self.open_documents[open_k]
-                            if text_to_set.startswith("#!priconne-story") and entry.get("doc") is not None:
-                                try:
-                                    v2_doc = StoryDocument.from_v2_text(text_to_set)
-                                    old_doc = entry.get("doc")
-                                    if hasattr(self, "_prune_document_caches"):
-                                        self._prune_document_caches(open_k, old_doc)
-                                    entry["doc"] = v2_doc
-                                    entry["plain_text"] = ""
-                                    entry["dirty"] = False
-                                    entry["boxes_count"] = len(v2_doc.boxes)
-                                    new_jp_by_uid = {
-                                        _get_box_uid(b): b.clean_text
-                                        for b in v2_doc.boxes
-                                        if _get_box_uid(b) is not None
-                                    }
-                                    entry["original_jp_by_uid"] = dict(new_jp_by_uid)
-                                    self._record_saved_checkpoint(open_k, v2_doc)
-                                    if open_k == active_k:
-                                        self.current_doc = v2_doc
-                                        self._plain_text_content = ""
-                                        self.is_dirty = False
-                                        self._original_jp_by_uid = dict(new_jp_by_uid)
-                                        if hasattr(self, "_resync_box_indices_from_uids"):
-                                            self._resync_box_indices_from_uids()
-                                        active_updated = True
-                                    continue
-                                except Exception:
-                                    pass
-                            entry["plain_text"] = text_to_set
-                            entry["dirty"] = False
-                            self._record_saved_checkpoint(open_k, None, plain_text=text_to_set)
-                            if open_k == active_k:
-                                self._plain_text_content = text_to_set
-                                self.is_dirty = False
+                            _ok, was_active = self._sync_open_text_after_disk_restore(open_k, fp, text_to_set, active_k)
+                            if was_active:
                                 active_updated = True
             except Exception as ex:
                 self.logger.error("File I/O", f"Failed applying bulk delta: {ex}")
+                rollback_disk_failures: List[Tuple[Path, str]] = []
+                rollback_reload_failures: List[Tuple[Path, str]] = []
                 # S5/S9b: Rollback applied files in reverse order to ensure all-or-nothing transaction safety
                 for rolled_fp, is_bdl, prev_val, r_enc, r_bom, r_nl in reversed(applied_files):
                     try:
@@ -16829,41 +17120,42 @@ class MisoraApp(tk.Tk):
                         if is_bdl:
                             self._restore_bundle_atomic(prev_val, rolled_fp)
                             if open_k and open_k in self.open_documents:
-                                try:
-                                    rb_doc, rb_env, rb_obj, _ = load_bundle_story(rolled_fp)
-                                    old_env = self.open_documents[open_k].get("env")
-                                    if old_env is not None and old_env is not rb_env:
-                                        dispose_unity_env(old_env)
-                                    self.open_documents[open_k]["doc"] = rb_doc
-                                    self.open_documents[open_k]["env"] = rb_env
-                                    self.open_documents[open_k]["obj"] = rb_obj
-                                    self.open_documents[open_k]["dirty"] = False
-                                    self._record_saved_checkpoint(open_k, rb_doc)
-                                    if open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-                                        self.current_doc = rb_doc
-                                        self.current_unity_env = rb_env
-                                        self.current_text_obj = rb_obj
-                                        self.is_dirty = False
-                                except Exception:
-                                    pass
+                                rb_ok, _ = self._sync_open_bundle_after_disk_restore(open_k, rolled_fp, active_k)
+                                if not rb_ok:
+                                    rollback_reload_failures.append((rolled_fp, "bundle cache reload failed"))
                         else:
                             if r_bom or (r_nl and r_nl != "\n"):
                                 write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc, has_bom=r_bom, newline=r_nl)
                             else:
                                 write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc)
                             if open_k and open_k in self.open_documents:
-                                self.open_documents[open_k]["plain_text"] = prev_val
-                                self.open_documents[open_k]["dirty"] = False
-                                self._record_saved_checkpoint(open_k, None, plain_text=prev_val)
-                                if open_k == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-                                    self._plain_text_content = prev_val
-                                    self.is_dirty = False
+                                rb_ok, _ = self._sync_open_text_after_disk_restore(open_k, rolled_fp, prev_val, active_k)
+                                if not rb_ok:
+                                    rollback_reload_failures.append((rolled_fp, "v2 cache reload failed"))
                     except Exception as rb_ex:
                         self.logger.critical("File I/O", f"Rollback failed for '{rolled_fp}': {rb_ex}")
-                messagebox.showerror(
-                    "Undo/Redo Error",
-                    f"Failed applying bulk file changes:\n{ex}\n\nOperation was safely rolled back."
-                )
+                        rollback_disk_failures.append((rolled_fp, str(rb_ex)))
+                if rollback_disk_failures or rollback_reload_failures:
+                    detail_parts = []
+                    if rollback_disk_failures:
+                        detail_parts.append(
+                            f"Disk rollback failed for {len(rollback_disk_failures)} file(s): "
+                            + ", ".join(p.name for p, _ in rollback_disk_failures)
+                        )
+                    if rollback_reload_failures:
+                        detail_parts.append(
+                            f"Cache reload failed (stale_disk_diverged set) for {len(rollback_reload_failures)} file(s): "
+                            + ", ".join(p.name for p, _ in rollback_reload_failures)
+                        )
+                    err_text = f"Failed applying bulk file changes:\n{ex}\n\n" + "\n".join(detail_parts)
+                    if hasattr(self, "set_status"):
+                        self.set_status("Undo/Redo rollback incomplete — see error details.", is_error=True)
+                    messagebox.showerror("Undo/Redo Error", err_text)
+                else:
+                    messagebox.showerror(
+                        "Undo/Redo Error",
+                        f"Failed applying bulk file changes:\n{ex}\n\nOperation was safely rolled back."
+                    )
                 raise
 
             if active_updated and refresh_ui:
@@ -16879,6 +17171,7 @@ class MisoraApp(tk.Tk):
                     target_w.mark_set(tk.INSERT, prev_caret)
             except Exception:
                 pass
+        return True
 
     def _sync_edit_menu_states(self) -> None:
         """Dynamically update Undo/Redo labels and states in Edit menu."""
@@ -17105,18 +17398,60 @@ class MisoraApp(tk.Tk):
             if hasattr(self.sync_manager, "unregister_jp_keys"):
                 self.sync_manager.unregister_jp_keys(uids_to_prune)
 
+    def _reset_editor_to_empty_state(self) -> None:
+        """Reset active editor state cleanly when no open tab can be activated (MAP-014/039)."""
+        self._current_project_path = None
+        self.current_file_path = None
+        self.current_doc = None
+        self.current_unity_env = None
+        self.current_text_obj = None
+        self.is_bundle_file = False
+        self.is_dirty = False
+        self._plain_text_content = ""
+        self._locked_boxes = set()
+        self._locked_box_uids = set()
+        self._modified_boxes = set()
+        self._modified_box_uids = set()
+        self._original_box_texts = {}
+        self._original_jp_by_uid = {}
+        if hasattr(self, "_selected_boxes") and isinstance(self._selected_boxes, set):
+            self._selected_boxes.clear()
+        if hasattr(self, "_reset_speaker_pin"):
+            self._reset_speaker_pin(notify=False)
+        if hasattr(self, "_clear_card_registry"):
+            self._clear_card_registry()  # S4: prune stale card refs before view reset
+        if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
+            self.undo_journal.set_active_file("")
+        self._update_views()
+        self._sync_edit_menu_states()
+        try:
+            self.title(self._build_window_title())
+        except Exception:
+            pass
+        if getattr(self, "lbl_status", None) is not None:
+            try:
+                self.lbl_status.config(text="Ready. No files open.")
+            except tk.TclError:
+                pass
+
     def close_file(self, file_path: Path) -> bool:
         """Close an opened file from in-memory cache, prompting if dirty (S3).
 
         Returns True if the file was closed, False if close was cancelled or aborted.
         """
         file_path = Path(file_path).resolve()
-        if file_path == self.current_file_path:
+        matched_k = self._find_open_doc_key(file_path) if hasattr(self, "_find_open_doc_key") else None
+        doc_key = matched_k if matched_k is not None else file_path
+        is_active = bool(
+            self.current_file_path
+            and self._norm_meta_path_key(file_path) == self._norm_meta_path_key(self.current_file_path)
+        )
+        if is_active:
             if not self._flush_active_widget():
                 return False
 
-        info = self.open_documents.get(file_path)
-        is_dirty = (file_path == self.current_file_path and self.is_dirty) or (info and info.get("dirty", False))
+        info = self.open_documents.get(doc_key)
+        is_dirty = (is_active and self.is_dirty) or bool(info and info.get("dirty", False))
 
         if is_dirty:
             ans = messagebox.askyesnocancel(
@@ -17127,64 +17462,56 @@ class MisoraApp(tk.Tk):
             if ans is None:
                 return False
             if ans:
-                if not self._save_document_entry(file_path):
+                if not self._save_document_entry(doc_key):
                     return False
 
-        if file_path == self.current_file_path and hasattr(self, "_cancel_mtl_all_batch"):
+        if is_active and hasattr(self, "_cancel_mtl_all_batch"):
             self._cancel_mtl_all_batch()
 
         closed_env = None
         closed_doc = None
         closed_jp_uids: Iterable[Any] = ()
-        if file_path in self.open_documents:
-            entry_dict = self.open_documents[file_path] if isinstance(self.open_documents[file_path], dict) else {}
+        if doc_key in self.open_documents:
+            entry_dict = self.open_documents[doc_key] if isinstance(self.open_documents[doc_key], dict) else {}
             closed_env = entry_dict.get("env")
             closed_doc = entry_dict.get("doc")
             orig_jp = entry_dict.get("original_jp_by_uid")
             if isinstance(orig_jp, dict):
                 closed_jp_uids = list(orig_jp.keys())
-            del self.open_documents[file_path]
-            self.undo_journal.prune_file(str(file_path))
+            del self.open_documents[doc_key]
+            self.undo_journal.prune_file(str(doc_key))
             if closed_env is not None:
                 dispose_unity_env(closed_env)
 
-        if file_path == self.current_file_path and closed_doc is None:
+        if is_active and closed_doc is None:
             closed_doc = getattr(self, "current_doc", None)
-        if file_path == self.current_file_path and not closed_jp_uids:
+        if is_active and not closed_jp_uids:
             closed_jp_uids = list(getattr(self, "_original_jp_by_uid", {}).keys())
-        self._prune_document_caches(file_path, closed_doc, extra_uids=closed_jp_uids)
+        self._prune_document_caches(doc_key, closed_doc, extra_uids=closed_jp_uids)
 
         self._saved_state_checkpoints.pop(str(file_path), None)
+        self._saved_state_checkpoints.pop(str(doc_key), None)
 
-        if file_path == self.current_file_path:
+        if is_active:
             if self.current_unity_env is not None and (self.current_unity_env is closed_env or not self.open_documents):
                 dispose_unity_env(self.current_unity_env)
                 self.current_unity_env = None
                 self.current_text_obj = None
             if self.open_documents:
-                next_file = next(iter(self.open_documents))
-                self.open_file(next_file)
+                switched = False
+                for candidate_file in list(self.open_documents.keys()):
+                    if self.open_file(candidate_file):
+                        switched = True
+                        break
+                    if getattr(self, "logger", None):
+                        self.logger.warning(
+                            "File I/O",
+                            f"Could not activate remaining open tab '{candidate_file}' after closing '{file_path.name}'",
+                        )
+                if not switched:
+                    self._reset_editor_to_empty_state()
             else:
-                self._current_project_path = None
-                self.current_file_path = None
-                self.current_doc = None
-                self.current_unity_env = None
-                self.current_text_obj = None
-                self.is_bundle_file = False
-                self.is_dirty = False
-                self._plain_text_content = ""
-                if hasattr(self, "_reset_speaker_pin"):
-                    self._reset_speaker_pin(notify=False)
-                self._clear_card_registry()  # S4: prune stale card refs before view reset
-                if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
-                    self.undo_journal.set_active_file("")
-                self._update_views()
-                self._sync_edit_menu_states()
-                try:
-                    self.title(self._build_window_title())
-                except Exception:
-                    pass
-                self.lbl_status.config(text="Ready. No files open.")
+                self._reset_editor_to_empty_state()
 
         self._refresh_opened_files_list()
         return True
@@ -20330,20 +20657,68 @@ class MisoraApp(tk.Tk):
         self._xuat_cleanup_settings_dialog = dlg
         return dlg
 
+    def _close_existing_xuat_cleanup_dialog(self) -> bool:
+        """Close any existing _xuat_cleanup_dialog safely; clear reference only when destroyed (MAP-019)."""
+        existing = getattr(self, "_xuat_cleanup_dialog", None)
+        if existing is None:
+            return True
+        still_exists = False
+        try:
+            still_exists = bool(existing.winfo_exists())
+        except tk.TclError:
+            still_exists = False
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("XUAT Cleanup", f"Failed checking XUAT cleanup dialog state: {exc}")
+            return False
+
+        if still_exists:
+            try:
+                if hasattr(existing, "_on_close"):
+                    existing._on_close(interactive=False)
+                else:
+                    existing.destroy()
+            except tk.TclError as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning("XUAT Cleanup", f"TclError closing XUAT cleanup dialog: {exc}")
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.error("XUAT Cleanup", f"Failed closing existing XUAT cleanup dialog: {exc}")
+                return False
+
+            try:
+                still_exists = bool(existing.winfo_exists())
+            except tk.TclError:
+                still_exists = False
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning("XUAT Cleanup", f"Failed verifying XUAT cleanup dialog teardown: {exc}")
+                return False
+
+        if still_exists:
+            if getattr(self, "logger", None):
+                self.logger.warning("XUAT Cleanup", "Existing XUAT cleanup dialog remains alive after close; keeping reference.")
+            return False
+
+        self._xuat_cleanup_dialog = None
+        return True
+
     def on_clean_archive_xuat(self, xuat_index: Optional[XuatIndex] = None) -> Optional["XuatCleanupDialog"]:
         """Open XUAT Translation Archiving dialog asynchronously against the active story (Tools -> XUAT Translation Archiving...)."""
         if not self.current_doc or not self.current_doc.boxes:
             messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
             return None
 
-        existing = getattr(self, "_xuat_cleanup_dialog", None)
-        if existing is not None:
-            try:
-                if existing.winfo_exists():
-                    existing._on_close()
-            except Exception:
-                pass
-            self._xuat_cleanup_dialog = None
+        if not self._close_existing_xuat_cleanup_dialog():
+            existing = getattr(self, "_xuat_cleanup_dialog", None)
+            if existing is not None:
+                try:
+                    if existing.winfo_exists():
+                        existing.lift()
+                        existing.focus_force()
+                except tk.TclError:
+                    pass
+            return existing
 
         fps = dict(getattr(xuat_index, "file_fingerprints", {}) or {}) if xuat_index is not None else {}
         dlg = XuatCleanupDialog(
@@ -22855,14 +23230,9 @@ class ImportFromXUATDialog(tk.Toplevel):
 
         self._on_close()
         if archive_checked and applied_count > 0 and applied_records and xuat_idx_snapshot is not None:
-            existing_cleanup = getattr(self.app, "_xuat_cleanup_dialog", None)
-            if existing_cleanup is not None:
-                try:
-                    if existing_cleanup.winfo_exists():
-                        existing_cleanup._on_close()
-                except Exception:
-                    pass
-                self.app._xuat_cleanup_dialog = None
+            if not self.app._close_existing_xuat_cleanup_dialog():
+                self.app.show_toast("Could not close existing XUAT Cleanup dialog.", is_error=True)
+                return applied_count > 0
             cleanup_dlg = XuatCleanupDialog(
                 self.app,
                 xuat_index=xuat_idx_snapshot,
@@ -23912,7 +24282,6 @@ class XuatCleanupDialog(tk.Toplevel):
     def _on_close(self, interactive: bool = True) -> None:
         if getattr(self, "_closed", False):
             return
-        self._closed = True
         self._cancel_async_work()
         self._item_to_cand.clear()
         self._cand_items.clear()
@@ -23923,11 +24292,15 @@ class XuatCleanupDialog(tk.Toplevel):
         self.var_archive_ext = None  # type: ignore[assignment]
         self.var_allow_unarchived = None  # type: ignore[assignment]
         self.var_include_applied = None  # type: ignore[assignment]
+        safe_grab_release(self)
+        try:
+            if self.winfo_exists():
+                self.destroy()
+        except tk.TclError:
+            pass
+        self._closed = True
         if getattr(self.app, "_xuat_cleanup_dialog", None) is self:
             self.app._xuat_cleanup_dialog = None
-        safe_grab_release(self)
-        if self.winfo_exists():
-            self.destroy()
 
 
 # =============================================================================
