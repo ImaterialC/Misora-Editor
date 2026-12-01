@@ -16527,7 +16527,26 @@ class MisoraApp(tk.Tk):
                     if found_idx is not None:
                         target_idx = found_idx
                 if 0 <= target_idx < len(self.current_doc.boxes):
-                    self.current_doc.inject_box(target_idx, target_sp, target_tx, seg_texts=target_segs)
+                    target_box = self.current_doc.boxes[target_idx]
+                    if target_segs is not None and len(target_segs) != len(target_box.segs):
+                        msg = (
+                            f"Undo/Redo skipped for box #{target_idx + 1}: segment count mismatch "
+                            f"(delta={len(target_segs)}, box={len(target_box.segs)})"
+                        )
+                        if getattr(self, "logger", None):
+                            self.logger.warning("Undo", msg)
+                        if hasattr(self, "set_status"):
+                            self.set_status(msg, is_error=True)
+                        return
+                    try:
+                        self.current_doc.inject_box(target_idx, target_sp, target_tx, seg_texts=target_segs)
+                    except ValueError as exc:
+                        msg = f"Undo/Redo aborted for box #{target_idx + 1}: {exc}"
+                        if getattr(self, "logger", None):
+                            self.logger.warning("Undo", msg)
+                        if hasattr(self, "set_status"):
+                            self.set_status(msg, is_error=True)
+                        return
                     self.current_box_idx = target_idx
                     self._modified_boxes.add(target_idx)
                     self._mark_document_dirty(target_file or self.current_file_path)

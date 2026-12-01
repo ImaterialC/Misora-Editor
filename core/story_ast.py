@@ -142,6 +142,10 @@ def norm_search(s: str, match_case: bool = False) -> str:
 
 def escape_arg(s: str) -> str:
     """Escape an argument for v2 text representation, preserving whitespace, categories, and non-UTF8 bytes."""
+    # 0. Empty string sentinel -> \e (MAP-064; zero collision with literal "\e" -> "\\e" or DEF-01 " " -> "\s")
+    if s == "":
+        return "\\e"
+
     # 1. Non-UTF-8 surrogateescape bytes -> \b64:<base64>
     if any(0xDC80 <= ord(c) <= 0xDCFF for c in s):
         raw = s.encode("utf-8", "surrogateescape")
@@ -182,6 +186,8 @@ def unescape_arg(s: str) -> str:
     """Unescape an argument from v2 text representation."""
     if s.startswith("\\b64:"):
         return base64.b64decode(s[5:]).decode("utf-8", "surrogateescape")
+    if s == "\\e":
+        return ""
     if s.startswith("\\") and s[1:] in DEFAULT_CATEGORIES:
         return s[1:]
     out = []
@@ -605,12 +611,23 @@ class StoryDocument:
         Update a dialogue box in-place, redistributing text across underlying binary segments.
         Preserves unmanaged command arguments, updates seg.raw, and enforces narration rules.
         Rejects records not owned by this document.
+
+        Contract (DEC-17 / CQ-01):
+        - Multi-segment callers preserving pause boundaries should pass seg_texts with length == len(box.segs).
+        - When seg_texts is None, the 3-branch flat-text redistribution fallback applies.
+        - When seg_texts is not None and len(seg_texts) != len(box.segs), raises ValueError BEFORE any mutation.
         """
         if not (0 <= box_index < len(self.boxes)):
             raise IndexError(f"Box index {box_index} out of range (0-{len(self.boxes)-1})")
 
         box = self.boxes[box_index]
         target_uid = box.segs[0].record.uid
+
+        # Validate explicit seg_texts length BEFORE any speaker/kind/record mutation (DEC-17 / CQ-01)
+        if seg_texts is not None and len(seg_texts) != len(box.segs):
+            raise ValueError(
+                f"seg_texts length ({len(seg_texts)}) must match box.segs length ({len(box.segs)})"
+            )
 
         # Verify record ownership
         doc_record_uids = {r.uid for r in self.records}
@@ -1036,7 +1053,7 @@ class StoryDocument:
         Parse readable v2 script text into a StoryDocument.
         Losslessly recovers command IDs, categories, whitespace args, and line breaks.
         """
-        lines = [l.rstrip("\r\n") for l in text.splitlines()]
+        lines = re.split(r"\r\n|\n|\r", text) if text else []
         if lines and lines[0].startswith("#!priconne-story"):
             lines.pop(0)
 
@@ -1067,7 +1084,7 @@ class StoryDocument:
             while i < len(lines):
                 l = lines[i]
                 i += 1
-                if not l.strip():
+                if l == "":
                     break
                 if l in DEFAULT_CATEGORIES and not l.startswith("\\"):
                     category = l
