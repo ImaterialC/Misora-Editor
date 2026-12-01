@@ -353,6 +353,13 @@ class TestS2DirtyContract(unittest.TestCase):
         # Give it a story doc for XUAT path
         doc = self._make_story_doc()
         self.app.current_doc = doc
+        self.app._original_jp_by_uid = {
+            misora._get_box_uid(b): b.clean_text
+            for b in doc.boxes
+            if misora._get_box_uid(b) is not None
+        }
+        for b_uid, jp_txt in self.app._original_jp_by_uid.items():
+            self.app.sync_manager.register_jp_key(b_uid, jp_txt)
         self.app.is_bundle_file = False
         self.app.is_dirty = True
         if path in self.app.open_documents:
@@ -367,8 +374,10 @@ class TestS2DirtyContract(unittest.TestCase):
         self.app.xuat_search_roots = [self.tmp_dir]  # so the XUAT block is active
 
         # Mock sync_manager.batch_sync to raise
-        with patch.object(self.app.sync_manager, "batch_sync", side_effect=RuntimeError("XUAT fail")):
+        with patch.object(self.app.sync_manager, "batch_sync", side_effect=RuntimeError("XUAT fail")) as mock_batch_sync:
             res = self.app.on_save()
+
+        mock_batch_sync.assert_called_once()
 
         # Primary save succeeded → True
         self.assertIs(type(res), bool, "on_save() must return strict bool even on XUAT failure")

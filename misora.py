@@ -63,6 +63,7 @@ try:
     from misora.assets.splash import MisoraSplashScreen
     from misora.core import (
         ALWAYS_ON_CATEGORY, LOG_CATEGORIES, LOG_LEVELS, Box, BoxSnapshot, BundleIOError,
+        ExternalBundleModifiedError, FileFingerprint, compute_file_fingerprint,
         BoxEditDelta, BoxSnapshotReplaceDelta, BoxStructuralDelta, BulkFileDelta, DocumentRecordsDelta, MetadataDelta, LogEntry, MasterUndoJournal, MisoraLogger,
         PlainTextDelta, ProjectSearchEngine, Record, SearchOptions, SearchResult,
         StoryDocument, UndoOperation, XUnitySyncManager, load_bundle_story,
@@ -102,6 +103,7 @@ except ImportError:
     from assets.splash import MisoraSplashScreen
     from core import (
         ALWAYS_ON_CATEGORY, LOG_CATEGORIES, LOG_LEVELS, Box, BoxSnapshot, BundleIOError,
+        ExternalBundleModifiedError, FileFingerprint, compute_file_fingerprint,
         BoxEditDelta, BoxSnapshotReplaceDelta, BoxStructuralDelta, BulkFileDelta, DocumentRecordsDelta, MetadataDelta, LogEntry, MasterUndoJournal, MisoraLogger,
         PlainTextDelta, ProjectSearchEngine, Record, SearchOptions, SearchResult,
         StoryDocument, UndoOperation, XUnitySyncManager, load_bundle_story,
@@ -2226,6 +2228,7 @@ class MisoraApp(tk.Tk):
         self._xuat_cleanup_settings_dialog: Optional[Any] = None
         self._progress_mgr: _ProgressTaskManager = _ProgressTaskManager(self)
         self._ui_ready: bool = False
+        self._exit_in_progress: bool = False
         self.selected_search_folder: Optional[Path] = None
 
         # Steps 3-4: Undo journal & opened-files cache
@@ -2600,59 +2603,68 @@ class MisoraApp(tk.Tk):
         Prompts Save/Discard/Cancel per dirty document.
         Aborts exit if Cancel is chosen or if any save fails.
         """
-        if not self._flush_active_widget():
-            if getattr(self, "logger", None):
-                self.logger.warning("UI / Theme / Config", "Exit aborted: failed to flush active editor widget.")
+        if getattr(self, "_exit_in_progress", False):
             return
-
-        dirty_paths = [
-            p for p, d in list(self.open_documents.items())
-            if (p == self.current_file_path and self.is_dirty) or d.get("dirty")
-        ]
-        if self.current_file_path and self.is_dirty:
-            cur_p = Path(self.current_file_path).resolve()
-            if cur_p not in [p.resolve() for p in dirty_paths]:
-                dirty_paths.append(cur_p)
-
-        for p in dirty_paths:
-            ans = messagebox.askyesnocancel(
-                "Unsaved Changes",
-                f"'{p.name}' has unsaved changes.\nSave before exiting?",
-                parent=self,
-            )
-            if ans is None:
-                return
-            if ans:
-                if not self._save_document_entry(p):
-                    return
-
-        # Sweep pending after jobs first (BUG-32)
+        self._exit_in_progress = True
+        completed_destroy = False
         try:
-            for job_id in self.tk.call("after", "info"):
-                try:
-                    self.after_cancel(job_id)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+            if not self._flush_active_widget():
+                if getattr(self, "logger", None):
+                    self.logger.warning("UI / Theme / Config", "Exit aborted: failed to flush active editor widget.")
+                return
 
-        self.logger.info("UI / Theme / Config", "Saving configuration on exit...")
-        if not self._save_user_prefs(silent=True):
-            if getattr(self, "logger", None):
-                self.logger.warning(
-                    "UI / Theme / Config",
-                    f"Preferences could not be saved on exit ('{CONFIG_PATH}'); continuing exit.",
+            dirty_paths = [
+                p for p, d in list(self.open_documents.items())
+                if (p == self.current_file_path and self.is_dirty) or d.get("dirty")
+            ]
+            if self.current_file_path and self.is_dirty:
+                cur_p = Path(self.current_file_path).resolve()
+                if cur_p not in [p.resolve() for p in dirty_paths]:
+                    dirty_paths.append(cur_p)
+
+            for p in dirty_paths:
+                ans = messagebox.askyesnocancel(
+                    "Unsaved Changes",
+                    f"'{p.name}' has unsaved changes.\nSave before exiting?",
+                    parent=self,
                 )
+                if ans is None:
+                    return
+                if ans:
+                    if not self._save_document_entry(p):
+                        return
+
+            # Sweep pending after jobs first (BUG-32)
             try:
-                if hasattr(self, "winfo_exists") and self.winfo_exists():
-                    if hasattr(self, "set_status"):
-                        self.set_status("Warning: Failed to save preferences on exit.", is_error=True)
-                    elif hasattr(self, "lbl_status") and self.lbl_status is not None and self.lbl_status.winfo_exists():
-                        self.lbl_status.config(text="Warning: Failed to save preferences on exit.")
-            except tk.TclError:
+                for job_id in self.tk.call("after", "info"):
+                    try:
+                        self.after_cancel(job_id)
+                    except Exception:
+                        pass
+            except Exception:
                 pass
-        self._cleanup_drag_and_drop()
-        self.destroy()
+
+            self.logger.info("UI / Theme / Config", "Saving configuration on exit...")
+            if not self._save_user_prefs(silent=True):
+                if getattr(self, "logger", None):
+                    self.logger.warning(
+                        "UI / Theme / Config",
+                        f"Preferences could not be saved on exit ('{CONFIG_PATH}'); continuing exit.",
+                    )
+                try:
+                    if hasattr(self, "winfo_exists") and self.winfo_exists():
+                        if hasattr(self, "set_status"):
+                            self.set_status("Warning: Failed to save preferences on exit.", is_error=True)
+                        elif hasattr(self, "lbl_status") and self.lbl_status is not None and self.lbl_status.winfo_exists():
+                            self.lbl_status.config(text="Warning: Failed to save preferences on exit.")
+                except tk.TclError:
+                    pass
+            self._cleanup_drag_and_drop()
+            completed_destroy = True
+            self.destroy()
+        finally:
+            if not completed_destroy:
+                self._exit_in_progress = False
 
     _TK_VAR_ATTRS = (
         "var_log_to_file", "var_xuat_safety_backup", "var_log_level",
@@ -9687,6 +9699,45 @@ class MisoraApp(tk.Tk):
         except Exception:
             return os.path.normcase(os.path.abspath(str(fp)))
 
+    def _extract_or_compute_bundle_fingerprint(
+        self, doc: Any, file_path: Path
+    ) -> Optional[FileFingerprint]:
+        """Return stamped FileFingerprint from doc or safely compute from disk if available."""
+        stamped = getattr(doc, "_source_fingerprint", None)
+        if isinstance(stamped, FileFingerprint):
+            return stamped
+        try:
+            p = Path(file_path)
+            if p.is_file():
+                return compute_file_fingerprint(p)
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning(
+                    "File I/O",
+                    f"Could not compute bundle fingerprint for '{file_path}': {exc}",
+                )
+        return None
+
+    def _refresh_entry_source_fingerprint(
+        self, entry: Optional[Dict[str, Any]], file_path: Path
+    ) -> Optional[FileFingerprint]:
+        """Refresh entry['source_fingerprint'] after bundle write/reload without failing save."""
+        fp: Optional[FileFingerprint] = None
+        try:
+            p = Path(file_path)
+            if p.is_file():
+                fp = compute_file_fingerprint(p)
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning(
+                    "File I/O",
+                    f"Could not refresh bundle fingerprint for '{file_path}': {exc}",
+                )
+            fp = None
+        if isinstance(entry, dict):
+            entry["source_fingerprint"] = fp
+        return fp
+
     def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
         """Open and display a .unity3d bundle or plain-text script file."""
         file_path = Path(file_path).resolve()
@@ -9721,6 +9772,7 @@ class MisoraApp(tk.Tk):
         elif ext in (".unity3d", ".asset"):
             try:
                 doc, env, obj, asset_name = load_bundle_story(file_path)
+                fp = self._extract_or_compute_bundle_fingerprint(doc, file_path)
                 staged = {
                     "kind": "bundle",
                     "doc": doc,
@@ -9743,6 +9795,7 @@ class MisoraApp(tk.Tk):
                         "dirty": False,
                         "plain_text": "",
                         "boxes_count": len(doc.boxes),
+                        "source_fingerprint": fp,
                     },
                 }
             except Exception as e:
@@ -14686,6 +14739,7 @@ class MisoraApp(tk.Tk):
 
             if entry.get("is_bundle", False):
                 b_doc, new_env, b_obj, _ = load_bundle_story(file_path)
+                new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, file_path)
                 new_jp = {
                     _get_box_uid(b): b.clean_text
                     for b in (getattr(b_doc, "boxes", None) or [])
@@ -14715,6 +14769,7 @@ class MisoraApp(tk.Tk):
                 entry["plain_text"] = ""
                 entry["dirty"] = False
                 entry["stale_disk_diverged"] = False
+                entry["source_fingerprint"] = new_fp
                 entry["boxes_count"] = len(b_doc.boxes)
                 entry["locked_box_uids"] = set()
                 entry["modified_box_uids"] = set()
@@ -14792,6 +14847,133 @@ class MisoraApp(tk.Tk):
             messagebox.showerror("Reload Failed", f"Failed to reload '{file_path.name}' from disk:\n{ex_reload}")
         return False
 
+    def _prompt_external_bundle_conflict(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+        is_missing: bool = False,
+    ) -> bool:
+        """Prompt user on external .unity3d modification/deletion before save (DEC-18).
+
+        Returns True ONLY when user explicitly chooses Overwrite Anyway (No).
+        Returns False on Reload (Yes) or Cancel (None).
+        """
+        if is_missing:
+            title = "Bundle Missing on Disk"
+            prompt_msg = (
+                f"'{file_path.name}' no longer exists on disk (deleted or moved externally).\n\n"
+                "Yes = Reload from Disk (unavailable while missing; keeps edits in memory)\n"
+                "No = Overwrite Anyway (recreates bundle from current in-memory edits)\n"
+                "Cancel = Cancel Save"
+            )
+        else:
+            title = "External Bundle Modified"
+            prompt_msg = (
+                f"'{file_path.name}' was modified externally on disk since it was loaded.\n\n"
+                "Yes = Reload from Disk (discards unsaved edits)\n"
+                "No = Overwrite Anyway (overwrites external changes on disk)\n"
+                "Cancel = Cancel Save"
+            )
+        ans = messagebox.askyesnocancel(
+            title,
+            prompt_msg,
+            default=messagebox.CANCEL,
+            icon=messagebox.WARNING,
+            parent=self,
+        )
+        if ans is None:
+            return False
+        if ans:
+            if is_missing or not Path(file_path).is_file():
+                if isinstance(entry, dict):
+                    entry["dirty"] = True
+                    entry["stale_disk_diverged"] = True
+                if is_active:
+                    self.is_dirty = True
+                err_msg = (
+                    f"Cannot reload '{file_path.name}' because the file is missing on disk. "
+                    "Unsaved edits in memory have been preserved."
+                )
+                if getattr(self, "logger", None):
+                    self.logger.warning("File I/O", err_msg)
+                messagebox.showerror("Reload Failed", err_msg, parent=self)
+                return False
+            if is_active:
+                old_doc = entry.get("doc") if isinstance(entry, dict) else None
+                reloaded = self.open_file(file_path, reload_from_disk=True)
+                if reloaded:
+                    matched_k = self._find_open_doc_key(file_path) if hasattr(self, "_find_open_doc_key") else None
+                    if matched_k and matched_k in self.open_documents:
+                        reloaded_entry = self.open_documents[matched_k]
+                        if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
+                            reloaded_entry["stale_disk_diverged"] = False
+            elif isinstance(entry, dict):
+                self._reload_diverged_entry_from_disk(file_path, entry)
+            return False
+        return True
+
+    def _check_external_bundle_conflict_before_save(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+    ) -> Tuple[bool, Optional[str]]:
+        """Run Layer 1 DEC-18 external modification preflight for .unity3d bundles.
+
+        Returns (proceed_with_save, expected_source_sha256).
+        """
+        stored = entry.get("source_fingerprint") if isinstance(entry, dict) else None
+        if not isinstance(stored, FileFingerprint):
+            return True, None
+
+        try:
+            st = file_path.stat()
+        except FileNotFoundError:
+            overwrite = self._prompt_external_bundle_conflict(
+                file_path, entry, is_active=is_active, is_missing=True
+            )
+            return (True, None) if overwrite else (False, None)
+        except OSError as exc:
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", f"Failed inspecting bundle '{file_path}': {exc}")
+            messagebox.showerror(
+                "Save Failed",
+                f"Cannot inspect bundle '{file_path.name}' on disk:\n{exc}",
+                parent=self,
+            )
+            return False, None
+
+        if (st.st_size, st.st_mtime_ns) == (stored.size, stored.mtime_ns):
+            return True, stored.sha256
+
+        try:
+            live = compute_file_fingerprint(file_path)
+        except FileNotFoundError:
+            overwrite = self._prompt_external_bundle_conflict(
+                file_path, entry, is_active=is_active, is_missing=True
+            )
+            return (True, None) if overwrite else (False, None)
+        except (OSError, BundleIOError) as exc:
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", f"Failed hashing bundle '{file_path}': {exc}")
+            messagebox.showerror(
+                "Save Failed",
+                f"Cannot read bundle '{file_path.name}' on disk:\n{exc}",
+                parent=self,
+            )
+            return False, None
+
+        if live.sha256 == stored.sha256:
+            if isinstance(entry, dict):
+                entry["source_fingerprint"] = live
+            return True, live.sha256
+
+        overwrite = self._prompt_external_bundle_conflict(
+            file_path, entry, is_active=is_active, is_missing=False
+        )
+        return (True, None) if overwrite else (False, None)
+
     def _handle_stale_disk_diverged_before_save(
         self,
         file_path: Path,
@@ -14851,6 +15033,15 @@ class MisoraApp(tk.Tk):
         )
         if not proceed_save:
             return False
+
+        bypass_dec18 = bool(restore_stale_on_fail)
+        expected_bundle_sha256: Optional[str] = None
+        if self.is_bundle_file and not bypass_dec18:
+            proceed_dec18, expected_bundle_sha256 = self._check_external_bundle_conflict_before_save(
+                cur_p, active_entry, is_active=True
+            )
+            if not proceed_dec18:
+                return False
 
         try:
             backup_dir = self._get_backup_dir()
@@ -14917,14 +15108,34 @@ class MisoraApp(tk.Tk):
                 if self.current_file_path.is_file() and backup_dir:
                     bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
                     shutil.copy2(self.current_file_path, bak_path)
-                written_size = save_bundle_story(
-                    self.current_unity_env,
-                    self.current_text_obj,
-                    self.current_doc,
-                    self.current_file_path,
-                    backup_dir=None
-                )
-                if cur_p in self.open_documents:
+                try:
+                    written_size = save_bundle_story(
+                        self.current_unity_env,
+                        self.current_text_obj,
+                        self.current_doc,
+                        self.current_file_path,
+                        backup_dir=None,
+                        expected_source_sha256=expected_bundle_sha256,
+                    )
+                except ExternalBundleModifiedError:
+                    if not self._prompt_external_bundle_conflict(
+                        cur_p, active_entry, is_active=True, is_missing=not cur_p.is_file()
+                    ):
+                        if restore_stale_on_fail and isinstance(active_entry, dict):
+                            active_entry["stale_disk_diverged"] = True
+                        return False
+                    written_size = save_bundle_story(
+                        self.current_unity_env,
+                        self.current_text_obj,
+                        self.current_doc,
+                        self.current_file_path,
+                        backup_dir=None,
+                        expected_source_sha256=None,
+                    )
+                self._refresh_entry_source_fingerprint(active_entry, cur_p)
+                if isinstance(active_entry, dict):
+                    active_entry["dirty"] = False
+                elif cur_p in self.open_documents:
                     self.open_documents[cur_p]["dirty"] = False
                 self.is_dirty = False
                 self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
@@ -15091,6 +15302,15 @@ class MisoraApp(tk.Tk):
         if not proceed_save:
             return False
 
+        bypass_dec18 = bool(restore_stale_on_fail)
+        expected_bundle_sha256: Optional[str] = None
+        if entry.get("is_bundle", False) and not bypass_dec18:
+            proceed_dec18, expected_bundle_sha256 = self._check_external_bundle_conflict_before_save(
+                cur_p, entry, is_active=False
+            )
+            if not proceed_dec18:
+                return False
+
         backup_dir = self._get_backup_dir()
         modified_uids = set(entry.get("modified_box_uids", set()))
 
@@ -15106,9 +15326,31 @@ class MisoraApp(tk.Tk):
                 if cur_p.is_file() and backup_dir:
                     bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
                     shutil.copy2(cur_p, bak_path)
-                written_size = save_bundle_story(
-                    env, obj, doc, cur_p, backup_dir=None
-                )
+                try:
+                    written_size = save_bundle_story(
+                        env,
+                        obj,
+                        doc,
+                        cur_p,
+                        backup_dir=None,
+                        expected_source_sha256=expected_bundle_sha256,
+                    )
+                except ExternalBundleModifiedError:
+                    if not self._prompt_external_bundle_conflict(
+                        cur_p, entry, is_active=False, is_missing=not cur_p.is_file()
+                    ):
+                        if restore_stale_on_fail and isinstance(entry, dict):
+                            entry["stale_disk_diverged"] = True
+                        return False
+                    written_size = save_bundle_story(
+                        env,
+                        obj,
+                        doc,
+                        cur_p,
+                        backup_dir=None,
+                        expected_source_sha256=None,
+                    )
+                self._refresh_entry_source_fingerprint(entry, cur_p)
                 entry["dirty"] = False
                 self._record_saved_checkpoint(cur_p, doc, "")
                 self.undo_journal.mark_saved(str(cur_p))
@@ -16601,6 +16843,7 @@ class MisoraApp(tk.Tk):
                         bundle_env = None
                         try:
                             doc, bundle_env, obj, _ = load_bundle_story(fpath)
+                            rep_fp = self._extract_or_compute_bundle_fingerprint(doc, fpath)
                             open_k = self._find_open_doc_key(fpath)
                             locked_uids = set()
                             if open_k and open_k in self.open_documents:
@@ -16657,7 +16900,14 @@ class MisoraApp(tk.Tk):
                                 orig_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="orig")
                                 shutil.copy2(fpath, orig_bak_path)
 
-                                save_bundle_story(bundle_env, obj, doc, fpath, backup_dir=None)
+                                save_bundle_story(
+                                    bundle_env,
+                                    obj,
+                                    doc,
+                                    fpath,
+                                    backup_dir=None,
+                                    expected_source_sha256=(rep_fp.sha256 if rep_fp is not None else None),
+                                )
 
                                 mod_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="mod")
                                 shutil.copy2(fpath, mod_bak_path)
@@ -16708,6 +16958,7 @@ class MisoraApp(tk.Tk):
                     if is_bdl:
                         try:
                             b_doc, b_env, b_obj, _ = load_bundle_story(fp)
+                            new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, fp)
                             snap = pre_replace_snapshots.get(open_k)
                             old_doc = snap["doc"] if snap else entry.get("doc")
                             old_env = entry.get("env")
@@ -16768,6 +17019,7 @@ class MisoraApp(tk.Tk):
                             entry["obj"] = b_obj
                             entry["dirty"] = False
                             entry["stale_disk_diverged"] = False
+                            entry["source_fingerprint"] = new_fp
                             entry["boxes_count"] = len(b_doc.boxes)
                             entry["locked_box_uids"] = set(new_locked_uids)
                             entry["original_jp_by_uid"] = dict(new_jp_by_uid)
@@ -17044,6 +17296,7 @@ class MisoraApp(tk.Tk):
         entry = self.open_documents[open_k]
         try:
             b_doc, b_env, b_obj, _ = load_bundle_story(fp)
+            new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, fp)
             old_doc = entry.get("doc")
             old_env = entry.get("env")
             old_jp_map = entry.get("original_jp_by_uid", {})
@@ -17081,6 +17334,7 @@ class MisoraApp(tk.Tk):
             entry["obj"] = b_obj
             entry["dirty"] = False
             entry["stale_disk_diverged"] = False
+            entry["source_fingerprint"] = new_fp
             entry["boxes_count"] = len(b_doc.boxes)
             entry["locked_box_uids"] = set(new_locked_uids)
             entry["original_jp_by_uid"] = dict(new_jp_by_uid)

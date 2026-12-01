@@ -13,7 +13,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union
 
 from .story_ast import StoryDocument
 
@@ -45,6 +45,57 @@ _is_saving = False
 
 class BundleIOError(Exception):
     pass
+
+
+class FileFingerprint(NamedTuple):
+    """Immutable file identity combining size, mtime_ns, and lowercase SHA-256."""
+
+    size: int
+    mtime_ns: int
+    sha256: str
+
+
+class ExternalBundleModifiedError(BundleIOError):
+    """Raised when a target .unity3d bundle on disk changed externally since load."""
+
+    def __init__(
+        self,
+        message: str,
+        path: Optional[Union[str, Path]] = None,
+        expected_sha256: Optional[str] = None,
+        actual_sha256: Optional[str] = None,
+    ) -> None:
+        super().__init__(message)
+        self.path: Optional[Path] = Path(path) if path is not None else None
+        self.expected_sha256: Optional[str] = expected_sha256
+        self.actual_sha256: Optional[str] = actual_sha256
+
+
+def compute_file_fingerprint(path: Union[str, Path]) -> FileFingerprint:
+    """Compute a single-FD stable (size, mtime_ns, sha256) fingerprint by 64 KiB streaming."""
+    p = Path(path)
+    for _attempt in range(2):
+        with open(p, "rb") as fh:
+            st_before = os.fstat(fh.fileno())
+            h = hashlib.sha256()
+            total_size = 0
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                h.update(chunk)
+                total_size += len(chunk)
+            st_after = os.fstat(fh.fileno())
+        if (
+            (st_before.st_size, st_before.st_mtime_ns) == (st_after.st_size, st_after.st_mtime_ns)
+            and total_size == st_after.st_size
+        ):
+            return FileFingerprint(
+                size=total_size,
+                mtime_ns=st_after.st_mtime_ns,
+                sha256=h.hexdigest(),
+            )
+    raise BundleIOError(f"Bundle '{p.name}' was modified while computing its fingerprint.")
 
 
 def dispose_unity_env(env: Any) -> None:
@@ -104,22 +155,45 @@ def extract_raw_story_bytes(text_asset_obj: Any) -> bytes:
     return bytes(val)
 
 
-def load_bundle_story(path: Union[str, Path]) -> Tuple[StoryDocument, Any, Any, str]:
+def load_bundle_story_with_fingerprint(
+    path: Union[str, Path],
+) -> Tuple[StoryDocument, Any, Any, str, FileFingerprint]:
     """
-    Load a .unity3d bundle file directly into memory.
-    Locks onto the story TextAsset with its path_id.
+    Load a .unity3d bundle file directly into memory from a single FD with zero-TOCTOU
+    FileFingerprint capture.
     Returns:
-        (StoryDocument, UnityPy.Environment, TextAsset_Object, asset_name)
+        (StoryDocument, UnityPy.Environment, TextAsset_Object, asset_name, FileFingerprint)
     """
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(f"File not found: {path}")
 
     try:
-        raw_bundle_bytes = path.read_bytes()
+        raw_bundle_bytes: Optional[bytes] = None
+        fp: Optional[FileFingerprint] = None
+        for _attempt in range(2):
+            with open(path, "rb") as fh:
+                st_before = os.fstat(fh.fileno())
+                buf = fh.read()
+                st_after = os.fstat(fh.fileno())
+            if (
+                (st_before.st_size, st_before.st_mtime_ns) == (st_after.st_size, st_after.st_mtime_ns)
+                and len(buf) == st_after.st_size
+            ):
+                raw_bundle_bytes = buf
+                fp = FileFingerprint(
+                    size=len(buf),
+                    mtime_ns=st_after.st_mtime_ns,
+                    sha256=hashlib.sha256(buf).hexdigest(),
+                )
+                break
+        if raw_bundle_bytes is None or fp is None:
+            raise BundleIOError(f"Bundle '{path.name}' was modified concurrently while loading.")
         env = get_unitypy().load(raw_bundle_bytes)
+    except BundleIOError:
+        raise
     except Exception as e:
-        raise BundleIOError(f"Failed to open Unity3D bundle '{path.name}': {e}")
+        raise BundleIOError(f"Failed to open Unity3D bundle '{path.name}': {e}") from e
 
     try:
         target_obj = None
@@ -144,10 +218,22 @@ def load_bundle_story(path: Union[str, Path]) -> Tuple[StoryDocument, Any, Any, 
             doc = StoryDocument.from_binary(raw_bytes)
         except ValueError as ex:
             raise BundleIOError(f"Corrupted or invalid binary story data: {ex}") from ex
-        return doc, env, target_obj, target_name
+        doc._source_fingerprint = fp
+        return doc, env, target_obj, target_name, fp
     except Exception:
         dispose_unity_env(env)
         raise
+
+
+def load_bundle_story(path: Union[str, Path]) -> Tuple[StoryDocument, Any, Any, str]:
+    """
+    Load a .unity3d bundle file directly into memory.
+    Locks onto the story TextAsset with its path_id.
+    Returns:
+        (StoryDocument, UnityPy.Environment, TextAsset_Object, asset_name)
+    """
+    doc, env, target_obj, target_name, _fp = load_bundle_story_with_fingerprint(path)
+    return doc, env, target_obj, target_name
 
 
 def _obj_key(o: Any) -> Any:
@@ -202,12 +288,14 @@ def save_bundle_story(
     doc: StoryDocument,
     out_path: Union[str, Path],
     backup_dir: Optional[Path] = None,
+    expected_source_sha256: Optional[str] = None,
 ) -> int:
     """
     Repack the modified StoryDocument back into the Unity3D bundle file in-place.
     Follows verified atomic save pipeline:
-    same-dir .tmp -> reopen tmp -> verify exact target TextAsset by path_id/name ->
-    verify object count and non-target bytes -> fingerprint check -> bounded retry os.replace.
+    optional expected_source_sha256 preflight -> same-dir .tmp -> reopen tmp ->
+    verify exact target TextAsset by path_id/name -> verify object count and non-target bytes ->
+    intra-save (mtime_ns, size) fingerprint check -> bounded retry os.replace.
     Never overwrites original before verification succeeds.
     """
     global _is_saving
@@ -221,11 +309,40 @@ def save_bundle_story(
 
     try:
         out_path = Path(out_path)
+        source_fingerprint: Optional[Tuple[int, int]] = None
+        if expected_source_sha256 is not None:
+            expected_norm = expected_source_sha256.lower()
+            if not out_path.is_file():
+                raise ExternalBundleModifiedError(
+                    f"Source bundle '{out_path.name}' no longer exists on disk.",
+                    path=out_path,
+                    expected_sha256=expected_norm,
+                    actual_sha256=None,
+                )
+            try:
+                live_fp = compute_file_fingerprint(out_path)
+            except FileNotFoundError as exc:
+                raise ExternalBundleModifiedError(
+                    f"Source bundle '{out_path.name}' no longer exists on disk.",
+                    path=out_path,
+                    expected_sha256=expected_norm,
+                    actual_sha256=None,
+                ) from exc
+            if live_fp.sha256 != expected_norm:
+                raise ExternalBundleModifiedError(
+                    f"Source bundle '{out_path.name}' was modified externally on disk before save.",
+                    path=out_path,
+                    expected_sha256=expected_norm,
+                    actual_sha256=live_fp.sha256,
+                )
+            source_fingerprint = (live_fp.mtime_ns, live_fp.size)
+
         out_path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = out_path.with_name(f"{out_path.name}.{os.getpid()}_{id(doc)}.tmp")
 
-        source_stat = out_path.stat() if out_path.is_file() else None
-        source_fingerprint = (source_stat.st_mtime_ns, source_stat.st_size) if source_stat else None
+        if source_fingerprint is None:
+            source_stat = out_path.stat() if out_path.is_file() else None
+            source_fingerprint = (source_stat.st_mtime_ns, source_stat.st_size) if source_stat else None
         target_path_id = getattr(text_asset_obj, "path_id", None)
         target_name = getattr(text_asset_obj.read(), "m_Name", "")
         source_obj_count = len(list(env.objects))
