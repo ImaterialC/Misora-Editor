@@ -1,9 +1,9 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-12-02 `STAB-W1-08` (`MAP-012`, `MAP-013`, `MAP-014`, `MAP-015`, `MAP-018`, `MAP-019`, `MAP-032`, `MAP-039`, `MAP-061`, `STAB-EXTRA-02`) on `v1.4.15.11` (base HEAD `d6aab3435bedd0c38c86d923b88a41e50e65e8eb`; post-STAB-W1-08)<br>
+**Last reconciled:** 2026-12-02 `STAB-W1-09` (`MAP-025`, `MAP-026`, `MAP-028`, `MAP-029`, `MAP-030`, `MAP-031`, `MAP-060`) on `v1.4.15.12` (base HEAD `fd1d34d23f37bf05682d20574bf1c0a0dccbd0e3`; post-STAB-W1-09)<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
-**Current version:** `1.4.15.11` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
+**Current version:** `1.4.15.12` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
 
 ## 1. Release and roadmap authority
 
@@ -13,17 +13,17 @@
 - **DOCS-01** (`9fa26637`) reconciled T-02 QA, Option A roadmap, and `AGENTS.md` §7 (`50 -> 54`).
 - **DOCS-02** (`8affb7c5`) is `HISTORICAL-REFERENCE` (docs-only reconciliation on `v1.4.15`, superseded as current state by `STAB-W0-01`).
 
-## 2. Verification baseline (STAB-W1-08 on `v1.4.15.11`)
+## 2. Verification baseline (STAB-W1-09 on `v1.4.15.12`)
 
-`596` discovered test methods (`countTestCases() == 596`, `+11` in `test_stab_w1_08_state_undo_lifecycle_safety`, `<= 1` shared Tk root): targeted 10-suite gate `90/90 OK` (`11/11` in `0.589s` + `43/43` `skipped=3` in `102.208s` + `36/36` in `76.867s`); monolithic `unittest discover -s tests` cleared up to trailing `test_v15_s11e_polish_splash_menu_tooltips` before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` (`0x80000003`; standalone `test_v15_s11e` passed `9/9 OK` in `29.308s`). `MAP-012..015`, `MAP-018..019`, `MAP-032`, `MAP-039`, `MAP-061`, and `STAB-EXTRA-02` resolved in `misora.py`.
+`603` discovered test methods (`countTestCases() == 603`, `+7` in `test_stab_w1_09_jpkey_provenance_xuat_clear`, `0` Tk roots / `0` GDI handles): targeted 11-suite gate 83/83 OK (`7/7` in `0.040s` + `48/48` in `103.835s` + `28/28` `skipped=5` in `71.357s`); monolithic `unittest discover -s tests` cleared to trailing `test_v15_s11e_polish_splash_menu_tooltips` before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` (`0x80000003`; standalone `test_v15_s11e` passed `9/9 OK` in `32.987s`). `MAP-025`, `MAP-026`, `MAP-028..031`, and `MAP-060` (`DEC-19` Option C1) resolved in `core/undo_journal.py` and `misora.py`.
 
 | Result | Count |
 |---|---:|
-| Total discovered (`countTestCases()`) | 596 |
-| Targeted 10-suite gate | `90/90 OK` (`11/11` + `43/43` `skipped=3` + `36/36`) |
-| Monolithic `discover` | Cleared to trailing `test_v15_s11e` (`Fail to create pixmap with Tk_GetPixmap`, `9/9 OK` in `29.308s` standalone) |
+| Total discovered (`countTestCases()`) | `603` |
+| Targeted 11-suite gate | 83/83 OK (`7/7` in `0.040s` + `48/48` in `103.835s` + `28/28` `skipped=5` in `71.357s`) |
+| Monolithic `discover` | Cleared to trailing `test_v15_s11e` (`Fail to create pixmap with Tk_GetPixmap`, `9/9 OK` in `32.987s` standalone) |
 
-**596 is the total discovered count, not 596 passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
+**`603` is the total discovered count, not `603` passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
 
 ### T-01, T-02, T-04 (`HISTORICAL-REFERENCE` — closed)
 
@@ -56,4 +56,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned work
 
-**Next planned work: `STAB-W1-09` (`MAP-020`, `MAP-021` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Next planned work: `STAB-W1-10` (`MAP-017`, `MAP-021`, `MAP-027`, `MAP-035` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.

@@ -2279,6 +2279,7 @@ class MisoraApp(tk.Tk):
         self._original_jp_by_uid: Dict[int, str] = {}
         self._original_metadata_by_path: Dict[str, Dict[str, str]] = {}
         self._box_clipboard: List[Any] = []
+        self._box_clipboard_jp_keys: Optional[List[Optional[str]]] = None
         self._is_speaker_pinned: bool = False
         self._pinned_speaker_name: Optional[str] = None
         self._icon_cache: dict = {}
@@ -9699,8 +9700,13 @@ class MisoraApp(tk.Tk):
 
         # Cache-hit switches do not need a disk load, but still flush the old
         # editor context after staging/target resolution succeeds.
-        if not reload_from_disk and file_path in self.open_documents:
-            entry = self.open_documents[file_path]
+        cache_k = (
+            self._find_open_doc_key(file_path)
+            if hasattr(self, "_find_open_doc_key")
+            else (file_path if file_path in self.open_documents else None)
+        )
+        if not reload_from_disk and cache_k is not None and cache_k in self.open_documents:
+            entry = self.open_documents[cache_k]
             staged = {
                 "kind": "cache",
                 "entry": entry,
@@ -9856,18 +9862,50 @@ class MisoraApp(tk.Tk):
                 staged_cache["modified_box_uids"] = set()
                 staged_cache["original_jp_by_uid"] = dict(self._original_jp_by_uid)
 
+        if staged["kind"] != "cache":
+            # Dispose prior UnityPy environment and prune prior caches BEFORE registering new JP keys (MAP-028 / MAP-029)
+            prior_k = (
+                self._find_open_doc_key(file_path)
+                if hasattr(self, "_find_open_doc_key")
+                else (file_path if file_path in self.open_documents else None)
+            )
+            if reload_from_disk and prior_k is not None and prior_k in self.open_documents:
+                prior_entry = self.open_documents.pop(prior_k)
+                if isinstance(prior_entry, dict):
+                    prior_doc = prior_entry.get("doc")
+                    prior_jp_uids = (
+                        list(prior_entry.get("original_jp_by_uid", {}).keys())
+                        if isinstance(prior_entry.get("original_jp_by_uid"), dict)
+                        else ()
+                    )
+                    if hasattr(self, "_prune_document_caches"):
+                        self._prune_document_caches(prior_k, prior_doc, extra_uids=prior_jp_uids)
+                    if prior_entry.get("env"):
+                        dispose_unity_env(prior_entry["env"])
+                    prior_entry.clear()
+
         if doc is not None and doc.boxes:
             self.current_box_idx = max(0, min(self.current_box_idx, len(doc.boxes) - 1))
             self._locked_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._locked_box_uids}
             self._modified_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._modified_box_uids}
             self._original_box_texts = {i: self._original_jp_by_uid.get(_get_box_uid(b), "") for i, b in enumerate(doc.boxes)}
-            for b in doc.boxes:
-                b_uid = _get_box_uid(b)
-                if b_uid is not None:
-                    if b_uid not in self._original_jp_by_uid:
-                        self._original_jp_by_uid[b_uid] = b.clean_text
-                    if hasattr(self, "sync_manager"):
-                        self.sync_manager.register_jp_key(b_uid, self._original_jp_by_uid[b_uid])
+            if staged["kind"] == "cache":
+                # Never backfill missing UIDs from b.clean_text on cache-hit tab switch (MAP-029)
+                if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                    for b in doc.boxes:
+                        b_uid = _get_box_uid(b)
+                        if b_uid is not None and b_uid in self._original_jp_by_uid:
+                            jp_txt = self._original_jp_by_uid[b_uid]
+                            if jp_txt:
+                                self.sync_manager.register_jp_key(b_uid, jp_txt)
+            else:
+                for b in doc.boxes:
+                    b_uid = _get_box_uid(b)
+                    if b_uid is not None:
+                        if b_uid not in self._original_jp_by_uid:
+                            self._original_jp_by_uid[b_uid] = b.clean_text
+                        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                            self.sync_manager.register_jp_key(b_uid, self._original_jp_by_uid[b_uid])
         else:
             self.current_box_idx = 0
             self._locked_boxes = set()
@@ -9888,21 +9926,6 @@ class MisoraApp(tk.Tk):
             entry = staged["entry"]
             self.is_dirty = bool(entry.get("dirty", False))
         else:
-            # Dispose prior UnityPy environment and clear prior entry on reload (BUG-34 / BUG-03)
-            if reload_from_disk and file_path in self.open_documents:
-                prior_entry = self.open_documents.get(file_path)
-                if isinstance(prior_entry, dict):
-                    prior_doc = prior_entry.get("doc")
-                    prior_jp_uids = (
-                        prior_entry.get("original_jp_by_uid", {}).keys()
-                        if isinstance(prior_entry.get("original_jp_by_uid"), dict)
-                        else ()
-                    )
-                    if hasattr(self, "_prune_document_caches"):
-                        self._prune_document_caches(file_path, prior_doc, extra_uids=prior_jp_uids)
-                    if prior_entry.get("env"):
-                        dispose_unity_env(prior_entry["env"])
-                    prior_entry.clear()
             self.open_documents[file_path] = staged["cache"]
             # Q-08: Record immutable original Box 0 metadata snapshot after cache pruning
             meta_key = self._norm_meta_path_key(file_path)
@@ -10327,34 +10350,170 @@ class MisoraApp(tk.Tk):
     def _remap_locks_and_jp_keys(
         self,
         stable_locks: List[Tuple[int, str]],
-        old_jp_by_ordinal: Dict[int, str],
+        old_jp_by_ordinal: Dict[int, Optional[str]],
         old_clean_by_ordinal: Dict[int, str],
+        old_boxes: Optional[List[Any]] = None,
+        old_locked_uids: Optional[Set[int]] = None,
     ) -> None:
-        """Remap _original_jp_by_uid and _locked_box_uids via stable composite keys (CLAUDE-N02)."""
+        """Remap _original_jp_by_uid, _locked_box_uids, and _modified_box_uids via structural signature (MAP-026)."""
         new_jp_by_uid: Dict[int, str] = {}
-        if self.current_doc and self.current_doc.boxes:
-            for i, box in enumerate(self.current_doc.boxes):
-                new_uid = _get_box_uid(box)
-                if new_uid is None:
-                    continue
-                if i in old_jp_by_ordinal and box.clean_text == old_clean_by_ordinal.get(i):
-                    new_jp_by_uid[new_uid] = old_jp_by_ordinal[i]
-                else:
-                    new_jp_by_uid[new_uid] = box.clean_text
+        new_boxes = list(self.current_doc.boxes) if (self.current_doc and self.current_doc.boxes) else []
+        prev_boxes = list(old_boxes) if old_boxes is not None else []
+        verified_old_to_new: Dict[int, int] = {}
 
-        matched_uids, _unresolved = restore_stable_locks(self.current_doc, stable_locks, new_jp_by_uid)
-        self._locked_box_uids = set(matched_uids)
+        if new_boxes:
+            matched_old: Set[int] = set()
+            handled_new: Set[int] = set()
+
+            if prev_boxes:
+                old_buckets: Dict[Tuple[Any, ...], List[int]] = {}
+                for oi, ob in enumerate(prev_boxes):
+                    sig = self._box_structural_signature(ob)
+                    old_buckets.setdefault(sig, []).append(oi)
+
+                new_buckets: Dict[Tuple[Any, ...], List[int]] = {}
+                for ni, nb in enumerate(new_boxes):
+                    sig = self._box_structural_signature(nb)
+                    new_buckets.setdefault(sig, []).append(ni)
+
+                # Pass 1: Exact structural signature across any position
+                for sig, new_idxs in new_buckets.items():
+                    old_idxs = old_buckets.get(sig, [])
+                    if not old_idxs:
+                        continue
+                    if len(old_idxs) == 1 and len(new_idxs) == 1:
+                        oi = old_idxs[0]
+                        ni = new_idxs[0]
+                        matched_old.add(oi)
+                        handled_new.add(ni)
+                        verified_old_to_new[oi] = ni
+                        n_uid = _get_box_uid(new_boxes[ni])
+                        jp_val = old_jp_by_ordinal.get(oi)
+                        if n_uid is not None and jp_val is not None:
+                            new_jp_by_uid[n_uid] = jp_val
+                    else:
+                        vo_old: Dict[str, List[int]] = {}
+                        vo_new: Dict[str, List[int]] = {}
+                        for oi in old_idxs:
+                            vo_old.setdefault(str(getattr(prev_boxes[oi], "voice_cue", "") or ""), []).append(oi)
+                        for ni in new_idxs:
+                            vo_new.setdefault(str(getattr(new_boxes[ni], "voice_cue", "") or ""), []).append(ni)
+                        rem_old: List[int] = []
+                        rem_new: List[int] = []
+                        for ni in new_idxs:
+                            vc = str(getattr(new_boxes[ni], "voice_cue", "") or "")
+                            o_cand = vo_old.get(vc, [])
+                            n_cand = vo_new.get(vc, [])
+                            if len(o_cand) == 1 and len(n_cand) == 1:
+                                oi = o_cand[0]
+                                matched_old.add(oi)
+                                handled_new.add(ni)
+                                verified_old_to_new[oi] = ni
+                                n_uid = _get_box_uid(new_boxes[ni])
+                                jp_val = old_jp_by_ordinal.get(oi)
+                                if n_uid is not None and jp_val is not None:
+                                    new_jp_by_uid[n_uid] = jp_val
+                            else:
+                                rem_new.append(ni)
+                        for oi in old_idxs:
+                            if oi not in matched_old:
+                                rem_old.append(oi)
+                        if rem_new and rem_old:
+                            cand_jps = {old_jp_by_ordinal.get(oi) for oi in rem_old}
+                            if len(cand_jps) == 1:
+                                only_jp = next(iter(cand_jps))
+                                for ni in rem_new:
+                                    n_uid = _get_box_uid(new_boxes[ni])
+                                    if n_uid is not None and only_jp is not None:
+                                        new_jp_by_uid[n_uid] = only_jp
+                            else:
+                                if getattr(self, "logger", None):
+                                    self.logger.warning(
+                                        "Raw Commands",
+                                        f"Left {len(rem_new)} ambiguous duplicate box(es) unregistered after Raw v2 remap.",
+                                    )
+                            matched_old.update(rem_old)
+                            handled_new.update(rem_new)
+
+                # Pass 2: In-place text-only edit with voice_cue swap-detection guard
+                if len(new_boxes) == len(prev_boxes):
+                    def _box_shell(b: Any) -> Tuple[str, str, int, Tuple[int, ...]]:
+                        s = self._box_structural_signature(b)
+                        return (s[0], s[1], s[2], s[4])
+
+                    prev_voice_cues = {
+                        str(getattr(b, "voice_cue", "") or "")
+                        for b in prev_boxes
+                        if getattr(b, "voice_cue", "")
+                    }
+                    for ni, nb in enumerate(new_boxes):
+                        if ni in handled_new or ni in matched_old:
+                            continue
+                        ob = prev_boxes[ni]
+                        if _box_shell(nb) == _box_shell(ob):
+                            old_vc = str(getattr(ob, "voice_cue", "") or "")
+                            new_vc = str(getattr(nb, "voice_cue", "") or "")
+                            if old_vc and new_vc and old_vc != new_vc and new_vc in prev_voice_cues:
+                                if getattr(self, "logger", None):
+                                    self.logger.warning(
+                                        "Raw Commands",
+                                        f"Skipped Pass 2 remap for box #{ni + 1} due to swapped voice_cue '{new_vc}'.",
+                                    )
+                                continue
+                            verified_old_to_new[ni] = ni
+                            n_uid = _get_box_uid(nb)
+                            jp_val = old_jp_by_ordinal.get(ni)
+                            if n_uid is not None and jp_val is not None:
+                                new_jp_by_uid[n_uid] = jp_val
+            else:
+                for i, box in enumerate(new_boxes):
+                    n_uid = _get_box_uid(box)
+                    if n_uid is None:
+                        continue
+                    if i in old_jp_by_ordinal and box.clean_text == old_clean_by_ordinal.get(i):
+                        jp_val = old_jp_by_ordinal[i]
+                        if jp_val is not None:
+                            new_jp_by_uid[n_uid] = jp_val
+
+        if prev_boxes and old_locked_uids is not None:
+            new_locked_uids: Set[int] = set()
+            for oi, ni in verified_old_to_new.items():
+                o_uid = _get_box_uid(prev_boxes[oi])
+                n_uid = _get_box_uid(new_boxes[ni])
+                if o_uid is not None and n_uid is not None and o_uid in old_locked_uids:
+                    new_locked_uids.add(n_uid)
+            self._locked_box_uids = new_locked_uids
+        else:
+            matched_uids, _unresolved = restore_stable_locks(self.current_doc, stable_locks, new_jp_by_uid)
+            self._locked_box_uids = set(matched_uids)
         self._original_jp_by_uid = new_jp_by_uid
+
+        old_mod_uids = set(getattr(self, "_modified_box_uids", set()) or ())
+        new_box_uids = {_get_box_uid(nb) for nb in new_boxes if _get_box_uid(nb) is not None}
+        new_mod_uids = {u for u in old_mod_uids if u in new_box_uids}
+        if prev_boxes:
+            for oi, ni in verified_old_to_new.items():
+                o_uid = _get_box_uid(prev_boxes[oi])
+                n_uid = _get_box_uid(new_boxes[ni])
+                if o_uid is not None and n_uid is not None and o_uid in old_mod_uids:
+                    new_mod_uids.add(n_uid)
+        self._modified_box_uids = new_mod_uids
 
         if hasattr(self, "sync_manager") and self.sync_manager is not None:
             for b_uid, jp_txt in new_jp_by_uid.items():
-                self.sync_manager.register_jp_key(b_uid, jp_txt)
+                if jp_txt:
+                    self.sync_manager.register_jp_key(b_uid, jp_txt)
 
         if self.current_file_path:
-            cur_p = Path(self.current_file_path).resolve()
-            if cur_p in self.open_documents:
-                self.open_documents[cur_p]["locked_box_uids"] = set(self._locked_box_uids)
-                self.open_documents[cur_p]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+            open_k = (
+                self._find_open_doc_key(self.current_file_path)
+                if hasattr(self, "_find_open_doc_key")
+                else Path(self.current_file_path).resolve()
+            )
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
+                self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
         self._resync_box_indices_from_uids()
 
     def on_apply_raw_commands(self) -> None:
@@ -10394,20 +10553,33 @@ class MisoraApp(tk.Tk):
         old_locked_uids = set(getattr(self, "_locked_box_uids", set()))
         old_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
 
+        old_boxes_snap = list(self.current_doc.boxes)
+        old_box_uids = {_get_box_uid(b) for b in old_boxes_snap if _get_box_uid(b) is not None}
         stable_locks = get_document_stable_locks(self.current_doc, old_locked_uids, old_jp_by_uid)
         old_jp_by_ordinal = {
-            i: old_jp_by_uid.get(_get_box_uid(b), b.clean_text)
-            for i, b in enumerate(self.current_doc.boxes)
+            i: old_jp_by_uid.get(_get_box_uid(b))
+            for i, b in enumerate(old_boxes_snap)
         }
-        old_clean_by_ordinal = {i: b.clean_text for i, b in enumerate(self.current_doc.boxes)}
+        old_clean_by_ordinal = {i: b.clean_text for i, b in enumerate(old_boxes_snap)}
 
         # Mutate AST & rebuild Box projection
         self.current_doc.records = copy.deepcopy(candidate.records)
         self.current_doc.removed_records = set()
         self.current_doc._rebuild_boxes()
 
-        # Remap stable locks & immutable JP keys
-        self._remap_locks_and_jp_keys(stable_locks, old_jp_by_ordinal, old_clean_by_ordinal)
+        # Unregister outgoing UIDs and remap stable locks, modified UIDs & immutable JP keys
+        new_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
+        outgoing_uids = (old_box_uids | set(old_jp_by_uid.keys())) - new_box_uids
+        if outgoing_uids and hasattr(self, "sync_manager") and self.sync_manager is not None:
+            if hasattr(self.sync_manager, "unregister_jp_keys"):
+                self.sync_manager.unregister_jp_keys(outgoing_uids)
+        self._remap_locks_and_jp_keys(
+            stable_locks,
+            old_jp_by_ordinal,
+            old_clean_by_ordinal,
+            old_boxes=old_boxes_snap,
+            old_locked_uids=old_locked_uids,
+        )
 
         # Clamp cursor bounds safely
         if self.current_doc.boxes:
@@ -11206,12 +11378,25 @@ class MisoraApp(tk.Tk):
 
         self._update_raw_view()
 
+    def _sync_modified_uids_from_indices(self) -> None:
+        """Lift valid _modified_boxes indices into _modified_box_uids before structural AST mutations."""
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        if not self.current_doc or not getattr(self.current_doc, "boxes", None):
+            return
+        for idx in getattr(self, "_modified_boxes", set()):
+            if 0 <= idx < len(self.current_doc.boxes):
+                b_uid = _get_box_uid(self.current_doc.boxes[idx])
+                if b_uid is not None:
+                    self._modified_box_uids.add(b_uid)
+
     def on_box_new(self) -> None:
         """Create and insert a new dialogue box after current box."""
         if not self.current_doc:
             self.show_toast("No story document loaded")
             return
         self._flush_quick_edit_session()
+        self._sync_modified_uids_from_indices()
 
         if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
             cur_sp = self._pinned_speaker_name
@@ -11224,13 +11409,23 @@ class MisoraApp(tk.Tk):
             kind="print" if cur_sp else "tag",
             seg_texts=[""],
         )
-        self.current_doc.insert_box(ins_idx, new_snap)
+        inserted_box = self.current_doc.insert_box(ins_idx, new_snap)
+        new_uid = _get_box_uid(inserted_box)
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        if new_uid is not None:
+            self._modified_box_uids.add(new_uid)
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
         self.undo_journal.record(
             BoxStructuralDelta(
                 op_type="insert",
                 box_index=ins_idx,
                 snapshots=[new_snap],
                 file_path=str(self.current_file_path or ""),
+                jp_keys=[None],
             ),
             label="New Box"
         )
@@ -11266,6 +11461,11 @@ class MisoraApp(tk.Tk):
         )
 
         self._box_clipboard = [BoxSnapshot.from_box(self.current_doc.boxes[idx]) for idx in targets]
+        orig_jp_map = getattr(self, "_original_jp_by_uid", {}) or {}
+        self._box_clipboard_jp_keys = [
+            orig_jp_map.get(_get_box_uid(self.current_doc.boxes[idx]))
+            for idx in targets
+        ]
         self._box_clipboard_text = csif_str
         self.safe_clipboard_set(csif_str)
         self.show_toast(f"📋📦 Copied {len(targets)} box(es) (CSIF)")
@@ -11289,10 +11489,34 @@ class MisoraApp(tk.Tk):
         if not unlocked_targets:
             return
 
+        self._sync_modified_uids_from_indices()
         targets = unlocked_targets
         self._selected_boxes = set(targets)
         self.on_box_copy()
+        orig_jp_map = getattr(self, "_original_jp_by_uid", None)
+        deleted_uids = [_get_box_uid(self.current_doc.boxes[idx]) for idx in targets]
+        deleted_jp_keys = [
+            (orig_jp_map.get(uid) if isinstance(orig_jp_map, dict) else None)
+            for uid in deleted_uids
+        ]
         deleted_snapshots = self.current_doc.delete_boxes(targets)
+        for duid in deleted_uids:
+            if duid is not None:
+                if isinstance(orig_jp_map, dict):
+                    orig_jp_map.pop(duid, None)
+                if hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids.discard(duid)
+                if hasattr(self, "_locked_box_uids"):
+                    self._locked_box_uids.discard(duid)
+        if hasattr(self, "sync_manager") and self.sync_manager is not None and hasattr(self.sync_manager, "unregister_jp_keys"):
+            self.sync_manager.unregister_jp_keys(deleted_uids)
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                if isinstance(orig_jp_map, dict):
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(orig_jp_map)
+                if hasattr(self, "_modified_box_uids"):
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
         self.undo_journal.record(
             BoxStructuralDelta(
                 op_type="delete",
@@ -11300,6 +11524,7 @@ class MisoraApp(tk.Tk):
                 snapshots=deleted_snapshots,
                 indices=list(targets),
                 file_path=str(self.current_file_path or ""),
+                jp_keys=deleted_jp_keys,
             ),
             label="Cut Box(es)"
         )
@@ -11495,10 +11720,17 @@ class MisoraApp(tk.Tk):
         if getattr(self, "_box_clipboard_text", None) != clip_text:
             self._box_clipboard = None
             self._box_clipboard_text = None
+            self._box_clipboard_jp_keys = None
 
         snaps_to_apply: List[BoxSnapshot] = []
+        clip_jp_keys: List[Optional[str]] = []
         if getattr(self, "_box_clipboard", None):
             snaps_to_apply = [self._clone_box_snapshot(snap) for snap in self._box_clipboard]
+            raw_clip_jp = getattr(self, "_box_clipboard_jp_keys", None)
+            if isinstance(raw_clip_jp, list) and len(raw_clip_jp) == len(snaps_to_apply):
+                clip_jp_keys = list(raw_clip_jp)
+            else:
+                clip_jp_keys = [None] * len(snaps_to_apply)
         elif clip_text.strip():
             try:
                 result = parse(clip_text)
@@ -11517,6 +11749,7 @@ class MisoraApp(tk.Tk):
                     )
                     for b in parsed_blocks
                 ]
+                clip_jp_keys = [None] * len(snaps_to_apply)
 
         if not snaps_to_apply:
             self.show_toast("Box clipboard is empty")
@@ -11548,15 +11781,30 @@ class MisoraApp(tk.Tk):
                 mode = "insert"
 
         if mode == "insert":
+            self._sync_modified_uids_from_indices()
             if is_box0 or not self.current_doc.boxes:
                 ins_idx = 0
             else:
                 ins_idx = self.current_box_idx + 1
+            if not hasattr(self, "_original_jp_by_uid") or self._original_jp_by_uid is None:
+                self._original_jp_by_uid = {}
+            if not hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids = set()
+            inserted_jp_keys: List[Optional[str]] = []
             self.undo_journal.begin_batch(f"Paste {block_count} Box(es)")
             try:
                 for offset, snap in enumerate(snaps_to_apply):
                     target_idx = ins_idx + offset
-                    self.current_doc.insert_box(target_idx, snap)
+                    inserted_box = self.current_doc.insert_box(target_idx, snap)
+                    new_uid = _get_box_uid(inserted_box)
+                    jp_val = clip_jp_keys[offset] if offset < len(clip_jp_keys) else None
+                    inserted_jp_keys.append(jp_val)
+                    if new_uid is not None:
+                        self._modified_box_uids.add(new_uid)
+                        if jp_val:
+                            self._original_jp_by_uid[new_uid] = jp_val
+                            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                                self.sync_manager.register_jp_key(new_uid, jp_val)
                     self._modified_boxes.add(target_idx)
 
                 self.undo_journal.record(
@@ -11565,11 +11813,17 @@ class MisoraApp(tk.Tk):
                         box_index=ins_idx,
                         snapshots=snaps_to_apply,
                         file_path=str(self.current_file_path or ""),
+                        jp_keys=inserted_jp_keys,
                     )
                 )
             finally:
                 self.undo_journal.end_batch()
 
+            if self.current_file_path and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
             self.is_box0_active = False
             self.current_box_idx = ins_idx + len(snaps_to_apply) - 1
             self._resync_box_indices_from_uids()
@@ -11623,26 +11877,33 @@ class MisoraApp(tk.Tk):
             staged_ops.append((t_idx, self._clone_box_snapshot(snap)))
 
         # Transactional rollback checkpoint in case replace_box raises mid-batch
+        self._sync_modified_uids_from_indices()
         backup_records = copy.deepcopy(self.current_doc.records)
         backup_removed = set(self.current_doc.removed_records)
         backup_mod_uids = set(getattr(self, "_modified_box_uids", set()))
         backup_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
         file_str = str(self.current_file_path or "")
         recorded_deltas: List[BoxSnapshotReplaceDelta] = []
+        replaced_old_uids: List[int] = []
+        pending_jp_regs: List[Tuple[int, str]] = []
 
         try:
             for t_idx, new_snap in staged_ops:
                 old_uid = self.current_doc.boxes[t_idx].uid
                 old_snap = self.current_doc.replace_box(t_idx, new_snap)
                 new_uid = self.current_doc.boxes[t_idx].uid
+                if old_uid is not None:
+                    replaced_old_uids.append(old_uid)
                 if old_uid in self._original_jp_by_uid:
                     jp_val = self._original_jp_by_uid.pop(old_uid)
                     self._original_jp_by_uid[new_uid] = jp_val
-                    if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                        self.sync_manager.register_jp_key(new_uid, jp_val)
+                    if new_uid is not None and jp_val:
+                        pending_jp_regs.append((new_uid, jp_val))
                 if not hasattr(self, "_modified_box_uids"):
                     self._modified_box_uids = set()
-                self._modified_box_uids.add(new_uid)
+                self._modified_box_uids.discard(old_uid)
+                if new_uid is not None:
+                    self._modified_box_uids.add(new_uid)
                 recorded_deltas.append(
                     BoxSnapshotReplaceDelta(
                         box_index=t_idx,
@@ -11664,6 +11925,18 @@ class MisoraApp(tk.Tk):
             self.set_status(f"Replace paste failed (rolled back): {exc}", is_error=True)
             self.show_toast("Replace paste failed; document unchanged")
             return
+
+        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+            if replaced_old_uids and hasattr(self.sync_manager, "unregister_jp_keys"):
+                self.sync_manager.unregister_jp_keys(replaced_old_uids)
+            for n_uid, jp_val in pending_jp_regs:
+                self.sync_manager.register_jp_key(n_uid, jp_val)
+
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
 
         self.undo_journal.begin_batch(f"Replace {len(recorded_deltas)} Box(es)")
         try:
@@ -11733,6 +12006,7 @@ class MisoraApp(tk.Tk):
 
         mutated_count = 0
         self._flush_quick_edit_session()
+        self._sync_modified_uids_from_indices()
         self.undo_journal.begin_batch("Multi-box Delimiter Paste")
         try:
             if not self.is_box_locked(box_idx):
@@ -11752,6 +12026,11 @@ class MisoraApp(tk.Tk):
                     )
                 )
                 self._modified_boxes.add(box_idx)
+                if not hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids = set()
+                b0_uid = _get_box_uid(self.current_doc.boxes[box_idx])
+                if b0_uid is not None:
+                    self._modified_box_uids.add(b0_uid)
                 mutated_count += 1
 
             for offset, chunk in enumerate(chunks[1:], start=1):
@@ -11777,17 +12056,28 @@ class MisoraApp(tk.Tk):
                         )
                     )
                     self._modified_boxes.add(target_idx)
+                    if not hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids = set()
+                    ob_uid = _get_box_uid(self.current_doc.boxes[target_idx])
+                    if ob_uid is not None:
+                        self._modified_box_uids.add(ob_uid)
                     mutated_count += 1
                 else:
                     new_text = (chunk + tail) if is_last else chunk
                     snap = BoxSnapshot(speaker="", voice_cue="", kind="tag", seg_texts=[new_text])
-                    self.current_doc.insert_box(target_idx, snap)
+                    inserted_box = self.current_doc.insert_box(target_idx, snap)
+                    ins_uid = _get_box_uid(inserted_box)
+                    if not hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids = set()
+                    if ins_uid is not None:
+                        self._modified_box_uids.add(ins_uid)
                     self.undo_journal.record(
                         BoxStructuralDelta(
                             op_type="insert",
                             box_index=target_idx,
                             snapshots=[snap],
                             file_path=str(self.current_file_path or ""),
+                            jp_keys=[None],
                         )
                     )
                     self._modified_boxes.add(target_idx)
@@ -11796,6 +12086,10 @@ class MisoraApp(tk.Tk):
             self.undo_journal.end_batch()
 
         if mutated_count > 0:
+            if self.current_file_path and hasattr(self, "open_documents") and hasattr(self, "_modified_box_uids"):
+                open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
             self._resync_box_indices_from_uids()
             self._mark_document_dirty(self.current_file_path)
             self._dirty_state_changed()
@@ -14062,13 +14356,16 @@ class MisoraApp(tk.Tk):
             "token_to_uid": {},
             "ineligible_indices": set(),
             "ineligible_uids": set(),
+            "ineligible_box_count": 0,
         }
+        ineligible_tokens: Set[str] = set()
         boxes = getattr(doc, "boxes", None) if doc else None
         for seq, item in enumerate(boxes_or_indices):
             if isinstance(item, int):
                 b_idx = item
                 if not boxes or not (0 <= b_idx < len(boxes)):
                     meta["ineligible_indices"].add(b_idx)
+                    ineligible_tokens.add(f"idx:{b_idx}")
                     continue
                 box_obj = boxes[b_idx]
             else:
@@ -14095,6 +14392,7 @@ class MisoraApp(tk.Tk):
                     meta["ineligible_indices"].add(b_idx)
                 if b_uid is not None:
                     meta["ineligible_uids"].add(b_uid)
+                ineligible_tokens.add(f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}"))
                 continue
 
             token = f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}")
@@ -14115,6 +14413,7 @@ class MisoraApp(tk.Tk):
                     norm_key_stripped=norm_stripped,
                 )
             )
+        meta["ineligible_box_count"] = len(ineligible_tokens)
         return targets, meta
 
     @staticmethod
@@ -14152,7 +14451,16 @@ class MisoraApp(tk.Tk):
         pre-write freshness check, and granular outcome reporting.
         """
         targets, meta = self._build_xuat_batch_targets(doc, boxes_or_indices, orig_jp_map)
-        if not self.var_sync_xuat.get() or not self.xuat_search_roots or not doc or not getattr(doc, "boxes", None) or not targets:
+        ineligible_count = int(meta.get("ineligible_box_count", 0) or 0)
+        if not self.var_sync_xuat.get() or not self.xuat_search_roots or not doc or not getattr(doc, "boxes", None):
+            return BatchSyncResult(), meta
+        if not targets:
+            if ineligible_count > 0:
+                self.logger.info(
+                    "XUAT Sync",
+                    f"Synced 0/0 box(es) across 0 XUAT file(s) in 0.000s (scanned 0 files, 0 lines); "
+                    f"skipped {ineligible_count} ineligible box(es) without JP key",
+                )
             return BatchSyncResult(), meta
 
         def _prompt_c1_batch(conflicts: List[BatchConflictItem]) -> bool:
@@ -14212,10 +14520,11 @@ class MisoraApp(tk.Tk):
                 f"Failed atomic write on XUAT file(s) and retained boxes for retry: {', '.join(result.io_failed_files)}",
             )
 
+        ineligible_suffix = f"; skipped {ineligible_count} ineligible box(es) without JP key" if ineligible_count > 0 else ""
         self.logger.info(
             "XUAT Sync",
             f"Synced {len(result.succeeded_tokens)}/{len(targets)} box(es) across {len(result.synced_files)} XUAT file(s) "
-            f"in {result.elapsed_seconds:.3f}s (scanned {result.files_scanned} files, {result.total_lines_scanned} lines)",
+            f"in {result.elapsed_seconds:.3f}s (scanned {result.files_scanned} files, {result.total_lines_scanned} lines){ineligible_suffix}",
         )
         return result, meta
 
@@ -14644,14 +14953,24 @@ class MisoraApp(tk.Tk):
 
             if self.var_sync_xuat.get() and self.xuat_search_roots:
                 try:
-                    if self.current_doc and getattr(self.current_doc, "boxes", None) and not getattr(self, "_original_jp_by_uid", None):
+                    if self.current_doc and getattr(self.current_doc, "boxes", None) and getattr(self, "_original_jp_by_uid", None) is None:
                         self._original_jp_by_uid = {
                             _get_box_uid(b): b.clean_text for b in self.current_doc.boxes if _get_box_uid(b) is not None
                         }
                         for b_uid, jp in self._original_jp_by_uid.items():
                             self.sync_manager.register_jp_key(b_uid, jp)
 
-                    boxes_to_sync = sorted(self._modified_boxes) if self._modified_boxes else [self.current_box_idx]
+                    if self._modified_boxes:
+                        boxes_to_sync = sorted(self._modified_boxes)
+                    elif (
+                        self.current_doc
+                        and getattr(self.current_doc, "boxes", None)
+                        and not getattr(self, "is_box0_active", False)
+                        and 0 <= self.current_box_idx < len(self.current_doc.boxes)
+                    ):
+                        boxes_to_sync = [self.current_box_idx]
+                    else:
+                        boxes_to_sync = []
                     result, meta = self._sync_modified_boxes_to_xuat(
                         doc=self.current_doc,
                         boxes_or_indices=boxes_to_sync,
@@ -14666,6 +14985,12 @@ class MisoraApp(tk.Tk):
                     clearable_uids, clearable_indices, failed_tokens = self._clearable_xuat_sets(result, meta)
                     if failed_tokens:
                         self.lbl_status.config(text=self.lbl_status.cget("text") + f" | (XUAT retained {len(failed_tokens)} box(es))")
+                    ineligible_count = int(meta.get("ineligible_box_count", 0) or 0)
+                    lbl = getattr(self, "lbl_status", None)
+                    if ineligible_count > 0 and lbl is not None and (not hasattr(lbl, "winfo_exists") or lbl.winfo_exists()):
+                        lbl.config(
+                            text=lbl.cget("text") + f" | (XUAT skipped {ineligible_count} box(es) without JP key)"
+                        )
 
                     self._modified_boxes -= clearable_indices
                     if hasattr(self, "_modified_box_uids"):
@@ -14829,6 +15154,11 @@ class MisoraApp(tk.Tk):
                         orig_jp_map=orig_by_uid,
                         backup_dir=backup_dir,
                     )
+                    if orphan_uids:
+                        self.logger.info(
+                            "XUAT Sync",
+                            f"Cleared {len(orphan_uids)} orphan modified box UID(s) for '{cur_p.name}' without active status mutation.",
+                        )
                     clearable_uids, _clear_idx, _failed = self._clearable_xuat_sets(result, meta, extra_uids=orphan_uids)
                     entry["modified_box_uids"] = modified_uids - clearable_uids
                 except Exception as e:
@@ -16944,6 +17274,8 @@ class MisoraApp(tk.Tk):
             self._exit_raw_edit_mode(refresh=False)
             if not self.current_doc:
                 return False
+            prev_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
+            prev_jp_uids = set(getattr(self, "_original_jp_by_uid", {}) or ())
             target_recs = delta.old_records if reverse else delta.new_records
             target_removed = delta.old_removed_records if reverse else delta.new_removed_records
             self.current_doc.records = copy.deepcopy(target_recs)
@@ -16952,9 +17284,14 @@ class MisoraApp(tk.Tk):
 
             self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
             self._original_jp_by_uid = dict(delta.old_jp_by_uid if reverse else delta.new_jp_by_uid)
+            new_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
+            outgoing_uids = (prev_box_uids | prev_jp_uids) - (new_box_uids | set(self._original_jp_by_uid.keys()))
             if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                if outgoing_uids and hasattr(self.sync_manager, "unregister_jp_keys"):
+                    self.sync_manager.unregister_jp_keys(outgoing_uids)
                 for b_uid, jp_txt in self._original_jp_by_uid.items():
-                    self.sync_manager.register_jp_key(b_uid, jp_txt)
+                    if jp_txt:
+                        self.sync_manager.register_jp_key(b_uid, jp_txt)
             target_p = target_file or self.current_file_path
             if target_p and hasattr(self, "open_documents"):
                 open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
@@ -17020,23 +17357,62 @@ class MisoraApp(tk.Tk):
                 return False
             is_insert = (delta.op_type == "insert") if not reverse else (delta.op_type != "insert")
             indices = getattr(delta, "indices", None)
+            delta_jp_keys = getattr(delta, "jp_keys", None)
+            if not hasattr(self, "_original_jp_by_uid") or self._original_jp_by_uid is None:
+                self._original_jp_by_uid = {}
+            if not hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids = set()
             if is_insert:
                 if indices is not None and len(indices) == len(delta.snapshots):
-                    for idx, snap in zip(indices, delta.snapshots):
-                        self.current_doc.insert_box(idx, snap)
+                    iter_pairs = list(zip(indices, delta.snapshots))
                     self.current_box_idx = indices[0] if indices else delta.box_index
                 else:
-                    for offset, snap in enumerate(delta.snapshots):
-                        self.current_doc.insert_box(delta.box_index + offset, snap)
+                    iter_pairs = [(delta.box_index + offset, snap) for offset, snap in enumerate(delta.snapshots)]
                     self.current_box_idx = delta.box_index
+                for offset, (idx, snap) in enumerate(iter_pairs):
+                    inserted_box = self.current_doc.insert_box(idx, snap)
+                    new_uid = _get_box_uid(inserted_box)
+                    jp_val = (
+                        delta_jp_keys[offset]
+                        if isinstance(delta_jp_keys, list) and offset < len(delta_jp_keys)
+                        else None
+                    )
+                    if new_uid is not None:
+                        self._modified_box_uids.add(new_uid)
+                        if jp_val:
+                            self._original_jp_by_uid[new_uid] = jp_val
+                            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                                self.sync_manager.register_jp_key(new_uid, jp_val)
             else:
                 if indices is not None:
                     delete_indices = list(indices)
                 else:
                     delete_indices = list(range(delta.box_index, delta.box_index + len(delta.snapshots)))
+                deleted_uids = [
+                    _get_box_uid(self.current_doc.boxes[i])
+                    for i in delete_indices
+                    if 0 <= i < len(self.current_doc.boxes)
+                ]
                 self.current_doc.delete_boxes(delete_indices)
+                for duid in deleted_uids:
+                    if duid is not None:
+                        self._original_jp_by_uid.pop(duid, None)
+                        self._modified_box_uids.discard(duid)
+                        if hasattr(self, "_locked_box_uids"):
+                            self._locked_box_uids.discard(duid)
+                if deleted_uids and hasattr(self, "sync_manager") and self.sync_manager is not None:
+                    if hasattr(self.sync_manager, "unregister_jp_keys"):
+                        self.sync_manager.unregister_jp_keys(deleted_uids)
                 target_box = indices[0] if indices else delta.box_index
                 self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1))
+            target_p = target_file or self.current_file_path
+            if target_p and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+                    if hasattr(self, "_locked_box_uids"):
+                        self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
             self._resync_box_indices_from_uids()
             self._mark_document_dirty(target_file or self.current_file_path)
             if refresh_ui:
@@ -17485,8 +17861,8 @@ class MisoraApp(tk.Tk):
 
         if is_active and closed_doc is None:
             closed_doc = getattr(self, "current_doc", None)
-        if is_active and not closed_jp_uids:
-            closed_jp_uids = list(getattr(self, "_original_jp_by_uid", {}).keys())
+        if is_active:
+            closed_jp_uids = set(closed_jp_uids) | set(getattr(self, "_original_jp_by_uid", {}).keys())
         self._prune_document_caches(doc_key, closed_doc, extra_uids=closed_jp_uids)
 
         self._saved_state_checkpoints.pop(str(file_path), None)

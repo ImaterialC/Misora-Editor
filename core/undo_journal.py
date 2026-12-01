@@ -57,6 +57,7 @@ class BoxStructuralDelta:
     file_path: str = ""
     source: str = "user"
     indices: Optional[List[int]] = None
+    jp_keys: Optional[List[Optional[str]]] = None
 
 
 @dataclass
