@@ -88,7 +88,7 @@ try:
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
         game_to_xuat, WrapResult, wrap_text,
     )
-    from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, norm_search, unescape_arg as _ast_unescape_arg
+    from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from misora.core.xuat_index import _is_excluded_xuat_file
     from misora.core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
 except ImportError:
@@ -127,7 +127,7 @@ except ImportError:
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
         game_to_xuat, WrapResult, wrap_text,
     )
-    from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, norm_search, unescape_arg as _ast_unescape_arg
+    from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.xuat_index import _is_excluded_xuat_file
     from core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
 
@@ -12998,60 +12998,201 @@ class MisoraApp(tk.Tk):
             else:
                 cur_tx = box.clean_text
 
-        if old_sp == new_sp:
+        old_text = box.clean_text
+        norm_new_sp = PLAYER_PLACEHOLDER_RE.sub("{0}", new_sp)
+        norm_cur_tx = game_to_xuat(cur_tx)
+
+        # No-op check FIRST (speaker-only normalized check; prevents FocusOut lock toasts & test_08 regressions)
+        if norm_new_sp == old_sp:
+            if new_sp != old_sp:
+                self.speaker_var.set(old_sp)
             return False
 
+        # Lock check SECOND (U-02 Lock-Before-Unpin: preserve Speaker Pin when blocked)
         if self.is_box_locked(idx):
             self.speaker_var.set(old_sp)
             self.show_toast(f"Box #{idx + 1} is locked; speaker rename blocked.")
             return False
 
-        # Lock-Before-Unpin (U-02): only release Speaker Pin after lock check passes
+        box_uid = _get_box_uid(box)
+        pre_box_count = len(self.current_doc.boxes)
+        orig_seg_count = len(box.segs)
+        old_seg_texts = [game_to_xuat(s.text) for s in box.segs] if orig_seg_count > 1 else None
+        saved_records = copy.deepcopy(self.current_doc.records)
+        saved_removed = set(self.current_doc.removed_records)
+        saved_locked_uids = set(getattr(self, "_locked_box_uids", set()))
+        saved_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
+        seg_texts_arg = old_seg_texts if norm_cur_tx == old_text else None
+
+        try:
+            self.current_doc.inject_box(idx, new_sp, cur_tx, seg_texts=seg_texts_arg)
+        except Exception as ex:
+            self.current_doc.records = saved_records
+            self.current_doc.removed_records = saved_removed
+            self.current_doc._rebuild_boxes()
+            self.speaker_var.set(old_sp)
+            self.logger.error("AST", f"Failed to inject speaker rename: {ex}")
+            return False
+
+        updated_idx = None
+        updated_box = None
+        if box_uid is not None:
+            for b_i, b_obj in enumerate(self.current_doc.boxes):
+                if _get_box_uid(b_obj) == box_uid:
+                    updated_idx = b_i
+                    updated_box = b_obj
+                    break
+        if updated_box is None and len(self.current_doc.boxes) == pre_box_count and 0 <= idx < len(self.current_doc.boxes):
+            updated_idx = idx
+            updated_box = self.current_doc.boxes[idx]
+
+        merged = (
+            len(self.current_doc.boxes) != pre_box_count
+            or updated_box is None
+            or len(updated_box.segs) != orig_seg_count
+        )
+
+        resolved_idx = updated_idx
+        resolved_box = updated_box
+        if resolved_box is None and box_uid is not None:
+            for b_i, b_obj in enumerate(self.current_doc.boxes):
+                if any(getattr(s.record, "uid", None) == box_uid for s in b_obj.segs):
+                    resolved_idx = b_i
+                    resolved_box = b_obj
+                    break
+        if resolved_box is None and self.current_doc.boxes:
+            resolved_idx = max(0, min(idx, len(self.current_doc.boxes) - 1))
+            resolved_box = self.current_doc.boxes[resolved_idx]
+
+        target_idx = resolved_idx if resolved_idx is not None else 0
+        if merged:
+            delta_obj: Any = DocumentRecordsDelta(
+                file_path=str(self.current_file_path or ""),
+                old_records=saved_records,
+                new_records=copy.deepcopy(self.current_doc.records),
+                old_removed_records=saved_removed,
+                new_removed_records=set(self.current_doc.removed_records),
+                old_box_idx=idx,
+                new_box_idx=target_idx,
+                old_is_box0=False,
+                new_is_box0=False,
+                old_locked_uids=saved_locked_uids,
+                new_locked_uids=set(getattr(self, "_locked_box_uids", saved_locked_uids)),
+                old_jp_by_uid=saved_jp_by_uid,
+                new_jp_by_uid=dict(getattr(self, "_original_jp_by_uid", saved_jp_by_uid)),
+            )
+        else:
+            new_speaker = resolved_box.speaker if resolved_box is not None else norm_new_sp
+            new_text = resolved_box.clean_text if resolved_box is not None else norm_cur_tx
+            new_seg_texts = (
+                [game_to_xuat(s.text) for s in resolved_box.segs]
+                if resolved_box is not None and len(resolved_box.segs) > 1
+                else None
+            )
+            delta_obj = BoxEditDelta(
+                box_index=target_idx,
+                old_speaker=old_sp,
+                new_speaker=new_speaker,
+                old_text=old_text,
+                new_text=new_text,
+                file_path=str(self.current_file_path or ""),
+                box_uid=box_uid,
+                source=source,
+                old_seg_texts=old_seg_texts,
+                new_seg_texts=new_seg_texts,
+            )
+
+        try:
+            self.undo_journal.record(delta_obj, label=f"Rename speaker #{idx + 1}")
+        except Exception as ex:
+            self.current_doc.records = saved_records
+            self.current_doc.removed_records = saved_removed
+            self.current_doc._rebuild_boxes()
+            self.speaker_var.set(old_sp)
+            self.logger.error("AST", f"Failed to record speaker rename undo delta: {ex}")
+            return False
+
+        # Release Speaker Pin ONLY after both inject_box() and undo_journal.record() succeed
         pin_released = False
         if getattr(self, "_is_speaker_pinned", False):
             self._reset_speaker_pin(notify=False)
             pin_released = True
 
-        self.undo_journal.record(
-            BoxEditDelta(
-                box_index=idx,
-                old_speaker=old_sp,
-                new_speaker=new_sp,
-                old_text=box.clean_text,
-                new_text=cur_tx,
-                file_path=str(self.current_file_path or ""),
-                box_uid=box.uid,
-                source=source,
-            ),
-            label=f"Rename speaker #{idx + 1}"
-        )
+        self.current_box_idx = target_idx
+        self._modified_boxes.add(target_idx)
+        target_uid = _get_box_uid(resolved_box) if resolved_box is not None else box_uid
+        if target_uid is not None:
+            if not hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids = set()
+            self._modified_box_uids.add(target_uid)
+        self._mark_document_dirty(self.current_file_path)
 
-        try:
-            self.current_doc.inject_box(idx, new_sp, cur_tx)
-        except Exception as ex:
-            self.logger.error("AST", f"Failed to inject speaker rename: {ex}")
-            return False
-
-        updated_sp = self.current_doc.boxes[idx].speaker
+        updated_sp = resolved_box.speaker if resolved_box is not None else ""
         if self.speaker_var.get() != updated_sp:
             self.speaker_var.set(updated_sp)
 
-        self._modified_boxes.add(idx)
-        self._mark_document_dirty(self.current_file_path)
-
-        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
-            self._patch_as_visible_card_header(idx)
-            self._set_as_active_card(None, idx)
+        if merged:
+            if hasattr(self, "_resync_box_indices_from_uids"):
+                self._resync_box_indices_from_uids()
+            prev_sup = getattr(self, "_suppress_continuous_events", False)
+            self._suppress_continuous_events = True
+            try:
+                self._update_views()
+            finally:
+                self._suppress_continuous_events = prev_sup
+        elif getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            if (
+                resolved_box is not None
+                and hasattr(self, "_card_widgets")
+                and target_idx in self._card_widgets
+                and cur_tx != resolved_box.clean_text
+            ):
+                card_txt = self._card_widgets[target_idx].get("txt")
+                if card_txt and card_txt.winfo_exists():
+                    prev_sup = getattr(self, "_suppress_continuous_events", False)
+                    self._suppress_continuous_events = True
+                    try:
+                        card_txt.config(state="normal")
+                        card_txt.delete("1.0", tk.END)
+                        card_txt.insert("1.0", resolved_box.clean_text)
+                        card_txt.edit_modified(False)
+                    finally:
+                        self._suppress_continuous_events = prev_sup
+            self._patch_as_visible_card_header(target_idx)
+            self._set_as_active_card(None, target_idx)
             self._refresh_quick_edit_pane()
         elif getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
-            self._render_dialogue_preview_frame(updated_sp, self.current_doc.boxes[idx].clean_text)
+            if resolved_box is not None:
+                self._render_dialogue_preview_frame(updated_sp, resolved_box.clean_text)
+        else:
+            if (
+                resolved_box is not None
+                and hasattr(self, "txt_dialogue")
+                and self.txt_dialogue.winfo_exists()
+                and cur_tx != resolved_box.clean_text
+            ):
+                prev_sup = getattr(self, "_suppress_continuous_events", False)
+                self._suppress_continuous_events = True
+                try:
+                    self.txt_dialogue.config(state="normal")
+                    self.txt_dialogue.delete("1.0", tk.END)
+                    self.txt_dialogue.insert("1.0", resolved_box.clean_text)
+                    self.txt_dialogue.edit_modified(False)
+                    self._highlight_ngui_tags()
+                    self._highlight_dialogue_matches()
+                    self._auto_resize_dialogue_box()
+                    self._update_gutter_clean()
+                    self._update_char_overflow_indicator(resolved_box.clean_text)
+                finally:
+                    self._suppress_continuous_events = prev_sup
 
-        if hasattr(self, "_refresh_continuous_box_header"):
-            self._refresh_continuous_box_header(idx)
-        elif hasattr(self, "_card_widgets") and idx in self._card_widgets:
-            lbl_sp = self._card_widgets[idx].get("lbl_sp")
-            if lbl_sp and lbl_sp.winfo_exists():
-                lbl_sp.config(text=updated_sp if updated_sp else "(Narration)")
+        if not merged:
+            if hasattr(self, "_refresh_continuous_box_header"):
+                self._refresh_continuous_box_header(target_idx)
+            elif hasattr(self, "_card_widgets") and target_idx in self._card_widgets:
+                lbl_sp = self._card_widgets[target_idx].get("lbl_sp")
+                if lbl_sp and lbl_sp.winfo_exists():
+                    lbl_sp.config(text=updated_sp if updated_sp else "(Narration)")
 
         self._update_raw_view()
         self._dirty_state_changed()
@@ -19570,25 +19711,48 @@ class MisoraApp(tk.Tk):
 
         # Route @@! metadata-only payloads to Box 0 (AGENTS.md Rule 20 D4)
         if not result.blocks and not result.metadata.is_empty():
+            self._commit_widget_edit()
             old_meta = self.current_doc.get_metadata()
-            self.undo_journal.begin_batch("Paste Metadata (Box 0)")
+            saved_records = copy.deepcopy(self.current_doc.records)
+            saved_removed = set(self.current_doc.removed_records)
+            self.undo_journal.begin_batch("Paste Metadata (Box 0)", file_path=self.current_file_path)
+            with self.undo_journal._lock:
+                batch_start_len = len(self.undo_journal._batch.deltas) if self.undo_journal._batch else 0
             try:
                 self.current_doc.set_metadata(
                     title=result.metadata.title,
                     subtitle=result.metadata.subtitle,
                     summary=result.metadata.summary,
                 )
+                post_meta = self.current_doc.get_metadata()
+                if post_meta == old_meta:
+                    self.current_doc.records = saved_records
+                    self.current_doc.removed_records = saved_removed
+                    self.current_doc._rebuild_boxes()
+                    self.show_toast("Metadata unchanged")
+                    return False
                 self.undo_journal.record(
                     MetadataDelta(
                         file_path=str(self.current_file_path or ""),
                         old_title=old_meta.get("title", ""),
                         old_subtitle=old_meta.get("subtitle", ""),
                         old_summary=old_meta.get("summary", ""),
-                        new_title=result.metadata.title or "",
-                        new_subtitle=result.metadata.subtitle or "",
-                        new_summary=result.metadata.summary or "",
+                        new_title=post_meta.get("title", ""),
+                        new_subtitle=post_meta.get("subtitle", ""),
+                        new_summary=post_meta.get("summary", ""),
                     )
                 )
+            except Exception as ex:
+                self.current_doc.records = saved_records
+                self.current_doc.removed_records = saved_removed
+                self.current_doc._rebuild_boxes()
+                with self.undo_journal._lock:
+                    if self.undo_journal._batch is not None:
+                        del self.undo_journal._batch.deltas[batch_start_len:]
+                self.logger.exception("Failed applying metadata paste:", ex)
+                self.set_status(f"Failed applying metadata paste: {ex}", is_error=True)
+                messagebox.showerror("Paste Failed", f"Failed to apply metadata:\n{ex}")
+                return False
             finally:
                 self.undo_journal.end_batch()
             self._mark_document_dirty(self.current_file_path)
@@ -19620,7 +19784,11 @@ class MisoraApp(tk.Tk):
                 return False
             targets = [(start_idx + k, result.blocks[k]) for k in range(count)]
 
-        apply_speakers = any(bool(b.speaker.strip()) for _, b in targets)
+        apply_speakers = any(
+            bool(b.speaker.strip())
+            or (result.format == "csif" and b.is_narration and bool(b.raw_header))
+            for _, b in targets
+        )
         apply_meta = not result.metadata.is_empty()
         wrap_enabled = bool(auto_word_wrap)
 
@@ -19701,73 +19869,167 @@ class MisoraApp(tk.Tk):
             else:
                 effective_targets = [(start_idx + k, wrapped_blocks[k]) for k in range(count)]
 
-        self.undo_journal.begin_batch(f"Apply Script ({source_label})")
+        old_meta = self.current_doc.get_metadata()
+        pre_box_count = len(self.current_doc.boxes)
+        saved_records = copy.deepcopy(self.current_doc.records)
+        saved_removed = set(self.current_doc.removed_records)
+        saved_locked_uids = set(getattr(self, "_locked_box_uids", set()))
+        saved_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
+        saved_box_idx = self.current_box_idx
+        saved_is_box0 = getattr(self, "is_box0_active", False)
+        new_box_idx = saved_box_idx
+
+        target_snapshots = []
+        for b_idx, new_blk in effective_targets:
+            if b_idx in locked_set:
+                skipped_locked += 1
+                continue
+            old_box = self.current_doc.boxes[b_idx]
+            old_uid = _get_box_uid(old_box)
+            old_seg_texts = [game_to_xuat(s.text) for s in old_box.segs] if len(old_box.segs) > 1 else None
+            if wrap_enabled and self._measure_dialogue_metrics(new_blk.text)["has_line_overflow"]:
+                still_over_3 += 1
+            target_snapshots.append(
+                (b_idx, old_uid, old_box.speaker, old_box.clean_text, old_seg_texts, len(old_box.segs), new_blk)
+            )
+
+        self.undo_journal.begin_batch(f"Apply Script ({source_label})", file_path=self.current_file_path)
+        with self.undo_journal._lock:
+            batch_start_len = len(self.undo_journal._batch.deltas) if self.undo_journal._batch else 0
+        applied_count = 0
+        meta_applied = False
+        has_changes = False
         try:
-            # Apply metadata if requested and present
-            if apply_meta and not effective_result.metadata.is_empty():
-                old_meta = self.current_doc.get_metadata()
-                self.current_doc.set_metadata(
-                    title=effective_result.metadata.title,
-                    subtitle=effective_result.metadata.subtitle,
-                    summary=effective_result.metadata.summary,
-                )
-                self.undo_journal.record(
-                    MetadataDelta(
-                        file_path=str(self.current_file_path or ""),
-                        old_title=old_meta.get("title", ""),
-                        old_subtitle=old_meta.get("subtitle", ""),
-                        old_summary=old_meta.get("summary", ""),
-                        new_title=effective_result.metadata.title or "",
-                        new_subtitle=effective_result.metadata.subtitle or "",
-                        new_summary=effective_result.metadata.summary or "",
-                    )
-                )
-
-            # Record box-level deltas in undo journal
-            for b_idx, new_blk in effective_targets:
-                if b_idx in locked_set:
-                    skipped_locked += 1
-                    continue
-                old_box = self.current_doc.boxes[b_idx]
-                new_sp = new_blk.speaker if (apply_speakers and new_blk.speaker) else old_box.speaker
-                old_uid = old_box.segs[0].record.uid if old_box.segs and old_box.segs[0].record else old_box.uid
-                old_segs = [s.text for s in old_box.segs] if len(old_box.segs) > 1 else None
-                new_segs = [new_blk.text] if len(old_box.segs) > 1 else None
-                if wrap_enabled and self._measure_dialogue_metrics(new_blk.text)["has_line_overflow"]:
-                    still_over_3 += 1
-                self.undo_journal.record(
-                    BoxEditDelta(
-                        box_index=b_idx,
-                        old_speaker=old_box.speaker,
-                        new_speaker=new_sp,
-                        old_text=old_box.clean_text,
-                        new_text=new_blk.text,
-                        file_path=str(self.current_file_path or ""),
-                        box_uid=old_uid,
-                        old_seg_texts=old_segs,
-                        new_seg_texts=new_segs,
-                        source="paste_script",
-                    )
-                )
-
             applied_count = apply_to_document(
                 self.current_doc,
                 effective_result,
                 mode="replace",
+                overflow="ignore",
                 start_box_index=start_idx if not effective_result.is_sparse else 0,
                 apply_speakers=apply_speakers,
                 apply_metadata=apply_meta,
                 locked_indices=locked_set,
             )
-            for b_idx, _ in effective_targets:
-                if b_idx not in locked_set:
-                    self._modified_boxes.add(b_idx)
+
+            post_meta = self.current_doc.get_metadata()
+            meta_applied = bool(apply_meta and not effective_result.metadata.is_empty() and post_meta != old_meta)
+
+            resolved_targets = []
+            merged = (len(self.current_doc.boxes) != pre_box_count)
+            for b_idx, old_uid, old_sp, old_tx, old_seg_texts, orig_seg_count, _new_blk in target_snapshots:
+                updated_idx = None
+                updated_box = None
+                if old_uid is not None:
+                    for cur_i, cur_b in enumerate(self.current_doc.boxes):
+                        if _get_box_uid(cur_b) == old_uid:
+                            updated_idx = cur_i
+                            updated_box = cur_b
+                            break
+                if updated_box is None and not merged and 0 <= b_idx < len(self.current_doc.boxes):
+                    updated_idx = b_idx
+                    updated_box = self.current_doc.boxes[b_idx]
+                if updated_box is None or len(updated_box.segs) != orig_seg_count:
+                    merged = True
+                    break
+                resolved_targets.append((updated_idx, old_uid, old_sp, old_tx, old_seg_texts, updated_box))
+
+            pending_deltas: List[Any] = []
+            mutated_box_uids: List[Tuple[int, Optional[int]]] = []
+            if merged:
+                new_box_idx = max(0, min(saved_box_idx, len(self.current_doc.boxes) - 1)) if self.current_doc.boxes else 0
+                pending_deltas.append(
+                    DocumentRecordsDelta(
+                        file_path=str(self.current_file_path or ""),
+                        old_records=saved_records,
+                        new_records=copy.deepcopy(self.current_doc.records),
+                        old_removed_records=saved_removed,
+                        new_removed_records=set(self.current_doc.removed_records),
+                        old_box_idx=saved_box_idx,
+                        new_box_idx=new_box_idx,
+                        old_is_box0=saved_is_box0,
+                        new_is_box0=saved_is_box0,
+                        old_locked_uids=saved_locked_uids,
+                        new_locked_uids=set(getattr(self, "_locked_box_uids", saved_locked_uids)),
+                        old_jp_by_uid=saved_jp_by_uid,
+                        new_jp_by_uid=dict(getattr(self, "_original_jp_by_uid", saved_jp_by_uid)),
+                    )
+                )
+                for _b_idx, old_uid, _osp, _otx, _osegs, _osc, _nblk in target_snapshots:
+                    if old_uid is None:
+                        continue
+                    for cur_i, cur_b in enumerate(self.current_doc.boxes):
+                        if any(getattr(s.record, "uid", None) == old_uid for s in cur_b.segs):
+                            mutated_box_uids.append((cur_i, _get_box_uid(cur_b)))
+                            break
+            else:
+                if meta_applied:
+                    pending_deltas.append(
+                        MetadataDelta(
+                            file_path=str(self.current_file_path or ""),
+                            old_title=old_meta.get("title", ""),
+                            old_subtitle=old_meta.get("subtitle", ""),
+                            old_summary=old_meta.get("summary", ""),
+                            new_title=post_meta.get("title", ""),
+                            new_subtitle=post_meta.get("subtitle", ""),
+                            new_summary=post_meta.get("summary", ""),
+                        )
+                    )
+                for updated_idx, old_uid, old_sp, old_tx, old_seg_texts, updated_box in resolved_targets:
+                    new_sp = updated_box.speaker
+                    new_tx = updated_box.clean_text
+                    new_seg_texts = [game_to_xuat(s.text) for s in updated_box.segs] if len(updated_box.segs) > 1 else None
+                    if new_sp == old_sp and new_tx == old_tx and new_seg_texts == old_seg_texts:
+                        continue
+                    pending_deltas.append(
+                        BoxEditDelta(
+                            box_index=updated_idx,
+                            old_speaker=old_sp,
+                            new_speaker=new_sp,
+                            old_text=old_tx,
+                            new_text=new_tx,
+                            file_path=str(self.current_file_path or ""),
+                            box_uid=old_uid,
+                            old_seg_texts=old_seg_texts,
+                            new_seg_texts=new_seg_texts,
+                            source="paste_script",
+                        )
+                    )
+                    mutated_box_uids.append((updated_idx, _get_box_uid(updated_box)))
+
+            for d_obj in pending_deltas:
+                self.undo_journal.record(d_obj)
+
+            has_changes = bool(pending_deltas)
+            if mutated_box_uids:
+                if not hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids = set()
+                for m_idx, m_uid in mutated_box_uids:
+                    self._modified_boxes.add(m_idx)
+                    if m_uid is not None:
+                        self._modified_box_uids.add(m_uid)
+            if merged:
+                self.current_box_idx = new_box_idx
+                if hasattr(self, "_resync_box_indices_from_uids"):
+                    self._resync_box_indices_from_uids()
+        except Exception as ex:
+            self.current_doc.records = saved_records
+            self.current_doc.removed_records = saved_removed
+            self.current_doc._rebuild_boxes()
+            with self.undo_journal._lock:
+                if self.undo_journal._batch is not None:
+                    del self.undo_journal._batch.deltas[batch_start_len:]
+            self.logger.exception("Failed applying script paste:", ex)
+            self.set_status(f"Failed applying script paste: {ex}", is_error=True)
+            messagebox.showerror("Paste Failed", f"Failed to apply script:\n{ex}")
+            return False
         finally:
             self.undo_journal.end_batch()
 
-        self._mark_document_dirty(self.current_file_path)
-        self._dirty_state_changed()
-        self._update_views()
+        if applied_count > 0 or meta_applied:
+            if has_changes:
+                self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
         msg = f"✓ Applied script across {applied_count} boxes"
         if skipped_locked > 0:
             msg += f" ({skipped_locked} locked boxes preserved)"
@@ -20817,10 +21079,18 @@ class ScriptPastePreviewDialog(tk.Toplevel):
         blocks = self.result.blocks
         if self.result.is_sparse:
             self.count = len(blocks)
-            has_speakers = any(bool(b.speaker.strip()) for b in blocks)
+            has_speakers = any(
+                bool(b.speaker.strip())
+                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
+                for b in blocks
+            )
         else:
             self.count = min(len(blocks), max(0, total_doc_boxes - start_idx))
-            has_speakers = any(bool(b.speaker.strip()) for b in blocks[:self.count])
+            has_speakers = any(
+                bool(b.speaker.strip())
+                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
+                for b in blocks[:self.count]
+            )
         has_meta = not self.result.metadata.is_empty()
 
         self.var_apply_speakers = tk.BooleanVar(master=self, value=has_speakers)

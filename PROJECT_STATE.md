@@ -1,9 +1,9 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-11-30 `STAB-W1-02` (`STAB-EXTRA-01`) on `v1.4.15.5` (base HEAD `5fc545ac5b37fe78b3c8c77206967b81edc87205`; post-STAB-W1-02)<br>
+**Last reconciled:** 2026-12-01 `STAB-W1-03` (`MAP-016`/`MAP-065`) on `v1.4.15.6` (base HEAD `7137846c4b71b3146328dfe66522bc2de5867cc1`; post-STAB-W1-03)<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
-**Current version:** `1.4.15.5` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
+**Current version:** `1.4.15.6` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
 
 ## 1. Release and roadmap authority
 
@@ -13,17 +13,17 @@
 - **DOCS-01** (`9fa26637`) reconciled T-02 QA, Option A roadmap, and `AGENTS.md` §7 (`50 -> 54`).
 - **DOCS-02** (`8affb7c5`) is `HISTORICAL-REFERENCE` (docs-only reconciliation on `v1.4.15`, superseded as current state by `STAB-W0-01`).
 
-## 2. Verification baseline (STAB-W1-02 on `v1.4.15.5`)
+## 2. Verification baseline (STAB-W1-03 on `v1.4.15.6`)
 
-`552` discovered test methods (`countTestCases() == 552`, `+7` in `test_stab_w1_02_singlefile_replace_undo`): targeted 9-suite gate `72/72 OK` (`7/7` in `10.363s` + `65/65` in `83.408s`); monolithic `unittest discover -s tests` cleared `549` tests (`508 PASS + 35 SKIP + 4 FAIL + 2 ERROR`, `0` `Tcl_AsyncDelete`, `0` `0x80000003` aborts) before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` on trailing `test_v15_s11e_polish_splash_menu_tooltips` (which passed `100%` in the targeted gate). `STAB-EXTRA-01` resolved alongside `STAB-W1-01` micro-polish fixes (`_snapshot_and_remap_doc_metadata`, `_reload_diverged_entry_from_disk`).
+`558` discovered test methods (`countTestCases() == 558`, `+6` in `test_stab_w1_03_speaker_paste_undo`): targeted 12-suite gate `94/94 OK` (`6/6` in `13.296s` + `88/88` in `125.249s`); monolithic `unittest discover -s tests` cleared `552` tests (`512 PASS + 35 SKIP + 3 FAIL + 2 ERROR`, `0` `Tcl_AsyncDelete`, `0` `0x80000003` aborts, `0` new regressions) before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` on trailing `test_v15_s11e_polish_splash_menu_tooltips` (which passed `9/9 OK` in `26.922s` standalone). `MAP-016` and `MAP-065` resolved in `_commit_speaker_edit`, `_show_paste_preview_and_apply`, and `ScriptPastePreviewDialog`.
 
 | Result | Count |
 |---|---:|
-| Total discovered (`countTestCases()`) | 552 |
-| Targeted 9-suite gate | `72/72 OK` (`7/7` + `65/65`) |
-| Monolithic `discover` | `549` cleared (`Tk_GetPixmap` GDI ceiling on trailing `test_v15_s11e`) |
+| Total discovered (`countTestCases()`) | 558 |
+| Targeted 12-suite gate | `94/94 OK` (`6/6` + `88/88`) |
+| Monolithic `discover` | `552` cleared (`Tk_GetPixmap` GDI ceiling on trailing `test_v15_s11e`, `9/9 OK` standalone) |
 
-**552 is the total discovered count, not 552 passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
+**558 is the total discovered count, not 558 passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
 
 ### T-01, T-02, T-04 (`HISTORICAL-REFERENCE` — closed)
 
@@ -56,4 +56,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned work
 
-**Next planned work: `STAB-W1-03` (`MAP-016`/`MAP-065` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Next planned work: `STAB-W1-04` (`MAP-064`/`CQ-01` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
