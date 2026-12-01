@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `166524e1bfedd460213d699b52634b40b1639f2c`
+- Indexed Source Revision: `4ad5ac34950231470885880d85beaa39d208c9fc`
 - Indexed Python files: 23
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,7 +12,7 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `df3b76aa8c17bc566819ba08a6bdc3696c9c3f05425ed957d48bc178a24fa24f` | 0 |
+| `__init__.py` | `bf6c3f24e3f3e7c6080f1e51b26db54a0eb615416d145b6c626442fda57e043d` | 0 |
 | `assets/__init__.py` | `d1ee6b7d89cf17c9445f6d1742643f74d8dd2000343900614faa341699fd753f` | 0 |
 | `assets/icon.py` | `38db1aa6463a8bf2417fdd4157a2e98aea7e4fc2f21f7eab199b24e3a3380e78` | 7 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
@@ -26,7 +26,7 @@
 | `core/script_codec.py` | `992b56c32c63e3e69562ab9ea05ce4514ec5afbe76a0daf030564a9bc3e1cd8b` | 14 |
 | `core/search_engine.py` | `d4dbaf5b258f049611203949bbbe0771ec2de31348262de2a6036903c0d9553f` | 9 |
 | `core/security.py` | `774ae8ad9c6233cd8bc8d7f18ef2517a873b7ccbdec49044f05640f3f11d18f6` | 4 |
-| `core/story_ast.py` | `8b8f42fff0225edb2a8d85be9acd0837a6c59d0367cd6a2349462bb276d728e2` | 43 |
+| `core/story_ast.py` | `29f025e3712a3c2bdaa7c2521a87c21d59175ab9deaa415af0beefb87c6deb43` | 44 |
 | `core/text_encoding.py` | `05f5ae747a4412353c7688db3a988c9507cb272c0cbf94e42c139569a7687c13` | 6 |
 | `core/undo_journal.py` | `04473445e536ecccf19d27b6170283a6e8ac4ec77ba922d330774fa6cda51648` | 37 |
 | `core/word_wrap.py` | `00f1b172ed99078463a0e25ded03005598eda79a7213fa2f456cccf124be371a` | 15 |
@@ -173,34 +173,35 @@
 | AST / serialization | `core/story_ast.py` | 273 | method | `BoxSnapshot.from_box` | `cls, box: Box` |
 | AST / serialization | `core/story_ast.py` | 287 | method | `BoxSnapshot.clean_text` | `self` |
 | AST / serialization | `core/story_ast.py` | 293 | class | `Box` | `` |
-| AST / serialization | `core/story_ast.py` | 300 | method | `Box.text` | `self` |
-| AST / serialization | `core/story_ast.py` | 306 | method | `Box.clean_text` | `self` |
-| AST / serialization | `core/story_ast.py` | 311 | method | `Box.raw` | `self` |
-| AST / serialization | `core/story_ast.py` | 316 | method | `Box.uid` | `self` |
-| AST / serialization | `core/story_ast.py` | 320 | method | `Box.snapshot` | `self` |
-| AST / serialization | `core/story_ast.py` | 323 | method | `Box.__deepcopy__` | `self, memo: Any` |
-| AST / serialization | `core/story_ast.py` | 333 | class | `StoryDocument` | `` |
-| AST / serialization | `core/story_ast.py` | 339 | method | `StoryDocument.__init__` | `self, records: Optional[List[Record]]=None` |
-| AST / serialization | `core/story_ast.py` | 347 | method | `StoryDocument._rebuild_boxes` | `self` |
-| AST / serialization | `core/story_ast.py` | 390 | method | `StoryDocument.actors` | `self` |
-| AST / serialization | `core/story_ast.py` | 398 | method | `StoryDocument.has_metadata` | `self` |
-| AST / serialization | `core/story_ast.py` | 405 | method | `StoryDocument.get_metadata` | `self` |
-| AST / serialization | `core/story_ast.py` | 421 | method | `StoryDocument.set_metadata` | `self, title: Optional[str]=None, subtitle: Optional[str]=None, summary: Optional[str]=None` |
-| AST / serialization | `core/story_ast.py` | 461 | method | `StoryDocument._get_box_record_span` | `self, box: Box` |
-| AST / serialization | `core/story_ast.py` | 487 | method | `StoryDocument._collapse_duplicate_breakers` | `self` |
-| AST / serialization | `core/story_ast.py` | 502 | method | `StoryDocument.prune_removed_records` | `self` |
-| AST / serialization | `core/story_ast.py` | 506 | method | `StoryDocument.set_box_kind` | `self, box_index: int, new_kind: str, rebuild: bool=True` |
-| AST / serialization | `core/story_ast.py` | 602 | method | `StoryDocument.inject_box` | `self, box_index: int, new_speaker: Optional[str], new_text: str, fill: str='', seg_texts: Optional[List[str]]=None` |
-| AST / serialization | `core/story_ast.py` | 696 | method | `StoryDocument._records_from_snapshot` | `self, snap: BoxSnapshot` |
-| AST / serialization | `core/story_ast.py` | 729 | method | `StoryDocument.insert_box` | `self, index: int, snapshot: Union[BoxSnapshot, Dict[str, Any]], breaker_cmd: str='touch'` |
-| AST / serialization | `core/story_ast.py` | 783 | method | `StoryDocument.replace_box` | `self, box_index: int, snapshot: BoxSnapshot` |
-| AST / serialization | `core/story_ast.py` | 853 | method | `StoryDocument.delete_boxes` | `self, indices: List[int]` |
-| AST / serialization | `core/story_ast.py` | 897 | method | `StoryDocument.move_box` | `self, from_index: int, to_index: int` |
-| AST / serialization | `core/story_ast.py` | 959 | method | `StoryDocument.clone_boxes` | `self, indices: List[int], target_index: int` |
-| AST / serialization | `core/story_ast.py` | 983 | method | `StoryDocument.from_binary` | `cls, raw: bytes` |
-| AST / serialization | `core/story_ast.py` | 1017 | method | `StoryDocument.to_binary` | `self` |
-| AST / serialization | `core/story_ast.py` | 1051 | method | `StoryDocument.from_v2_text` | `cls, text: str` |
-| AST / serialization | `core/story_ast.py` | 1098 | method | `StoryDocument.to_v2_text` | `self` |
+| AST / serialization | `core/story_ast.py` | 301 | method | `Box.text` | `self` |
+| AST / serialization | `core/story_ast.py` | 307 | method | `Box.clean_text` | `self` |
+| AST / serialization | `core/story_ast.py` | 312 | method | `Box.raw` | `self` |
+| AST / serialization | `core/story_ast.py` | 317 | method | `Box.uid` | `self` |
+| AST / serialization | `core/story_ast.py` | 321 | method | `Box.snapshot` | `self` |
+| AST / serialization | `core/story_ast.py` | 324 | method | `Box.__deepcopy__` | `self, memo: Any` |
+| AST / serialization | `core/story_ast.py` | 334 | class | `StoryDocument` | `` |
+| AST / serialization | `core/story_ast.py` | 340 | method | `StoryDocument.__init__` | `self, records: Optional[List[Record]]=None` |
+| AST / serialization | `core/story_ast.py` | 348 | method | `StoryDocument._rebuild_boxes` | `self` |
+| AST / serialization | `core/story_ast.py` | 402 | method | `StoryDocument.actors` | `self` |
+| AST / serialization | `core/story_ast.py` | 410 | method | `StoryDocument.has_metadata` | `self` |
+| AST / serialization | `core/story_ast.py` | 417 | method | `StoryDocument.get_metadata` | `self` |
+| AST / serialization | `core/story_ast.py` | 433 | method | `StoryDocument.set_metadata` | `self, title: Optional[str]=None, subtitle: Optional[str]=None, summary: Optional[str]=None` |
+| AST / serialization | `core/story_ast.py` | 473 | method | `StoryDocument._get_box_owned_record_indices` | `self, box: Box` |
+| AST / serialization | `core/story_ast.py` | 493 | method | `StoryDocument._get_box_record_span` | `self, box: Box` |
+| AST / serialization | `core/story_ast.py` | 517 | method | `StoryDocument._collapse_duplicate_breakers` | `self` |
+| AST / serialization | `core/story_ast.py` | 532 | method | `StoryDocument.prune_removed_records` | `self` |
+| AST / serialization | `core/story_ast.py` | 536 | method | `StoryDocument.set_box_kind` | `self, box_index: int, new_kind: str, rebuild: bool=True` |
+| AST / serialization | `core/story_ast.py` | 632 | method | `StoryDocument.inject_box` | `self, box_index: int, new_speaker: Optional[str], new_text: str, fill: str='', seg_texts: Optional[List[str]]=None` |
+| AST / serialization | `core/story_ast.py` | 726 | method | `StoryDocument._records_from_snapshot` | `self, snap: BoxSnapshot` |
+| AST / serialization | `core/story_ast.py` | 759 | method | `StoryDocument.insert_box` | `self, index: int, snapshot: Union[BoxSnapshot, Dict[str, Any]], breaker_cmd: str='touch'` |
+| AST / serialization | `core/story_ast.py` | 813 | method | `StoryDocument.replace_box` | `self, box_index: int, snapshot: BoxSnapshot` |
+| AST / serialization | `core/story_ast.py` | 889 | method | `StoryDocument.delete_boxes` | `self, indices: List[int]` |
+| AST / serialization | `core/story_ast.py` | 933 | method | `StoryDocument.move_box` | `self, from_index: int, to_index: int` |
+| AST / serialization | `core/story_ast.py` | 996 | method | `StoryDocument.clone_boxes` | `self, indices: List[int], target_index: int` |
+| AST / serialization | `core/story_ast.py` | 1020 | method | `StoryDocument.from_binary` | `cls, raw: bytes` |
+| AST / serialization | `core/story_ast.py` | 1054 | method | `StoryDocument.to_binary` | `self` |
+| AST / serialization | `core/story_ast.py` | 1088 | method | `StoryDocument.from_v2_text` | `cls, text: str` |
+| AST / serialization | `core/story_ast.py` | 1135 | method | `StoryDocument.to_v2_text` | `self` |
 | XUAT / text IO | `core/text_encoding.py` | 32 | class | `DecodedText` | `` |
 | XUAT / text IO | `core/text_encoding.py` | 41 | function | `_is_plausible_cp932` | `text: str` |
 | XUAT / text IO | `core/text_encoding.py` | 66 | function | `detect_encoding_and_decode` | `raw_bytes: bytes` |
