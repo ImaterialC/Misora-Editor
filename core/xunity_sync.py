@@ -7,6 +7,7 @@ Strictly preserves BOM, line endings, key whitespace, and escapes newlines in va
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -16,8 +17,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
-from .story_ast import norm_search
 from .text_encoding import detect_encoding_and_decode, encode_with_metadata, split_lines_preserve_eol, write_atomic_encoded
+
+_logger = logging.getLogger(__name__)
+_ESCAPE_NL_PARITY_RE = re.compile(r"(\\*)(\r\n|\r|\n|n)")
 
 
 @dataclass
@@ -40,6 +43,7 @@ class BatchSyncTarget:
     norm_key: str
     new_english: str
     box_index: int
+    norm_key_stripped: Optional[str] = None
 
 
 @dataclass
@@ -163,9 +167,23 @@ def split_xuat_line(line: str) -> Optional[Tuple[str, str]]:
 def escape_xuat_value(val: str) -> str:
     """
     Escape real newlines in translated values so each translation remains
-    strictly on a single physical dictionary line.
+    strictly on a single physical dictionary line, preserving odd/even backslash
+    parity compatible with unescape_xuat_value().
     """
-    return val.replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n")
+    if not val:
+        return val
+
+    def _repl(m: re.Match) -> str:
+        bs, tok = m.group(1), m.group(2)
+        if tok == "n":
+            if len(bs) % 2 == 1:
+                return bs + "\\n"
+            return m.group(0)
+        if len(bs) % 2 == 1:
+            return bs + "\\\\n"
+        return bs + "\\n"
+
+    return _ESCAPE_NL_PARITY_RE.sub(_repl, val)
 
 
 class XUnitySyncManager:
@@ -178,6 +196,7 @@ class XUnitySyncManager:
         self.project_root = Path(project_root) if project_root else None
         # Cache of immutable Japanese source keys per box uid / identity
         self.jp_source_cache: Dict[int, str] = {}
+        self.last_scan_errors: List[Tuple[str, str]] = []
 
     def register_jp_key(self, box_uid: Optional[int], jp_text: str) -> None:
         """Register an immutable Japanese source key for a box to prevent English overwrite."""
@@ -219,30 +238,45 @@ class XUnitySyncManager:
     ) -> List[SyncMatch]:
         """
         Preview matching lines across search_roots without writing any changes to disk.
-        Flags duplicate or conflicting translations for user inspection.
+        Uses Tier-1 (strip_ngui=False) matching first, falling back to Tier-2 (strip_ngui=True)
+        only when Tier-1 has zero matches. Flags duplicate or conflicting translations.
         """
+        self.last_scan_errors = []
         if not japanese_key:
             return []
 
-        norm_target = norm_search(japanese_key)
-        matches: List[SyncMatch] = []
-        seen_translations: Set[str] = set()
+        from .xuat_index import _is_excluded_xuat_file, normalize_xuat_key
+
+        t1_target = normalize_xuat_key(japanese_key, strip_ngui=False)
+        t2_target = normalize_xuat_key(japanese_key, strip_ngui=True)
+        if not t1_target and not t2_target:
+            return []
+
+        tier1_matches: List[SyncMatch] = []
+        tier2_matches: List[SyncMatch] = []
+        seen_paths: Set[str] = set()
 
         for root in search_roots:
             root = Path(root)
             if not root.exists():
                 continue
 
-            txt_files = list(root.rglob("*.txt")) if root.is_dir() else [root]
+            txt_files = sorted(root.rglob("*.txt")) if root.is_dir() else [root]
             for tf in txt_files:
-                if tf.name.endswith((".missing.txt", ".report.txt", "_SUMMARY.txt", "_warnings.txt")):
+                if tf.suffix.lower() != ".txt" or _is_excluded_xuat_file(tf):
                     continue
+                tf_norm = _normcase_path(tf)
+                if tf_norm in seen_paths:
+                    continue
+                seen_paths.add(tf_norm)
 
                 try:
                     raw_bytes = tf.read_bytes()
                     decoded = detect_encoding_and_decode(raw_bytes)
                     text = decoded.text
-                except Exception:
+                except Exception as exc:
+                    _logger.warning("Skipping unreadable/undecodable XUAT file %s: %s", tf, exc)
+                    self.last_scan_errors.append((str(tf), str(exc)))
                     continue
 
                 for idx, (line, _eol) in enumerate(split_lines_preserve_eol(text), 1):
@@ -250,19 +284,37 @@ class XUnitySyncManager:
                     if not pair:
                         continue
                     k_part, v_part = pair
-                    if norm_search(k_part) == norm_target:
-                        is_conf = (bool(seen_translations) and v_part not in seen_translations)
-                        seen_translations.add(v_part)
-                        m = SyncMatch(
-                            file_path=tf,
-                            line_number=idx,
-                            raw_key=k_part,
-                            old_translation=v_part,
-                            new_translation="",
-                            success=False,
-                            is_conflict=is_conf
+                    if t1_target and normalize_xuat_key(k_part, strip_ngui=False) == t1_target:
+                        tier1_matches.append(
+                            SyncMatch(
+                                file_path=tf,
+                                line_number=idx,
+                                raw_key=k_part,
+                                old_translation=v_part,
+                                new_translation="",
+                                success=False,
+                                is_conflict=False,
+                            )
                         )
-                        matches.append(m)
+                    elif t2_target and normalize_xuat_key(k_part, strip_ngui=True) == t2_target:
+                        tier2_matches.append(
+                            SyncMatch(
+                                file_path=tf,
+                                line_number=idx,
+                                raw_key=k_part,
+                                old_translation=v_part,
+                                new_translation="",
+                                success=False,
+                                is_conflict=False,
+                            )
+                        )
+
+        matches = tier1_matches if tier1_matches else tier2_matches
+        seen_translations: Set[str] = set()
+        for m in matches:
+            if seen_translations and m.old_translation not in seen_translations:
+                m.is_conflict = True
+            seen_translations.add(m.old_translation)
 
         if len(seen_translations) > 1:
             for m in matches:
@@ -280,77 +332,101 @@ class XUnitySyncManager:
     ) -> List[SyncMatch]:
         """
         Search for matching translation entries and update them with atomic write.
-        Strictly preserves BOM, CRLF/LF line endings, key whitespace, and escapes newlines.
+        Protected legacy API (DEC-20): preserves signature, BOM, mixed CRLF/LF/CR endings,
+        key whitespace, collision-safe .txt-preserving backup naming, Tier-1-then-Tier-2
+        normalization parity, and unreadable-file reporting via logging & last_scan_errors.
         """
+        self.last_scan_errors = []
         if not japanese_key:
             return []
 
-        norm_target = norm_search(japanese_key)
-        matches: List[SyncMatch] = []
+        from .xuat_index import _is_excluded_xuat_file, normalize_xuat_key
+
+        t1_target = normalize_xuat_key(japanese_key, strip_ngui=False)
+        t2_target = normalize_xuat_key(japanese_key, strip_ngui=True)
+        if not t1_target and not t2_target:
+            return []
+
         escaped_new_val = escape_xuat_value(new_english_text)
+        seen_paths: Set[str] = set()
+        tier1_files: List[Tuple[Path, object, List[Tuple[str, str]], List[Tuple[int, str, str]]]] = []
+        tier2_files: List[Tuple[Path, object, List[Tuple[str, str]], List[Tuple[int, str, str]]]] = []
 
         for root in search_roots:
             root = Path(root)
             if not root.exists():
                 continue
 
-            txt_files = list(root.rglob("*.txt")) if root.is_dir() else [root]
+            txt_files = sorted(root.rglob("*.txt")) if root.is_dir() else [root]
             for tf in txt_files:
-                if tf.name.endswith((".missing.txt", ".report.txt", "_SUMMARY.txt", "_warnings.txt")):
+                if tf.suffix.lower() != ".txt" or _is_excluded_xuat_file(tf):
                     continue
+                tf_norm = _normcase_path(tf)
+                if tf_norm in seen_paths:
+                    continue
+                seen_paths.add(tf_norm)
 
                 try:
                     raw_bytes = tf.read_bytes()
                     decoded = detect_encoding_and_decode(raw_bytes)
                     text = decoded.text
-                except Exception:
+                except Exception as exc:
+                    _logger.warning("Skipping unreadable/undecodable XUAT file %s: %s", tf, exc)
+                    self.last_scan_errors.append((str(tf), str(exc)))
                     continue
 
-                # Preserve per-line native line endings (including mixed CRLF/LF/CR)
                 line_pairs = split_lines_preserve_eol(text)
-                file_modified = False
-                new_pairs: List[Tuple[str, str]] = []
+                t1_hits: List[Tuple[int, str, str]] = []
+                t2_hits: List[Tuple[int, str, str]] = []
 
-                for idx, (line, orig_eol) in enumerate(line_pairs, 1):
+                for idx, (line, _orig_eol) in enumerate(line_pairs):
                     pair = split_xuat_line(line)
-                    if pair:
-                        k_part, v_part = pair
-                        if norm_search(k_part) == norm_target:
-                            m = SyncMatch(
-                                file_path=tf,
-                                line_number=idx,
-                                raw_key=k_part,
-                                old_translation=v_part,
-                                new_translation=escaped_new_val,
-                                success=True
-                            )
-                            # Preserve exact key whitespace, escape value newlines
-                            line = f"{k_part}={escaped_new_val}"
-                            file_modified = True
-                            matches.append(m)
-                    new_pairs.append((line, orig_eol))
+                    if not pair:
+                        continue
+                    k_part, v_part = pair
+                    if t1_target and normalize_xuat_key(k_part, strip_ngui=False) == t1_target:
+                        t1_hits.append((idx, k_part, v_part))
+                    elif t2_target and normalize_xuat_key(k_part, strip_ngui=True) == t2_target:
+                        t2_hits.append((idx, k_part, v_part))
 
-                if file_modified:
-                    if backup:
-                        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                        if backup_dir is not None:
-                            bd = Path(backup_dir)
-                            bd.mkdir(parents=True, exist_ok=True)
-                            bak_path = bd / f"{tf.stem}.bak_{ts}{tf.suffix}"
-                        else:
-                            bak_path = tf.with_suffix(f".bak_{ts}")
-                        shutil.copy2(tf, bak_path)
+                if t1_hits:
+                    tier1_files.append((tf, decoded, line_pairs, t1_hits))
+                elif t2_hits:
+                    tier2_files.append((tf, decoded, line_pairs, t2_hits))
 
-                    # Reassemble with preserved BOM, encoding, and per-line endings via atomic write (BUG-26)
-                    updated_text = "".join(f"{line}{eol}" for line, eol in new_pairs)
-                    write_nl = _select_write_newline(new_pairs, decoded.newline)
-                    write_atomic_encoded(
-                        tf,
-                        updated_text,
-                        encoding=decoded.encoding,
-                        has_bom=decoded.has_bom,
-                        newline=write_nl,
+        selected_files = tier1_files if tier1_files else tier2_files
+        matches: List[SyncMatch] = []
+
+        for tf, decoded, line_pairs, hits in selected_files:
+            new_pairs = list(line_pairs)
+            for idx, k_part, v_part in hits:
+                _old_line, orig_eol = new_pairs[idx]
+                new_pairs[idx] = (f"{k_part}={escaped_new_val}", orig_eol)
+                matches.append(
+                    SyncMatch(
+                        file_path=tf,
+                        line_number=idx + 1,
+                        raw_key=k_part,
+                        old_translation=v_part,
+                        new_translation=escaped_new_val,
+                        success=True,
                     )
+                )
+
+            if backup:
+                target_backup_dir = Path(backup_dir) if backup_dir is not None else tf.parent
+                bak_path = _default_backup_path(tf, target_backup_dir, "bak")
+                shutil.copy2(tf, bak_path)
+
+            updated_text = "".join(f"{line}{eol}" for line, eol in new_pairs)
+            write_nl = _select_write_newline(new_pairs, decoded.newline)
+            write_atomic_encoded(
+                tf,
+                updated_text,
+                encoding=decoded.encoding,
+                has_bom=decoded.has_bom,
+                newline=write_nl,
+            )
 
         return matches
 
@@ -368,8 +444,10 @@ class XUnitySyncManager:
         """
         Bounded single-pass batched XUAT sync (O(F + E + B + M)).
         Validates roots strictly to Translation\\en\\Text, streams Stage 1+2 retaining
-        snapshots ONLY for matched files, runs single-batched conflict confirmation (C1..C4),
-        checks pre-write stat freshness, and writes each modified file atomically once.
+        snapshots ONLY for matched files using 2-tier normalization (Tier-1 strip_ngui=False
+        first, Tier-2 strip_ngui=True fallback on miss), runs single-batched conflict
+        confirmation (C1..C4), checks pre-write stat freshness, and writes each modified
+        file atomically once.
         """
         t0 = time.perf_counter()
         result = BatchSyncResult()
@@ -379,40 +457,47 @@ class XUnitySyncManager:
             return result
 
         # Function-scope lazy imports avoid top-level circular dependency with core.xuat_index
+        from .xuat_index import normalize_xuat_key
         if resolve_roots_fn is None:
             from .xuat_index import resolve_xuat_text_roots as resolve_roots_fn
         if is_excluded_fn is None:
             from .xuat_index import _is_excluded_xuat_file as is_excluded_fn
 
-        valid_targets: List[BatchSyncTarget] = []
+        prepared_targets: List[Tuple[BatchSyncTarget, str, str]] = []
         for t in targets:
-            if not t.jp_key or not t.norm_key:
+            t1 = normalize_xuat_key(t.jp_key, strip_ngui=False) or t.norm_key
+            t2 = (
+                t.norm_key_stripped
+                if t.norm_key_stripped is not None
+                else normalize_xuat_key(t.jp_key, strip_ngui=True)
+            )
+            if not t.jp_key or not t1:
                 result.unmatched_tokens.add(t.target_token)
             else:
-                valid_targets.append(t)
+                prepared_targets.append((t, t1, t2))
 
-        if not valid_targets or not search_roots:
-            for t in valid_targets:
+        if not prepared_targets or not search_roots:
+            for t, _t1, _t2 in prepared_targets:
                 result.unmatched_tokens.add(t.target_token)
             result.elapsed_seconds = time.perf_counter() - t0
             return result
 
         validated_roots = resolve_roots_fn(search_roots)
         if not validated_roots:
-            for t in valid_targets:
+            for t, _t1, _t2 in prepared_targets:
                 result.unmatched_tokens.add(t.target_token)
             result.elapsed_seconds = time.perf_counter() - t0
             return result
 
-        target_map: Dict[str, List[BatchSyncTarget]] = {}
-        for t in valid_targets:
-            target_map.setdefault(t.norm_key, []).append(t)
+        tier1_wanted: Set[str] = {t1 for _t, t1, _t2 in prepared_targets}
+        tier2_wanted: Set[str] = {t2 for _t, _t1, t2 in prepared_targets if t2}
 
         # Stage 1+2: Streamed single-pass scan & match (retain snapshot ONLY for matched files)
         seen_paths: Set[str] = set()
         matched_snapshots: Dict[str, FileSnapshot] = {}
         canonical_paths: Dict[str, Path] = {}
-        matches_by_key: Dict[str, List[BatchMatchRecord]] = {}
+        tier1_hits: Dict[str, List[BatchMatchRecord]] = {}
+        tier2_hits: Dict[str, List[BatchMatchRecord]] = {}
 
         def _scan_file(tf: Path) -> None:
             if tf.suffix.lower() != ".txt":
@@ -443,16 +528,28 @@ class XUnitySyncManager:
                 if not pair:
                     continue
                 k_part, v_part = pair
-                nk = norm_search(k_part)
-                if nk in target_map:
+                nk1 = normalize_xuat_key(k_part, strip_ngui=False)
+                nk2 = normalize_xuat_key(k_part, strip_ngui=True)
+                if nk1 in tier1_wanted:
                     file_had_match = True
-                    matches_by_key.setdefault(nk, []).append(
+                    tier1_hits.setdefault(nk1, []).append(
                         BatchMatchRecord(
                             file_path=tf,
                             line_index=idx,
                             raw_key=k_part,
                             old_value=v_part,
-                            norm_key=nk,
+                            norm_key=nk1,
+                        )
+                    )
+                if nk2 and nk2 in tier2_wanted:
+                    file_had_match = True
+                    tier2_hits.setdefault(nk2, []).append(
+                        BatchMatchRecord(
+                            file_path=tf,
+                            line_index=idx,
+                            raw_key=k_part,
+                            old_value=v_part,
+                            norm_key=nk2,
                         )
                     )
 
@@ -483,72 +580,105 @@ class XUnitySyncManager:
                     if fname.lower().endswith(".txt"):
                         _scan_file(dp / fname)
 
-        # Any target with zero matches in the tree is unmatched
-        for nk, group_targets in target_map.items():
-            if nk not in matches_by_key:
-                for t in group_targets:
-                    result.unmatched_tokens.add(t.target_token)
+        # Resolve 2-tier matching per target: Tier-1 first, Tier-2 only when Tier-1 misses
+        GroupKey = Tuple[str, str]
+        target_map: Dict[GroupKey, List[BatchSyncTarget]] = {}
+        matches_by_key: Dict[GroupKey, List[BatchMatchRecord]] = {}
+        tier1_claimed_lines: Set[Tuple[str, int]] = set()
+        tier2_pending: List[Tuple[BatchSyncTarget, str]] = []
 
-        active_keys: Set[str] = set(matches_by_key.keys())
+        for t, t1, t2 in prepared_targets:
+            t1_recs = tier1_hits.get(t1)
+            if t1_recs:
+                gk = ("t1", t1)
+                target_map.setdefault(gk, []).append(t)
+                if gk not in matches_by_key:
+                    matches_by_key[gk] = list(t1_recs)
+                    for m in t1_recs:
+                        tier1_claimed_lines.add((_normcase_path(m.file_path), m.line_index))
+            else:
+                tier2_pending.append((t, t2))
+
+        for t, t2 in tier2_pending:
+            t2_recs = [
+                m for m in tier2_hits.get(t2, ())
+                if (_normcase_path(m.file_path), m.line_index) not in tier1_claimed_lines
+            ]
+            if t2_recs:
+                gk = ("t2", t2)
+                target_map.setdefault(gk, []).append(t)
+                if gk not in matches_by_key:
+                    matches_by_key[gk] = t2_recs
+            else:
+                result.unmatched_tokens.add(t.target_token)
+
+        active_keys: Set[GroupKey] = set(matches_by_key.keys())
         if not active_keys:
             result.elapsed_seconds = time.perf_counter() - t0
             return result
 
         # Stage 3: Conflict detection (C3 Same-JP/Diff-EN -> C1 batched -> C2/C4)
         # Pass 3a: C3 (Same-JP / Different-EN in same save batch — explicit skip, no prompt)
-        for nk in list(active_keys):
-            group_targets = target_map[nk]
+        for gk in list(active_keys):
+            group_targets = target_map[gk]
             escaped_vals = {escape_xuat_value(t.new_english) for t in group_targets}
             if len(escaped_vals) > 1:
                 result.c3_conflict_keys.append(group_targets[0].jp_key)
                 for t in group_targets:
                     result.conflict_skipped_tokens.add(t.target_token)
-                active_keys.discard(nk)
+                active_keys.discard(gk)
 
         # Pass 3b: Collect ALL remaining C1 differing old_value groups across the batch
-        c1_conflicts: List[BatchConflictItem] = []
-        for nk in sorted(active_keys):
-            key_matches = matches_by_key[nk]
+        c1_conflicts: List[Tuple[GroupKey, BatchConflictItem]] = []
+        for gk in sorted(active_keys):
+            key_matches = matches_by_key[gk]
             old_vals = list(dict.fromkeys(m.old_value for m in key_matches))
             if len(old_vals) > 1:
-                rep = target_map[nk][0]
+                rep = target_map[gk][0]
                 c1_conflicts.append(
-                    BatchConflictItem(
-                        norm_key=nk,
-                        jp_key=rep.jp_key,
-                        new_english=rep.new_english,
-                        old_values=old_vals,
-                        matched_files=sorted({m.file_path.name for m in key_matches}),
+                    (
+                        gk,
+                        BatchConflictItem(
+                            norm_key=gk[1],
+                            jp_key=rep.jp_key,
+                            new_english=rep.new_english,
+                            old_values=old_vals,
+                            matched_files=sorted({m.file_path.name for m in key_matches}),
+                        ),
                     )
                 )
 
         # Pass 3c: Single batched C1 conflict callback (at most ONCE per batch_sync call)
         if c1_conflicts:
-            accepted = bool(conflict_callback(c1_conflicts)) if conflict_callback is not None else False
+            accepted = (
+                bool(conflict_callback([item for _gk, item in c1_conflicts]))
+                if conflict_callback is not None
+                else False
+            )
             if not accepted:
-                for item in c1_conflicts:
+                for gk, item in c1_conflicts:
                     result.c1_declined_keys.append(item.jp_key)
-                    for t in target_map[item.norm_key]:
+                    for t in target_map[gk]:
                         result.conflict_skipped_tokens.add(t.target_token)
-                    active_keys.discard(item.norm_key)
+                    active_keys.discard(gk)
 
         if not active_keys:
             result.elapsed_seconds = time.perf_counter() - t0
             return result
 
         # Group remaining active matches by file and map tokens <-> matched files
-        matches_by_file: Dict[str, List[BatchMatchRecord]] = {}
+        matches_by_file: Dict[str, List[Tuple[GroupKey, BatchMatchRecord]]] = {}
         tokens_by_file: Dict[str, Set[str]] = {}
         files_by_token: Dict[str, Set[str]] = {}
         active_tokens: Set[str] = set()
 
-        for nk in active_keys:
-            group_targets = target_map[nk]
+        for gk in active_keys:
+            group_targets = target_map[gk]
             toks = {t.target_token for t in group_targets}
             active_tokens.update(toks)
-            for m in matches_by_key[nk]:
+            for m in matches_by_key[gk]:
                 tf_norm = _normcase_path(m.file_path)
-                matches_by_file.setdefault(tf_norm, []).append(m)
+                matches_by_file.setdefault(tf_norm, []).append((gk, m))
                 tokens_by_file.setdefault(tf_norm, set()).update(toks)
                 for tok in toks:
                     files_by_token.setdefault(tok, set()).add(tf_norm)
@@ -583,9 +713,9 @@ class XUnitySyncManager:
             snap = matched_snapshots[tf_norm]
             line_pairs = split_lines_preserve_eol(snap.decoded_text)
 
-            for m in file_matches:
-                # All targets in target_map[m.norm_key] agree on escaped new_english (Pass 3a C3 checked)
-                escaped_val = escape_xuat_value(target_map[m.norm_key][0].new_english)
+            for gk, m in file_matches:
+                # All targets in target_map[gk] agree on escaped new_english (Pass 3a C3 checked)
+                escaped_val = escape_xuat_value(target_map[gk][0].new_english)
                 _old_line, orig_eol = line_pairs[m.line_index]
                 line_pairs[m.line_index] = (f"{m.raw_key}={escaped_val}", orig_eol)
 

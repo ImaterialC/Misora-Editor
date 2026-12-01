@@ -7,6 +7,19 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.10] — 2026-12-01 (STAB-W1-07 — Internal Stabilization Patch, NOT a Public Release)
+- **Escape Parity & Both-Sides 2-Tier XUAT Key Normalization (`MAP-063` — `core/xunity_sync.py`, `misora.py`):**
+  - Updated `escape_xuat_value()` to preserve backslash parity before real newlines and odd-backslash literal `n`, preventing lost newlines on `"foo\\\nbar"` and spurious newlines on `r"foo\nbar"` while maintaining exact round-trip parity across `unescape_xuat_value()`'s range (`test_p3_s22` / `test_p3_s10` compatible).
+  - Added backward-compatible `norm_key_stripped: Optional[str] = None` on `BatchSyncTarget` and updated `MisoraApp._build_xuat_batch_targets()` plus `XUnitySyncManager.batch_sync()`, `preview_matches()`, and `find_and_update()` (via function-scope lazy import of `normalize_xuat_key`) to match Tier 1 (`strip_ngui=False`, unescaping `\=`) first and fall back to Tier 2 (`strip_ngui=True`) only on Tier-1 miss without false C1/C3 conflicts.
+- **Protected Legacy `find_and_update()` Hardening (`MAP-022` — `core/xunity_sync.py`):**
+  - Preserved `find_and_update()` signature (`DEC-20`), switched backups to `_default_backup_path()` (`.txt`-preserving, microsecond + counter collision-safe for both `backup_dir=None` and explicit `backup_dir`), excluded `.bak_*` and non-dictionary files via `_is_excluded_xuat_file()`, and logged/recorded unreadable or decode-failing files via `_logger.warning` and `self.last_scan_errors`.
+- **`core/xuat_index.py` Verification & Closure (`MAP-038` — zero code changes required):**
+  - Verified UTF-8 / UTF-16 LE / UTF-16 BE BOM stripping before line-1 key indexing, deterministic `str.casefold` walk + line-number duplicate precedence, `skipped_files` accounting, and existing UI `Skipped: N` surfacing in `_poll_xuat_index_queue()` and `ImportFromXUATDialog._populate_rows()`.
+- **Regression Tests & Governance (`tests/test_stab_w1_07_xuat_norm_escape_index.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Added `tests/test_stab_w1_07_xuat_norm_escape_index.py` (`6` zero-GDI tests covering `MAP-063`, `MAP-022`, and `MAP-038`).
+  - Updated `__init__.__version__` (`1.4.15.10`), `AGENTS.md` §8, `PROJECT_STATE.md` (next planned work -> `STAB-W1-08`), and `docs/project/OPEN_ISSUES.md` (`MAP-022`, `MAP-038`, `MAP-063` resolved).
+- **Verification:** `countTestCases() == 585`; targeted 7-suite gate `52/52 OK` (`6/6` in `0.360s` + `46/46` in `38.639s`); monolithic `unittest discover -s tests` `cleared up to trailing `test_v15_s11e_polish_splash_menu_tooltips` before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` (`0x80000003`; standalone `test_v15_s11e` passed `9/9 OK` in `25.578s`)`.
+
 ## [1.4.15.9] — 2026-12-01 (STAB-W1-06 — Internal Stabilization Patch, NOT a Public Release)
 - **Mixed-EOL ASCII Line Splitter (`MAP-024` — `core/text_encoding.py`, `core/xuat_index.py`):**
   - Added `split_lines_preserve_eol(text: str) -> List[Tuple[str, str]]` splitting strictly on ASCII `\r\n`/`\r`/`\n` without splitting Unicode separators (`U+2028`/`U+2029`/`U+0085`), without emitting a spurious trailing `("", "")` pair on strings ending with an EOL, and returning `[]` for `""`.

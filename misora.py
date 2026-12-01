@@ -13999,14 +13999,17 @@ class MisoraApp(tk.Tk):
             if b_idx >= 0:
                 meta["token_to_indices"].setdefault(token, set()).add(b_idx)
 
+            norm_exact = normalize_xuat_key(orig_key, strip_ngui=False)
+            norm_stripped = normalize_xuat_key(orig_key, strip_ngui=True)
             targets.append(
                 BatchSyncTarget(
                     target_token=token,
                     box_uid=b_uid,
                     jp_key=orig_key,
-                    norm_key=norm_search(orig_key),
+                    norm_key=norm_exact,
                     new_english=box_obj.clean_text,
                     box_index=b_idx,
+                    norm_key_stripped=norm_stripped,
                 )
             )
         return targets, meta
