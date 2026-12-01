@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `ae6f04be7c926c9e5b43345a895443a304680ef0`
+- Indexed Source Revision: `d7d4e0b910c7454a5e78bed2b6a38762d2adb26c`
 - Indexed Python files: 23
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,13 +12,13 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `bc5b3e66c052ad5c679f40623f719167c5cca57fe3d7f4724832ba1eab00b15f` | 0 |
+| `__init__.py` | `918f036f1ca151c8ae476a4a17d73bcc5917edb07151152f29910df3762ee474` | 0 |
 | `assets/__init__.py` | `d1ee6b7d89cf17c9445f6d1742643f74d8dd2000343900614faa341699fd753f` | 0 |
 | `assets/icon.py` | `38db1aa6463a8bf2417fdd4157a2e98aea7e4fc2f21f7eab199b24e3a3380e78` | 7 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
 | `assets/splash.py` | `aedbc9f04629ce4754aaab8e2df218f57ddad8462e2544e6cf8006f7f169c6e4` | 8 |
 | `core/__init__.py` | `0eb123b3460c22799295ab42e24760c43d114671f0a260fb0f59b9df8f4f24d2` | 0 |
-| `core/bundle_io.py` | `840f22e3cb23034caa1a9b4ed143a3cbec323f2ac490de36717e767eef8aabc3` | 9 |
+| `core/bundle_io.py` | `d9d1c25d0c1d4cde93e6a88571e904e268e70a01cb493f9e4f429487aa648658` | 9 |
 | `core/font_manager.py` | `bbf899669cea67735faedfc319a7905192a5f87e24e5a3069bdb31db7f4d9965` | 10 |
 | `core/logger.py` | `23bf233761b5d6f7e1452814aaa2f59cfbb35458394d8720cf14918b3935d530` | 22 |
 | `core/mtl_engine.py` | `06bfdd1ed662dbfc01fb43dd85e867f327e9a4c53aec093b3f72a39b3fac8b92` | 15 |
@@ -27,14 +27,14 @@
 | `core/search_engine.py` | `d4dbaf5b258f049611203949bbbe0771ec2de31348262de2a6036903c0d9553f` | 9 |
 | `core/security.py` | `774ae8ad9c6233cd8bc8d7f18ef2517a873b7ccbdec49044f05640f3f11d18f6` | 4 |
 | `core/story_ast.py` | `29f025e3712a3c2bdaa7c2521a87c21d59175ab9deaa415af0beefb87c6deb43` | 44 |
-| `core/text_encoding.py` | `eafb925602312ea1bb878defeec85fc44bbb59ff63cd7d125608459c9454b8cb` | 7 |
+| `core/text_encoding.py` | `16f5fa9894ccdcd6fb3b95c43e8e6930b8c576f2cbcda94018fabf0ffaf38bf0` | 7 |
 | `core/undo_journal.py` | `23c806ba37a5201e5958193431b7e06b2923bc644b3d9671b63446c9461a1d12` | 37 |
 | `core/word_wrap.py` | `00f1b172ed99078463a0e25ded03005598eda79a7213fa2f456cccf124be371a` | 15 |
 | `core/workspace.py` | `b8ce1863c3975d1ee45a0269dc8d7deb4197de7a59a48b46df6bf1cddf64de7f` | 17 |
 | `core/xuat_cleanup.py` | `c489a6f64580826b6685671370a9ae101fa7e2661ef24445ca137e54bb76f2d2` | 32 |
 | `core/xuat_index.py` | `78b2b1a44e999bacd94d20be295c998b3f17ffae0c8e8738b5a69812818f43a2` | 33 |
 | `core/xunity_sync.py` | `01cd5deeb13fa50e5f23a0981c44e8b82bd78544cf3494960a0a56c30ca30a74` | 22 |
-| `misora.py` | `fa13ca30b83a530421f1739a53965a2313985ac5fa84e2797fa9e7d04b65a128` | 638 |
+| `misora.py` | `0024fa1c3c60c35ad892498246abd41e8c2a4dcad313667e0eb388a55532c057` | 639 |
 
 ## Symbols
 
@@ -76,7 +76,7 @@
 | Bundle / persistence | `core/bundle_io.py` | 107 | function | `load_bundle_story` | `path: Union[str, Path]` |
 | Bundle / persistence | `core/bundle_io.py` | 153 | function | `_obj_key` | `o: Any` |
 | Bundle / persistence | `core/bundle_io.py` | 161 | function | `_get_raw_bytes` | `o: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 176 | function | `save_bundle_story` | `env: Any, text_asset_obj: Any, doc: StoryDocument, out_path: Union[str, Path], backup_dir: Optional[Path]=None` |
+| Bundle / persistence | `core/bundle_io.py` | 199 | function | `save_bundle_story` | `env: Any, text_asset_obj: Any, doc: StoryDocument, out_path: Union[str, Path], backup_dir: Optional[Path]=None` |
 | Other / unclassified | `core/font_manager.py` | 26 | function | `_read_sfnt_family_name` | `path: Path` |
 | Other / unclassified | `core/font_manager.py` | 82 | class | `FontManager` | `` |
 | Other / unclassified | `core/font_manager.py` | 85 | method | `FontManager.__init__` | `self, fonts_dir: Optional[Path]=None, logger: Optional[Any]=None` |
@@ -996,13 +996,14 @@
 | UI / Tk | `misora.py` | 25527 | method | `TranslatorAssistantDialog._on_copy` | `self` |
 | UI / Tk | `misora.py` | 25535 | class | `BatchTranslateDialog` | `` |
 | UI / Tk | `misora.py` | 25537 | method | `BatchTranslateDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `misora.py` | 25609 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
-| UI / Tk | `misora.py` | 25618 | method | `BatchTranslateDialog._schedule_poll` | `self` |
-| UI / Tk | `misora.py` | 25628 | method | `BatchTranslateDialog._on_close` | `self` |
-| UI / Tk | `misora.py` | 25650 | method | `BatchTranslateDialog.destroy` | `self` |
-| UI / Tk | `misora.py` | 25665 | method | `BatchTranslateDialog._start_batch` | `self` |
-| UI / Tk | `misora.py` | 25749 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
-| UI / Tk | `misora.py` | 25822 | function | `main` | `` |
+| UI / Tk | `misora.py` | 25615 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
+| UI / Tk | `misora.py` | 25624 | method | `BatchTranslateDialog._is_target_doc_active` | `self, msg_norm_path: Optional[str]=None, msg_doc_id: Optional[int]=None` |
+| UI / Tk | `misora.py` | 25641 | method | `BatchTranslateDialog._schedule_poll` | `self` |
+| UI / Tk | `misora.py` | 25651 | method | `BatchTranslateDialog._on_close` | `self` |
+| UI / Tk | `misora.py` | 25673 | method | `BatchTranslateDialog.destroy` | `self` |
+| UI / Tk | `misora.py` | 25692 | method | `BatchTranslateDialog._start_batch` | `self` |
+| UI / Tk | `misora.py` | 25807 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
+| UI / Tk | `misora.py` | 25998 | function | `main` | `` |
 
 ## Safe use
 
