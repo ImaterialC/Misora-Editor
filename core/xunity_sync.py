@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from .story_ast import norm_search
-from .text_encoding import detect_encoding_and_decode, encode_with_metadata, write_atomic_encoded
+from .text_encoding import detect_encoding_and_decode, encode_with_metadata, split_lines_preserve_eol, write_atomic_encoded
 
 
 @dataclass
@@ -88,6 +88,7 @@ class BatchSyncResult:
     c1_declined_keys: List[str] = field(default_factory=list)
     freshness_aborted_files: List[str] = field(default_factory=list)
     io_failed_files: List[str] = field(default_factory=list)
+    scan_error_files: List[Tuple[str, str]] = field(default_factory=list)
     total_lines_scanned: int = 0
     files_scanned: int = 0
     elapsed_seconds: float = 0.0
@@ -116,6 +117,19 @@ def _normcase_path(path: Path) -> str:
         return os.path.normcase(os.path.normpath(str(path.resolve())))
     except Exception:
         return os.path.normcase(os.path.normpath(str(path)))
+
+
+def _select_write_newline(pairs: List[Tuple[str, str]], default_nl: Optional[str]) -> Optional[str]:
+    """Return None to preserve mixed EOLs, or a single EOL when uniform (including Windows write_text \\r\\r\\n)."""
+    unique_eols = {eol for _, eol in pairs if eol}
+    if len(unique_eols) <= 1:
+        return next(iter(unique_eols)) if unique_eols else default_nl
+    if unique_eols == {"\r", "\r\n"} and all(
+        eol != "\r" or (i + 1 < len(pairs) and pairs[i + 1] == ("", "\r\n"))
+        for i, (_line, eol) in enumerate(pairs)
+    ):
+        return "\r\n"
+    return None
 
 
 def split_xuat_line(line: str) -> Optional[Tuple[str, str]]:
@@ -231,10 +245,7 @@ class XUnitySyncManager:
                 except Exception:
                     continue
 
-                newline = decoded.newline or ("\r\n" if "\r\n" in text else "\n")
-                lines = text.split(newline)
-
-                for idx, line in enumerate(lines, 1):
+                for idx, (line, _eol) in enumerate(split_lines_preserve_eol(text), 1):
                     pair = split_xuat_line(line)
                     if not pair:
                         continue
@@ -295,13 +306,12 @@ class XUnitySyncManager:
                 except Exception:
                     continue
 
-                # Preserve native line endings
-                newline = decoded.newline or ("\r\n" if "\r\n" in text else "\n")
-                lines = text.split(newline)
+                # Preserve per-line native line endings (including mixed CRLF/LF/CR)
+                line_pairs = split_lines_preserve_eol(text)
                 file_modified = False
-                new_lines = []
+                new_pairs: List[Tuple[str, str]] = []
 
-                for idx, line in enumerate(lines, 1):
+                for idx, (line, orig_eol) in enumerate(line_pairs, 1):
                     pair = split_xuat_line(line)
                     if pair:
                         k_part, v_part = pair
@@ -318,7 +328,7 @@ class XUnitySyncManager:
                             line = f"{k_part}={escaped_new_val}"
                             file_modified = True
                             matches.append(m)
-                    new_lines.append(line)
+                    new_pairs.append((line, orig_eol))
 
                 if file_modified:
                     if backup:
@@ -331,14 +341,15 @@ class XUnitySyncManager:
                             bak_path = tf.with_suffix(f".bak_{ts}")
                         shutil.copy2(tf, bak_path)
 
-                    # Reassemble with preserved BOM, encoding, and native line endings via atomic write (BUG-26)
-                    updated_text = newline.join(new_lines)
+                    # Reassemble with preserved BOM, encoding, and per-line endings via atomic write (BUG-26)
+                    updated_text = "".join(f"{line}{eol}" for line, eol in new_pairs)
+                    write_nl = _select_write_newline(new_pairs, decoded.newline)
                     write_atomic_encoded(
                         tf,
                         updated_text,
                         encoding=decoded.encoding,
                         has_bom=decoded.has_bom,
-                        newline=decoded.newline,
+                        newline=write_nl,
                     )
 
         return matches
@@ -418,16 +429,16 @@ class XUnitySyncManager:
                 raw_bytes = tf.read_bytes()
                 decoded = detect_encoding_and_decode(raw_bytes)
                 text = decoded.text
-            except Exception:
+            except Exception as exc:
+                result.scan_error_files.append((str(tf), str(exc)))
                 return
 
-            newline = decoded.newline or ("\r\n" if "\r\n" in text else "\n")
-            lines = text.split(newline)
+            line_pairs = split_lines_preserve_eol(text)
             result.files_scanned += 1
-            result.total_lines_scanned += len(lines)
+            result.total_lines_scanned += len(line_pairs)
 
             file_had_match = False
-            for idx, line in enumerate(lines):
+            for idx, (line, _eol) in enumerate(line_pairs):
                 pair = split_xuat_line(line)
                 if not pair:
                     continue
@@ -570,15 +581,16 @@ class XUnitySyncManager:
         for tf_norm, file_matches in matches_by_file.items():
             tf_path = canonical_paths[tf_norm]
             snap = matched_snapshots[tf_norm]
-            newline = snap.newline or ("\r\n" if "\r\n" in snap.decoded_text else "\n")
-            lines = snap.decoded_text.split(newline)
+            line_pairs = split_lines_preserve_eol(snap.decoded_text)
 
             for m in file_matches:
                 # All targets in target_map[m.norm_key] agree on escaped new_english (Pass 3a C3 checked)
                 escaped_val = escape_xuat_value(target_map[m.norm_key][0].new_english)
-                lines[m.line_index] = f"{m.raw_key}={escaped_val}"
+                _old_line, orig_eol = line_pairs[m.line_index]
+                line_pairs[m.line_index] = (f"{m.raw_key}={escaped_val}", orig_eol)
 
-            updated_text = newline.join(lines)
+            updated_text = "".join(f"{line}{eol}" for line, eol in line_pairs)
+            write_nl = _select_write_newline(line_pairs, snap.newline)
             try:
                 if backup:
                     target_backup_dir = Path(backup_dir) if backup_dir is not None else tf_path.parent
@@ -589,7 +601,7 @@ class XUnitySyncManager:
                     updated_text,
                     encoding=snap.encoding,
                     has_bom=snap.has_bom,
-                    newline=snap.newline,
+                    newline=write_nl,
                 )
                 result.synced_files.add(tf_path.name)
                 written_files.add(tf_norm)

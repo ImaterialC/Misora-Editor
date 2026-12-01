@@ -7,6 +7,22 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.9] — 2026-12-01 (STAB-W1-06 — Internal Stabilization Patch, NOT a Public Release)
+- **Mixed-EOL ASCII Line Splitter (`MAP-024` — `core/text_encoding.py`, `core/xuat_index.py`):**
+  - Added `split_lines_preserve_eol(text: str) -> List[Tuple[str, str]]` splitting strictly on ASCII `\r\n`/`\r`/`\n` without splitting Unicode separators (`U+2028`/`U+2029`/`U+0085`), without emitting a spurious trailing `("", "")` pair on strings ending with an EOL, and returning `[]` for `""`.
+  - Updated `build_xuat_index()` to iterate `split_lines_preserve_eol(decoded.text)`, eliminating merged LF-only lines inside CRLF-dominant mixed-EOL XUAT dictionaries.
+- **Batch Sync, Legacy Sync & Unreadable-File Reporting (`MAP-033` — `core/xunity_sync.py`):**
+  - Added `scan_error_files: List[Tuple[str, str]]` to `BatchSyncResult` and recorded unreadable/decode-failing files in `batch_sync()` instead of silently dropping them.
+  - Updated `batch_sync()`, `find_and_update()`, and `preview_matches()` to parse via `split_lines_preserve_eol()` and reassemble per-line `(line, orig_eol)` pairs, passing `newline=None` to `write_atomic_encoded()` on mixed-EOL files (preserving untouched EOLs, BOM, and uniform-EOL spy compatibility).
+- **XUAT Cleanup Mixed-EOL Filtering, False-Empty Fix & Rollback Reporting (`MAP-023`, `MAP-034`, `MAP-037` — `core/xuat_cleanup.py`):**
+  - Updated both `Path` and `str` branches of `is_xuat_file_meaningfully_empty()` to use `split_lines_preserve_eol()`, preventing false-empty flagging on mixed-EOL files (`# comment\nJP=EN\r\n` -> `False`) while keeping `delete_empty_xuat_files()` confirmation-gated.
+  - Updated `execute_cleanup()` to split and reassemble per-line `(line, eol)` pairs across both `remove_line_break` and `keep_blank_line` policies and pass `newline=None` to `encode_with_metadata()` when mixed EOLs remain.
+  - Fixed `execute_cleanup()` rollback reporting (`MAP-023`): moved `report.rolled_back_files.append(src_path)` inside `try:` after rollback restore succeeds and recorded restore failures only in `report.errors`.
+- **Regression Tests & Governance (`tests/test_stab_w1_06_xuat_mixed_eol_safety.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Added `tests/test_stab_w1_06_xuat_mixed_eol_safety.py` (`7` zero-GDI tests covering `split_lines_preserve_eol` edge cases, `MAP-024`, `MAP-033`, `MAP-034`, `MAP-037`, and `MAP-023`).
+  - Updated `__init__.__version__` (`1.4.15.9`), `AGENTS.md` §8, `PROJECT_STATE.md` (next planned work -> `STAB-W1-07` `MAP-022`/`MAP-038`/`MAP-063`), and `docs/project/OPEN_ISSUES.md` (`MAP-023`, `MAP-024`, `MAP-033`, `MAP-034`, `MAP-037` resolved).
+- **Verification:** `countTestCases() == 579`; targeted 8-suite gate `52/52 OK` (`7/7` in `0.195s` + `45/45` in `88.764s`); monolithic `unittest discover -s tests` cleared `573` tests (`533 PASS + 35 SKIP + 3 FAIL + 2 ERROR`, `0` `Tcl_AsyncDelete`, `0` new regressions) before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` on trailing `test_v15_s11e_polish_splash_menu_tooltips` (which passed `9/9 OK` in `33.865s` standalone).
+
 ## [1.4.15.8] — 2026-12-01 (STAB-W1-05 — Internal Stabilization Patch, NOT a Public Release)
 - **AST Voice-Cue Span Ownership (`MAP-036` — `core/story_ast.py`):**
   - Added backward-compatible `voice_record: Optional[Record] = None` field to `Box` and tracked `cur_voice_rec` alongside `cur_voice` inside `StoryDocument._rebuild_boxes()` under the exact existing `DEFAULT_BREAKER_IDS` and `voice`/`cmd_id==12 vo_*` attachment rules.

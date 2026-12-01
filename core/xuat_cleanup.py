@@ -34,6 +34,7 @@ from .text_encoding import (
     DecodedText,
     detect_encoding_and_decode,
     encode_with_metadata,
+    split_lines_preserve_eol,
 )
 from .xuat_index import (
     XuatEntry,
@@ -368,12 +369,10 @@ def is_xuat_file_meaningfully_empty(path_or_text: Union[str, Path]) -> bool:
         raw_bytes = _to_long_path(path_or_text).read_bytes()
         decoded = detect_encoding_and_decode(raw_bytes)
         text = decoded.text
-        nl = decoded.newline or "\n"
-        lines = text.split(nl)
     else:
-        lines = re.split(r"\r\n|\r|\n", str(path_or_text))
+        text = str(path_or_text)
 
-    for line in lines:
+    for line, _eol in split_lines_preserve_eol(text):
         pair = split_xuat_line(line)
         if pair and pair[0].strip():
             return False
@@ -926,40 +925,43 @@ def execute_cleanup(
     verify_source_fingerprints(target_files, source_fingerprints)
 
     # Step 3: Strictly read & prepare edits + extract exact raw physical lines (Guardrails 3 & 4)
-    prepared: List[Tuple[Path, str, bytes, DecodedText, List[str], str, int]] = []
+    prepared: List[Tuple[Path, str, bytes, DecodedText, List[str], str, Optional[str], int]] = []
     for k in ordered_keys:
         src_path, file_cands = grouped[k]
         raw_bytes = _to_long_path(src_path).read_bytes()
         decoded = detect_encoding_and_decode(raw_bytes)
-        nl = decoded.newline or "\n"
-        had_trailing_nl = bool(decoded.text) and decoded.text.endswith(nl)
-        raw_split = decoded.text.split(nl)
-        content_lines = raw_split[:-1] if had_trailing_nl else raw_split
-        if decoded.text == "":
-            content_lines = []
+        line_pairs = split_lines_preserve_eol(decoded.text)
 
         line_nums = sorted(
-            {int(c.line_number) for c in file_cands if 1 <= int(c.line_number) <= len(content_lines)}
+            {int(c.line_number) for c in file_cands if 1 <= int(c.line_number) <= len(line_pairs)}
         )
         if not line_nums:
             report.untouched_files.append(src_path)
             continue
 
-        archived_raw_lines = [content_lines[ln - 1] for ln in line_nums]
+        archived_raw_lines = [line_pairs[ln - 1][0] for ln in line_nums]
         remove_set = set(line_nums)
+        had_trailing_nl = bool(line_pairs and line_pairs[-1][1])
 
         if linebreak_policy == "keep_blank_line":
-            new_lines = list(content_lines)
-            for ln in sorted(remove_set, reverse=True):
-                new_lines[ln - 1] = ""
-        else:
-            new_lines = [
-                line for idx, line in enumerate(content_lines, start=1) if idx not in remove_set
+            new_pairs = [
+                ("", eol) if idx in remove_set else (line, eol)
+                for idx, (line, eol) in enumerate(line_pairs, start=1)
             ]
+        else:
+            new_pairs = [
+                (line, eol)
+                for idx, (line, eol) in enumerate(line_pairs, start=1)
+                if idx not in remove_set
+            ]
+            if new_pairs and not had_trailing_nl and new_pairs[-1][1] != "":
+                new_pairs[-1] = (new_pairs[-1][0], "")
 
-        updated_text = (nl.join(new_lines) + (nl if had_trailing_nl else "")) if new_lines else ""
+        updated_text = "".join(f"{line}{eol}" for line, eol in new_pairs) if new_pairs else ""
+        unique_eols = {eol for _, eol in new_pairs if eol}
+        target_nl: Optional[str] = None if len(unique_eols) > 1 else (next(iter(unique_eols)) if unique_eols else None)
         rel_lbl = file_cands[0].rel_path or src_path.name
-        prepared.append((src_path, rel_lbl, raw_bytes, decoded, archived_raw_lines, updated_text, len(line_nums)))
+        prepared.append((src_path, rel_lbl, raw_bytes, decoded, archived_raw_lines, updated_text, target_nl, len(line_nums)))
 
     if not prepared:
         return report
@@ -968,14 +970,14 @@ def execute_cleanup(
     if not allow_unarchived_deletion:
         if archive_strategy == "combined":
             comb_target = arch_dir_path / f"xuat_removed_archive{_normalize_ext(archive_ext)}"
-            sections = [(sp, rel_lbl, dec, raw_lines) for sp, rel_lbl, _, dec, raw_lines, _, _ in prepared]
+            sections = [(sp, rel_lbl, dec, raw_lines) for sp, rel_lbl, _, dec, raw_lines, _, _, _ in prepared]
             _write_combined_archive(comb_target, sections, op_id, ts_str, story_name, reason)
             report.archived_files.append(comb_target)
         else:
             per_map = _resolve_per_file_archive_targets(
                 arch_dir_path, _normalize_ext(archive_ext), [p[0] for p in prepared]
             )
-            for sp, rel_lbl, _, dec, raw_lines, _, _ in prepared:
+            for sp, rel_lbl, _, dec, raw_lines, _, _, _ in prepared:
                 tgt = per_map[sp]
                 _write_per_source_archive(tgt, rel_lbl, dec, raw_lines, op_id, ts_str, story_name, reason)
                 report.archived_files.append(tgt)
@@ -988,7 +990,7 @@ def execute_cleanup(
         else arch_dir_path.parent / "xuat_safety_backups"
     )
 
-    for idx, (src_path, _rel_lbl, orig_bytes, dec, _raw_lines, updated_text, removed_n) in enumerate(prepared):
+    for idx, (src_path, _rel_lbl, orig_bytes, dec, _raw_lines, updated_text, target_nl, removed_n) in enumerate(prepared):
         bak_path: Optional[Path] = None
         try:
             if safety_backup_enabled:
@@ -1001,7 +1003,7 @@ def execute_cleanup(
                 updated_text,
                 encoding=dec.encoding,
                 has_bom=dec.has_bom,
-                newline=dec.newline,
+                newline=target_nl,
             )
 
             def _verify_source_tmp(raw_tmp: bytes) -> None:
@@ -1018,14 +1020,14 @@ def execute_cleanup(
             report.removed_count += removed_n
         except Exception as exc:
             # Ensure src_path is preserved intact with orig_bytes
+            report.errors.append((src_path, str(exc)))
             try:
                 lp_src = _to_long_path(src_path)
                 if not lp_src.exists() or lp_src.read_bytes() != orig_bytes:
                     _atomic_write_verified_bytes(src_path, orig_bytes)
-            except Exception:
-                pass
-            report.rolled_back_files.append(src_path)
-            report.errors.append((src_path, str(exc)))
+                report.rolled_back_files.append(src_path)
+            except Exception as rb_exc:
+                report.errors.append((src_path, f"Rollback restore failed: {rb_exc}"))
             for rem_item in prepared[idx + 1 :]:
                 report.untouched_files.append(rem_item[0])
             break

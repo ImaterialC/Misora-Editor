@@ -21,7 +21,7 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Union
+from typing import List, Optional, Tuple, Union
 
 BOM_UTF8: bytes = b"\xef\xbb\xbf"
 BOM_UTF16_LE: bytes = b"\xff\xfe"
@@ -36,6 +36,23 @@ class DecodedText:
     has_bom: bool
     newline: str  # "\r\n", "\n", or "\r"
     bom_bytes: bytes
+
+
+def split_lines_preserve_eol(text: str) -> List[Tuple[str, str]]:
+    """Split text strictly on ASCII CRLF/CR/LF while preserving each line's exact EOL.
+
+    Never splits on Unicode line separators (U+2028, U+2029, U+0085, etc.), never
+    emits a spurious trailing ("", "") pair when text ends with an EOL, and returns
+    [] for an empty string.
+    """
+    if not text:
+        return []
+    pairs: List[Tuple[str, str]] = []
+    for m in re.finditer(r"([^\r\n]*)(\r\n|\r|\n|$)", text):
+        if m.start() == len(text):
+            break
+        pairs.append((m.group(1), m.group(2)))
+    return pairs
 
 
 def _is_plausible_cp932(text: str) -> bool:

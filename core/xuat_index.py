@@ -26,7 +26,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set,
 
 from .ngui_tags import strip_tags
 from .story_ast import ALL_WS_RE, DASH_MAP, PLAYER_PLACEHOLDER_RE
-from .text_encoding import detect_encoding_and_decode
+from .text_encoding import detect_encoding_and_decode, split_lines_preserve_eol
 from .xunity_sync import split_xuat_line
 
 _EXCLUDED_FILE_TAILS: Tuple[str, ...] = (
@@ -438,8 +438,7 @@ def build_xuat_index(
 
         idx.files_indexed.append(clean_tf)
         idx.file_fingerprints[clean_tf] = sha256_hex
-        nl = decoded.newline or "\n"
-        for line_no, raw_line in enumerate(decoded.text.split(nl), start=1):
+        for line_no, (raw_line, _eol) in enumerate(split_lines_preserve_eol(decoded.text), start=1):
             pair = split_xuat_line(raw_line)
             if not pair:
                 continue
