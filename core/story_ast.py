@@ -295,6 +295,7 @@ class Box:
     voice_cue: str
     segs: List[Seg]
     kind: str  # "print" or "tag"
+    voice_record: Optional[Record] = None
 
     @property
     def text(self) -> str:
@@ -349,6 +350,7 @@ class StoryDocument:
         boxes: List[Box] = []
         cur: Optional[Box] = None
         cur_voice: str = ""
+        cur_voice_rec: Optional[Record] = None
 
         # Detect line break style
         counter = Counter()
@@ -357,11 +359,13 @@ class StoryDocument:
         for r in active_records:
             if r.cmd_name == "voice" and r.args:
                 cur_voice = r.args[0]
+                cur_voice_rec = r
             # touch(cmd_id=12) with a voice filename argument is the character
             # voice-clip cue in PriConne story format.  touch(cmd_id=10) with no
             # args is the tap-to-advance wait; ignore that one.
             elif r.cmd_id == 12 and r.args and r.args[0].startswith("vo_"):
                 cur_voice = r.args[0]
+                cur_voice_rec = r
             for a in r.args:
                 for m in BREAK_RE.finditer(a):
                     counter[m.group()] += 1
@@ -376,13 +380,21 @@ class StoryDocument:
                     continue
 
                 if cur is None or cur.speaker != sp or cur.kind != r.cmd_name:
-                    cur = Box(speaker=sp, voice_cue=cur_voice, segs=[], kind=r.cmd_name)
+                    cur = Box(
+                        speaker=sp,
+                        voice_cue=cur_voice,
+                        segs=[],
+                        kind=r.cmd_name,
+                        voice_record=cur_voice_rec,
+                    )
                     boxes.append(cur)
                     cur_voice = ""
+                    cur_voice_rec = None
                 cur.segs.append(Seg(record=r, text=tx, raw=tx))
             elif r.cmd_id in DEFAULT_BREAKER_IDS:
                 cur = None
                 cur_voice = ""
+                cur_voice_rec = None
 
         self.boxes = [b for b in boxes if b.segs]
         self.break_char = counter.most_common(1)[0][0] if counter else "\n"
@@ -458,29 +470,47 @@ class StoryDocument:
         # Rebase box projection so segment pointers remain strictly valid
         self._rebuild_boxes()
 
+    def _get_box_owned_record_indices(self, box: Box) -> Set[int]:
+        """
+        Return the exact (possibly non-contiguous) set of indices in self.records
+        owned by `box`: all active segment records plus its active attached voice_record.
+        Intervening staging commands (e.g. face, bgm, se) are never included.
+        """
+        if not box.segs:
+            return set()
+        uid_to_idx = {r.uid: i for i, r in enumerate(self.records)}
+        owned: Set[int] = set()
+        for seg in box.segs:
+            uid = seg.record.uid
+            if uid not in self.removed_records and uid in uid_to_idx:
+                owned.add(uid_to_idx[uid])
+        if box.voice_record is not None:
+            v_uid = box.voice_record.uid
+            if v_uid not in self.removed_records and v_uid in uid_to_idx:
+                owned.add(uid_to_idx[v_uid])
+        return owned
+
     def _get_box_record_span(self, box: Box) -> Tuple[int, int, Optional[Record]]:
         """
         Return (start_idx, end_idx, voice_record) in self.records for box.
-        start_idx points to the attached preceding voice cue (if present) or first segment record.
-        end_idx points to the last segment record (inclusive).
+        start_idx points to min(first_seg_idx, voice_idx) when box.voice_record is
+        active in self.records, else first_seg_idx. end_idx points to the last
+        segment record (inclusive).
         """
         if not box.segs:
             return 0, 0, None
-        first_seg_uid = box.segs[0].record.uid
-        last_seg_uid = box.segs[-1].record.uid
-        first_seg_idx = next((i for i, r in enumerate(self.records) if r.uid == first_seg_uid), 0)
-        last_seg_idx = next((i for i, r in enumerate(self.records) if r.uid == last_seg_uid), first_seg_idx)
+        uid_to_idx = {r.uid: i for i, r in enumerate(self.records)}
+        first_seg_idx = uid_to_idx.get(box.segs[0].record.uid, 0)
+        last_seg_idx = uid_to_idx.get(box.segs[-1].record.uid, first_seg_idx)
 
         start_idx = first_seg_idx
-        voice_rec = None
-        for i in range(first_seg_idx - 1, -1, -1):
-            r = self.records[i]
-            if r.uid in self.removed_records:
-                continue
-            if (r.cmd_id == 12 and r.args and r.args[0].startswith("vo_")) or (r.cmd_name == "voice" and r.args):
-                start_idx = i
-                voice_rec = r
-            break
+        voice_rec: Optional[Record] = None
+        if box.voice_record is not None:
+            v_uid = box.voice_record.uid
+            if v_uid not in self.removed_records and v_uid in uid_to_idx:
+                v_idx = uid_to_idx[v_uid]
+                start_idx = min(first_seg_idx, v_idx)
+                voice_rec = self.records[v_idx]
 
         return start_idx, last_seg_idx, voice_rec
 
@@ -803,6 +833,12 @@ class StoryDocument:
 
         old_snapshot = BoxSnapshot.from_box(old_box)
         start_idx, end_idx, _ = self._get_box_record_span(old_box)
+        owned_indices = self._get_box_owned_record_indices(old_box)
+        preserved_between = [
+            self.records[i]
+            for i in range(start_idx, end_idx + 1)
+            if i not in owned_indices
+        ]
         new_records, target_kind, target_sp = self._records_from_snapshot(snapshot)
 
         # Preserve separation from preceding/following same-kind/same-speaker boxes (QW-B01)
@@ -844,7 +880,7 @@ class StoryDocument:
             if foll_kind == target_kind and foll_sp == target_sp:
                 new_records.append(Record(cmd_id=10, cmd_name="touch", args=[]))
 
-        self.records[start_idx : end_idx + 1] = new_records
+        self.records[start_idx : end_idx + 1] = preserved_between + new_records
         self.prune_removed_records()
         self._collapse_duplicate_breakers()
         self._rebuild_boxes()
@@ -866,17 +902,17 @@ class StoryDocument:
             if 0 <= idx < len(self.boxes):
                 box = self.boxes[idx]
                 snapshots.append(BoxSnapshot.from_box(box))
-                start_idx, end_idx, voice_rec = self._get_box_record_span(box)
-                for r in self.records[start_idx : end_idx + 1]:
-                    uids_to_remove.add(r.uid)
+                start_idx, end_idx, _ = self._get_box_record_span(box)
+                for r_idx in self._get_box_owned_record_indices(box):
+                    uids_to_remove.add(self.records[r_idx].uid)
 
                 # Check if immediately followed by an empty tap-breaker (cmd_id == 10 and not args)
                 if end_idx + 1 < len(self.records):
                     nxt = self.records[end_idx + 1]
                     if nxt.cmd_id == 10 and not nxt.args:
                         # Check surviving neighbor before start_idx and after end_idx+1
-                        prec_cmd = next((self.records[i] for i in range(start_idx - 1, -1, -1) if self.records[i].uid not in uids_to_remove and self.records[i].cmd_name in DEFAULT_TEXT_CMDS), None)
-                        foll_cmd = next((self.records[i] for i in range(end_idx + 2, len(self.records)) if self.records[i].uid not in uids_to_remove and self.records[i].cmd_name in DEFAULT_TEXT_CMDS), None)
+                        prec_cmd = next((self.records[i] for i in range(start_idx - 1, -1, -1) if self.records[i].uid not in uids_to_remove and self.records[i].uid not in self.removed_records and self.records[i].cmd_name in DEFAULT_TEXT_CMDS), None)
+                        foll_cmd = next((self.records[i] for i in range(end_idx + 2, len(self.records)) if self.records[i].uid not in uids_to_remove and self.records[i].uid not in self.removed_records and self.records[i].cmd_name in DEFAULT_TEXT_CMDS), None)
                         # If surviving neighbors would merge (same kind and speaker), keep the breaker
                         neighbors_would_merge = False
                         if prec_cmd and foll_cmd:
@@ -910,9 +946,10 @@ class StoryDocument:
         dest_box = self.boxes[to_index]
         dest_primary_uid = dest_box.segs[0].record.uid
 
-        # Owned span includes attached voice cue
-        start_idx, end_idx, voice_rec = self._get_box_record_span(box_to_move)
-        move_recs = self.records[start_idx : end_idx + 1]
+        # Owned records include attached voice cue + segments (never intervening staging commands)
+        start_idx, end_idx, _ = self._get_box_record_span(box_to_move)
+        owned_indices = sorted(self._get_box_owned_record_indices(box_to_move))
+        move_recs = [self.records[i] for i in owned_indices]
         move_uids = {r.uid for r in move_recs}
 
         # Check neighbors left in the gap at source
@@ -925,7 +962,7 @@ class StoryDocument:
             if prec_active.cmd_name == foll_active.cmd_name and p_sp == f_sp:
                 prec_idx = next(i for i, r in enumerate(self.records) if r.uid == prec_active.uid)
                 foll_idx = next(i for i, r in enumerate(self.records) if r.uid == foll_active.uid)
-                has_brk = any(self.records[i].cmd_id in DEFAULT_BREAKER_IDS for i in range(prec_idx + 1, foll_idx) if self.records[i].uid not in move_uids)
+                has_brk = any(self.records[i].cmd_id in DEFAULT_BREAKER_IDS for i in range(prec_idx + 1, foll_idx) if self.records[i].uid not in move_uids and self.records[i].uid not in self.removed_records)
                 if not has_brk:
                     need_gap_breaker = True
 

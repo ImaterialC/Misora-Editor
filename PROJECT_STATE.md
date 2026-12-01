@@ -1,9 +1,9 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-12-01 `STAB-W1-04` (`MAP-064`, `CQ-01`/`DEC-17`) on `v1.4.15.7` (base HEAD `d4c526a5cb5a286d6b26ddab251abf11b062b737`; post-STAB-W1-04)<br>
+**Last reconciled:** 2026-12-01 `STAB-W1-05` (`MAP-036`) on `v1.4.15.8` (base HEAD `43ad8ff96c640d799f9f7baba3da127351800c84`; post-STAB-W1-05)<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
-**Current version:** `1.4.15.7` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
+**Current version:** `1.4.15.8` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
 
 ## 1. Release and roadmap authority
 
@@ -13,17 +13,17 @@
 - **DOCS-01** (`9fa26637`) reconciled T-02 QA, Option A roadmap, and `AGENTS.md` §7 (`50 -> 54`).
 - **DOCS-02** (`8affb7c5`) is `HISTORICAL-REFERENCE` (docs-only reconciliation on `v1.4.15`, superseded as current state by `STAB-W0-01`).
 
-## 2. Verification baseline (STAB-W1-04 on `v1.4.15.7`)
+## 2. Verification baseline (STAB-W1-05 on `v1.4.15.8`)
 
-`565` discovered test methods (`countTestCases() == 565`, `+7` in `test_stab_w1_04_v2_empty_and_inject_contract`, `0` GDI handles): targeted 8-suite gate `64/64 OK` (`7/7` in `0.003s` + `57/57` in `41.843s`, `skipped=2`); monolithic `unittest discover -s tests` cleared `559` tests (`519 PASS + 35 SKIP + 3 FAIL + 2 ERROR`, `0` `Tcl_AsyncDelete`, `0` `Tk_GetPixmap`, `0` `0x80000003` aborts, `0` new regressions) before hitting Windows GDI `Fail to allocate bitmap` on trailing `test_v15_s11e_polish_splash_menu_tooltips` (which passed `9/9 OK` in `32.148s` standalone). `MAP-064` and `CQ-01` (`DEC-17` Option A1) resolved in `core/story_ast.py` and `misora.py`.
+`572` discovered test methods (`countTestCases() == 572`, `+7` in `test_stab_w1_05_ast_voice_span`, `0` GDI handles): targeted 6-suite gate `55/55 OK` (`7/7` in `0.003s` + `48/48` in `14.398s`, `skipped=2`); monolithic `unittest discover -s tests` cleared `570` tests (`530 PASS + 35 SKIP + 3 FAIL + 2 ERROR`, `0` `Tcl_AsyncDelete`, `0` `0x80000003` aborts, `0` new regressions) before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` on trailing `test_v15_s11e_polish_splash_menu_tooltips` (which passed `9/9 OK` in `35.001s` standalone). `MAP-036` resolved in `core/story_ast.py`.
 
 | Result | Count |
 |---|---:|
-| Total discovered (`countTestCases()`) | 565 |
-| Targeted 8-suite gate | `64/64 OK` (`7/7` + `57/57`, `skipped=2`) |
-| Monolithic `discover` | `559` cleared (`Fail to allocate bitmap` GDI ceiling on trailing `test_v15_s11e`, `9/9 OK` standalone) |
+| Total discovered (`countTestCases()`) | 572 |
+| Targeted 6-suite gate | `55/55 OK` (`7/7` + `48/48`, `skipped=2`) |
+| Monolithic `discover` | `570` cleared (`Fail to create pixmap with Tk_GetPixmap` GDI ceiling on trailing `test_v15_s11e`, `9/9 OK` standalone) |
 
-**565 is the total discovered count, not 565 passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
+**572 is the total discovered count, not 572 passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
 
 ### T-01, T-02, T-04 (`HISTORICAL-REFERENCE` — closed)
 
@@ -56,4 +56,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned work
 
-**Next planned work: `STAB-W1-05` (`MAP-036` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Next planned work: `STAB-W1-06` (`MAP-023`, `MAP-024`, `MAP-033`, `MAP-034`, `MAP-037` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
