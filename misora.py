@@ -25554,6 +25554,12 @@ class BatchTranslateDialog(tk.Toplevel):
         self._batch_open: bool = False
         self._close_requested: bool = False
         self._poll_job: Optional[str] = None
+        self._target_doc: Optional[Any] = None
+        self._target_doc_id: Optional[int] = None
+        self._target_file_path: Optional[Union[str, Path]] = None
+        self._target_norm_path: str = ""
+        self._applied_count: int = 0
+        self._aborted_doc_mismatch: bool = False
         self.worker_queue: queue.Queue = queue.Queue()
 
         content = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
@@ -25615,6 +25621,23 @@ class BatchTranslateDialog(tk.Toplevel):
             except Exception as exc:
                 self.app.logger.warning("MTL", f"end_batch error: {exc}")
 
+    def _is_target_doc_active(
+        self,
+        msg_norm_path: Optional[str] = None,
+        msg_doc_id: Optional[int] = None,
+    ) -> bool:
+        """Verify target document object identity and canonical path still match active document."""
+        active_doc = getattr(self.app, "current_doc", None)
+        if active_doc is None or self._target_doc is None or active_doc is not self._target_doc:
+            return False
+        expected_doc_id = self._target_doc_id if msg_doc_id is None else msg_doc_id
+        if expected_doc_id is not None and id(active_doc) != expected_doc_id:
+            return False
+        active_fp = getattr(self.app, "current_file_path", None)
+        active_norm = MisoraApp._norm_meta_path_key(active_fp) if active_fp else ""
+        expected_norm = self._target_norm_path if msg_norm_path is None else msg_norm_path
+        return active_norm == expected_norm
+
     def _schedule_poll(self):
         if self._poll_job:
             try:
@@ -25648,13 +25671,17 @@ class BatchTranslateDialog(tk.Toplevel):
             self.destroy()
 
     def destroy(self) -> None:
+        self._cancelled = True
+        self._is_running = False
+        self._end_undo_batch()
+        safe_grab_release(self)
         if getattr(self, "_poll_job", None):
             try:
                 self.after_cancel(self._poll_job)
             except Exception:
                 pass
             self._poll_job = None
-        for attr in ("var_engine", "var_scope", "var_delay"):
+        for attr in ("var_engine", "var_scope", "var_delay", "_target_doc"):
             if hasattr(self, attr):
                 setattr(self, attr, None)
         try:
@@ -25712,20 +25739,40 @@ class BatchTranslateDialog(tk.Toplevel):
         engine = MTLEngine(cfg)
         xuat_cache = getattr(self.app, "xuat_entries", None)
 
-        # Snapshot target box data on UI thread (Rule 15)
+        # Snapshot target document identity & box provenance on UI thread (Rule 15 / MAP-017)
+        target_doc = doc
+        doc_obj_id = id(target_doc)
+        target_file_path = getattr(self.app, "current_file_path", None)
+        target_norm_path = MisoraApp._norm_meta_path_key(target_file_path) if target_file_path else ""
+        self._target_doc = target_doc
+        self._target_doc_id = doc_obj_id
+        self._target_file_path = target_file_path
+        self._target_norm_path = target_norm_path
+        self._applied_count = 0
+        self._aborted_doc_mismatch = False
+
         target_inputs = [
-            (b_idx, doc.boxes[b_idx].speaker, doc.boxes[b_idx].clean_text)
+            (
+                b_idx,
+                _get_box_uid(doc.boxes[b_idx]),
+                doc.boxes[b_idx].speaker,
+                doc.boxes[b_idx].clean_text,
+                _hash_mtl_source(doc.boxes[b_idx].clean_text),
+            )
             for b_idx in targets
         ]
 
         # Begin undo batch on UI thread before worker thread starts
-        self.app.undo_journal.begin_batch(f"Batch Translate ({len(targets)} boxes)")
+        self.app.undo_journal.begin_batch(
+            f"Batch Translate ({len(targets)} boxes)",
+            file_path=str(target_file_path or ""),
+        )
         self._batch_open = True
 
         def worker():
             translated_count = 0
             try:
-                for step, (b_idx, spk, raw_text) in enumerate(target_inputs):
+                for step, (b_idx, box_uid, spk, raw_text, pre_src_hash) in enumerate(target_inputs):
                     if self._cancelled:
                         break
                     raw_clean = raw_text.strip()
@@ -25734,7 +25781,18 @@ class BatchTranslateDialog(tk.Toplevel):
                     try:
                         res = engine.translate(raw_clean, config=cfg, xuat_cache=xuat_cache)
                         translated_count += 1
-                        self.worker_queue.put(("progress", step + 1, b_idx, spk, raw_text, res))
+                        self.worker_queue.put((
+                            "progress",
+                            step + 1,
+                            b_idx,
+                            spk,
+                            raw_text,
+                            res,
+                            target_norm_path,
+                            doc_obj_id,
+                            box_uid,
+                            pre_src_hash,
+                        ))
                     except Exception as exc:
                         self.worker_queue.put(("error", step + 1, b_idx, str(exc)))
 
@@ -25753,40 +25811,151 @@ class BatchTranslateDialog(tk.Toplevel):
         done_received = False
         final_count = 0
         final_skipped = 0
+        logger = getattr(self.app, "logger", None)
         try:
             while True:
                 msg = self.worker_queue.get_nowait()
                 kind = msg[0]
                 if kind == "progress":
-                    _, step, b_idx, spk, old_tx, new_tx = msg
+                    if len(msg) >= 10:
+                        _, step, b_idx, spk, old_tx, new_tx, msg_norm_path, msg_doc_id, box_uid, pre_src_hash = msg[:10]
+                    else:
+                        _, step, b_idx, spk, old_tx, new_tx = msg[:6]
+                        msg_norm_path = self._target_norm_path
+                        msg_doc_id = self._target_doc_id
+                        box_uid = None
+                        pre_src_hash = _hash_mtl_source(old_tx)
+
+                    if not self._is_target_doc_active(msg_norm_path, msg_doc_id):
+                        if not self._aborted_doc_mismatch:
+                            self._aborted_doc_mismatch = True
+                            self._cancelled = True
+                            if logger is not None:
+                                logger.warning(
+                                    "MTL",
+                                    f"Batch translate aborted: active document changed from '{self._target_norm_path}' "
+                                    f"(doc_id={self._target_doc_id}); discarding stale result for box #{b_idx + 1}.",
+                                )
+                            self._end_undo_batch()
+                        continue
+
+                    doc = self.app.current_doc
+                    resolved_idx: Optional[int] = None
+                    if doc and box_uid is not None:
+                        resolved_idx = next(
+                            (i for i, b in enumerate(doc.boxes) if _get_box_uid(b) == box_uid),
+                            None,
+                        )
+                    elif doc and 0 <= b_idx < len(doc.boxes):
+                        resolved_idx = b_idx
+
                     if self.winfo_exists() and not self._close_requested:
                         self.progress.config(value=step)
-                        self.lbl_status.config(text=f"Translating Box {b_idx + 1} ({step} / {self.progress['maximum']})...")
-                    # Apply on main UI thread (Rule 15)
-                    doc = self.app.current_doc
-                    if doc and 0 <= b_idx < len(doc.boxes):
-                        if not self.app.is_box_locked(b_idx):
-                            # Mutate AST first (S07 / BUG-13)
+                        disp_idx = resolved_idx if resolved_idx is not None else b_idx
+                        self.lbl_status.config(
+                            text=f"Translating Box {disp_idx + 1} ({step} / {self.progress['maximum']})..."
+                        )
+
+                    if resolved_idx is None:
+                        if logger is not None:
+                            logger.warning(
+                                "MTL",
+                                f"Batch translate skipped missing box uid={box_uid} (orig idx={b_idx}).",
+                            )
+                        continue
+
+                    if self.app.is_box_locked(resolved_idx):
+                        continue
+
+                    target_box = doc.boxes[resolved_idx]
+                    if _hash_mtl_source(target_box.clean_text) != pre_src_hash:
+                        if logger is not None:
+                            logger.warning(
+                                "MTL",
+                                f"Batch translate skipped stale box #{resolved_idx + 1} (uid={box_uid}): source changed in flight.",
+                            )
+                        continue
+
+                    # Mutate AST first using live speaker & live text (S07 / BUG-13 / MAP-017)
+                    live_spk = target_box.speaker
+                    live_old_tx = target_box.clean_text
+                    old_seg_texts = (
+                        [game_to_xuat(s.text) for s in target_box.segs]
+                        if len(target_box.segs) > 1
+                        else None
+                    )
+                    try:
+                        if hasattr(self.app, "_flush_quick_edit_session"):
                             self.app._flush_quick_edit_session(sync_from_widget=False)
-                            doc.inject_box(b_idx, spk, new_tx)
+                        doc.inject_box(resolved_idx, live_spk, new_tx)
+                        post_idx = resolved_idx
+                        if box_uid is not None:
+                            found_post = next(
+                                (i for i, b in enumerate(doc.boxes) if _get_box_uid(b) == box_uid),
+                                None,
+                            )
+                            if found_post is not None:
+                                post_idx = found_post
+                        updated_box = doc.boxes[post_idx]
+                        new_seg_texts = (
+                            [game_to_xuat(s.text) for s in updated_box.segs]
+                            if len(updated_box.segs) > 1
+                            else None
+                        )
+                        applied_uid = box_uid if box_uid is not None else _get_box_uid(updated_box)
+                        try:
                             self.app.undo_journal.record(
                                 BoxEditDelta(
-                                    box_index=b_idx,
-                                    old_speaker=spk,
-                                    new_speaker=spk,
-                                    old_text=old_tx,
+                                    box_index=post_idx,
+                                    old_speaker=live_spk,
+                                    new_speaker=live_spk,
+                                    old_text=live_old_tx,
                                     new_text=new_tx,
-                                    file_path=str(self.app.current_file_path or ""),
-                                    box_uid=doc.boxes[b_idx].uid,
+                                    file_path=str(self._target_file_path or ""),
+                                    box_uid=applied_uid,
                                     source="mtl",
+                                    old_seg_texts=old_seg_texts,
+                                    new_seg_texts=new_seg_texts,
                                 )
                             )
-                            self.app._modified_boxes.add(b_idx)
+                        except Exception:
+                            try:
+                                doc.inject_box(post_idx, live_spk, live_old_tx, seg_texts=old_seg_texts)
+                            except Exception as rb_exc:
+                                if logger is not None:
+                                    logger.warning(
+                                        "MTL",
+                                        f"Batch translate rollback failed for box #{post_idx + 1} (uid={box_uid}): {rb_exc}",
+                                    )
+                            raise
+                        self.app._modified_boxes.add(post_idx)
+                        if applied_uid is not None and hasattr(self.app, "_modified_box_uids"):
+                            self.app._modified_box_uids.add(applied_uid)
+                        self._applied_count += 1
+                        if self._target_file_path:
+                            self.app._mark_document_dirty(self._target_file_path)
+                        else:
+                            self.app.is_dirty = True
+                        if applied_uid is not None and self._target_file_path and hasattr(self.app, "open_documents"):
+                            open_k = (
+                                self.app._find_open_doc_key(self._target_file_path)
+                                if hasattr(self.app, "_find_open_doc_key")
+                                else (self._target_file_path if self._target_file_path in self.app.open_documents else None)
+                            )
+                            if open_k is not None and open_k in self.app.open_documents:
+                                self.app.open_documents[open_k].setdefault("modified_box_uids", set()).add(applied_uid)
+                    except Exception as exc:
+                        if logger is not None:
+                            logger.exception(
+                                f"MTL: Batch translate failed to apply box #{resolved_idx + 1} (uid={box_uid})",
+                                exc,
+                            )
                 elif kind == "error":
                     _, step, b_idx, err_str = msg
-                    self.app.logger.warning("MTL", f"Batch translate failed on box {b_idx}: {err_str}")
+                    if logger is not None:
+                        logger.warning("MTL", f"Batch translate failed on box {b_idx}: {err_str}")
                 elif kind == "done":
-                    _, final_count, final_skipped = msg
+                    _, final_count, final_skipped = msg[:3]
                     done_received = True
                     break
         except queue.Empty:
@@ -25795,10 +25964,14 @@ class BatchTranslateDialog(tk.Toplevel):
         if done_received:
             self._is_running = False
             self._end_undo_batch()
-            if self.app.current_file_path:
-                self.app._mark_document_dirty(self.app.current_file_path)
-            self.app._dirty_state_changed()
-            self.app._update_views()
+            if self._applied_count > 0:
+                if self._target_file_path:
+                    self.app._mark_document_dirty(self._target_file_path)
+                else:
+                    self.app.is_dirty = True
+                self.app._dirty_state_changed()
+                if self._is_target_doc_active():
+                    self.app._update_views()
 
             if self._close_requested:
                 safe_grab_release(self)
@@ -25808,13 +25981,16 @@ class BatchTranslateDialog(tk.Toplevel):
 
             if self.winfo_exists():
                 self.btn_start.config(state="normal")
-                stat_txt = f"Completed: {final_count} boxes translated."
-                toast_txt = f"✓ Batch translated {final_count} boxes"
-                if final_skipped > 0:
-                    stat_txt += f" ({final_skipped} locked boxes preserved)"
-                    toast_txt += f" ({final_skipped} locked boxes preserved)"
-                self.lbl_status.config(text=stat_txt)
-                self.app.show_toast(toast_txt)
+                if self._aborted_doc_mismatch:
+                    self.lbl_status.config(text="Batch aborted: active document changed.")
+                else:
+                    stat_txt = f"Completed: {self._applied_count} boxes translated."
+                    toast_txt = f"✓ Batch translated {self._applied_count} boxes"
+                    if final_skipped > 0:
+                        stat_txt += f" ({final_skipped} locked boxes preserved)"
+                        toast_txt += f" ({final_skipped} locked boxes preserved)"
+                    self.lbl_status.config(text=stat_txt)
+                    self.app.show_toast(toast_txt)
         elif self._is_running or self._close_requested:
             self._schedule_poll()
 

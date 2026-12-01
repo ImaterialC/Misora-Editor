@@ -277,8 +277,8 @@ class TestS2DirtyContract(unittest.TestCase):
         if path in self.app.open_documents:
             self.app.open_documents[path]["dirty"] = True
 
-        # Patch write_text to raise OSError
-        with patch.object(Path, "write_text", side_effect=OSError("Disk full")):
+        # Patch write_bytes to raise OSError
+        with patch.object(Path, "write_bytes", side_effect=OSError("Disk full")):
             res = self.app.on_save()
 
         self.assertIs(type(res), bool, "on_save() must return a strict bool on failure")

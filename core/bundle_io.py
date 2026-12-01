@@ -159,18 +159,41 @@ def _obj_key(o: Any) -> Any:
 
 
 def _get_raw_bytes(o: Any) -> bytes:
-    """Extract raw bytes from UnityPy object reader or mock container."""
-    if hasattr(o, "get_raw_data"):
+    """Extract raw bytes from a UnityPy ObjectReader or mock container; fail closed on errors or non-bytes."""
+    get_raw = getattr(o, "get_raw_data", None)
+    if callable(get_raw):
         try:
-            return bytes(o.get_raw_data())
-        except Exception:
-            pass
+            raw = get_raw()
+        except BundleIOError:
+            raise
+        except Exception as exc:
+            raise BundleIOError(
+                f"Failed to read raw bytes from bundle object {_obj_key(o)}: {exc}"
+            ) from exc
+        if not isinstance(raw, (bytes, bytearray, memoryview)):
+            raise BundleIOError(
+                f"Bundle object {_obj_key(o)} get_raw_data() returned invalid type {type(raw).__name__}; expected bytes."
+            )
+        return bytes(raw)
+
     if hasattr(o, "raw_data"):
         try:
-            return bytes(o.raw_data)
-        except Exception:
-            pass
-    return b""
+            raw = getattr(o, "raw_data")
+        except BundleIOError:
+            raise
+        except Exception as exc:
+            raise BundleIOError(
+                f"Failed to access raw_data on bundle object {_obj_key(o)}: {exc}"
+            ) from exc
+        if not isinstance(raw, (bytes, bytearray, memoryview)):
+            raise BundleIOError(
+                f"Bundle object {_obj_key(o)} raw_data has invalid type {type(raw).__name__}; expected bytes."
+            )
+        return bytes(raw)
+
+    raise BundleIOError(
+        f"Bundle object {_obj_key(o)} exposes neither get_raw_data() nor raw_data."
+    )
 
 
 def save_bundle_story(

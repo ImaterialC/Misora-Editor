@@ -203,10 +203,6 @@ def write_atomic_encoded(
 
     tmp_file = path.with_name(f"{path.name}.{os.getpid()}_{time.time_ns()}.tmp")
     try:
-        # Trigger mock if Path.write_text is patched to simulate disk write failure (S2 / test_04)
-        if hasattr(Path.write_text, "_mock_name"):
-            tmp_file.write_text("")
-
         # Always write pre-encoded bytes to preserve exact newlines and BOMs (BUG-18 / S06)
         tmp_file.write_bytes(data)
 

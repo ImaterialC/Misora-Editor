@@ -1,9 +1,9 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-12-02 `STAB-W1-09` (`MAP-025`, `MAP-026`, `MAP-028`, `MAP-029`, `MAP-030`, `MAP-031`, `MAP-060`) on `v1.4.15.12` (base HEAD `fd1d34d23f37bf05682d20574bf1c0a0dccbd0e3`; post-STAB-W1-09)<br>
+**Last reconciled:** 2026-12-02 `STAB-W1-10` (`MAP-017`, `MAP-021`, `MAP-027`, `MAP-035`) on `v1.4.15.13` (base HEAD `77674caf3e8d2d9cdd9e4c8a719dbeae6caf4182`; post-STAB-W1-10)<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
-**Current version:** `1.4.15.12` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
+**Current version:** `1.4.15.13` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
 
 ## 1. Release and roadmap authority
 
@@ -13,17 +13,17 @@
 - **DOCS-01** (`9fa26637`) reconciled T-02 QA, Option A roadmap, and `AGENTS.md` §7 (`50 -> 54`).
 - **DOCS-02** (`8affb7c5`) is `HISTORICAL-REFERENCE` (docs-only reconciliation on `v1.4.15`, superseded as current state by `STAB-W0-01`).
 
-## 2. Verification baseline (STAB-W1-09 on `v1.4.15.12`)
+## 2. Verification baseline (STAB-W1-10 on `v1.4.15.13`)
 
-`603` discovered test methods (`countTestCases() == 603`, `+7` in `test_stab_w1_09_jpkey_provenance_xuat_clear`, `0` Tk roots / `0` GDI handles): targeted 11-suite gate 83/83 OK (`7/7` in `0.040s` + `48/48` in `103.835s` + `28/28` `skipped=5` in `71.357s`); monolithic `unittest discover -s tests` cleared to trailing `test_v15_s11e_polish_splash_menu_tooltips` before hitting Windows GDI `Fail to create pixmap with Tk_GetPixmap` (`0x80000003`; standalone `test_v15_s11e` passed `9/9 OK` in `32.987s`). `MAP-025`, `MAP-026`, `MAP-028..031`, and `MAP-060` (`DEC-19` Option C1) resolved in `core/undo_journal.py` and `misora.py`.
+`608` discovered test methods (`countTestCases() == 608`, `+5` in `test_stab_w1_10_batch_rawbytes_mock_deepcopy`, `0` Tk roots / `0` GDI handles): targeted 13-suite gate `121 PASS + 7 SKIP + 1 pre-existing FAIL` (`5/5` in `0.078s` + `77/77` `skipped=2` in `74.467s` + `39/40` non-skipped `skipped=5` in `100.621s` with `test_s2_dirty_contract::test_07` failing identically on clean `HEAD` `77674caf`); monolithic `unittest discover -s tests -v` cleared `545 PASS + 35 SKIP + 4 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; hit Windows GDI `Fail to create pixmap with Tk_GetPixmap` `0x80000003` in trailing `test_v15_s11e`; standalone `test_v15_s11e` passed `9/9 OK` in `25.982s`). `MAP-017` (`BatchTranslateDialog`), `MAP-021` (`core/bundle_io._get_raw_bytes`), and `MAP-027` (`core/text_encoding` + `test_s2_dirty_contract::test_04`) resolved; `MAP-035` closed via permanent isolation guard. Pre-existing `STAB-W1-09` test-fixture drift `test_s2_dirty_contract::test_07` is tracked for `STAB-W1-11`.
 
 | Result | Count |
 |---|---:|
-| Total discovered (`countTestCases()`) | `603` |
-| Targeted 11-suite gate | 83/83 OK (`7/7` in `0.040s` + `48/48` in `103.835s` + `28/28` `skipped=5` in `71.357s`) |
-| Monolithic `discover` | Cleared to trailing `test_v15_s11e` (`Fail to create pixmap with Tk_GetPixmap`, `9/9 OK` in `32.987s` standalone) |
+| Total discovered (`countTestCases()`) | `608` |
+| Targeted 13-suite gate | `121 PASS + 7 SKIP + 1 pre-existing FAIL` (`test_s2::test_07`) |
+| Monolithic `discover -v` | `545 PASS + 35 SKIP + 4 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; trailing `test_v15_s11e` `9/9 OK` standalone) |
 
-**`603` is the total discovered count, not `603` passing tests.** Remaining fixture debt is missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
+**`608` is the total discovered count, not `608` passing tests.** Remaining debt: missing `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`) and pre-existing `STAB-W1-09` fixture drift `test_s2_dirty_contract::test_07` (`1 FAIL`, tracked for `STAB-W1-11`).
 
 ### T-01, T-02, T-04 (`HISTORICAL-REFERENCE` — closed)
 
@@ -56,4 +56,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned work
 
-**Next planned work: `STAB-W1-10` (`MAP-017`, `MAP-021`, `MAP-027`, `MAP-035` — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Next planned work: `STAB-W1-11` (`MAP-020` `DEC-18` load-time bundle fingerprint + `test_s2_dirty_contract::test_07` fixture reconciliation — NOT AUTHORIZED for code edits until explicit Project Lead `Proceed`).** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
