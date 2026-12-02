@@ -2267,6 +2267,7 @@ class MisoraApp(tk.Tk):
         self._as_body_w: int = 480
         self._as_body_h: int = 68
         self._as_pool_overscan: int = 3
+        self._as_highlighted_idx: Optional[int] = None
         self._bottom_tab: str = "raw"
         self._qe_session: Optional[Dict[str, Any]] = None
         self._qe_seg_widgets: List[tk.Text] = []
@@ -9130,6 +9131,7 @@ class MisoraApp(tk.Tk):
     def _on_toggle_continuous_view(self) -> None:
         """Switch Game Display between Dialogue mode and Virtualized All Script mode (U-05 / S10)."""
         self._flush_quick_edit_session()
+        self._as_highlighted_idx = None
         if self.var_continuous_view.get():
             char_offset = 0
             try:
@@ -9882,6 +9884,7 @@ class MisoraApp(tk.Tk):
         self.current_text_obj = staged["obj"]
         self.is_bundle_file = is_bundle
         self._plain_text_content = plain_text
+        self._as_highlighted_idx = None
 
         if staged["kind"] == "cache":
             entry = staged["entry"]
@@ -10847,6 +10850,7 @@ class MisoraApp(tk.Tk):
         self._card_widgets.clear()
         if hasattr(self, "_as_visible_cards"):
             self._as_visible_cards.clear()
+        self._as_highlighted_idx = None
         if hasattr(self, "_as_slots"):
             self._as_slots.clear()
         if hasattr(self, "_as_slot_offsets"):
@@ -12553,21 +12557,28 @@ class MisoraApp(tk.Tk):
             if card.winfo_exists() and card.bound_box_idx == b_idx:
                 self._patch_as_card_header(card, b_idx)
 
-    def _set_as_active_card(self, old_idx: Optional[int], new_idx: int) -> None:
-        """Update active box highlight in-place on only the old and new visible cards (U-04)."""
+    def _sync_as_active_highlight(self, force_box0: bool = False) -> None:
+        """Enforce the single-active-card visual invariant across all visible All Script cards (MAP-040/041)."""
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+        cur_idx = getattr(self, "current_box_idx", 0)
+        target_idx: int = -1 if is_box0 else cur_idx
+
         box0 = getattr(self, "_as_box0_card", None)
         if box0 is not None and box0.winfo_exists() and self.current_doc and self.current_doc.has_metadata():
-            if old_idx == -1 or new_idx == -1:
+            if force_box0 or is_box0 or self._as_highlighted_idx in (None, -1):
                 self._bind_as_box0_card()
+
         vis_cards = getattr(self, "_as_visible_cards", {})
-        if old_idx is not None and old_idx >= 0 and old_idx != new_idx:
-            old_card = vis_cards.get(old_idx)
-            if old_card is not None and old_card.winfo_exists() and old_card.bound_box_idx == old_idx:
-                self._apply_as_card_visual_state(old_card, False)
-        if new_idx >= 0:
-            new_card = vis_cards.get(new_idx)
-            if new_card is not None and new_card.winfo_exists() and new_card.bound_box_idx == new_idx:
-                self._apply_as_card_visual_state(new_card, True)
+        for b_idx, card in list(vis_cards.items()):
+            if card is not None and card.winfo_exists() and card.bound_box_idx == b_idx:
+                is_active = (not is_box0) and (b_idx == cur_idx)
+                self._apply_as_card_visual_state(card, is_active)
+
+        self._as_highlighted_idx = target_idx
+
+    def _set_as_active_card(self, old_idx: Optional[int], new_idx: int) -> None:
+        """Update active box highlight in-place across visible cards via single data-driven sweep (MAP-040)."""
+        self._sync_as_active_highlight(force_box0=(old_idx == -1 or new_idx == -1))
 
     def _update_as_scrollbar_thumb(self, viewport_h: int) -> None:
         if not hasattr(self, "cont_scroll_y") or not self.cont_scroll_y.winfo_exists():
@@ -12591,6 +12602,7 @@ class MisoraApp(tk.Tk):
             return
         if not self.current_doc or not self._as_slots:
             self._as_visible_cards.clear()
+            self._as_highlighted_idx = None
             for card in self._as_card_pool:
                 card.bound_box_idx = None
                 card.bound_box_uid = None
@@ -12623,6 +12635,10 @@ class MisoraApp(tk.Tk):
             b0_top = self._as_slot_offsets[0]
             b0_h = self._as_slot_heights[0]
             box0 = self._ensure_as_box0_card()
+            was_box0 = (self._as_highlighted_idx == -1)
+            is_box0_now = bool(getattr(self, "is_box0_active", False))
+            if force_rebind or (is_box0_now != was_box0) or self._as_highlighted_idx is None:
+                self._bind_as_box0_card()
             if b0_top + b0_h >= top_edge and b0_top <= bot_edge:
                 self.cont_canvas.coords(box0.win_id, pad_x, int(round(b0_top - self._as_scroll_y)))
                 self.cont_canvas.itemconfigure(box0.win_id, state="normal", width=card_w, height=b0_h)
@@ -12676,6 +12692,9 @@ class MisoraApp(tk.Tk):
                 self._bind_as_pool_card(card, b_idx)
             elif force_rebind or card.bound_box_uid != _get_box_uid(self.current_doc.boxes[b_idx]):
                 self._bind_as_pool_card(card, b_idx)
+            else:
+                is_active = (not getattr(self, "is_box0_active", False)) and (b_idx == self.current_box_idx)
+                self._apply_as_card_visual_state(card, is_active)
             new_visible[b_idx] = card
             self.cont_canvas.coords(card.win_id, pad_x, int(round(s_top - self._as_scroll_y)))
             self.cont_canvas.itemconfigure(card.win_id, state="normal", width=card_w, height=s_h)
@@ -12687,6 +12706,7 @@ class MisoraApp(tk.Tk):
                 self.cont_canvas.itemconfigure(card.win_id, state="hidden")
 
         self._as_visible_cards = new_visible
+        self._as_highlighted_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
 
     def _on_as_scrollbar(self, *args: Any) -> None:
         """Scrollbar command driving virtualized All Script scroll offset."""
@@ -12842,6 +12862,7 @@ class MisoraApp(tk.Tk):
         editor_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
 
         try:
+            self._as_highlighted_idx = None
             self._card_widgets.clear()
             self._all_script_block_ranges.clear()
             self._all_script_line_to_box.clear()
@@ -14078,6 +14099,8 @@ class MisoraApp(tk.Tk):
         if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
             if hasattr(self, "_patch_as_visible_card_header"):
                 self._patch_as_visible_card_header(b_idx)
+            if hasattr(self, "_sync_as_active_highlight"):
+                self._sync_as_active_highlight()
             self._update_raw_view()
         else:
             self._update_views()
@@ -18048,6 +18071,7 @@ class MisoraApp(tk.Tk):
             self._selected_boxes.clear()
         if hasattr(self, "_reset_speaker_pin"):
             self._reset_speaker_pin(notify=False)
+        self._as_highlighted_idx = None
         if hasattr(self, "_clear_card_registry"):
             self._clear_card_registry()  # S4: prune stale card refs before view reset
         if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
@@ -18095,6 +18119,8 @@ class MisoraApp(tk.Tk):
                 if not self._save_document_entry(doc_key):
                     return False
 
+        if is_active:
+            self._as_highlighted_idx = None
         if is_active and hasattr(self, "_cancel_mtl_all_batch"):
             self._cancel_mtl_all_batch()
 

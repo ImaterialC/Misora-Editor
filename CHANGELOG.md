@@ -7,6 +7,24 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.15] — 2026-12-02 (STAB-W2-01 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`Wave 2 Start`: `T-03` / `MAP-040`, `MAP-041`), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Fixed
+- **All Script Single-Active-Card Highlight & Pool-Card Reuse (`T-03`, `MAP-040`, `MAP-041`):**
+  - Added `MisoraApp._as_highlighted_idx` visual state tracker in `misora.py` alongside `MisoraApp._sync_as_active_highlight(force_box0=False)` to enforce the single-active-card visual invariant across all visible pooled dialogue cards (`_as_visible_cards`) regardless of whether callers pre-mutate `current_box_idx` / `is_box0_active`, while refreshing `_as_box0_card` only on Box 0 transitions (`force_box0`, `is_box0`, or `_as_highlighted_idx in (None, -1)`).
+  - Updated `MisoraApp._set_as_active_card()` to delegate to `_sync_as_active_highlight(force_box0=(old_idx == -1 or new_idx == -1))`.
+  - Updated `MisoraApp._layout_as_visible_cards()` to clear `_as_highlighted_idx` on empty docs, sync `_as_box0_card` before overwriting `_as_highlighted_idx` when Box 0 active status changes (or on initial `None` / `force_rebind`), re-sync visual active state in the `else:` pool-card reuse branch (`force_rebind=False`), and keep `_as_highlighted_idx` synchronized after visible slot layout.
+  - Updated `MisoraApp.on_toggle_lock_current_box()` to call `_sync_as_active_highlight()` after patching card headers in All Script mode, and reset `_as_highlighted_idx = None` across all 6 lifecycle transitions (`_on_toggle_continuous_view`, `open_file`, `_clear_card_registry`, `_render_continuous_view`, `_reset_editor_to_empty_state`, and `close_file`).
+- **Regression Coverage (`tests/test_stab_w2_01_t03_all_script_highlight.py`):**
+  - Added 7 real-`MisoraApp` regression tests covering Pin ON/OFF navigation, `_jump_to_speaker`, index-`0` transitions, direct card clicks interleaved with navigation/Pin, Box 0 entry/exit, real canvas scroll pool-card reuse (`force_rebind=False`), lock-card clicks + structural inserts + view/open/close resets, `S15` multi-select preservation, reserved lock-slot x-position parity, and zero `_render_continuous_view()` rebuilds during navigation.
+
+### Verification
+- BOM-safe `compile()` (`encoding="utf-8-sig"`, `-W error::SyntaxWarning`) clean across `__init__.py`, `misora.py`, and `tests/test_stab_w2_01_t03_all_script_highlight.py`.
+- `countTestCases() == 623` (`+7`). Targeted suites: `test_stab_w2_01_t03_all_script_highlight` (`7/7 OK`, `11.955s`) + 6 All Script / UI / Quick Edit regression suites (`44/44 OK`, `92.762s`; `51/51 OK` total).
+- Monolithic `unittest discover -s tests -v`: `564 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; only known missing `storydata_1001005.unity3d` items in `test_s8b2_memory_guards`; hit Windows GDI `Fail to allocate bitmap` in trailing `test_v15_s11e_polish_splash_menu_tooltips.test_probe_2...`; standalone `test_v15_s11e_polish_splash_menu_tooltips` passed `9/9 OK` in `43.433s`). `T-03` remains `ACTIVE` / `MANUAL-PENDING` until Windows manual QA sign-off (`M-1..M-6`).
+
 ## [1.4.15.14] — 2026-12-02 (STAB-W1-11 — Internal Stabilization Patch, NOT a Public Release)
 - **Load-Time External Bundle Fingerprint & Authoritative Save Verification (`MAP-020`, `DEC-18` Option B1, `DEC-21` — `core/bundle_io.py`, `core/__init__.py`, `misora.py`):**
   - Added `FileFingerprint(size, mtime_ns, sha256)`, `ExternalBundleModifiedError(BundleIOError)`, single-FD 64 KiB streaming `compute_file_fingerprint()` with `fstat` stability retry, and zero-TOCTOU `load_bundle_story_with_fingerprint()` while preserving thin 4-tuple `load_bundle_story()` stamping `doc._source_fingerprint` and `BUG-04` env disposal.
