@@ -1,9 +1,9 @@
 # Misora — Project State (Layer 0 Dashboard)
 
-**Last reconciled:** 2026-12-02 `STAB-W2-01` (`T-03` / `MAP-040`, `MAP-041`) on `v1.4.15.15` (base HEAD `607d1e41265441755b441e2171a80b5e9ac936ea`; post-STAB-W2-01)<br>
+**Last reconciled:** 2026-12-02 `STAB-W2-02` (`T-08a` Open Sub-Item / `MAP-042`, `MAP-044`) on `v1.4.15.16` (base HEAD `c91c6b567c2a0206990357d3c94ad6a77d6e1b9f; post-STAB-W2-02`)<br>
 **Repository:** `ImaterialC/Misora-Editor` · **Branch:** `main`<br>
 **Historical ENV-01 baseline:** `648cb52b0fccda5e46e26eecf90e3f1dbd719a75` (ENV-01 on S11e)<br>
-**Current version:** `1.4.15.15` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
+**Current version:** `1.4.15.16` (internal stabilization; latest released `1.4.15`; root `__init__.py` is authoritative)
 
 ## 1. Release and roadmap authority
 
@@ -13,17 +13,17 @@
 - **DOCS-01** (`9fa26637`) reconciled T-02 QA, Option A roadmap, and `AGENTS.md` §7 (`50 -> 54`).
 - **DOCS-02** (`8affb7c5`) is `HISTORICAL-REFERENCE` (docs-only reconciliation on `v1.4.15`, superseded as current state by `STAB-W0-01`).
 
-## 2. Verification baseline (STAB-W2-01 on `v1.4.15.15` — Wave 2 Start)
+## 2. Verification baseline (STAB-W2-02 on `v1.4.15.16` — Wave 2 Slice 2)
 
-`623` discovered test methods (`countTestCases() == 623`, `+7` in `test_stab_w2_01_t03_all_script_highlight`, `0` Tk roots / `0` GDI handles): targeted 7-suite gate `51 PASS + 0 SKIP + 0 FAIL + 0 ERROR` (`7/7` in `11.955s` + `44/44` in `92.762s`); monolithic `unittest discover -s tests -v` cleared `564 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; hit Windows GDI `Fail to allocate bitmap` in trailing `test_v15_s11e_polish_splash_menu_tooltips`; standalone `test_v15_s11e` passed `9/9 OK` in `43.433s`). `T-03` (`MAP-040`, `MAP-041`) single-active-card visual invariant and Box 0 / pool-card reuse sync are code-fixed (`MANUAL-PENDING` Windows QA `M-1..M-6`).
+`631` discovered test methods (`countTestCases() == 631`, `+8` in `test_stab_w2_02_t08a_geometry_win64`, `0` `MisoraApp` instantiations): targeted 8-suite gate `73 PASS + 0 SKIP + 0 FAIL + 0 ERROR` (`8/8` in `0.503s` + `65/65` in `103.108s`); monolithic `unittest discover -s tests -v` cleared `571 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; hit Windows GDI `Fail to allocate bitmap` in trailing `test_v15_s11e_polish_splash_menu_tooltips`; standalone `test_v15_s11e` passed `9/9 OK` in `28.994s`). `T-08a` startup geometry / post-`deiconify()` clamping (`MAP-042`) and Win32 x64 `HMONITOR` delegation (`MAP-044`) are code-fixed (`MANUAL-PENDING` Windows QA `M-1..M-6`).
 
 | Result | Count |
 |---|---:|
-| Total discovered (`countTestCases()`) | `623` |
-| Targeted 7-suite gate | `51 PASS + 0 SKIP + 0 FAIL + 0 ERROR` |
-| Monolithic `discover -v` | `564 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; trailing `test_v15_s11e` `9/9 OK` standalone) |
+| Total discovered (`countTestCases()`) | `631` |
+| Targeted 8-suite gate | `73 PASS + 0 SKIP + 0 FAIL + 0 ERROR` |
+| Monolithic `discover -v` | `571 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; trailing `test_v15_s11e` `9/9 OK` standalone) |
 
-**`623` is the total discovered count, not `623` passing tests.** Remaining debt: missing proprietary `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
+**`631` is the total discovered count, not `631` passing tests.** Remaining debt: missing proprietary `storydata_1001005.unity3d` (`3 FAIL + 2 ERROR` in `test_s8b2_memory_guards` + `35 SKIP`).
 
 ### T-01, T-02, T-04 (`HISTORICAL-REFERENCE` — closed)
 
@@ -33,7 +33,7 @@
 
 ### Active confirmed items (`T-08a`, `T-08b`, `T-03`)
 
-- **T-08a (`BUG-UI-TOOLTIP-CLIP-01`):** `ACTIVE`. ToolTip clamping is `QA-VERIFIED` (`10/10` TDD + Windows QA `M-1..M-6 PASS` @ `215bfe8`/`8488fe1`); main-window off-screen `_deferred_restore()` / `sanitize_window_geometry()` sub-item remains open (`MAP-042`).
+- **T-08a (`BUG-UI-TOOLTIP-CLIP-01`):** `ACTIVE`. ToolTip clamping is `QA-VERIFIED` (`10/10` TDD + Windows QA `M-1..M-6 PASS` @ `215bfe8`/`8488fe1`); main-window startup geometry, post-`deiconify()` clamping & Win64 `HMONITOR` (`MAP-042`, `MAP-044`) are `CODE-FIXED / MANUAL-PENDING` (`STAB-W2-02` `8/8 PASS`, targeted `73/73 OK`; awaits Windows QA `M-1..M-6`).
 - **T-08b:** `ACTIVE` (`CONFIRMED` @ `3edf43e` + `ROOT-CAUSE: SOURCE-OBSERVED` at `minsize(980, 620)` / non-wrapping action bar, `MAP-043`).
 - **T-03 (`u-05`):** `ACTIVE` (`CONFIRMED` Windows 8 reproductions / 4 screenshots + `ROOT-CAUSE: SOURCE-OBSERVED -> CODE-FIXED / MANUAL-PENDING (STAB-W2-01)` in `_sync_as_active_highlight()` / `_layout_as_visible_cards()`; automated `7/7 PASS`, targeted `51/51 OK`; `_selected_boxes` hypothesis disproven; awaits Windows manual QA `M-1..M-6`).
 
@@ -56,4 +56,4 @@ Hard size caps: `AGENTS.md` <= 6 KiB (6144 bytes); `PROJECT_STATE.md` <= 15 KiB 
 
 ## 5. Next planned work
 
-**Wave 1 COMPLETE (`STAB-W1-01`..`STAB-W1-11`). `STAB-W2-01` (`T-03` / `MAP-040`, `MAP-041`) code-fixed & automated-verified (`MANUAL-PENDING`). Next planned work: `STAB-W2-02` (`MAP-042`, `MAP-044`) / `STAB-W2-03` (`MAP-043`, `MAP-045`, `MAP-046`) — NOT AUTHORIZED for code edits until explicit Project Lead charter & `Proceed`.** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.
+**Wave 1 COMPLETE (`STAB-W1-01`..`STAB-W1-11`). `STAB-W2-01` (`T-03` / `MAP-040`, `MAP-041`) and `STAB-W2-02` (`T-08a` open sub-item / `MAP-042`, `MAP-044`) code-fixed & automated-verified (`MANUAL-PENDING`). Next planned work: `STAB-W2-03` (`MAP-043`, `MAP-045`, `MAP-046`) — NOT AUTHORIZED for code edits until explicit Project Lead charter & `Proceed`.** Any future execution requires an exact baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, and explicit Project Lead approval.

@@ -735,30 +735,110 @@ def init_process_dpi_awareness() -> None:
                 pass
 
 
-def sanitize_window_geometry(geom_str: str, screen_w: int, screen_h: int) -> str:
-    """Validate and clamp a Tk geometry string to ensure it is within visible screen bounds (S9c)."""
+def _parse_tk_geometry(geom_str: str) -> Optional[Tuple[int, int, int, int]]:
+    """Parse a Tk geometry string WxH+X+Y (including signed +-N and legacy -N offsets) into (w, h, x, y)."""
     if not isinstance(geom_str, str) or not geom_str.strip():
-        return ""
-    m = re.match(r"^(\d+)x(\d+)([+-]\d+)([+-]\d+)$", geom_str.strip())
+        return None
+    m = re.match(
+        r"^\s*(\d+)x(\d+)(?:\+([+-]?\d+)|(-\d+))(?:\+([+-]?\d+)|(-\d+))\s*$",
+        geom_str,
+    )
     if not m:
-        return geom_str.strip()
-    w, h, x, y = int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
+        return None
+    w = int(m.group(1))
+    h = int(m.group(2))
+    if w <= 0 or h <= 0:
+        return None
+    x = int(m.group(3) if m.group(3) is not None else m.group(4))
+    y = int(m.group(5) if m.group(5) is not None else m.group(6))
+    return (w, h, x, y)
 
-    # Bound dimensions to screen limits
-    if screen_w > 0:
-        w = max(400, min(w, screen_w))
-    if screen_h > 0:
-        h = max(300, min(h, screen_h))
 
-    # Clamp x coordinate so at least 120px is within screen bounds
-    if screen_w > 0:
-        if x + 120 > screen_w or x < 0:
-            x = max(0, min(x, max(0, screen_w - w)))
+def _resolve_persistable_window_geometry(app_obj: Any) -> str:
+    """Resolve main-window geometry for persistence, keeping _saved_geometry when minimized/withdrawn/degenerate (MAP-042)."""
+    fallback = getattr(app_obj, "_saved_geometry", "")
+    fallback_str = fallback.strip() if isinstance(fallback, str) else ""
+    try:
+        state_fn = getattr(app_obj, "state", None)
+        cur_state = state_fn() if callable(state_fn) else "normal"
+    except Exception:
+        cur_state = "normal"
+    if isinstance(cur_state, str) and cur_state in ("iconic", "withdrawn"):
+        return fallback_str
+    geom_fn = getattr(app_obj, "geometry", None)
+    if not callable(geom_fn):
+        return fallback_str
+    try:
+        cur_geom = geom_fn()
+    except Exception:
+        return fallback_str
+    if not isinstance(cur_geom, str):
+        return fallback_str
+    parsed = _parse_tk_geometry(cur_geom)
+    if parsed is None:
+        return fallback_str
+    gw, gh, gx, gy = parsed
+    if gw < 200 or gh < 150 or gx <= -30000 or gy <= -30000:
+        return fallback_str
+    clean_geom = cur_geom.strip()
+    try:
+        app_obj._saved_geometry = clean_geom
+    except Exception:
+        pass
+    return clean_geom
 
-    # Clamp y coordinate so title bar (top 50px) is visible
-    if screen_h > 0:
-        if y + 50 > screen_h or y < 0:
-            y = max(0, min(y, max(0, screen_h - h)))
+
+def sanitize_window_geometry(
+    geom_str: str,
+    screen_w: int,
+    screen_h: int,
+    work_area: Optional[Tuple[int, int, int, int]] = None,
+    work_area_fn: Optional[Callable[[int, int], Tuple[int, int, int, int]]] = None,
+) -> str:
+    """Validate and clamp a Tk geometry string strictly inside monitor work-area bounds (S9c / MAP-042)."""
+    parsed = _parse_tk_geometry(geom_str)
+    if parsed is None:
+        return ""
+    w, h, x, y = parsed
+
+    resolved_wa: Optional[Tuple[int, int, int, int]] = None
+    if work_area is not None:
+        try:
+            if len(work_area) == 4:
+                wl, wt, wr, wb = (int(v) for v in work_area)
+                if wr > wl and wb > wt:
+                    resolved_wa = (wl, wt, wr, wb)
+        except (TypeError, ValueError):
+            resolved_wa = None
+
+    if resolved_wa is None and work_area_fn is not None:
+        try:
+            cand = work_area_fn(x + w // 2, y + h // 2)
+            if cand is not None and len(cand) == 4:
+                wl, wt, wr, wb = (int(v) for v in cand)
+                if wr > wl and wb > wt:
+                    resolved_wa = (wl, wt, wr, wb)
+        except Exception:
+            resolved_wa = None
+
+    if resolved_wa is None:
+        resolved_wa = (0, 0, int(screen_w), int(screen_h))
+
+    wa_left, wa_top, wa_right, wa_bottom = resolved_wa
+    wa_w = wa_right - wa_left
+    wa_h = wa_bottom - wa_top
+
+    # Clamp dimensions first (safe even if work area is smaller than 400x300)
+    if wa_w > 0:
+        w = max(min(400, wa_w), min(w, wa_w))
+    if wa_h > 0:
+        h = max(min(300, wa_h), min(h, wa_h))
+
+    # Full-containment clamp with wa_top / wa_left enforced last
+    if wa_w > 0:
+        x = max(wa_left, min(x, max(wa_left, wa_right - w)))
+    if wa_h > 0:
+        y = max(wa_top, min(y, max(wa_top, wa_bottom - h)))
 
     return f"{w}x{h}+{x}+{y}"
 
@@ -2422,15 +2502,20 @@ class MisoraApp(tk.Tk):
             self._search_poll_job = None
             self._mtl_poll_job = None
 
-            # Restore saved window geometry and view toggles (Bug #2 / S9c)
+            # Restore saved window geometry and view toggles (Bug #2 / S9c / MAP-042)
             if hasattr(self, "_saved_geometry") and self._saved_geometry:
                 try:
-                    sw = self.winfo_screenwidth()
-                    sh = self.winfo_screenheight()
-                    safe_geom = sanitize_window_geometry(self._saved_geometry, sw, sh)
-                    self.geometry(safe_geom)
-                except Exception:
-                    pass
+                    sw = int(self.winfo_screenwidth() or 1920)
+                    sh = int(self.winfo_screenheight() or 1080)
+                    safe_geom = sanitize_window_geometry(
+                        self._saved_geometry, sw, sh, work_area_fn=self._get_monitor_work_area
+                    )
+                    if safe_geom:
+                        self.geometry(safe_geom)
+                except tk.TclError as exc:
+                    self.logger.warning("UI / Theme / Config", f"Failed to apply saved window geometry: {exc}")
+                except Exception as exc:
+                    self.logger.warning("UI / Theme / Config", f"Unexpected error restoring saved window geometry: {exc}")
             if hasattr(self, "_saved_continuous_view") and hasattr(self, "var_continuous_view"):
                 if self._saved_continuous_view:
                     self.var_continuous_view.set(True)
@@ -2518,6 +2603,7 @@ class MisoraApp(tk.Tk):
                     and not getattr(self, "_caller_withdrew", False)
                 ):
                     self.deiconify()
+                self._clamp_window_to_work_area()
 
         self.after_idle(_deferred_restore)
 
@@ -2539,6 +2625,36 @@ class MisoraApp(tk.Tk):
     def deiconify(self) -> None:  # type: ignore[override]
         self._caller_withdrew = False
         super().deiconify()
+
+    def _clamp_window_to_work_area(self) -> None:
+        """Clamp a revealed normal main window strictly inside its monitor work area (MAP-042)."""
+        try:
+            if (
+                not self.winfo_exists()
+                or getattr(self, "_destroyed", False)
+                or getattr(self, "_caller_withdrew", False)
+            ):
+                return
+            if self.state() != "normal":
+                return
+            self.update_idletasks()
+            cur_geom = self.geometry()
+            parsed = _parse_tk_geometry(cur_geom)
+            if parsed is None or parsed[0] <= 1 or parsed[1] <= 1:
+                return
+            sw = int(self.winfo_screenwidth() or 1920)
+            sh = int(self.winfo_screenheight() or 1080)
+            safe_geom = sanitize_window_geometry(
+                cur_geom, sw, sh, work_area_fn=self._get_monitor_work_area
+            )
+            if safe_geom and safe_geom != cur_geom:
+                self.geometry(safe_geom)
+        except Exception as exc:
+            try:
+                if hasattr(self, "logger") and self.logger:
+                    self.logger.warning("UI / Theme / Config", f"Post-reveal geometry clamp skipped: {exc}")
+            except Exception:
+                pass
 
     def get_icon(self, name: str, size: Tuple[int, int] = (20, 20), dpi_aware: bool = False) -> Optional[tk.PhotoImage]:
         """Retrieve an illustrated icon PhotoImage bound to this MisoraApp Tk instance."""
@@ -3148,8 +3264,8 @@ class MisoraApp(tk.Tk):
                 "dnd_batch_threshold": getattr(self, "dnd_batch_threshold", 10),
                 "dnd_size_threshold_mb": getattr(self, "dnd_size_threshold_mb", 25.0),
                 "dnd_filter_binary": getattr(self, "dnd_filter_binary", True),
-                # Window geometry & view toggles (Bug #2)
-                "window_geometry": self.geometry() if hasattr(self, "geometry") else "",
+                # Window geometry & view toggles (Bug #2 / MAP-042)
+                "window_geometry": _resolve_persistable_window_geometry(self),
                 "continuous_view": bool(self.var_continuous_view.get()) if hasattr(self, "var_continuous_view") else False,
                 "sync_xuat": bool(self.var_sync_xuat.get()) if hasattr(self, "var_sync_xuat") else True,
                 "show_ngui_ribbon": bool(self.var_show_ngui_ribbon.get()) if hasattr(self, "var_show_ngui_ribbon") else getattr(self, "_saved_show_ngui_ribbon", False),
@@ -7228,41 +7344,16 @@ class MisoraApp(tk.Tk):
         self._refresh_speaker_autocomplete()
 
     def _get_monitor_work_area(self, x: int, y: int) -> Tuple[int, int, int, int]:
-        """Return (work_left, work_top, work_right, work_bottom) for the monitor containing (x, y)."""
-        if sys.platform == "win32" and hasattr(ctypes, "windll"):
-            try:
-                class _RECT(ctypes.Structure):
-                    _fields_ = [
-                        ("left", ctypes.c_long),
-                        ("top", ctypes.c_long),
-                        ("right", ctypes.c_long),
-                        ("bottom", ctypes.c_long),
-                    ]
-
-                class _MONITORINFO(ctypes.Structure):
-                    _fields_ = [
-                        ("cbSize", ctypes.c_ulong),
-                        ("rcMonitor", _RECT),
-                        ("rcWork", _RECT),
-                        ("dwFlags", ctypes.c_ulong),
-                    ]
-
-                pt = wintypes.POINT(int(x), int(y))
-                hmon = ctypes.windll.user32.MonitorFromPoint(pt, 2)  # MONITOR_DEFAULTTONEAREST = 2
-                if hmon:
-                    mi = _MONITORINFO()
-                    mi.cbSize = ctypes.sizeof(_MONITORINFO)
-                    if ctypes.windll.user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
-                        r = mi.rcWork
-                        return (int(r.left), int(r.top), int(r.right), int(r.bottom))
-            except Exception:
-                pass
+        """Return (work_left, work_top, work_right, work_bottom) for the monitor containing (x, y) (MAP-044)."""
         try:
-            sw = int(self.winfo_screenwidth() or 1920)
-            sh = int(self.winfo_screenheight() or 1080)
+            return _get_work_area(int(x), int(y), fallback_widget=self)
         except Exception:
-            sw, sh = 1920, 1080
-        return (0, 0, sw, sh)
+            try:
+                sw = int(self.winfo_screenwidth() or 1920)
+                sh = int(self.winfo_screenheight() or 1080)
+            except Exception:
+                sw, sh = 1920, 1080
+            return (0, 0, sw, sh)
 
     def _refresh_speaker_autocomplete(self) -> None:
         """Populate and position the speaker autocomplete listbox for current filter text."""

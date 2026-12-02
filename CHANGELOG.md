@@ -7,6 +7,26 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.16] — 2026-12-02 (STAB-W2-02 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`Wave 2 Slice 2`: `T-08a` open sub-item / `MAP-042`, `MAP-044`), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Fixed
+- **Main-Window Geometry Clamping & Minimized/Degenerate Prefs Guard (`T-08a` Open Sub-Item, `MAP-042`):**
+  - Added `_parse_tk_geometry()` in `misora.py` to parse signed `+-N` and legacy `-N` Tk geometry offsets safely (returning `None` on empty/malformed/zero-dim inputs), and updated `sanitize_window_geometry()` with backward-compatible `work_area` / `work_area_fn` center-point `(x + w // 2, y + h // 2)` monitor selection, small-work-area dimension clamping, full-containment `(x, y)` bounds with `wa_top`/`wa_left` enforced last, and strict `f"{w}x{h}+{x}+{y}"` Tk formatting.
+  - Updated `MisoraApp.__init__` saved geometry restoration to pass `work_area_fn=self._get_monitor_work_area`, guard empty strings, and log `tk.TclError`/unexpected restore failures cleanly.
+  - Added `MisoraApp._clamp_window_to_work_area()` invoked at the end of `_deferred_restore()` `finally:` after splash dismissal and reveal (strictly guarded on `winfo_exists()`, `not _destroyed`, `not _caller_withdrew`, `state() == "normal"`, and non-degenerate live `geometry()`), keeping caller overrides intact.
+  - Added `_resolve_persistable_window_geometry()` used by `MisoraApp._save_user_prefs()` so `iconic` (`-32000,-32000`), `withdrawn`, or degenerate (`< 200x150`) states preserve `self._saved_geometry` rather than overwriting config.
+- **Win32 x64 `HMONITOR` Prototype Safety (`MAP-044`):**
+  - Updated `MisoraApp._get_monitor_work_area()` to delegate to `_get_work_area(int(x), int(y), fallback_widget=self)` (removing untyped `ctypes.windll.user32` calls) while preserving its never-raise fallback contract and leaving `_get_work_area()`'s `ArgumentError` propagation unchanged.
+- **Regression Coverage (`tests/test_stab_w2_02_t08a_geometry_win64.py`):**
+  - Added 8 isolated low-GDI tests (`0` `MisoraApp` instantiations) covering signed `+-N`/`-N` parsing, full-containment & small-work-area clamping, multi-monitor center selection & disconnected recovery, legacy 3-arg `S9c` compatibility, 64-bit `HMONITOR > 2**32` round-trip, `_clamp_window_to_work_area()` guards, bare withdrawn `tk.Tk()` round-trip, and `_save_user_prefs()` geometry preservation.
+
+### Verification
+- BOM-safe `compile()` (`encoding="utf-8-sig"`, `-W error::SyntaxWarning`) clean across `__init__.py`, `misora.py`, and `tests/test_stab_w2_02_t08a_geometry_win64.py`; `countTestCases() == 631` (`+8`).
+- Targeted 8-suite gate: `73 PASS + 0 SKIP + 0 FAIL + 0 ERROR` (`8/8` in `0.503s` + `65/65` in `103.108s`).
+- Monolithic `unittest discover -s tests -v`: `571 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; only known missing `storydata_1001005.unity3d` fixture items in `test_s8b2_memory_guards`; hit Windows GDI `Fail to allocate bitmap` in trailing `test_v15_s11e_polish_splash_menu_tooltips.test_probe_2...`; standalone `test_v15_s11e_polish_splash_menu_tooltips` passed `9/9 OK` in `28.994s`). `T-08a` remains `ACTIVE / MANUAL-PENDING` until Windows dual-monitor/DPI manual QA sign-off (`M-1..M-6`).
+
 ## [1.4.15.15] — 2026-12-02 (STAB-W2-01 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific 4-part internal stabilization increment (`Wave 2 Start`: `T-03` / `MAP-040`, `MAP-041`), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
