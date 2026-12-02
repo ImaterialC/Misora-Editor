@@ -118,62 +118,22 @@ misora.bat "C:\Gacha\PriconneRe-TL\src\BepInEx\Translation\en\RedirectedResource
 
 ```
 Misora-Editor/
-├── assets/
-│   ├── banner.jpg                      # Readme header banner
-│   ├── misora_chibi.png                # Chibi mascot artwork
-│   ├── icons/                          # Section header icons & Twemoji assets
-│   ├── Splash_1.jpg ... Splash_8.jpg   # Application splash art gallery
-│   ├── icon.py                         # Character theme palette, icons & bounded caching
-│   └── splash.py                       # Single-process splash boot window with version introspection
-├── core/
-│   ├── __init__.py                     # Package exports
-│   ├── bundle_io.py                    # In-memory UnityPy bundle loader, atomic repacker & cycle cleanup
-│   ├── logger.py                       # Category-filtered asynchronous queue logger
-│   ├── mtl_engine.py                   # DeepL, Local LLM translation & DPAPI credentials
-│   ├── ngui_tags.py                    # Central NGUI rich-text patterns, gradients, TagMasker & length metrics
-│   ├── script_codec.py                 # Clean Story Interchange Format (CSIF v1) parser & serializer
-│   ├── search_engine.py                # Multi-scope search engine with NFKC Japanese combining character normalization
-│   ├── security.py                     # Windows DPAPI encryption & secret redaction
-│   ├── story_ast.py                    # AST parser, Box projection model & byte-exact codec
-│   ├── text_encoding.py                # Strict multi-encoding detection (UTF-8, UTF-16, CP932)
-│   ├── undo_journal.py                 # Multi-level transactional undo/redo journal with per-file revision stacks
-│   └── xunity_sync.py                  # Bi-directional sync for XUAT translation dictionaries
-├── tests/                              # 23 automated test suites (234 unit tests; storydata_1001005.unity3d fixture & local docs/ excluded via .gitignore)
-│   ├── test_misora_core.py             # Core AST, binary, search, and sync tests
-│   ├── test_misora_ui_integration.py   # UI integration, Box 0, DnD, and editing tests
-│   ├── test_phase1_manual_verification.py # Page and Continuous view verified workflows
-│   ├── test_phase2_required.py         # GUI-level required tests
-│   ├── test_phase3_performance_config.py # Startup, lazy-load, async logger, config tests
-│   ├── test_phase4_import_export_preview.py # Import/export, paste preview, tooltip, version tests
-│   ├── test_phase5_mtl_security_preview.py # NGUI tag, DPAPI, TLS verify, DeepL usage, lock tests
-│   ├── test_script_codec.py            # CSIF codec unit tests
-│   ├── test_s1_open_file_safety.py     # Staged open-file & multi-format tests
-│   ├── test_s2_dirty_contract.py       # Per-document dirty contract tests
-│   ├── test_s3_document_close.py       # Clean close & dirty lifecycle tests
-│   ├── test_s4_view_model_sync.py      # Dynamic view & ribbon synchronization tests
-│   ├── test_s5_bulk_replace_safety.py  # Atomic bulk replace & transaction rollback tests
-│   ├── test_s6_threading_decoupling.py # Background search & worker thread queue tests
-│   ├── test_s7_undo_speaker_safety.py  # Speaker commit & undo integrity tests
-│   ├── test_s8a_dialog_grab_safety.py  # Modal dialog grab & lifecycle safety tests
-│   ├── test_s8b1_notification_manager.py # Status bar & toast notification tests
-│   ├── test_s8b2_memory_guards.py      # Asset disposal & memory leak tests
-│   ├── test_s8b3_encoding_detection.py # Encoding detection, BOM & CP932 fallback tests
-│   ├── test_s8b4_ui_polishing.py       # Dock collapse, DPI & tooltip tests
-│   ├── test_s9a_search_unicode.py      # Japanese Unicode & combining character search tests
-│   ├── test_s9b_replace_all_bundle_safety.py # Bundle replace-all extraction & undo tests
-│   └── test_s9c_workspace_safety.py    # Workspace protection, geometry & undo isolation tests
-├── .gitattributes                      # Git line ending and binary attributes
-├── .gitignore                          # Git exclude rules
-├── CHANGELOG.md                        # Project version changelog & release notes
-├── LICENSE                             # MIT License
-├── misora.bat                          # Windows launcher with Python auto-detect
-├── misora.py                           # Main Tkinter dual-view story editor GUI
-├── misora_config.default.json          # Default configuration template
-├── PROJECT_STATE.md                    # Comprehensive project state, defect ledger & roadmap
-├── README.md                           # Standalone project documentation
-├── register_association.bat            # Register .unity3d file association
-├── requirements.txt                    # Python dependencies (UnityPy>=1.20.0, Pillow>=10.0.0)
-└── unregister_association.bat          # Remove .unity3d file association
+├── assets/                 # Icons, preview frames, splash artwork
+├── core/                   # Story AST/codec, bundle IO, workspace, search, undo, XUAT, MTL, security
+├── docs/
+│   ├── ai/                 # Context router + migration provenance
+│   ├── architecture/       # Generated AST symbol index
+│   ├── specs/              # Current technical contracts
+│   ├── project/            # Issues, decisions, test debt, deferrals, roadmap, milestones, ledger index
+│   ├── research/           # Post-T-04 audit findings (MAP/CQ)
+│   └── archive/            # Closed issue history and immutable snapshots
+├── tests/                  # Core, UI, lifecycle, serialization, and stabilization suites
+├── tools/                  # Read-only symbol-index generator
+├── CHANGELOG.md            # Version/stabilization chronology
+├── PROJECT_STATE.md        # Compact current-state dashboard
+├── AGENTS.md               # AI operating contract
+├── README.md               # User-facing documentation
+└── misora.py               # Tkinter application entry point (current monolith)
 ```
 
 ---
