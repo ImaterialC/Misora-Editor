@@ -2672,18 +2672,24 @@ class MisoraApp(tk.Tk):
                 break
         return ""
 
-    def safe_clipboard_set(self, text: str) -> None:
-        """Write text to clipboard with retry on TclError (AGENTS.md Rule 14)."""
+    def safe_clipboard_set(self, text: str) -> bool:
+        """Write text to clipboard with retry on TclError; return True on success, False on failure."""
+        last_exc: Optional[BaseException] = None
         for _ in range(5):
             try:
                 self.clipboard_clear()
                 self.clipboard_append(text)
                 self.update_idletasks()
-                return
-            except tk.TclError:
+                return True
+            except tk.TclError as exc:
+                last_exc = exc
                 time.sleep(0.05)
-            except Exception:
+            except Exception as exc:
+                last_exc = exc
                 break
+        if getattr(self, "logger", None):
+            self.logger.warning("Clipboard", f"safe_clipboard_set failed after retries: {last_exc}")
+        return False
 
     # -------------------------------------------------------------------------
     # Global Exception Hooks & Exit Lifecycle
@@ -6659,7 +6665,10 @@ class MisoraApp(tk.Tk):
             "entry_editor"
         )
         self.entry_box0_title.pack(side="left", fill="x", expand=True)
-        self.entry_box0_title.bind("<KeyRelease>", lambda e: self._on_box0_metadata_edited())
+        self.entry_box0_title.bind(
+            "<KeyRelease>",
+            lambda e: self._on_box0_metadata_edited() if getattr(self, "is_box0_active", False) else False,
+        )
 
         row_sub = self._tag_role(tk.Frame(self.panel_box0_metadata, bg=t["bg_panel"]), "panel")
         row_sub.pack(fill="x", padx=4, pady=3)
@@ -6690,7 +6699,10 @@ class MisoraApp(tk.Tk):
             "entry_editor"
         )
         self.entry_box0_subtitle.pack(side="left", fill="x", expand=True)
-        self.entry_box0_subtitle.bind("<KeyRelease>", lambda e: self._on_box0_metadata_edited())
+        self.entry_box0_subtitle.bind(
+            "<KeyRelease>",
+            lambda e: self._on_box0_metadata_edited() if getattr(self, "is_box0_active", False) else False,
+        )
 
         row_sum_hdr = self._tag_role(tk.Frame(self.panel_box0_metadata, bg=t["bg_panel"]), "panel")
         row_sum_hdr.pack(fill="x", padx=4, pady=(6, 2))
@@ -6737,7 +6749,10 @@ class MisoraApp(tk.Tk):
         )
         self.txt_box0_summary.pack(fill="both", expand=True, padx=4, pady=(0, 4))
         self._configure_editor_rich_tags(self.txt_box0_summary, d_fam, d_sz)
-        self.txt_box0_summary.bind("<KeyRelease>", lambda e: self._on_box0_metadata_edited())
+        self.txt_box0_summary.bind(
+            "<KeyRelease>",
+            lambda e: self._on_box0_metadata_edited() if getattr(self, "is_box0_active", False) else False,
+        )
         self.txt_box0_summary.bind("<Control-z>", lambda e: self._shortcut_undo())
         self.txt_box0_summary.bind("<Control-y>", lambda e: self._shortcut_redo())
         self.txt_box0_summary.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
@@ -9323,9 +9338,18 @@ class MisoraApp(tk.Tk):
 
     def _get_active_text_widget(self) -> Optional[tk.Text]:
         """Resolve the currently active or focused Text widget safely without aliasing (Rule 3)."""
+        box0_summary = getattr(self, "txt_box0_summary", None)
+        box0_visible = bool(
+            getattr(self, "is_box0_active", False)
+            and (not getattr(self, "var_continuous_view", None) or not self.var_continuous_view.get())
+            and (not hasattr(self, "panel_box0_metadata") or self._is_widget_packed(self.panel_box0_metadata))
+        )
         focused = self.focus_get()
         if isinstance(focused, tk.Text):
-            return focused
+            if focused == box0_summary and not box0_visible:
+                focused = None
+            else:
+                return focused
         if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
             if getattr(self, "is_box0_active", False) and hasattr(self, "_card_widgets") and -1 in self._card_widgets:
                 card_txt = self._card_widgets[-1].get("txt")
@@ -9736,6 +9760,59 @@ class MisoraApp(tk.Tk):
     # -------------------------------------------------------------------------
     # Document Loading & Box Display (Page Mode + Continuous Stream Mode)
     # -------------------------------------------------------------------------
+    def _clear_hidden_box0_widgets(self) -> None:
+        """Clear stale Box 0 widgets and move focus off them when Box 0 is hidden/inactive (T-15)."""
+        if hasattr(self, "var_box0_title"):
+            try:
+                self.var_box0_title.set("")
+            except Exception:
+                pass
+        if hasattr(self, "var_box0_subtitle"):
+            try:
+                self.var_box0_subtitle.set("")
+            except Exception:
+                pass
+        txt_sum = getattr(self, "txt_box0_summary", None)
+        if txt_sum is not None:
+            try:
+                if txt_sum.winfo_exists():
+                    txt_sum.delete("1.0", tk.END)
+            except Exception:
+                pass
+        try:
+            self._update_box0_char_counter()
+        except Exception:
+            pass
+        box0_widgets = tuple(
+            w for w in (
+                getattr(self, "entry_box0_title", None),
+                getattr(self, "entry_box0_subtitle", None),
+                txt_sum,
+            )
+            if w is not None
+        )
+        if box0_widgets:
+            try:
+                focused = self.focus_get()
+            except Exception:
+                focused = None
+            if focused in box0_widgets:
+                target_w = None
+                if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
+                    dlg_w = getattr(self, "txt_dialogue", None)
+                    try:
+                        if dlg_w is not None and dlg_w.winfo_exists() and str(dlg_w.cget("state")) != "disabled":
+                            target_w = dlg_w
+                    except Exception:
+                        target_w = None
+                try:
+                    if target_w is not None:
+                        target_w.focus_set()
+                    else:
+                        self.focus_set()
+                except Exception:
+                    pass
+
     def _flush_active_widget(self) -> bool:
         """Explicitly resolve the active editor widget and commit any pending edits (S1/S3).
 
@@ -9982,6 +10059,16 @@ class MisoraApp(tk.Tk):
             self.is_dirty = bool(entry.get("dirty", False))
             self.current_box_idx = int(entry.get("current_box_idx", 0))
             self.is_box0_active = bool(entry.get("is_box0_active", False))
+            raw_sel = entry.get("selected_boxes", set())
+            if isinstance(raw_sel, (set, list, tuple)):
+                doc_len = len(doc.boxes) if (doc is not None and getattr(doc, "boxes", None)) else 0
+                has_meta = bool(doc is not None and callable(getattr(doc, "has_metadata", None)) and doc.has_metadata())
+                self._selected_boxes = {
+                    int(i) for i in raw_sel
+                    if isinstance(i, int) and ((i == -1 and has_meta) or (0 <= i < doc_len))
+                }
+            else:
+                self._selected_boxes = set()
             self._locked_box_uids = set(entry.get("locked_box_uids", set()))
             self._modified_box_uids = set(entry.get("modified_box_uids", set()))
             self._original_jp_by_uid = dict(entry.get("original_jp_by_uid", {}))
@@ -9993,6 +10080,7 @@ class MisoraApp(tk.Tk):
         else:
             self.current_box_idx = 0
             self.is_box0_active = False
+            self._selected_boxes = set()
             self.is_dirty = staged["dirty"]
             self._locked_box_uids = set()
             self._modified_box_uids = set()
@@ -10005,9 +10093,12 @@ class MisoraApp(tk.Tk):
             if staged_cache is not None:
                 staged_cache["current_box_idx"] = 0
                 staged_cache["is_box0_active"] = False
+                staged_cache["selected_boxes"] = set()
                 staged_cache["locked_box_uids"] = set()
                 staged_cache["modified_box_uids"] = set()
                 staged_cache["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+        if not self.is_box0_active and hasattr(self, "_clear_hidden_box0_widgets"):
+            self._clear_hidden_box0_widgets()
 
         if staged["kind"] != "cache":
             # Dispose prior UnityPy environment and prune prior caches BEFORE registering new JP keys (MAP-028 / MAP-029)
@@ -10140,6 +10231,9 @@ class MisoraApp(tk.Tk):
         compiled = self.var_preview_compiled.get()
 
         if not self.current_doc:
+            if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
+                self.panel_box0_metadata.pack_forget()
+            self._clear_hidden_box0_widgets()
             self._hide_dialogue_preview_and_restore_editor()
             self._clear_card_registry()  # S4: prune stale card refs on plain-text / empty state
             self.speaker_var.set("")
@@ -10180,6 +10274,9 @@ class MisoraApp(tk.Tk):
             return
 
         if not self.current_doc.boxes:
+            if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
+                self.panel_box0_metadata.pack_forget()
+            self._clear_hidden_box0_widgets()
             self._hide_dialogue_preview_and_restore_editor()
             self.speaker_var.set("")
             self.lbl_voice_cue.config(text="")
@@ -10247,6 +10344,7 @@ class MisoraApp(tk.Tk):
 
         if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
             self.panel_box0_metadata.pack_forget()
+        self._clear_hidden_box0_widgets()
         if compiled and not self.var_continuous_view.get():
             if hasattr(self, "clean_editor_row") and self._is_widget_packed(self.clean_editor_row):
                 self.clean_editor_row.pack_forget()
@@ -11076,7 +11174,10 @@ class MisoraApp(tk.Tk):
 
         self._commit_widget_edit()
         csif_text = serialize(self.current_doc, scope="all", include_metadata="auto")
-        self.safe_clipboard_set(csif_text)
+        if self.safe_clipboard_set(csif_text) is False:
+            self.show_toast("Failed to copy script to clipboard", is_error=True)
+            self.set_status("Failed to copy script to clipboard (OS clipboard busy).", is_error=True)
+            return
         box_count = len(self.current_doc.boxes)
         self.show_toast(f"📋 Copied {box_count} boxes (CSIF format)")
         self.lbl_status.config(text=f"Copied script ({box_count} boxes in CSIF format) to clipboard")
@@ -11596,13 +11697,28 @@ class MisoraApp(tk.Tk):
             self.show_toast("No story document loaded")
             return
         self._commit_widget_edit()
-        targets = sorted(self._selected_boxes) if self._selected_boxes else [self.current_box_idx]
+        sel_set = set(getattr(self, "_selected_boxes", set()) or ())
+        targets = sorted(sel_set) if sel_set else [self.current_box_idx]
         targets = [idx for idx in targets if 0 <= idx < len(self.current_doc.boxes)]
         if not targets:
+            if -1 in sel_set and self.current_doc.has_metadata():
+                meta_csif = serialize(self.current_doc, scope="metadata", include_metadata=True)
+                if meta_csif:
+                    if self.safe_clipboard_set(meta_csif) is False:
+                        self.show_toast("Failed to copy Box 0 metadata to clipboard", is_error=True)
+                        self.set_status("Failed to copy Box 0 metadata (OS clipboard busy).", is_error=True)
+                        return
+                    self._box_clipboard = []
+                    self._box_clipboard_jp_keys = None
+                    self._box_clipboard_text = meta_csif
+                    self.show_toast("📋📦 Copied Box 0 metadata (CSIF)")
+                    self.lbl_status.config(text="Copied Box 0 metadata in CSIF format to clipboard")
+                    return
+            self.show_toast("No dialogue boxes selected to copy")
             return
 
         include_meta = "auto"
-        if getattr(self, "is_box0_active", False) or (-1 in getattr(self, "_selected_boxes", set())):
+        if getattr(self, "is_box0_active", False) or (-1 in sel_set):
             include_meta = True
 
         csif_str = serialize(
@@ -11612,6 +11728,11 @@ class MisoraApp(tk.Tk):
             include_metadata=include_meta
         )
 
+        if self.safe_clipboard_set(csif_str) is False:
+            self.show_toast("Failed to copy box(es) to clipboard", is_error=True)
+            self.set_status("Failed to copy box(es) to clipboard (OS clipboard busy).", is_error=True)
+            return
+
         self._box_clipboard = [BoxSnapshot.from_box(self.current_doc.boxes[idx]) for idx in targets]
         orig_jp_map = getattr(self, "_original_jp_by_uid", {}) or {}
         self._box_clipboard_jp_keys = [
@@ -11619,7 +11740,6 @@ class MisoraApp(tk.Tk):
             for idx in targets
         ]
         self._box_clipboard_text = csif_str
-        self.safe_clipboard_set(csif_str)
         self.show_toast(f"📋📦 Copied {len(targets)} box(es) (CSIF)")
         self.lbl_status.config(text=f"Copied {len(targets)} box(es) in CSIF format to clipboard")
 
@@ -13872,9 +13992,14 @@ class MisoraApp(tk.Tk):
             )
         )
         if is_box0:
-            if self._on_box0_metadata_edited():
-                self._dirty_state_changed()
-            self._update_box0_char_counter()
+            if (
+                getattr(self, "is_box0_active", False)
+                and (not getattr(self, "var_continuous_view", None) or not self.var_continuous_view.get())
+                and (not hasattr(self, "panel_box0_metadata") or self._is_widget_packed(self.panel_box0_metadata))
+            ):
+                if self._on_box0_metadata_edited():
+                    self._dirty_state_changed()
+                self._update_box0_char_counter()
             return
 
         # 2. Speaker Entry
@@ -14018,6 +14143,12 @@ class MisoraApp(tk.Tk):
     def _on_box0_metadata_edited(self) -> bool:
         """Triggered on keystroke when editing Episode Title, Subtitle, or Synopsis in Box 0. Returns True if mutated (BUG-30)."""
         if not self.current_doc or not self.current_doc.has_metadata():
+            return False
+        if not getattr(self, "is_box0_active", False):
+            return False
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            return False
+        if hasattr(self, "panel_box0_metadata") and not self._is_widget_packed(self.panel_box0_metadata):
             return False
         self._flush_quick_edit_session()
         meta = self.current_doc.get_metadata()
@@ -15374,6 +15505,7 @@ class MisoraApp(tk.Tk):
         entry = self.open_documents[cur_p]
         entry["current_box_idx"] = getattr(self, "current_box_idx", 0)
         entry["is_box0_active"] = getattr(self, "is_box0_active", False)
+        entry["selected_boxes"] = set(getattr(self, "_selected_boxes", set()))
         entry["locked_box_uids"] = set(getattr(self, "_locked_box_uids", set()))
         entry["modified_box_uids"] = set(getattr(self, "_modified_box_uids", set()))
         if hasattr(self, "_original_jp_by_uid"):
@@ -18164,6 +18296,8 @@ class MisoraApp(tk.Tk):
         self._original_jp_by_uid = {}
         if hasattr(self, "_selected_boxes") and isinstance(self._selected_boxes, set):
             self._selected_boxes.clear()
+        if hasattr(self, "_clear_hidden_box0_widgets"):
+            self._clear_hidden_box0_widgets()
         if hasattr(self, "_reset_speaker_pin"):
             self._reset_speaker_pin(notify=False)
         self._as_highlighted_idx = None
@@ -19625,8 +19759,10 @@ class MisoraApp(tk.Tk):
             _, box = active
             text = box.clean_text or ""
         if text:
-            self.safe_clipboard_set(text)
-            self.show_toast(f"Copied active box text to clipboard — opened {engine_name}")
+            if self.safe_clipboard_set(text) is False:
+                self.show_toast(f"Clipboard busy — opened {engine_name}", is_error=True)
+            else:
+                self.show_toast(f"Copied active box text to clipboard — opened {engine_name}")
         else:
             self.show_toast(f"No active box text — opened {engine_name}")
         try:
@@ -20786,7 +20922,10 @@ class MisoraApp(tk.Tk):
         lines.append(csif_body)
 
         full_prompt = "\n".join(lines)
-        self.safe_clipboard_set(full_prompt)
+        if self.safe_clipboard_set(full_prompt) is False:
+            self.show_toast("Failed to copy AI prompt to clipboard", is_error=True)
+            self.set_status("Failed to copy AI prompt to clipboard (OS clipboard busy).", is_error=True)
+            return
         box_count = len(self.current_doc.boxes)
         self.show_toast(f"📋 Copied AI prompt for {box_count} boxes (CSIF)")
         self.lbl_status.config(text=f"Copied AI prompt ({box_count} boxes in CSIF) to clipboard")

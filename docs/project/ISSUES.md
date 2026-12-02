@@ -1,6 +1,6 @@
 # Current Issue Ledger
 
-**Snapshot:** `v1.4.15.17` (`main@84da761cd5133a89e82fb72224a1e01f6ea15b60` code) · 2026-12-03 Wave 2 QA closeout & backlog triage.
+**Snapshot:** `v1.4.15.18` (`STAB-W2-04`, base `main@c15b2b651d08fe4a1a0ee8220f5b70415d8f0e4b`) · 2026-12-03 `T-15` code-fix + `T-16` source audit.
 **Owner:** Canonical record for active bugs, prioritized proposals, and pending manual QA. Closed bugs (`T-01..T-04`, `T-08a`), research findings, test debt, deferrals, and milestones live in separate ledgers.
 
 ## Evidence and lifecycle
@@ -12,8 +12,8 @@
 
 | ID | Priority | Legacy / Note ref | Evidence | Lifecycle | Description / closure criteria |
 |---|---|---|---|---|---|
-| **T-15** | **P1** | `ITEM-02` (reported on `v1.4.15.11`) | `REPORTED` + `NEEDS-REPRO` | `ACTIVE` | **External Copy/Paste & file switch corrupts metadata / copies boxes from previous file into active file.** Repro steps reported by Project Lead: (1) open file/project A, Copy All Box including Box 0 (metadata); (2) paste into website/Notepad outside Misora; (3) switch to file/project B, Copy All Box including Box 0; (4) paste into website/Notepad while Misora window is inactive -> boxes from previous project A end up copied into current project B and corrupt metadata. **Action:** reproduce on live `v1.4.15.17` and trace clipboard/focus/active-doc handlers before patching. |
-| **T-16** | **P2** | `ITEM-05` (reported on `v1.4.15.11`) | `REPORTED` + `NEEDS-REPRO` | `ACTIVE` | **Spurious XUAT low-character-count info popup on Save (intermittent).** When saving, an unrelated popup occasionally reports that a XUAT translation has too few characters. **Action:** audit all popup/warning call sites on `on_save` / XUAT sync paths and reproduce on `v1.4.15.17`. |
+| **T-15** | **P1** | `ITEM-02` (reported on `v1.4.15.11`) | `CONFIRMED` -> `CODE-FIXED / MANUAL-PENDING` (`STAB-W2-04`) | `ACTIVE` | **External Copy/Paste & file switch corrupts metadata / copies boxes from previous file into active file.** Live `v1.4.15.17` probe confirmed: (a) `open_file()` / `_update_views()` left `txt_box0_summary` focused & populated with File A metadata when hiding Box 0, causing `_get_active_text_widget()` -> `_commit_widget_edit()` -> `_on_box0_metadata_edited()` on Copy to overwrite File B metadata; (b) `_selected_boxes` leaked across `open_file()`; (c) `on_box_copy()` silently returned on `{-1}` and `safe_clipboard_set()` swallowed `TclError`. Fixed in `STAB-W2-04` (`v1.4.15.18`); pending Windows Manual QA `M-1..M-5`. |
+| **T-16** | **P2** | `ITEM-05` (reported on `v1.4.15.11`) | `REPORTED` + `NEEDS-REPRO` (`NOT-FOUND` in `v1.4.15.11` & `v1.4.15.17`) | `ACTIVE` | **Spurious XUAT low-character-count info popup on Save (intermittent).** Exhaustive read-only audit on `v1.4.15.17` (`c15b2b65`) & `v1.4.15.11` (`fd1d34d`) found zero low-char popups on `on_save()`, `_save_document_entry()`, `_sync_modified_boxes_to_xuat()`, or `core/xunity_sync.py` (only `XUAT Translation Conflict` askyesno on C1 conflict; `MIN_UNIQUE_RIGHT_SIDE_CHARS = 6` in `core/xuat_cleanup.py` only populates the `XuatCleanupDialog` Treeview `Classification Reason` cell). Zero code changes made; awaiting Project Lead screenshot, verbatim popup text, or log excerpt. |
 | **T-08b** | **P2** | split from `T-08` (`MAP-043`) | `CONFIRMED` + `PARTIAL-QA` (`STAB-W2-03`) | `ACTIVE` | **Snapped half-screen layout (`~960px` / `768px` @ 125% DPI).** `STAB-W2-03` (`v1.4.15.17`) lowered `minsize(720, 620)` and prioritized `action_bar` packing (`7/7` TDD, `88/88` targeted). **Windows Manual QA (`v1.4.15.17` @ `84da761c`, Windows 11, 2 monitors, 100% & 125% DPI, Project Lead):** `M-3=PASS`, `M-4=PASS`, `M-5=PASS` (status bar truncation, Dialogue/All Script switching, unsnap restore verified); `M-1=NOT PASS` and `M-2=NOT PASS` (top header/ribbon layout still overflows and requires post-freeze `T-08` ribbon redesign). Remains `ACTIVE` until `T-08` ships and `M-1..M-2` pass. |
 
 ## Active UX & feature proposals (ordered by priority)
@@ -51,7 +51,8 @@
 - **Q-04.1.2 / Q-04.1.3:** `NEEDS-REPRO`; Project Lead reproduction confirmation needed if still applicable.
 
 ### D.2 MANUAL-PENDING
-- `T-15` (P1) & `T-16` (P2): fresh reproduction on `v1.4.15.17` before authoring fix plans.
+- `T-15` (`STAB-W2-04` `v1.4.15.18` Windows Manual QA `M-1..M-5`): (M-1) File A Box 0 focus/edit -> Copy All (incl. Box 0) -> paste to Notepad; (M-2) switch to File B -> Copy All (incl. Box 0) -> paste to Notepad while Misora loses focus (verify File B metadata intact & Notepad gets File B); (M-3) select boxes in File A -> switch to File B (verify clean selection) -> switch back to File A (selection intact); (M-4) select only Box 0 -> Copy Box (verify OS clipboard never retains stale File A); (M-5) intentional Box 0 edit on File B -> Next Box -> Save (`Ctrl+Shift+S`).
+- `T-16` (P2): `NOT-FOUND` on source audit (`v1.4.15.11` & `v1.4.15.17`); awaiting Project Lead screenshot / verbatim popup text / `misora_debug.log` if observed again.
 - `T-08b` (`M-1..M-2` Win+Left/Right snap-half at 100% & 125% DPI): blocked on post-freeze `T-08` ribbon redesign (`M-3..M-5` already `PASS` on `v1.4.15.17` @ `84da761c`).
 - S11c: Ctrl+Z Undo after Import from XUAT following a Quick Edit change.
 - S11d Q-08: post-import Synopsis Undo/Redo.

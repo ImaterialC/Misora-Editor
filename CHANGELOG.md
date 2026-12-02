@@ -12,6 +12,28 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.18] — 2026-12-03 (STAB-W2-04 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`T-15` cross-file Box 0 metadata overwrite, `_selected_boxes` leak, and clipboard failure reporting), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Fixed
+- **Cross-File Box 0 Metadata Overwrite & Hidden-Widget Focus Hygiene (`T-15`):**
+  - Added `MisoraApp._clear_hidden_box0_widgets()` in `misora.py` and invoked it whenever `panel_box0_metadata` is hidden (`_update_views()`, `open_file()` when `not is_box0_active`, and `_reset_editor_to_empty_state()`), clearing `var_box0_title`, `var_box0_subtitle`, and `txt_box0_summary` and moving focus safely off unpacked Box 0 widgets.
+  - Added inactive/unpacked Box 0 defensive guards to `_get_active_text_widget()`, `_commit_widget_edit()`, `_on_box0_metadata_edited()`, and the `<KeyRelease>` bindings on `entry_box0_title`, `entry_box0_subtitle`, and `txt_box0_summary` so stale hidden widgets can never overwrite another document's metadata.
+- **Per-Document `_selected_boxes` Isolation (`T-15`):**
+  - Saved `entry["selected_boxes"]` in `_save_active_document_state()` and restored/clamped (or cleared on fresh open) `self._selected_boxes` in `open_file()`, preventing File A's multi-box selection indices from leaking into File B.
+- **Honest Clipboard Failure Reporting & Box 0-Only Copy (`T-15`):**
+  - Updated `safe_clipboard_set()` to return `bool` (`True` on success, `False` after retry exhaustion with logger warning) and checked `is False` in `on_copy_script()`, `on_box_copy()`, `_on_mtl_globe_open()`, and `on_copy_ai_prompt()` so OS clipboard failures surface an error toast/status instead of false success or stale `_box_clipboard` retention (preserving `None`-returning mock compatibility).
+  - Updated `on_box_copy()` to serialize Box 0 metadata (`scope="metadata"`) when `_selected_boxes == {-1}` instead of silently returning early while File A stays on the clipboard.
+- **Triage Record (`T-16`):**
+  - Recorded `T-16` (`NOT-FOUND` across `v1.4.15.11` & `v1.4.15.17` Save/XUAT paths) in `docs/project/ISSUES.md` without speculative code edits.
+- **Regression Coverage (`tests/test_stab_w2_04_t15_cross_file_clipboard_meta.py`):**
+  - Added 7 shared-root regression tests covering the live `T-15` File A Box 0 -> `open_file(B)` -> copy repro, hidden Box 0 no-op guards, per-document `_selected_boxes` isolation, `{-1}` Box 0-only copy, `safe_clipboard_set` `bool` failure handling, genuine Box 0 edit regression guard, and `None`-mock backward compatibility.
+
+### Verification
+- Targeted 12-suite gate: `121` tests run (`108 PASS / 13 SKIP / 0 FAIL / 0 ERROR`, `7/7 OK` in `test_stab_w2_04_t15_cross_file_clipboard_meta`, `53` run / `5` skipped in sub-batch 2, `61` run / `8` skipped in sub-batch 3).
+- Monolithic `unittest discover -s tests -v`: `586` parsed `PASS / 35 SKIP / 3 FAIL / 2 ERROR` (`TCL_ASYNC_DELETE=0`; all `5` FAIL/ERROR solely in fixture-blocked `test_s8b2_memory_guards` `test_01..test_05`) before Windows GDI bitmap allocation ceiling (`exit -2147483645`) in final suite `test_v15_s11e_polish_splash_menu_tooltips`; standalone `test_v15_s11e`: `9/9 PASS` (`OK`). `T-15` remains `CODE-FIXED / MANUAL-PENDING` awaiting Windows QA `M-1..M-5`.
+
 ## [1.4.15.17] — 2026-12-02 (STAB-W2-03 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific 4-part internal stabilization increment (`Wave 2 Slice 3 — Final`: `T-08b-1` / `MAP-043`, `MAP-045`, `MAP-046`), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
