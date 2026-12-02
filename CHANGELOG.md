@@ -7,6 +7,26 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.17] — 2026-12-02 (STAB-W2-03 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`Wave 2 Slice 3 — Final`: `T-08b-1` / `MAP-043`, `MAP-045`, `MAP-046`), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Fixed
+- **Snapped Half-Screen Narrow Reachability (`T-08b-1`, `MAP-043`):**
+  - Lowered `MisoraApp.minsize` in `misora.py` from `(980, 620)` to `(720, 620)` (honoring `h_paned` `602px` floor while allowing `946x720` @ 100% DPI and `768x720` @ 125% DPI snap-half widths cleanly).
+  - Reordered `MisoraApp._build_status_bar()` to pack critical right-side actions first (`btn_save`, then `btn_revert`, then `cb_sync_xuat`, all `side="right"`), followed by `lbl_status` (`side="left", fill="x", expand=True`, `width=1, anchor="w"`) so long status strings truncate gracefully without pushing `Save`/`Revert` off-screen even with `status_progress_bar` active (`after=lbl_status`), while preserving `gd_header` Row 1 (`test_v15_s04` X-order) and `T-08` Feature Freeze.
+- **Residual `winfo_ismapped()` Audit (`MAP-045`):**
+  - Switched `MisoraApp._update_dialogue_select_box_ui()` (`cb_dialogue_select`, guarding `after=self.lbl_gd_title`) and `TranslatorAssistantDialog._on_fetch_all()` (`comp_frame`, guarding `before=self.lbl_status`) to `winfo_manager() != "pack"`, eliminating redundant re-pack under withdrawn roots while keeping all 3 `_redraw_pixel_rulers()` lines (4 `winfo_ismapped()` calls) unchanged for realized canvas alignment.
+- **Explicit Coverage Disposition (`MAP-046`):**
+  - Recorded `T-06b` as `DEFERRED` under Feature Freeze, `Q-04.1.2/3` as `MANUAL-PENDING`, and the sub-`720px` work-area vs `sanitize_window_geometry` `400x300` watch note in `docs/project/OPEN_ISSUES.md`.
+- **Regression Coverage (`tests/test_stab_w2_03_t08b1_narrow_reachability.py`):**
+  - Added 7 mapped shared-root (`1280x820+40+40`) tests verifying `minsize(720, 620)`, `946x720` & `768x720` status/progress reachability with 200-char text, dock-collapsed `view_group` (`All Script` / `Preview`) + `test_v15_s04` X-order, `1280x820` bottom-bar order, `MAP-045` withdrawn single-pack + AST 3-line ruler check, and `STAB-W2-02` `sanitize_window_geometry` snap-half interoperability.
+
+### Verification
+- BOM-safe `compile()` (`encoding="utf-8-sig"`, `-W error::SyntaxWarning`) clean across `__init__.py`, `misora.py`, and `tests/test_stab_w2_03_t08b1_narrow_reachability.py`; `countTestCases() == 638` (`+7`).
+- Targeted 12-suite gate: `88 PASS + 0 SKIP + 0 FAIL + 0 ERROR`.
+- Monolithic `unittest discover -s tests -v`: `592 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; only known missing `storydata_1001005.unity3d` fixture items in `test_s8b2_memory_guards`; hit Windows GDI `Fail to allocate bitmap` in trailing `test_v15_s11e_polish_splash_menu_tooltips`; standalone `test_v15_s11e` passed `9/9 OK` in `45.092s`). `T-08b` remains `ACTIVE / MANUAL-PENDING` until Windows snap-half QA sign-off `M-1..M-5`.
+
 ## [1.4.15.16] — 2026-12-02 (STAB-W2-02 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific 4-part internal stabilization increment (`Wave 2 Slice 2`: `T-08a` open sub-item / `MAP-042`, `MAP-044`), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.

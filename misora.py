@@ -2204,7 +2204,7 @@ class MisoraApp(tk.Tk):
 
         self.title("Misora: Story Editor")
         self.geometry("1280x820")
-        self.minsize(980, 620)
+        self.minsize(720, 620)
         # Use super().withdraw() internally so initial splash hiding never flips _caller_withdrew (Q-05)
         super().withdraw()
 
@@ -9287,16 +9287,18 @@ class MisoraApp(tk.Tk):
         )
         action_bar.pack(fill="x", padx=8, pady=(0, 6))
 
-        self.lbl_status = self._tag_role(
-            tk.Label(action_bar, text=getattr(self, "_default_status_text", "Ready. Drag & Drop or open a .unity3d bundle or folder to begin."), font=("Segoe UI", 9), bg=t["bg_panel"], fg=t["fg_muted"]),
-            "label_muted"
+        self.ico_save = self.get_icon("save", (15, 15))
+        self.btn_save = ttk.Button(action_bar, text=" Save File / Patch Bundle (Ctrl+Shift+S)", image=self.ico_save, compound="left", style="Pink.TButton", command=self.on_save)
+        self.btn_save.pack(side="right", padx=4)
+        create_tooltip(
+            self.btn_save,
+            "Save active story file / patch bundle & sync XUAT (Ctrl+Shift+S). Use Ctrl+S to save the .misora project.",
         )
-        self.lbl_status.pack(side="left", padx=8, pady=6)
 
-        self.status_progress_bar = ttk.Progressbar(action_bar, mode="determinate", length=150)
-        self.status_progress_bar.pack(side="left", padx=(4, 8), pady=4)
-        self.status_progress_bar.pack_forget()
-        self.progress_bar = self.status_progress_bar
+        self.ico_revert = self.get_icon("revert", (15, 15))
+        self.btn_revert = ttk.Button(action_bar, text=" Revert Box", image=self.ico_revert, compound="left", style="TButton", command=self.on_revert_box)
+        self.btn_revert.pack(side="right", padx=4)
+        create_tooltip(self.btn_revert, "Revert Box — Discard unsaved edits on the active dialogue box")
 
         self.var_sync_xuat = tk.BooleanVar(master=self, value=True)
         self.cb_sync_xuat = ttk.Checkbutton(
@@ -9308,18 +9310,16 @@ class MisoraApp(tk.Tk):
         self.cb_sync_xuat.pack(side="right", padx=(8, 12))
         create_tooltip(self.cb_sync_xuat, "Sync XUAT on Save — Keep matching XUAT .txt translation entries updated when saving")
 
-        self.ico_revert = self.get_icon("revert", (15, 15))
-        self.btn_revert = ttk.Button(action_bar, text=" Revert Box", image=self.ico_revert, compound="left", style="TButton", command=self.on_revert_box)
-        self.btn_revert.pack(side="right", padx=4)
-        create_tooltip(self.btn_revert, "Revert Box — Discard unsaved edits on the active dialogue box")
-
-        self.ico_save = self.get_icon("save", (15, 15))
-        self.btn_save = ttk.Button(action_bar, text=" Save File / Patch Bundle (Ctrl+Shift+S)", image=self.ico_save, compound="left", style="Pink.TButton", command=self.on_save)
-        self.btn_save.pack(side="right", padx=4)
-        create_tooltip(
-            self.btn_save,
-            "Save active story file / patch bundle & sync XUAT (Ctrl+Shift+S). Use Ctrl+S to save the .misora project.",
+        self.lbl_status = self._tag_role(
+            tk.Label(action_bar, text=getattr(self, "_default_status_text", "Ready. Drag & Drop or open a .unity3d bundle or folder to begin."), font=("Segoe UI", 9), bg=t["bg_panel"], fg=t["fg_muted"], width=1, anchor="w"),
+            "label_muted"
         )
+        self.lbl_status.pack(side="left", fill="x", expand=True, padx=8, pady=6)
+
+        self.status_progress_bar = ttk.Progressbar(action_bar, mode="determinate", length=150)
+        self.status_progress_bar.pack(side="left", padx=(4, 8), pady=4)
+        self.status_progress_bar.pack_forget()
+        self.progress_bar = self.status_progress_bar
 
     def _get_active_text_widget(self) -> Optional[tk.Text]:
         """Resolve the currently active or focused Text widget safely without aliasing (Rule 3)."""
@@ -11180,8 +11180,12 @@ class MisoraApp(tk.Tk):
         self.var_dialogue_box_sel.set(b_idx in self._selected_boxes)
         sel_count = len(self._selected_boxes)
         self.cb_dialogue_select.config(text=f"Select Box #{b_num} ({sel_count} selected)")
-        if not self.cb_dialogue_select.winfo_ismapped():
-            if hasattr(self, "lbl_gd_title") and self.lbl_gd_title.winfo_exists():
+        if self.cb_dialogue_select.winfo_manager() != "pack":
+            if (
+                hasattr(self, "lbl_gd_title")
+                and self.lbl_gd_title.winfo_exists()
+                and self.lbl_gd_title.winfo_manager() == "pack"
+            ):
                 self.cb_dialogue_select.pack(side="left", padx=(10, 0), after=self.lbl_gd_title)
             else:
                 self.cb_dialogue_select.pack(side="left", padx=(10, 0))
@@ -25791,8 +25795,11 @@ class TranslatorAssistantDialog(tk.Toplevel):
         if not text_to_tr:
             return
 
-        if not self.comp_frame.winfo_ismapped():
-            self.comp_frame.pack(fill="x", padx=14, pady=4, before=self.lbl_status)
+        if self.comp_frame.winfo_manager() != "pack":
+            if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists() and self.lbl_status.winfo_manager() == "pack":
+                self.comp_frame.pack(fill="x", padx=14, pady=4, before=self.lbl_status)
+            else:
+                self.comp_frame.pack(fill="x", padx=14, pady=4)
 
         for w in self.comp_frame.winfo_children():
             w.destroy()
