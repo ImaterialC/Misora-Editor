@@ -312,6 +312,55 @@ class TestStabW204T15CrossFileClipboardMeta(unittest.TestCase):
         self.assertIn("B1", captured.get("txt", ""))
         self.assertEqual(len(self.app._box_clipboard), 1)
 
+    def test_08_on_box_copy_on_active_box0_with_empty_selection_copies_only_box0(self) -> None:
+        """M-4: on_box_copy() on active Box 0 with empty selection must copy Box 0 metadata ONLY, never Box 1."""
+        fb = self._make_v2_file(
+            self.tmp_dir / "t08_b.txt", "Title B", "Sub B", "Summary B",
+            [("Kokkoro", "B1"), ("Karyl", "B2")],
+        )
+        self.assertTrue(self.app.open_file(fb))
+        self.app.on_prev_box()
+        self.assertTrue(self.app.is_box0_active)
+        self.assertEqual(self.app.current_box_idx, 0)
+
+        self.app._on_select_all_boxes()
+        self.app._on_deselect_all_boxes()
+        self.assertEqual(self.app._selected_boxes, set())
+
+        self.app.on_box_copy()
+        clip_now = self.app.safe_clipboard_get()
+        self.assertIn("Title B", clip_now)
+        self.assertIn("Sub B", clip_now)
+        self.assertIn("Summary B", clip_now)
+        self.assertNotIn("Kokkoro", clip_now)
+        self.assertNotIn("B1", clip_now)
+        self.assertNotIn("Karyl", clip_now)
+        self.assertNotIn("B2", clip_now)
+        self.assertEqual(self.app._box_clipboard, [])
+        self.assertIsNone(self.app._box_clipboard_jp_keys)
+
+    def test_09_on_box_copy_with_explicit_dialogue_selection_while_on_box0_excludes_unchecked_box0(self) -> None:
+        """Explicit dialogue selection without -1 while standing on Box 0 must copy only selected boxes (no Box 0 bleed)."""
+        fb = self._make_v2_file(
+            self.tmp_dir / "t09_b.txt", "Title B", "Sub B", "Summary B",
+            [("Kokkoro", "B1"), ("Karyl", "B2")],
+        )
+        self.assertTrue(self.app.open_file(fb))
+        self.app.on_prev_box()
+        self.assertTrue(self.app.is_box0_active)
+
+        self.app._selected_boxes = {1}
+        self.app.on_box_copy()
+        clip_now = self.app.safe_clipboard_get()
+        self.assertIn("Karyl", clip_now)
+        self.assertIn("B2", clip_now)
+        self.assertNotIn("Title B", clip_now)
+        self.assertNotIn("Sub B", clip_now)
+        self.assertNotIn("Summary B", clip_now)
+        self.assertNotIn("Kokkoro", clip_now)
+        self.assertNotIn("B1", clip_now)
+        self.assertEqual(len(self.app._box_clipboard), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

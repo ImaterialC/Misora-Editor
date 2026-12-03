@@ -12,6 +12,22 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.19] — 2026-12-03 (STAB-W2-04b — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`T-15` `M-4` micro-hotfix for `on_box_copy()` at active Box 0), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Fixed
+- **Active Box 0 `on_box_copy()` Empty-Selection & Explicit-Selection Scope (`T-15` `M-4`):**
+  - Updated `MisoraApp.on_box_copy()` in `misora.py` so that standing on Box 0 (`is_box0_active == True`) with an empty `_selected_boxes` set treats the target strictly as Box 0 metadata (`copy_meta_only = True`, `targets = []`) instead of falling back to `[self.current_box_idx]` (which previously copied Box 0 metadata + Box 1).
+  - Updated `include_meta` in `MisoraApp.on_box_copy()` to set `True` only when `-1 in sel_set` (otherwise `"auto"`), preventing Box 0 metadata bleed when the user is on Box 0 with an explicit dialogue-only selection that excludes `-1`, while preserving `[self.current_box_idx]` + `include_meta="auto"` when `not sel_set` and `not is_box0_active`.
+- **Regression Coverage (`tests/test_stab_w2_04_t15_cross_file_clipboard_meta.py`):**
+  - Appended `test_08_on_box_copy_on_active_box0_with_empty_selection_copies_only_box0` and `test_09_on_box_copy_with_explicit_dialogue_selection_while_on_box0_excludes_unchecked_box0` (`9/9 OK`).
+
+### Verification
+- `STAB-W2-04` (`v1.4.15.18`) Windows Manual QA: `M-1`, `M-2`, `M-3`, `M-5` `PASS`; `M-4` `NOT PASS` -> hotfixed in `STAB-W2-04b` (`v1.4.15.19`, `M-4` re-check `MANUAL-PENDING`).
+- Discovered test count: `647` (`+2`); BOM-safe `compile()` (`-W error::SyntaxWarning`) clean; targeted 8-suite gate: `72` run (`51 PASS / 21 SKIP / 0 FAIL / 0 ERROR`; `9/9 OK` in `test_stab_w2_04_t15_cross_file_clipboard_meta`).
+- Monolithic `unittest discover -s tests -v`: `TCL_ASYNC_DELETE=0`, `0` single-line `FAIL`/`ERROR` matches before Windows GDI bitmap allocation ceiling (`Fail to allocate bitmap`, exit `2147483651`) in trailing `test_v15_s11e_polish_splash_menu_tooltips`; standalone `test_v15_s11e`: `9/9 PASS` (`OK`).
+
 ## [1.4.15.18] — 2026-12-03 (STAB-W2-04 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific 4-part internal stabilization increment (`T-15` cross-file Box 0 metadata overwrite, `_selected_boxes` leak, and clipboard failure reporting), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.

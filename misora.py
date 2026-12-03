@@ -11698,10 +11698,17 @@ class MisoraApp(tk.Tk):
             return
         self._commit_widget_edit()
         sel_set = set(getattr(self, "_selected_boxes", set()) or ())
-        targets = sorted(sel_set) if sel_set else [self.current_box_idx]
+        box0_active = bool(getattr(self, "is_box0_active", False))
+        copy_meta_only = (not sel_set) and box0_active
+        if sel_set:
+            targets = sorted(sel_set)
+        elif box0_active:
+            targets = []
+        else:
+            targets = [self.current_box_idx]
         targets = [idx for idx in targets if 0 <= idx < len(self.current_doc.boxes)]
         if not targets:
-            if -1 in sel_set and self.current_doc.has_metadata():
+            if (copy_meta_only or -1 in sel_set) and self.current_doc.has_metadata():
                 meta_csif = serialize(self.current_doc, scope="metadata", include_metadata=True)
                 if meta_csif:
                     if self.safe_clipboard_set(meta_csif) is False:
@@ -11717,9 +11724,7 @@ class MisoraApp(tk.Tk):
             self.show_toast("No dialogue boxes selected to copy")
             return
 
-        include_meta = "auto"
-        if getattr(self, "is_box0_active", False) or (-1 in sel_set):
-            include_meta = True
+        include_meta = True if (-1 in sel_set) else "auto"
 
         csif_str = serialize(
             self.current_doc,
