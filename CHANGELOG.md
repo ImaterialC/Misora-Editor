@@ -12,6 +12,25 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.25] — 2026-12-04 (MOD-06 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the sixth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Added `ui/legacy_seam.py`, a minimal non-caching lookup of legacy symbols from the live `misora` host (including the `__main__` script-host fallback), without importing `misora`.
+- Extracted `_ReplaceRowProxy` and the 16 application-chrome methods into `ui/mixins/chrome.py` as `ChromeMixin`; `MisoraApp` now inherits `ChromeMixin` before `tk.Tk` and keeps the legacy `_ReplaceRowProxy` re-export.
+- Added `tests/test_mod_06_ui_mixins_chrome_extract.py` with five headless regression tests for isolated imports, class/MRO and identity, legacy seams, Tk variable and teardown parity, and symbol-index discovery.
+- Kept the change to the exact eight-file allowlist. The existing test suite, generated symbol index, and all forbidden paths remain untouched.
+
+### Verification
+- Gatekeeper Stage-2 fixes: moved `_legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)` from `ChromeMixin._display_toast`'s parameter list into its method body (`ui/mixins/chrome.py`), and updated `test_04_tk_vars_master_and_teardown_parity` to inspect `ast.Constant` timer-ID string tuples in `_teardown_app_resources` (`tests/test_mod_06_ui_mixins_chrome_extract.py`).
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/legacy_seam.py`, `ui/mixins/__init__.py`, `ui/mixins/chrome.py`, `misora.py`, and `tests/test_mod_06_ui_mixins_chrome_extract.py`; AST & `symtable` audit clean (`0` unused imports, `0` undefined names, `0` top-level `misora` imports) on `ui/legacy_seam.py` and `ui/mixins/chrome.py`; pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified on `ui/mixins/chrome.py`, `tests/test_mod_06_ui_mixins_chrome_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.
+  - Discovered test cases: `678` (`673 + 5` in `tests/test_mod_06_ui_mixins_chrome_extract.py`).
+  - Targeted 22-suite gate: `169` tests run (`169 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) across 4 isolated sub-batches — Sub-batch 1 (`31/31`: `test_mod_06_ui_mixins_chrome_extract` `5/5`, `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`43/43`: `test_v15_s11e_polish_splash_menu_tooltips`, `test_v15_s04_layout_drawer_controls`, `test_v15_s06_tools_word_wrap`, `test_t02_next_tooltip`, `test_t08a_tooltip_clamping`), Sub-batch 3 (`42/42`: `test_p3_s14_toolbar_search_ui`, `test_s8b4_ui_polishing`, `test_v15_s11b_scanner_save_preview`, `test_s7_undo_speaker_safety`, `test_v15_s09_core_fixes_54d`), and Sub-batch 4 (`53/53`: `test_s8b1_notification_manager`, `test_stab_w2_03_t08b1_narrow_reachability`, `test_stab_w0_02_teardown_lifecycle`, `test_stab_w0_03_timer_dialog_hygiene`, `test_stab_w1_08_state_undo_lifecycle_safety`, `test_p3_s23_dead_code_cleanup`); `post_pyc_count == pre_pyc_count` (`139`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.25`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; this is not a public release.
+
 ## [1.4.15.24] — 2026-12-03 (MOD-05 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the fifth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
