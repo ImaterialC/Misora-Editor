@@ -26,7 +26,7 @@ This project uses a **project-specific four-part stabilization versioning** sche
 ### Verification
 - Focused headless suite and syntax compilation: **NOT RUN / PENDING local verification on Windows / Python 3.12**.
 - Full `unittest discover` and GUI/Tkinter tests: **NOT RUN** in the Linux headless workflow.
-- GitHub API blobs are LF-only; zero `\\r` bytes verified across all changed blobs.
+- GitHub API blobs are LF-only; zero CR bytes verified across all changed blobs.
 - `docs/architecture/MISORA_SYMBOL_INDEX.md` remains untouched; regenerate and check locally on Windows after checkout.
 
 ## [1.4.15.23] — 2026-12-03 (MOD-04 — Internal Stabilization Patch, NOT a Public Release)
