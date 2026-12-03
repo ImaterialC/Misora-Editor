@@ -15,6 +15,12 @@ from .mtl import (
     BatchTranslateDialog,
 )
 
+from .xuat import (
+    ImportFromXUATDialog,
+    XuatCleanupSettingsDialog,
+    XuatCleanupDialog,
+)
+
 __all__ = [
     "safe_grab_release",
     "ProjectDiffDialog",
@@ -25,4 +31,7 @@ __all__ = [
     "AIPromptSettingsDialog",
     "TranslatorAssistantDialog",
     "BatchTranslateDialog",
+    "ImportFromXUATDialog",
+    "XuatCleanupSettingsDialog",
+    "XuatCleanupDialog",
 ]
