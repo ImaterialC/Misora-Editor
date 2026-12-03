@@ -17,15 +17,17 @@ This project uses a **project-specific four-part stabilization versioning** sche
 > **Release authority note:** Project-specific four-part internal stabilization increment for the second `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
 
 ### Refactored
-- Extracted `ToolTip`, `create_tooltip`, `NguiColorPickerPopup`, `_ProgressTask`, and `_ProgressTaskManager` into standalone `ui/widgets.py`.
-- Preserved the historical `misora.py` names as direct re-exports; kept `PRICONNE_SWATCHES` available through the legacy module facade.
+- Extracted `ToolTip`, `create_tooltip`, `NguiColorPickerPopup`, `_ProgressTask`, and `_ProgressTaskManager` into standalone `ui/widgets.py` (reading `__version__` via `_load_app_version()` from root `__init__.py`).
+- Preserved the historical `misora.py` names as direct re-exports; kept `PRICONNE_SWATCHES` available through the legacy module facade with identity verified.
 - Added dynamic `_get_work_area` resolution for the legacy `misora` monkey-patch seam. The color-picker dependencies are imported locally by `ui/widgets.py`; it does not import `misora`.
-- Added a non-Tk headless regression suite for standalone import, re-export identity, work-area patch interception, symbol-index discovery, and the progress-task dataclass contract. Updated only the Rule 23 AST test's source loader to inspect the extracted class.
+- Added a non-Tk headless regression suite (`tests/test_mod_02_ui_widgets_extract.py`) for standalone import, re-export identity (including `PRICONNE_SWATCHES`), work-area patch interception, symbol-index discovery, and the progress-task dataclass contract. Updated only the Rule 23 AST test's source loader to inspect the extracted class.
 
 ### Verification
-- Local Python compilation and automated tests: **NOT RUN** in this environment; pending local verification on Windows / Python 3.12.
-- Existing Tk tooltip tests, GUI/Tkinter suites, and full `unittest discover`: **NOT RUN**. Full discovery and GUI tests were intentionally not run in the Linux headless environment.
-- `docs/architecture/MISORA_SYMBOL_INDEX.md` was not regenerated here; perform the N-4 regeneration and `--check` on Windows after checking out this branch.
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/widgets.py`, `misora.py`, `tests/test_s8b4_ui_polishing.py`, and `tests/test_mod_02_ui_widgets_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on `ui/widgets.py`, `tests/test_mod_02_ui_widgets_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.
+  - Discovered test cases: `658` (`653 + 5` in `tests/test_mod_02_ui_widgets_extract.py`).
+  - Targeted 11-suite gate + standalone color-picker memory guard: `77` tests run (`77 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) — `test_mod_02_ui_widgets_extract` (`5/5`), `test_mod_01_ui_foundation_extract` (`6/6`), `test_t08a_tooltip_clamping` (`10/10`), `test_t02_next_tooltip` (`8/8`), `test_s8b4_ui_polishing` (`8/8`), `test_p3_s23_dead_code_cleanup` (`4/4`), `test_s8a_dialog_grab_safety` (`10/10`), `test_v15_s11_xuat_archiving_progress` (`7/7`), `test_phase4_import_export_preview` (`5/5`), `test_p3_s13_ribbon_shortcuts` (`4/4`), `test_v15_s11e_polish_splash_menu_tooltips` (`9/9`), and `test_s8b2_memory_guards.TestS8b2MemoryGuards.test_08_color_picker_resets_parent_and_buffers` (`1/1`).
+  - `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
 
 ## [1.4.15.20] — 2026-12-03 (MOD-01 — Internal Stabilization Patch, NOT a Public Release)
 

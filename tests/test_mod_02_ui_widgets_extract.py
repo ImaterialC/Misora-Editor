@@ -46,6 +46,7 @@ class TestMod02UIWidgetsExtract(unittest.TestCase):
             "NguiColorPickerPopup",
             "_ProgressTask",
             "_ProgressTaskManager",
+            "PRICONNE_SWATCHES",
         ):
             with self.subTest(symbol=name):
                 self.assertIs(getattr(misora, name), getattr(widgets, name))

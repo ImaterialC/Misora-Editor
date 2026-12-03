@@ -24,10 +24,12 @@
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
 
 ## MOD-02 verification status
-- Scope is limited to `__init__.py`, `ui/widgets.py`, `misora.py`, `tests/test_s8b4_ui_polishing.py` (Rule 23 source loading only), `tests/test_mod_02_ui_widgets_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. `docs/architecture/MISORA_SYMBOL_INDEX.md` is intentionally unchanged pending local N-4 regeneration.
-- Local execution: **NOT RUN**. No local repository checkout was present and shell network access to GitHub was unavailable. Python compilation, the new headless test, existing tooltip/Tk tests, and all other unittest suites remain **NOT RUN / PENDING local verification on Windows / Python 3.12**.
-- Full `unittest discover` and GUI/Tkinter tests were not run in the Linux headless environment.
-- `tools/generate_symbol_index.py` already discovers `ui/**/*.py` recursively; run its N-4 regeneration and `--check` locally on Windows after checking out this branch.
+- Scope is limited to `__init__.py`, `ui/widgets.py`, `misora.py`, `tests/test_s8b4_ui_polishing.py` (Rule 23 source loading only), `tests/test_mod_02_ui_widgets_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.
+- Windows 11 / Python 3.12.10 verification completed (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`utf-8-sig`) clean across `__init__.py`, `ui/widgets.py`, `misora.py`, `tests/test_s8b4_ui_polishing.py`, and `tests/test_mod_02_ui_widgets_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on `ui/widgets.py`, `tests/test_mod_02_ui_widgets_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.
+  - Discovered test cases: `658` (`653 + 5` in `tests/test_mod_02_ui_widgets_extract.py`); this is not a pass count.
+  - Targeted 11-suite Windows/Tk gate + standalone color-picker memory guard: `77` tests run (`77 PASS / 0 SKIP / 0 FAIL / 0 ERROR`): `test_mod_02_ui_widgets_extract` (`5/5`), `test_mod_01_ui_foundation_extract` (`6/6`), `test_t08a_tooltip_clamping` (`10/10`), `test_t02_next_tooltip` (`8/8`), `test_s8b4_ui_polishing` (`8/8`), `test_p3_s23_dead_code_cleanup` (`4/4`), `test_s8a_dialog_grab_safety` (`10/10`), `test_v15_s11_xuat_archiving_progress` (`7/7`), `test_phase4_import_export_preview` (`5/5`), `test_p3_s13_ribbon_shortcuts` (`4/4`), `test_v15_s11e_polish_splash_menu_tooltips` (`9/9`), and `test_s8b2_memory_guards.TestS8b2MemoryGuards.test_08_color_picker_resets_parent_and_buffers` (`1/1`).
+  - `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
 
 ## MOD-01 verification status
 - Scope is limited to the new `ui/` foundation modules (`ui/__init__.py`, `ui/geometry.py`, `ui/theme_utils.py`), their `misora.py` re-exports, `tools/generate_symbol_index.py`, `tests/test_mod_01_ui_foundation_extract.py`, and allowlisted project documentation.

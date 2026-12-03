@@ -8,6 +8,7 @@ import sys
 import threading
 import tkinter as tk
 from dataclasses import dataclass
+from pathlib import Path
 from tkinter import messagebox, ttk
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -23,7 +24,25 @@ if sys.platform == "win32":
 
 from ui.geometry import _get_work_area
 from ui.theme_utils import HEX_COLOR_RE, best_contrast_fg
-from __init__ import __version__
+
+
+def _load_app_version() -> str:
+    """Read __version__ from root __init__.py without importing package top-level."""
+    try:
+        init_p = Path(__file__).resolve().parent.parent / "__init__.py"
+        if init_p.is_file():
+            for line in init_p.read_text(encoding="utf-8-sig").splitlines():
+                stripped = line.strip()
+                if stripped.startswith("__version__"):
+                    parts = stripped.split("=", 1)
+                    if len(parts) == 2:
+                        return parts[1].strip().strip("\"'")
+    except Exception:
+        pass
+    return "0.0.0"
+
+
+__version__ = _load_app_version()
 
 PRICONNE_SWATCHES: List[Tuple[str, str]] = [
     ("Misora Purple", "#7b42bc"),
