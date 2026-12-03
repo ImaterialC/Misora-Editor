@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import copy
 import hashlib
+import os
 import queue
 import re
 import sys
@@ -22,6 +22,7 @@ from core.mtl_engine import (
     MTL_ENGINES,
     translate_async as _core_translate_async,
 )
+from core.story_ast import game_to_xuat
 from core.undo_journal import BoxEditDelta
 from ui.dialogs.common import safe_grab_release
 from ui.theme_utils import best_contrast_fg
@@ -87,6 +88,37 @@ def _resolve_hash_mtl_source() -> Callable[..., Any]:
 
 def _resolve_put_queue_cancellable() -> Callable[..., Any]:
     return _resolve_legacy_callable("_put_queue_cancellable", _fallback_put_queue_cancellable)
+
+
+def _fallback_norm_meta_path_key(fp: Optional[Union[str, Path]]) -> str:
+    """Mirror MisoraApp._norm_meta_path_key for standalone imports."""
+    if not fp:
+        return ""
+    try:
+        return os.path.normcase(os.path.normpath(str(Path(fp).resolve())))
+    except Exception:
+        return os.path.normcase(os.path.abspath(str(fp)))
+
+
+def _resolve_mtl_engine() -> Callable[..., Any]:
+    return _resolve_legacy_callable("MTLEngine", MTLEngine)
+
+
+def _resolve_norm_meta_path_key(app: Any, fp: Optional[Union[str, Path]]) -> str:
+    """Resolve _norm_meta_path_key via app, loaded misora.MisoraApp, or standalone fallback."""
+    app_fn = getattr(app, "_norm_meta_path_key", None)
+    if callable(app_fn):
+        resolved = app_fn(fp)
+        if isinstance(resolved, str):
+            return resolved
+    misora_mod = sys.modules.get("misora")
+    misora_cls = getattr(misora_mod, "MisoraApp", None) if misora_mod is not None else None
+    cls_fn = getattr(misora_cls, "_norm_meta_path_key", None) if misora_cls is not None else None
+    if callable(cls_fn):
+        resolved = cls_fn(fp)
+        if isinstance(resolved, str):
+            return resolved
+    return _fallback_norm_meta_path_key(fp)
 
 
 
@@ -305,7 +337,7 @@ class MTLSettingsDialog(tk.Toplevel):
 
         def worker():
             try:
-                engine = MTLEngine(cfg)
+                engine = _resolve_mtl_engine()(cfg)
                 ok, msg = engine.test_connection(cfg)
                 q.put(("test_result", seq, ok, msg))
             except Exception as exc:
@@ -876,7 +908,7 @@ class TranslatorAssistantDialog(tk.Toplevel):
                 def worker():
                     cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
                     cfg.active_engine = engine_name
-                    engine = MTLEngine(cfg)
+                    engine = _resolve_mtl_engine()(cfg)
                     try:
                         res = engine.translate(text_to_tr, config=cfg, xuat_cache=getattr(self.app, "xuat_entries", None))
                         q.put(("fetch_all_result", request_meta, engine_name, True, res))
@@ -1052,7 +1084,7 @@ class BatchTranslateDialog(tk.Toplevel):
         if expected_doc_id is not None and id(active_doc) != expected_doc_id:
             return False
         active_fp = getattr(self.app, "current_file_path", None)
-        active_norm = MisoraApp._norm_meta_path_key(active_fp) if active_fp else ""
+        active_norm = _resolve_norm_meta_path_key(self.app, active_fp) if active_fp else ""
         expected_norm = self._target_norm_path if msg_norm_path is None else msg_norm_path
         return active_norm == expected_norm
 
@@ -1154,14 +1186,14 @@ class BatchTranslateDialog(tk.Toplevel):
         cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
         cfg.active_engine = self.var_engine.get()
         delay = float(self.var_delay.get())
-        engine = MTLEngine(cfg)
+        engine = _resolve_mtl_engine()(cfg)
         xuat_cache = getattr(self.app, "xuat_entries", None)
 
         # Snapshot target document identity & box provenance on UI thread (Rule 15 / MAP-017)
         target_doc = doc
         doc_obj_id = id(target_doc)
         target_file_path = getattr(self.app, "current_file_path", None)
-        target_norm_path = MisoraApp._norm_meta_path_key(target_file_path) if target_file_path else ""
+        target_norm_path = _resolve_norm_meta_path_key(self.app, target_file_path) if target_file_path else ""
         self._target_doc = target_doc
         self._target_doc_id = doc_obj_id
         self._target_file_path = target_file_path

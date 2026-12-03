@@ -54,17 +54,37 @@ class TestMod04UIDialogsMtlExtract(unittest.TestCase):
             "_get_box_uid": mock.Mock(),
             "_put_queue_cancellable": mock.Mock(),
             "_hash_mtl_source": mock.Mock(),
+            "MTLEngine": mock.Mock(),
         }
         resolvers = {
             "translate_async": mtl._resolve_translate_async,
             "_get_box_uid": mtl._resolve_get_box_uid,
             "_put_queue_cancellable": mtl._resolve_put_queue_cancellable,
             "_hash_mtl_source": mtl._resolve_hash_mtl_source,
+            "MTLEngine": mtl._resolve_mtl_engine,
         }
         for name, resolver in resolvers.items():
             with self.subTest(symbol=name):
                 with mock.patch.object(misora, name, sentinels[name]):
                     self.assertIs(resolver(), sentinels[name])
+
+        sample_path = REPO_ROOT / "ui" / "dialogs" / "mtl.py"
+        expected_norm = misora.MisoraApp._norm_meta_path_key(sample_path)
+        with self.subTest(symbol="_norm_meta_path_key_standalone"):
+            with mock.patch.dict(sys.modules, {"misora": None}):
+                self.assertEqual(mtl._resolve_norm_meta_path_key(None, ""), "")
+                self.assertEqual(mtl._resolve_norm_meta_path_key(None, sample_path), expected_norm)
+        with self.subTest(symbol="_norm_meta_path_key_misora_delegate"):
+            with mock.patch.object(
+                misora.MisoraApp, "_norm_meta_path_key", return_value="patched-misora-norm"
+            ) as mock_norm:
+                self.assertEqual(mtl._resolve_norm_meta_path_key(None, sample_path), "patched-misora-norm")
+                mock_norm.assert_called_once_with(sample_path)
+        with self.subTest(symbol="_norm_meta_path_key_app_delegate"):
+            fake_app = mock.Mock()
+            fake_app._norm_meta_path_key.return_value = "patched-app-norm"
+            self.assertEqual(mtl._resolve_norm_meta_path_key(fake_app, sample_path), "patched-app-norm")
+            fake_app._norm_meta_path_key.assert_called_once_with(sample_path)
 
     def test_04_symbol_indexer_recursively_includes_mtl_module(self) -> None:
         namespace = runpy.run_path(
