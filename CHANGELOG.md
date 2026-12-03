@@ -12,6 +12,23 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.26] — 2026-12-04 (MOD-07 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the seventh `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted exactly 13 `MisoraApp` panel, ribbon, preview-presentation, and left-dock presentation methods into `ui/mixins/panels.py` as `PanelsMixin`; retained the original `_build_main_panels` body and widget creation/packing order without splitting it.
+- Updated `MisoraApp` to inherit `(ChromeMixin, PanelsMixin, tk.Tk)`; kept the specified kernel/editor methods, `apply_ngui_wrapper`, shortcuts, preview restore helper, size dropdown handler, dock tab switcher, teardown registry, and legacy facade imports in `misora.py`.
+- Routed the six specified compatibility symbols through call-time `ui.legacy_seam` lookups inside the three consuming method bodies. Exported `PanelsMixin` from `ui.mixins`.
+- Added five headless MOD-07 regression tests; made only the authorized MRO assertion update in the MOD-06 test and icon-source scan extension in the S11e test.
+- Kept the change to the exact nine-file allowlist. `tools/generate_symbol_index.py` already recursively indexes `ui/**/*.py`; its generated index was not edited.
+
+### Verification
+- GitHub blob payload preflight: pure LF (zero CR bytes) across all nine changed paths; `PROJECT_STATE.md` remains within the 15,360-byte limit and contains no escaped backticks.
+- Windows 11 / Python 3.12 verification: **NOT RUN / PENDING**. Headless regression execution, full syntax and undefined/unused-name audit, and local target-environment verification remain pending Gatekeeper review.
+- N-4 symbol-index regeneration and `tools/generate_symbol_index.py --check`: **NOT RUN / PENDING**. Regenerate locally on Windows after checkout; do not treat the existing index as current for this source change.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.26`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; this is not a public release.
+
 ## [1.4.15.25] — 2026-12-04 (MOD-06 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the sixth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.

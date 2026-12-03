@@ -65,7 +65,9 @@ class TestMod06UIMixinsChromeExtract(unittest.TestCase):
         self.assertEqual(result.returncode, 0, msg=f"{result.stdout}\n{result.stderr}")
 
     def test_02_misora_reexports_mro_and_mixin_hygiene(self) -> None:
-        self.assertEqual(misora.MisoraApp.__bases__, (ChromeMixin, tk.Tk))
+        self.assertIn(ChromeMixin, misora.MisoraApp.__bases__)
+        self.assertIs(misora.MisoraApp.__bases__[-1], tk.Tk)
+        self.assertLess(misora.MisoraApp.__mro__.index(ChromeMixin), misora.MisoraApp.__mro__.index(tk.Tk))
         self.assertTrue(issubclass(misora.MisoraApp, tk.Tk))
         self.assertIs(misora._ReplaceRowProxy, chrome._ReplaceRowProxy)
         self.assertIs(chrome.tk, misora.tk)
