@@ -1,7 +1,7 @@
 # Current Issue Ledger
 
-**Snapshot:** `v1.4.15.19` (`STAB-W2-04b`, base `main@b9d716c126a0bd17916ef6a7582c0237d0f55768`) · 2026-12-03 `T-15` `M-4` `on_box_copy()` Box 0 micro-hotfix.
-**Owner:** Canonical record for active bugs, prioritized proposals, and pending manual QA. Closed bugs (`T-01..T-04`, `T-08a`), research findings, test debt, deferrals, and milestones live in separate ledgers.
+**Snapshot:** `v1.4.15.19` (`main@568bdb6fd2febfa0c31ee0355f96098ec4c92179` code) · 2026-12-03 `T-15` QA closeout.
+**Owner:** Canonical record for active bugs, prioritized proposals, and pending manual QA. Closed bugs (`T-01..T-04`, `T-08a`, `T-15`), research findings, test debt, deferrals, and milestones live in separate ledgers.
 
 ## Evidence and lifecycle
 - **Evidence:** `REPORTED`, `SOURCE-OBSERVED`, `CONFIRMED`, `NEEDS-REPRO`, `PROPOSAL`, `DEFERRED`.
@@ -12,7 +12,6 @@
 
 | ID | Priority | Legacy / Note ref | Evidence | Lifecycle | Description / closure criteria |
 |---|---|---|---|---|---|
-| **T-15** | **P1** | `ITEM-02` (reported on `v1.4.15.11`) | `CONFIRMED` -> `CODE-FIXED / MANUAL-PENDING` (`STAB-W2-04b`) | `ACTIVE` | **External Copy/Paste & file switch corrupts metadata / copies boxes from previous file into active file.** `STAB-W2-04` (`v1.4.15.18` @ `b9d716c1`) fixed hidden Box 0 focus/widget leak, `_selected_boxes` leak, `{-1}` Box 0-only copy, and `safe_clipboard_set` `bool` failure reporting; Windows Manual QA passed `M-1`, `M-2`, `M-3`, `M-5` but failed `M-4` (`on_box_copy()` while active on Box 0 with `_selected_boxes == set()` fell back to `[current_box_idx]`, copying Box 0 + Box 1, and `is_box0_active` forced `include_meta=True` on explicit dialogue selections without `-1`). Hotfixed in `STAB-W2-04b` (`v1.4.15.19`); awaiting Windows Manual QA `M-4` re-check. |
 | **T-16** | **P2** | `ITEM-05` (reported on `v1.4.15.11`) | `REPORTED` + `NEEDS-REPRO` (`NOT-FOUND` in `v1.4.15.11` & `v1.4.15.17`) | `ACTIVE` | **Spurious XUAT low-character-count info popup on Save (intermittent).** Exhaustive read-only audit on `v1.4.15.17` (`c15b2b65`) & `v1.4.15.11` (`fd1d34d`) found zero low-char popups on `on_save()`, `_save_document_entry()`, `_sync_modified_boxes_to_xuat()`, or `core/xunity_sync.py` (only `XUAT Translation Conflict` askyesno on C1 conflict; `MIN_UNIQUE_RIGHT_SIDE_CHARS = 6` in `core/xuat_cleanup.py` only populates the `XuatCleanupDialog` Treeview `Classification Reason` cell). Zero code changes made; awaiting Project Lead screenshot, verbatim popup text, or log excerpt. |
 | **T-08b** | **P2** | split from `T-08` (`MAP-043`) | `CONFIRMED` + `PARTIAL-QA` (`STAB-W2-03`) | `ACTIVE` | **Snapped half-screen layout (`~960px` / `768px` @ 125% DPI).** `STAB-W2-03` (`v1.4.15.17`) lowered `minsize(720, 620)` and prioritized `action_bar` packing (`7/7` TDD, `88/88` targeted). **Windows Manual QA (`v1.4.15.17` @ `84da761c`, Windows 11, 2 monitors, 100% & 125% DPI, Project Lead):** `M-3=PASS`, `M-4=PASS`, `M-5=PASS` (status bar truncation, Dialogue/All Script switching, unsnap restore verified); `M-1=NOT PASS` and `M-2=NOT PASS` (top header/ribbon layout still overflows and requires post-freeze `T-08` ribbon redesign). Remains `ACTIVE` until `T-08` ships and `M-1..M-2` pass. |
 
@@ -20,7 +19,7 @@
 
 | ID | Priority | Legacy / Note ref | Evidence | Lifecycle | Summary / gate |
 |---|---|---|---|---|---|
-| **T-08** | **P2** | `u-11` | `PROPOSAL` | `ACTIVE` | **Ribbon redesign (unblocks `T-08b` `M-1..M-2`):** stabilize Prev/Next positions; evaluate four rows (Info / View Nav / MTL-AI-Edit / NGUI), including select/lock/count/title/subtitle/char-line/selection controls. View-type label default OFF; Title/Subtitle visibility coupled (hiding Title hides Subtitle; Title-only allowed). Consider removing ribbon Select Box toggle since card checkboxes remain available. Measure impact at 768p / 125% DPI. Requires approved mockup and usability sign-off. |
+| **T-08** | **P2** | `u-11` | `PROPOSAL` | `ACTIVE` | **Ribbon redesign (unblocks `T-08b` `M-1..M-2`; scheduled after `DEF-10` modularization):** stabilize Prev/Next positions; evaluate four rows (Info / View Nav / MTL-AI-Edit / NGUI), including select/lock/count/title/subtitle/char-line/selection controls. View-type label default OFF; Title/Subtitle visibility coupled (hiding Title hides Subtitle; Title-only allowed). Consider removing ribbon Select Box toggle since card checkboxes remain available. Measure impact at 768p / 125% DPI. Pending Project Lead revisions to icon artwork and button functions + approved mockup and usability sign-off. |
 | **T-17** | **P2** | `ITEM-03` | `PROPOSAL` | `ACTIVE` | **Pre-scan warning & 4-scope selector before Replace All (anti-freeze guard):** currently warning appears only *after* scanning all target files, causing a long freeze if a user unknowingly scans Whole Game / BepInEx. Show a pre-scan warning + scope selector dialog *before* scanning whenever scope is broad (Whole Game / Selected Folder / Opened Files). |
 | **T-18** | **P2** | `ITEM-04` | `PROPOSAL` | `ACTIVE` | **Add 4th Replace scope — Current File (active file only):** expose 4 explicit Replace scopes: (1) Current File, (2) Project / Opened Files, (3) Selected Folder, (4) Whole Game / Translation Root. Pairs with `T-17` and `T-22`. |
 | **T-19** | **P2** | `ITEM-01` | `PROPOSAL` | `ACTIVE` | **Select All includes Box 0 (metadata) by default:** from a UX standpoint, Select All should include Box 0 without excluding metadata by default. Coordinate with `T-09` tri-state Select All controls. |
@@ -51,7 +50,6 @@
 - **Q-04.1.2 / Q-04.1.3:** `NEEDS-REPRO`; Project Lead reproduction confirmation needed if still applicable.
 
 ### D.2 MANUAL-PENDING
-- `T-15` (`STAB-W2-04` `v1.4.15.18` @ `b9d716c1` Windows Manual QA: `M-1`, `M-2`, `M-3`, `M-5` `PASS`; `M-4` `NOT PASS` -> hotfixed in `STAB-W2-04b` `v1.4.15.19`, `M-4` re-check `MANUAL-PENDING`): navigate to Box 0 (`is_box0_active == True`) with empty selection (`_selected_boxes == set()`, e.g. after `Select None` in Dialogue view) and trigger `on_box_copy()` -> verify clipboard receives Box 0 metadata ONLY (never Box 1) and never retains stale File A; also verify explicit dialogue selection without `-1` while standing on Box 0 copies only selected boxes without Box 0 bleed.
 - `T-16` (P2): `NOT-FOUND` on source audit (`v1.4.15.11` & `v1.4.15.17`); awaiting Project Lead screenshot / verbatim popup text / `misora_debug.log` if observed again.
 - `T-08b` (`M-1..M-2` Win+Left/Right snap-half at 100% & 125% DPI): blocked on post-freeze `T-08` ribbon redesign (`M-3..M-5` already `PASS` on `v1.4.15.17` @ `84da761c`).
 - S11c: Ctrl+Z Undo after Import from XUAT following a Quick Edit change.

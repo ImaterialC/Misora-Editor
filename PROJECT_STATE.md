@@ -1,17 +1,18 @@
 # Misora — Project State
 
-**Snapshot:** `v1.4.15.19` (`STAB-W2-04b`, base `main@b9d716c126a0bd17916ef6a7582c0237d0f55768`) · 2026-12-03 `T-15` `M-4` `on_box_copy()` Box 0 micro-hotfix.
+**Snapshot:** `v1.4.15.19` (`main@568bdb6fd2febfa0c31ee0355f96098ec4c92179` code) · 2026-12-03 `T-15` QA closeout & `DEF-10` next-track selection.
 **Version authority:** root `__init__.py`. Latest public release: `1.4.15`; internal stabilization: `1.4.15.19`.
 **Release:** `v1.5.0` campaign `CANCELLED`; `NOT RELEASED`; promotion `NOT AUTHORIZED`.
 
 ## Current engineering state
 - Stabilization Wave 0 and Wave 1: complete.
-- Stabilization Wave 2 (`STAB-W2-01..03`):
+- Stabilization Wave 2 (`STAB-W2-01..04b`):
   - `T-03` (`MAP-040/041`) and `T-08a` (`MAP-042/044`): `QA-VERIFIED / CLOSED` on Windows 11 (`v1.4.15.17` @ `84da761c`, 2 monitors, 100% & 125% DPI; archived in [ISSUE_HISTORY.md](docs/archive/ISSUE_HISTORY.md)).
+  - `T-15` (`STAB-W2-04` `v1.4.15.18` + `STAB-W2-04b` `v1.4.15.19`): `QA-VERIFIED / CLOSED` on Windows 11 (`M-1`, `M-2`, `M-3`, `M-5` `PASS` on `v1.4.15.18` @ `b9d716c1`; `M-4a/M-4b` `PASS` on `v1.4.15.19` @ `568bdb6f`; archived in [ISSUE_HISTORY.md](docs/archive/ISSUE_HISTORY.md)).
   - `T-08b` (`MAP-043`): remains `ACTIVE` (`M-3..M-5 PASS`; `M-1/M-2 NOT PASS`, tied to post-freeze `T-08` ribbon redesign). `MAP-045` resolved; `MAP-046` dispositioned.
-- Stabilization Wave 2 Slice 4 (`STAB-W2-04` `v1.4.15.18` + `STAB-W2-04b` `v1.4.15.19`): `T-15` Windows Manual QA on `v1.4.15.18` (`b9d716c1`) recorded `M-1`, `M-2`, `M-3`, `M-5` `PASS`; `M-4` `NOT PASS` (`on_box_copy()` while active on Box 0 with empty selection copied Box 0 + Box 1). `STAB-W2-04b` (`v1.4.15.19`) hotfixes `on_box_copy()` -> `CODE-FIXED / MANUAL-PENDING` (`M-4` re-check). `T-16` remains `NOT-FOUND` (`NEEDS-REPRO`); proposals `T-17..T-22` remain logged in [ISSUES.md](docs/project/ISSUES.md).
-- Feature Freeze remains active. `T-08` ribbon redesign requires mockup/usability sign-off.
-- `DEF-10` decomposition remains deferred/unscheduled; Wave 3 (`MAP-050..056`, `STAB-EXTRA-03`) remains verification-only under `DEC-20`.
+- `T-16` remains `NOT-FOUND` (`NEEDS-REPRO` awaiting screenshot/log); prioritized UX/terminology proposals `T-17..T-22` remain logged in [ISSUES.md](docs/project/ISSUES.md).
+- Next planned track: **`DEF-10` modular decomposition of `misora.py`** selected ahead of `T-08` ribbon redesign (which has pending Project Lead icon & button-function revisions). No code extraction is authorized until an independently reviewed `/plan` and explicit Project Lead `Proceed`.
+- Feature Freeze remains active; Wave 3 (`MAP-050..056`, `STAB-EXTRA-03`) remains verification-only under `DEC-20`.
 
 ## Verification snapshot (STAB-W2-04b)
 - Discovered: `647` test cases (`+2` in `tests/test_stab_w2_04_t15_cross_file_clipboard_meta.py`, `9/9 OK`); this is not a pass count.
