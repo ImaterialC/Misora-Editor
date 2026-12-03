@@ -1,7 +1,7 @@
 # Misora — Project State
 
-**Snapshot:** `v1.4.15.24` (`refactor/mod-05-ui-dialogs-xuat`, based on `main@e935395ee082825f1591951593a9286f6baff217`) · 2026-12-03 `MOD-05` XUAT dialog extraction.
-**Version authority:** root `__init__.py`. Latest public release: `1.4.15`; internal stabilization: `1.4.15.24`.
+**Snapshot:** `v1.4.15.25` (`refactor/mod-06-ui-mixins-chrome`, based on `main@39d7b128c8680fbae54bff5c9969e93deb7f0a64`) · 2026-12-04 `MOD-06` ChromeMixin extraction.
+**Version authority:** root `__init__.py`. Latest public release: `1.4.15`; internal stabilization: `1.4.15.25`.
 **Release:** `v1.5.0` campaign `CANCELLED`; `NOT RELEASED`; promotion `NOT AUTHORIZED`.
 
 ## Current engineering state
@@ -11,7 +11,7 @@
   - `T-15` (`STAB-W2-04` `v1.4.15.18` + `STAB-W2-04b` `v1.4.15.19`): `QA-VERIFIED / CLOSED` on Windows 11 (`M-1`, `M-2`, `M-3`, `M-5` `PASS` on `v1.4.15.18` @ `b9d716c1`; `M-4a/M-4b` `PASS` on `v1.4.15.19` @ `568bdb6f`; archived in [ISSUE_HISTORY.md](docs/archive/ISSUE_HISTORY.md)).
   - `T-08b` (`MAP-043`): remains `ACTIVE` (`M-3..M-5 PASS`; `M-1/M-2 NOT PASS`, tied to post-freeze `T-08` ribbon redesign). `MAP-045` resolved; `MAP-046` dispositioned.
 - `T-16` remains `NOT-FOUND` (`NEEDS-REPRO` awaiting screenshot/log); prioritized UX/terminology proposals `T-17..T-22` remain logged in [ISSUES.md](docs/project/ISSUES.md).
-- **`DEF-10` modular decomposition:** active under `DEC-23` using behavior-preserving Strangler Fig PRs. `MOD-01`..`MOD-05` (`v1.4.15.20`..`.24`) extract UI foundations, widgets, common dialogs, MTL dialogs, and XUAT dialogs into `ui/` with legacy `misora.py` re-exports; `T-08` ribbon redesign remains separate.
+- **`DEF-10` modular decomposition:** active under `DEC-23` using behavior-preserving Strangler Fig PRs. `MOD-01`..`MOD-06` (`v1.4.15.20`..`.25`) extract UI foundations, widgets, common dialogs, MTL dialogs, XUAT dialogs, and application chrome into `ui/` with legacy `misora.py` re-exports; `T-08` ribbon redesign remains separate.
 - Feature Freeze remains active; Wave 3 (`MAP-050..056`, `STAB-EXTRA-03`) remains verification-only under `DEC-20`.
 
 ## Verification snapshot (STAB-W2-04b)
@@ -22,6 +22,12 @@
 
 ## Context loading
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
+
+## MOD-06 verification status
+- Scope is exactly the eight allowlisted files: `__init__.py`, `ui/legacy_seam.py`, `ui/mixins/__init__.py`, `ui/mixins/chrome.py`, `misora.py`, `tests/test_mod_06_ui_mixins_chrome_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. Existing tests, `ui/geometry.py`, `ui/theme_utils.py`, `ui/widgets.py`, `ui/dialogs/**`, `core/**`, `assets/**`, `tools/**`, `AGENTS.md`, and `docs/architecture/MISORA_SYMBOL_INDEX.md` are not changed.
+- Extracted `ChromeMixin` and `_ReplaceRowProxy` into `ui/mixins/chrome.py`; added non-caching legacy symbol lookup in `ui/legacy_seam.py`; retained `misora.py` compatibility exports and `MisoraApp(ChromeMixin, tk.Tk)`.
+- Windows 11 / Python 3.12 verification: **NOT RUN / PENDING**. The added headless test module has not been represented as passing; local Windows verification is required before Gatekeeper approval.
+- N-4 symbol index regeneration and `--check`: **NOT RUN / PENDING**. The generated index is intentionally untouched and must be regenerated locally on Windows after checkout.
 
 ## MOD-05 verification status
 - Scope: `__init__.py`, `ui/dialogs/xuat.py`, `ui/dialogs/__init__.py`, `misora.py`, `tests/test_mod_05_ui_dialogs_xuat_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`; snapshot dataclasses moved with their sole consuming cleanup dialog. Unrelated tests and modules remain untouched.
