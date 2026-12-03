@@ -233,7 +233,14 @@ class TestMod06UIMixinsChromeExtract(unittest.TestCase):
         misora_tree = ast.parse(read_source(src_path), filename=str(src_path))
         teardown = get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
         attrs = {n.attr for n in ast.walk(teardown) if isinstance(n, ast.Attribute)}
-        for name in ("_status_after_id", "_toast_after_id", "_toast_queue", "_toast_widget", "_toast_active"):
+        str_consts = {
+            n.value
+            for n in ast.walk(teardown)
+            if isinstance(n, ast.Constant) and isinstance(n.value, str)
+        }
+        for name in ("_status_after_id", "_toast_after_id"):
+            self.assertIn(name, attrs | str_consts)
+        for name in ("_toast_queue", "_toast_widget", "_toast_active"):
             self.assertIn(name, attrs)
 
     def test_05_symbol_indexer_includes_legacy_seam_and_mixins(self) -> None:

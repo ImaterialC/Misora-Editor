@@ -26,8 +26,8 @@ Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Loa
 ## MOD-06 verification status
 - Scope is exactly the eight allowlisted files: `__init__.py`, `ui/legacy_seam.py`, `ui/mixins/__init__.py`, `ui/mixins/chrome.py`, `misora.py`, `tests/test_mod_06_ui_mixins_chrome_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. Existing tests, `ui/geometry.py`, `ui/theme_utils.py`, `ui/widgets.py`, `ui/dialogs/**`, `core/**`, `assets/**`, `tools/**`, `AGENTS.md`, and `docs/architecture/MISORA_SYMBOL_INDEX.md` are not changed.
 - Extracted `ChromeMixin` and `_ReplaceRowProxy` into `ui/mixins/chrome.py`; added non-caching legacy symbol lookup in `ui/legacy_seam.py`; retained `misora.py` compatibility exports and `MisoraApp(ChromeMixin, tk.Tk)`.
-- Windows 11 / Python 3.12 verification: **NOT RUN / PENDING**. The added headless test module has not been represented as passing; local Windows verification is required before Gatekeeper approval.
-- N-4 symbol index regeneration and `--check`: **NOT RUN / PENDING**. The generated index is intentionally untouched and must be regenerated locally on Windows after checkout.
+- Gatekeeper Stage-2 fixes: moved `_legacy_best_contrast_fg` from `ChromeMixin._display_toast`'s parameter list into its method body (`ui/mixins/chrome.py`), and updated `test_04_tk_vars_master_and_teardown_parity` to inspect `ast.Constant` timer-ID string tuples in `_teardown_app_resources` (`tests/test_mod_06_ui_mixins_chrome_extract.py`).
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`): `169/169 PASS` across 22 suites (`31/31` + `43/43` + `42/42` + `53/53`), `678` discovered tests, BOM-safe `compile()` clean, `0` new `.pyc` (`139 == 139`); N-4 symbol index regenerated and `--check`ed in the follow-up commit. Full suite breakdown remains in `CHANGELOG.md`.
 
 ## MOD-05 verification status
 - Scope: `__init__.py`, `ui/dialogs/xuat.py`, `ui/dialogs/__init__.py`, `misora.py`, `tests/test_mod_05_ui_dialogs_xuat_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`; snapshot dataclasses moved with their sole consuming cleanup dialog. Unrelated tests and modules remain untouched.

@@ -126,7 +126,6 @@ class ChromeMixin:
             pass
 
     def _display_toast(
-        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
         self,
         message: str,
         duration_ms: int,
@@ -134,6 +133,7 @@ class ChromeMixin:
         is_error: bool,
     ) -> None:
         """Render and place the toast widget with appropriate theme styling and auto-dismiss timer."""
+        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
         try:
             self._toast_active = True
             if not hasattr(self, "_toast_widget") or not self._toast_widget or not self._toast_widget.winfo_exists():
