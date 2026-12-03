@@ -1,0 +1,143 @@
+"""Pure theme palettes and WCAG color math."""
+from __future__ import annotations
+
+import re
+from typing import Dict
+
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+THEME_PRESETS: Dict[str, Dict[str, str]] = {
+    "Misora Purple & White": {
+        "bg_dark": "#f3eefb",
+        "bg_panel": "#ffffff",
+        "bg_editor": "#faf8fe",
+        "border": "#d4c4ec",
+        "fg_text": "#221833",
+        "fg_muted": "#6b5a88",
+        "misora_pink": "#7b42bc",
+        "misora_pink_hover": "#9056d2",
+        "misora_pink_active": "#612ea0",
+        "accent_blue": "#536dfe",
+        "accent_green": "#2e7d32",
+        "accent_yellow": "#8e24aa",
+        "highlight_bg": "#e8dbfa",
+    },
+    "Misora Classic (Dark)": {
+        "bg_dark": "#14141a",
+        "bg_panel": "#1e1e26",
+        "bg_editor": "#181820",
+        "border": "#30303e",
+        "fg_text": "#f0f0f5",
+        "fg_muted": "#9898a8",
+        "misora_pink": "#ff7da7",
+        "misora_pink_hover": "#ff99ba",
+        "misora_pink_active": "#e05a87",
+        "accent_blue": "#68b5f3",
+        "accent_green": "#6ad18a",
+        "accent_yellow": "#f5c26b",
+        "highlight_bg": "#382433",
+    },
+    "Midnight Violet": {
+        "bg_dark": "#161224",
+        "bg_panel": "#201a33",
+        "bg_editor": "#130f20",
+        "border": "#3a2f5c",
+        "fg_text": "#f1ecfa",
+        "fg_muted": "#9c8ec0",
+        "misora_pink": "#a66cff",
+        "misora_pink_hover": "#b98aff",
+        "misora_pink_active": "#894be8",
+        "accent_blue": "#79c0ff",
+        "accent_green": "#7ee787",
+        "accent_yellow": "#e3b341",
+        "highlight_bg": "#362459",
+    },
+    "Clean Daylight": {
+        "bg_dark": "#eceef2",
+        "bg_panel": "#ffffff",
+        "bg_editor": "#f8f9fb",
+        "border": "#cfd5e0",
+        "fg_text": "#1f2430",
+        "fg_muted": "#606a7e",
+        "misora_pink": "#6f42c1",
+        "misora_pink_hover": "#8458d4",
+        "misora_pink_active": "#5932a3",
+        "accent_blue": "#0969da",
+        "accent_green": "#1a7f37",
+        "accent_yellow": "#9a6700",
+        "highlight_bg": "#e6dcf8",
+    },
+}
+
+# -----------------------------------------------------------------------------
+# WCAG 2.1 Contrast-Safe Color Utilities (#13)
+# -----------------------------------------------------------------------------
+def wcag_relative_luminance(hex_color: str) -> float:
+    """Compute WCAG 2.1 relative luminance in [0.0, 1.0] for a #RRGGBB hex string."""
+    if not HEX_COLOR_RE.match(hex_color):
+        return 0.0
+
+    def _lin(c8: int) -> float:
+        s = c8 / 255.0
+        return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
+
+    r = _lin(int(hex_color[1:3], 16))
+    g = _lin(int(hex_color[3:5], 16))
+    b = _lin(int(hex_color[5:7], 16))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def wcag_contrast_ratio(hex_a: str, hex_b: str) -> float:
+    """Compute WCAG 2.1 contrast ratio in [1.0, 21.0] between two #RRGGBB colors."""
+    la = wcag_relative_luminance(hex_a)
+    lb = wcag_relative_luminance(hex_b)
+    hi, lo = (la, lb) if la >= lb else (lb, la)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def best_contrast_fg(
+    bg_hex: str,
+    dark_fg: str = "#14141a",
+    light_fg: str = "#ffffff",
+) -> str:
+    """Pick whichever of `dark_fg` or `light_fg` maximizes WCAG contrast on `bg_hex`."""
+    if not HEX_COLOR_RE.match(bg_hex):
+        return light_fg
+    c_dark = wcag_contrast_ratio(bg_hex, dark_fg)
+    c_light = wcag_contrast_ratio(bg_hex, light_fg)
+    return light_fg if c_light >= c_dark else dark_fg
+
+
+def _ensure_wcag_fg(
+    preferred_hex: str,
+    bg_hex: str,
+    dark_fg: str = "#14141a",
+    light_fg: str = "#ffffff",
+    min_ratio: float = 4.5,
+) -> str:
+    """Return `preferred_hex` if it achieves >= `min_ratio` on `bg_hex`, else `best_contrast_fg`."""
+    if HEX_COLOR_RE.match(preferred_hex) and HEX_COLOR_RE.match(bg_hex):
+        if wcag_contrast_ratio(preferred_hex, bg_hex) >= min_ratio:
+            return preferred_hex
+    return best_contrast_fg(bg_hex, dark_fg, light_fg)
+
+
+def _wcag_muted_fg(
+    muted_hex: str,
+    bg_hex: str,
+    fallback_fg: str,
+    min_ratio: float = 4.6,
+) -> str:
+    """Adjust `muted_hex` toward `fallback_fg` only as needed to reach WCAG `min_ratio` on `bg_hex`."""
+    if not (HEX_COLOR_RE.match(muted_hex) and HEX_COLOR_RE.match(bg_hex) and HEX_COLOR_RE.match(fallback_fg)):
+        return fallback_fg
+    if wcag_contrast_ratio(muted_hex, bg_hex) >= min_ratio:
+        return muted_hex
+    mr, mg, mb = int(muted_hex[1:3], 16), int(muted_hex[3:5], 16), int(muted_hex[5:7], 16)
+    fr, fg_c, fb = int(fallback_fg[1:3], 16), int(fallback_fg[3:5], 16), int(fallback_fg[5:7], 16)
+    for step in range(1, 21):
+        alpha = step / 20.0
+        cand = f"#{int(mr + (fr - mr) * alpha):02x}{int(mg + (fg_c - mg) * alpha):02x}{int(mb + (fb - mb) * alpha):02x}"
+        if wcag_contrast_ratio(cand, bg_hex) >= min_ratio:
+            return cand
+    return fallback_fg

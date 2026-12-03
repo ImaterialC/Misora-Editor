@@ -12,6 +12,19 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.20] — 2026-12-03 (MOD-01 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the first `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted Win32 work-area, process-DPI-awareness, Tk geometry parsing/persistence/clamping helpers into `ui/geometry.py`.
+- Extracted the existing `THEME_PRESETS` palette, `HEX_COLOR_RE`, and pure WCAG color math helpers into `ui/theme_utils.py`.
+- Preserved legacy module-level names in `misora.py` as direct re-exports. No `ToolTip`, dialog, `MisoraApp` method, or dead-code removal is included.
+
+### Verification
+- Local sandbox commands actually run: **none** in this remote API-only authoring environment. BOM-safe in-memory `compile()`, `python3 tools/generate_symbol_index.py`, `python3 tools/generate_symbol_index.py --check`, and the pure non-Tk MOD-01 unittest command remain **NOT RUN** here.
+- Windows Tk/GDI verification is **PENDING local verification on Windows / Python 3.12**; no GUI/Tk suite was run in a Linux headless environment.
+
 ## [1.4.15.19] — 2026-12-03 (STAB-W2-04b — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific 4-part internal stabilization increment (`T-15` `M-4` micro-hotfix for `on_box_copy()` at active Box 0), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.

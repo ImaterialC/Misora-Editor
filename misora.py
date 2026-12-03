@@ -52,6 +52,24 @@ if str(SCRIPT_DIR) not in sys.path:
 if str(SCRIPT_DIR.parent) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR.parent))
 
+# MOD-01 compatibility facade: preserve the historical module-level symbols.
+from ui.geometry import (
+    _get_work_area,
+    init_process_dpi_awareness,
+    _parse_tk_geometry,
+    _resolve_persistable_window_geometry,
+    sanitize_window_geometry,
+)
+from ui.theme_utils import (
+    HEX_COLOR_RE,
+    THEME_PRESETS,
+    wcag_relative_luminance,
+    wcag_contrast_ratio,
+    best_contrast_fg,
+    _ensure_wcag_fg,
+    _wcag_muted_fg,
+)
+
 try:
     from misora.assets.icon import THEME, apply_window_icon, get_icon, prune_icon_cache
     from misora.assets.preview_frames import (
@@ -142,7 +160,6 @@ _ORIG_TRANSLATE_ASYNC = translate_async
 
 CONFIG_PATH = SCRIPT_DIR / "misora_config.json"
 DEBUG_LOG_PATH = SCRIPT_DIR / "misora_debug.log"
-HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 # Support the Creator Dialog configuration (U05 / Q-14)
 SHOW_PAYPAL_BUTTON: bool = True
@@ -201,68 +218,6 @@ def _get_app_version() -> str:
     return "0.0.0-unknown"
 
 __version__ = _get_app_version()
-
-
-def _get_work_area(x: int, y: int, fallback_widget: Optional[tk.Widget] = None) -> Tuple[int, int, int, int]:
-    """Return (work_left, work_top, work_right, work_bottom) for the monitor containing (x, y).
-
-    Uses Win32 MonitorFromPoint/GetMonitorInfoW on Windows with explicit ctypes
-    prototypes (use_last_error=True) for taskbar-excluded multi-monitor bounds.
-    Falls back to Tk primary screen dimensions (not per-monitor/taskbar-excluded)
-    when non-Windows, Win32 DLL is unavailable, or Win32 API returns failure.
-    ZERO changes to DPI awareness (Rule 23).
-    """
-    if sys.platform == "win32":
-        from ctypes import wintypes as _wt
-
-        class _RECT(ctypes.Structure):
-            _fields_ = [
-                ("left", _wt.LONG),
-                ("top", _wt.LONG),
-                ("right", _wt.LONG),
-                ("bottom", _wt.LONG),
-            ]
-
-        class _MONITORINFO(ctypes.Structure):
-            _fields_ = [
-                ("cbSize", _wt.DWORD),
-                ("rcMonitor", _RECT),
-                ("rcWork", _RECT),
-                ("dwFlags", _wt.DWORD),
-            ]
-
-        try:
-            user32 = ctypes.WinDLL("user32", use_last_error=True)
-        except OSError:
-            user32 = None
-
-        if user32 is not None:
-            hmonitor_type = getattr(_wt, "HMONITOR", _wt.HANDLE)
-            monitor_from_point = user32.MonitorFromPoint
-            monitor_from_point.argtypes = [_wt.POINT, _wt.DWORD]
-            monitor_from_point.restype = hmonitor_type
-
-            get_monitor_info = user32.GetMonitorInfoW
-            get_monitor_info.argtypes = [hmonitor_type, ctypes.POINTER(_MONITORINFO)]
-            get_monitor_info.restype = _wt.BOOL
-
-            pt = _wt.POINT(int(x), int(y))
-            hmon = monitor_from_point(pt, 2)  # MONITOR_DEFAULTTONEAREST = 2
-            if hmon:
-                mi = _MONITORINFO()
-                mi.cbSize = ctypes.sizeof(_MONITORINFO)
-                if get_monitor_info(hmon, ctypes.byref(mi)):
-                    r = mi.rcWork
-                    return (int(r.left), int(r.top), int(r.right), int(r.bottom))
-    try:
-        if fallback_widget is not None:
-            sw = int(fallback_widget.winfo_screenwidth() or 1920)
-            sh = int(fallback_widget.winfo_screenheight() or 1080)
-            return (0, 0, sw, sh)
-    except (tk.TclError, ValueError, TypeError, AttributeError):
-        pass
-    return (0, 0, 1920, 1080)
-
 
 class ToolTip:
     """Robust hover tooltip for Tkinter widgets with delayed display and safe lifecycle (Part C.5 / TOOLTIP-LIFECYCLE)."""
@@ -391,72 +346,6 @@ class ToolTip:
 def create_tooltip(widget: tk.Widget, text: str, delay_ms: int = 350) -> ToolTip:
     """Convenience helper to attach a hover tooltip to a widget."""
     return ToolTip(widget, text, delay_ms=delay_ms)
-
-
-
-
-THEME_PRESETS: Dict[str, Dict[str, str]] = {
-    "Misora Purple & White": {
-        "bg_dark": "#f3eefb",
-        "bg_panel": "#ffffff",
-        "bg_editor": "#faf8fe",
-        "border": "#d4c4ec",
-        "fg_text": "#221833",
-        "fg_muted": "#6b5a88",
-        "misora_pink": "#7b42bc",
-        "misora_pink_hover": "#9056d2",
-        "misora_pink_active": "#612ea0",
-        "accent_blue": "#536dfe",
-        "accent_green": "#2e7d32",
-        "accent_yellow": "#8e24aa",
-        "highlight_bg": "#e8dbfa",
-    },
-    "Misora Classic (Dark)": {
-        "bg_dark": "#14141a",
-        "bg_panel": "#1e1e26",
-        "bg_editor": "#181820",
-        "border": "#30303e",
-        "fg_text": "#f0f0f5",
-        "fg_muted": "#9898a8",
-        "misora_pink": "#ff7da7",
-        "misora_pink_hover": "#ff99ba",
-        "misora_pink_active": "#e05a87",
-        "accent_blue": "#68b5f3",
-        "accent_green": "#6ad18a",
-        "accent_yellow": "#f5c26b",
-        "highlight_bg": "#382433",
-    },
-    "Midnight Violet": {
-        "bg_dark": "#161224",
-        "bg_panel": "#201a33",
-        "bg_editor": "#130f20",
-        "border": "#3a2f5c",
-        "fg_text": "#f1ecfa",
-        "fg_muted": "#9c8ec0",
-        "misora_pink": "#a66cff",
-        "misora_pink_hover": "#b98aff",
-        "misora_pink_active": "#894be8",
-        "accent_blue": "#79c0ff",
-        "accent_green": "#7ee787",
-        "accent_yellow": "#e3b341",
-        "highlight_bg": "#362459",
-    },
-    "Clean Daylight": {
-        "bg_dark": "#eceef2",
-        "bg_panel": "#ffffff",
-        "bg_editor": "#f8f9fb",
-        "border": "#cfd5e0",
-        "fg_text": "#1f2430",
-        "fg_muted": "#606a7e",
-        "misora_pink": "#6f42c1",
-        "misora_pink_hover": "#8458d4",
-        "misora_pink_active": "#5932a3",
-        "accent_blue": "#0969da",
-        "accent_green": "#1a7f37",
-        "accent_yellow": "#9a6700",
-        "highlight_bg": "#e6dcf8",
-    },
-}
 
 DIALOGUE_MAX_DIGITS: int = 54
 DIALOGUE_MAX_LINES: int = 3
@@ -634,214 +523,6 @@ NGUI_GLOSSARY_ITEMS: List[Dict[str, str]] = [
         "desc": "Standard double box-drawing horizontal dash used at the start of Priconne dialogue interruptions.",
     },
 ]
-
-
-# -----------------------------------------------------------------------------
-# WCAG 2.1 Contrast-Safe Color Utilities (#13)
-# -----------------------------------------------------------------------------
-def wcag_relative_luminance(hex_color: str) -> float:
-    """Compute WCAG 2.1 relative luminance in [0.0, 1.0] for a #RRGGBB hex string."""
-    if not HEX_COLOR_RE.match(hex_color):
-        return 0.0
-
-    def _lin(c8: int) -> float:
-        s = c8 / 255.0
-        return s / 12.92 if s <= 0.04045 else ((s + 0.055) / 1.055) ** 2.4
-
-    r = _lin(int(hex_color[1:3], 16))
-    g = _lin(int(hex_color[3:5], 16))
-    b = _lin(int(hex_color[5:7], 16))
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-
-def wcag_contrast_ratio(hex_a: str, hex_b: str) -> float:
-    """Compute WCAG 2.1 contrast ratio in [1.0, 21.0] between two #RRGGBB colors."""
-    la = wcag_relative_luminance(hex_a)
-    lb = wcag_relative_luminance(hex_b)
-    hi, lo = (la, lb) if la >= lb else (lb, la)
-    return (hi + 0.05) / (lo + 0.05)
-
-
-def best_contrast_fg(
-    bg_hex: str,
-    dark_fg: str = "#14141a",
-    light_fg: str = "#ffffff",
-) -> str:
-    """Pick whichever of `dark_fg` or `light_fg` maximizes WCAG contrast on `bg_hex`."""
-    if not HEX_COLOR_RE.match(bg_hex):
-        return light_fg
-    c_dark = wcag_contrast_ratio(bg_hex, dark_fg)
-    c_light = wcag_contrast_ratio(bg_hex, light_fg)
-    return light_fg if c_light >= c_dark else dark_fg
-
-
-def _ensure_wcag_fg(
-    preferred_hex: str,
-    bg_hex: str,
-    dark_fg: str = "#14141a",
-    light_fg: str = "#ffffff",
-    min_ratio: float = 4.5,
-) -> str:
-    """Return `preferred_hex` if it achieves >= `min_ratio` on `bg_hex`, else `best_contrast_fg`."""
-    if HEX_COLOR_RE.match(preferred_hex) and HEX_COLOR_RE.match(bg_hex):
-        if wcag_contrast_ratio(preferred_hex, bg_hex) >= min_ratio:
-            return preferred_hex
-    return best_contrast_fg(bg_hex, dark_fg, light_fg)
-
-
-def _wcag_muted_fg(
-    muted_hex: str,
-    bg_hex: str,
-    fallback_fg: str,
-    min_ratio: float = 4.6,
-) -> str:
-    """Adjust `muted_hex` toward `fallback_fg` only as needed to reach WCAG `min_ratio` on `bg_hex`."""
-    if not (HEX_COLOR_RE.match(muted_hex) and HEX_COLOR_RE.match(bg_hex) and HEX_COLOR_RE.match(fallback_fg)):
-        return fallback_fg
-    if wcag_contrast_ratio(muted_hex, bg_hex) >= min_ratio:
-        return muted_hex
-    mr, mg, mb = int(muted_hex[1:3], 16), int(muted_hex[3:5], 16), int(muted_hex[5:7], 16)
-    fr, fg_c, fb = int(fallback_fg[1:3], 16), int(fallback_fg[3:5], 16), int(fallback_fg[5:7], 16)
-    for step in range(1, 21):
-        alpha = step / 20.0
-        cand = f"#{int(mr + (fr - mr) * alpha):02x}{int(mg + (fg_c - mg) * alpha):02x}{int(mb + (fb - mb) * alpha):02x}"
-        if wcag_contrast_ratio(cand, bg_hex) >= min_ratio:
-            return cand
-    return fallback_fg
-
-
-def init_process_dpi_awareness() -> None:
-    """Set process DPI awareness once at application startup before creating Tk root (Rule 23).
-
-    Ensures consistent rendering scale across displays without mutating process DPI
-    awareness dynamically during GUI execution.
-    """
-    if sys.platform != "win32":
-        return
-    try:
-        # Try SetProcessDpiAwarenessContext (Windows 10 1703+)
-        # -2 = DPI_AWARENESS_CONTEXT_SYSTEM_AWARE
-        ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-2))
-    except Exception:
-        try:
-            # Fallback to shcore (Windows 8.1+)
-            # 1 = PROCESS_SYSTEM_DPI_AWARE
-            ctypes.windll.shcore.SetProcessDpiAwareness(1)
-        except Exception:
-            try:
-                # Fallback to user32 (Vista+)
-                ctypes.windll.user32.SetProcessDPIAware()
-            except Exception:
-                pass
-
-
-def _parse_tk_geometry(geom_str: str) -> Optional[Tuple[int, int, int, int]]:
-    """Parse a Tk geometry string WxH+X+Y (including signed +-N and legacy -N offsets) into (w, h, x, y)."""
-    if not isinstance(geom_str, str) or not geom_str.strip():
-        return None
-    m = re.match(
-        r"^\s*(\d+)x(\d+)(?:\+([+-]?\d+)|(-\d+))(?:\+([+-]?\d+)|(-\d+))\s*$",
-        geom_str,
-    )
-    if not m:
-        return None
-    w = int(m.group(1))
-    h = int(m.group(2))
-    if w <= 0 or h <= 0:
-        return None
-    x = int(m.group(3) if m.group(3) is not None else m.group(4))
-    y = int(m.group(5) if m.group(5) is not None else m.group(6))
-    return (w, h, x, y)
-
-
-def _resolve_persistable_window_geometry(app_obj: Any) -> str:
-    """Resolve main-window geometry for persistence, keeping _saved_geometry when minimized/withdrawn/degenerate (MAP-042)."""
-    fallback = getattr(app_obj, "_saved_geometry", "")
-    fallback_str = fallback.strip() if isinstance(fallback, str) else ""
-    try:
-        state_fn = getattr(app_obj, "state", None)
-        cur_state = state_fn() if callable(state_fn) else "normal"
-    except Exception:
-        cur_state = "normal"
-    if isinstance(cur_state, str) and cur_state in ("iconic", "withdrawn"):
-        return fallback_str
-    geom_fn = getattr(app_obj, "geometry", None)
-    if not callable(geom_fn):
-        return fallback_str
-    try:
-        cur_geom = geom_fn()
-    except Exception:
-        return fallback_str
-    if not isinstance(cur_geom, str):
-        return fallback_str
-    parsed = _parse_tk_geometry(cur_geom)
-    if parsed is None:
-        return fallback_str
-    gw, gh, gx, gy = parsed
-    if gw < 200 or gh < 150 or gx <= -30000 or gy <= -30000:
-        return fallback_str
-    clean_geom = cur_geom.strip()
-    try:
-        app_obj._saved_geometry = clean_geom
-    except Exception:
-        pass
-    return clean_geom
-
-
-def sanitize_window_geometry(
-    geom_str: str,
-    screen_w: int,
-    screen_h: int,
-    work_area: Optional[Tuple[int, int, int, int]] = None,
-    work_area_fn: Optional[Callable[[int, int], Tuple[int, int, int, int]]] = None,
-) -> str:
-    """Validate and clamp a Tk geometry string strictly inside monitor work-area bounds (S9c / MAP-042)."""
-    parsed = _parse_tk_geometry(geom_str)
-    if parsed is None:
-        return ""
-    w, h, x, y = parsed
-
-    resolved_wa: Optional[Tuple[int, int, int, int]] = None
-    if work_area is not None:
-        try:
-            if len(work_area) == 4:
-                wl, wt, wr, wb = (int(v) for v in work_area)
-                if wr > wl and wb > wt:
-                    resolved_wa = (wl, wt, wr, wb)
-        except (TypeError, ValueError):
-            resolved_wa = None
-
-    if resolved_wa is None and work_area_fn is not None:
-        try:
-            cand = work_area_fn(x + w // 2, y + h // 2)
-            if cand is not None and len(cand) == 4:
-                wl, wt, wr, wb = (int(v) for v in cand)
-                if wr > wl and wb > wt:
-                    resolved_wa = (wl, wt, wr, wb)
-        except Exception:
-            resolved_wa = None
-
-    if resolved_wa is None:
-        resolved_wa = (0, 0, int(screen_w), int(screen_h))
-
-    wa_left, wa_top, wa_right, wa_bottom = resolved_wa
-    wa_w = wa_right - wa_left
-    wa_h = wa_bottom - wa_top
-
-    # Clamp dimensions first (safe even if work area is smaller than 400x300)
-    if wa_w > 0:
-        w = max(min(400, wa_w), min(w, wa_w))
-    if wa_h > 0:
-        h = max(min(300, wa_h), min(h, wa_h))
-
-    # Full-containment clamp with wa_top / wa_left enforced last
-    if wa_w > 0:
-        x = max(wa_left, min(x, max(wa_left, wa_right - w)))
-    if wa_h > 0:
-        y = max(wa_top, min(y, max(wa_top, wa_bottom - h)))
-
-    return f"{w}x{h}+{x}+{y}"
-
 
 class NguiColorPickerPopup(tk.Toplevel):
     """Mini texture-editor style Color Picker & Gradient Builder with Screen Eyedropper."""
