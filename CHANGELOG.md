@@ -12,6 +12,25 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.26] — 2026-12-04 (MOD-07 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the seventh `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted exactly 13 `MisoraApp` panel, ribbon, preview-presentation, and left-dock presentation methods into `ui/mixins/panels.py` as `PanelsMixin`; retained the original `_build_main_panels` body and widget creation/packing order without splitting it.
+- Updated `MisoraApp` to inherit `(ChromeMixin, PanelsMixin, tk.Tk)`; kept the specified kernel/editor methods, `apply_ngui_wrapper`, shortcuts, preview restore helper, size dropdown handler, dock tab switcher, teardown registry, and legacy facade imports in `misora.py`.
+- Routed the six specified compatibility symbols through call-time `ui.legacy_seam` lookups inside the three consuming method bodies. Exported `PanelsMixin` from `ui.mixins`.
+- Added five headless MOD-07 regression tests; made only the authorized MRO assertion update in the MOD-06 test and icon-source scan extension in the S11e test.
+- Kept the change to the exact nine-file allowlist. `tools/generate_symbol_index.py` already recursively indexes `ui/**/*.py`; its generated index was not edited.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/mixins/__init__.py`, `ui/mixins/panels.py`, `misora.py`, `tests/test_mod_07_ui_mixins_panels_extract.py`, `tests/test_mod_06_ui_mixins_chrome_extract.py`, and `tests/test_v15_s11e_polish_splash_menu_tooltips.py`; AST & `symtable` audit clean on `ui/mixins/panels.py` (`0` syntax errors, `0` undefined names, `0` unused runtime imports, `0` top-level `misora` imports, `0` module-level `resolve_legacy_*` calls, `0` `super()` calls, `0` `resolve_legacy_*` lines in `def` parameter lists); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified across all nine changed paths.
+  - Discovered test cases: `683` (`678 + 5` in `tests/test_mod_07_ui_mixins_panels_extract.py`).
+  - Targeted 27-suite gate: `187` tests run (`187 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) across 5 isolated sub-batches — Sub-batch 1 (`36/36`: `test_mod_07_ui_mixins_panels_extract` `5/5`, `test_mod_06_ui_mixins_chrome_extract` `5/5`, `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`44/44`: `test_v15_s11e_polish_splash_menu_tooltips`, `test_t01_empty_state_overlay`, `test_t02_next_tooltip`, `test_v15_s04_layout_drawer_controls`, `test_s8b4_ui_polishing`), Sub-batch 3 (`23/23`: `test_p3_s13_ribbon_shortcuts`, `test_p3_s14_toolbar_search_ui`, `test_p3_s15_selection_drawer_open`, `test_s7_undo_speaker_safety`), Sub-batch 4 (`42/42`: `test_v15_s03_all_script_preview_paste`, `test_v15_s11c_quick_edit_unified`, `test_p3_s17_pixel_rulers`, `test_p3_s18_game_preview`, `test_p3_s19_raw_commands_edit`, `test_s4_view_model_sync`), and Sub-batch 5 (`42/42`: `test_stab_w2_03_t08b1_narrow_reachability`, `test_stab_w0_02_teardown_lifecycle`, `test_stab_w0_03_timer_dialog_hygiene`, `test_t08a_tooltip_clamping`, `test_p3_s23_dead_code_cleanup`); `post_pyc_count == pre_pyc_count` (`139`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.26`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; this is not a public release.
+
 ## [1.4.15.25] — 2026-12-04 (MOD-06 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the sixth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.

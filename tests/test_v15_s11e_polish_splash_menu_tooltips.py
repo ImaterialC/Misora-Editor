@@ -464,17 +464,21 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         ):
             self.assertIsNotNone(getattr(self.app, attr, None), f"Expected retained PhotoImage self.{attr}")
 
-        misora_src = (_REPO / "misora.py").read_text(encoding="utf-8")
-        self.assertIn('get_icon("language-translation-icon"', misora_src)
-        self.assertIn('get_icon("BoxConversationList"', misora_src)
-        self.assertIn('get_icon("BoxD"', misora_src)
-        self.assertIn('get_icon("BoxCopy"', misora_src)
-        self.assertIn('get_icon("BoxCut"', misora_src)
-        self.assertIn('get_icon("BoxPaste"', misora_src)
-        self.assertIn('get_icon("BoxInsert"', misora_src)
-        self.assertIn('get_icon("BoxReplace"', misora_src)
-        self.assertNotIn('"BoxConversation"', misora_src)
-        self.assertNotIn("'BoxConversation'", misora_src)
+        combined_src = (
+            (_REPO / "misora.py").read_text(encoding="utf-8")
+            + "\n"
+            + (_REPO / "ui" / "mixins" / "panels.py").read_text(encoding="utf-8")
+        )
+        self.assertIn('get_icon("language-translation-icon"', combined_src)
+        self.assertIn('get_icon("BoxConversationList"', combined_src)
+        self.assertIn('get_icon("BoxD"', combined_src)
+        self.assertIn('get_icon("BoxCopy"', combined_src)
+        self.assertIn('get_icon("BoxCut"', combined_src)
+        self.assertIn('get_icon("BoxPaste"', combined_src)
+        self.assertIn('get_icon("BoxInsert"', combined_src)
+        self.assertIn('get_icon("BoxReplace"', combined_src)
+        self.assertNotIn('"BoxConversation"', combined_src)
+        self.assertNotIn("'BoxConversation'", combined_src)
 
         # Q-10 gd_header icons & fallback text
         self.assertTrue(str(self.app.btn_select_all_boxes.cget("image")))
