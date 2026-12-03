@@ -18,7 +18,7 @@ class TestMod01UIFoundationExtract(unittest.TestCase):
             "assert 'misora' not in sys.modules"
         )
         subprocess.run(
-            [sys.executable, "-c", code],
+            [sys.executable, "-B", "-c", code],
             cwd=ROOT,
             check=True,
             capture_output=True,

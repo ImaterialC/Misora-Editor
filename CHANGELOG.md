@@ -22,8 +22,11 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Preserved legacy module-level names in `misora.py` as direct re-exports. No `ToolTip`, dialog, `MisoraApp` method, or dead-code removal is included.
 
 ### Verification
-- Local sandbox commands actually run: **none** in this remote API-only authoring environment. BOM-safe in-memory `compile()`, `python3 tools/generate_symbol_index.py`, `python3 tools/generate_symbol_index.py --check`, and the pure non-Tk MOD-01 unittest command remain **NOT RUN** here.
-- Windows Tk/GDI verification is **PENDING local verification on Windows / Python 3.12**; no GUI/Tk suite was run in a Linux headless environment.
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `tools/generate_symbol_index.py`, `ui/__init__.py`, `ui/geometry.py`, `ui/theme_utils.py`, `misora.py`, and `tests/test_mod_01_ui_foundation_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on `misora.py`, `ui/*.py`, and `tests/test_mod_01_ui_foundation_extract.py`.
+  - Discovered test cases: `653` (`647 + 6` in `tests/test_mod_01_ui_foundation_extract.py`).
+  - Targeted 11-suite gate: `83` tests run (`83 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) — `test_mod_01_ui_foundation_extract` (`6/6`), `test_t08a_tooltip_clamping` (`10/10`), `test_stab_w2_02_t08a_geometry_win64` (`8/8`), `test_v15_s04_layout_drawer_controls` (`8/8`), `test_s8b4_ui_polishing` (`8/8`), `test_s9c_workspace_safety` (`4/4`), `test_phase3_performance_config` (`6/6`), `test_p3_s02_hygiene` (`5/5`), `test_v15_s01_stability_remediation` (`11/11`), `test_v15_s08_release_gate_stress` (`8/8`), `test_v15_s11e_polish_splash_menu_tooltips` (`9/9`).
+  - `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
 
 ## [1.4.15.19] — 2026-12-03 (STAB-W2-04b — Internal Stabilization Patch, NOT a Public Release)
 

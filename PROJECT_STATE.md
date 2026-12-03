@@ -24,6 +24,9 @@
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
 
 ## MOD-01 verification status
-- Scope is limited to the new `ui/` foundation modules, their `misora.py` re-exports, the symbol-index generator, and the allowlisted project documentation/test file.
-- The requested local Python compile, symbol-index generation/check, and pure non-Tk unittest commands were **NOT RUN** in this remote API-only authoring environment; do not treat this status as a pass.
-- Windows Tk/GDI verification is **PENDING local verification on Windows / Python 3.12**. GUI/Tk suites were not run in a Linux headless environment.
+- Scope is limited to the new `ui/` foundation modules (`ui/__init__.py`, `ui/geometry.py`, `ui/theme_utils.py`), their `misora.py` re-exports, `tools/generate_symbol_index.py`, `tests/test_mod_01_ui_foundation_extract.py`, and allowlisted project documentation.
+- Windows 11 / Python 3.12.10 verification completed (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`utf-8-sig`) clean across all 7 touched/entry Python files; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on `misora.py`, `ui/*.py`, and `tests/test_mod_01_ui_foundation_extract.py`.
+  - Discovered test cases: `653` (`647 + 6` in `tests/test_mod_01_ui_foundation_extract.py`); this is not a pass count.
+  - Targeted 11-suite Windows/Tk gate: `83` tests run (`83 PASS / 0 SKIP / 0 FAIL / 0 ERROR`): `test_mod_01_ui_foundation_extract` (`6/6`), `test_t08a_tooltip_clamping` (`10/10`), `test_stab_w2_02_t08a_geometry_win64` (`8/8`), `test_v15_s04_layout_drawer_controls` (`8/8`), `test_s8b4_ui_polishing` (`8/8`), `test_s9c_workspace_safety` (`4/4`), `test_phase3_performance_config` (`6/6`), `test_p3_s02_hygiene` (`5/5`), `test_v15_s01_stability_remediation` (`11/11`), `test_v15_s08_release_gate_stress` (`8/8`), `test_v15_s11e_polish_splash_menu_tooltips` (`9/9`).
+  - `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
