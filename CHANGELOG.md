@@ -24,10 +24,12 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - No unrelated tests, `core/**`, `assets/**`, `tools/**`, `AGENTS.md`, or `docs/architecture/MISORA_SYMBOL_INDEX.md` changes.
 
 ### Verification
-- Focused headless suite and syntax compilation: **NOT RUN / PENDING local verification on Windows / Python 3.12**.
-- Full `unittest discover` and GUI/Tkinter tests: **NOT RUN** in the Linux headless workflow.
-- GitHub API blobs are LF-only; zero CR bytes verified across all changed blobs.
-- `docs/architecture/MISORA_SYMBOL_INDEX.md` remains untouched; regenerate and check locally on Windows after checkout.
+- Gatekeeper Stage-2 fixes in `ui/dialogs/xuat.py`: restored `def _on_execute_cleanup(self) -> bool:` (corrupted during extraction), added `Box` (`core.story_ast`) and `XuatLookupResult` (`core.xuat_index`) type annotation imports, and fixed `wrap_text` import path (`core.word_wrap`).
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/xuat.py`, `misora.py`, and `tests/test_mod_05_ui_dialogs_xuat_extract.py`; AST audit clean (`0` unused imports, `0` undefined names, `0` top-level `misora` imports); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified on `ui/dialogs/xuat.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.
+  - Discovered test cases: `673` (`668 + 5` in `tests/test_mod_05_ui_dialogs_xuat_extract.py`).
+  - Targeted 15-suite gate: `104` tests run (`104 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) across 3 isolated sub-batches — Sub-batch 1 (`26/26`: `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`32/32`: `test_p3_s22_import_xuat` `4/4`, `test_v15_s07_xuat_cleanup_archive` `9/9`, `test_v15_s11_xuat_archiving_progress` `7/7`, `test_v15_s11d_import_ux_productivity` `6/6`, `test_v15_s11b_scanner_save_preview` `6/6`), and Sub-batch 3 (`46/46`: `test_stab_w0_02_teardown_lifecycle` `9/9`, `test_stab_w0_03_timer_dialog_hygiene` `12/12`, `test_stab_w1_08_state_undo_lifecycle_safety` `11/11`, `test_s8a_dialog_grab_safety` `10/10`, `test_p3_s23_dead_code_cleanup` `4/4`); `post_pyc_count == pre_pyc_count` (`131`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
 
 ## [1.4.15.23] — 2026-12-03 (MOD-04 — Internal Stabilization Patch, NOT a Public Release)
 

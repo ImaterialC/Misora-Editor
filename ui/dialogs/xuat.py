@@ -16,7 +16,8 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 from assets.icon import apply_window_icon
-from core.story_ast import wrap_text
+from core.story_ast import Box
+from core.word_wrap import wrap_text
 from core.undo_journal import BoxEditDelta, MetadataDelta
 from core.xuat_cleanup import (
     DEFAULT_ARCHIVE_EXT,
@@ -36,6 +37,7 @@ from core.xuat_cleanup import (
 )
 from core.xuat_index import (
     XuatIndex,
+    XuatLookupResult,
     analyze_story_matches,
     build_xuat_index,
     normalize_xuat_key,
@@ -2397,7 +2399,7 @@ class XuatCleanupDialog(tk.Toplevel):
                     vals[0] = "✓" if cand.selected else " "
                     self.tree.item(iid, values=vals)
 
-    def _on__resolve_legacy_callable("execute_cleanup", execute_cleanup)(self) -> bool:
+    def _on_execute_cleanup(self) -> bool:
         if self._is_scanning or self._batch_insert_job is not None:
             self.app.show_toast("Please wait for XUAT scan and list population to finish.")
             return False

@@ -24,9 +24,9 @@
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
 
 ## MOD-05 verification status
-- Scope: `__init__.py`, `ui/dialogs/xuat.py`, `ui/dialogs/__init__.py`, `misora.py`, `tests/test_mod_05_ui_dialogs_xuat_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`; snapshot dataclasses moved with their sole consuming cleanup dialog. Symbol index and all unrelated paths remain untouched.
-- Verification: **NOT RUN / PENDING local verification on Windows / Python 3.12**. The focused headless suite is added but not run here; full `unittest discover` and GUI/Tkinter tests are NOT RUN in the Linux headless workflow.
-- `docs/architecture/MISORA_SYMBOL_INDEX.md` is intentionally untouched for local N-4 regeneration and `--check` on Windows after checkout.
+- Scope: `__init__.py`, `ui/dialogs/xuat.py`, `ui/dialogs/__init__.py`, `misora.py`, `tests/test_mod_05_ui_dialogs_xuat_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`; snapshot dataclasses moved with their sole consuming cleanup dialog. Unrelated tests and modules remain untouched.
+- Gatekeeper Stage-2 fixes in `ui/dialogs/xuat.py`: restored `def _on_execute_cleanup`, added `Box`/`XuatLookupResult` type annotation imports, and fixed `wrap_text` import path (`core.word_wrap`).
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`): `104/104 PASS` across 15 suites (`26/26` + `32/32` + `46/46`), `673` discovered tests, BOM-safe `compile()` clean, `0` new `.pyc` (`131 == 131`); N-4 symbol index regenerated and `--check`ed in the follow-up commit. Full suite breakdown remains in `CHANGELOG.md`.
 
 ## MOD-04 verification status
 - Scope is limited to the MOD-04 MTL dialog extraction and its two narrow legacy test-source loader adjustments; unrelated tests and production modules were left untouched.
