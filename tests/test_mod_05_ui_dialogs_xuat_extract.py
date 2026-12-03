@@ -22,9 +22,9 @@ from ui.dialogs import xuat
 class TestMod05UIDialogsXuatExtract(unittest.TestCase):
     def test_01_standalone_import_does_not_import_misora(self) -> None:
         code = (
-            "import sys\\n"
-            "import ui.dialogs.xuat\\n"
-            "assert 'misora' not in sys.modules, 'ui.dialogs.xuat imported misora'\\n"
+            "import sys\n"
+            "import ui.dialogs.xuat\n"
+            "assert 'misora' not in sys.modules, 'ui.dialogs.xuat imported misora'\n"
         )
         result = subprocess.run(
             [sys.executable, "-B", "-c", code],
@@ -36,7 +36,7 @@ class TestMod05UIDialogsXuatExtract(unittest.TestCase):
         self.assertEqual(
             result.returncode,
             0,
-            msg=f"standalone XUAT import failed\\nstdout: {result.stdout}\\nstderr: {result.stderr}",
+            msg=f"standalone XUAT import failed\nstdout: {result.stdout}\nstderr: {result.stderr}",
         )
 
     def test_02_legacy_reexports_preserve_object_identity(self) -> None:
@@ -51,6 +51,10 @@ class TestMod05UIDialogsXuatExtract(unittest.TestCase):
                 self.assertIs(getattr(misora, name), getattr(xuat, name))
 
     def test_03_legacy_dynamic_helper_and_cross_dialog_seams(self) -> None:
+        self.assertIs(xuat.messagebox, misora.messagebox)
+        self.assertIs(xuat.filedialog, misora.filedialog)
+        self.assertIs(xuat.ttk, misora.ttk)
+
         fallback_names = (
             "analyze_story_matches",
             "normalize_xuat_key",
