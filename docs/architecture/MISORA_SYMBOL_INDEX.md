@@ -4,15 +4,15 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `f0fd88f6868be23b32138c8732501d55384aec37`
-- Indexed Python files: 35
+- Indexed Source Revision: `1db38fbd9fd606ed4cdb2e0eb9f53148942fb039`
+- Indexed Python files: 36
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
 ## Source fingerprints
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `48ed258f070cc6ac3521d502a23dd269a63ce71cdf3e4375180c07aca4af9f0c` | 0 |
+| `__init__.py` | `1ae0e2eec504958b9c2ac3f4e05f66c8c6adb172d368eab63dba5d211c585f36` | 0 |
 | `assets/__init__.py` | `d1ee6b7d89cf17c9445f6d1742643f74d8dd2000343900614faa341699fd753f` | 0 |
 | `assets/icon.py` | `38db1aa6463a8bf2417fdd4157a2e98aea7e4fc2f21f7eab199b24e3a3380e78` | 7 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
@@ -34,7 +34,7 @@
 | `core/xuat_cleanup.py` | `c489a6f64580826b6685671370a9ae101fa7e2661ef24445ca137e54bb76f2d2` | 32 |
 | `core/xuat_index.py` | `78b2b1a44e999bacd94d20be295c998b3f17ffae0c8e8738b5a69812818f43a2` | 33 |
 | `core/xunity_sync.py` | `01cd5deeb13fa50e5f23a0981c44e8b82bd78544cf3494960a0a56c30ca30a74` | 22 |
-| `misora.py` | `3ad67fe6a0387df3fbd6a6d3df5f53820d3c72a531f998f65d8c36d659978ee3` | 419 |
+| `misora.py` | `38d3f0d26068634da228c11124e9712b5d5ed86cd6f9f826c2d5f28ec5ad3289` | 397 |
 | `ui/__init__.py` | `d568339308d988f88c2936e1cfc6745c3e680ae50fdcc5323c20f098a5fd1a23` | 0 |
 | `ui/dialogs/__init__.py` | `ccee76ef5c3a4d977b361b5c0c52122715fdde88d965f574c2bc0b455a94fc8c` | 0 |
 | `ui/dialogs/common.py` | `a2e4e99e8da8f3c1dd698dec00fb1c0cca821ca0cf3ae23ca32333d5f490f619` | 27 |
@@ -42,9 +42,10 @@
 | `ui/dialogs/xuat.py` | `ce3d7c500c9c025fa3a53e3203b2ff0c3af5ab39a3fc30f9930c2969cf44aa74` | 69 |
 | `ui/geometry.py` | `bdf2c05ebc5578c5c9b6e346db09b7b2bef871ea775b47e80bbbf796ded4659c` | 5 |
 | `ui/legacy_seam.py` | `f51e56c426a67b8f3f939d91c11cd72b3268093a9340829d13bf5bf3b0e6ca2b` | 3 |
-| `ui/mixins/__init__.py` | `a70ccb0a731034b3bb7f4fa5a8d9a1d164402e58930e66d3ffc052d1edf0fc35` | 0 |
+| `ui/mixins/__init__.py` | `06640c4e8b830c0e2bada5d851526b9d0e0e7c349ff65f7fe93a3c2be7969572` | 0 |
 | `ui/mixins/chrome.py` | `99879af0b7f8f671770dcc229ad2b2b331de5e77f4ff9c4d70a49c860f518fa9` | 25 |
 | `ui/mixins/panels.py` | `b6fd4f584c0b2b9d81d7025ccb746c6fa3c5a5b446f819597bca15499185a04d` | 14 |
+| `ui/mixins/side_drawer.py` | `8dee4068ab95338057ecd35652815fd9ddb2c8a92ef855af35d0eee770db1139` | 23 |
 | `ui/theme_utils.py` | `6e765e6b0b36d313cba3f3daa5d09a0e0dfa51ade39e1779ea9fcd9cb8fc06cc` | 5 |
 | `ui/widgets.py` | `3258f658306cbeaa4d6b4ee0935f77668e84ce9eea33b3adf788aa805655181a` | 50 |
 
@@ -382,425 +383,403 @@
 | UI / Tk | `core/xunity_sync.py` | 234 | method | `XUnitySyncManager.preview_matches` | `self, japanese_key: str, search_roots: List[Path]` |
 | Other / unclassified | `core/xunity_sync.py` | 325 | method | `XUnitySyncManager.find_and_update` | `self, japanese_key: str, new_english_text: str, search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None` |
 | Other / unclassified | `core/xunity_sync.py` | 433 | method | `XUnitySyncManager.batch_sync` | `self, targets: List[BatchSyncTarget], search_roots: List[Path], backup: bool=True, backup_dir: Optional[Path]=None, conflict_callback: Optional[Callable[[List[BatchConflictItem]], bool]]=None, is_excluded_fn: Optional[Callable[[Path], bool]]=None, resolve_roots_fn: Optional[Callable[[Iterable[Union[str, Path]]], List[Path]]]=None, backup_path_fn: Optional[Callable[[Union[str, Path], Union[str, Path], str], Path]]=None` |
-| UI / Tk | `misora.py` | 210 | function | `_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
-| UI / Tk | `misora.py` | 232 | function | `_get_app_version` | `` |
-| Bundle / persistence | `misora.py` | 417 | function | `write_atomic_utf8` | `path: Union[str, Path], content: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
-| Bundle / persistence | `misora.py` | 428 | function | `make_collision_resistant_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
-| AST / serialization | `misora.py` | 459 | function | `_get_box_uid` | `box: Any` |
-| UI / Tk | `misora.py` | 471 | function | `_hash_mtl_source` | `text: str` |
-| UI / Tk | `misora.py` | 476 | function | `compute_stable_lock_key` | `box_ordinal: int, original_jp_text: str` |
-| UI / Tk | `misora.py` | 481 | function | `get_document_stable_locks` | `doc: Any, locked_uids: Set[int], original_jp_by_uid: Dict[int, str]` |
-| UI / Tk | `misora.py` | 498 | function | `restore_stable_locks` | `doc: Any, stable_locks: Iterable[Tuple[int, str]], original_jp_by_uid: Optional[Dict[int, str]]=None` |
-| UI / Tk | `misora.py` | 526 | class | `_AllScriptPoolCard` | `` |
-| UI / Tk | `misora.py` | 529 | method | `_AllScriptPoolCard.__init__` | `self, master: tk.Misc, app: 'MisoraApp'` |
-| AST / serialization | `misora.py` | 618 | class | `_AllScriptBox0Card` | `` |
-| AST / serialization | `misora.py` | 621 | method | `_AllScriptBox0Card.__init__` | `self, master: tk.Misc, app: 'MisoraApp'` |
-| UI / Tk | `misora.py` | 684 | class | `MisoraApp` | `` |
-| UI / Tk | `misora.py` | 687 | method | `MisoraApp.__init__` | `self, initial_path: Optional[str]=None, show_splash: bool=True, _progress_callback=None, restore_session: bool=True` |
-| UI / Tk | `misora.py` | 1098 | method | `MisoraApp._close_splash_safely` | `self` |
-| UI / Tk | `misora.py` | 1107 | method | `MisoraApp.withdraw` | `self` |
-| UI / Tk | `misora.py` | 1113 | method | `MisoraApp.deiconify` | `self` |
-| UI / Tk | `misora.py` | 1117 | method | `MisoraApp._clamp_window_to_work_area` | `self` |
-| UI / Tk | `misora.py` | 1147 | method | `MisoraApp.get_icon` | `self, name: str, size: Tuple[int, int]=(20, 20), dpi_aware: bool=False` |
-| UI / Tk | `misora.py` | 1151 | method | `MisoraApp.safe_clipboard_get` | `self` |
-| UI / Tk | `misora.py` | 1163 | method | `MisoraApp.safe_clipboard_set` | `self, text: str` |
-| UI / Tk | `misora.py` | 1185 | method | `MisoraApp._install_exception_hooks` | `self` |
-| UI / Tk | `misora.py` | 1202 | method | `MisoraApp.report_callback_exception` | `self, exc, val, tb` |
-| UI / Tk | `misora.py` | 1211 | method | `MisoraApp._on_app_exit` | `self` |
-| UI / Tk | `misora.py` | 1293 | method | `MisoraApp._teardown_app_resources` | `self` |
-| UI / Tk | `misora.py` | 1451 | method | `MisoraApp._on_root_destroy` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 1455 | method | `MisoraApp.destroy` | `self` |
-| UI / Tk | `misora.py` | 1540 | method | `MisoraApp._cleanup_config_tmp_file` | `self, tmp_path: Path` |
-| Bundle / persistence | `misora.py` | 1569 | method | `MisoraApp._load_user_prefs` | `self` |
-| Bundle / persistence | `misora.py` | 1722 | method | `MisoraApp._save_user_prefs` | `self, silent: bool=False` |
-| UI / Tk | `misora.py` | 1814 | method | `MisoraApp._detect_active_preset_name` | `self` |
-| UI / Tk | `misora.py` | 1822 | method | `MisoraApp._is_dark_color` | `hex_color: str` |
-| UI / Tk | `misora.py` | 1826 | method | `MisoraApp._is_light_theme` | `self` |
-| UI / Tk | `misora.py` | 1831 | method | `MisoraApp._shift_hex` | `hex_color: str, delta: int` |
-| UI / Tk | `misora.py` | 1840 | method | `MisoraApp._tag_role` | `self, widget: tk.Widget, role: str` |
-| UI / Tk | `misora.py` | 1846 | method | `MisoraApp.dialogue_font_family` | `self` |
-| UI / Tk | `misora.py` | 1851 | method | `MisoraApp.dialogue_font_family` | `self, value: str` |
-| UI / Tk | `misora.py` | 1858 | method | `MisoraApp.dialogue_font_size` | `self` |
-| UI / Tk | `misora.py` | 1863 | method | `MisoraApp.dialogue_font_size` | `self, value: int` |
-| UI / Tk | `misora.py` | 1869 | method | `MisoraApp._get_available_font_families` | `self` |
-| UI / Tk | `misora.py` | 1875 | method | `MisoraApp._resolve_active_dialogue_font_parts` | `self` |
-| UI / Tk | `misora.py` | 1881 | method | `MisoraApp._get_dialogue_font_tuple` | `self, size: Optional[int]=None, *styles: str` |
-| UI / Tk | `misora.py` | 1894 | method | `MisoraApp._apply_theme_and_fonts_live` | `self, save: bool=True` |
-| UI / Tk | `misora.py` | 2264 | method | `MisoraApp._sweep_cstyle_tags` | `self, widget: Optional[tk.Text]` |
-| UI / Tk | `misora.py` | 2272 | method | `MisoraApp._configure_editor_rich_tags` | `self, widget: tk.Text, d_fam: str, d_sz: int` |
-| UI / Tk | `misora.py` | 2324 | method | `MisoraApp._init_drag_and_drop` | `self` |
-| UI / Tk | `misora.py` | 2436 | method | `MisoraApp._cleanup_drag_and_drop` | `self` |
-| UI / Tk | `misora.py` | 2459 | method | `MisoraApp.on_force_open_file` | `self` |
-| UI / Tk | `misora.py` | 2469 | method | `MisoraApp._check_batch_safety` | `self, files: List[Path]` |
-| UI / Tk | `misora.py` | 2510 | method | `MisoraApp._on_dnd_settings_dialog` | `self` |
-| UI / Tk | `misora.py` | 2600 | method | `MisoraApp._handle_dropped_paths` | `self, paths: List[Path]` |
-| UI / Tk | `misora.py` | 2690 | method | `MisoraApp._process_opened_folder` | `self, folder: Path, source_label: str='Folder'` |
-| UI / Tk | `misora.py` | 2795 | method | `MisoraApp._set_project_folder` | `self, folder: Union[str, Path]` |
-| XUAT / text IO | `misora.py` | 2805 | method | `MisoraApp._resolve_xuat_text_root` | `self, proj_dir: Optional[Path]` |
-| Search | `misora.py` | 2820 | method | `MisoraApp._resolve_project_search_roots` | `self, proj_dir: Optional[Path]` |
-| UI / Tk | `misora.py` | 2857 | method | `MisoraApp._detect_environment` | `self` |
-| Bundle / persistence | `misora.py` | 2887 | method | `MisoraApp._get_backup_dir` | `self` |
-| UI / Tk | `misora.py` | 2897 | method | `MisoraApp._apply_styles` | `self` |
-| UI / Tk | `misora.py` | 3272 | method | `MisoraApp._on_debug_settings_changed` | `self` |
-| UI / Tk | `misora.py` | 3286 | method | `MisoraApp._on_open_debug_log_file` | `self` |
-| UI / Tk | `misora.py` | 3298 | method | `MisoraApp._on_clear_debug_log_file` | `self` |
-| UI / Tk | `misora.py` | 3306 | method | `MisoraApp._on_speaker_dropdown_clicked` | `self` |
-| UI / Tk | `misora.py` | 3356 | method | `MisoraApp._jump_to_speaker` | `self, speaker_name: str` |
-| UI / Tk | `misora.py` | 3392 | method | `MisoraApp._is_widget_in_speaker_popup` | `self, widget: Optional[tk.Misc]` |
-| UI / Tk | `misora.py` | 3409 | method | `MisoraApp._is_speaker_popup_open` | `self` |
-| UI / Tk | `misora.py` | 3418 | method | `MisoraApp._get_speaker_autocomplete_candidates` | `self, filter_text: str` |
-| UI / Tk | `misora.py` | 3446 | method | `MisoraApp._open_speaker_autocomplete` | `self` |
-| UI / Tk | `misora.py` | 3496 | method | `MisoraApp._get_monitor_work_area` | `self, x: int, y: int` |
-| UI / Tk | `misora.py` | 3508 | method | `MisoraApp._refresh_speaker_autocomplete` | `self` |
-| UI / Tk | `misora.py` | 3546 | method | `MisoraApp._close_speaker_autocomplete` | `self` |
-| UI / Tk | `misora.py` | 3567 | method | `MisoraApp._on_speaker_focus_in` | `self` |
-| UI / Tk | `misora.py` | 3579 | method | `MisoraApp._on_speaker_entry_clicked` | `self` |
-| UI / Tk | `misora.py` | 3585 | method | `MisoraApp._on_speaker_key_release` | `self, event: Optional[tk.Event]` |
-| UI / Tk | `misora.py` | 3602 | method | `MisoraApp._on_speaker_nav_down` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 3616 | method | `MisoraApp._on_speaker_nav_up` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 3630 | method | `MisoraApp._on_speaker_enter` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 3645 | method | `MisoraApp._on_speaker_escape` | `self, _event: Optional[tk.Event]=None` |
-| AST / serialization | `misora.py` | 3649 | method | `MisoraApp._on_speaker_listbox_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 3657 | method | `MisoraApp._accept_speaker_autocomplete_selection` | `self` |
-| UI / Tk | `misora.py` | 3678 | method | `MisoraApp._restore_speaker_entry_focus` | `self` |
-| UI / Tk | `misora.py` | 3698 | method | `MisoraApp._on_speaker_focus_out` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 3709 | method | `MisoraApp._on_speaker_focus_out_deferred` | `self` |
-| UI / Tk | `misora.py` | 3722 | method | `MisoraApp._on_speaker_virtual_edit` | `self` |
-| AST / serialization | `misora.py` | 3728 | method | `MisoraApp._assign_speaker_to_current_box` | `self, new_speaker: str` |
-| UI / Tk | `misora.py` | 3734 | method | `MisoraApp._append_speaker_attribute` | `self, attr_suffix: str` |
-| UI / Tk | `misora.py` | 3741 | method | `MisoraApp._prompt_append_speaker_attribute` | `self` |
-| UI / Tk | `misora.py` | 3783 | method | `MisoraApp._is_widget_packed` | `w: tk.Widget` |
-| UI / Tk | `misora.py` | 3789 | method | `MisoraApp._on_toggle_line_numbers` | `self` |
-| UI / Tk | `misora.py` | 3842 | method | `MisoraApp._on_toggle_column_ruler` | `self` |
-| UI / Tk | `misora.py` | 3874 | method | `MisoraApp._update_gutter_clean` | `self` |
-| UI / Tk | `misora.py` | 3889 | method | `MisoraApp._sync_continuous_gutter_scroll` | `self, *args` |
-| UI / Tk | `misora.py` | 3897 | method | `MisoraApp._on_continuous_vscroll` | `self, *args` |
-| UI / Tk | `misora.py` | 3906 | method | `MisoraApp._highlight_secret_whitespace` | `self, text_widget: tk.Text` |
-| UI / Tk | `misora.py` | 3916 | method | `MisoraApp._shortcut_wrap` | `self, open_tag: str, close_tag: str` |
-| UI / Tk | `misora.py` | 3920 | method | `MisoraApp._shortcut_undo` | `self` |
-| UI / Tk | `misora.py` | 3924 | method | `MisoraApp._shortcut_redo` | `self` |
-| UI / Tk | `misora.py` | 3928 | method | `MisoraApp.apply_ngui_wrapper` | `self, open_tag: str, close_tag: str, default_inner: str=''` |
-| UI / Tk | `misora.py` | 3951 | method | `MisoraApp._hide_dialogue_preview_and_restore_editor` | `self` |
-| UI / Tk | `misora.py` | 3962 | method | `MisoraApp._render_dialogue_preview_frame` | `self, speaker: str, raw_text: str` |
-| UI / Tk | `misora.py` | 4100 | method | `MisoraApp._on_toggle_preview_compiled` | `self` |
-| UI / Tk | `misora.py` | 4166 | method | `MisoraApp._get_or_create_compiled_style_tag` | `self, widget: tk.Text, bold: bool, italic: bool, underline: bool, strike: bool, sub_mode: int, fg_color: Optional[str], font_scale: float=1.0` |
-| UI / Tk | `misora.py` | 4202 | method | `MisoraApp._insert_compiled_ngui_text` | `self, widget: tk.Text, insert_pos: str, raw_text: str, base_tags: Tuple[str, ...]=()` |
-| UI / Tk | `misora.py` | 4340 | method | `MisoraApp._build_side_drawer` | `self` |
-| UI / Tk | `misora.py` | 4404 | method | `MisoraApp._build_customize_tab` | `self, parent: tk.Frame` |
-| UI / Tk | `misora.py` | 4628 | method | `MisoraApp._build_glossary_tab` | `self, parent: tk.Frame` |
-| UI / Tk | `misora.py` | 4703 | method | `MisoraApp._open_side_drawer` | `self, tab: str='customize'` |
-| UI / Tk | `misora.py` | 4715 | method | `MisoraApp._close_side_drawer` | `self` |
-| UI / Tk | `misora.py` | 4726 | method | `MisoraApp._toggle_side_drawer` | `self, tab: str` |
-| UI / Tk | `misora.py` | 4732 | method | `MisoraApp._switch_side_drawer_tab` | `self, tab: str` |
-| UI / Tk | `misora.py` | 4760 | method | `MisoraApp._on_font_pref_changed` | `self` |
-| UI / Tk | `misora.py` | 4789 | method | `MisoraApp._on_custom_font_selected` | `self` |
-| UI / Tk | `misora.py` | 4799 | method | `MisoraApp._refresh_custom_fonts` | `self` |
-| UI / Tk | `misora.py` | 4812 | method | `MisoraApp._open_fonts_folder` | `self` |
-| UI / Tk | `misora.py` | 4824 | method | `MisoraApp._adjust_dialogue_font_size` | `self, delta: int` |
-| UI / Tk | `misora.py` | 4832 | method | `MisoraApp._pick_theme_color` | `self, key: str` |
-| UI / Tk | `misora.py` | 4849 | method | `MisoraApp._commit_theme_hex` | `self, key: str` |
-| UI / Tk | `misora.py` | 4871 | method | `MisoraApp._apply_theme_preset` | `self, preset_name: str` |
-| UI / Tk | `misora.py` | 4894 | method | `MisoraApp._reset_customization_defaults` | `self` |
-| UI / Tk | `misora.py` | 4918 | method | `MisoraApp._filter_glossary` | `self` |
-| UI / Tk | `misora.py` | 4933 | method | `MisoraApp._render_glossary_list` | `self` |
-| UI / Tk | `misora.py` | 4957 | method | `MisoraApp._on_glossary_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 4966 | method | `MisoraApp._on_glossary_double_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 4971 | method | `MisoraApp._insert_selected_glossary_tag` | `self` |
-| UI / Tk | `misora.py` | 4986 | method | `MisoraApp._insert_text_wrapper` | `self, open_tag: str, close_tag: str, default_inner: str=''` |
-| UI / Tk | `misora.py` | 5050 | method | `MisoraApp.on_insert_ruby` | `self` |
-| UI / Tk | `misora.py` | 5194 | method | `MisoraApp._highlight_ngui_tags` | `self` |
-| UI / Tk | `misora.py` | 5227 | method | `MisoraApp._sync_gd_scroll_bounds` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 5240 | method | `MisoraApp._on_gd_scrollbar` | `self, *args: Any` |
-| UI / Tk | `misora.py` | 5247 | method | `MisoraApp._on_gd_mousewheel` | `self, event: tk.Event` |
-| AST / serialization | `misora.py` | 5269 | method | `MisoraApp._auto_resize_dialogue_box` | `self` |
-| UI / Tk | `misora.py` | 5278 | method | `MisoraApp._on_toggle_continuous_view` | `self` |
-| UI / Tk | `misora.py` | 5339 | method | `MisoraApp._get_active_text_widget` | `self` |
-| UI / Tk | `misora.py` | 5370 | method | `MisoraApp._get_card_text_widget` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 5386 | method | `MisoraApp._install_shortcuts_bindtag` | `self, widget: tk.Widget` |
-| UI / Tk | `misora.py` | 5395 | method | `MisoraApp._on_misora_shortcut` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 5521 | method | `MisoraApp._show_csif_paste_chooser` | `self, clip_text: str` |
-| UI / Tk | `misora.py` | 5662 | method | `MisoraApp._handle_editor_csif_paste` | `self, widget: tk.Widget, clip_text: str` |
-| UI / Tk | `misora.py` | 5680 | method | `MisoraApp._bind_shortcuts` | `self` |
-| UI / Tk | `misora.py` | 5741 | method | `MisoraApp._toggle_continuous_shortcut` | `self` |
-| UI / Tk | `misora.py` | 5745 | method | `MisoraApp._on_ctrl_h` | `self, _e: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 5750 | method | `MisoraApp._on_ctrl_f` | `self, _e: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 5755 | method | `MisoraApp._on_ctrl_shift_f` | `self, _e: Optional[tk.Event]=None` |
-| AST / serialization | `misora.py` | 5763 | method | `MisoraApp._clear_hidden_box0_widgets` | `self` |
-| UI / Tk | `misora.py` | 5816 | method | `MisoraApp._flush_active_widget` | `self` |
-| UI / Tk | `misora.py` | 5863 | method | `MisoraApp._norm_meta_path_key` | `fp: Optional[Union[str, Path]]` |
-| Bundle / persistence | `misora.py` | 5872 | method | `MisoraApp._extract_or_compute_bundle_fingerprint` | `self, doc: Any, file_path: Path` |
-| UI / Tk | `misora.py` | 5891 | method | `MisoraApp._refresh_entry_source_fingerprint` | `self, entry: Optional[Dict[str, Any]], file_path: Path` |
-| UI / Tk | `misora.py` | 5911 | method | `MisoraApp.open_file` | `self, file_path: Union[str, Path], reload_from_disk: bool=False, refresh_ui: bool=True` |
-| UI / Tk | `misora.py` | 6198 | method | `MisoraApp._update_views` | `self` |
-| UI / Tk | `misora.py` | 6396 | method | `MisoraApp._update_raw_view` | `self` |
-| UI / Tk | `misora.py` | 6434 | method | `MisoraApp._sync_raw_edit_buttons` | `self` |
-| UI / Tk | `misora.py` | 6458 | method | `MisoraApp._exit_raw_edit_mode` | `self, refresh: bool=True` |
-| UI / Tk | `misora.py` | 6468 | method | `MisoraApp.on_enter_raw_edit_mode` | `self` |
-| UI / Tk | `misora.py` | 6484 | method | `MisoraApp.on_cancel_raw_edit_mode` | `self` |
-| AST / serialization | `misora.py` | 6491 | method | `MisoraApp._parse_and_validate_raw_v2` | `v2_text: str` |
-| UI / Tk | `misora.py` | 6570 | method | `MisoraApp._remap_locks_and_jp_keys` | `self, stable_locks: List[Tuple[int, str]], old_jp_by_ordinal: Dict[int, Optional[str]], old_clean_by_ordinal: Dict[int, str], old_boxes: Optional[List[Any]]=None, old_locked_uids: Optional[Set[int]]=None` |
-| UI / Tk | `misora.py` | 6739 | method | `MisoraApp.on_apply_raw_commands` | `self` |
-| UI / Tk | `misora.py` | 6847 | method | `MisoraApp._flush_continuous_card_edits` | `self` |
-| UI / Tk | `misora.py` | 6915 | method | `MisoraApp._on_card_text_edited` | `self, box_idx: int, txt_w: tk.Text, gutter: Optional[tk.Text]=None` |
-| UI / Tk | `misora.py` | 6992 | method | `MisoraApp._on_card_focus_in` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 7005 | method | `MisoraApp._clear_card_registry` | `self` |
-| UI / Tk | `misora.py` | 7051 | method | `MisoraApp._highlight_active_card_header` | `self, active_idx: int` |
-| UI / Tk | `misora.py` | 7073 | method | `MisoraApp._sync_header_controls_for_card` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 7110 | method | `MisoraApp._copy_single_card_dialogue` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 7118 | method | `MisoraApp._card_shortcut_wrap` | `self, w: tk.Text, open_t: str, close_t: str` |
-| UI / Tk | `misora.py` | 7130 | method | `MisoraApp._highlight_ngui_tags_for_widget` | `self, w: tk.Text` |
-| UI / Tk | `misora.py` | 7144 | method | `MisoraApp.on_copy_script` | `self` |
-| UI / Tk | `misora.py` | 7162 | method | `MisoraApp._on_cont_mousewheel` | `self, event` |
-| UI / Tk | `misora.py` | 7170 | method | `MisoraApp._resize_cont_canvas` | `self, width: int` |
-| AST / serialization | `misora.py` | 7179 | method | `MisoraApp._on_toggle_select_box_mode` | `self` |
-| AST / serialization | `misora.py` | 7196 | method | `MisoraApp._update_select_all_boxes_ui` | `self` |
-| AST / serialization | `misora.py` | 7222 | method | `MisoraApp._on_select_all_boxes` | `self` |
-| AST / serialization | `misora.py` | 7235 | method | `MisoraApp._on_deselect_all_boxes` | `self` |
-| AST / serialization | `misora.py` | 7246 | method | `MisoraApp._update_dialogue_select_box_ui` | `self` |
-| AST / serialization | `misora.py` | 7269 | method | `MisoraApp._on_dialogue_box_sel_toggle` | `self` |
-| UI / Tk | `misora.py` | 7279 | method | `MisoraApp._reset_speaker_pin` | `self, notify: bool=False` |
-| UI / Tk | `misora.py` | 7291 | method | `MisoraApp._on_toggle_pin_speaker` | `self` |
-| UI / Tk | `misora.py` | 7313 | method | `MisoraApp.on_select_whole_story` | `self` |
-| UI / Tk | `misora.py` | 7334 | method | `MisoraApp.on_text_cut` | `self` |
-| UI / Tk | `misora.py` | 7348 | method | `MisoraApp.on_text_copy` | `self` |
-| UI / Tk | `misora.py` | 7358 | method | `MisoraApp.on_text_paste` | `self` |
-| UI / Tk | `misora.py` | 7371 | method | `MisoraApp._push_undo` | `self, label: str='Edit'` |
-| UI / Tk | `misora.py` | 7379 | method | `MisoraApp._mark_document_dirty` | `self, file_path: Optional[Union[str, Path]]` |
-| UI / Tk | `misora.py` | 7393 | method | `MisoraApp._build_window_title` | `self` |
-| UI / Tk | `misora.py` | 7421 | method | `MisoraApp._dirty_state_changed` | `self` |
-| AST / serialization | `misora.py` | 7445 | method | `MisoraApp._record_saved_checkpoint` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], plain_text: str=''` |
-| UI / Tk | `misora.py` | 7469 | method | `MisoraApp._evaluate_checkpoints_for_op` | `self, op: Any` |
-| AST / serialization | `misora.py` | 7566 | method | `MisoraApp._sync_clean_view_to_current_box` | `self` |
-| UI / Tk | `misora.py` | 7609 | method | `MisoraApp._sync_modified_uids_from_indices` | `self` |
-| AST / serialization | `misora.py` | 7621 | method | `MisoraApp.on_box_new` | `self` |
-| AST / serialization | `misora.py` | 7669 | method | `MisoraApp.on_box_copy` | `self` |
-| AST / serialization | `misora.py` | 7726 | method | `MisoraApp.on_box_cut` | `self` |
-| AST / serialization | `misora.py` | 7793 | method | `MisoraApp._clone_box_snapshot` | `snap: BoxSnapshot` |
-| AST / serialization | `misora.py` | 7804 | method | `MisoraApp._show_box_paste_mode_dialog` | `self, block_count: int, sp_desc: str, selected_targets: List[int], total_boxes: int, is_box0: bool=False` |
-| AST / serialization | `misora.py` | 7964 | method | `MisoraApp.on_box_paste` | `self, confirm: bool=True, mode: Optional[str]=None` |
-| UI / Tk | `misora.py` | 8211 | method | `MisoraApp._on_card_paste_caret` | `self, box_idx: int, txt_widget: tk.Text` |
-| UI / Tk | `misora.py` | 8356 | method | `MisoraApp._on_size_dropdown_clicked` | `self` |
-| UI / Tk | `misora.py` | 8371 | method | `MisoraApp.on_insert_font_size` | `self, size_val: Optional[str]` |
-| UI / Tk | `misora.py` | 8406 | method | `MisoraApp._get_as_viewport_size` | `self` |
-| UI / Tk | `misora.py` | 8427 | method | `MisoraApp._compute_as_card_metrics` | `self` |
-| UI / Tk | `misora.py` | 8443 | method | `MisoraApp._ensure_as_pool_capacity` | `self, viewport_h: int` |
-| UI / Tk | `misora.py` | 8474 | method | `MisoraApp._recompute_as_pool_for_height` | `self, viewport_h: int` |
-| UI / Tk | `misora.py` | 8480 | method | `MisoraApp._on_as_viewport_resized` | `self, width: int, height: int` |
-| AST / serialization | `misora.py` | 8504 | method | `MisoraApp._recompute_as_box0_height` | `self, card_w: int` |
-| UI / Tk | `misora.py` | 8528 | method | `MisoraApp._rebuild_as_slots` | `self, card_w: int` |
-| AST / serialization | `misora.py` | 8552 | method | `MisoraApp._ensure_as_box0_card` | `self` |
-| AST / serialization | `misora.py` | 8559 | method | `MisoraApp._bind_as_box0_card` | `self` |
-| UI / Tk | `misora.py` | 8608 | method | `MisoraApp._apply_as_card_visual_state` | `self, card: _AllScriptPoolCard, is_active: bool` |
-| UI / Tk | `misora.py` | 8637 | method | `MisoraApp._patch_as_card_header` | `self, card: _AllScriptPoolCard, box_idx: int` |
-| UI / Tk | `misora.py` | 8666 | method | `MisoraApp._populate_as_card_body` | `self, card: _AllScriptPoolCard, box_idx: int` |
-| UI / Tk | `misora.py` | 8709 | method | `MisoraApp._bind_as_pool_card` | `self, card: _AllScriptPoolCard, box_idx: int` |
-| UI / Tk | `misora.py` | 8730 | method | `MisoraApp._patch_as_visible_card_body` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 8738 | method | `MisoraApp._patch_as_visible_card_header` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 8745 | method | `MisoraApp._refresh_as_visible_selection_slots` | `self` |
-| UI / Tk | `misora.py` | 8755 | method | `MisoraApp._sync_as_active_highlight` | `self, force_box0: bool=False` |
-| UI / Tk | `misora.py` | 8774 | method | `MisoraApp._set_as_active_card` | `self, old_idx: Optional[int], new_idx: int` |
-| UI / Tk | `misora.py` | 8778 | method | `MisoraApp._update_as_scrollbar_thumb` | `self, viewport_h: int` |
-| UI / Tk | `misora.py` | 8789 | method | `MisoraApp._layout_as_visible_cards` | `self, viewport_w_override: Optional[int]=None, viewport_h_override: Optional[int]=None, force_rebind: bool=False` |
-| UI / Tk | `misora.py` | 8906 | method | `MisoraApp._on_as_scrollbar` | `self, *args: Any` |
-| UI / Tk | `misora.py` | 8926 | method | `MisoraApp._on_as_mousewheel` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 8942 | method | `MisoraApp._on_as_card_shift_mousewheel` | `self, event: tk.Event, card: _AllScriptPoolCard` |
-| UI / Tk | `misora.py` | 8950 | method | `MisoraApp._on_as_card_key_scroll` | `self, card: _AllScriptPoolCard, direction: str` |
-| UI / Tk | `misora.py` | 8974 | method | `MisoraApp._on_as_card_sel_click` | `self, card: _AllScriptPoolCard` |
-| UI / Tk | `misora.py` | 8986 | method | `MisoraApp._on_as_card_lock_click` | `self, card: _AllScriptPoolCard` |
-| AST / serialization | `misora.py` | 8994 | method | `MisoraApp._on_as_box0_sel_click` | `self` |
-| AST / serialization | `misora.py` | 9005 | method | `MisoraApp._on_as_box0_click` | `self` |
-| AST / serialization | `misora.py` | 9018 | method | `MisoraApp._on_as_box0_double_click` | `self` |
-| UI / Tk | `misora.py` | 9026 | method | `MisoraApp._on_as_card_click` | `self, card: _AllScriptPoolCard` |
-| UI / Tk | `misora.py` | 9041 | method | `MisoraApp._on_as_card_double_click` | `self, card: _AllScriptPoolCard` |
-| UI / Tk | `misora.py` | 9051 | method | `MisoraApp._render_continuous_view` | `self` |
-| AST / serialization | `misora.py` | 9132 | method | `MisoraApp._focus_continuous_box` | `self, box_idx: int, move_cursor: bool=True, char_offset: int=0, explicit_span: Optional[Tuple[int, int]]=None` |
-| AST / serialization | `misora.py` | 9193 | method | `MisoraApp._find_continuous_box_at_index` | `self, tk_index: str` |
-| AST / serialization | `misora.py` | 9199 | method | `MisoraApp._nearest_continuous_box_to_index` | `self, tk_index: str` |
-| UI / Tk | `misora.py` | 9203 | method | `MisoraApp._on_continuous_cursor_moved` | `self, event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 9206 | method | `MisoraApp._on_continuous_key_guard` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 9209 | method | `MisoraApp._on_continuous_copy` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 9212 | method | `MisoraApp._on_continuous_paste_guard` | `self, _event: tk.Event` |
-| UI / Tk | `misora.py` | 9215 | method | `MisoraApp._on_continuous_cut_guard` | `self, _event: tk.Event` |
-| UI / Tk | `misora.py` | 9218 | method | `MisoraApp._on_continuous_key_release` | `self, _event: tk.Event` |
-| AST / serialization | `misora.py` | 9221 | method | `MisoraApp._sync_continuous_box_from_widget` | `self` |
-| UI / Tk | `misora.py` | 9224 | method | `MisoraApp._highlight_dialogue_matches` | `self, explicit_span: Optional[Tuple[int, int]]=None` |
-| UI / Tk | `misora.py` | 9258 | method | `MisoraApp._highlight_continuous_matches` | `self` |
-| UI / Tk | `misora.py` | 9269 | method | `MisoraApp._update_bottom_tab_styles` | `self` |
-| UI / Tk | `misora.py` | 9298 | method | `MisoraApp._switch_bottom_tab` | `self, tab_name: str, flush: bool=True` |
-| UI / Tk | `misora.py` | 9320 | method | `MisoraApp._rebuild_quick_edit_widgets` | `self, box: Optional[Box], box_idx: Optional[int]` |
-| UI / Tk | `misora.py` | 9391 | method | `MisoraApp._refresh_quick_edit_pane` | `self, force: bool=False` |
-| UI / Tk | `misora.py` | 9453 | method | `MisoraApp._on_quick_edit_focus_out` | `self, _event: tk.Event` |
-| UI / Tk | `misora.py` | 9470 | method | `MisoraApp._on_quick_edit_changed` | `self` |
-| UI / Tk | `misora.py` | 9566 | method | `MisoraApp._flush_quick_edit_session` | `self, sync_from_widget: bool=True` |
-| UI / Tk | `misora.py` | 9634 | method | `MisoraApp._commit_speaker_edit` | `self, source: str='keyboard'` |
-| UI / Tk | `misora.py` | 9872 | method | `MisoraApp._on_speaker_edited` | `self` |
-| AST / serialization | `misora.py` | 9876 | method | `MisoraApp._refresh_continuous_box_header` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 9891 | method | `MisoraApp._on_dialogue_key_up` | `self, _event: tk.Event` |
-| UI / Tk | `misora.py` | 9901 | method | `MisoraApp._on_dialogue_key_down` | `self, _event: tk.Event` |
-| UI / Tk | `misora.py` | 9911 | method | `MisoraApp._commit_widget_edit` | `self, widget: Optional[tk.Widget]=None` |
-| UI / Tk | `misora.py` | 10024 | method | `MisoraApp._on_dialogue_edited` | `self` |
-| AST / serialization | `misora.py` | 10113 | method | `MisoraApp._update_box0_char_counter` | `self` |
-| AST / serialization | `misora.py` | 10123 | method | `MisoraApp._on_box0_metadata_edited` | `self` |
-| UI / Tk | `misora.py` | 10168 | method | `MisoraApp._navigate_pinned_speaker` | `self, direction: str` |
-| AST / serialization | `misora.py` | 10206 | method | `MisoraApp.on_prev_box` | `self` |
-| AST / serialization | `misora.py` | 10231 | method | `MisoraApp.on_next_box` | `self` |
-| AST / serialization | `misora.py` | 10253 | method | `MisoraApp.is_box_locked` | `self, box_idx: int` |
-| UI / Tk | `misora.py` | 10261 | method | `MisoraApp._on_toggle_card_lock` | `self, box_idx: int` |
-| AST / serialization | `misora.py` | 10271 | method | `MisoraApp.on_toggle_lock_current_box` | `self` |
-| AST / serialization | `misora.py` | 10314 | method | `MisoraApp._resync_box_indices_from_uids` | `self` |
-| UI / Tk | `misora.py` | 10328 | method | `MisoraApp._get_dialogue_measure_font` | `self` |
-| UI / Tk | `misora.py` | 10350 | method | `MisoraApp._get_ruler_measure_font` | `self` |
-| UI / Tk | `misora.py` | 10377 | method | `MisoraApp._get_54d_reference_safe_w` | `self` |
-| UI / Tk | `misora.py` | 10383 | method | `MisoraApp._measure_dialogue_metrics` | `self, text: str` |
-| UI / Tk | `misora.py` | 10452 | method | `MisoraApp._update_char_overflow_indicator` | `self, text: Optional[str]=None` |
-| UI / Tk | `misora.py` | 10479 | method | `MisoraApp._apply_overflow_highlights` | `self, widget: Optional[tk.Text]` |
-| UI / Tk | `misora.py` | 10512 | method | `MisoraApp._apply_gutter_overflow_tag` | `self, gutter_widget: Optional[tk.Text]` |
-| UI / Tk | `misora.py` | 10537 | method | `MisoraApp._draw_single_pixel_ruler` | `self, canvas: tk.Canvas, x0: int` |
-| UI / Tk | `misora.py` | 10590 | method | `MisoraApp._redraw_pixel_rulers` | `self` |
-| AST / serialization | `misora.py` | 10619 | method | `MisoraApp.on_revert_box` | `self` |
-| UI / Tk | `misora.py` | 10623 | method | `MisoraApp.on_insert_playername` | `self` |
-| XUAT / text IO | `misora.py` | 10626 | method | `MisoraApp._build_xuat_batch_targets` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str]` |
-| XUAT / text IO | `misora.py` | 10702 | method | `MisoraApp._clearable_xuat_sets` | `result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
-| AST / serialization | `misora.py` | 10723 | method | `MisoraApp._sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[Path]=None` |
-| AST / serialization | `misora.py` | 10817 | method | `MisoraApp._box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
-| UI / Tk | `misora.py` | 10835 | method | `MisoraApp._build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
-| UI / Tk | `misora.py` | 10849 | method | `MisoraApp._snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
-| Bundle / persistence | `misora.py` | 10959 | method | `MisoraApp._reload_diverged_entry_from_disk` | `self, file_path: Path, entry: Dict[str, Any]` |
-| Bundle / persistence | `misora.py` | 11079 | method | `MisoraApp._prompt_external_bundle_conflict` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
-| Bundle / persistence | `misora.py` | 11145 | method | `MisoraApp._check_external_bundle_conflict_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
-| Bundle / persistence | `misora.py` | 11206 | method | `MisoraApp._handle_stale_disk_diverged_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
-| Bundle / persistence | `misora.py` | 11246 | method | `MisoraApp.on_save` | `self` |
-| Bundle / persistence | `misora.py` | 11460 | method | `MisoraApp._save_active_document_state` | `self` |
-| UI / Tk | `misora.py` | 11500 | method | `MisoraApp._find_open_doc_key` | `self, path: Union[str, Path]` |
-| Bundle / persistence | `misora.py` | 11517 | method | `MisoraApp._save_document_entry` | `self, path: Union[str, Path]` |
-| Bundle / persistence | `misora.py` | 11650 | method | `MisoraApp.on_reload` | `self` |
-| Search | `misora.py` | 11657 | method | `MisoraApp.on_start_search` | `self` |
-| Search | `misora.py` | 11803 | method | `MisoraApp._reset_search_results_state` | `self` |
-| Search | `misora.py` | 11815 | method | `MisoraApp.on_cancel_search` | `self` |
-| Search | `misora.py` | 11827 | method | `MisoraApp._run_background_search` | `self, paths: List[Path], options: SearchOptions, mem_docs: Optional[Dict[Path, Any]]=None, search_seq: int=1, skip_paths: Optional[set]=None, initial_skipped: Optional[List[Tuple[Path, str]]]=None, cancel_event: Optional[threading.Event]=None` |
-| Search | `misora.py` | 11919 | method | `MisoraApp._process_search_queue` | `self` |
-| Search | `misora.py` | 12031 | method | `MisoraApp._render_search_results` | `self` |
-| UI / Tk | `misora.py` | 12094 | method | `MisoraApp._on_results_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 12113 | method | `MisoraApp._on_results_step` | `self, delta: int` |
-| UI / Tk | `misora.py` | 12126 | method | `MisoraApp._select_result_index` | `self, idx: int, jump: bool=True` |
-| Search | `misora.py` | 12214 | method | `MisoraApp.on_clear_search` | `self` |
-| UI / Tk | `misora.py` | 12229 | method | `MisoraApp.on_open_file` | `self` |
-| UI / Tk | `misora.py` | 12267 | method | `MisoraApp.on_open_folder` | `self` |
-| UI / Tk | `misora.py` | 12276 | method | `MisoraApp._get_project_display_path` | `self` |
-| UI / Tk | `misora.py` | 12292 | method | `MisoraApp._on_folder_path_var_trace` | `self` |
-| UI / Tk | `misora.py` | 12309 | method | `MisoraApp._sync_scope_widgets` | `self` |
-| UI / Tk | `misora.py` | 12343 | method | `MisoraApp.on_browse_scope_path` | `self` |
-| UI / Tk | `misora.py` | 12351 | method | `MisoraApp.on_browse_project_folder` | `self` |
-| UI / Tk | `misora.py` | 12366 | method | `MisoraApp.on_show_find` | `self` |
-| UI / Tk | `misora.py` | 12377 | method | `MisoraApp.on_show_find_in_files` | `self` |
-| Search | `misora.py` | 12381 | method | `MisoraApp.on_show_replace` | `self` |
-| Search | `misora.py` | 12392 | method | `MisoraApp._apply_compiled_replacement` | `self, text: str, matcher: Callable[[str], List[Any]], replacement: str, is_regex: bool=False, ignore_ws: bool=False, count: int=0, regex_pattern: Optional[re.Pattern]=None` |
-| AST / serialization | `misora.py` | 12439 | method | `MisoraApp._replace_box_preserving_segments` | `self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str, is_regex: bool=False, ignore_ws: bool=False, regex_pattern: Optional[re.Pattern]=None` |
-| UI / Tk | `misora.py` | 12509 | method | `MisoraApp._confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
-| Search | `misora.py` | 12549 | method | `MisoraApp.on_replace_next` | `self` |
-| Search | `misora.py` | 12666 | method | `MisoraApp.on_replace_all` | `self` |
-| UI / Tk | `misora.py` | 13302 | method | `MisoraApp._restore_failed_undo_op` | `self, cur_fp: Optional[str], op: Any, was_undo: bool` |
-| UI / Tk | `misora.py` | 13320 | method | `MisoraApp.on_undo` | `self` |
-| UI / Tk | `misora.py` | 13380 | method | `MisoraApp.on_redo` | `self` |
-| Bundle / persistence | `misora.py` | 13441 | method | `MisoraApp._restore_bundle_atomic` | `src_bak_path: Union[str, Path], dst_path: Path` |
-| UI / Tk | `misora.py` | 13471 | method | `MisoraApp._ensure_delta_target_active` | `self, target_file: Optional[Path]` |
-| Bundle / persistence | `misora.py` | 13492 | method | `MisoraApp._sync_open_bundle_after_disk_restore` | `self, open_k: Path, fp: Path, active_k: Optional[Path]` |
-| UI / Tk | `misora.py` | 13576 | method | `MisoraApp._sync_open_text_after_disk_restore` | `self, open_k: Path, fp: Path, text_to_set: str, active_k: Optional[Path]` |
-| UI / Tk | `misora.py` | 13653 | method | `MisoraApp._apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
-| UI / Tk | `misora.py` | 14010 | method | `MisoraApp._switch_dock_tab` | `self, tab_name: str` |
-| UI / Tk | `misora.py` | 14029 | method | `MisoraApp._refresh_opened_files_list` | `self` |
-| UI / Tk | `misora.py` | 14061 | method | `MisoraApp._on_opened_files_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 14078 | method | `MisoraApp._prune_document_caches` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
-| UI / Tk | `misora.py` | 14167 | method | `MisoraApp._reset_editor_to_empty_state` | `self` |
-| UI / Tk | `misora.py` | 14206 | method | `MisoraApp.close_file` | `self, file_path: Path` |
-| UI / Tk | `misora.py` | 14290 | method | `MisoraApp.close_others` | `self, keep_path: Path` |
-| UI / Tk | `misora.py` | 14298 | method | `MisoraApp.close_all_unmodified` | `self` |
-| UI / Tk | `misora.py` | 14309 | method | `MisoraApp.close_all_files` | `self` |
-| UI / Tk | `misora.py` | 14315 | method | `MisoraApp._close_all_documents_without_prompt` | `self` |
-| Bundle / persistence | `misora.py` | 14359 | method | `MisoraApp.on_save_project` | `self, save_as: bool=False` |
-| Bundle / persistence | `misora.py` | 14382 | method | `MisoraApp.save_project` | `self, workspace_path: Union[str, Path]` |
-| UI / Tk | `misora.py` | 14441 | method | `MisoraApp.on_open_project` | `self` |
-| UI / Tk | `misora.py` | 14452 | method | `MisoraApp.open_project` | `self, workspace_path: Union[str, Path]` |
-| UI / Tk | `misora.py` | 14593 | method | `MisoraApp._on_results_right_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 14611 | method | `MisoraApp._on_opened_files_right_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 14620 | method | `MisoraApp._show_file_context_menu` | `self, event: tk.Event, target_path: Path` |
-| UI / Tk | `misora.py` | 14674 | method | `MisoraApp._open_containing_folder` | `self, target_path: Path` |
-| UI / Tk | `misora.py` | 14684 | method | `MisoraApp._launch_editor_on_file` | `self, exe: str, target_path: Path` |
-| UI / Tk | `misora.py` | 14700 | method | `MisoraApp._choose_app_and_open` | `self, target_path: Path` |
-| UI / Tk | `misora.py` | 14706 | method | `MisoraApp._copy_to_clipboard` | `self, text: str` |
-| UI / Tk | `misora.py` | 14712 | method | `MisoraApp.on_set_external_editor` | `self` |
-| UI / Tk | `misora.py` | 14723 | method | `MisoraApp.on_clear_external_editor` | `self` |
-| UI / Tk | `misora.py` | 14731 | method | `MisoraApp.on_launch_datamine` | `self` |
-| UI / Tk | `misora.py` | 14801 | method | `MisoraApp.on_select_datamine_exe` | `self` |
-| UI / Tk | `misora.py` | 14817 | method | `MisoraApp.on_open_datamine_folder` | `self` |
-| Bundle / persistence | `misora.py` | 14826 | method | `MisoraApp.on_open_backups_folder` | `self` |
-| UI / Tk | `misora.py` | 14830 | method | `MisoraApp.on_open_project_folder` | `self` |
-| UI / Tk | `misora.py` | 14843 | method | `MisoraApp.on_open_bepinex_folder` | `self` |
-| UI / Tk | `misora.py` | 14847 | method | `MisoraApp.on_open_program_folder` | `self` |
-| XUAT / text IO | `misora.py` | 14850 | method | `MisoraApp.on_open_xuat_text_folder` | `self` |
-| UI / Tk | `misora.py` | 14880 | method | `MisoraApp.on_open_redirected_resources_folder` | `self` |
-| Search | `misora.py` | 14902 | method | `MisoraApp.on_open_selected_search_folder` | `self` |
-| UI / Tk | `misora.py` | 14909 | method | `MisoraApp.on_open_paths_dialog` | `self` |
-| UI / Tk | `misora.py` | 15116 | method | `MisoraApp._toggle_side_drawer_pin` | `self` |
-| UI / Tk | `misora.py` | 15126 | method | `MisoraApp.on_open_mtl_settings` | `self` |
-| UI / Tk | `misora.py` | 15130 | method | `MisoraApp.on_open_ai_prompt_settings` | `self` |
-| UI / Tk | `misora.py` | 15134 | method | `MisoraApp.on_open_translator_assistant` | `self` |
-| UI / Tk | `misora.py` | 15155 | method | `MisoraApp._build_mtl_tab` | `self, parent: tk.Frame` |
-| UI / Tk | `misora.py` | 15247 | method | `MisoraApp._build_mtl_all_script_pane` | `self, parent: tk.Frame` |
-| UI / Tk | `misora.py` | 15398 | method | `MisoraApp._apply_mtl_all_script_theme_tags` | `self` |
-| UI / Tk | `misora.py` | 15421 | method | `MisoraApp._set_mtl_drawer_mode` | `self, mode: str` |
-| UI / Tk | `misora.py` | 15465 | method | `MisoraApp._set_mtl_drawer_engine_enabled` | `self, engine_name: str, enabled: bool` |
-| UI / Tk | `misora.py` | 15474 | method | `MisoraApp._on_mtl_drawer_engine_toggled` | `self, engine_name: str` |
-| UI / Tk | `misora.py` | 15481 | method | `MisoraApp._rebuild_mtl_drawer_cards` | `self` |
-| UI / Tk | `misora.py` | 15628 | method | `MisoraApp._on_mtl_globe_open` | `self, engine_name: str` |
-| AST / serialization | `misora.py` | 15650 | method | `MisoraApp._get_mtl_drawer_active_box` | `self` |
-| AST / serialization | `misora.py` | 15659 | method | `MisoraApp._refresh_mtl_drawer_box` | `self` |
-| UI / Tk | `misora.py` | 15717 | method | `MisoraApp._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
-| UI / Tk | `misora.py` | 15724 | method | `MisoraApp._on_mtl_drawer_refresh_all` | `self` |
-| UI / Tk | `misora.py` | 15764 | method | `MisoraApp._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
-| UI / Tk | `misora.py` | 15768 | method | `MisoraApp._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False` |
-| UI / Tk | `misora.py` | 15825 | method | `MisoraApp._poll_mtl_drawer_queue` | `self` |
-| UI / Tk | `misora.py` | 15928 | method | `MisoraApp._on_mtl_drawer_apply_engine` | `self, engine_name: str` |
-| UI / Tk | `misora.py` | 15986 | method | `MisoraApp._is_mtl_empty_or_punct` | `text: str` |
-| UI / Tk | `misora.py` | 15995 | method | `MisoraApp._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
-| AST / serialization | `misora.py` | 15999 | method | `MisoraApp._find_box_index_by_uid` | `self, box_uid: Any` |
-| UI / Tk | `misora.py` | 16008 | method | `MisoraApp._flush_mtl_all_scratchpad` | `self` |
-| Bundle / persistence | `misora.py` | 16025 | method | `MisoraApp._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
-| UI / Tk | `misora.py` | 16068 | method | `MisoraApp._cancel_mtl_all_batch` | `self` |
-| UI / Tk | `misora.py` | 16107 | method | `MisoraApp._on_mtl_all_engine_changed` | `self, _event=None` |
-| UI / Tk | `misora.py` | 16112 | method | `MisoraApp._on_mtl_all_list_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 16134 | method | `MisoraApp._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False` |
-| AST / serialization | `misora.py` | 16219 | method | `MisoraApp._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False` |
-| UI / Tk | `misora.py` | 16269 | method | `MisoraApp._on_mtl_all_script_refresh_selected` | `self` |
-| UI / Tk | `misora.py` | 16287 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
-| UI / Tk | `misora.py` | 16339 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self` |
-| UI / Tk | `misora.py` | 16532 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
-| AST / serialization | `misora.py` | 16611 | method | `MisoraApp.on_translate_current_box` | `self` |
-| UI / Tk | `misora.py` | 16659 | method | `MisoraApp._poll_mtl_queue` | `self` |
-| UI / Tk | `misora.py` | 16768 | method | `MisoraApp.on_batch_translate` | `self` |
-| UI / Tk | `misora.py` | 16775 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
-| UI / Tk | `misora.py` | 16810 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str, source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False` |
-| AST / serialization | `misora.py` | 17158 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
-| UI / Tk | `misora.py` | 17172 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
-| XUAT / text IO | `misora.py` | 17215 | method | `MisoraApp._get_xuat_index_roots` | `self` |
-| XUAT / text IO | `misora.py` | 17224 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True` |
-| XUAT / text IO | `misora.py` | 17283 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
-| XUAT / text IO | `misora.py` | 17339 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
-| XUAT / text IO | `misora.py` | 17350 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| XUAT / text IO | `misora.py` | 17375 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
-| Bundle / persistence | `misora.py` | 17382 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
-| XUAT / text IO | `misora.py` | 17412 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 17427 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 17473 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| UI / Tk | `misora.py` | 17503 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 17547 | method | `MisoraApp._get_word_wrap_params` | `self` |
-| UI / Tk | `misora.py` | 17553 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False` |
-| UI / Tk | `misora.py` | 17691 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
-| UI / Tk | `misora.py` | 17701 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
-| UI / Tk | `misora.py` | 17763 | method | `MisoraApp.on_register_unity3d_association` | `self` |
-| UI / Tk | `misora.py` | 17828 | method | `MisoraApp.on_about` | `self` |
-| UI / Tk | `misora.py` | 17939 | method | `MisoraApp.on_support_me` | `self` |
-| UI / Tk | `misora.py` | 17971 | function | `main` | `` |
+| UI / Tk | `misora.py` | 211 | function | `_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
+| UI / Tk | `misora.py` | 233 | function | `_get_app_version` | `` |
+| Bundle / persistence | `misora.py` | 271 | function | `write_atomic_utf8` | `path: Union[str, Path], content: str, encoding: str='utf-8', has_bom: bool=False, newline: Optional[str]=None` |
+| Bundle / persistence | `misora.py` | 282 | function | `make_collision_resistant_backup_path` | `source_path: Union[str, Path], backup_dir: Union[str, Path], tag: str='bak'` |
+| AST / serialization | `misora.py` | 313 | function | `_get_box_uid` | `box: Any` |
+| UI / Tk | `misora.py` | 325 | function | `_hash_mtl_source` | `text: str` |
+| UI / Tk | `misora.py` | 330 | function | `compute_stable_lock_key` | `box_ordinal: int, original_jp_text: str` |
+| UI / Tk | `misora.py` | 335 | function | `get_document_stable_locks` | `doc: Any, locked_uids: Set[int], original_jp_by_uid: Dict[int, str]` |
+| UI / Tk | `misora.py` | 352 | function | `restore_stable_locks` | `doc: Any, stable_locks: Iterable[Tuple[int, str]], original_jp_by_uid: Optional[Dict[int, str]]=None` |
+| UI / Tk | `misora.py` | 380 | class | `_AllScriptPoolCard` | `` |
+| UI / Tk | `misora.py` | 383 | method | `_AllScriptPoolCard.__init__` | `self, master: tk.Misc, app: 'MisoraApp'` |
+| AST / serialization | `misora.py` | 472 | class | `_AllScriptBox0Card` | `` |
+| AST / serialization | `misora.py` | 475 | method | `_AllScriptBox0Card.__init__` | `self, master: tk.Misc, app: 'MisoraApp'` |
+| UI / Tk | `misora.py` | 538 | class | `MisoraApp` | `` |
+| UI / Tk | `misora.py` | 541 | method | `MisoraApp.__init__` | `self, initial_path: Optional[str]=None, show_splash: bool=True, _progress_callback=None, restore_session: bool=True` |
+| UI / Tk | `misora.py` | 952 | method | `MisoraApp._close_splash_safely` | `self` |
+| UI / Tk | `misora.py` | 961 | method | `MisoraApp.withdraw` | `self` |
+| UI / Tk | `misora.py` | 967 | method | `MisoraApp.deiconify` | `self` |
+| UI / Tk | `misora.py` | 971 | method | `MisoraApp._clamp_window_to_work_area` | `self` |
+| UI / Tk | `misora.py` | 1001 | method | `MisoraApp.get_icon` | `self, name: str, size: Tuple[int, int]=(20, 20), dpi_aware: bool=False` |
+| UI / Tk | `misora.py` | 1005 | method | `MisoraApp.safe_clipboard_get` | `self` |
+| UI / Tk | `misora.py` | 1017 | method | `MisoraApp.safe_clipboard_set` | `self, text: str` |
+| UI / Tk | `misora.py` | 1039 | method | `MisoraApp._install_exception_hooks` | `self` |
+| UI / Tk | `misora.py` | 1056 | method | `MisoraApp.report_callback_exception` | `self, exc, val, tb` |
+| UI / Tk | `misora.py` | 1065 | method | `MisoraApp._on_app_exit` | `self` |
+| UI / Tk | `misora.py` | 1147 | method | `MisoraApp._teardown_app_resources` | `self` |
+| UI / Tk | `misora.py` | 1305 | method | `MisoraApp._on_root_destroy` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 1309 | method | `MisoraApp.destroy` | `self` |
+| UI / Tk | `misora.py` | 1394 | method | `MisoraApp._cleanup_config_tmp_file` | `self, tmp_path: Path` |
+| Bundle / persistence | `misora.py` | 1423 | method | `MisoraApp._load_user_prefs` | `self` |
+| Bundle / persistence | `misora.py` | 1576 | method | `MisoraApp._save_user_prefs` | `self, silent: bool=False` |
+| UI / Tk | `misora.py` | 1668 | method | `MisoraApp._detect_active_preset_name` | `self` |
+| UI / Tk | `misora.py` | 1676 | method | `MisoraApp._is_dark_color` | `hex_color: str` |
+| UI / Tk | `misora.py` | 1680 | method | `MisoraApp._is_light_theme` | `self` |
+| UI / Tk | `misora.py` | 1685 | method | `MisoraApp._shift_hex` | `hex_color: str, delta: int` |
+| UI / Tk | `misora.py` | 1694 | method | `MisoraApp._tag_role` | `self, widget: tk.Widget, role: str` |
+| UI / Tk | `misora.py` | 1700 | method | `MisoraApp.dialogue_font_family` | `self` |
+| UI / Tk | `misora.py` | 1705 | method | `MisoraApp.dialogue_font_family` | `self, value: str` |
+| UI / Tk | `misora.py` | 1712 | method | `MisoraApp.dialogue_font_size` | `self` |
+| UI / Tk | `misora.py` | 1717 | method | `MisoraApp.dialogue_font_size` | `self, value: int` |
+| UI / Tk | `misora.py` | 1723 | method | `MisoraApp._get_available_font_families` | `self` |
+| UI / Tk | `misora.py` | 1729 | method | `MisoraApp._resolve_active_dialogue_font_parts` | `self` |
+| UI / Tk | `misora.py` | 1735 | method | `MisoraApp._get_dialogue_font_tuple` | `self, size: Optional[int]=None, *styles: str` |
+| UI / Tk | `misora.py` | 1748 | method | `MisoraApp._apply_theme_and_fonts_live` | `self, save: bool=True` |
+| UI / Tk | `misora.py` | 2118 | method | `MisoraApp._sweep_cstyle_tags` | `self, widget: Optional[tk.Text]` |
+| UI / Tk | `misora.py` | 2126 | method | `MisoraApp._configure_editor_rich_tags` | `self, widget: tk.Text, d_fam: str, d_sz: int` |
+| UI / Tk | `misora.py` | 2178 | method | `MisoraApp._init_drag_and_drop` | `self` |
+| UI / Tk | `misora.py` | 2290 | method | `MisoraApp._cleanup_drag_and_drop` | `self` |
+| UI / Tk | `misora.py` | 2313 | method | `MisoraApp.on_force_open_file` | `self` |
+| UI / Tk | `misora.py` | 2323 | method | `MisoraApp._check_batch_safety` | `self, files: List[Path]` |
+| UI / Tk | `misora.py` | 2364 | method | `MisoraApp._on_dnd_settings_dialog` | `self` |
+| UI / Tk | `misora.py` | 2454 | method | `MisoraApp._handle_dropped_paths` | `self, paths: List[Path]` |
+| UI / Tk | `misora.py` | 2544 | method | `MisoraApp._process_opened_folder` | `self, folder: Path, source_label: str='Folder'` |
+| UI / Tk | `misora.py` | 2649 | method | `MisoraApp._set_project_folder` | `self, folder: Union[str, Path]` |
+| XUAT / text IO | `misora.py` | 2659 | method | `MisoraApp._resolve_xuat_text_root` | `self, proj_dir: Optional[Path]` |
+| Search | `misora.py` | 2674 | method | `MisoraApp._resolve_project_search_roots` | `self, proj_dir: Optional[Path]` |
+| UI / Tk | `misora.py` | 2711 | method | `MisoraApp._detect_environment` | `self` |
+| Bundle / persistence | `misora.py` | 2741 | method | `MisoraApp._get_backup_dir` | `self` |
+| UI / Tk | `misora.py` | 2751 | method | `MisoraApp._apply_styles` | `self` |
+| UI / Tk | `misora.py` | 3126 | method | `MisoraApp._on_debug_settings_changed` | `self` |
+| UI / Tk | `misora.py` | 3140 | method | `MisoraApp._on_open_debug_log_file` | `self` |
+| UI / Tk | `misora.py` | 3152 | method | `MisoraApp._on_clear_debug_log_file` | `self` |
+| UI / Tk | `misora.py` | 3160 | method | `MisoraApp._on_speaker_dropdown_clicked` | `self` |
+| UI / Tk | `misora.py` | 3210 | method | `MisoraApp._jump_to_speaker` | `self, speaker_name: str` |
+| UI / Tk | `misora.py` | 3246 | method | `MisoraApp._is_widget_in_speaker_popup` | `self, widget: Optional[tk.Misc]` |
+| UI / Tk | `misora.py` | 3263 | method | `MisoraApp._is_speaker_popup_open` | `self` |
+| UI / Tk | `misora.py` | 3272 | method | `MisoraApp._get_speaker_autocomplete_candidates` | `self, filter_text: str` |
+| UI / Tk | `misora.py` | 3300 | method | `MisoraApp._open_speaker_autocomplete` | `self` |
+| UI / Tk | `misora.py` | 3350 | method | `MisoraApp._get_monitor_work_area` | `self, x: int, y: int` |
+| UI / Tk | `misora.py` | 3362 | method | `MisoraApp._refresh_speaker_autocomplete` | `self` |
+| UI / Tk | `misora.py` | 3400 | method | `MisoraApp._close_speaker_autocomplete` | `self` |
+| UI / Tk | `misora.py` | 3421 | method | `MisoraApp._on_speaker_focus_in` | `self` |
+| UI / Tk | `misora.py` | 3433 | method | `MisoraApp._on_speaker_entry_clicked` | `self` |
+| UI / Tk | `misora.py` | 3439 | method | `MisoraApp._on_speaker_key_release` | `self, event: Optional[tk.Event]` |
+| UI / Tk | `misora.py` | 3456 | method | `MisoraApp._on_speaker_nav_down` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 3470 | method | `MisoraApp._on_speaker_nav_up` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 3484 | method | `MisoraApp._on_speaker_enter` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 3499 | method | `MisoraApp._on_speaker_escape` | `self, _event: Optional[tk.Event]=None` |
+| AST / serialization | `misora.py` | 3503 | method | `MisoraApp._on_speaker_listbox_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 3511 | method | `MisoraApp._accept_speaker_autocomplete_selection` | `self` |
+| UI / Tk | `misora.py` | 3532 | method | `MisoraApp._restore_speaker_entry_focus` | `self` |
+| UI / Tk | `misora.py` | 3552 | method | `MisoraApp._on_speaker_focus_out` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 3563 | method | `MisoraApp._on_speaker_focus_out_deferred` | `self` |
+| UI / Tk | `misora.py` | 3576 | method | `MisoraApp._on_speaker_virtual_edit` | `self` |
+| AST / serialization | `misora.py` | 3582 | method | `MisoraApp._assign_speaker_to_current_box` | `self, new_speaker: str` |
+| UI / Tk | `misora.py` | 3588 | method | `MisoraApp._append_speaker_attribute` | `self, attr_suffix: str` |
+| UI / Tk | `misora.py` | 3595 | method | `MisoraApp._prompt_append_speaker_attribute` | `self` |
+| UI / Tk | `misora.py` | 3637 | method | `MisoraApp._is_widget_packed` | `w: tk.Widget` |
+| UI / Tk | `misora.py` | 3643 | method | `MisoraApp._on_toggle_line_numbers` | `self` |
+| UI / Tk | `misora.py` | 3696 | method | `MisoraApp._on_toggle_column_ruler` | `self` |
+| UI / Tk | `misora.py` | 3728 | method | `MisoraApp._update_gutter_clean` | `self` |
+| UI / Tk | `misora.py` | 3743 | method | `MisoraApp._sync_continuous_gutter_scroll` | `self, *args` |
+| UI / Tk | `misora.py` | 3751 | method | `MisoraApp._on_continuous_vscroll` | `self, *args` |
+| UI / Tk | `misora.py` | 3760 | method | `MisoraApp._highlight_secret_whitespace` | `self, text_widget: tk.Text` |
+| UI / Tk | `misora.py` | 3770 | method | `MisoraApp._shortcut_wrap` | `self, open_tag: str, close_tag: str` |
+| UI / Tk | `misora.py` | 3774 | method | `MisoraApp._shortcut_undo` | `self` |
+| UI / Tk | `misora.py` | 3778 | method | `MisoraApp._shortcut_redo` | `self` |
+| UI / Tk | `misora.py` | 3782 | method | `MisoraApp.apply_ngui_wrapper` | `self, open_tag: str, close_tag: str, default_inner: str=''` |
+| UI / Tk | `misora.py` | 3805 | method | `MisoraApp._hide_dialogue_preview_and_restore_editor` | `self` |
+| UI / Tk | `misora.py` | 3816 | method | `MisoraApp._render_dialogue_preview_frame` | `self, speaker: str, raw_text: str` |
+| UI / Tk | `misora.py` | 3954 | method | `MisoraApp._on_toggle_preview_compiled` | `self` |
+| UI / Tk | `misora.py` | 4020 | method | `MisoraApp._get_or_create_compiled_style_tag` | `self, widget: tk.Text, bold: bool, italic: bool, underline: bool, strike: bool, sub_mode: int, fg_color: Optional[str], font_scale: float=1.0` |
+| UI / Tk | `misora.py` | 4056 | method | `MisoraApp._insert_compiled_ngui_text` | `self, widget: tk.Text, insert_pos: str, raw_text: str, base_tags: Tuple[str, ...]=()` |
+| UI / Tk | `misora.py` | 4191 | method | `MisoraApp._insert_text_wrapper` | `self, open_tag: str, close_tag: str, default_inner: str=''` |
+| UI / Tk | `misora.py` | 4255 | method | `MisoraApp.on_insert_ruby` | `self` |
+| UI / Tk | `misora.py` | 4399 | method | `MisoraApp._highlight_ngui_tags` | `self` |
+| UI / Tk | `misora.py` | 4432 | method | `MisoraApp._sync_gd_scroll_bounds` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 4445 | method | `MisoraApp._on_gd_scrollbar` | `self, *args: Any` |
+| UI / Tk | `misora.py` | 4452 | method | `MisoraApp._on_gd_mousewheel` | `self, event: tk.Event` |
+| AST / serialization | `misora.py` | 4474 | method | `MisoraApp._auto_resize_dialogue_box` | `self` |
+| UI / Tk | `misora.py` | 4483 | method | `MisoraApp._on_toggle_continuous_view` | `self` |
+| UI / Tk | `misora.py` | 4544 | method | `MisoraApp._get_active_text_widget` | `self` |
+| UI / Tk | `misora.py` | 4575 | method | `MisoraApp._get_card_text_widget` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 4591 | method | `MisoraApp._install_shortcuts_bindtag` | `self, widget: tk.Widget` |
+| UI / Tk | `misora.py` | 4600 | method | `MisoraApp._on_misora_shortcut` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 4726 | method | `MisoraApp._show_csif_paste_chooser` | `self, clip_text: str` |
+| UI / Tk | `misora.py` | 4867 | method | `MisoraApp._handle_editor_csif_paste` | `self, widget: tk.Widget, clip_text: str` |
+| UI / Tk | `misora.py` | 4885 | method | `MisoraApp._bind_shortcuts` | `self` |
+| UI / Tk | `misora.py` | 4946 | method | `MisoraApp._toggle_continuous_shortcut` | `self` |
+| UI / Tk | `misora.py` | 4950 | method | `MisoraApp._on_ctrl_h` | `self, _e: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 4955 | method | `MisoraApp._on_ctrl_f` | `self, _e: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 4960 | method | `MisoraApp._on_ctrl_shift_f` | `self, _e: Optional[tk.Event]=None` |
+| AST / serialization | `misora.py` | 4968 | method | `MisoraApp._clear_hidden_box0_widgets` | `self` |
+| UI / Tk | `misora.py` | 5021 | method | `MisoraApp._flush_active_widget` | `self` |
+| UI / Tk | `misora.py` | 5068 | method | `MisoraApp._norm_meta_path_key` | `fp: Optional[Union[str, Path]]` |
+| Bundle / persistence | `misora.py` | 5077 | method | `MisoraApp._extract_or_compute_bundle_fingerprint` | `self, doc: Any, file_path: Path` |
+| UI / Tk | `misora.py` | 5096 | method | `MisoraApp._refresh_entry_source_fingerprint` | `self, entry: Optional[Dict[str, Any]], file_path: Path` |
+| UI / Tk | `misora.py` | 5116 | method | `MisoraApp.open_file` | `self, file_path: Union[str, Path], reload_from_disk: bool=False, refresh_ui: bool=True` |
+| UI / Tk | `misora.py` | 5403 | method | `MisoraApp._update_views` | `self` |
+| UI / Tk | `misora.py` | 5601 | method | `MisoraApp._update_raw_view` | `self` |
+| UI / Tk | `misora.py` | 5639 | method | `MisoraApp._sync_raw_edit_buttons` | `self` |
+| UI / Tk | `misora.py` | 5663 | method | `MisoraApp._exit_raw_edit_mode` | `self, refresh: bool=True` |
+| UI / Tk | `misora.py` | 5673 | method | `MisoraApp.on_enter_raw_edit_mode` | `self` |
+| UI / Tk | `misora.py` | 5689 | method | `MisoraApp.on_cancel_raw_edit_mode` | `self` |
+| AST / serialization | `misora.py` | 5696 | method | `MisoraApp._parse_and_validate_raw_v2` | `v2_text: str` |
+| UI / Tk | `misora.py` | 5775 | method | `MisoraApp._remap_locks_and_jp_keys` | `self, stable_locks: List[Tuple[int, str]], old_jp_by_ordinal: Dict[int, Optional[str]], old_clean_by_ordinal: Dict[int, str], old_boxes: Optional[List[Any]]=None, old_locked_uids: Optional[Set[int]]=None` |
+| UI / Tk | `misora.py` | 5944 | method | `MisoraApp.on_apply_raw_commands` | `self` |
+| UI / Tk | `misora.py` | 6052 | method | `MisoraApp._flush_continuous_card_edits` | `self` |
+| UI / Tk | `misora.py` | 6120 | method | `MisoraApp._on_card_text_edited` | `self, box_idx: int, txt_w: tk.Text, gutter: Optional[tk.Text]=None` |
+| UI / Tk | `misora.py` | 6197 | method | `MisoraApp._on_card_focus_in` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 6210 | method | `MisoraApp._clear_card_registry` | `self` |
+| UI / Tk | `misora.py` | 6256 | method | `MisoraApp._highlight_active_card_header` | `self, active_idx: int` |
+| UI / Tk | `misora.py` | 6278 | method | `MisoraApp._sync_header_controls_for_card` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 6315 | method | `MisoraApp._copy_single_card_dialogue` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 6323 | method | `MisoraApp._card_shortcut_wrap` | `self, w: tk.Text, open_t: str, close_t: str` |
+| UI / Tk | `misora.py` | 6335 | method | `MisoraApp._highlight_ngui_tags_for_widget` | `self, w: tk.Text` |
+| UI / Tk | `misora.py` | 6349 | method | `MisoraApp.on_copy_script` | `self` |
+| UI / Tk | `misora.py` | 6367 | method | `MisoraApp._on_cont_mousewheel` | `self, event` |
+| UI / Tk | `misora.py` | 6375 | method | `MisoraApp._resize_cont_canvas` | `self, width: int` |
+| AST / serialization | `misora.py` | 6384 | method | `MisoraApp._on_toggle_select_box_mode` | `self` |
+| AST / serialization | `misora.py` | 6401 | method | `MisoraApp._update_select_all_boxes_ui` | `self` |
+| AST / serialization | `misora.py` | 6427 | method | `MisoraApp._on_select_all_boxes` | `self` |
+| AST / serialization | `misora.py` | 6440 | method | `MisoraApp._on_deselect_all_boxes` | `self` |
+| AST / serialization | `misora.py` | 6451 | method | `MisoraApp._update_dialogue_select_box_ui` | `self` |
+| AST / serialization | `misora.py` | 6474 | method | `MisoraApp._on_dialogue_box_sel_toggle` | `self` |
+| UI / Tk | `misora.py` | 6484 | method | `MisoraApp._reset_speaker_pin` | `self, notify: bool=False` |
+| UI / Tk | `misora.py` | 6496 | method | `MisoraApp._on_toggle_pin_speaker` | `self` |
+| UI / Tk | `misora.py` | 6518 | method | `MisoraApp.on_select_whole_story` | `self` |
+| UI / Tk | `misora.py` | 6539 | method | `MisoraApp.on_text_cut` | `self` |
+| UI / Tk | `misora.py` | 6553 | method | `MisoraApp.on_text_copy` | `self` |
+| UI / Tk | `misora.py` | 6563 | method | `MisoraApp.on_text_paste` | `self` |
+| UI / Tk | `misora.py` | 6576 | method | `MisoraApp._push_undo` | `self, label: str='Edit'` |
+| UI / Tk | `misora.py` | 6584 | method | `MisoraApp._mark_document_dirty` | `self, file_path: Optional[Union[str, Path]]` |
+| UI / Tk | `misora.py` | 6598 | method | `MisoraApp._build_window_title` | `self` |
+| UI / Tk | `misora.py` | 6626 | method | `MisoraApp._dirty_state_changed` | `self` |
+| AST / serialization | `misora.py` | 6650 | method | `MisoraApp._record_saved_checkpoint` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], plain_text: str=''` |
+| UI / Tk | `misora.py` | 6674 | method | `MisoraApp._evaluate_checkpoints_for_op` | `self, op: Any` |
+| AST / serialization | `misora.py` | 6771 | method | `MisoraApp._sync_clean_view_to_current_box` | `self` |
+| UI / Tk | `misora.py` | 6814 | method | `MisoraApp._sync_modified_uids_from_indices` | `self` |
+| AST / serialization | `misora.py` | 6826 | method | `MisoraApp.on_box_new` | `self` |
+| AST / serialization | `misora.py` | 6874 | method | `MisoraApp.on_box_copy` | `self` |
+| AST / serialization | `misora.py` | 6931 | method | `MisoraApp.on_box_cut` | `self` |
+| AST / serialization | `misora.py` | 6998 | method | `MisoraApp._clone_box_snapshot` | `snap: BoxSnapshot` |
+| AST / serialization | `misora.py` | 7009 | method | `MisoraApp._show_box_paste_mode_dialog` | `self, block_count: int, sp_desc: str, selected_targets: List[int], total_boxes: int, is_box0: bool=False` |
+| AST / serialization | `misora.py` | 7169 | method | `MisoraApp.on_box_paste` | `self, confirm: bool=True, mode: Optional[str]=None` |
+| UI / Tk | `misora.py` | 7416 | method | `MisoraApp._on_card_paste_caret` | `self, box_idx: int, txt_widget: tk.Text` |
+| UI / Tk | `misora.py` | 7561 | method | `MisoraApp._on_size_dropdown_clicked` | `self` |
+| UI / Tk | `misora.py` | 7576 | method | `MisoraApp.on_insert_font_size` | `self, size_val: Optional[str]` |
+| UI / Tk | `misora.py` | 7611 | method | `MisoraApp._get_as_viewport_size` | `self` |
+| UI / Tk | `misora.py` | 7632 | method | `MisoraApp._compute_as_card_metrics` | `self` |
+| UI / Tk | `misora.py` | 7648 | method | `MisoraApp._ensure_as_pool_capacity` | `self, viewport_h: int` |
+| UI / Tk | `misora.py` | 7679 | method | `MisoraApp._recompute_as_pool_for_height` | `self, viewport_h: int` |
+| UI / Tk | `misora.py` | 7685 | method | `MisoraApp._on_as_viewport_resized` | `self, width: int, height: int` |
+| AST / serialization | `misora.py` | 7709 | method | `MisoraApp._recompute_as_box0_height` | `self, card_w: int` |
+| UI / Tk | `misora.py` | 7733 | method | `MisoraApp._rebuild_as_slots` | `self, card_w: int` |
+| AST / serialization | `misora.py` | 7757 | method | `MisoraApp._ensure_as_box0_card` | `self` |
+| AST / serialization | `misora.py` | 7764 | method | `MisoraApp._bind_as_box0_card` | `self` |
+| UI / Tk | `misora.py` | 7813 | method | `MisoraApp._apply_as_card_visual_state` | `self, card: _AllScriptPoolCard, is_active: bool` |
+| UI / Tk | `misora.py` | 7842 | method | `MisoraApp._patch_as_card_header` | `self, card: _AllScriptPoolCard, box_idx: int` |
+| UI / Tk | `misora.py` | 7871 | method | `MisoraApp._populate_as_card_body` | `self, card: _AllScriptPoolCard, box_idx: int` |
+| UI / Tk | `misora.py` | 7914 | method | `MisoraApp._bind_as_pool_card` | `self, card: _AllScriptPoolCard, box_idx: int` |
+| UI / Tk | `misora.py` | 7935 | method | `MisoraApp._patch_as_visible_card_body` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 7943 | method | `MisoraApp._patch_as_visible_card_header` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 7950 | method | `MisoraApp._refresh_as_visible_selection_slots` | `self` |
+| UI / Tk | `misora.py` | 7960 | method | `MisoraApp._sync_as_active_highlight` | `self, force_box0: bool=False` |
+| UI / Tk | `misora.py` | 7979 | method | `MisoraApp._set_as_active_card` | `self, old_idx: Optional[int], new_idx: int` |
+| UI / Tk | `misora.py` | 7983 | method | `MisoraApp._update_as_scrollbar_thumb` | `self, viewport_h: int` |
+| UI / Tk | `misora.py` | 7994 | method | `MisoraApp._layout_as_visible_cards` | `self, viewport_w_override: Optional[int]=None, viewport_h_override: Optional[int]=None, force_rebind: bool=False` |
+| UI / Tk | `misora.py` | 8111 | method | `MisoraApp._on_as_scrollbar` | `self, *args: Any` |
+| UI / Tk | `misora.py` | 8131 | method | `MisoraApp._on_as_mousewheel` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 8147 | method | `MisoraApp._on_as_card_shift_mousewheel` | `self, event: tk.Event, card: _AllScriptPoolCard` |
+| UI / Tk | `misora.py` | 8155 | method | `MisoraApp._on_as_card_key_scroll` | `self, card: _AllScriptPoolCard, direction: str` |
+| UI / Tk | `misora.py` | 8179 | method | `MisoraApp._on_as_card_sel_click` | `self, card: _AllScriptPoolCard` |
+| UI / Tk | `misora.py` | 8191 | method | `MisoraApp._on_as_card_lock_click` | `self, card: _AllScriptPoolCard` |
+| AST / serialization | `misora.py` | 8199 | method | `MisoraApp._on_as_box0_sel_click` | `self` |
+| AST / serialization | `misora.py` | 8210 | method | `MisoraApp._on_as_box0_click` | `self` |
+| AST / serialization | `misora.py` | 8223 | method | `MisoraApp._on_as_box0_double_click` | `self` |
+| UI / Tk | `misora.py` | 8231 | method | `MisoraApp._on_as_card_click` | `self, card: _AllScriptPoolCard` |
+| UI / Tk | `misora.py` | 8246 | method | `MisoraApp._on_as_card_double_click` | `self, card: _AllScriptPoolCard` |
+| UI / Tk | `misora.py` | 8256 | method | `MisoraApp._render_continuous_view` | `self` |
+| AST / serialization | `misora.py` | 8337 | method | `MisoraApp._focus_continuous_box` | `self, box_idx: int, move_cursor: bool=True, char_offset: int=0, explicit_span: Optional[Tuple[int, int]]=None` |
+| AST / serialization | `misora.py` | 8398 | method | `MisoraApp._find_continuous_box_at_index` | `self, tk_index: str` |
+| AST / serialization | `misora.py` | 8404 | method | `MisoraApp._nearest_continuous_box_to_index` | `self, tk_index: str` |
+| UI / Tk | `misora.py` | 8408 | method | `MisoraApp._on_continuous_cursor_moved` | `self, event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 8411 | method | `MisoraApp._on_continuous_key_guard` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 8414 | method | `MisoraApp._on_continuous_copy` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 8417 | method | `MisoraApp._on_continuous_paste_guard` | `self, _event: tk.Event` |
+| UI / Tk | `misora.py` | 8420 | method | `MisoraApp._on_continuous_cut_guard` | `self, _event: tk.Event` |
+| UI / Tk | `misora.py` | 8423 | method | `MisoraApp._on_continuous_key_release` | `self, _event: tk.Event` |
+| AST / serialization | `misora.py` | 8426 | method | `MisoraApp._sync_continuous_box_from_widget` | `self` |
+| UI / Tk | `misora.py` | 8429 | method | `MisoraApp._highlight_dialogue_matches` | `self, explicit_span: Optional[Tuple[int, int]]=None` |
+| UI / Tk | `misora.py` | 8463 | method | `MisoraApp._highlight_continuous_matches` | `self` |
+| UI / Tk | `misora.py` | 8474 | method | `MisoraApp._update_bottom_tab_styles` | `self` |
+| UI / Tk | `misora.py` | 8503 | method | `MisoraApp._switch_bottom_tab` | `self, tab_name: str, flush: bool=True` |
+| UI / Tk | `misora.py` | 8525 | method | `MisoraApp._rebuild_quick_edit_widgets` | `self, box: Optional[Box], box_idx: Optional[int]` |
+| UI / Tk | `misora.py` | 8596 | method | `MisoraApp._refresh_quick_edit_pane` | `self, force: bool=False` |
+| UI / Tk | `misora.py` | 8658 | method | `MisoraApp._on_quick_edit_focus_out` | `self, _event: tk.Event` |
+| UI / Tk | `misora.py` | 8675 | method | `MisoraApp._on_quick_edit_changed` | `self` |
+| UI / Tk | `misora.py` | 8771 | method | `MisoraApp._flush_quick_edit_session` | `self, sync_from_widget: bool=True` |
+| UI / Tk | `misora.py` | 8839 | method | `MisoraApp._commit_speaker_edit` | `self, source: str='keyboard'` |
+| UI / Tk | `misora.py` | 9077 | method | `MisoraApp._on_speaker_edited` | `self` |
+| AST / serialization | `misora.py` | 9081 | method | `MisoraApp._refresh_continuous_box_header` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 9096 | method | `MisoraApp._on_dialogue_key_up` | `self, _event: tk.Event` |
+| UI / Tk | `misora.py` | 9106 | method | `MisoraApp._on_dialogue_key_down` | `self, _event: tk.Event` |
+| UI / Tk | `misora.py` | 9116 | method | `MisoraApp._commit_widget_edit` | `self, widget: Optional[tk.Widget]=None` |
+| UI / Tk | `misora.py` | 9229 | method | `MisoraApp._on_dialogue_edited` | `self` |
+| AST / serialization | `misora.py` | 9318 | method | `MisoraApp._update_box0_char_counter` | `self` |
+| AST / serialization | `misora.py` | 9328 | method | `MisoraApp._on_box0_metadata_edited` | `self` |
+| UI / Tk | `misora.py` | 9373 | method | `MisoraApp._navigate_pinned_speaker` | `self, direction: str` |
+| AST / serialization | `misora.py` | 9411 | method | `MisoraApp.on_prev_box` | `self` |
+| AST / serialization | `misora.py` | 9436 | method | `MisoraApp.on_next_box` | `self` |
+| AST / serialization | `misora.py` | 9458 | method | `MisoraApp.is_box_locked` | `self, box_idx: int` |
+| UI / Tk | `misora.py` | 9466 | method | `MisoraApp._on_toggle_card_lock` | `self, box_idx: int` |
+| AST / serialization | `misora.py` | 9476 | method | `MisoraApp.on_toggle_lock_current_box` | `self` |
+| AST / serialization | `misora.py` | 9519 | method | `MisoraApp._resync_box_indices_from_uids` | `self` |
+| UI / Tk | `misora.py` | 9533 | method | `MisoraApp._get_dialogue_measure_font` | `self` |
+| UI / Tk | `misora.py` | 9555 | method | `MisoraApp._get_ruler_measure_font` | `self` |
+| UI / Tk | `misora.py` | 9582 | method | `MisoraApp._get_54d_reference_safe_w` | `self` |
+| UI / Tk | `misora.py` | 9588 | method | `MisoraApp._measure_dialogue_metrics` | `self, text: str` |
+| UI / Tk | `misora.py` | 9657 | method | `MisoraApp._update_char_overflow_indicator` | `self, text: Optional[str]=None` |
+| UI / Tk | `misora.py` | 9684 | method | `MisoraApp._apply_overflow_highlights` | `self, widget: Optional[tk.Text]` |
+| UI / Tk | `misora.py` | 9717 | method | `MisoraApp._apply_gutter_overflow_tag` | `self, gutter_widget: Optional[tk.Text]` |
+| UI / Tk | `misora.py` | 9742 | method | `MisoraApp._draw_single_pixel_ruler` | `self, canvas: tk.Canvas, x0: int` |
+| UI / Tk | `misora.py` | 9795 | method | `MisoraApp._redraw_pixel_rulers` | `self` |
+| AST / serialization | `misora.py` | 9824 | method | `MisoraApp.on_revert_box` | `self` |
+| UI / Tk | `misora.py` | 9828 | method | `MisoraApp.on_insert_playername` | `self` |
+| XUAT / text IO | `misora.py` | 9831 | method | `MisoraApp._build_xuat_batch_targets` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str]` |
+| XUAT / text IO | `misora.py` | 9907 | method | `MisoraApp._clearable_xuat_sets` | `result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
+| AST / serialization | `misora.py` | 9928 | method | `MisoraApp._sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[Path]=None` |
+| AST / serialization | `misora.py` | 10022 | method | `MisoraApp._box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
+| UI / Tk | `misora.py` | 10040 | method | `MisoraApp._build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
+| UI / Tk | `misora.py` | 10054 | method | `MisoraApp._snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
+| Bundle / persistence | `misora.py` | 10164 | method | `MisoraApp._reload_diverged_entry_from_disk` | `self, file_path: Path, entry: Dict[str, Any]` |
+| Bundle / persistence | `misora.py` | 10284 | method | `MisoraApp._prompt_external_bundle_conflict` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
+| Bundle / persistence | `misora.py` | 10350 | method | `MisoraApp._check_external_bundle_conflict_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| Bundle / persistence | `misora.py` | 10411 | method | `MisoraApp._handle_stale_disk_diverged_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| Bundle / persistence | `misora.py` | 10451 | method | `MisoraApp.on_save` | `self` |
+| Bundle / persistence | `misora.py` | 10665 | method | `MisoraApp._save_active_document_state` | `self` |
+| UI / Tk | `misora.py` | 10705 | method | `MisoraApp._find_open_doc_key` | `self, path: Union[str, Path]` |
+| Bundle / persistence | `misora.py` | 10722 | method | `MisoraApp._save_document_entry` | `self, path: Union[str, Path]` |
+| Bundle / persistence | `misora.py` | 10855 | method | `MisoraApp.on_reload` | `self` |
+| Search | `misora.py` | 10862 | method | `MisoraApp.on_start_search` | `self` |
+| Search | `misora.py` | 11008 | method | `MisoraApp._reset_search_results_state` | `self` |
+| Search | `misora.py` | 11020 | method | `MisoraApp.on_cancel_search` | `self` |
+| Search | `misora.py` | 11032 | method | `MisoraApp._run_background_search` | `self, paths: List[Path], options: SearchOptions, mem_docs: Optional[Dict[Path, Any]]=None, search_seq: int=1, skip_paths: Optional[set]=None, initial_skipped: Optional[List[Tuple[Path, str]]]=None, cancel_event: Optional[threading.Event]=None` |
+| Search | `misora.py` | 11124 | method | `MisoraApp._process_search_queue` | `self` |
+| Search | `misora.py` | 11236 | method | `MisoraApp._render_search_results` | `self` |
+| UI / Tk | `misora.py` | 11299 | method | `MisoraApp._on_results_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 11318 | method | `MisoraApp._on_results_step` | `self, delta: int` |
+| UI / Tk | `misora.py` | 11331 | method | `MisoraApp._select_result_index` | `self, idx: int, jump: bool=True` |
+| Search | `misora.py` | 11419 | method | `MisoraApp.on_clear_search` | `self` |
+| UI / Tk | `misora.py` | 11434 | method | `MisoraApp.on_open_file` | `self` |
+| UI / Tk | `misora.py` | 11472 | method | `MisoraApp.on_open_folder` | `self` |
+| UI / Tk | `misora.py` | 11481 | method | `MisoraApp._get_project_display_path` | `self` |
+| UI / Tk | `misora.py` | 11497 | method | `MisoraApp._on_folder_path_var_trace` | `self` |
+| UI / Tk | `misora.py` | 11514 | method | `MisoraApp._sync_scope_widgets` | `self` |
+| UI / Tk | `misora.py` | 11548 | method | `MisoraApp.on_browse_scope_path` | `self` |
+| UI / Tk | `misora.py` | 11556 | method | `MisoraApp.on_browse_project_folder` | `self` |
+| UI / Tk | `misora.py` | 11571 | method | `MisoraApp.on_show_find` | `self` |
+| UI / Tk | `misora.py` | 11582 | method | `MisoraApp.on_show_find_in_files` | `self` |
+| Search | `misora.py` | 11586 | method | `MisoraApp.on_show_replace` | `self` |
+| Search | `misora.py` | 11597 | method | `MisoraApp._apply_compiled_replacement` | `self, text: str, matcher: Callable[[str], List[Any]], replacement: str, is_regex: bool=False, ignore_ws: bool=False, count: int=0, regex_pattern: Optional[re.Pattern]=None` |
+| AST / serialization | `misora.py` | 11644 | method | `MisoraApp._replace_box_preserving_segments` | `self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str, is_regex: bool=False, ignore_ws: bool=False, regex_pattern: Optional[re.Pattern]=None` |
+| UI / Tk | `misora.py` | 11714 | method | `MisoraApp._confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
+| Search | `misora.py` | 11754 | method | `MisoraApp.on_replace_next` | `self` |
+| Search | `misora.py` | 11871 | method | `MisoraApp.on_replace_all` | `self` |
+| UI / Tk | `misora.py` | 12507 | method | `MisoraApp._restore_failed_undo_op` | `self, cur_fp: Optional[str], op: Any, was_undo: bool` |
+| UI / Tk | `misora.py` | 12525 | method | `MisoraApp.on_undo` | `self` |
+| UI / Tk | `misora.py` | 12585 | method | `MisoraApp.on_redo` | `self` |
+| Bundle / persistence | `misora.py` | 12646 | method | `MisoraApp._restore_bundle_atomic` | `src_bak_path: Union[str, Path], dst_path: Path` |
+| UI / Tk | `misora.py` | 12676 | method | `MisoraApp._ensure_delta_target_active` | `self, target_file: Optional[Path]` |
+| Bundle / persistence | `misora.py` | 12697 | method | `MisoraApp._sync_open_bundle_after_disk_restore` | `self, open_k: Path, fp: Path, active_k: Optional[Path]` |
+| UI / Tk | `misora.py` | 12781 | method | `MisoraApp._sync_open_text_after_disk_restore` | `self, open_k: Path, fp: Path, text_to_set: str, active_k: Optional[Path]` |
+| UI / Tk | `misora.py` | 12858 | method | `MisoraApp._apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
+| UI / Tk | `misora.py` | 13215 | method | `MisoraApp._switch_dock_tab` | `self, tab_name: str` |
+| UI / Tk | `misora.py` | 13234 | method | `MisoraApp._refresh_opened_files_list` | `self` |
+| UI / Tk | `misora.py` | 13266 | method | `MisoraApp._on_opened_files_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 13283 | method | `MisoraApp._prune_document_caches` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
+| UI / Tk | `misora.py` | 13372 | method | `MisoraApp._reset_editor_to_empty_state` | `self` |
+| UI / Tk | `misora.py` | 13411 | method | `MisoraApp.close_file` | `self, file_path: Path` |
+| UI / Tk | `misora.py` | 13495 | method | `MisoraApp.close_others` | `self, keep_path: Path` |
+| UI / Tk | `misora.py` | 13503 | method | `MisoraApp.close_all_unmodified` | `self` |
+| UI / Tk | `misora.py` | 13514 | method | `MisoraApp.close_all_files` | `self` |
+| UI / Tk | `misora.py` | 13520 | method | `MisoraApp._close_all_documents_without_prompt` | `self` |
+| Bundle / persistence | `misora.py` | 13564 | method | `MisoraApp.on_save_project` | `self, save_as: bool=False` |
+| Bundle / persistence | `misora.py` | 13587 | method | `MisoraApp.save_project` | `self, workspace_path: Union[str, Path]` |
+| UI / Tk | `misora.py` | 13646 | method | `MisoraApp.on_open_project` | `self` |
+| UI / Tk | `misora.py` | 13657 | method | `MisoraApp.open_project` | `self, workspace_path: Union[str, Path]` |
+| UI / Tk | `misora.py` | 13798 | method | `MisoraApp._on_results_right_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 13816 | method | `MisoraApp._on_opened_files_right_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 13825 | method | `MisoraApp._show_file_context_menu` | `self, event: tk.Event, target_path: Path` |
+| UI / Tk | `misora.py` | 13879 | method | `MisoraApp._open_containing_folder` | `self, target_path: Path` |
+| UI / Tk | `misora.py` | 13889 | method | `MisoraApp._launch_editor_on_file` | `self, exe: str, target_path: Path` |
+| UI / Tk | `misora.py` | 13905 | method | `MisoraApp._choose_app_and_open` | `self, target_path: Path` |
+| UI / Tk | `misora.py` | 13911 | method | `MisoraApp._copy_to_clipboard` | `self, text: str` |
+| UI / Tk | `misora.py` | 13917 | method | `MisoraApp.on_set_external_editor` | `self` |
+| UI / Tk | `misora.py` | 13928 | method | `MisoraApp.on_clear_external_editor` | `self` |
+| UI / Tk | `misora.py` | 13936 | method | `MisoraApp.on_launch_datamine` | `self` |
+| UI / Tk | `misora.py` | 14006 | method | `MisoraApp.on_select_datamine_exe` | `self` |
+| UI / Tk | `misora.py` | 14022 | method | `MisoraApp.on_open_datamine_folder` | `self` |
+| Bundle / persistence | `misora.py` | 14031 | method | `MisoraApp.on_open_backups_folder` | `self` |
+| UI / Tk | `misora.py` | 14035 | method | `MisoraApp.on_open_project_folder` | `self` |
+| UI / Tk | `misora.py` | 14048 | method | `MisoraApp.on_open_bepinex_folder` | `self` |
+| UI / Tk | `misora.py` | 14052 | method | `MisoraApp.on_open_program_folder` | `self` |
+| XUAT / text IO | `misora.py` | 14055 | method | `MisoraApp.on_open_xuat_text_folder` | `self` |
+| UI / Tk | `misora.py` | 14085 | method | `MisoraApp.on_open_redirected_resources_folder` | `self` |
+| Search | `misora.py` | 14107 | method | `MisoraApp.on_open_selected_search_folder` | `self` |
+| UI / Tk | `misora.py` | 14114 | method | `MisoraApp.on_open_paths_dialog` | `self` |
+| UI / Tk | `misora.py` | 14321 | method | `MisoraApp.on_open_mtl_settings` | `self` |
+| UI / Tk | `misora.py` | 14325 | method | `MisoraApp.on_open_ai_prompt_settings` | `self` |
+| UI / Tk | `misora.py` | 14329 | method | `MisoraApp.on_open_translator_assistant` | `self` |
+| UI / Tk | `misora.py` | 14350 | method | `MisoraApp._build_mtl_tab` | `self, parent: tk.Frame` |
+| UI / Tk | `misora.py` | 14442 | method | `MisoraApp._build_mtl_all_script_pane` | `self, parent: tk.Frame` |
+| UI / Tk | `misora.py` | 14593 | method | `MisoraApp._apply_mtl_all_script_theme_tags` | `self` |
+| UI / Tk | `misora.py` | 14616 | method | `MisoraApp._set_mtl_drawer_mode` | `self, mode: str` |
+| UI / Tk | `misora.py` | 14660 | method | `MisoraApp._set_mtl_drawer_engine_enabled` | `self, engine_name: str, enabled: bool` |
+| UI / Tk | `misora.py` | 14669 | method | `MisoraApp._on_mtl_drawer_engine_toggled` | `self, engine_name: str` |
+| UI / Tk | `misora.py` | 14676 | method | `MisoraApp._rebuild_mtl_drawer_cards` | `self` |
+| UI / Tk | `misora.py` | 14823 | method | `MisoraApp._on_mtl_globe_open` | `self, engine_name: str` |
+| AST / serialization | `misora.py` | 14845 | method | `MisoraApp._get_mtl_drawer_active_box` | `self` |
+| AST / serialization | `misora.py` | 14854 | method | `MisoraApp._refresh_mtl_drawer_box` | `self` |
+| UI / Tk | `misora.py` | 14912 | method | `MisoraApp._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
+| UI / Tk | `misora.py` | 14919 | method | `MisoraApp._on_mtl_drawer_refresh_all` | `self` |
+| UI / Tk | `misora.py` | 14959 | method | `MisoraApp._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
+| UI / Tk | `misora.py` | 14963 | method | `MisoraApp._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False` |
+| UI / Tk | `misora.py` | 15020 | method | `MisoraApp._poll_mtl_drawer_queue` | `self` |
+| UI / Tk | `misora.py` | 15123 | method | `MisoraApp._on_mtl_drawer_apply_engine` | `self, engine_name: str` |
+| UI / Tk | `misora.py` | 15181 | method | `MisoraApp._is_mtl_empty_or_punct` | `text: str` |
+| UI / Tk | `misora.py` | 15190 | method | `MisoraApp._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
+| AST / serialization | `misora.py` | 15194 | method | `MisoraApp._find_box_index_by_uid` | `self, box_uid: Any` |
+| UI / Tk | `misora.py` | 15203 | method | `MisoraApp._flush_mtl_all_scratchpad` | `self` |
+| Bundle / persistence | `misora.py` | 15220 | method | `MisoraApp._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
+| UI / Tk | `misora.py` | 15263 | method | `MisoraApp._cancel_mtl_all_batch` | `self` |
+| UI / Tk | `misora.py` | 15302 | method | `MisoraApp._on_mtl_all_engine_changed` | `self, _event=None` |
+| UI / Tk | `misora.py` | 15307 | method | `MisoraApp._on_mtl_all_list_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 15329 | method | `MisoraApp._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False` |
+| AST / serialization | `misora.py` | 15414 | method | `MisoraApp._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False` |
+| UI / Tk | `misora.py` | 15464 | method | `MisoraApp._on_mtl_all_script_refresh_selected` | `self` |
+| UI / Tk | `misora.py` | 15482 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
+| UI / Tk | `misora.py` | 15534 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self` |
+| UI / Tk | `misora.py` | 15727 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
+| AST / serialization | `misora.py` | 15806 | method | `MisoraApp.on_translate_current_box` | `self` |
+| UI / Tk | `misora.py` | 15854 | method | `MisoraApp._poll_mtl_queue` | `self` |
+| UI / Tk | `misora.py` | 15963 | method | `MisoraApp.on_batch_translate` | `self` |
+| UI / Tk | `misora.py` | 15970 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
+| UI / Tk | `misora.py` | 16005 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str, source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False` |
+| AST / serialization | `misora.py` | 16353 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
+| UI / Tk | `misora.py` | 16367 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
+| XUAT / text IO | `misora.py` | 16410 | method | `MisoraApp._get_xuat_index_roots` | `self` |
+| XUAT / text IO | `misora.py` | 16419 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True` |
+| XUAT / text IO | `misora.py` | 16478 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
+| XUAT / text IO | `misora.py` | 16534 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
+| XUAT / text IO | `misora.py` | 16545 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| XUAT / text IO | `misora.py` | 16570 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
+| Bundle / persistence | `misora.py` | 16577 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
+| XUAT / text IO | `misora.py` | 16607 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 16622 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 16668 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| UI / Tk | `misora.py` | 16698 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 16742 | method | `MisoraApp._get_word_wrap_params` | `self` |
+| UI / Tk | `misora.py` | 16748 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False` |
+| UI / Tk | `misora.py` | 16886 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
+| UI / Tk | `misora.py` | 16896 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
+| UI / Tk | `misora.py` | 16958 | method | `MisoraApp.on_register_unity3d_association` | `self` |
+| UI / Tk | `misora.py` | 17023 | method | `MisoraApp.on_about` | `self` |
+| UI / Tk | `misora.py` | 17134 | method | `MisoraApp.on_support_me` | `self` |
+| UI / Tk | `misora.py` | 17166 | function | `main` | `` |
 | UI / Tk | `ui/dialogs/common.py` | 37 | function | `_resolve_show_paypal_button` | `` |
 | UI / Tk | `ui/dialogs/common.py` | 45 | function | `safe_grab_release` | `dialog: Optional[tk.Toplevel]` |
 | UI / Tk | `ui/dialogs/common.py` | 57 | class | `ProjectDiffDialog` | `` |
@@ -998,6 +977,29 @@
 | UI / Tk | `ui/mixins/panels.py` | 1718 | method | `PanelsMixin._set_left_panel_visible` | `self, visible: bool` |
 | UI / Tk | `ui/mixins/panels.py` | 1758 | method | `PanelsMixin._on_toggle_left_panel` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1763 | method | `PanelsMixin._toggle_dock_collapse` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 173 | class | `SideDrawerMixin` | `` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 177 | method | `SideDrawerMixin._build_side_drawer` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 242 | method | `SideDrawerMixin._build_customize_tab` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 470 | method | `SideDrawerMixin._build_glossary_tab` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 546 | method | `SideDrawerMixin._open_side_drawer` | `self, tab: str='customize'` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 558 | method | `SideDrawerMixin._close_side_drawer` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 569 | method | `SideDrawerMixin._toggle_side_drawer` | `self, tab: str` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 575 | method | `SideDrawerMixin._switch_side_drawer_tab` | `self, tab: str` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 603 | method | `SideDrawerMixin._on_font_pref_changed` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 633 | method | `SideDrawerMixin._on_custom_font_selected` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 643 | method | `SideDrawerMixin._refresh_custom_fonts` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 656 | method | `SideDrawerMixin._open_fonts_folder` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 669 | method | `SideDrawerMixin._adjust_dialogue_font_size` | `self, delta: int` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 677 | method | `SideDrawerMixin._pick_theme_color` | `self, key: str` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 695 | method | `SideDrawerMixin._commit_theme_hex` | `self, key: str` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 718 | method | `SideDrawerMixin._apply_theme_preset` | `self, preset_name: str` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 742 | method | `SideDrawerMixin._reset_customization_defaults` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 767 | method | `SideDrawerMixin._filter_glossary` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 783 | method | `SideDrawerMixin._render_glossary_list` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 807 | method | `SideDrawerMixin._on_glossary_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 816 | method | `SideDrawerMixin._on_glossary_double_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 821 | method | `SideDrawerMixin._insert_selected_glossary_tag` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 838 | method | `SideDrawerMixin._toggle_side_drawer_pin` | `self` |
 | UI / Tk | `ui/theme_utils.py` | 75 | function | `wcag_relative_luminance` | `hex_color: str` |
 | UI / Tk | `ui/theme_utils.py` | 90 | function | `wcag_contrast_ratio` | `hex_a: str, hex_b: str` |
 | UI / Tk | `ui/theme_utils.py` | 98 | function | `best_contrast_fg` | `bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff'` |
