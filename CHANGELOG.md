@@ -12,6 +12,21 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.27] — 2026-12-04 (MOD-08 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the eighth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted exactly 22 Side Drawer methods and the `NGUI_GLOSSARY_ITEMS` data object from `MisoraApp` into `ui/mixins/side_drawer.py` as `SideDrawerMixin`; retained the MTL drawer methods, theme/font kernel, `_insert_text_wrapper`, `_TK_VAR_ATTRS`, and teardown in `misora.py`.
+- Updated `MisoraApp` to inherit `(ChromeMixin, PanelsMixin, SideDrawerMixin, tk.Tk)` and retained the legacy `misora.NGUI_GLOSSARY_ITEMS` re-export as the identical object.
+- Routed the specified legacy font/theme/color/script-directory/tooltip/glossary symbols through call-time `ui.legacy_seam` resolvers inside their consuming method bodies; exported `SideDrawerMixin` and `NGUI_GLOSSARY_ITEMS` from `ui.mixins`.
+- Added five headless MOD-08 regression tests. Scope is exactly the seven allowlisted files; existing tests and all forbidden paths remain untouched.
+
+### Verification
+- Windows 11 / Python 3.12 verification: **NOT RUN / PENDING**. Local compile/runtime execution and the targeted/full test gates are not claimed by this PR.
+- N-4 symbol-index regeneration and `--check`: **NOT RUN / PENDING**; `docs/architecture/MISORA_SYMBOL_INDEX.md` is intentionally not part of the allowlist.
+- Latest public release remains `1.4.15`; internal stabilization target is `1.4.15.27`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; this is not a public release.
+
 ## [1.4.15.26] — 2026-12-04 (MOD-07 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the seventh `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
