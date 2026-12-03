@@ -12,6 +12,23 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.22] — 2026-12-03 (MOD-03 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the third `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Created the `ui/dialogs/` package and extracted `safe_grab_release`, `ProjectDiffDialog`, `SupportMeDialog`, `ScriptPastePreviewDialog`, and `AutoWordWrapDialog` into `ui/dialogs/common.py`.
+- Preserved the five legacy `misora.py` symbols as direct re-exports. Shared support URLs/caption and dialogue-limit constants are re-exported through the legacy facade; `SHOW_PAYPAL_BUTTON` remains defined in `misora.py`.
+- Kept `ui/dialogs/common.py` independent of `misora` at import time. `SupportMeDialog` resolves `SHOW_PAYPAL_BUTTON` dynamically from `sys.modules` and continues to use `webbrowser.open`, preserving both legacy monkey-patch seams.
+- Added a non-Tk headless regression suite for standalone import isolation, object identity (including `DIALOGUE_MAX_DIGITS`, `DIALOGUE_MAX_LINES`, `SUPPORT_URL_KOFI`, `SUPPORT_URL_PATREON`, `SUPPORT_URL_PAYPAL`, `SUPPORT_CAPTION_EN`, and `SUPPORT_CAPTION_ID`), dynamic PayPal toggle resolution, `safe_grab_release(None)`, and recursive symbol-index discovery.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/common.py`, `misora.py`, and `tests/test_mod_03_ui_dialogs_common_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on all 5 Python files plus `PROJECT_STATE.md` and `CHANGELOG.md`.
+  - Discovered test cases: `663` (`658 + 5` in `tests/test_mod_03_ui_dialogs_common_extract.py`).
+  - Targeted 12-suite gate: `75` tests run (`75 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) — `test_mod_03_ui_dialogs_common_extract` (`5/5`), `test_mod_02_ui_widgets_extract` (`5/5`), `test_mod_01_ui_foundation_extract` (`6/6`), `test_s8a_dialog_grab_safety` (`10/10`), `test_v15_s05_speaker_console_about` (`7/7`), `test_v15_s11b_scanner_save_preview` (`6/6`), `test_p3_s16_misora_workspace` (`4/4`), `test_v15_s06_tools_word_wrap` (`8/8`), `test_p3_s05_treeview_csif` (`4/4`), `test_phase4_import_export_preview` (`5/5`), `test_stab_w1_03_speaker_paste_undo` (`6/6`), and `test_v15_s11e_polish_splash_menu_tooltips` (`9/9`); `post_pyc_count == pre_pyc_count` (`129`).
+  - `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+
 ## [1.4.15.21] — 2026-12-03 (MOD-02 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the second `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
