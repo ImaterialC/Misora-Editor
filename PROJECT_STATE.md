@@ -1,7 +1,7 @@
 # Misora — Project State
 
-**Snapshot:** `v1.4.15.21` (`refactor/mod-02-ui-widgets`, based on `main@4c248633963bfa86fdcbd8b49db2db0714277f79`) · 2026-12-03 `MOD-02` standalone widgets & progress-task extraction.
-**Version authority:** root `__init__.py`. Latest public release: `1.4.15`; internal stabilization: `1.4.15.21`.
+**Snapshot:** `v1.4.15.22` (`refactor/mod-03-ui-dialogs-common`, based on `main@d5d696b05e2c47ab42d5a12134d837732274524f`) · 2026-12-03 `MOD-03` common dialog extraction.
+**Version authority:** root `__init__.py`. Latest public release: `1.4.15`; internal stabilization: `1.4.15.22`.
 **Release:** `v1.5.0` campaign `CANCELLED`; `NOT RELEASED`; promotion `NOT AUTHORIZED`.
 
 ## Current engineering state
@@ -11,7 +11,7 @@
   - `T-15` (`STAB-W2-04` `v1.4.15.18` + `STAB-W2-04b` `v1.4.15.19`): `QA-VERIFIED / CLOSED` on Windows 11 (`M-1`, `M-2`, `M-3`, `M-5` `PASS` on `v1.4.15.18` @ `b9d716c1`; `M-4a/M-4b` `PASS` on `v1.4.15.19` @ `568bdb6f`; archived in [ISSUE_HISTORY.md](docs/archive/ISSUE_HISTORY.md)).
   - `T-08b` (`MAP-043`): remains `ACTIVE` (`M-3..M-5 PASS`; `M-1/M-2 NOT PASS`, tied to post-freeze `T-08` ribbon redesign). `MAP-045` resolved; `MAP-046` dispositioned.
 - `T-16` remains `NOT-FOUND` (`NEEDS-REPRO` awaiting screenshot/log); prioritized UX/terminology proposals `T-17..T-22` remain logged in [ISSUES.md](docs/project/ISSUES.md).
-- **`DEF-10` modular decomposition:** active under `DEC-23` using small, behavior-preserving Strangler Fig PRs. `MOD-01` (`v1.4.15.20`) extracts pure geometry/DPI and theme/WCAG foundations into `ui/`; `MOD-02` (`v1.4.15.21`) extracts only `ToolTip`, `create_tooltip`, `NguiColorPickerPopup`, `_ProgressTask`, and `_ProgressTaskManager` into `ui/widgets.py`, retaining direct `misora.py` re-exports and the legacy `PRICONNE_SWATCHES` name. `T-08` ribbon redesign remains separate and has pending Project Lead icon & button-function revisions.
+- **`DEF-10` modular decomposition:** active under `DEC-23` using small, behavior-preserving Strangler Fig PRs. `MOD-01` (`v1.4.15.20`) extracts pure geometry/DPI and theme/WCAG foundations into `ui/`; `MOD-02` (`v1.4.15.21`) extracts only `ToolTip`, `create_tooltip`, `NguiColorPickerPopup`, `_ProgressTask`, and `_ProgressTaskManager` into `ui/widgets.py`, retaining direct `misora.py` re-exports and the legacy `PRICONNE_SWATCHES` name. `MOD-03` (`v1.4.15.22`) extracts `safe_grab_release`, `ProjectDiffDialog`, `SupportMeDialog`, `ScriptPastePreviewDialog`, and `AutoWordWrapDialog` into `ui/dialogs/common.py`, retaining the `misora.py` facade and dynamic PayPal toggle seam. `T-08` ribbon redesign remains separate and has pending Project Lead icon & button-function revisions.
 - Feature Freeze remains active; Wave 3 (`MAP-050..056`, `STAB-EXTRA-03`) remains verification-only under `DEC-20`.
 
 ## Verification snapshot (STAB-W2-04b)
@@ -22,6 +22,12 @@
 
 ## Context loading
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
+
+## MOD-03 verification status
+- Scope is limited to \`__init__.py\`, \`ui/dialogs/__init__.py\`, \`ui/dialogs/common.py\`, \`misora.py\`, \`tests/test_mod_03_ui_dialogs_common_extract.py\`, \`PROJECT_STATE.md\`, and \`CHANGELOG.md\`. Existing tests, \`core/**\`, \`assets/**\`, \`tools/**\`, \`AGENTS.md\`, and \`docs/architecture/MISORA_SYMBOL_INDEX.md\` are untouched.
+- Local execution: **NOT RUN**. No local repository checkout was available in this environment. Python compilation and the new MOD-03 headless regression suite remain **NOT RUN / PENDING local verification on Windows / Python 3.12**.
+- Existing Tk/dialog suites (including \`test_s8a_dialog_grab_safety.py\`, \`test_v15_s05_speaker_console_about.py\`, and \`test_v15_s11b_scanner_save_preview.py\`) were **NOT RUN** here; no GUI/Tkinter tests or full \`unittest discover\` were run in the Linux headless environment.
+- \`docs/architecture/MISORA_SYMBOL_INDEX.md\` remains untouched pending N-4 regeneration and \`--check\` on Windows after checkout; \`tools/generate_symbol_index.py\` already recursively discovers \`ui/**/*.py\`.
 
 ## MOD-02 verification status
 - Scope is limited to `__init__.py`, `ui/widgets.py`, `misora.py`, `tests/test_s8b4_ui_polishing.py` (Rule 23 source loading only), `tests/test_mod_02_ui_widgets_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.

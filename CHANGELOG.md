@@ -12,6 +12,21 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.22] — 2026-12-03 (MOD-03 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the third \`DEF-10\` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains \`1.4.15\`; \`v1.5.0\` remains \`CANCELLED / NOT RELEASED\`.
+
+### Refactored
+- Created the \`ui/dialogs/\` package and extracted \`safe_grab_release\`, \`ProjectDiffDialog\`, \`SupportMeDialog\`, \`ScriptPastePreviewDialog\`, and \`AutoWordWrapDialog\` into \`ui/dialogs/common.py\`.
+- Preserved the five legacy \`misora.py\` symbols as direct re-exports. Shared support URLs/caption and dialogue-limit constants are re-exported through the legacy facade; \`SHOW_PAYPAL_BUTTON\` remains defined in \`misora.py\`.
+- Kept \`ui/dialogs/common.py\` independent of \`misora\` at import time. \`SupportMeDialog\` resolves \`SHOW_PAYPAL_BUTTON\` dynamically from \`sys.modules\` and continues to use \`webbrowser.open\`, preserving both legacy monkey-patch seams.
+- Added a non-Tk headless regression suite for standalone import isolation, object identity, dynamic PayPal toggle resolution, \`safe_grab_release(None)\`, and recursive symbol-index discovery.
+
+### Verification
+- Local Python compilation and the new MOD-03 headless test: **NOT RUN** in this environment; pending local verification on Windows / Python 3.12.
+- Existing Tk/dialog tests (\`test_s8a_dialog_grab_safety.py\`, \`test_v15_s05_speaker_console_about.py\`, and \`test_v15_s11b_scanner_save_preview.py\`), GUI/Tkinter suites, and full \`unittest discover\`: **NOT RUN** in the Linux headless environment.
+- \`docs/architecture/MISORA_SYMBOL_INDEX.md\` was not edited; perform N-4 regeneration and \`--check\` on Windows after checkout.
+
 ## [1.4.15.21] — 2026-12-03 (MOD-02 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the second `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
