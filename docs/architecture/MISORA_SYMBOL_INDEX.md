@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `ccc842c012159a694741d16879fadd643d28f626`
+- Indexed Source Revision: `af140994bd9590968bda2a62d0b27b019da47c53`
 - Indexed Python files: 26
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -37,7 +37,7 @@
 | `misora.py` | `f1a708bd01658ad87f00efde3db2d00686d99cb7badecd1d44cd649f3f728ccd` | 638 |
 | `ui/__init__.py` | `d568339308d988f88c2936e1cfc6745c3e680ae50fdcc5323c20f098a5fd1a23` | 0 |
 | `ui/geometry.py` | `bdf2c05ebc5578c5c9b6e346db09b7b2bef871ea775b47e80bbbf796ded4659c` | 5 |
-| `ui/theme_utils.py` | `387024c9e1d1499815287baca42eeeab47c4c80a2bb3a2aba6d704e6cd331f41` | 5 |
+| `ui/theme_utils.py` | `6e765e6b0b36d313cba3f3daa5d09a0e0dfa51ade39e1779ea9fcd9cb8fc06cc` | 5 |
 
 ## Symbols
 
@@ -1016,11 +1016,11 @@
 | UI / Tk | `ui/geometry.py` | 95 | function | `_parse_tk_geometry` | `geom_str: str` |
 | UI / Tk | `ui/geometry.py` | 114 | function | `_resolve_persistable_window_geometry` | `app_obj: Any` |
 | UI / Tk | `ui/geometry.py` | 148 | function | `sanitize_window_geometry` | `geom_str: str, screen_w: int, screen_h: int, work_area: Optional[Tuple[int, int, int, int]]=None, work_area_fn: Optional[Callable[[int, int], Tuple[int, int, int, int]]]=None` |
-| UI / Tk | `ui/theme_utils.py` | 76 | function | `wcag_relative_luminance` | `hex_color: str` |
-| UI / Tk | `ui/theme_utils.py` | 91 | function | `wcag_contrast_ratio` | `hex_a: str, hex_b: str` |
-| UI / Tk | `ui/theme_utils.py` | 99 | function | `best_contrast_fg` | `bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff'` |
-| UI / Tk | `ui/theme_utils.py` | 112 | function | `_ensure_wcag_fg` | `preferred_hex: str, bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff', min_ratio: float=4.5` |
-| UI / Tk | `ui/theme_utils.py` | 126 | function | `_wcag_muted_fg` | `muted_hex: str, bg_hex: str, fallback_fg: str, min_ratio: float=4.6` |
+| UI / Tk | `ui/theme_utils.py` | 75 | function | `wcag_relative_luminance` | `hex_color: str` |
+| UI / Tk | `ui/theme_utils.py` | 90 | function | `wcag_contrast_ratio` | `hex_a: str, hex_b: str` |
+| UI / Tk | `ui/theme_utils.py` | 98 | function | `best_contrast_fg` | `bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff'` |
+| UI / Tk | `ui/theme_utils.py` | 111 | function | `_ensure_wcag_fg` | `preferred_hex: str, bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff', min_ratio: float=4.5` |
+| UI / Tk | `ui/theme_utils.py` | 125 | function | `_wcag_muted_fg` | `muted_hex: str, bg_hex: str, fallback_fg: str, min_ratio: float=4.6` |
 
 ## Safe use
 
