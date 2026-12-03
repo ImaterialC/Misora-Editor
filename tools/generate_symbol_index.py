@@ -23,7 +23,7 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-INDEXED_PATHSPECS = ("__init__.py", "misora.py", ":(glob)core/*.py", ":(glob)assets/*.py")
+INDEXED_PATHSPECS = ("__init__.py", "misora.py", ":(glob)core/*.py", ":(glob)assets/*.py", ":(glob)ui/**/*.py")
 
 
 def indexed_source_revision(root: Path) -> str:
@@ -74,6 +74,9 @@ def indexed_paths(root: Path) -> list[Path]:
     for folder in (root / "core", root / "assets"):
         if folder.exists():
             candidates.extend(folder.glob("*.py"))
+    ui_folder = root / "ui"
+    if ui_folder.exists():
+        candidates.extend(ui_folder.rglob("*.py"))
     missing = [p for p in (root / "__init__.py", root / "misora.py") if not p.is_file()]
     if missing:
         names = ", ".join(p.relative_to(root).as_posix() for p in missing)
@@ -96,6 +99,7 @@ def domain_for(path: str, name: str) -> str:
     """Heuristic grouping only; not a semantic classification."""
     probe = f"{path} {name}".lower()
     rules = (
+        ("UI / Tk", ("ui/",)),
         ("AST / serialization", ("story_ast", "record", "box", "binary", "codec", "serialize", "parse")),
         ("Bundle / persistence", ("bundle", "save", "load", "backup", "atomic", "workspace")),
         ("XUAT / text IO", ("xuat", "dictionary", "encoding", "text_file")),
