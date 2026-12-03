@@ -12,6 +12,21 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.21] — 2026-12-03 (MOD-02 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the second `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted `ToolTip`, `create_tooltip`, `NguiColorPickerPopup`, `_ProgressTask`, and `_ProgressTaskManager` into standalone `ui/widgets.py`.
+- Preserved the historical `misora.py` names as direct re-exports; kept `PRICONNE_SWATCHES` available through the legacy module facade.
+- Added dynamic `_get_work_area` resolution for the legacy `misora` monkey-patch seam. The color-picker dependencies are imported locally by `ui/widgets.py`; it does not import `misora`.
+- Added a non-Tk headless regression suite for standalone import, re-export identity, work-area patch interception, symbol-index discovery, and the progress-task dataclass contract. Updated only the Rule 23 AST test's source loader to inspect the extracted class.
+
+### Verification
+- Local Python compilation and automated tests: **NOT RUN** in this environment; pending local verification on Windows / Python 3.12.
+- Existing Tk tooltip tests, GUI/Tkinter suites, and full `unittest discover`: **NOT RUN**. Full discovery and GUI tests were intentionally not run in the Linux headless environment.
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` was not regenerated here; perform the N-4 regeneration and `--check` on Windows after checking out this branch.
+
 ## [1.4.15.20] — 2026-12-03 (MOD-01 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the first `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.

@@ -12,11 +12,13 @@ Verification test suite for S8b-4 (Remaining UI Polishing & Responsive Scaling):
 """
 
 import ast
+import inspect
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+import textwrap
 from pathlib import Path
 from unittest.mock import patch
 
@@ -65,11 +67,8 @@ class TestS8b4UIPolishing(unittest.TestCase):
 
     def test_02_ast_eyedropper_no_runtime_dpi_mutation(self):
         """AST check: NguiColorPickerPopup must contain zero runtime DPI mutations (Rule 23)."""
-        misora_path = REPO_ROOT / "misora.py"
-        with open(misora_path, "r", encoding="utf-8") as f:
-            source = f.read()
-
-        parsed = ast.parse(source, filename=str(misora_path))
+        source = textwrap.dedent(inspect.getsource(misora.NguiColorPickerPopup))
+        parsed = ast.parse(source, filename="NguiColorPickerPopup")
 
         # Find NguiColorPickerPopup class
         color_picker_node = None
