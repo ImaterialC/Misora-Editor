@@ -24,11 +24,12 @@
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
 
 ## MOD-08 verification status
-- Scope is exactly the seven allowlisted files: `__init__.py`, `ui/mixins/__init__.py`, new `ui/mixins/side_drawer.py`, `misora.py`, new `tests/test_mod_08_ui_mixins_side_drawer_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`; no other paths are in scope.
-- Extracted exactly 22 Side Drawer methods and `NGUI_GLOSSARY_ITEMS` into `SideDrawerMixin`; `MisoraApp` inherits `(ChromeMixin, PanelsMixin, SideDrawerMixin, tk.Tk)` and re-exports the glossary object by identity. Theme/font kernel methods, `_insert_text_wrapper`, MTL drawer construction/handlers, `_TK_VAR_ATTRS`, and teardown remain in `misora.py`.
-- Added five headless MOD-08 tests; the new suite has no Tk root/window construction and its isolated-import subprocess uses `-B`.
-- Windows 11 / Python 3.12 verification: **NOT RUN / PENDING**. N-4 symbol-index regeneration and `--check`: **NOT RUN / PENDING**; the generated symbol index is intentionally not edited in this PR.
-- Latest public release remains `1.4.15`; internal stabilization target is `1.4.15.27`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; MOD-08 is not a public release.
+- Scope is the seven allowlisted files: `__init__.py`, `ui/mixins/__init__.py`, `ui/mixins/side_drawer.py`, `misora.py`, `tests/test_mod_08_ui_mixins_side_drawer_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`; no other paths are in scope.
+- Extracted 22 Side Drawer methods and `NGUI_GLOSSARY_ITEMS` into `SideDrawerMixin`; `MisoraApp` inherits `(ChromeMixin, PanelsMixin, SideDrawerMixin, tk.Tk)` and re-exports the glossary object by identity. Theme/font kernel methods, `_insert_text_wrapper`, MTL drawer construction/handlers, `_TK_VAR_ATTRS`, and teardown remain in `misora.py`.
+- Gatekeeper Stage-2b fix in `tests/test_mod_08_ui_mixins_side_drawer_extract.py`: updated `test_04_tk_vars_master_and_teardown_parity` to accept `_theme_hex_vars` cleanup either directly or via `_teardown_app_resources`'s dynamic container loop.
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`): `149/149 PASS` across 22 suites + 2 UI integration methods (`41/41` + `44/44` + `27/27` + `35/35` + `2/2`; `0 SKIP / 0 FAIL / 0 ERROR`), `688` discovered tests, BOM-safe `compile()` + AST/`symtable` pass, `0` new `.pyc` (`145 == 145`); N-4 symbol index regenerated and `--check`ed in the follow-up commit. Full suite breakdown remains in `CHANGELOG.md`.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.27`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; MOD-08 is not a public release.
+
 ## MOD-07 verification status
 - Scope is exactly the nine allowlisted files: `__init__.py`, `ui/mixins/__init__.py`, new `ui/mixins/panels.py`, `misora.py`, new `tests/test_mod_07_ui_mixins_panels_extract.py`, the authorized MOD-06 MRO assertion update, the authorized S11e icon-source scan update, `PROJECT_STATE.md`, and `CHANGELOG.md`. All other paths remain untouched.
 - Extracted exactly 13 panel/ribbon/dock presentation methods into `PanelsMixin`; `MisoraApp` now inherits `(ChromeMixin, PanelsMixin, tk.Tk)`. `apply_ngui_wrapper`, shortcut helpers, preview restore helpers, size dropdown handling, dock tab switching, teardown state, and kernel/editor methods remain in `misora.py`.

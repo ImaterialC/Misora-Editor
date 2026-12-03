@@ -346,7 +346,7 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
         misora_path = REPO_ROOT / "misora.py"
         misora_tree = ast.parse(misora_path.read_text(encoding="utf-8"), filename=str(misora_path))
         teardown = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
-        clears_theme_hex_vars = any(
+        direct_clear = any(
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Attribute)
             and node.func.attr == "clear"
@@ -354,7 +354,21 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
             and node.func.value.attr == "_theme_hex_vars"
             for node in ast.walk(teardown)
         )
-        self.assertTrue(clears_theme_hex_vars)
+        loop_clear = any(
+            isinstance(node, ast.For)
+            and any(
+                isinstance(c, ast.Constant) and c.value == "_theme_hex_vars"
+                for c in ast.walk(node.iter)
+            )
+            and any(
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "clear"
+                for call in ast.walk(node)
+            )
+            for node in ast.walk(teardown)
+        )
+        self.assertTrue(direct_clear or loop_clear)
 
     def test_05_symbol_indexer_includes_side_drawer_mixin(self) -> None:
         indexer_path = REPO_ROOT / "tools" / "generate_symbol_index.py"
