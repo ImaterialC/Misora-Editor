@@ -12,6 +12,21 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.25] — 2026-12-04 (MOD-06 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the sixth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Added `ui/legacy_seam.py`, a minimal non-caching lookup of legacy symbols from the live `misora` host (including the `__main__` script-host fallback), without importing `misora`.
+- Extracted `_ReplaceRowProxy` and the 16 application-chrome methods into `ui/mixins/chrome.py` as `ChromeMixin`; `MisoraApp` now inherits `ChromeMixin` before `tk.Tk` and keeps the legacy `_ReplaceRowProxy` re-export.
+- Added `tests/test_mod_06_ui_mixins_chrome_extract.py` with five headless regression tests for isolated imports, class/MRO and identity, legacy seams, Tk variable and teardown parity, and symbol-index discovery.
+- Kept the change to the exact eight-file allowlist. The existing test suite, generated symbol index, and all forbidden paths remain untouched.
+
+### Verification
+- Windows 11 / Python 3.12 verification: **NOT RUN / PENDING**. No Windows runtime/test PASS is claimed; Gatekeeper must complete the local target-environment verification.
+- N-4 symbol index regeneration and `--check`: **NOT RUN / PENDING**. The generated index must be refreshed locally on Windows after checkout.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.25`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; this is not a public release.
+
 ## [1.4.15.24] — 2026-12-03 (MOD-05 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the fifth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
