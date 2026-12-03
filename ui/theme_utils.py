@@ -1,6 +1,7 @@
 """Pure theme palettes and WCAG color math."""
 from __future__ import annotations
 
+import math
 import re
 from typing import Dict
 
