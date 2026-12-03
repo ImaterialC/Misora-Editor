@@ -12,6 +12,23 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.24] — 2026-12-03 (MOD-05 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the fifth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted `ImportFromXUATDialog`, `XuatCleanupSettingsDialog`, and `XuatCleanupDialog` from `misora.py` into standalone `ui/dialogs/xuat.py`; re-exported all three through `ui/dialogs/__init__.py` and `misora.py`.
+- Moved `_XuatBoxSnapshot` and `_XuatDocSnapshot` with their only consuming cleanup dialog; neither is used by `MisoraApp` synchronization methods.
+- Preserved dynamic legacy patch seams for XUAT indexing/classification/cleanup helpers, `_get_box_uid`, `make_collision_resistant_backup_path`, Tk helper functions, and the cross-dialog `XuatCleanupDialog` reference; the extracted module has no top-level `misora` import.
+- Added non-Tk headless regression tests for isolated `-B` import, object-identity re-exports, dynamic legacy patch seams, static helper parity, and recursive symbol-index discovery.
+- No unrelated tests, `core/**`, `assets/**`, `tools/**`, `AGENTS.md`, or `docs/architecture/MISORA_SYMBOL_INDEX.md` changes.
+
+### Verification
+- Focused headless suite and syntax compilation: **NOT RUN / PENDING local verification on Windows / Python 3.12**.
+- Full `unittest discover` and GUI/Tkinter tests: **NOT RUN** in the Linux headless workflow.
+- GitHub API blobs are LF-only; zero `\\r` bytes verified across all changed blobs.
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` remains untouched; regenerate and check locally on Windows after checkout.
+
 ## [1.4.15.23] — 2026-12-03 (MOD-04 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the fourth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
