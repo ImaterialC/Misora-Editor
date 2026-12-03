@@ -12,6 +12,22 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.23] — 2026-12-03 (MOD-04 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the fourth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted `MTLSettingsDialog`, `AIPromptSettingsDialog`, `TranslatorAssistantDialog`, and `BatchTranslateDialog` into standalone `ui/dialogs/mtl.py`; re-exported the four classes through `ui/dialogs/__init__.py` and `misora.py`.
+- Preserved dynamic legacy worker-helper interception for `translate_async`, `_get_box_uid`, `_put_queue_cancellable`, and `_hash_mtl_source`, with standalone fallbacks and no module-level `misora` import.
+- Preserved the four dialog class bodies, all Tk variable `master=self` arguments, BUG-27 zero-`after_idle` guards, HYG-08 pin-toggle contract, and the exact CSIF speaker checkbox wording.
+- Updated only the S11 `get_function_src` helper and S20 Translator Assistant Guard 1 source loader to inspect the re-exported classes.
+- Added a non-Tk headless regression suite for standalone import isolation, identity re-exports, dynamic worker-helper seams, symbol-index discovery, and HYG-08 contracts.
+
+### Verification
+- Local Python compilation and the new MOD-04 headless regression suite: **NOT RUN** in this environment; pending local verification on Windows / Python 3.12.
+- Existing S11/S20 MTL tests, Tk/dialog suites, GUI/Tkinter tests, and full `unittest discover`: **NOT RUN** in the Linux headless environment.
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` was not edited; perform N-4 regeneration and `--check` on Windows after checkout.
+
 ## [1.4.15.22] — 2026-12-03 (MOD-03 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the third `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.

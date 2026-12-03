@@ -226,7 +226,10 @@ class TestP3S20MTLDrawerDialogue(S20TestBase):
 
     def test_guard_1_translator_assistant_dialog_import_and_queue_contract(self):
         """[Guard 1] Lightweight check preserving TranslatorAssistantDialog S11/S8a contract."""
-        src = (_REPO / "misora.py").read_text(encoding="utf-8")
+        import inspect
+        import textwrap
+
+        src = textwrap.dedent(inspect.getsource(misora.TranslatorAssistantDialog))
         tree = ast.parse(src)
         found_cls = None
         for node in ast.walk(tree):

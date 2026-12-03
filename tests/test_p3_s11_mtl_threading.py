@@ -101,6 +101,15 @@ class TestP3S11MTLThreading(S11TestBase):
 
         # Helper to extract function source by name
         def get_function_src(fn_name: str, class_name: str = "") -> str:
+            if class_name in ("MTLSettingsDialog", "TranslatorAssistantDialog", "MisoraApp"):
+                import inspect
+                import textwrap
+
+                cls = getattr(misora, class_name, None)
+                method = getattr(cls, fn_name, None) if cls is not None else None
+                if callable(method):
+                    return textwrap.dedent(inspect.getsource(method))
+
             tree = ast.parse(misora_src)
             for node in ast.walk(tree):
                 if class_name:
@@ -110,7 +119,7 @@ class TestP3S11MTLThreading(S11TestBase):
                                 return ast.get_source_segment(misora_src, item) or ""
                 else:
                     if isinstance(node, ast.FunctionDef) and node.name == fn_name:
-                        return ast.get_source_segment(misora_src, item) or ""
+                        return ast.get_source_segment(misora_src, node) or ""
             return ""
 
         paths = [
