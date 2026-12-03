@@ -24,10 +24,12 @@
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
 
 ## MOD-03 verification status
-- Scope is limited to \`__init__.py\`, \`ui/dialogs/__init__.py\`, \`ui/dialogs/common.py\`, \`misora.py\`, \`tests/test_mod_03_ui_dialogs_common_extract.py\`, \`PROJECT_STATE.md\`, and \`CHANGELOG.md\`. Existing tests, \`core/**\`, \`assets/**\`, \`tools/**\`, \`AGENTS.md\`, and \`docs/architecture/MISORA_SYMBOL_INDEX.md\` are untouched.
-- Local execution: **NOT RUN**. No local repository checkout was available in this environment. Python compilation and the new MOD-03 headless regression suite remain **NOT RUN / PENDING local verification on Windows / Python 3.12**.
-- Existing Tk/dialog suites (including \`test_s8a_dialog_grab_safety.py\`, \`test_v15_s05_speaker_console_about.py\`, and \`test_v15_s11b_scanner_save_preview.py\`) were **NOT RUN** here; no GUI/Tkinter tests or full \`unittest discover\` were run in the Linux headless environment.
-- \`docs/architecture/MISORA_SYMBOL_INDEX.md\` remains untouched pending N-4 regeneration and \`--check\` on Windows after checkout; \`tools/generate_symbol_index.py\` already recursively discovers \`ui/**/*.py\`.
+- Scope is limited to `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/common.py`, `misora.py`, `tests/test_mod_03_ui_dialogs_common_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. Existing unrelated tests, `core/**`, `assets/**`, `tools/**`, and `AGENTS.md` are untouched.
+- Windows 11 / Python 3.12.10 verification completed (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`utf-8-sig`) clean across `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/common.py`, `misora.py`, and `tests/test_mod_03_ui_dialogs_common_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on all 5 Python files plus `PROJECT_STATE.md` and `CHANGELOG.md`.
+  - Discovered test cases: `663` (`658 + 5` in `tests/test_mod_03_ui_dialogs_common_extract.py`); this is not a pass count.
+  - Targeted 12-suite Windows/Tk gate: `75` tests run (`75 PASS / 0 SKIP / 0 FAIL / 0 ERROR`): `test_mod_03_ui_dialogs_common_extract` (`5/5`), `test_mod_02_ui_widgets_extract` (`5/5`), `test_mod_01_ui_foundation_extract` (`6/6`), `test_s8a_dialog_grab_safety` (`10/10`), `test_v15_s05_speaker_console_about` (`7/7`), `test_v15_s11b_scanner_save_preview` (`6/6`), `test_p3_s16_misora_workspace` (`4/4`), `test_v15_s06_tools_word_wrap` (`8/8`), `test_p3_s05_treeview_csif` (`4/4`), `test_phase4_import_export_preview` (`5/5`), `test_stab_w1_03_speaker_paste_undo` (`6/6`), and `test_v15_s11e_polish_splash_menu_tooltips` (`9/9`); `post_pyc_count == pre_pyc_count` (`129`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit (`tools/generate_symbol_index.py` already recursively discovers `ui/**/*.py`).
 
 ## MOD-02 verification status
 - Scope is limited to `__init__.py`, `ui/widgets.py`, `misora.py`, `tests/test_s8b4_ui_polishing.py` (Rule 23 source loading only), `tests/test_mod_02_ui_widgets_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.

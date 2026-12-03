@@ -46,6 +46,13 @@ class TestMod03UIDialogsCommonExtract(unittest.TestCase):
             "SupportMeDialog",
             "ScriptPastePreviewDialog",
             "AutoWordWrapDialog",
+            "DIALOGUE_MAX_DIGITS",
+            "DIALOGUE_MAX_LINES",
+            "SUPPORT_URL_KOFI",
+            "SUPPORT_URL_PATREON",
+            "SUPPORT_URL_PAYPAL",
+            "SUPPORT_CAPTION_EN",
+            "SUPPORT_CAPTION_ID",
         ):
             with self.subTest(symbol=name):
                 self.assertIs(getattr(misora, name), getattr(common, name))

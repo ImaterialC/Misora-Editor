@@ -9,10 +9,9 @@ from tkinter import ttk
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
-    from PIL import Image, ImageGrab, ImageTk
+    from PIL import Image, ImageTk
 except ImportError:
     Image = None  # type: ignore
-    ImageGrab = None  # type: ignore
     ImageTk = None  # type: ignore
 
 from assets.icon import THEME, apply_window_icon, get_icon
