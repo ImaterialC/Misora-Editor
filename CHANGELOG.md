@@ -12,6 +12,24 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.23] — 2026-12-03 (MOD-04 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the fourth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted `MTLSettingsDialog`, `AIPromptSettingsDialog`, `TranslatorAssistantDialog`, and `BatchTranslateDialog` into standalone `ui/dialogs/mtl.py`; re-exported the four classes through `ui/dialogs/__init__.py` and `misora.py`.
+- Preserved dynamic legacy worker-helper interception for `translate_async`, `_get_box_uid`, `_put_queue_cancellable`, `_hash_mtl_source`, `MTLEngine`, and `_norm_meta_path_key` (plus `core.story_ast.game_to_xuat`), with standalone fallbacks and no module-level `misora` import.
+- Preserved the four dialog class bodies, all Tk variable `master=self` arguments, BUG-27 zero-`after_idle` guards, HYG-08 pin-toggle contract, and the exact CSIF speaker checkbox wording.
+- Updated only the S11 `get_function_src` helper and S20 Translator Assistant Guard 1 source loader to inspect the re-exported classes.
+- Added a non-Tk headless regression suite for standalone import isolation, identity re-exports, dynamic worker-helper/path-normalization seams, symbol-index discovery, and HYG-08 contracts.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/mtl.py`, `misora.py`, `tests/test_p3_s11_mtl_threading.py`, `tests/test_p3_s20_mtl_drawer_dialogue.py`, and `tests/test_mod_04_ui_dialogs_mtl_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on all 7 Python files plus `PROJECT_STATE.md` and `CHANGELOG.md`.
+  - Discovered test cases: `668` (`663 + 5` in `tests/test_mod_04_ui_dialogs_mtl_extract.py`).
+  - Targeted 14-suite gate: `90` tests run (`90 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) — `test_mod_04_ui_dialogs_mtl_extract` (`5/5`), `test_mod_03_ui_dialogs_common_extract` (`5/5`), `test_mod_02_ui_widgets_extract` (`5/5`), `test_mod_01_ui_foundation_extract` (`6/6`), `test_p3_s11_mtl_threading` (`9/9`), `test_p3_s20_mtl_drawer_dialogue` (`3/3`), `test_p3_s21_mtl_drawer_all_script` (`3/3`), `test_s6_threading_decoupling` (`8/8`), `test_stab_w0_03_timer_dialog_hygiene` (`12/12`), `test_stab_w1_10_batch_rawbytes_mock_deepcopy` (`5/5`), `test_s8a_dialog_grab_safety` (`10/10`), `test_p3_s23_dead_code_cleanup` (`4/4`), `test_phase5_mtl_security_preview` (`7/7`), and `test_v15_s08_release_gate_stress` (`8/8`); `post_pyc_count == pre_pyc_count` (`131`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+
 ## [1.4.15.22] — 2026-12-03 (MOD-03 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the third `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.

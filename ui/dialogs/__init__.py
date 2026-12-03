@@ -8,10 +8,21 @@ from .common import (
     AutoWordWrapDialog,
 )
 
+from .mtl import (
+    MTLSettingsDialog,
+    AIPromptSettingsDialog,
+    TranslatorAssistantDialog,
+    BatchTranslateDialog,
+)
+
 __all__ = [
     "safe_grab_release",
     "ProjectDiffDialog",
     "SupportMeDialog",
     "ScriptPastePreviewDialog",
     "AutoWordWrapDialog",
+    "MTLSettingsDialog",
+    "AIPromptSettingsDialog",
+    "TranslatorAssistantDialog",
+    "BatchTranslateDialog",
 ]

@@ -1,7 +1,7 @@
 # Misora — Project State
 
-**Snapshot:** `v1.4.15.22` (`refactor/mod-03-ui-dialogs-common`, based on `main@d5d696b05e2c47ab42d5a12134d837732274524f`) · 2026-12-03 `MOD-03` common dialog extraction.
-**Version authority:** root `__init__.py`. Latest public release: `1.4.15`; internal stabilization: `1.4.15.22`.
+**Snapshot:** `v1.4.15.23` (`refactor/mod-04-ui-dialogs-mtl`, based on `main@31d85de3a242fccecb586573f4171e7c2892defd`) · 2026-12-03 `MOD-04` MTL/AI dialog extraction.
+**Version authority:** root `__init__.py`. Latest public release: `1.4.15`; internal stabilization: `1.4.15.23`.
 **Release:** `v1.5.0` campaign `CANCELLED`; `NOT RELEASED`; promotion `NOT AUTHORIZED`.
 
 ## Current engineering state
@@ -11,7 +11,7 @@
   - `T-15` (`STAB-W2-04` `v1.4.15.18` + `STAB-W2-04b` `v1.4.15.19`): `QA-VERIFIED / CLOSED` on Windows 11 (`M-1`, `M-2`, `M-3`, `M-5` `PASS` on `v1.4.15.18` @ `b9d716c1`; `M-4a/M-4b` `PASS` on `v1.4.15.19` @ `568bdb6f`; archived in [ISSUE_HISTORY.md](docs/archive/ISSUE_HISTORY.md)).
   - `T-08b` (`MAP-043`): remains `ACTIVE` (`M-3..M-5 PASS`; `M-1/M-2 NOT PASS`, tied to post-freeze `T-08` ribbon redesign). `MAP-045` resolved; `MAP-046` dispositioned.
 - `T-16` remains `NOT-FOUND` (`NEEDS-REPRO` awaiting screenshot/log); prioritized UX/terminology proposals `T-17..T-22` remain logged in [ISSUES.md](docs/project/ISSUES.md).
-- **`DEF-10` modular decomposition:** active under `DEC-23` using small, behavior-preserving Strangler Fig PRs. `MOD-01` (`v1.4.15.20`) extracts pure geometry/DPI and theme/WCAG foundations into `ui/`; `MOD-02` (`v1.4.15.21`) extracts only `ToolTip`, `create_tooltip`, `NguiColorPickerPopup`, `_ProgressTask`, and `_ProgressTaskManager` into `ui/widgets.py`, retaining direct `misora.py` re-exports and the legacy `PRICONNE_SWATCHES` name. `MOD-03` (`v1.4.15.22`) extracts `safe_grab_release`, `ProjectDiffDialog`, `SupportMeDialog`, `ScriptPastePreviewDialog`, and `AutoWordWrapDialog` into `ui/dialogs/common.py`, retaining the `misora.py` facade and dynamic PayPal toggle seam. `T-08` ribbon redesign remains separate and has pending Project Lead icon & button-function revisions.
+- **`DEF-10` modular decomposition:** active under `DEC-23` using small, behavior-preserving Strangler Fig PRs. `MOD-01` (`v1.4.15.20`) extracts pure geometry/DPI and theme/WCAG foundations into `ui/`; `MOD-02` (`v1.4.15.21`) extracts only `ToolTip`, `create_tooltip`, `NguiColorPickerPopup`, `_ProgressTask`, and `_ProgressTaskManager` into `ui/widgets.py`, retaining direct `misora.py` re-exports and the legacy `PRICONNE_SWATCHES` name. `MOD-03` (`v1.4.15.22`) extracts `safe_grab_release`, `ProjectDiffDialog`, `SupportMeDialog`, `ScriptPastePreviewDialog`, and `AutoWordWrapDialog` into `ui/dialogs/common.py`, retaining the `misora.py` facade and dynamic PayPal toggle seam. `MOD-04` (`v1.4.15.23`) extracts only `MTLSettingsDialog`, `AIPromptSettingsDialog`, `TranslatorAssistantDialog`, and `BatchTranslateDialog` into `ui/dialogs/mtl.py`, retaining dynamic worker-helper patch seams and the `misora.py` facade. `T-08` ribbon redesign remains separate and has pending Project Lead icon & button-function revisions.
 - Feature Freeze remains active; Wave 3 (`MAP-050..056`, `STAB-EXTRA-03`) remains verification-only under `DEC-20`.
 
 ## Verification snapshot (STAB-W2-04b)
@@ -22,6 +22,14 @@
 
 ## Context loading
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
+
+## MOD-04 verification status
+- Scope is limited to `__init__.py`, `ui/dialogs/mtl.py`, `ui/dialogs/__init__.py`, `misora.py`, `tests/test_p3_s11_mtl_threading.py` (nested `get_function_src` helper only), `tests/test_p3_s20_mtl_drawer_dialogue.py` (Guard 1 source loader only), `tests/test_mod_04_ui_dialogs_mtl_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. No other tests, `core/**`, `assets/**`, `tools/**`, or `AGENTS.md` files were changed.
+- Windows 11 / Python 3.12.10 verification completed (`py -3.12 -B -W error::SyntaxWarning`) after Gatekeeper fixes in `ui/dialogs/mtl.py` (`game_to_xuat` import, `_resolve_mtl_engine`, `_resolve_norm_meta_path_key`, unused `copy` removal):
+  - BOM-safe in-memory `compile()` (`utf-8-sig`) clean across `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/mtl.py`, `misora.py`, `tests/test_p3_s11_mtl_threading.py`, `tests/test_p3_s20_mtl_drawer_dialogue.py`, and `tests/test_mod_04_ui_dialogs_mtl_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on all 7 Python files plus `PROJECT_STATE.md` and `CHANGELOG.md`.
+  - Discovered test cases: `668` (`663 + 5` in `tests/test_mod_04_ui_dialogs_mtl_extract.py`); this is not a pass count.
+  - Targeted 14-suite Windows/Tk gate: `90` tests run (`90 PASS / 0 SKIP / 0 FAIL / 0 ERROR`): `test_mod_04_ui_dialogs_mtl_extract` (`5/5`), `test_mod_03_ui_dialogs_common_extract` (`5/5`), `test_mod_02_ui_widgets_extract` (`5/5`), `test_mod_01_ui_foundation_extract` (`6/6`), `test_p3_s11_mtl_threading` (`9/9`), `test_p3_s20_mtl_drawer_dialogue` (`3/3`), `test_p3_s21_mtl_drawer_all_script` (`3/3`), `test_s6_threading_decoupling` (`8/8`), `test_stab_w0_03_timer_dialog_hygiene` (`12/12`), `test_stab_w1_10_batch_rawbytes_mock_deepcopy` (`5/5`), `test_s8a_dialog_grab_safety` (`10/10`), `test_p3_s23_dead_code_cleanup` (`4/4`), `test_phase5_mtl_security_preview` (`7/7`), and `test_v15_s08_release_gate_stress` (`8/8`); `post_pyc_count == pre_pyc_count` (`131`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit (`tools/generate_symbol_index.py` already recursively discovers `ui/**/*.py`).
 
 ## MOD-03 verification status
 - Scope is limited to `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/common.py`, `misora.py`, `tests/test_mod_03_ui_dialogs_common_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. Existing unrelated tests, `core/**`, `assets/**`, `tools/**`, and `AGENTS.md` are untouched.
