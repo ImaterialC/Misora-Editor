@@ -28,7 +28,7 @@ Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Loa
 - Extracted exactly 21 Speaker Jump and Speaker Autocomplete Popup methods into SpeakerAutocompleteMixin; MisoraApp inherits (ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, tk.Tk). _get_monitor_work_area, speaker-assignment/attribute helpers, transactional speaker editing, pin/root methods, _TK_VAR_ATTRS, and teardown remain in misora.py.
 - Preserved call-time best_contrast_fg legacy resolution, popup/listbox bindings, _speaker_focus_out_after_id, deferred after_idle(self._restore_speaker_entry_focus), and _destroyed guards. The mixin creates no Tk variables.
 - Added five headless MOD-09 regression tests; no tk.Tk() instance is created.
-- Windows 11 / Python 3.12 verification and N-4 symbol-index regeneration: NOT RUN / PENDING Windows 11 Python 3.12 verification and local tools/generate_symbol_index.py regeneration / --check after checkout. Do not treat either gate as passed.
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`): `179/179 PASS` across 24 suites (`46/46` + `44/44` + `56/56` + `33/33`; `0 SKIP / 0 FAIL / 0 ERROR`), `693` discovered tests, BOM-safe `compile()` + AST/`symtable` pass, `0` new `.pyc` (`145 == 145`); N-4 symbol index regenerated and `--check`ed via `tools/generate_symbol_index.py` in the follow-up commit. Full suite breakdown remains in `CHANGELOG.md`.
 - Latest public release remains 1.4.15; internal stabilization is 1.4.15.28. v1.5.0 remains CANCELLED / NOT RELEASED; MOD-09 is not a public release.
 
 ## MOD-08 verification status
