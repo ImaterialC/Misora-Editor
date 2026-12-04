@@ -5081,6 +5081,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                         )
                         self.undo_journal.record(delta, label=f"Edit box #{b_idx + 1}")
                         self._modified_boxes.add(b_idx)
+                        self._track_modified_box_uid(b_idx)
                         self._mark_document_dirty(self.current_file_path)
 
     def _on_card_text_edited(self, box_idx: int, txt_w: tk.Text, gutter: Optional[tk.Text] = None) -> bool:
@@ -5126,6 +5127,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             )
             self.undo_journal.record(delta, label=f"Edit box #{box_idx + 1}")
             self._modified_boxes.add(box_idx)
+            self._track_modified_box_uid(box_idx)
             self._mark_document_dirty(self.current_file_path)
             try:
                 self._update_raw_view()
@@ -5668,6 +5670,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
 
         self._update_raw_view()
 
+    def _track_modified_box_uid(self, box_or_index: Any) -> None:
+        """Keep stable box UIDs aligned with modified indices before XUAT resync."""
+        box = box_or_index
+        if isinstance(box_or_index, int):
+            doc = getattr(self, "current_doc", None)
+            if doc is None or not (0 <= box_or_index < len(getattr(doc, "boxes", []) or [])):
+                return
+            box = doc.boxes[box_or_index]
+        b_uid = _get_box_uid(box)
+        if b_uid is not None:
+            if not hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids = set()
+            self._modified_box_uids.add(b_uid)
+
     def _sync_modified_uids_from_indices(self) -> None:
         """Lift valid _modified_boxes indices into _modified_box_uids before structural AST mutations."""
         if not hasattr(self, "_modified_box_uids"):
@@ -5722,6 +5738,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         self.current_box_idx = ins_idx
         self._mark_document_dirty(self.current_file_path)
         self._modified_boxes.add(ins_idx)
+        self._track_modified_box_uid(ins_idx)
         if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
             self._render_continuous_view()
         self._sync_clean_view_to_current_box()
@@ -6120,6 +6137,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                             if hasattr(self, "sync_manager") and self.sync_manager is not None:
                                 self.sync_manager.register_jp_key(new_uid, jp_val)
                     self._modified_boxes.add(target_idx)
+                    self._track_modified_box_uid(target_idx)
 
                 self.undo_journal.record(
                     BoxStructuralDelta(
@@ -6340,6 +6358,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     )
                 )
                 self._modified_boxes.add(box_idx)
+                self._track_modified_box_uid(box_idx)
                 if not hasattr(self, "_modified_box_uids"):
                     self._modified_box_uids = set()
                 b0_uid = _get_box_uid(self.current_doc.boxes[box_idx])
@@ -6370,6 +6389,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                         )
                     )
                     self._modified_boxes.add(target_idx)
+                    self._track_modified_box_uid(target_idx)
                     if not hasattr(self, "_modified_box_uids"):
                         self._modified_box_uids = set()
                     ob_uid = _get_box_uid(self.current_doc.boxes[target_idx])
@@ -6395,6 +6415,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                         )
                     )
                     self._modified_boxes.add(target_idx)
+                    self._track_modified_box_uid(target_idx)
                     mutated_count += 1
         finally:
             self.undo_journal.end_batch()
@@ -6801,6 +6822,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         sess["dirty"] = True
         sess["box_index"] = box_idx
         self._modified_boxes.add(box_idx)
+        self._track_modified_box_uid(box_idx)
         if box_uid is not None and hasattr(self, "_modified_box_uids"):
             self._modified_box_uids.add(box_uid)
 
@@ -7065,6 +7087,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
 
         self.current_box_idx = target_idx
         self._modified_boxes.add(target_idx)
+        self._track_modified_box_uid(target_idx)
         target_uid = _get_box_uid(resolved_box) if resolved_box is not None else box_uid
         if target_uid is not None:
             if not hasattr(self, "_modified_box_uids"):
@@ -7351,6 +7374,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             )
             self.undo_journal.record(delta, label=f"Edit box #{idx + 1}")
             self._modified_boxes.add(idx)
+            self._track_modified_box_uid(idx)
             self._mark_document_dirty(self.current_file_path)
             try:
                 self._update_raw_view()
@@ -8535,7 +8559,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         self._flush_quick_edit_session()
         cur_p = Path(self.current_file_path).resolve()
         matched_k = self._find_open_doc_key(cur_p)
-        active_entry = self.open_documents.get(matched_k) if matched_k else None
+        doc_key = matched_k if matched_k is not None else cur_p
+        active_entry = self.open_documents.get(doc_key)
         proceed_save, restore_stale_on_fail = self._handle_stale_disk_diverged_before_save(
             cur_p, active_entry, is_active=True
         )
@@ -8563,14 +8588,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     self._plain_text_content = content
                 else:
                     content = self._plain_text_content
-                doc_entry = self.open_documents.get(cur_p, {})
+                doc_entry = self.open_documents.get(doc_key, {})
                 enc = doc_entry.get("encoding", "utf-8")
                 has_bom = bool(doc_entry.get("has_bom", False))
                 nl = doc_entry.get("newline", None)
                 write_atomic_encoded(self.current_file_path, content, encoding=enc, has_bom=has_bom, newline=nl)
-                if cur_p in self.open_documents:
-                    self.open_documents[cur_p]["dirty"] = False
-                    self.open_documents[cur_p]["plain_text"] = content
+                if doc_key in self.open_documents:
+                    self.open_documents[doc_key]["dirty"] = False
+                    self.open_documents[doc_key]["plain_text"] = content
                 self.is_dirty = False
                 self._record_saved_checkpoint(self.current_file_path, None, content)
                 self.undo_journal.mark_saved(str(self.current_file_path))
@@ -8605,6 +8630,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     if new_tx != box.clean_text or new_sp != box.speaker:
                         self.current_doc.inject_box(self.current_box_idx, new_sp, new_tx)
                         self._modified_boxes.add(self.current_box_idx)
+                        self._track_modified_box_uid(self.current_box_idx)
                         box = self.current_doc.boxes[self.current_box_idx]
                         b_uid = _get_box_uid(box)
                         if b_uid is not None:
@@ -8643,8 +8669,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 self._refresh_entry_source_fingerprint(active_entry, cur_p)
                 if isinstance(active_entry, dict):
                     active_entry["dirty"] = False
-                elif cur_p in self.open_documents:
-                    self.open_documents[cur_p]["dirty"] = False
+                elif doc_key in self.open_documents:
+                    self.open_documents[doc_key]["dirty"] = False
                 self.is_dirty = False
                 self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
                 self.undo_journal.mark_saved(str(self.current_file_path))
@@ -8656,13 +8682,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
                     shutil.copy2(self.current_file_path, bak_path)
                 v2_text = self.current_doc.to_v2_text()
-                doc_entry = self.open_documents.get(cur_p, {})
+                doc_entry = self.open_documents.get(doc_key, {})
                 enc = doc_entry.get("encoding", "utf-8")
                 has_bom = bool(doc_entry.get("has_bom", False))
                 nl = doc_entry.get("newline", None)
                 write_atomic_utf8(self.current_file_path, v2_text, encoding=enc, has_bom=has_bom, newline=nl)
-                if cur_p in self.open_documents:
-                    self.open_documents[cur_p]["dirty"] = False
+                if doc_key in self.open_documents:
+                    self.open_documents[doc_key]["dirty"] = False
                 self.is_dirty = False
                 self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
                 self.undo_journal.mark_saved(str(self.current_file_path))
@@ -8714,9 +8740,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     self._modified_boxes -= clearable_indices
                     if hasattr(self, "_modified_box_uids"):
                         self._modified_box_uids -= clearable_uids
-                    if cur_p in self.open_documents:
-                        cached_uids = self.open_documents[cur_p].get("modified_box_uids", set())
-                        self.open_documents[cur_p]["modified_box_uids"] = cached_uids - clearable_uids
+                    if doc_key in self.open_documents:
+                        cached_uids = self.open_documents[doc_key].get("modified_box_uids", set())
+                        self.open_documents[doc_key]["modified_box_uids"] = cached_uids - clearable_uids
                 except Exception as xuat_err:
                     self.logger.warning("XUAT Sync", f"Secondary XUAT sync failed (primary save succeeded): {xuat_err}")
                     self.lbl_status.config(text=self.lbl_status.cget("text") + f" | (XUAT sync failed: {xuat_err})")
@@ -8724,8 +8750,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 self._modified_boxes.clear()
                 if hasattr(self, "_modified_box_uids"):
                     self._modified_box_uids.clear()
-                if cur_p in self.open_documents:
-                    self.open_documents[cur_p]["modified_box_uids"] = set()
+                if doc_key in self.open_documents:
+                    self.open_documents[doc_key]["modified_box_uids"] = set()
 
             return True
 
@@ -9017,6 +9043,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         is_regex: bool = False,
         ignore_ws: bool = False,
         regex_pattern: Optional[re.Pattern] = None,
+        count: int = 0,
     ) -> Tuple[bool, int, bool]:
         """Replace matches in a box while preserving multi-segment pause boundaries (MAP-011 / STAB-W1-02).
 
@@ -9039,7 +9066,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 replace_text,
                 is_regex=is_regex,
                 ignore_ws=ignore_ws,
-                count=0,
+                count=count,
                 regex_pattern=regex_pattern,
             )
             if hits <= 0 or new_tx == box.clean_text:
@@ -9053,13 +9080,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         for seg in segs:
             seg_clean = game_to_xuat(seg.text)
             orig_seg_cleans.append(seg_clean)
+            remaining = max(0, count - total_seg_hits) if count > 0 else 0
+            if count > 0 and remaining == 0:
+                new_seg_texts.append(seg_clean)
+                continue
             new_seg_tx, seg_hits = self._apply_compiled_replacement(
                 seg_clean,
                 matcher,
                 replace_text,
                 is_regex=is_regex,
                 ignore_ws=ignore_ws,
-                count=0,
+                count=remaining,
                 regex_pattern=regex_pattern,
             )
             if seg_hits > 0:
@@ -9149,6 +9180,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             return
 
         if self.current_doc and self.current_doc.boxes:
+            if getattr(self, "is_box0_active", False):
+                notice = "Replace Next is not available on Box 0 metadata."
+                self.show_toast(notice)
+                self.set_status(notice)
+                return
             self._flush_quick_edit_session()
             box = self.current_doc.boxes[self.current_box_idx]
             matches = matcher(box.clean_text)
@@ -9158,24 +9194,40 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 else:
                     old_sp = box.speaker
                     old_tx = box.clean_text
-                    box_uid = box.uid
-                    old_segs = [s.text for s in box.segs] if len(box.segs) > 1 else None
-                    new_tx, _ = self._apply_compiled_replacement(
-                        box.clean_text, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=1
-                    )
+                    box_uid = _get_box_uid(box)
+                    old_seg_texts = [game_to_xuat(seg.text) for seg in box.segs] if len(box.segs) > 1 else None
                     try:
-                        self.current_doc.inject_box(self.current_box_idx, None, new_tx)
+                        box_mod, num_replaced, skipped_cross_seg = self._replace_box_preserving_segments(
+                            self.current_doc,
+                            self.current_box_idx,
+                            matcher,
+                            replace_text,
+                            is_regex=use_regex,
+                            ignore_ws=ignore_ws,
+                            count=1,
+                        )
                     except Exception as e:
                         self.logger.exception(f"Failed to replace in box {self.current_box_idx}:", e)
                         self.set_status(f"Error replacing in box #{self.current_box_idx + 1}: {e}", is_error=True)
                         return
 
-                    new_segs = None
-                    if old_segs is not None:
-                        refreshed_box = next((b for b in self.current_doc.boxes if b.segs and b.segs[0].record.uid == box_uid), None)
-                        if refreshed_box:
-                            new_segs = [s.text for s in refreshed_box.segs]
+                    if skipped_cross_seg and num_replaced == 0:
+                        notice = "Replace Next skipped: match spans a segment boundary; pause boundaries were preserved."
+                        self.show_toast(notice)
+                        self.set_status(notice)
+                        return
+                    if not box_mod or num_replaced <= 0:
+                        return
 
+                    refreshed_box = next(
+                        (b for b in self.current_doc.boxes if _get_box_uid(b) == box_uid),
+                        self.current_doc.boxes[self.current_box_idx],
+                    )
+                    new_tx = refreshed_box.clean_text
+                    new_seg_texts = (
+                        [game_to_xuat(seg.text) for seg in refreshed_box.segs]
+                        if old_seg_texts is not None else None
+                    )
                     self.undo_journal.record(
                         BoxEditDelta(
                             box_index=self.current_box_idx,
@@ -9184,14 +9236,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                             old_text=old_tx,
                             new_text=new_tx,
                             file_path=str(self.current_file_path),
-                            box_uid=box.uid,
+                            box_uid=box_uid,
                             source="replace",
-                            old_seg_texts=old_segs,
-                            new_seg_texts=new_segs,
+                            old_seg_texts=old_seg_texts,
+                            new_seg_texts=new_seg_texts,
                         ),
                         label=f"Replace in box #{self.current_box_idx + 1}"
                     )
                     self._modified_boxes.add(self.current_box_idx)
+                    self._track_modified_box_uid(self.current_box_idx)
                     self._mark_document_dirty(self.current_file_path)
                     self._dirty_state_changed()
                     self._update_views()
@@ -9341,6 +9394,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                             raise
                         count += 1
                         self._modified_boxes.add(idx)
+                        self._track_modified_box_uid(idx)
                         if box_uid is not None:
                             if not hasattr(self, "_modified_box_uids"):
                                 self._modified_box_uids = set()
@@ -9431,13 +9485,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     messagebox.showerror("Replace All", "Please select a valid folder for Folder scope.")
                     return
             else:
-                target_roots = list(self.xuat_search_roots)
                 active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-                if active_proj and active_proj.exists():
-                    text_dir = active_proj / "Text"
-                    root = text_dir if text_dir.exists() else active_proj
-                    if root not in target_roots:
-                        target_roots.insert(0, root)
+                resolved_roots = self._resolve_project_search_roots(active_proj) if active_proj else []
+                target_roots = list(resolved_roots)
+                target_roots.extend(root for root in self.xuat_search_roots if root not in target_roots)
 
             inc_bdl = bool(getattr(self, "var_inc_bundles", None) and self.var_inc_bundles.get())
             inc_txt = bool(getattr(self, "var_inc_text", None) and self.var_inc_text.get()) if getattr(self, "var_inc_text", None) is not None else True
@@ -9463,6 +9514,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     if inc_txt:
                         for f in root_p.rglob("*.txt"):
                             fp = f.resolve()
+                            if _is_excluded_xuat_file(fp):
+                                continue
                             norm_fp = os.path.normcase(os.path.abspath(str(fp)))
                             if norm_fp not in seen_paths and fp.is_file():
                                 seen_paths.add(norm_fp)
@@ -9823,13 +9876,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                                 self.logger.error("Search", f"Failed refreshing bundle cache for {fp}: {ex_refresh}")
                     else:
                         new_txt = item[2]
-                        entry["plain_text"] = new_txt
-                        entry["dirty"] = False
-                        entry["stale_disk_diverged"] = False
-                        self._record_saved_checkpoint(open_k, None, plain_text=new_txt)
-                        if open_k == active_k:
-                            self._plain_text_content = new_txt
-                            self.is_dirty = False
+                        refreshed, _is_active = self._sync_open_text_after_disk_restore(
+                            open_k, fp, new_txt, active_k
+                        )
+                        if not refreshed:
+                            refresh_errors.append(
+                                (str(fp), "Text cache refresh failed (stale_disk_diverged).")
+                            )
 
             if per_file_deltas:
                 self.undo_journal.record(
@@ -9890,12 +9943,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     state.revision -= 1
 
     def on_undo(self) -> None:
-        """Undo the most recent operation from MasterUndoJournal (Rule 13, Part B.6)."""
+        """Undo the most recent operation, restoring atomicity on partial batch failure."""
         self._flush_quick_edit_session()
         self._commit_widget_edit()
         cur_fp = str(self.current_file_path) if self.current_file_path else None
 
-        # Inspect next undo op before popping to avoid corrupting undo/redo stack on cancellation (BUG-24)
         with self.undo_journal._lock:
             state = self.undo_journal._get_state(cur_fp)
             next_op = state.undo_stack[-1] if state.undo_stack else None
@@ -9908,39 +9960,60 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         if not op:
             self.lbl_status.config(text="Nothing to undo.")
             return
-        applied_count = 0
-        try:
-            for delta in reversed(op.deltas):
+
+        applied_deltas: List[Any] = []
+        failure_reason: Optional[str] = None
+        failure_exc: Optional[Exception] = None
+        for delta in reversed(op.deltas):
+            try:
                 if self._apply_delta(delta, reverse=True, refresh_ui=False) is False:
-                    if applied_count == 0:
-                        self._restore_failed_undo_op(cur_fp, op, was_undo=True)
-                    self._update_views()
-                    self._sync_clean_view_to_current_box()
-                    self._dirty_state_changed()
-                    self._sync_edit_menu_states()
-                    msg = f"Undo aborted: {op.label}"
-                    if hasattr(self, "set_status"):
-                        self.set_status(msg, is_error=True)
-                    elif getattr(self, "lbl_status", None) is not None:
-                        self.lbl_status.config(text=msg)
-                    if getattr(self, "logger", None):
-                        self.logger.warning("Edit", msg)
-                    return
-                applied_count += 1
-        except Exception as exc:
-            self._restore_failed_undo_op(cur_fp, op, was_undo=True)
+                    failure_reason = "a delta could not be applied"
+                    break
+            except Exception as exc:
+                failure_reason = "a delta raised an exception"
+                failure_exc = exc
+                break
+            applied_deltas.append(delta)
+
+        if failure_reason is not None:
+            rollback_ok = True
+            rollback_error: Optional[Exception] = None
+            if not applied_deltas:
+                self._restore_failed_undo_op(cur_fp, op, was_undo=True)
+            else:
+                for applied_delta in reversed(applied_deltas):
+                    try:
+                        if self._apply_delta(applied_delta, reverse=False, refresh_ui=False) is False:
+                            rollback_ok = False
+                            break
+                    except Exception as exc:
+                        rollback_ok = False
+                        rollback_error = exc
+                        break
+                if rollback_ok:
+                    self._restore_failed_undo_op(cur_fp, op, was_undo=True)
+
             self._update_views()
             self._sync_clean_view_to_current_box()
             self._dirty_state_changed()
             self._sync_edit_menu_states()
-            msg = f"Undo failed ({op.label}): {exc}"
+            if rollback_ok:
+                detail = f"Undo aborted; the batch was rolled back and restored: {failure_reason}."
+                if failure_exc is not None:
+                    detail += f" {failure_exc}"
+            else:
+                detail = "Undo aborted; rollback failed. The operation was not restored to the Undo stack; reload or verify the document before retrying history operations."
+                if rollback_error is not None:
+                    detail += f" {rollback_error}"
+            msg = f"{detail} ({op.label})"
             if hasattr(self, "set_status"):
                 self.set_status(msg, is_error=True)
             elif getattr(self, "lbl_status", None) is not None:
                 self.lbl_status.config(text=msg)
             if getattr(self, "logger", None):
-                self.logger.error("Edit", msg)
+                self.logger.warning("Edit", msg)
             return
+
         self._update_views()
         self._sync_clean_view_to_current_box()
         self._evaluate_checkpoints_for_op(op)
@@ -9950,12 +10023,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         self.logger.info("Edit", f"Undid operation: {op.label}")
 
     def on_redo(self) -> None:
-        """Redo the most recent undone operation from MasterUndoJournal (Rule 13, Part B.6)."""
+        """Redo the most recent operation, restoring atomicity on partial batch failure."""
         self._flush_quick_edit_session()
         self._commit_widget_edit()
         cur_fp = str(self.current_file_path) if self.current_file_path else None
 
-        # Inspect next redo op before popping to avoid corrupting undo/redo stack on cancellation (BUG-24)
         with self.undo_journal._lock:
             state = self.undo_journal._get_state(cur_fp)
             next_op = state.redo_stack[-1] if state.redo_stack else None
@@ -9968,39 +10040,60 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         if not op:
             self.lbl_status.config(text="Nothing to redo.")
             return
-        applied_count = 0
-        try:
-            for delta in op.deltas:
+
+        applied_deltas: List[Any] = []
+        failure_reason: Optional[str] = None
+        failure_exc: Optional[Exception] = None
+        for delta in op.deltas:
+            try:
                 if self._apply_delta(delta, reverse=False, refresh_ui=False) is False:
-                    if applied_count == 0:
-                        self._restore_failed_undo_op(cur_fp, op, was_undo=False)
-                    self._update_views()
-                    self._sync_clean_view_to_current_box()
-                    self._dirty_state_changed()
-                    self._sync_edit_menu_states()
-                    msg = f"Redo aborted: {op.label}"
-                    if hasattr(self, "set_status"):
-                        self.set_status(msg, is_error=True)
-                    elif getattr(self, "lbl_status", None) is not None:
-                        self.lbl_status.config(text=msg)
-                    if getattr(self, "logger", None):
-                        self.logger.warning("Edit", msg)
-                    return
-                applied_count += 1
-        except Exception as exc:
-            self._restore_failed_undo_op(cur_fp, op, was_undo=False)
+                    failure_reason = "a delta could not be applied"
+                    break
+            except Exception as exc:
+                failure_reason = "a delta raised an exception"
+                failure_exc = exc
+                break
+            applied_deltas.append(delta)
+
+        if failure_reason is not None:
+            rollback_ok = True
+            rollback_error: Optional[Exception] = None
+            if not applied_deltas:
+                self._restore_failed_undo_op(cur_fp, op, was_undo=False)
+            else:
+                for applied_delta in reversed(applied_deltas):
+                    try:
+                        if self._apply_delta(applied_delta, reverse=True, refresh_ui=False) is False:
+                            rollback_ok = False
+                            break
+                    except Exception as exc:
+                        rollback_ok = False
+                        rollback_error = exc
+                        break
+                if rollback_ok:
+                    self._restore_failed_undo_op(cur_fp, op, was_undo=False)
+
             self._update_views()
             self._sync_clean_view_to_current_box()
             self._dirty_state_changed()
             self._sync_edit_menu_states()
-            msg = f"Redo failed ({op.label}): {exc}"
+            if rollback_ok:
+                detail = f"Redo aborted; the batch was rolled back and restored: {failure_reason}."
+                if failure_exc is not None:
+                    detail += f" {failure_exc}"
+            else:
+                detail = "Redo aborted; rollback failed. The operation was not restored to the Redo stack; reload or verify the document before retrying history operations."
+                if rollback_error is not None:
+                    detail += f" {rollback_error}"
+            msg = f"{detail} ({op.label})"
             if hasattr(self, "set_status"):
                 self.set_status(msg, is_error=True)
             elif getattr(self, "lbl_status", None) is not None:
                 self.lbl_status.config(text=msg)
             if getattr(self, "logger", None):
-                self.logger.error("Edit", msg)
+                self.logger.warning("Edit", msg)
             return
+
         self._update_views()
         self._sync_clean_view_to_current_box()
         self._evaluate_checkpoints_for_op(op)
@@ -10254,6 +10347,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     self.logger.warning("Undo", f"Undo/Redo skipped: box index {target_idx} out of range")
                 return False
             target_box = self.current_doc.boxes[target_idx]
+            modified_uid = delta.box_uid if delta.box_uid is not None else _get_box_uid(target_box)
             if target_segs is not None and len(target_segs) != len(target_box.segs):
                 msg = (
                     f"Undo/Redo skipped for box #{target_idx + 1}: segment count mismatch "
@@ -10275,6 +10369,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 return False
             self.current_box_idx = target_idx
             self._modified_boxes.add(target_idx)
+            if modified_uid is not None:
+                if not hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids = set()
+                self._modified_box_uids.add(modified_uid)
+            self._track_modified_box_uid(target_idx)
             self._mark_document_dirty(target_file or self.current_file_path)
             if refresh_ui:
                 self._update_views()
@@ -11247,6 +11346,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             )
         )
         self._modified_boxes.add(b_idx)
+        self._track_modified_box_uid(b_idx)
         self._mark_document_dirty(self.current_file_path)
         self._dirty_state_changed()
         self._update_views()
@@ -11351,6 +11451,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             )
         )
         self._modified_boxes.add(b_idx)
+        self._track_modified_box_uid(b_idx)
         self._mark_document_dirty(self.current_file_path)
         self._dirty_state_changed()
         self._update_views()
@@ -11616,6 +11717,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     )
                 )
                 self._modified_boxes.add(b_idx)
+                self._track_modified_box_uid(b_idx)
                 applied_count += 1
         finally:
             self.undo_journal.end_batch()
@@ -11758,6 +11860,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                         )
                     )
                     self._modified_boxes.add(found_idx)
+                    self._track_modified_box_uid(found_idx)
                     self._mark_document_dirty(self.current_file_path)
                     self._dirty_state_changed()
                     self._update_views()
@@ -12142,6 +12245,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     self._modified_box_uids = set()
                 for m_idx, m_uid in mutated_box_uids:
                     self._modified_boxes.add(m_idx)
+                    self._track_modified_box_uid(m_idx)
                     if m_uid is not None:
                         self._modified_box_uids.add(m_uid)
             if merged:
@@ -12654,6 +12758,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                             )
                         )
                         self._modified_boxes.add(b_idx)
+                        self._track_modified_box_uid(b_idx)
                         if b_uid is not None and hasattr(self, "_modified_box_uids"):
                             self._modified_box_uids.add(b_uid)
                         wrapped_count += 1
@@ -12683,6 +12788,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                             )
                         )
                         self._modified_boxes.add(b_idx)
+                        self._track_modified_box_uid(b_idx)
                         if b_uid is not None and hasattr(self, "_modified_box_uids"):
                             self._modified_box_uids.add(b_uid)
                         wrapped_count += 1
@@ -12766,6 +12872,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                         )
                     )
                     self._modified_boxes.add(i)
+                    self._track_modified_box_uid(i)
                     cleared_count += 1
         finally:
             self.undo_journal.end_batch()

@@ -7,6 +7,30 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.34] — 2026-12-05 (BUGFIX-W1B — Internal Stabilization Patch, NOT a Public Release)
+
+> Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **CON-01:** Align project-scoped Replace All with the bounded project search roots, include `Text` and `RedirectedResources`, skip excluded XUAT text files, and refresh open v2 `.txt` documents by reparsing their AST and remapping metadata. Failed v2 reparsing retains dirty state and marks the cache as disk-diverged per DEC-21.
+- **CON-02:** Guard Replace Next while Box 0 metadata is active; preserve multi-segment pause boundaries, replace only one occurrence, skip cross-segment-only matches without flattening, and record segment-aware undo data plus the stable box UID.
+- **CON-03:** Make multi-delta Undo and Redo failure atomic by rolling back already-applied deltas in reverse order; do not restore the operation to history when rollback itself fails.
+- **CON-10:** Resolve Save cache entries using the canonical open-document key and consistently track modified box UIDs at mutation sites, including MTL and undo/redo paths. Existing widget-flush behavior is retained.
+- Added `tests/test_bugfix_w1b_replace_undo_save_kernel.py` with seven headless `unittest` regressions; no Tk root or Toplevel is created.
+
+### Verification
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) and `ast.parse()` **3/3 PASS** across `__init__.py`, `misora.py`, and `tests/test_bugfix_w1b_replace_undo_save_kernel.py`.
+  - Gatekeeper Stage-2b test-only fix in `tests/test_bugfix_w1b_replace_undo_save_kernel.py` (lines 241, 307, 332): switched raw `app.undo_journal._file_states[str(app.current_file_path)]` lookups to `app.undo_journal._get_state(str(app.current_file_path))` so Windows `os.path.normcase` path normalization matches `MasterUndoJournal` keys.
+  - Discovered test cases: `725` (`718 + 7`). Targeted 29-suite sequential gate: **`177/177 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) across 4 isolated sub-batches — Sub-batch 1 (**`78/78 PASS`**: `test_bugfix_w1b_replace_undo_save_kernel` `7/7`, `test_bugfix_w1a_core_data_safety` `5/5`, `test_mod_01`..`test_mod_13` `66/66`), Sub-batch 2 (**`42/42 PASS`**: `test_p3_s09_replace_all_backups` including `test_guard_2_open_doc_key_normalizer` PASS on Windows, `test_s5_bulk_replace_safety`, `test_s8b3_encoding_detection`, `test_stab_w1_01_multifile_replace_safety`, `test_stab_w1_02_singlefile_replace_undo`), Sub-batch 3 (**`36/36 PASS`**: `test_p3_s06_doc_state_save`, `test_p3_s07_undo_locks_raw`, `test_stab_w1_03_speaker_paste_undo`, `test_stab_w1_08_state_undo_lifecycle_safety`, `test_stab_w1_11_bundle_external_fingerprint`), and Sub-batch 4 (**`21/21 PASS`**: `test_p3_s08_search_roots_focus`, `test_p3_s20_mtl_drawer_dialogue`, `test_p3_s21_mtl_drawer_all_script`, `test_p3_s11_mtl_threading`).
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`).
+  - **N-4 symbol index:** `docs/architecture/MISORA_SYMBOL_INDEX.md` regenerated via `tools/generate_symbol_index.py` and verified (`--check`: `CHECK PASS`).
+- **Linux / Python 3.13.5 (initial PR sandbox):** BOM-safe in-memory compile **3/3 PASS**; BUGFIX-W1B regressions **7/7 PASS**; BUGFIX-W1A core data-safety suite **5/5 PASS**; 13 `test_mod_*` suites **66/66 PASS**; nine mandated existing contract suites plus `test_s2_dirty_contract` under Xvfb **83/83 PASS, 3 SKIP** after excluding the Windows-specific `test_guard_2_open_doc_key_normalizer` (`os.path.normcase()` is a no-op on Linux).
+
+### Scope and release status
+- Exact six-file allowlist: `__init__.py`, `misora.py`, `tests/test_bugfix_w1b_replace_undo_save_kernel.py`, `PROJECT_STATE.md`, `CHANGELOG.md`, and N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md`. No existing tests, `core/`, `ui/`, `assets/`, `tools/`, `MILESTONES.md`, or agent instruction files are changed.
+- Internal code version is `1.4.15.34`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
 ## [1.4.15.33] — 2026-12-05 (BUGFIX-W1A — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.

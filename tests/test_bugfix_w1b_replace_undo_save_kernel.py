@@ -1,0 +1,445 @@
+"""Headless behavior regressions for BUGFIX-W1B (Replace / Undo / Save kernels).
+
+These tests deliberately use MisoraApp.__new__ and lightweight stubs. They never
+instantiate a Tk root or toplevel widget, so the suite is runnable on a display-less host.
+"""
+from __future__ import annotations
+
+import queue
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import misora
+from core.story_ast import StoryDocument
+from core.undo_journal import BoxEditDelta, MasterUndoJournal
+
+
+V2_TWO_SEGMENTS = (
+    "#!priconne-story v2\n\n"
+    "print\nPecorine\nAlpha Beta\nOther\n\n"
+    "print\nPecorine\nBeta Gamma\nOther\n"
+)
+
+
+class _Value:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+class _Text:
+    def __init__(self, value=""):
+        self.value = value
+
+    def get(self, *_args):
+        return self.value
+
+    def winfo_exists(self):
+        return True
+
+
+class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
+    """Seven behavior-focused regressions; no real Tk root or Toplevel."""
+
+    def _make_app(self, root: Path, *, query="old", replacement="new", scope="project"):
+        app = misora.MisoraApp.__new__(misora.MisoraApp)
+        app.current_file_path = None
+        app.current_doc = None
+        app.current_box_idx = 0
+        app.is_box0_active = False
+        app.is_bundle_file = False
+        app.is_dirty = False
+        app._plain_text_content = ""
+        app.open_documents = {}
+        app.project_folder = None
+        app.bepinex_project_folder = None
+        app.xuat_search_roots = []
+        app.search_var = _Value(query)
+        app.replace_var = _Value(replacement)
+        app.scope_var = _Value(scope)
+        app.folder_path_var = _Value("")
+        app.var_case = _Value(False)
+        app.var_regex = _Value(False)
+        app.var_ignore_ws = _Value(False)
+        app.var_inc_text = _Value(True)
+        app.var_inc_bundles = _Value(False)
+        app.var_preview_compiled = _Value(False)
+        app.var_continuous_view = _Value(False)
+        app.var_sync_xuat = _Value(False)
+        app._modified_boxes = set()
+        app._modified_box_uids = set()
+        app._locked_box_uids = set()
+        app._original_jp_by_uid = {}
+        app.undo_journal = MasterUndoJournal()
+        app._saved_state_checkpoints = {}
+        app.sync_manager = None
+        app.search_engine = None
+        app.logger = Mock()
+        app.lbl_status = Mock()
+        app.set_status = Mock()
+        app.show_toast = Mock()
+        app._flush_quick_edit_session = Mock()
+        app._save_active_document_state = Mock()
+        app._get_backup_dir = Mock(return_value=root / "backups")
+        app._dirty_state_changed = Mock()
+        app._update_views = Mock()
+        app._sync_clean_view_to_current_box = Mock()
+        app._sync_edit_menu_states = Mock()
+        app._evaluate_checkpoints_for_op = Mock()
+        app._commit_widget_edit = Mock()
+        app._confirm_closed_files_for_op = Mock(return_value=True)
+        app._mark_document_dirty = Mock()
+        app._get_active_text_widget = Mock(return_value=None)
+        app.is_box_locked = Mock(return_value=False)
+        app._record_saved_checkpoint = Mock()
+        app._prune_document_caches = Mock()
+        app._resync_box_indices_from_uids = Mock()
+        app._snapshot_and_remap_doc_metadata = Mock(
+            side_effect=lambda old_doc, _entry, new_doc, **_kwargs: (
+                True,
+                set(),
+                {misora._get_box_uid(b): b.clean_text for b in new_doc.boxes if misora._get_box_uid(b) is not None},
+                set(),
+                "",
+            )
+        )
+        return app
+
+    def _replace_all_dialogs(self):
+        return (
+            patch.object(misora.messagebox, "askyesno", return_value=True),
+            patch.object(misora.messagebox, "showinfo"),
+            patch.object(misora.messagebox, "showerror"),
+        )
+
+    def test_01_replace_all_project_scope_uses_resolved_roots_and_skips_plugins_config(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_project_") as td:
+            root = Path(td)
+            base = root / "BepInEx" / "Translation" / "en"
+            text_root = base / "Text"
+            redirected_root = base / "RedirectedResources"
+            plugins_root = root / "BepInEx" / "plugins"
+            config_root = root / "BepInEx" / "config"
+            for directory in (text_root, redirected_root, plugins_root, config_root):
+                directory.mkdir(parents=True, exist_ok=True)
+
+            text_file = text_root / "story.txt"
+            redirected_file = redirected_root / "resource.txt"
+            plugin_file = plugins_root / "plugin.txt"
+            config_file = config_root / "config.txt"
+            backup_file = text_root / "story.bak_20261205.txt"
+            missing_file = text_root / "story.missing.txt"
+            for path in (text_file, redirected_file, plugin_file, config_file, backup_file, missing_file):
+                path.write_text("old text\n", encoding="utf-8")
+
+            app = self._make_app(root)
+            app.project_folder = root
+            app._get_backup_dir.return_value.mkdir(parents=True, exist_ok=True)
+            original_resolver = app._resolve_project_search_roots
+            app._resolve_project_search_roots = Mock(wraps=original_resolver)
+
+            with patch.object(misora.messagebox, "askyesno", return_value=True), patch.object(
+                misora.messagebox, "showinfo"
+            ), patch.object(misora.messagebox, "showerror"):
+                app.on_replace_all()
+
+            app._resolve_project_search_roots.assert_called_once_with(root)
+            self.assertIn(text_root.resolve(), [Path(p).resolve() for p in original_resolver(root)])
+            self.assertIn(redirected_root.resolve(), [Path(p).resolve() for p in original_resolver(root)])
+            self.assertEqual(text_file.read_text(encoding="utf-8"), "new text\n")
+            self.assertEqual(redirected_file.read_text(encoding="utf-8"), "new text\n")
+            self.assertEqual(plugin_file.read_text(encoding="utf-8"), "old text\n")
+            self.assertEqual(config_file.read_text(encoding="utf-8"), "old text\n")
+            self.assertEqual(backup_file.read_text(encoding="utf-8"), "old text\n")
+            self.assertEqual(missing_file.read_text(encoding="utf-8"), "old text\n")
+
+    def test_02_replace_all_open_v2_script_reparses_doc_and_preserves_dirty_on_parse_failure(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_v2_") as td:
+            root = Path(td)
+            file_path = root / "chapter.v2.txt"
+            file_path.write_text(V2_TWO_SEGMENTS, encoding="utf-8")
+            old_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            app = self._make_app(root, query="Beta", replacement="new")
+            app.project_folder = root
+            app.current_file_path = file_path
+            app.current_doc = old_doc
+            app.undo_journal.set_active_file(str(file_path))
+            entry = {
+                "doc": old_doc,
+                "plain_text": "",
+                "dirty": False,
+                "stale_disk_diverged": False,
+                "locked_box_uids": set(),
+                "original_jp_by_uid": {},
+                "modified_box_uids": set(),
+            }
+            app.open_documents = {file_path.resolve(): entry}
+            app.is_dirty = False
+
+            with patch.object(misora.messagebox, "askyesno", return_value=True), patch.object(
+                misora.messagebox, "showinfo"
+            ), patch.object(misora.messagebox, "showerror"):
+                app.on_replace_all()
+
+            self.assertIsNot(entry["doc"], old_doc)
+            self.assertIs(app.current_doc, entry["doc"])
+            self.assertIn("Alpha new", app.current_doc.boxes[0].clean_text)
+            self.assertEqual(file_path.read_text(encoding="utf-8"), app.current_doc.to_v2_text())
+            self.assertFalse(entry["dirty"])
+            self.assertFalse(entry["stale_disk_diverged"])
+            self.assertFalse(app.is_dirty)
+            app._record_saved_checkpoint.assert_called()
+            self.assertTrue(any(call.args[1] is not None for call in app._record_saved_checkpoint.call_args_list))
+
+            # A v2 parse failure must retain the pre-existing dirty state and mark the cache divergent.
+            file_path.write_text(V2_TWO_SEGMENTS, encoding="utf-8")
+            failed_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            entry.update({"doc": failed_doc, "dirty": True, "stale_disk_diverged": False})
+            app.current_doc = failed_doc
+            app.is_dirty = True
+            app.undo_journal = MasterUndoJournal()
+            app.undo_journal.set_active_file(str(file_path))
+            with patch.object(misora.StoryDocument, "from_v2_text", side_effect=ValueError("bad v2 payload")), patch.object(
+                misora.messagebox, "askyesno", return_value=True
+            ), patch.object(misora.messagebox, "showinfo"), patch.object(misora.messagebox, "showerror"):
+                app.on_replace_all()
+            self.assertTrue(entry["stale_disk_diverged"])
+            self.assertTrue(entry["dirty"])
+            self.assertTrue(app.is_dirty)
+
+    def test_03_replace_next_guards_box0_active_without_mutating_dialogue_box(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_box0_") as td:
+            app = self._make_app(Path(td), query="Alpha", replacement="Changed", scope="current")
+            app.current_file_path = Path(td) / "story.txt"
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            before = app.current_doc.to_v2_text()
+            app.is_box0_active = True
+            app.on_replace_next()
+            self.assertEqual(app.current_doc.to_v2_text(), before)
+            app.show_toast.assert_called_once()
+            self.assertIn("Box 0 metadata", app.show_toast.call_args.args[0])
+            app.set_status.assert_called_once()
+
+    def test_04_replace_next_preserves_multisegment_boundaries_and_records_uid(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_segments_") as td:
+            app = self._make_app(Path(td), query="Beta", replacement="Zeta", scope="current")
+            app.current_file_path = Path(td) / "story.txt"
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            app.undo_journal.set_active_file(str(app.current_file_path))
+            box_uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app.on_replace_next()
+            self.assertEqual(len(app.current_doc.boxes[0].segs), 2)
+            self.assertEqual([misora.game_to_xuat(s.text) for s in app.current_doc.boxes[0].segs], ["Alpha Zeta", "Beta Gamma"])
+            operation = app.undo_journal._get_state(str(app.current_file_path)).undo_stack[-1]
+            delta = operation.deltas[0]
+            self.assertIsInstance(delta, BoxEditDelta)
+            self.assertEqual(delta.old_seg_texts, ["Alpha Beta", "Beta Gamma"])
+            self.assertEqual(delta.new_seg_texts, ["Alpha Zeta", "Beta Gamma"])
+            self.assertEqual(delta.new_text, "Alpha ZetaBeta Gamma")
+            self.assertEqual(box_uid, delta.box_uid)
+            self.assertIn(box_uid, app._modified_box_uids)
+
+            # A query that exists only in the flattened text must not flatten the
+            # AST or destroy its pause boundary when no individual segment matches.
+            app = self._make_app(Path(td), query="BetaBeta", replacement="Joined", scope="current")
+            app.current_file_path = Path(td) / "cross-boundary.txt"
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            before = app.current_doc.to_v2_text()
+            app.on_replace_next()
+            self.assertEqual(app.current_doc.to_v2_text(), before)
+            self.assertEqual(len(app.current_doc.boxes[0].segs), 2)
+            self.assertTrue(
+                any("pause boundaries were preserved" in str(call) for call in app.show_toast.call_args_list)
+            )
+
+    def _make_atomic_undo_app(self, root: Path, *, redo=False):
+        app = self._make_app(root)
+        app.current_file_path = root / "undo.txt"
+        app.undo_journal.set_active_file(str(app.current_file_path))
+        app.undo_journal.begin_batch("two-delta operation", file_path=str(app.current_file_path))
+        # Undo traverses in reverse; redo traverses forward. Arrange the pair so the
+        # first attempted delta succeeds in either direction.
+        if redo:
+            app.undo_journal.record("first")
+            app.undo_journal.record("second")
+        else:
+            app.undo_journal.record("second")
+            app.undo_journal.record("first")
+        app.undo_journal.end_batch()
+        if redo:
+            op = app.undo_journal.pop_undo(str(app.current_file_path))
+            self.assertIsNotNone(op)
+        return app
+
+    def test_05_on_undo_and_on_redo_rollback_atomic_on_mid_batch_false_or_exception(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_undo_") as td:
+            root = Path(td)
+            for action in ("undo", "redo"):
+                for failure in ("false", "exception"):
+                    with self.subTest(action=action, failure=failure):
+                        app = self._make_atomic_undo_app(root, redo=(action == "redo"))
+                        state = {"first": 0 if action == "redo" else 1}
+                        calls = []
+
+                        def apply(delta, reverse=False, refresh_ui=True):
+                            calls.append((delta, reverse, refresh_ui))
+                            if delta == "first":
+                                state["first"] = 0 if reverse else 1
+                                return True
+                            if failure == "false":
+                                return False
+                            raise RuntimeError("second delta failed")
+
+                        app._apply_delta = apply
+                        restore = app._restore_failed_undo_op = Mock(wraps=app._restore_failed_undo_op)
+                        getattr(app, "on_redo" if action == "redo" else "on_undo")()
+                        self.assertEqual(state["first"], 0 if action == "redo" else 1)
+                        self.assertEqual(calls[-1], ("first", action == "redo", False))
+                        restore.assert_called_once()
+                        journal_state = app.undo_journal._get_state(str(app.current_file_path))
+                        if action == "redo":
+                            self.assertEqual(journal_state.redo_stack[-1].label, "two-delta operation")
+                        else:
+                            self.assertEqual(journal_state.undo_stack[-1].label, "two-delta operation")
+
+            for action in ("undo", "redo"):
+                with self.subTest(action=action, rollback="fails"):
+                    app = self._make_atomic_undo_app(root, redo=(action == "redo"))
+                    state = {"first": 0 if action == "redo" else 1}
+                    calls = []
+
+                    def apply_with_failed_rollback(delta, reverse=False, refresh_ui=True):
+                        calls.append((delta, reverse, refresh_ui))
+                        if delta == "first":
+                            if reverse == (action == "redo"):
+                                return False
+                            state["first"] = 0 if reverse else 1
+                            return True
+                        return False
+
+                    app._apply_delta = apply_with_failed_rollback
+                    restore = app._restore_failed_undo_op = Mock(wraps=app._restore_failed_undo_op)
+                    getattr(app, "on_redo" if action == "redo" else "on_undo")()
+                    restore.assert_not_called()
+                    journal_state = app.undo_journal._get_state(str(app.current_file_path))
+                    # pop_undo/pop_redo leaves the half-applied op on the opposite
+                    # stack; the failure guard must not transfer it back again.
+                    if action == "undo":
+                        self.assertEqual([o.label for o in journal_state.redo_stack], ["two-delta operation"])
+                    else:
+                        self.assertEqual([o.label for o in journal_state.undo_stack], ["two-delta operation"])
+                    self.assertIn("rollback failed", app.set_status.call_args.args[0].lower())
+
+    def test_06_on_save_uses_canonical_matched_key_for_case_variant_open_documents(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_save_") as td:
+            root = Path(td)
+            file_path = root / "story.txt"
+            file_path.write_bytes(b"old")
+            stored_key = Path(str(file_path).upper())
+            entry = {
+                "doc": None,
+                "encoding": "utf-8",
+                "has_bom": True,
+                "newline": "\r\n",
+                "dirty": True,
+                "plain_text": "old",
+            }
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = None
+            app.is_bundle_file = False
+            app.open_documents = {stored_key: entry}
+            app._find_open_doc_key = Mock(return_value=stored_key)
+            app._get_backup_dir.return_value = None
+            app._handle_stale_disk_diverged_before_save = Mock(return_value=(True, False))
+            app.txt_dialogue = _Text("alpha\nbeta")
+            app.txt_continuous = _Text("")
+            app.var_continuous_view = _Value(False)
+            app.var_preview_compiled = _Value(False)
+            app.on_save()
+            self.assertFalse(entry["dirty"])
+            self.assertEqual(entry["plain_text"], "alpha\nbeta")
+            self.assertTrue(file_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+            self.assertEqual(file_path.read_bytes()[3:].decode("utf-8"), "alpha\r\nbeta")
+            app._find_open_doc_key.assert_called_once()
+
+    def test_07_modified_box_uids_updated_on_mtl_apply_and_undo_box_edit_delta(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_uid_") as td:
+            root = Path(td)
+            file_path = root / "story.txt"
+
+            # Undo delta mutation registers the stable UID, even if no UID cache existed yet.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            delta = BoxEditDelta(0, "Pecorine", "Pecorine", "Alpha BetaBeta Gamma", "Updated", str(file_path), uid)
+            app._ensure_delta_target_active = Mock(return_value=True)
+            app._modified_box_uids = set()
+            self.assertTrue(app._apply_delta(delta, refresh_ui=False))
+            self.assertIn(uid, app._modified_box_uids)
+
+            # MTL drawer card apply.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app._get_mtl_drawer_active_box = Mock(return_value=(0, app.current_doc.boxes[0]))
+            app._mtl_drawer_cards = {"Engine": {"scratchpad": _Text("Card translation")}}
+            app._on_mtl_drawer_apply_engine("Engine")
+            self.assertIn(uid, app._modified_box_uids)
+
+            # MTL All Script Apply Selected.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app._mtl_all_selected_uid = uid
+            app._find_box_index_by_uid = Mock(return_value=(0, app.current_doc.boxes[0]))
+            app._flush_mtl_all_scratchpad = Mock()
+            app.txt_mtl_all_scratchpad = _Text("Selected translation")
+            self.assertTrue(app._on_mtl_all_script_apply_selected())
+            self.assertIn(uid, app._modified_box_uids)
+
+            # MTL All Script Apply All.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app.var_mtl_all_engine = _Value("Engine")
+            app._mtl_all_statuses = {}
+            app._mtl_all_results = {app._mtl_all_ctx_key(uid, "Engine"): "Batch translation"}
+            app._mtl_drawer_cache = {}
+            app._find_box_index_by_uid = Mock(return_value=(0, app.current_doc.boxes[0]))
+            app._flush_mtl_all_scratchpad = Mock()
+            self.assertEqual(app._on_mtl_all_script_apply_all(), 1)
+            self.assertIn(uid, app._modified_box_uids)
+
+            # Async MTL queue completion also tracks the same stable UID.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app.winfo_exists = Mock(return_value=True)
+            app._mtl_queue = queue.Queue()
+            app._mtl_pending = 1
+            app._mtl_poll_job = None
+            app._destroyed = False
+            app._latest_applied_mtl_seq = {}
+            app.is_box_locked = Mock(return_value=False)
+            req_meta = (str(file_path), id(app.current_doc), uid, misora._hash_mtl_source(app.current_doc.boxes[0].clean_text), 1)
+            app._mtl_queue.put(("box_success", req_meta, "Queued translation", "Engine"))
+            app._poll_mtl_queue()
+            self.assertIn(uid, app._modified_box_uids)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
