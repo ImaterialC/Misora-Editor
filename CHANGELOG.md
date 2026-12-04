@@ -12,6 +12,22 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.29] — 2026-12-04 (MOD-10 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the tenth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 55 All Script, Continuous View, S10 virtualized card-pool, and multi-box selection presentation methods into `ui/mixins/all_script_view.py` as `AllScriptViewMixin`; moved `_AllScriptPoolCard` and `_AllScriptBox0Card` as widget classes.
+- Updated `MisoraApp` to inherit `(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, tk.Tk)`; re-exported both card widget classes from `misora.py` with exact object identity.
+- Preserved the excluded dialogue-match highlighter, gutter and pixel-ruler methods, transactional / undo / flush / legacy-card kernel methods, `_get_box_uid`, `_TK_VAR_ATTRS`, and teardown in `misora.py`.
+- Routed the specified card classes, `best_contrast_fg`, `NGUI_TAG_RE`, and `_get_box_uid` through call-time `ui.legacy_seam` resolution. Added five headless MOD-10 regression tests and kept the change to the exact seven-file allowlist.
+
+### Verification
+- The pinned baseline is `main@97d76e0b99103bb966998889c9b773c16eb78643` (`v1.4.15.28`, 693 discovered tests). No post-extraction discovery or pass count is claimed.
+- Windows 11 / Python 3.12 verification: **NOT RUN / PENDING**. Local Windows validation is required before merge.
+- N-4 symbol index regeneration and `--check`: **NOT RUN / PENDING**; regenerate locally after checkout. `docs/architecture/MISORA_SYMBOL_INDEX.md` is intentionally not part of this PR.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.29`. `v1.5.0` remains CANCELLED / NOT RELEASED; this is not a public release.
+
 ## [1.4.15.28] — 2026-12-04 (MOD-09 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the ninth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
