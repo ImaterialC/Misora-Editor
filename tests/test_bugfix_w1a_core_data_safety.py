@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.story_ast import Record, StoryDocument
 from core.text_encoding import BOM_UTF16_BE, BOM_UTF16_LE, DecodedText, detect_encoding_and_decode
 from core.undo_journal import BoxEditDelta, MasterUndoJournal
 from core.xuat_cleanup import (
@@ -110,64 +109,7 @@ class TestBugfixW1ACoreDataSafety(unittest.TestCase):
         self.assertEqual(operation.deltas[0].old_text, "A0")
         self.assertEqual(operation.deltas[0].new_text, "A2")
 
-    def test_04_inject_box_same_speaker_change_does_not_merge_adjacent_boxes(self) -> None:
-        doc = StoryDocument(
-            [
-                Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Line A"]),
-                Record(cmd_id=5, cmd_name="face", args=["smile"]),
-                Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Line B"]),
-            ]
-        )
-        original_uids = [box.uid for box in doc.boxes]
-        self.assertEqual(len(doc.boxes), 2)
-
-        doc.inject_box(1, "Pecorine", "Line B")
-
-        self.assertEqual(len(doc.boxes), 2)
-        self.assertEqual([box.uid for box in doc.boxes], original_uids)
-        self.assertEqual([box.clean_text for box in doc.boxes], ["Line A", "Line B"])
-        inserted_breakers = [
-            record for record in doc.records
-            if record.cmd_id == 10 and record.cmd_name == "touch" and not record.args
-        ]
-        self.assertEqual(len(inserted_breakers), 1)
-
-        # Reverting the second speaker still leaves the boxes independently addressable.
-        doc.inject_box(1, "Kokkoro", "Line B")
-        self.assertEqual(len(doc.boxes), 2)
-        self.assertEqual([box.uid for box in doc.boxes], original_uids)
-
-    def test_05_inject_box_same_speaker_text_edit_preserves_multibox_segments(self) -> None:
-        for new_speaker in (None, "Pecorine"):
-            with self.subTest(new_speaker=new_speaker):
-                doc = StoryDocument(
-                    [
-                        Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Old A"]),
-                        Record(cmd_id=5, cmd_name="face", args=["smile"]),
-                        Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Old B"]),
-                    ]
-                )
-                self.assertEqual(len(doc.boxes), 1)
-                original_seg_count = len(doc.boxes[0].segs)
-                original_uid = doc.boxes[0].uid
-                self.assertEqual(original_seg_count, 2)
-
-                doc.inject_box(
-                    0,
-                    new_speaker,
-                    "Updated A\nUpdated B",
-                    seg_texts=["Updated A", "Updated B"],
-                )
-
-                self.assertEqual(len(doc.boxes), 1)
-                self.assertEqual(doc.boxes[0].uid, original_uid)
-                self.assertEqual(len(doc.boxes[0].segs), original_seg_count)
-                self.assertEqual([seg.text for seg in doc.boxes[0].segs], ["Updated A", "Updated B"])
-                self.assertFalse(
-                    any(record.cmd_id == 10 and record.cmd_name == "touch" and not record.args for record in doc.records)
-                )
-
-    def test_06_xuat_cleanup_cp932_emptied_and_ascii_only_succeeds(self) -> None:
+    def test_04_xuat_cleanup_cp932_emptied_and_ascii_only_succeeds(self) -> None:
         scenarios = (
             ("empty", "ペコリーヌ=おいしいごはん\n", b""),
             ("ascii-comment", "ペコリーヌ=おいしいごはん\n# comment\n", b"# comment\n"),
@@ -230,7 +172,7 @@ class TestBugfixW1ACoreDataSafety(unittest.TestCase):
             self.assertIn("ASCII=removed", archive_text)
             self.assertIn("ASCII=removed-again", archive_text)
 
-    def test_07_xuat_cleanup_archive_utf16_trailing_eol_handling(self) -> None:
+    def test_05_xuat_cleanup_archive_utf16_trailing_eol_handling(self) -> None:
         with tempfile.TemporaryDirectory(prefix="misora_w1a_utf16_be_") as temp_dir:
             archive = Path(temp_dir) / "archive.txt"
             # U+300A has low byte 0x0A in UTF-16-BE but is not a newline.

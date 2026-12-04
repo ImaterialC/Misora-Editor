@@ -514,66 +514,6 @@ class StoryDocument:
 
         return start_idx, last_seg_idx, voice_rec
 
-    def _insert_neighbor_breakers(self, box: Box, target_kind: str, target_sp: str) -> None:
-        """Keep a box distinct from matching adjacent text boxes after a kind/speaker change."""
-        start_idx, end_idx, _voice_rec = self._get_box_record_span(box)
-
-        # Check preceding active text command in self.records before start_idx.
-        prec_text_cmd = None
-        has_breaker_before = False
-        for i in range(start_idx - 1, -1, -1):
-            record = self.records[i]
-            if record.uid in self.removed_records:
-                continue
-            if record.cmd_id in DEFAULT_BREAKER_IDS:
-                has_breaker_before = True
-                break
-            if record.cmd_name in DEFAULT_TEXT_CMDS:
-                prec_text_cmd = record
-                break
-
-        need_breaker_before = False
-        if prec_text_cmd is not None and not has_breaker_before:
-            prec_kind = prec_text_cmd.cmd_name
-            prec_sp = (
-                prec_text_cmd.args[0]
-                if prec_kind == "print" and len(prec_text_cmd.args) >= 2
-                else ""
-            )
-            if prec_kind == target_kind and prec_sp == target_sp:
-                need_breaker_before = True
-
-        # Check following active text command in self.records after end_idx.
-        foll_text_cmd = None
-        has_breaker_after = False
-        for i in range(end_idx + 1, len(self.records)):
-            record = self.records[i]
-            if record.uid in self.removed_records:
-                continue
-            if record.cmd_id in DEFAULT_BREAKER_IDS:
-                has_breaker_after = True
-                break
-            if record.cmd_name in DEFAULT_TEXT_CMDS:
-                foll_text_cmd = record
-                break
-
-        need_breaker_after = False
-        if foll_text_cmd is not None and not has_breaker_after:
-            foll_kind = foll_text_cmd.cmd_name
-            foll_sp = (
-                foll_text_cmd.args[0]
-                if foll_kind == "print" and len(foll_text_cmd.args) >= 2
-                else ""
-            )
-            if foll_kind == target_kind and foll_sp == target_sp:
-                need_breaker_after = True
-
-        # Insert after first so start_idx remains valid; use the canonical touch record.
-        if need_breaker_after:
-            self.records.insert(end_idx + 1, Record(cmd_id=10, cmd_name="touch", args=[]))
-        if need_breaker_before:
-            self.records.insert(start_idx, Record(cmd_id=10, cmd_name="touch", args=[]))
-
     def _collapse_duplicate_breakers(self) -> None:
         """Prune consecutive duplicate empty tap-breakers (cmd_id == 10 and not args)."""
         collapsed: List[Record] = []
@@ -610,7 +550,53 @@ class StoryDocument:
 
         target_sp = "" if new_kind == "tag" else (box.speaker or "Narrator")
 
-        self._insert_neighbor_breakers(box, new_kind, target_sp)
+        # Check preceding active text command in self.records before start_idx
+        prec_text_cmd = None
+        has_breaker_before = False
+        for i in range(start_idx - 1, -1, -1):
+            r = self.records[i]
+            if r.uid in self.removed_records:
+                continue
+            if r.cmd_id in DEFAULT_BREAKER_IDS:
+                has_breaker_before = True
+                break
+            if r.cmd_name in DEFAULT_TEXT_CMDS:
+                prec_text_cmd = r
+                break
+
+        need_breaker_before = False
+        if prec_text_cmd is not None and not has_breaker_before:
+            prec_kind = prec_text_cmd.cmd_name
+            prec_sp = prec_text_cmd.args[0] if prec_kind == "print" and len(prec_text_cmd.args) >= 2 else ""
+            if prec_kind == new_kind and prec_sp == target_sp:
+                need_breaker_before = True
+
+        # Check following active text command in self.records after end_idx
+        foll_text_cmd = None
+        has_breaker_after = False
+        for i in range(end_idx + 1, len(self.records)):
+            r = self.records[i]
+            if r.uid in self.removed_records:
+                continue
+            if r.cmd_id in DEFAULT_BREAKER_IDS:
+                has_breaker_after = True
+                break
+            if r.cmd_name in DEFAULT_TEXT_CMDS:
+                foll_text_cmd = r
+                break
+
+        need_breaker_after = False
+        if foll_text_cmd is not None and not has_breaker_after:
+            foll_kind = foll_text_cmd.cmd_name
+            foll_sp = foll_text_cmd.args[0] if foll_kind == "print" and len(foll_text_cmd.args) >= 2 else ""
+            if foll_kind == new_kind and foll_sp == target_sp:
+                need_breaker_after = True
+
+        # Insert breakers if needed (anchoring strictly before start_idx, i.e. before voice cue)
+        if need_breaker_after:
+            self.records.insert(end_idx + 1, Record(cmd_id=10, cmd_name="touch", args=[]))
+        if need_breaker_before:
+            self.records.insert(start_idx, Record(cmd_id=10, cmd_name="touch", args=[]))
 
         if new_kind == "tag":
             box.kind = "tag"
@@ -682,7 +668,6 @@ class StoryDocument:
         # Speaker update & automatic narration/dialogue kind conversion
         if new_speaker is not None:
             norm_sp = PLAYER_PLACEHOLDER_RE.sub("{0}", new_speaker)
-            old_speaker = box.speaker
             if not norm_sp and box.kind == "print":
                 self.set_box_kind(box_index, "tag", rebuild=False)
                 box = next((b for b in self.boxes if b.segs and b.segs[0].record.uid == target_uid), box)
@@ -691,8 +676,6 @@ class StoryDocument:
                 box = next((b for b in self.boxes if b.segs and b.segs[0].record.uid == target_uid), box)
                 box.speaker = norm_sp
             else:
-                if box.kind == "print" and norm_sp and norm_sp != old_speaker:
-                    self._insert_neighbor_breakers(box, "print", norm_sp)
                 box.speaker = norm_sp
 
         # Normalize text for game engine

@@ -1,6 +1,6 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-05 · `BUGFIX-W1A` based on `main@0fcfbc3a87673a7fbdfe8d933c0240fcd7801992` · internal code `1.4.15.33` (PR pending).
+**Snapshot:** 2026-12-05 · `BUGFIX-W1A` (`CON-06` + `CON-05`; `CON-04` retracted per `STAB-W1-03`) on `main@0fcfbc3a87673a7fbdfe8d933c0240fcd7801992` · internal code `1.4.15.33` (PR #19).
 **Version authority:** root `__init__.py`. Latest public release: `1.4.15`. Internal `1.4.15.33` is not a public release. `v1.5.0` is CANCELLED / NOT RELEASED / promotion not authorized.
 
 ## Current architecture
@@ -9,10 +9,9 @@
 - Current module responsibilities and compatibility boundaries: [Architecture Map](docs/architecture/ARCHITECTURE.md).
 
 ## Verification snapshot
-- BUGFIX-W1A Linux / Python 3.13.5: BOM-safe compile **5/5 PASS**; new headless core regressions **7/7 PASS**; selected pure-core legacy checks **13/13 PASS** (8 from `test_p3_s03_binary_v2`, 5 from `test_p3_s04_ast_mutations`).
-- The new suite covers save-boundary/redo-safe Undo, normal typing coalescing, AST speaker-change box separation and multi-segment preservation, CP932 empty/ASCII cleanup and archive verification, and UTF-16-BE/LE archive EOL handling.
-- Tk-dependent remainder of `test_p3_s03_binary_v2` / `test_p3_s04_ast_mutations`, plus `test_v15_s07_xuat_cleanup_archive` and `test_s8b3_encoding_detection`, were **NOT RUN**: the sandbox has no working X server (`DISPLAY=:0`, unavailable).
-- Windows 11 / Python 3.12.10 verification and N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration are **NOT RUN / PENDING**. The Linux results do not replace the Windows gate.
+- **BUGFIX-W1A Windows 11 / Python 3.12.10 targeted gate (`py -3.12 -B -W error::SyntaxWarning`):** **130/130 PASS** across 19 suites in 4 isolated sub-batches (`34/34`, `40/40`, `37/37`, `19/19`), `0` skip / `0` fail / `0` error; BOM-safe `compile()` **5/5 PASS**; `0` new `.pyc` (`151 == 151`).
+- Scope covers save-boundary/redo-safe Undo (`CON-06`), CP932 empty/ASCII cleanup & archive verification (`CON-05`), and UTF-16-BE/LE archive EOL handling; `CON-04` was retracted (`core/story_ast.py` unchanged from `main@0fcfbc3a`) because `print -> print` same-speaker merges are intentional behavior protected via `DocumentRecordsDelta` under `STAB-W1-03`.
+- Test discovery reported **718 cases** (`713 + 5` in `tests/test_bugfix_w1a_core_data_safety.py`); discovery is not a full-suite pass claim. N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration & `--check` will run immediately after Commit 1.
 - Historical MOD-13 Windows verification remains recorded in [Milestones](docs/project/MILESTONES.md) and [Test Debt](docs/project/TEST_DEBT.md); it is not verification of this patch.
 
 ## Active work state
