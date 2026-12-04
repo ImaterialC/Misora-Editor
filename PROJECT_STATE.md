@@ -1,7 +1,7 @@
 # Misora — Project State
 
-**Snapshot:** `v1.4.15.29` (`refactor/mod-10-ui-mixins-all-script-view`, based on `main@97d76e0b99103bb966998889c9b773c16eb78643`) · 2026-12-04 `MOD-10` AllScriptViewMixin extraction.
-**Version authority:** root `__init__.py`. Latest public release: `1.4.15`; internal stabilization: `1.4.15.29`.
+**Snapshot:** `v1.4.15.30` (`refactor/mod-11-ui-mixins-shell-integration`, based on `main@11260c5b0c39f01f3c83643830b41f9600b57c08`) · 2026-12-04 `MOD-11` ShellIntegrationMixin extraction.
+**Version authority:** root `__init__.py`. Latest public release: `1.4.15`; internal stabilization: `1.4.15.30`.
 **Release:** `v1.5.0` campaign `CANCELLED`; `NOT RELEASED`; promotion `NOT AUTHORIZED`.
 
 ## Current engineering state
@@ -11,7 +11,7 @@
   - `T-15` (`STAB-W2-04` `v1.4.15.18` + `STAB-W2-04b` `v1.4.15.19`): `QA-VERIFIED / CLOSED` on Windows 11 (`M-1`, `M-2`, `M-3`, `M-5` `PASS` on `v1.4.15.18` @ `b9d716c1`; `M-4a/M-4b` `PASS` on `v1.4.15.19` @ `568bdb6f`; archived in [ISSUE_HISTORY.md](docs/archive/ISSUE_HISTORY.md)).
   - `T-08b` (`MAP-043`): remains `ACTIVE` (`M-3..M-5 PASS`; `M-1/M-2 NOT PASS`, tied to post-freeze `T-08` ribbon redesign). `MAP-045` resolved; `MAP-046` dispositioned.
 - `T-16` remains `NOT-FOUND` (`NEEDS-REPRO` awaiting screenshot/log); prioritized UX/terminology proposals `T-17..T-22` remain logged in [ISSUES.md](docs/project/ISSUES.md).
-- **`DEF-10` modular decomposition:** active under `DEC-23` using behavior-preserving Strangler Fig PRs. `MOD-01`..`MOD-10` (`v1.4.15.20`..`.29`) extract UI foundations, widgets, common dialogs, MTL dialogs, XUAT dialogs, application chrome, panel/ribbon presentation, the Side Drawer, Speaker Jump / Speaker Autocomplete, and All Script / Continuous View presentation into `ui/` with legacy `misora.py` re-exports; `T-08` ribbon redesign remains separate.
+- **`DEF-10` modular decomposition:** active under `DEC-23` using behavior-preserving Strangler Fig PRs. `MOD-01`..`MOD-11` (`v1.4.15.20`..`.30`) extract UI foundations, widgets, common dialogs, MTL dialogs, XUAT dialogs, application chrome, panel/ribbon presentation, the Side Drawer, Speaker Jump / Speaker Autocomplete, All Script / Continuous View presentation, and OS/shell integration into `ui/` with legacy `misora.py` facade exports; `T-08` ribbon redesign remains separate.
 - Feature Freeze remains active; Wave 3 (`MAP-050..056`, `STAB-EXTRA-03`) remains verification-only under `DEC-20`.
 
 ## Verification snapshot (STAB-W2-04b)
@@ -22,6 +22,14 @@
 
 ## Context loading
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
+
+## MOD-11 verification status — NOT RUN / PENDING
+- Base: main@11260c5b0c39f01f3c83643830b41f9600b57c08 (v1.4.15.29); the exact seven-file allowlist is used. Exactly 27 OS/shell integration methods are now owned by ShellIntegrationMixin; drag/drop lifecycle cleanup remains called by retained MisoraApp teardown methods.
+- Legacy misora.py facade imports/constants remain in place. best_contrast_fg, safe_grab_release, MISORA_WORKSPACE_EXT, SCRIPT_DIR, CONFIG_PATH, and DEBUG_LOG_PATH use uncached invocation-time ui.legacy_seam resolution. All 5 dialog-local Tk variables retain master=dlg.
+- Added five headless MOD-11 regression tests; they were not executed in this authoring session. The pinned baseline has no _sync_external_editor_menu symbol; on_clear_external_editor retains the original _save_user_prefs(silent=True) and status-update behavior without adding a new call.
+- Windows 11 / Python 3.12 verification: NOT RUN / PENDING. Python compilation, AST/symtable, undefined-name / unused-import checks, and test execution remain for Gatekeeper/local verification; no PASS claim is made.
+- N-4 symbol-index regeneration and --check: NOT RUN / PENDING. The recursive indexer already includes ui/**/*.py; regenerate/check locally on Windows after checkout. docs/architecture/MISORA_SYMBOL_INDEX.md remains intentionally untouched.
+- Latest public release remains 1.4.15; internal stabilization is 1.4.15.30. v1.5.0 remains CANCELLED / NOT RELEASED; MOD-11 is not a public release.
 
 ## MOD-10 verification status
 - Scope is exactly seven files: `__init__.py`, `ui/mixins/__init__.py`, new `ui/mixins/all_script_view.py`, `misora.py`, new `tests/test_mod_10_ui_mixins_all_script_view_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. Existing tests and all forbidden paths remain untouched.
