@@ -12,6 +12,24 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.32] — 2026-12-04 (MOD-13 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the thirteenth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 20 Search & Find/Replace scope, bar visibility, background search worker, queue polling, results rendering/navigation, and pure compiled replacement-transform methods into ui/mixins/search_replace.py as SearchReplaceMixin.
+- Added SearchReplaceMixin to MisoraApp immediately before tk.Tk. Kept _highlight_dialogue_matches, _confirm_closed_files_for_op, _replace_box_preserving_segments, on_replace_next, on_replace_all, legacy facade imports/helpers, _TK_VAR_ATTRS, and teardown in misora.py.
+- Added five headless regression tests in tests/test_mod_13_ui_mixins_search_replace_extract.py; no existing tests or forbidden paths are changed. Exact changed-file allowlist: seven files — __init__.py, ui/mixins/__init__.py, new ui/mixins/search_replace.py, misora.py, new tests/test_mod_13_ui_mixins_search_replace_extract.py, PROJECT_STATE.md, and CHANGELOG.md.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/mixins/__init__.py`, `ui/mixins/search_replace.py`, `misora.py`, and `tests/test_mod_13_ui_mixins_search_replace_extract.py`; AST & `symtable` audit clean on `ui/mixins/search_replace.py` (`0` syntax errors, `0` undefined names, `0` unused runtime imports, `0` `misora` imports anywhere in the file, `0` module-level `resolve_legacy_*` calls, `0` `resolve_legacy_*` lines in `def` parameter lists, `0` `super()` calls, `0` `after_idle`/`after_cancel` calls, `0` `tk.*Var` instantiations, `0` `inject_box`/`undo_journal`/`_modified_boxes`/`save_bundle_story`/`write_atomic_utf8` references); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified across all 7 PR #17 paths.
+  - Discovered test cases: `713` (`708 + 5` in `tests/test_mod_13_ui_mixins_search_replace_extract.py`).
+  - Targeted 30-suite gate: `196` tests run (`196/196 PASS`, `0 SKIP / 0 FAIL / 0 ERROR`) across 5 isolated sub-batches — Sub-batch 1 (`66/66`: `test_mod_13_ui_mixins_search_replace_extract` `5/5` + `test_mod_12`..`test_mod_01`), Sub-batch 2 (`31/31`: `test_p3_s08_search_roots_focus`, `test_p3_s13_ribbon_shortcuts`, `test_p3_s14_toolbar_search_ui`, `test_s6_threading_decoupling`, `test_v15_s04_layout_drawer_controls`), Sub-batch 3 (`35/35`: `test_p3_s09_replace_all_backups`, `test_s5_bulk_replace_safety`, `test_s8b3_encoding_detection`, `test_stab_w1_01_multifile_replace_safety`), Sub-batch 4 (`29/29`: `test_stab_w1_02_singlefile_replace_undo`, `test_p3_s16_misora_workspace`, `test_v15_s01_stability_remediation`, `test_phase5_mtl_security_preview`), and Sub-batch 5 (`35/35`: `test_s4_view_model_sync`, `test_stab_w1_11_bundle_external_fingerprint`, `test_v15_s08_release_gate_stress`, `test_p3_s02_hygiene`).
+  - Bytecode audit: all direct commands invoked with `py -3.12 -B`; `pre_pyc_count=145`, `post_pyc_count=151` (`+6` `.pyc` written by `test_p3_s02_hygiene`'s internal `sys.executable` subprocess without `-B`).
+- N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regenerated and `--check`ed via `tools/generate_symbol_index.py` (`CHECK PASS`).
+- Latest public release remains 1.4.15; internal stabilization is 1.4.15.32. v1.5.0 remains CANCELLED / NOT RELEASED; this is not a public release.
+
 ## [1.4.15.31] — 2026-12-04 (MOD-12 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the twelfth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
