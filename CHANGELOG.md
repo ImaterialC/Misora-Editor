@@ -12,6 +12,23 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.30] — 2026-12-04 (MOD-11 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the eleventh DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 27 MisoraApp OS/shell integration methods into ui/mixins/shell_integration.py as ShellIntegrationMixin: native drag/drop safety and handlers, debug-log opener, external-editor/file-list context menu, Datamine launcher, Explorer folder openers, Paths dialog, and .unity3d association.
+- Updated MisoraApp to inherit ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, ShellIntegrationMixin, tk.Tk; retained the excluded force-open, folder-processing, debug-log-clear, About/Support, clipboard, document, and teardown methods in misora.py.
+- Preserved legacy facade imports/constants and dynamically resolve the requested host-patchable symbols/callables at invocation time through ui.legacy_seam. All 5 Tk variables retain master=dlg; teardown remains owned by MisoraApp.
+- Added five headless tests in tests/test_mod_11_ui_mixins_shell_integration_extract.py. The pinned baseline contains no _sync_external_editor_menu method or reference, so no such call was added to on_clear_external_editor; its original preference-save and status behavior is preserved.
+- Exact changed-file allowlist: __init__.py, ui/mixins/__init__.py, new ui/mixins/shell_integration.py, misora.py, new tests/test_mod_11_ui_mixins_shell_integration_extract.py, PROJECT_STATE.md, and CHANGELOG.md. Existing tests and all forbidden paths remain untouched.
+
+### Verification and Gatekeeper handoff — NOT RUN / PENDING
+- Windows 11 / Python 3.12 verification: NOT RUN / PENDING. The new tests, Python compilation, AST/symtable audit, undefined-name / unused-runtime-import audit, and Windows/Tk suites have not been executed in this API authoring session. No test PASS or runtime-verification claim is made.
+- N-4 symbol-index regeneration and tools/generate_symbol_index.py --check: NOT RUN / PENDING. The existing indexer recursively discovers ui/**/*.py; regenerate and check the symbol index locally after checkout. docs/architecture/MISORA_SYMBOL_INDEX.md is intentionally not changed.
+- GitHub blobs are written as UTF-8 LF text; all seven branch blobs will be fetched back for CR-byte validation. PROJECT_STATE.md is subject to the 15,360 UTF-8-byte cap and zero escaped-backtick check.
+- DO NOT MERGE. Leave this PR open for Gatekeeper audit and local Windows 11 / Python 3.12 verification.
+
 ## [1.4.15.29] — 2026-12-04 (MOD-10 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the tenth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
