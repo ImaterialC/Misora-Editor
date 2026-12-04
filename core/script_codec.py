@@ -212,10 +212,12 @@ def _parse_csif(lines: List[str], result: ParseResult) -> None:
         current_body_lines = []
 
     for line_idx, line in enumerate(lines):
-        # Check if line is a header
-        if line.startswith(HEADER_PREFIX):
+        # CSIF generators commonly indent directives. Ignore only leading
+        # horizontal whitespace for header recognition; body lines stay intact.
+        header_line = line.lstrip(" \t")
+        if header_line.startswith(HEADER_PREFIX):
             # Check for metadata header: @@!title, @@!subtitle, @@!summary
-            m_meta = META_HEADER_RE.match(line)
+            m_meta = META_HEADER_RE.match(header_line)
             if m_meta:
                 if seen_dialogue:
                     raise ValueError("Metadata headers (@@!) are only allowed before the first dialogue header.")
@@ -235,7 +237,7 @@ def _parse_csif(lines: List[str], result: ParseResult) -> None:
             flush_current()
 
             # Check for sparse header: @@#N|Speaker
-            m_sparse = SPARSE_HEADER_RE.match(line)
+            m_sparse = SPARSE_HEADER_RE.match(header_line)
             if m_sparse:
                 has_sparse = True
                 idx_str = m_sparse.group(1)
@@ -254,15 +256,15 @@ def _parse_csif(lines: List[str], result: ParseResult) -> None:
                     text="",
                     is_narration=is_narr,
                     index=idx_num,
-                    raw_header=line,
+                    raw_header=header_line,
                 )
-            elif line.startswith("@@#"):
+            elif header_line.startswith("@@#"):
                 # Malformed sparse header
-                raise ValueError(f"Invalid sparse header: {line}")
+                raise ValueError(f"Invalid sparse header: {header_line}")
             else:
                 has_non_sparse = True
                 # Standard header: @@Speaker or @@_ or @@
-                raw_sp = line[2:]
+                raw_sp = header_line[2:]
                 is_narr = (raw_sp == "_" or not raw_sp)
                 sp = "" if is_narr else sanitize_speaker(raw_sp)
                 current_block = DialogueBlock(
@@ -270,7 +272,7 @@ def _parse_csif(lines: List[str], result: ParseResult) -> None:
                     text="",
                     is_narration=is_narr,
                     index=None,
-                    raw_header=line,
+                    raw_header=header_line,
                 )
         else:
             # Body line: check for escaped header \@@

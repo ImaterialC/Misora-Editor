@@ -909,8 +909,40 @@ class ChromeMixin:
         if hasattr(self, "search_frame"):
             self.search_frame.pack_forget()
             self._search_bar_visible = False
-            target = self.txt_continuous if self.var_continuous_view.get() else self.txt_dialogue
-            target.focus_set()
+            continuous = bool(
+                getattr(self, "var_continuous_view", None)
+                and self.var_continuous_view.get()
+            )
+            current_doc = getattr(self, "current_doc", None)
+
+            if continuous and current_doc:
+                target = None
+                if not getattr(self, "is_box0_active", False):
+                    visible_cards = getattr(self, "_as_visible_cards", {})
+                    card = visible_cards.get(getattr(self, "current_box_idx", -1))
+                    card_text = getattr(card, "txt_body", None) if card is not None else None
+                    if card_text is not None:
+                        try:
+                            if card_text.winfo_exists() and card_text.winfo_viewable():
+                                target = card_text
+                        except Exception:
+                            target = None
+                if target is None:
+                    target = getattr(self, "cont_canvas", None)
+            elif current_doc and getattr(self, "is_box0_active", False):
+                target = getattr(self, "txt_box0_summary", None)
+            elif continuous:
+                # Plain-text documents use the legacy editable continuous widget.
+                target = getattr(self, "txt_continuous", None)
+            else:
+                target = getattr(self, "txt_dialogue", None)
+
+            if target is not None:
+                try:
+                    if not hasattr(target, "winfo_exists") or target.winfo_exists():
+                        target.focus_set()
+                except Exception:
+                    pass
 
     def _sync_edit_menu_states(self) -> None:
         """Dynamically update Undo/Redo labels and states in Edit menu."""

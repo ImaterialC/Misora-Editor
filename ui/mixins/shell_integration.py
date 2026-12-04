@@ -123,7 +123,7 @@ class ShellIntegrationMixin:
 
                             if dropped and not self._dnd_in_progress:
                                 self._dnd_in_progress = True
-                                self.after(50, self._handle_dropped_paths, dropped)
+                                self._dnd_after_job = self.after(50, self._handle_dropped_paths, dropped)
                             return 0
                     except Exception as cb_exc:
                         self.logger.exception("Drag & Drop WNDPROC error:", cb_exc)
@@ -302,6 +302,11 @@ class ShellIntegrationMixin:
 
     def _handle_dropped_paths(self, paths: List[Path]) -> None:
         """Process files or folders dropped onto the Misora window safely."""
+        if getattr(self, "_destroyed", False) or (
+            hasattr(self, "winfo_exists") and not self.winfo_exists()
+        ):
+            return
+        self._dnd_after_job = None
         _legacy_workspace_ext = resolve_legacy_symbol("MISORA_WORKSPACE_EXT", MISORA_WORKSPACE_EXT)
         self._dnd_in_progress = False  # reset early so crashes don't lock DnD
         try:
@@ -506,7 +511,19 @@ class ShellIntegrationMixin:
 
     def _launch_editor_on_file(self, exe: str, target_path: Path) -> None:
         """Launch an external editor on target_path, warning if unsaved in Misora."""
-        if target_path == self.current_file_path and self.is_dirty:
+        is_active_file = target_path == getattr(self, "current_file_path", None)
+        has_unsaved_changes = bool(is_active_file and getattr(self, "is_dirty", False))
+        open_documents = getattr(self, "open_documents", {})
+        matched_k = None
+        find_key = getattr(self, "_find_open_doc_key", None)
+        if callable(find_key):
+            matched_k = find_key(target_path)
+        elif target_path in open_documents:
+            matched_k = target_path
+        if not is_active_file and matched_k is not None:
+            has_unsaved_changes = bool(open_documents.get(matched_k, {}).get("dirty", False))
+
+        if has_unsaved_changes:
             warn = messagebox.askokcancel(
                 "Unsaved Changes",
                 f"'{target_path.name}' has unsaved changes in Misora.\nOpening in an external editor will show the version currently on disk.\nContinue?"
@@ -527,8 +544,29 @@ class ShellIntegrationMixin:
             self._launch_editor_on_file(app, target_path)
 
     def _copy_to_clipboard(self, text: str) -> None:
-        self.clipboard_clear()
-        self.clipboard_append(text)
+        safe_set = getattr(self, "safe_clipboard_set", None)
+        if callable(safe_set):
+            try:
+                copied = safe_set(text)
+            except tk.TclError:
+                copied = False
+        else:
+            try:
+                self.clipboard_clear()
+                self.clipboard_append(text)
+                copied = True
+            except tk.TclError:
+                copied = False
+
+        if copied is False:
+            message = "Clipboard copy failed."
+            if hasattr(self, "lbl_status"):
+                self.lbl_status.config(text=message)
+            show_toast = getattr(self, "show_toast", None)
+            if callable(show_toast):
+                show_toast("⚠ " + message)
+            return
+
         self.lbl_status.config(text=f"Copied to clipboard: {text}")
 
     def on_set_external_editor(self) -> None:
@@ -679,6 +717,7 @@ class ShellIntegrationMixin:
             candidates = [
                 proj_path / "Text",
                 proj_path if proj_path.name.lower() == "text" else None,
+                proj_path / "BepInEx" / "Translation" / "en" / "Text",
                 proj_path / "Translation" / "en" / "Text",
                 proj_path / "UserData" / "Text",
             ]
@@ -709,6 +748,7 @@ class ShellIntegrationMixin:
             candidates = [
                 proj_path / "RedirectedResources",
                 proj_path.parent / "RedirectedResources",
+                proj_path / "BepInEx" / "Translation" / "en" / "RedirectedResources",
                 proj_path / "Translation" / "en" / "RedirectedResources",
                 proj_path / "UserData" / "RedirectedResources",
                 proj_path / "Mods" / "RedirectedResources",
@@ -944,6 +984,12 @@ class ShellIntegrationMixin:
 
     def on_register_unity3d_association(self) -> None:
         """Register or verify .unity3d file association for current Windows user (#8)."""
+        if sys.platform != "win32":
+            messagebox.showinfo(
+                "Windows Only",
+                ".unity3d file association is available only on Windows.",
+            )
+            return
         _legacy_script_dir = resolve_legacy_symbol("SCRIPT_DIR", _DEFAULT_SCRIPT_DIR)
         bat_path = _legacy_script_dir / "misora.bat"
         if not bat_path.exists():
@@ -968,11 +1014,36 @@ class ShellIntegrationMixin:
                 )
                 if ans:
                     try:
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open\command")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle")
-                        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d")
+                        # Remove only Misora-owned ProgID keys. The shared .unity3d
+                        # extension key may contain other applications' OpenWithList.
+                        prog_id_keys = (
+                            r"Software\Classes\Misora.Unity3dBundle\shell\open\command",
+                            r"Software\Classes\Misora.Unity3dBundle\shell\open",
+                            r"Software\Classes\Misora.Unity3dBundle\shell",
+                            r"Software\Classes\Misora.Unity3dBundle",
+                        )
+                        for subkey in prog_id_keys:
+                            try:
+                                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, subkey)
+                            except FileNotFoundError:
+                                pass
+
+                        try:
+                            with winreg.OpenKey(
+                                winreg.HKEY_CURRENT_USER,
+                                r"Software\Classes\.unity3d",
+                                0,
+                                winreg.KEY_SET_VALUE,
+                            ) as extension_key:
+                                try:
+                                    extension_value, _ = winreg.QueryValueEx(extension_key, "")
+                                except FileNotFoundError:
+                                    extension_value = None
+                                if extension_value == "Misora.Unity3dBundle":
+                                    winreg.DeleteValue(extension_key, "")
+                        except FileNotFoundError:
+                            pass
+
                         self.show_toast("✓ Removed .unity3d file association")
                         messagebox.showinfo("Success", ".unity3d association removed successfully.")
                     except Exception as exc:
