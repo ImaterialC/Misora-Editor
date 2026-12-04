@@ -12,6 +12,21 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.28] — 2026-12-04 (MOD-09 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the ninth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 21 Speaker Jump and Speaker Autocomplete Popup methods from MisoraApp into ui/mixins/speaker_autocomplete.py as SpeakerAutocompleteMixin.
+- Updated MisoraApp to inherit (ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, tk.Tk); retained _get_monitor_work_area, speaker-assignment/attribute helpers, transactional speaker-edit and pin/root kernel methods, _TK_VAR_ATTRS, and teardown in misora.py.
+- Preserved call-time best_contrast_fg legacy resolution through ui.legacy_seam, all popup/listbox bindings, focus-out timer cancellation, deferred focus restoration, and _destroyed guards. Exported SpeakerAutocompleteMixin through ui.mixins.
+- Added five headless MOD-09 regression tests. Scope is exactly the seven allowlisted files; existing tests and all forbidden paths remain untouched.
+
+### Verification
+- Source-level allowlist and structural checks were performed while preparing the Git tree. This does not substitute for the target-platform test gate.
+- Windows 11 / Python 3.12 verification and N-4 symbol-index regeneration (tools/generate_symbol_index.py plus --check): NOT RUN / PENDING. Run both locally after checkout; no Windows result or regenerated symbol index is claimed here.
+- Latest public release remains 1.4.15; internal stabilization is 1.4.15.28. v1.5.0 remains CANCELLED / NOT RELEASED; this is not a public release.
+
 ## [1.4.15.27] — 2026-12-04 (MOD-08 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the eighth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
