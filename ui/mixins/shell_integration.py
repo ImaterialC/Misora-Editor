@@ -338,7 +338,7 @@ class ShellIntegrationMixin:
             # 1. Process dropped files
             if files:
                 misora_files = [f for f in files if f.suffix.lower() == _legacy_workspace_ext and f.stat().st_size > 0]
-                regular_files = [f for f in files if f.suffix.lower() != MISORA_WORKSPACE_EXT]
+                regular_files = [f for f in files if f.suffix.lower() != _legacy_workspace_ext]
                 if misora_files:
                     self.open_project(misora_files[0])
                 files = regular_files

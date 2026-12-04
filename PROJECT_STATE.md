@@ -23,13 +23,12 @@
 ## Context loading
 Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Load only the one topic ledger selected by the router; do not bulk-load project history.
 
-## MOD-11 verification status — NOT RUN / PENDING
-- Base: main@11260c5b0c39f01f3c83643830b41f9600b57c08 (v1.4.15.29); the exact seven-file allowlist is used. Exactly 27 OS/shell integration methods are now owned by ShellIntegrationMixin; drag/drop lifecycle cleanup remains called by retained MisoraApp teardown methods.
-- Legacy misora.py facade imports/constants remain in place. best_contrast_fg, safe_grab_release, MISORA_WORKSPACE_EXT, SCRIPT_DIR, CONFIG_PATH, and DEBUG_LOG_PATH use uncached invocation-time ui.legacy_seam resolution. All 5 dialog-local Tk variables retain master=dlg.
-- Added five headless MOD-11 regression tests; they were not executed in this authoring session. The pinned baseline has no _sync_external_editor_menu symbol; on_clear_external_editor retains the original _save_user_prefs(silent=True) and status-update behavior without adding a new call.
-- Windows 11 / Python 3.12 verification: NOT RUN / PENDING. Python compilation, AST/symtable, undefined-name / unused-import checks, and test execution remain for Gatekeeper/local verification; no PASS claim is made.
-- N-4 symbol-index regeneration and --check: NOT RUN / PENDING. The recursive indexer already includes ui/**/*.py; regenerate/check locally on Windows after checkout. docs/architecture/MISORA_SYMBOL_INDEX.md remains intentionally untouched.
-- Latest public release remains 1.4.15; internal stabilization is 1.4.15.30. v1.5.0 remains CANCELLED / NOT RELEASED; MOD-11 is not a public release.
+## MOD-11 verification status
+- Scope is exactly seven files: `__init__.py`, `ui/mixins/__init__.py`, new `ui/mixins/shell_integration.py`, `misora.py`, new `tests/test_mod_11_ui_mixins_shell_integration_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. Existing tests and all forbidden paths remain untouched.
+- Extracted exactly 27 OS/shell integration methods into `ShellIntegrationMixin` (`ui/mixins/shell_integration.py`); `MisoraApp` inherits `(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, ShellIntegrationMixin, tk.Tk)`. Force-open, `_process_opened_folder`, debug-log-clear, `on_about`/`on_support_me`, clipboard, document, and teardown methods remain in `misora.py`; `_sync_external_editor_menu` lives in `ChromeMixin` (extracted in `MOD-06` as a menu `postcommand`) and was not called by `on_clear_external_editor` in baseline.
+- Gatekeeper 1-line seam fix in `ui/mixins/shell_integration.py`: updated `_handle_dropped_paths` (`regular_files` comprehension) to use `_legacy_workspace_ext` alongside `misora_files`. All 5 dialog-local Tk variables retain `master=dlg`. Added five headless MOD-11 regression tests (`5/5 PASS`; no `tk.Tk()` created).
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`): `175/175 PASS` across 26 suites (`56/56` + `33/33` + `47/47` + `39/39`; `0 SKIP / 0 FAIL / 0 ERROR`), `703` discovered tests, BOM-safe `compile()` + AST/`symtable` pass, `0` new `.pyc` (`145 == 145`). N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration & `--check` will run immediately after Commit 1 (clean indexed Python tree). Full suite breakdown remains in `CHANGELOG.md`.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.30`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; MOD-11 is not a public release.
 
 ## MOD-10 verification status
 - Scope is exactly seven files: `__init__.py`, `ui/mixins/__init__.py`, new `ui/mixins/all_script_view.py`, `misora.py`, new `tests/test_mod_10_ui_mixins_all_script_view_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. Existing tests and all forbidden paths remain untouched.
