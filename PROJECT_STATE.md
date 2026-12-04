@@ -26,8 +26,8 @@ Read [AGENTS.md](AGENTS.md) and [Context Router](docs/ai/CONTEXT_ROUTER.md). Loa
 ## MOD-10 verification status
 - Scope is exactly seven files: `__init__.py`, `ui/mixins/__init__.py`, new `ui/mixins/all_script_view.py`, `misora.py`, new `tests/test_mod_10_ui_mixins_all_script_view_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`. Existing tests and all forbidden paths remain untouched.
 - Extracted exactly 55 All Script / Continuous View / multi-box selection presentation methods into `AllScriptViewMixin`; moved `_AllScriptPoolCard` and `_AllScriptBox0Card` as widget classes and retained their `misora.py` exports by object identity. `_highlight_dialogue_matches`, gutter/pixel-ruler methods, transactional edit paths, `_get_box_uid`, `_TK_VAR_ATTRS`, and teardown remain in `misora.py`.
-- Routed the specified legacy card classes, contrast helper, NGUI tag pattern, and box UID helper through call-time `ui.legacy_seam` lookups. Added five headless MOD-10 regression tests; execution is NOT RUN / PENDING.
-- Windows 11 / Python 3.12 verification: NOT RUN / PENDING. N-4 symbol index regeneration and `--check`: NOT RUN / PENDING; regenerate locally after checkout. The generated symbol index is intentionally unchanged in this PR.
+- Routed the specified legacy card classes, contrast helper, NGUI tag pattern, and box UID helper through call-time `ui.legacy_seam` lookups. Added five headless MOD-10 regression tests (`5/5 PASS`; no `tk.Tk()` created).
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`): `169/169 PASS` across 25 suites (`51/51` + `37/37` + `35/35` + `46/46`; `0 SKIP / 0 FAIL / 0 ERROR`), `698` discovered tests, BOM-safe `compile()` + AST/`symtable` pass, `0` new `.pyc` (`145 == 145`); N-4 symbol index regenerated and `--check`ed via `tools/generate_symbol_index.py` (`CHECK PASS`). Full suite breakdown remains in `CHANGELOG.md`.
 - Latest public release remains `1.4.15`; internal stabilization is `1.4.15.29`. `v1.5.0` remains CANCELLED / NOT RELEASED; MOD-10 is not a public release.
 
 ## MOD-09 verification status
