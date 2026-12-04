@@ -7,6 +7,7 @@ from .speaker_autocomplete import SpeakerAutocompleteMixin
 from .all_script_view import AllScriptViewMixin, _AllScriptPoolCard, _AllScriptBox0Card
 from .shell_integration import ShellIntegrationMixin
 from .mtl_drawer import MtlDrawerMixin
+from .search_replace import SearchReplaceMixin
 
 __all__ = [
     "ChromeMixin",
@@ -20,4 +21,5 @@ __all__ = [
     "_AllScriptBox0Card",
     "ShellIntegrationMixin",
     "MtlDrawerMixin",
+    "SearchReplaceMixin",
 ]

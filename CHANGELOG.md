@@ -12,6 +12,20 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.32] — 2026-12-04 (MOD-13 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the thirteenth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 20 Search & Find/Replace scope, bar visibility, background search worker, queue polling, results rendering/navigation, and pure compiled replacement-transform methods into ui/mixins/search_replace.py as SearchReplaceMixin.
+- Added SearchReplaceMixin to MisoraApp immediately before tk.Tk. Kept _highlight_dialogue_matches, _confirm_closed_files_for_op, _replace_box_preserving_segments, on_replace_next, on_replace_all, legacy facade imports/helpers, _TK_VAR_ATTRS, and teardown in misora.py.
+- Added five headless regression tests in tests/test_mod_13_ui_mixins_search_replace_extract.py; no existing tests or forbidden paths are changed. Exact changed-file allowlist: seven files — __init__.py, ui/mixins/__init__.py, new ui/mixins/search_replace.py, misora.py, new tests/test_mod_13_ui_mixins_search_replace_extract.py, PROJECT_STATE.md, and CHANGELOG.md.
+
+### Verification
+- Windows 11 / Python 3.12 verification: NOT RUN / PENDING. The five new headless regression tests and runtime/test-suite gates have not been executed in the target environment.
+- N-4 symbol-index regeneration and --check: NOT RUN / PENDING; regenerate locally on Windows after checkout. docs/architecture/MISORA_SYMBOL_INDEX.md is intentionally untouched in this PR.
+- All seven changed Git blobs are authored as UTF-8 pure LF (zero carriage-return bytes).
+- Latest public release remains 1.4.15; internal stabilization is 1.4.15.32. v1.5.0 remains CANCELLED / NOT RELEASED; this is not a public release.
 ## [1.4.15.31] — 2026-12-04 (MOD-12 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the twelfth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
