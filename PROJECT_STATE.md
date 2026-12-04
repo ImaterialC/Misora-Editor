@@ -10,7 +10,7 @@
 - DEF-10 modular decomposition remains active under DEC-23 using behavior-preserving Strangler Fig PRs. MOD-01..MOD-12 (v1.4.15.20..v1.4.15.31) separate UI foundations, widgets, dialogs, panels, drawers, autocomplete, All Script presentation, and shell integration from the monolith. Feature Freeze remains active; no new features or UI redesigns are in scope.
 
 ## Verification snapshot
-- Pinned main@26f9edcd309384e3247882938b7319d4bc5478fa baseline reports 703 discovered tests; this is not a post-MOD-12 result.
+- Discovered: `708` test cases (`703 + 5` in `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`); this is not a pass count.
 - The historical broad test run was limited by the Windows GDI bitmap allocation ceiling; rerun the target Windows 11 / Python 3.12 gate before treating the snapshot as verified.
 - Read AGENTS.md and the Context Router; load only the relevant topic ledger.
 
@@ -18,8 +18,8 @@
 - Exact scope: eight files — __init__.py, ui/mixins/__init__.py, new ui/mixins/mtl_drawer.py, misora.py, new tests/test_mod_12_ui_mixins_mtl_drawer_extract.py, the authorized MOD-08 assertion update, PROJECT_STATE.md, and CHANGELOG.md.
 - Extracted 26 docked MTL Drawer presentation/cache/scratchpad/UI-thread queue-polling methods plus four class constants into MtlDrawerMixin. MisoraApp places the mixin immediately before tk.Tk.
 - AST/undo mutation, worker-pool, F8 single-box, modal-launcher/kernel methods remain in misora.py. Legacy facade imports, _ORIG_TRANSLATE_ASYNC, _get_box_uid, _hash_mtl_source, _TK_VAR_ATTRS, and teardown remain host-owned.
-- Five headless MOD-12 tests are added; test execution, syntax/AST/symbol-table validation, and targeted regression execution are NOT RUN / PENDING.
-- Windows 11 / Python 3.12 verification is NOT RUN / PENDING. N-4 symbol-index regeneration and --check are NOT RUN / PENDING; run locally after checkout. Do not merge pending Gatekeeper audit.
+- Gatekeeper Stage-2b test-stub fix in `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`: supplied `_MTL_GLOBE_URLS=MtlDrawerMixin._MTL_GLOBE_URLS` on `globe_app` in `test_03`.
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`): `212/212 PASS` across 32 suites (`61/61` + `30/30` + `44/44` + `46/46` + `31/31`; `0 SKIP / 0 FAIL / 0 ERROR`), `708` discovered tests, BOM-safe `compile()` + AST/`symtable` pass, `0` new `.pyc` (`145 == 145`). N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regenerated and `--check`ed via `tools/generate_symbol_index.py` (`CHECK PASS`).
 - Hash fallback parity follows the pinned baseline and existing MTL dialog helper: surrounding whitespace is stripped before SHA-256.
 
 ## MOD-11 verification status

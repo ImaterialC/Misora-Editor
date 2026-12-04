@@ -376,6 +376,7 @@ class TestMod12UIMixinsMtlDrawerExtract(unittest.TestCase):
 
         opened = []
         globe_app = SimpleNamespace(
+            _MTL_GLOBE_URLS=MtlDrawerMixin._MTL_GLOBE_URLS,
             _get_mtl_drawer_active_box=lambda: None,
             safe_clipboard_set=lambda _text: True,
             show_toast=lambda _message, **_kwargs: None,
