@@ -38,7 +38,7 @@ Windows 11 / Python 3.12.10 targeted verification recorded: **196/196 PASS** acr
 ## Version map
 
 - Latest public release: **1.4.15**.
-- Internal stabilization: **1.4.15.20 through 1.4.15.32** for MOD-01..MOD-13. These are project-internal increments, not public releases or SemVer patch releases.
+- Internal stabilization: **1.4.15.1 through 1.4.15.19** for STAB-W0..W2, followed by **1.4.15.20 through 1.4.15.32** for MOD-01..MOD-13. These are project-internal increments, not public releases or SemVer patch releases.
 - `v1.5.0`: CANCELLED / NOT RELEASED / promotion not authorized.
 - Docs-only commits do not increment the internal code version (DEC-16).
 

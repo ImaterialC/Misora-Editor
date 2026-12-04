@@ -13,7 +13,7 @@
 | S11c Undo after XUAT import | Verify Ctrl+Z after Import from XUAT following a Quick Edit change. | Current build, before/after state and undo stack behavior. |
 | S11d Q-08 | Verify Synopsis Undo/Redo after Import from XUAT. | Current build, Box 0 metadata values before/after undo and redo. |
 | S11d Q-11 | Verify the DeepL Globe check on the DeepL card and while Box 0 is active. | Current build, engine configuration, Box 0 state, UI result and logs. |
-| Import from XUAT smoke test | Exercise import using `BepInEx\\Translation\\en\\Text` or the Project Lead-approved real layout. | Non-sensitive fixture/path description, current build, import counts, warnings and resulting state. |
+| Import from XUAT smoke test | Exercise import using `BepInEx\Translation\en\Text` or the Project Lead-approved real layout. | Non-sensitive fixture/path description, current build, import counts, warnings and resulting state. |
 | Q-04.1.2 / Q-04.1.3 | Obtain Project Lead reproduction/confirmation for the legacy reports. | Original report and explicit reproduced / not reproduced decision. |
 
 ## Sign-off contract

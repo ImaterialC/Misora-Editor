@@ -110,6 +110,7 @@ Misora-Editor/
 │   ├── architecture/        # Ownership map and generated symbol index
 │   ├── specs/               # Technical contracts
 │   ├── project/             # Bugs, features, QA, decisions and milestones
+│   ├── research/            # Dated audits and research provenance
 │   └── archive/             # Historical closures and immutable snapshots
 ├── tests/                   # Core, UI, lifecycle, serialization and extraction regressions
 ├── tools/                   # Read-only development tools

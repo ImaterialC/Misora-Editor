@@ -8,7 +8,7 @@ Choose the smallest authoritative context for the task. Normal startup cost is `
 | 0 | Always | `AGENTS.md`, `PROJECT_STATE.md` |
 | 1 | Select one topic | Architecture, technical spec, bugs, features, manual QA, decisions, test debt, deferrals, roadmap, milestones |
 | 2 | After narrowing | Exact source slices + smallest relevant tests |
-| 3 | Opt-in only | `CHANGELOG.md`, `docs/archive/**`, large research/audit provenance, ENV-01 migration map |
+| 3 | Opt-in only | `CHANGELOG.md`, `docs/archive/**`, [ENV01_MIGRATION_MAP.md](ENV01_MIGRATION_MAP.md), large research/audit provenance |
 | Generated navigation | Only when locating symbols | `docs/architecture/MISORA_SYMBOL_INDEX.md` |
 
 ## Task routing
@@ -28,6 +28,7 @@ Choose the smallest authoritative context for the task. Normal startup cost is `
 | Find an exact symbol | [MISORA_SYMBOL_INDEX.md](../architecture/MISORA_SYMBOL_INDEX.md) | Open exact source; index does not prove reachability |
 | Closed bug / historical retraction | [ISSUE_HISTORY.md](../archive/ISSUE_HISTORY.md) | One relevant archival record only |
 | Original plans / pre-ENV01 chronology | [HISTORY_INDEX.md](../archive/HISTORY_INDEX.md) | One referenced archive only |
+| ENV-01 migration provenance (Tier 3 / opt-in only) | [ENV01_MIGRATION_MAP.md](ENV01_MIGRATION_MAP.md) | Historical migration map only; load only when an ENV-01 migration question requires it |
 
 `ISSUES.md` and `OPEN_ISSUES.md` are navigation indexes. Do not load them in addition to the selected topic ledger unless you need their links.
 
