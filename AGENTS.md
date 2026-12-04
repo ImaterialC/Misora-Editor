@@ -1,31 +1,56 @@
 # Agent Operating Contract
 
-## Context budget
-1. Read `PROJECT_STATE.md` and `docs/ai/CONTEXT_ROUTER.md`.
-2. Load only the single topic document selected by the router. Load a second only when a concrete dependency requires it.
-3. Never bulk-load `CHANGELOG.md`, audit ledgers, symbol indexes, or archives.
+This contract applies to every coding agent (web, desktop, IDE, or local PC). Do not assume the runtime has loaded repository guidance automatically.
 
-## Authority
-- Working-tree source + relevant tests establish implementation behavior. Technical specs describe contracts; `DECISIONS.md` records binding choices.
-- The symbol index is navigation only. Archives are provenance, never current authority.
-- Evidence and lifecycle are separate. Repetition is not confirmation.
-- A backlog/deferred item is not implementation authorization. Follow the active user-approved scope/charter.
+## Start here — strict context budget
+1. Read `PROJECT_STATE.md` and `docs/ai/CONTEXT_ROUTER.md`.
+2. Load exactly one topic document selected by the router. Load another only when a concrete dependency requires it.
+3. After narrowing the task, inspect the relevant live source and the smallest relevant tests.
+4. Never bulk-load `CHANGELOG.md`, `docs/archive/**`, audit ledgers, or the generated symbol index.
+
+## Authority and freshness
+- The checked-out source and executable tests establish current behavior. A document is a map or recorded contract, not proof that code still matches it.
+- `docs/specs/TECHNICAL_SPEC.md` describes behavior contracts; `docs/project/DECISIONS.md` contains binding Project Lead decisions.
+- `docs/architecture/ARCHITECTURE.md` describes module ownership. Verify the relevant imports, class MRO, and method definition in source before editing.
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is generated navigation only. It does not prove reachability, ownership, test coverage, or dead code.
+- Root `__init__.py` is the internal code-version authority. The public release version is separate; see `PROJECT_STATE.md`.
+- Evidence and lifecycle are separate. Repeated text is not confirmation.
+
+## Work classification — do not mix the ledgers
+- Active defects and regressions belong in `docs/project/BUGS.md`.
+- Requested or proposed capabilities/UX changes belong in `docs/project/FEATURES.md`.
+- Manual checks not yet signed off belong in `docs/project/MANUAL_QA.md`.
+- Completed engineering work belongs in `docs/project/MILESTONES.md`.
+- A resolved bug leaves the active bug ledger and is recorded in `docs/archive/ISSUE_HISTORY.md`; do not keep resurfacing it unless new evidence shows a regression.
+- Decisions, technical contracts, test debt, deferrals, and research each retain their own canonical files. `ISSUES.md` and `OPEN_ISSUES.md` are indexes, not duplicate ledgers.
 
 ## Scope and safety
-- Edit only paths explicitly authorized for the current task.
-- Protect user data, untracked/ignored files, fixtures, and backups. Never `reset --hard`, `clean`, blanket-checkout, or discard unrelated work.
-- Never rewrite verbatim archives or historical source snapshots. Add a separately authored note instead.
-- Do not invent missing fixtures, definitions, QA results, or test outcomes.
+- A backlog item, milestone, old plan, or previous agent's suggestion is not implementation authorization. Follow the current user's explicit scope and the applicable Project Lead decision/charter.
+- Edit only paths within the authorized task. Preserve user data, untracked/ignored files, fixtures, and backups.
+- Never use destructive blanket operations such as `reset --hard`, `clean`, blanket checkout, or discard unrelated work.
+- Never rewrite verbatim archives or historical source snapshots. Add a separately authored current note instead.
+- Do not invent missing fixtures, definitions, reproductions, QA results, or test outcomes.
 
-## Technical changes
-- Before changing code, load the relevant section of [Technical Specification](docs/specs/TECHNICAL_SPEC.md), then verify the actual source and narrow tests.
-- Preserve the one-`Tk()` / `Toplevel(parent=...)` lifecycle, model/undo/persistence contracts, worker/UI-thread boundary, serialization, and security invariants.
-- Do not claim tests passed unless executed. Record exact commands, counts, blockers, and environment.
+## Misora architecture boundaries
+- Keep one `tk.Tk()` root: `MisoraApp`. Dialogs use `Toplevel(parent=...)`.
+- The current `MisoraApp` mixin order and module ownership are recorded in `docs/architecture/ARCHITECTURE.md`. Preserve the order unless an approved architectural task changes it.
+- Extracted `ui/` modules must not import `misora` at module scope. Use the existing late-binding compatibility seam where legacy monkey-patching must remain observable.
+- Keep AST/model mutation, undo transaction kernels, persistence, and disk-writing operations in their established core/host owners. UI extraction is not permission to move behavior or redesign it.
+- Workers never call Tk or mutate documents/undo state. Capture immutable snapshots and marshal results to the UI thread.
+- Preserve serialization, XUAT identity/encoding, bundle atomic-save, security, and lifecycle contracts in the Technical Specification.
 
-## Documentation
-- Give each fact/record one canonical home; elsewhere link by ID/path instead of duplicating prose.
-- Keep `PROJECT_STATE.md` and this file small. Topic detail belongs in routed ledgers.
-- Keep closed bugs, research/audit findings, test debt, deferrals, milestones, decisions, and technical specifications separate.
+## Implementation and verification
+- Before changing code, read only the relevant section of `docs/specs/TECHNICAL_SPEC.md`, then verify the actual symbols and focused tests.
+- Do not claim tests passed unless executed on the stated environment. Record exact command, environment, pass/skip/fail/error counts, and any blocker.
+- A discovery count is not a pass count. A targeted green run is not proof that the full suite passed.
+- Regenerate the symbol index only when indexed Python source changes; run both the generator and its `--check` mode. Do not hand-edit the generated index.
+
+## Documentation maintenance
+- Give every fact one canonical home. Other documents link to its ID/path instead of copying its details.
+- Keep `PROJECT_STATE.md` and this file compact. Put module detail in Architecture; backlog detail in Bugs/Features/Manual QA; completed work in Milestones.
+- On a status change, update the canonical ledger and remove the stale active entry. Record resolved bugs in the history archive, not the active bug list.
+- Date and pin evidence to a commit/version. Distinguish historical observation from fresh reproduction.
+- Documentation-only changes do not increment the internal code version.
 
 ## Delivery
-Report branch/PR, changed paths, checks actually run, limitations, and rollback. No version increment for docs-only changes.
+Report the branch/PR, changed paths, checks actually run, limitations, and rollback. Keep code changes out of a documentation-only scope.

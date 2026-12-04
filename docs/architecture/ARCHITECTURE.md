@@ -1,0 +1,78 @@
+# Misora — Architecture & Module Ownership Map
+
+**Baseline:** `main@586e77ab4c27823f79f2208566128ad644483f4d` · internal `1.4.15.32`.
+**Purpose:** answer "where does this behavior belong?" This is a routing map, not a replacement for reading source. Verify current definitions and callers before editing.
+
+## Runtime composition
+
+- Entry point: `misora.py`. It owns the application host and constructs `MisoraApp`.
+- Exactly one `tk.Tk()` root exists: `MisoraApp`. Dialogs are parented `Toplevel` windows.
+- Current class order:
+  ```python
+  class MisoraApp(
+      ChromeMixin,
+      PanelsMixin,
+      SideDrawerMixin,
+      SpeakerAutocompleteMixin,
+      AllScriptViewMixin,
+      ShellIntegrationMixin,
+      MtlDrawerMixin,
+      SearchReplaceMixin,
+      tk.Tk,
+  ):
+      ...
+  ```
+- Keep this order stable unless a scoped architecture change explicitly updates the MRO and its regression tests. Mixin order affects method resolution.
+
+## Package ownership
+
+| Area | Canonical path | Owns / use for |
+|---|---|---|
+| Application host | `misora.py` | `MisoraApp`, root lifecycle, app wiring, command routing, remaining document/edit kernels, undo orchestration, save/inject flows, host-owned compatibility symbols |
+| Core engine | `core/` | Story AST and record identity, binary bundle IO, search engine, CSIF codec, workspace persistence, undo journal, XUAT synchronization/index/cleanup, MTL engine, encoding, security, logging, word wrap |
+| UI foundations | `ui/geometry.py`, `ui/theme_utils.py` | Display/DPI geometry, monitor work areas, theme palettes and WCAG contrast helpers |
+| UI widgets | `ui/widgets.py` | ToolTip, color picker, progress-task objects/manager, tooltip factory |
+| Common dialogs | `ui/dialogs/common.py` | Shared modal-grab helper, project diff, support, script-paste preview, auto-word-wrap dialogs |
+| MTL dialogs | `ui/dialogs/mtl.py` | MTL settings, AI prompt settings, translator assistant, batch translation dialogs |
+| XUAT dialogs | `ui/dialogs/xuat.py` | Import-from-XUAT and XUAT cleanup dialogs plus their scan snapshots |
+| UI compatibility seam | `ui/legacy_seam.py` | Call-time lookup of host symbols/callables so extracted modules can preserve old `misora.*` monkey-patch behavior without a module-scope import cycle |
+| Assets | `assets/` | Icons, splash, preview frames, visual assets |
+| Tests | `tests/` | Unit, serialization, lifecycle, UI integration, stabilization and MOD extraction regression suites |
+| Dev tools | `tools/` | Read-only tooling; `generate_symbol_index.py` builds/checks the AST navigation index |
+
+## Extracted UI modules — MOD-01 through MOD-13
+
+| MOD | Module(s) | Responsibility |
+|---|---|---|
+| 01 | `ui/geometry.py`, `ui/theme_utils.py` | Pure display geometry/DPI and theme/WCAG helpers |
+| 02 | `ui/widgets.py` | ToolTip, NGUI color picker, progress task manager |
+| 03 | `ui/dialogs/common.py` | Shared dialog helpers and common dialogs |
+| 04 | `ui/dialogs/mtl.py` | MTL and AI dialogs |
+| 05 | `ui/dialogs/xuat.py` | XUAT import and cleanup dialogs |
+| 06 | `ui/mixins/chrome.py` | `ChromeMixin` and `_ReplaceRowProxy` |
+| 07 | `ui/mixins/panels.py` | Main panels, ribbon and panel-presentation helpers |
+| 08 | `ui/mixins/side_drawer.py` | Side Drawer, visibility/pin/tab handlers, NGUI glossary data |
+| 09 | `ui/mixins/speaker_autocomplete.py` | Speaker jump, popup autocomplete and focus restoration |
+| 10 | `ui/mixins/all_script_view.py` | All Script / continuous presentation and pooled card widgets |
+| 11 | `ui/mixins/shell_integration.py` | OS/shell integration and dropped/opened path handling |
+| 12 | `ui/mixins/mtl_drawer.py` | Docked MTL Drawer presentation, cache, scratchpad and UI-thread queue polling |
+| 13 | `ui/mixins/search_replace.py` | Find/Replace UI, scope resolution, search worker/queue, results/navigation and compiled replacement transform |
+
+The MOD sequence is complete and merged. PR and version references are in [MILESTONES.md](../project/MILESTONES.md). Detailed historical extraction notes are in the corresponding PRs / `CHANGELOG.md`; do not load all of them for ordinary coding.
+
+## Compatibility and dependency rules
+
+1. `misora.py` directly imports/re-exports extracted names. Preserve object identity and import compatibility unless a new scope deliberately retires it.
+2. Extracted `ui/` modules must not import `misora` at module scope. Where legacy tests or callers patch `misora.<name>`, resolve the host name at call time through `ui.legacy_seam.resolve_legacy_symbol()` or `resolve_legacy_callable()`.
+3. `ui/legacy_seam.py` intentionally does not cache host lookups. Do not replace it with a top-level import or stale cached alias.
+4. `ui/geometry.py` imports `sys` and `ctypes` as modules and resolves platform/Win32 attributes dynamically. This preserves legacy patch interception.
+5. A UI mixin may own presentation/event wiring, but it does not thereby own the underlying AST mutation, undo transaction, persistence, or disk-write kernel. Read the method's callers and side effects before moving code.
+6. Keep Tk calls on the UI thread. Workers consume immutable snapshots and return results through queues; queue polling and widget updates remain on Tk's thread.
+7. Update this file when module ownership or MRO changes. Regenerate `MISORA_SYMBOL_INDEX.md` only when indexed Python source changes; never edit the generated file manually.
+
+## Fast source-navigation hints
+
+- Start with `MisoraApp` and imports at the top of `misora.py` to understand host composition.
+- Search the generated [symbol index](MISORA_SYMBOL_INDEX.md) for exact names, then open the defining source file.
+- Follow `core/` for data/model/IO semantics; follow `ui/` for presentation, dialogs and event handlers.
+- Read the smallest matching MOD test (for extraction seams) and the behavior test that covers the feature. A MOD test proves extraction/compatibility constraints, not the entire feature contract.
