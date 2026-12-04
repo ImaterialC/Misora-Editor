@@ -408,7 +408,7 @@ class MtlDrawerMixin:
         if body is None or not body.winfo_exists():
             return
         for child in list(body.winfo_children()):
-            child.destroy()
+            _destroy_mtl_drawer_child(child)
         self._mtl_drawer_cards.clear()
 
         t = self.theme
