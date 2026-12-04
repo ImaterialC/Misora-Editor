@@ -165,7 +165,10 @@ class SearchReplaceExtractionTests(unittest.TestCase):
 
         for name in ("__init__", "__new__", "__init_subclass__", "destroy"):
             self.assertNotIn(name, SearchReplaceMixin.__dict__)
-        own_names = set(SearchReplaceMixin.__dict__)
+        own_names = {
+            name for name in SearchReplaceMixin.__dict__
+            if not name.startswith("__")
+        }
         for tk_type in (tk.Tk, tk.Misc, tk.Wm):
             self.assertTrue(own_names.isdisjoint(set(vars(tk_type))), tk_type.__name__)
 
@@ -297,6 +300,20 @@ class SearchReplaceExtractionTests(unittest.TestCase):
             fn = _method_node(source_tree, "SearchReplaceMixin", method_name)
             for symbol in symbols:
                 self.assertFalse(raw_call(fn, symbol), (method_name, symbol))
+
+        project_path_fn = _method_node(source_tree, "SearchReplaceMixin", "_get_project_display_path")
+        self.assertFalse(any(
+            isinstance(node, ast.Name) and node.id == "SCRIPT_DIR"
+            for node in ast.walk(project_path_fn)
+        ))
+        worker_fn = _method_node(source_tree, "SearchReplaceMixin", "_run_background_search")
+        legacy_queue_calls = [
+            node for node in ast.walk(worker_fn)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_legacy_put_queue_cancellable"
+        ]
+        self.assertEqual(len(legacy_queue_calls), 3)
 
         self.assertEqual(search_replace._DEFAULT_SCRIPT_DIR, misora.SCRIPT_DIR)
 
