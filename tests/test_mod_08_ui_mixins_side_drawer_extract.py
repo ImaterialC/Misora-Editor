@@ -112,9 +112,11 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
         self.assertEqual(len(callables), 22)
         self.assertEqual(callables, set(SIDE_DRAWER_METHODS))
 
-        for name in ("_apply_theme_and_fonts_live", "_apply_styles", "_insert_text_wrapper", "_build_mtl_tab"):
+        for name in ("_apply_theme_and_fonts_live", "_apply_styles", "_insert_text_wrapper"):
             self.assertIn(name, misora.MisoraApp.__dict__)
             self.assertNotIn(name, SideDrawerMixin.__dict__)
+        self.assertNotIn("_build_mtl_tab", SideDrawerMixin.__dict__)
+        self.assertTrue(hasattr(misora.MisoraApp, "_build_mtl_tab"))
 
         def callable_names(cls: type) -> set[str]:
             return {

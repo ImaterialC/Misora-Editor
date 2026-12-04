@@ -12,6 +12,26 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.31] — 2026-12-04 (MOD-12 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the twelfth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 26 docked MTL Drawer presentation, cache, scratchpad, and UI-thread queue-polling methods plus four class constants into ui/mixins/mtl_drawer.py as MtlDrawerMixin.
+- Updated MisoraApp MRO to (ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, ShellIntegrationMixin, MtlDrawerMixin, tk.Tk).
+- Kept AST/undo mutation, worker-pool, F8 single-box, and modal-launcher/kernel methods in misora.py, including _on_mtl_drawer_apply_engine, _cancel_mtl_all_batch, all apply/translate paths, on_translate_current_box, _poll_mtl_queue, settings launchers, _get_box_uid, _hash_mtl_source, legacy facade imports, _ORIG_TRANSLATE_ASYNC, _TK_VAR_ATTRS, and teardown.
+- Added five headless regression tests in `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`. Updated only the authorized MOD-08 assertion block to recognize `_build_mtl_tab` through `MtlDrawerMixin`.
+- Gatekeeper Stage-2b test-stub fix in `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`: added `_MTL_GLOBE_URLS=MtlDrawerMixin._MTL_GLOBE_URLS` to `globe_app` in `test_03_legacy_seam_and_behavioral_interception`.
+- Exact changed-file allowlist: `__init__.py`, `ui/mixins/__init__.py`, new `ui/mixins/mtl_drawer.py`, `misora.py`, new `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`, `tests/test_mod_08_ui_mixins_side_drawer_extract.py` (authorized assertion update only), `PROJECT_STATE.md`, and `CHANGELOG.md`.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/mixins/__init__.py`, `ui/mixins/mtl_drawer.py`, `misora.py`, `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`, and `tests/test_mod_08_ui_mixins_side_drawer_extract.py`; AST & `symtable` audit clean on `ui/mixins/mtl_drawer.py` (`0` syntax errors, `0` undefined names, `0` unused runtime imports, `0` `misora` imports anywhere in the file, `0` module-level `resolve_legacy_*` calls, `0` `resolve_legacy_*` lines in `def` parameter lists, `0` `super()` calls inside `MtlDrawerMixin`, `0` `after_idle`/`after_cancel` calls, `0` `inject_box`/`undo_journal`/`_modified_boxes` references); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified across all changed paths.
+  - Discovered test cases: `708` (`703 + 5` in `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`).
+  - Targeted 32-suite gate: `212` tests run (`212/212 PASS`, `0 SKIP / 0 FAIL / 0 ERROR`) across 5 isolated sub-batches — Sub-batch 1 (`61/61`: `test_mod_12_ui_mixins_mtl_drawer_extract` `5/5`, `test_mod_11_ui_mixins_shell_integration_extract` `5/5`, `test_mod_10_ui_mixins_all_script_view_extract` `5/5`, `test_mod_09_ui_mixins_speaker_autocomplete_extract` `5/5`, `test_mod_08_ui_mixins_side_drawer_extract` `5/5`, `test_mod_07_ui_mixins_panels_extract` `5/5`, `test_mod_06_ui_mixins_chrome_extract` `5/5`, `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`30/30`: `test_p3_s20_mtl_drawer_dialogue`, `test_p3_s21_mtl_drawer_all_script`, `test_p3_s11_mtl_threading`, `test_s6_threading_decoupling`, `test_phase5_mtl_security_preview`), Sub-batch 3 (`44/44`: `test_stab_w0_02_teardown_lifecycle`, `test_stab_w0_03_timer_dialog_hygiene`, `test_stab_w1_08_state_undo_lifecycle_safety`, `test_stab_w1_10_batch_rawbytes_mock_deepcopy`, `test_p3_s12_lifecycle_security`), Sub-batch 4 (`46/46`: `test_v15_s04_layout_drawer_controls`, `test_v15_s01_stability_remediation`, `test_v15_s08_release_gate_stress`, `test_v15_s09_core_fixes_54d`, `test_v15_s11d_import_ux_productivity`), and Sub-batch 5 (`31/31`: `test_v15_s11e_polish_splash_menu_tooltips`, `test_p3_s13_ribbon_shortcuts`, `test_p3_s22_import_xuat`, `test_p3_s23_dead_code_cleanup`, `test_s8a_dialog_grab_safety`); `post_pyc_count == pre_pyc_count` (`145`).
+- N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regenerated and `--check`ed via `tools/generate_symbol_index.py` (`CHECK PASS`).
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.31`. `v1.5.0` remains CANCELLED / NOT RELEASED; this is not a public release.
+
 ## [1.4.15.30] — 2026-12-04 (MOD-11 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the eleventh DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
