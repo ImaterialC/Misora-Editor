@@ -7,17 +7,17 @@
 ## Current engineering state
 - Stabilization Wave 0 and Wave 1: complete.
 - Stabilization Wave 2: T-03, T-08a, and T-15 remain QA-verified; T-08b remains active pending the separate ribbon redesign. T-16 remains NOT-FOUND / NEEDS-REPRO; T-17..T-22 remain logged.
-- DEF-10 modular decomposition remains active under DEC-23 using behavior-preserving Strangler Fig PRs. MOD-01..MOD-13 (v1.4.15.20..v1.4.15.32) separate UI foundations, widgets, dialogs, panels, drawers, autocomplete, All Script presentation, and shell integration from the monolith. Feature Freeze remains active; no new features or UI redesigns are in scope.
+- DEF-10 modular decomposition remains active under DEC-23 using behavior-preserving Strangler Fig PRs. MOD-01..MOD-13 (v1.4.15.20..v1.4.15.32) separate UI foundations, widgets, dialogs, panels, drawers, autocomplete, All Script presentation, shell integration, MTL Drawer, and Search/Find-Replace from the monolith. Feature Freeze remains active; no new features or UI redesigns are in scope.
 
 ## Verification snapshot
-- Discovered: `708` test cases (`703 + 5` in `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`); this is not a pass count.
+- Discovered: `713` test cases (`708 + 5` in `tests/test_mod_13_ui_mixins_search_replace_extract.py`); this is not a pass count.
 - The historical broad test run was limited by the Windows GDI bitmap allocation ceiling; rerun the target Windows 11 / Python 3.12 gate before treating the snapshot as verified.
 - Read AGENTS.md and the Context Router; load only the relevant topic ledger.
 
 ## MOD-13 verification status
 - Extracted exactly 20 Search & Find/Replace scope, UI visibility, background search, queue polling, results rendering/navigation, and compiled replacement-transform methods into SearchReplaceMixin. MisoraApp keeps the dialogue highlighter, closed-file confirmation, all AST/Undo/Disk-mutating Replace kernels, compatibility facade imports/helpers, Tk variable registry, and teardown.
 - Scope is exactly seven files: __init__.py, ui/mixins/__init__.py, new ui/mixins/search_replace.py, misora.py, new tests/test_mod_13_ui_mixins_search_replace_extract.py, PROJECT_STATE.md, and CHANGELOG.md. No existing tests or forbidden paths are changed.
-- Windows 11 / Python 3.12 verification: NOT RUN / PENDING. N-4 symbol-index regeneration: NOT RUN / PENDING; regenerate locally after checkout.
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`): `196/196 PASS` across 30 suites (`66/66` + `31/31` + `35/35` + `29/29` + `35/35`; `0 SKIP / 0 FAIL / 0 ERROR`), `713` discovered tests, BOM-safe `compile()` + AST/`symtable` pass, `pre_pyc_count=145`, `post_pyc_count=151` (`+6` `.pyc` written by `test_p3_s02_hygiene` internal `sys.executable` subprocess without `-B`). N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regenerated and `--check`ed via `tools/generate_symbol_index.py` (`CHECK PASS`).
 - Latest public release remains 1.4.15; internal stabilization is 1.4.15.32. v1.5.0 remains CANCELLED / NOT RELEASED; MOD-13 is not a public release.
 
 ## MOD-12 verification status
