@@ -9,16 +9,13 @@
 - Module responsibilities and compatibility boundaries: [Architecture Map](docs/architecture/ARCHITECTURE.md).
 
 ## BUGFIX-W1B verification snapshot
-- Environment: Linux sandbox, Python 3.13.5; all test commands used `-B -W error::SyntaxWarning`. New regressions are headless and use `MisoraApp.__new__`; no Tk root or Toplevel is constructed by the new suite.
-- Failing-first checks against the unpatched snapshot reproduced: Replace segment helper rejected `count=1` (`TypeError`); project Replace All used manual roots and lacked excluded-XUAT filtering; Save looked up the open-document cache using the raw current path; a mid-batch Undo failure left an earlier successful delta applied.
-- BOM-safe in-memory compile (`encoding="utf-8-sig"`): **3/3 PASS** for `__init__.py`, `misora.py`, and `tests/test_bugfix_w1b_replace_undo_save_kernel.py`.
-- `tests.test_bugfix_w1b_replace_undo_save_kernel`: **7/7 PASS**.
-- `tests.test_bugfix_w1a_core_data_safety`: **5/5 PASS**.
-- All 13 `tests.test_mod_*` suites: **66/66 PASS**.
-- Existing contract batch (the nine mandated suites plus `tests.test_s2_dirty_contract`) under Xvfb: **83/83 PASS, 3 SKIP** after excluding the single Windows-specific `test_guard_2_open_doc_key_normalizer`; the unfiltered 84-case run had that one expected POSIX `os.path.normcase()` mismatch (Linux is case-sensitive). No existing test files were changed.
-- This is a focused regression gate, not a claim that the complete repository test suite was run.
-- Exact changed-file allowlist: `__init__.py`, `misora.py`, `tests/test_bugfix_w1b_replace_undo_save_kernel.py`, `PROJECT_STATE.md`, and `CHANGELOG.md` only. GitHub blobs are required to be pure LF.
-- **Windows 11 / Python 3.12.10 full targeted Tk/GUI gate: NOT RUN / PENDING.** **N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration and `--check`: NOT RUN / PENDING.** Both remain Gatekeeper/local verification tasks; this PR does not claim either result.
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) & `ast.parse()`: **3/3 PASS** (`__init__.py`, `misora.py`, `tests/test_bugfix_w1b_replace_undo_save_kernel.py`).
+  - Gatekeeper Stage-2b test-only fix: updated `tests/test_bugfix_w1b_replace_undo_save_kernel.py` (lines 241, 307, 332) to use `app.undo_journal._get_state(str(app.current_file_path))` for Windows `os.path.normcase` path normalization.
+  - Discovery `countTestCases()`: **`725`**. Targeted 29-suite sequential gate: **`177/177 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) — Sub-batch 1 (**`78/78`**), Sub-batch 2 (**`42/42`**, confirming `test_guard_2_open_doc_key_normalizer` PASS on Windows), Sub-batch 3 (**`36/36`**), Sub-batch 4 (**`21/21`**).
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`). N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regenerated & verified (`--check`: `CHECK PASS`).
+- **Prior PR sandbox (Linux / Python 3.13.5):** failing-first probes reproduced all four W1B defects; headless W1B (`7/7`), W1A (`5/5`), `test_mod_*` (`66/66`), and Xvfb contract batch (`83/83 PASS, 3 SKIP` excluding Windows-only `test_guard_2_open_doc_key_normalizer`) passed. Focused regression gate only, not full-suite run.
+- Changed-file allowlist: `__init__.py`, `misora.py`, `tests/test_bugfix_w1b_replace_undo_save_kernel.py`, `PROJECT_STATE.md`, `CHANGELOG.md`, and `docs/architecture/MISORA_SYMBOL_INDEX.md` (N-4).
 
 ## Active work state
 - Feature Freeze remains active. A backlog entry is not implementation approval.

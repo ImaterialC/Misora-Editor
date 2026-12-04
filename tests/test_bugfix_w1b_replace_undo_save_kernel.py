@@ -238,7 +238,7 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
             app.on_replace_next()
             self.assertEqual(len(app.current_doc.boxes[0].segs), 2)
             self.assertEqual([misora.game_to_xuat(s.text) for s in app.current_doc.boxes[0].segs], ["Alpha Zeta", "Beta Gamma"])
-            operation = app.undo_journal._file_states[str(app.current_file_path)].undo_stack[-1]
+            operation = app.undo_journal._get_state(str(app.current_file_path)).undo_stack[-1]
             delta = operation.deltas[0]
             self.assertIsInstance(delta, BoxEditDelta)
             self.assertEqual(delta.old_seg_texts, ["Alpha Beta", "Beta Gamma"])
@@ -304,7 +304,7 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
                         self.assertEqual(state["first"], 0 if action == "redo" else 1)
                         self.assertEqual(calls[-1], ("first", action == "redo", False))
                         restore.assert_called_once()
-                        journal_state = app.undo_journal._file_states[str(app.current_file_path)]
+                        journal_state = app.undo_journal._get_state(str(app.current_file_path))
                         if action == "redo":
                             self.assertEqual(journal_state.redo_stack[-1].label, "two-delta operation")
                         else:
@@ -329,7 +329,7 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
                     restore = app._restore_failed_undo_op = Mock(wraps=app._restore_failed_undo_op)
                     getattr(app, "on_redo" if action == "redo" else "on_undo")()
                     restore.assert_not_called()
-                    journal_state = app.undo_journal._file_states[str(app.current_file_path)]
+                    journal_state = app.undo_journal._get_state(str(app.current_file_path))
                     # pop_undo/pop_redo leaves the half-applied op on the opposite
                     # stack; the failure guard must not transfer it back again.
                     if action == "undo":
