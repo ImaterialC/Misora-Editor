@@ -5,6 +5,7 @@ from .panels import PanelsMixin
 from .side_drawer import SideDrawerMixin, NGUI_GLOSSARY_ITEMS
 from .speaker_autocomplete import SpeakerAutocompleteMixin
 from .all_script_view import AllScriptViewMixin, _AllScriptPoolCard, _AllScriptBox0Card
+from .shell_integration import ShellIntegrationMixin
 
 __all__ = [
     "ChromeMixin",
@@ -16,4 +17,5 @@ __all__ = [
     "NGUI_GLOSSARY_ITEMS",
     "_AllScriptPoolCard",
     "_AllScriptBox0Card",
+    "ShellIntegrationMixin",
 ]
