@@ -241,6 +241,8 @@ class MasterUndoJournal:
             if (
                 isinstance(delta, BoxEditDelta)
                 and state.undo_stack
+                and state.revision != state.saved_revision
+                and not state.redo_stack
                 and len(state.undo_stack[-1].deltas) == 1
                 and isinstance(state.undo_stack[-1].deltas[0], BoxEditDelta)
             ):

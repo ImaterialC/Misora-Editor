@@ -817,12 +817,22 @@ def _write_per_source_archive(
     block_text = src_nl.join([hdr] + list(raw_lines)) + src_nl
 
     lp_arch = _to_long_path(archive_path)
+    expected_archive_text = block_text
     if lp_arch.is_file() and lp_arch.stat().st_size > 0:
         existing_bytes = lp_arch.read_bytes()
         # Verify existing archive compatibility; never emit a duplicate BOM mid-file (Guardrail 3)
         existing_dec = detect_encoding_and_decode(existing_bytes)
+        src_enc_norm = src_enc.lower().replace("_", "-")
+        existing_enc_norm = existing_dec.encoding.lower().replace("_", "-")
+        ascii_cp932_existing_ok = (
+            src_enc_norm == "cp932"
+            and existing_enc_norm == "utf-8"
+            and existing_bytes.isascii()
+            and not existing_dec.has_bom
+            and existing_bytes.decode("cp932") == existing_dec.text
+        )
         if (
-            existing_dec.encoding.lower().replace("_", "-") != src_enc.lower().replace("_", "-")
+            (existing_enc_norm != src_enc_norm and not ascii_cp932_existing_ok)
             or bool(existing_dec.has_bom) != src_bom
         ):
             raise ArchiveTargetError(
@@ -831,19 +841,30 @@ def _write_per_source_archive(
             )
         nl_bytes = src_nl.encode(src_enc)
         sep_bytes = b""
-        if not existing_bytes.endswith(nl_bytes):
-            # Also check generic LF/CR byte endings in source encoding
-            if not (existing_bytes.endswith(b"\n") or existing_bytes.endswith(b"\r")):
-                sep_bytes = nl_bytes
+        sep_text = ""
+        if not existing_dec.text.endswith(("\n", "\r")):
+            sep_bytes = nl_bytes
+            sep_text = src_nl
         chunk_bytes = encode_with_metadata(block_text, encoding=src_enc, has_bom=False, newline=src_nl)
         data = existing_bytes + sep_bytes + chunk_bytes
+        expected_archive_text = existing_dec.text + sep_text + block_text
     else:
         data = encode_with_metadata(block_text, encoding=src_enc, has_bom=src_bom, newline=src_nl)
 
     def _verify(raw: bytes) -> None:
         check_dec = detect_encoding_and_decode(raw)
-        if check_dec.encoding.lower().replace("_", "-") != src_enc.lower().replace("_", "-"):
-            raise ValueError(f"Archive encoding mismatch: expected {src_enc}, got {check_dec.encoding}")
+        src_enc_norm = src_enc.lower().replace("_", "-")
+        check_enc_norm = check_dec.encoding.lower().replace("_", "-")
+        if check_enc_norm != src_enc_norm:
+            ascii_cp932_ok = (
+                src_enc_norm == "cp932"
+                and check_enc_norm == "utf-8"
+                and raw.isascii()
+                and not check_dec.has_bom
+                and raw.decode("cp932") == expected_archive_text
+            )
+            if not ascii_cp932_ok:
+                raise ValueError(f"Archive encoding mismatch: expected {src_enc}, got {check_dec.encoding}")
         if bool(check_dec.has_bom) != src_bom:
             raise ValueError(f"Archive BOM mismatch: expected {src_bom}, got {check_dec.has_bom}")
         if bom_bytes and raw.count(bom_bytes) > 1 and src_enc.lower().replace("_", "-") == "utf-8":
@@ -1008,8 +1029,18 @@ def execute_cleanup(
 
             def _verify_source_tmp(raw_tmp: bytes) -> None:
                 check_dec = detect_encoding_and_decode(raw_tmp)
-                if check_dec.encoding.lower().replace("_", "-") != dec.encoding.lower().replace("_", "-"):
-                    raise ValueError(f"Encoding verification failed for {src_path.name}")
+                orig_enc_norm = dec.encoding.lower().replace("_", "-")
+                check_enc_norm = check_dec.encoding.lower().replace("_", "-")
+                if check_enc_norm != orig_enc_norm:
+                    ascii_cp932_ok = (
+                        orig_enc_norm == "cp932"
+                        and check_enc_norm == "utf-8"
+                        and raw_tmp.isascii()
+                        and not check_dec.has_bom
+                        and raw_tmp.decode("cp932") == updated_text
+                    )
+                    if not ascii_cp932_ok:
+                        raise ValueError(f"Encoding verification failed for {src_path.name}")
                 if bool(check_dec.has_bom) != bool(dec.has_bom):
                     raise ValueError(f"BOM verification failed for {src_path.name}")
                 if per_file_validator is not None:

@@ -7,6 +7,27 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.33] — 2026-12-05 (BUGFIX-W1A — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **CON-06:** Prevent `MasterUndoJournal.record()` from coalescing across a saved revision or a non-empty redo stack, preserving dirty-state tracking, the saved text's Undo boundary, and normal rapid-typing coalescing.
+- **CON-04:** Reuse `set_box_kind()`'s canonical neighbor-breaker logic when a print box changes to a different non-empty speaker matching an adjacent print box. Same-speaker text edits do not add redundant breakers or collapse multi-segment boxes.
+- **CON-05:** Accept strict CP932 verification for empty/ASCII-only output only when bytes are ASCII, BOM-free, and decode exactly to the expected text; apply the same guard to per-source archive verification. Detect archive trailing EOLs from decoded text so UTF-16 byte order cannot cause false positives or duplicate separators.
+- Added `tests/test_bugfix_w1a_core_data_safety.py`, a pure-Python headless `unittest` suite with no Tk root or Toplevel.
+
+### Linux / Python 3.13.5 verification
+- BOM-safe in-memory `compile()` passed for `__init__.py`, `core/undo_journal.py`, `core/story_ast.py`, `core/xuat_cleanup.py`, and the new test module (**5/5 PASS**).
+- `python3 -B -W error::SyntaxWarning -m unittest -v tests.test_bugfix_w1a_core_data_safety`: **7/7 PASS**.
+- Selected headless regression checks: **13/13 PASS** — 8 core-focused tests from `tests.test_p3_s03_binary_v2` and 5 core-focused tests from `tests.test_p3_s04_ast_mutations`. The Tk-dependent S03 probe 6 and S04 probe 3 were excluded.
+- `tests.test_v15_s07_xuat_cleanup_archive` and `tests.test_s8b3_encoding_detection` were **NOT RUN** because their test setup constructs `MisoraApp` / Tk and this sandbox has no available X server (`DISPLAY=:0`, unavailable). These results are not represented as passing.
+- **NOT RUN / PENDING:** Windows 11 / Python 3.12.10 verification and N-4 regeneration/check of `docs/architecture/MISORA_SYMBOL_INDEX.md`.
+
+### Scope and release status
+- Seven-file allowlist only: `__init__.py`, three `core/` modules, the new headless regression module, `PROJECT_STATE.md`, and `CHANGELOG.md`. `MILESTONES.md`, `misora.py`, UI/assets/tools, existing tests, and the generated symbol index remain untouched.
+- Internal code version is `1.4.15.33`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
 ## [Unreleased]
 ### Documentation
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
@@ -653,7 +674,7 @@ This project uses a **project-specific four-part stabilization versioning** sche
   - Replaced per-candidate `tk.Frame`/`tk.Checkbutton`/`tk.Label` explosion with a single lightweight `ttk.Treeview` populated in bounded `80`-row `after()` batches while keeping execute/bulk controls disabled until batch insertion completes.
 - **`U-12` & `U-13` Unified Status-Bar Progress Controller & Cancellable Discovery (`misora.py`, `core/xuat_index.py`):**
   - Added `_ProgressTaskManager` on `MisoraApp` driving unified `self.status_progress_bar` (`self.progress_bar`) across **Project Search**, **Reload XUAT Translations**, and **XUAT Translation Archiving Scan**, with O(1) lock-protected `_latest_progress` coalescing, non-droppable `_lifecycle_queue`, priority-based concurrent task isolation, stale token rejection, and clean `shutdown()`.
-  - Replaced `rglob("*.txt")` in `core/xuat_index.py::build_xuat_index()` with iterative `os.walk()` checking `cancel_event` at every directory and file while stripping Windows `\\?\` prefixes from stored `Path` keys.
+  - Replaced `rglob("*.txt")` in `core/xuat_index.py::build_xuat_index()` with iterative `os.walk()` checking `cancel_event` at every directory and file while stripping Windows extended-length path prefixes from stored `Path` keys.
 - **Tests & Versioning (`__init__.py`, `tests/`):**
   - Bumped `__version__` to `"1.4.10"`. Added `tests/test_v15_s11_xuat_archiving_progress.py` (5 failing-first probes + 2 guards: `7/7` pass post-patch) and updated `tests/test_v15_s07_xuat_cleanup_archive.py` (`_wait_for_cleanup_scan`, `U-11`), `tests/test_p3_s22_import_xuat.py`, and `tests/test_v15_s06_tools_word_wrap.py` (`38/38` pass across S11, S07, S22, S06, and S8b1).
 
