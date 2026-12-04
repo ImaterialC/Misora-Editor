@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 def _fallback_get_box_uid(box: Any) -> Optional[int]:
-    """Mirror the legacy Box UID helper for standalone imports without misora."""
+    """Get runtime UID from a Box, falling back to its primary segment record UID (S06 / BUG-12)."""
     if box is None:
         return None
     uid = getattr(box, "uid", None)
@@ -43,7 +43,7 @@ def _destroy_mtl_drawer_child(widget: tk.Widget) -> None:
     widget_name = getattr(widget, "_name", None)
     if isinstance(children, dict) and widget_name in children:
         del children[widget_name]
-    tk.Misc.destroy(widget)
+    tk.BaseWidget.destroy(widget)
 
 
 class MtlDrawerMixin:
