@@ -12,6 +12,24 @@ This project uses a **project-specific four-part stabilization versioning** sche
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
 - Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
 
+## [1.4.15.31] — 2026-12-04 (MOD-12 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the twelfth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 26 docked MTL Drawer presentation, cache, scratchpad, and UI-thread queue-polling methods plus four class constants into ui/mixins/mtl_drawer.py as MtlDrawerMixin.
+- Updated MisoraApp MRO to (ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, ShellIntegrationMixin, MtlDrawerMixin, tk.Tk).
+- Kept AST/undo mutation, worker-pool, F8 single-box, and modal-launcher/kernel methods in misora.py, including _on_mtl_drawer_apply_engine, _cancel_mtl_all_batch, all apply/translate paths, on_translate_current_box, _poll_mtl_queue, settings launchers, _get_box_uid, _hash_mtl_source, legacy facade imports, _ORIG_TRANSLATE_ASYNC, _TK_VAR_ATTRS, and teardown.
+- Added five headless regression tests. Updated only the authorized MOD-08 assertion block to recognize _build_mtl_tab through MtlDrawerMixin.
+- Exact changed-file allowlist: __init__.py, ui/mixins/__init__.py, new ui/mixins/mtl_drawer.py, misora.py, new tests/test_mod_12_ui_mixins_mtl_drawer_extract.py, tests/test_mod_08_ui_mixins_side_drawer_extract.py (authorized assertion update only), PROJECT_STATE.md, and CHANGELOG.md.
+
+### Verification
+- Headless MOD-12 tests, syntax/AST/symbol-table checks, import/unused-name checks, and targeted regression gate: NOT RUN / PENDING.
+- Windows 11 / Python 3.12 verification: NOT RUN / PENDING; target-environment validation remains required.
+- N-4 docs/architecture/MISORA_SYMBOL_INDEX.md regeneration and --check: NOT RUN / PENDING; generated symbol index is intentionally not changed in this PR.
+- Pinned base reports 703 discovered tests; no post-change discovery or pass count is claimed.
+- Latest public release remains 1.4.15; internal stabilization candidate is 1.4.15.31. v1.5.0 remains CANCELLED / NOT RELEASED; this is not a public release.
+
 ## [1.4.15.30] — 2026-12-04 (MOD-11 — Internal Stabilization Patch, NOT a Public Release)
 
 > **Release authority note:** Project-specific four-part internal stabilization increment for the eleventh DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
