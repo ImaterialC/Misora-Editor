@@ -1,23 +1,45 @@
-# Milestone Index
+# Completed Milestones
 
-**Current code baseline:** `main@568bdb6fd2febfa0c31ee0355f96098ec4c92179` · `v1.4.15.19`.
-**Purpose:** status index only; detailed implementation and verification prose remains in [CHANGELOG.md](../../CHANGELOG.md).
+**Current baseline:** `main@586e77ab4c27823f79f2208566128ad644483f4d` · internal code `1.4.15.32` · 2026-12-04.
+**Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
 
-| Milestone | Status | Scope / outcome |
+## DEF-10 — UI modular decomposition
+
+**COMPLETE.** MOD-01 through MOD-13 are merged into `main`. The sequence extracted UI foundations, widgets, dialogs and eight application mixins while preserving the `MisoraApp` host and compatibility seams.
+
+| Milestone | Internal version | Merged PR | Extracted area |
+|---|---:|---:|---|
+| MOD-01 | 1.4.15.20 | [#5](https://github.com/ImaterialC/Misora-Editor/pull/5) | `ui/geometry.py`, `ui/theme_utils.py` — geometry/DPI and theme/WCAG helpers |
+| MOD-02 | 1.4.15.21 | [#6](https://github.com/ImaterialC/Misora-Editor/pull/6) | `ui/widgets.py` — ToolTip, color picker and progress manager |
+| MOD-03 | 1.4.15.22 | [#7](https://github.com/ImaterialC/Misora-Editor/pull/7) | `ui/dialogs/common.py` — common dialogs and modal helper |
+| MOD-04 | 1.4.15.23 | [#8](https://github.com/ImaterialC/Misora-Editor/pull/8) | `ui/dialogs/mtl.py` — MTL and AI dialogs |
+| MOD-05 | 1.4.15.24 | [#9](https://github.com/ImaterialC/Misora-Editor/pull/9) | `ui/dialogs/xuat.py` — XUAT import and cleanup dialogs |
+| MOD-06 | 1.4.15.25 | [#10](https://github.com/ImaterialC/Misora-Editor/pull/10) | `ui/mixins/chrome.py` — ChromeMixin and replace-row proxy |
+| MOD-07 | 1.4.15.26 | [#11](https://github.com/ImaterialC/Misora-Editor/pull/11) | `ui/mixins/panels.py` — main panels and ribbon presentation |
+| MOD-08 | 1.4.15.27 | [#12](https://github.com/ImaterialC/Misora-Editor/pull/12) | `ui/mixins/side_drawer.py` — Side Drawer and NGUI glossary |
+| MOD-09 | 1.4.15.28 | [#13](https://github.com/ImaterialC/Misora-Editor/pull/13) | `ui/mixins/speaker_autocomplete.py` — speaker jump/autocomplete |
+| MOD-10 | 1.4.15.29 | [#14](https://github.com/ImaterialC/Misora-Editor/pull/14) | `ui/mixins/all_script_view.py` — All Script presentation and pooled cards |
+| MOD-11 | 1.4.15.30 | [#15](https://github.com/ImaterialC/Misora-Editor/pull/15) | `ui/mixins/shell_integration.py` — OS/shell integration |
+| MOD-12 | 1.4.15.31 | [#16](https://github.com/ImaterialC/Misora-Editor/pull/16) | `ui/mixins/mtl_drawer.py` — docked MTL Drawer presentation/queue polling |
+| MOD-13 | 1.4.15.32 | [#17](https://github.com/ImaterialC/Misora-Editor/pull/17) | `ui/mixins/search_replace.py` — Search/Find-Replace presentation, worker and navigation |
+
+### MOD-13 verification snapshot
+
+Windows 11 / Python 3.12.10 targeted verification recorded: **196/196 PASS** across 30 suites, 0 skip / 0 fail / 0 error. Test discovery reported 713 cases. This is a targeted gate, not a claim that a single full-suite run passed all 713 tests. See [PR #17](https://github.com/ImaterialC/Misora-Editor/pull/17) and the current [Project State](../../PROJECT_STATE.md).
+
+## Earlier stabilization waves
+
+| Wave | Status | Outcome |
 |---|---|---|
-| STAB-W0-01..03 | COMPLETE | Test hygiene, Tk teardown/resource lifecycle, timer/worker lifecycle. |
-| STAB-W1-01..11 | COMPLETE | Replace/undo safety, AST identity, bundle fingerprints, XUAT encoding/sync, persistence and lifecycle hardening. |
-| STAB-W2-01..03 | CODE FIXES COMPLETE | `T-03` All Script active highlight; `T-08a` geometry/Win64 work-area; `T-08b` narrow/snap-half reachability; `MAP-045` resolved; `MAP-046` dispositioned. |
-| STAB-W2-04 / 04b | COMPLETE (`T-15` CLOSED) | `T-15` cross-file Box 0 metadata overwrite, `_selected_boxes` leak, `safe_clipboard_set` `bool` failure reporting, and `on_box_copy()` Box 0 scoping (`v1.4.15.18`–`1.4.15.19`, `9/9` TDD + Windows QA `M-1..M-5 PASS`); `T-16` audited `NOT-FOUND`. |
-| STAB-W2 Windows QA | `T-03`, `T-08a`, `T-15` CLOSED | `T-03`, `T-08a` (`v1.4.15.17`), and `T-15` (`v1.4.15.18`–`1.4.15.19`) closed; `T-08b` `M-3..M-5 PASS`, `M-1..M-2 NOT PASS` (tied to post-freeze `T-08` ribbon redesign). |
+| STAB-W0 | COMPLETE | Test hygiene, Tk teardown/resource lifecycle and timer/worker lifecycle fixes |
+| STAB-W1 | COMPLETE | Replace/undo safety, AST identity, bundle fingerprints, XUAT encoding/sync, persistence and lifecycle hardening |
+| STAB-W2 | PARTIAL | T-03, T-08a and T-15 closed after verification; T-08b remains active with M-1/M-2 not passed. T-16 remains report-only / needs reproduction. |
 
 ## Version map
-- Public release: `1.4.15`.
-- Internal stabilization: `1.4.15.1` through `1.4.15.19`; not SemVer and not public releases.
-- `v1.5.0`: cancelled / not released / promotion unauthorized.
-- Docs-only commits do not increment the internal code version (`DEC-16`).
 
-## History
-- Per-slice details: [CHANGELOG.md](../../CHANGELOG.md), load only the relevant version section.
-- Legacy S01-S24 / B1-B20 / BUG/FEAT/HYG chronology: [HISTORY_INDEX.md](../archive/HISTORY_INDEX.md), then one specific archived section.
-- Closed current-cycle issues (`T-01`, `T-02`, `T-03`, `T-04`, `T-08a`, `T-15`): [ISSUE_HISTORY.md](../archive/ISSUE_HISTORY.md).
+- Latest public release: **1.4.15**.
+- Internal stabilization: **1.4.15.1 through 1.4.15.19** for STAB-W0..W2, followed by **1.4.15.20 through 1.4.15.32** for MOD-01..MOD-13. These are project-internal increments, not public releases or SemVer patch releases.
+- `v1.5.0`: CANCELLED / NOT RELEASED / promotion not authorized.
+- Docs-only commits do not increment the internal code version (DEC-16).
+
+Historical issue and release detail is in [CHANGELOG.md](../../CHANGELOG.md) and [HISTORY_INDEX.md](../archive/HISTORY_INDEX.md). Load only the one relevant section.

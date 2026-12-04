@@ -1,152 +1,154 @@
+# Misora: Story Editor
+
 <p align="center">
   <img src="assets/banner.jpg" alt="Misora Banner" width="100%">
 </p>
-
-# Misora: Story Editor
 
 <p align="center">
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11+-blue.svg" alt="Python 3.11+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-pink.svg" alt="License: MIT"></a>
   <a href="https://github.com/K0lb3/UnityPy"><img src="https://img.shields.io/badge/UnityPy-1.20+-green.svg" alt="UnityPy"></a>
-  <img src="https://img.shields.io/badge/version-1.4.7-brightgreen.svg" alt="Version 1.4.7">
-  <img src="https://img.shields.io/badge/tests-413%20discovered-blue.svg" alt="413 Tests Discovered">
+  <img src="https://img.shields.io/badge/public%20version-1.4.15-brightgreen.svg" alt="Public version 1.4.15">
 </p>
 
-> *"A dedicated, zero-pipeline revision editor, multi-scope search engine, and interchange suite for Princess Connect! Re:Dive Unity3D story assets and XUAT translation dictionaries."*
+> A dedicated revision editor, multi-scope search engine, and interchange suite for Princess Connect! Re:Dive Unity3D story assets and XUAT translation dictionaries.
 
----
+## Overview
 
-## <img src="assets/icons/caravan_buddy_icon_118201.png" width="28" height="28" valign="middle"> Overview
+Misora opens compiled Unity3D story bundles (`.unity3d`) directly and presents story content through a Dialogue View, All Script View, and Raw Commands view. It also works with story text files and XUnity.AutoTranslator (XUAT) dictionaries.
 
-In *Princess Connect! Re:Dive*, story data is distributed in compiled Unity3D asset bundles (`.unity3d`). When proofreading or correcting translations after assets have already been packed into `BepInEx\Translation\en\RedirectedResources\story\...`, making revisions traditionally required a tedious, multi-step pipeline:
+Use **Ctrl+S** to save the `.misora` workspace session. Use **Ctrl+Shift+S** to save the active script or patch an opened bundle, subject to the relevant file type and save safeguards.
 
-1. Extract the `.unity3d` binary asset.
-2. Locate the specific script file and dialogue segment.
-3. Edit the text while carefully managing engine command tags.
-4. Repack the asset using separate command-line utilities.
+## Key features
 
-<img align="right" width="95" src="assets/misora_chibi.png" alt="Misora Chibi">
+### Bundle editing and data integrity
+- Open and edit supported `.unity3d` story bundles without a separate extract/repack workflow.
+- Save through verified temporary-file staging and atomic replacement safeguards.
+- Synchronize bundle corrections with matching XUAT text dictionaries when applicable.
+- Preserve text encoding and line-ending metadata; use strict decoding rather than silently replacing invalid bytes.
 
-**Misora** completely eliminates this pipeline. It loads `.unity3d` bundles directly into memory, exposes dialogue in a clean **Dialogue View** side-by-side with a **Raw Commands** pane, and allows you to save your `.misora` workspace (`Ctrl+S`) or patch the bundle / save script files in-place (`Ctrl+Shift+S`).
+### Story editing
+- Dialogue View presents player-facing dialogue without technical command cues.
+- All Script View (`Ctrl+Alt+C`) presents a chapter in a scrollable card flow.
+- Raw Commands View exposes the underlying engine command records and decoded arguments.
+- Box 0 supports chapter metadata and synopsis editing.
+- Translation Lock (`Ctrl+L`) protects selected boxes from supported bulk operations.
 
----
+### Interchange and search
+- Import/export Clean Story Interchange Format (CSIF).
+- Preview multi-line script paste before applying changes.
+- Search across supported file, folder, and project scopes.
+- Regex, Japanese Unicode normalization, result highlighting, and structured Replace All support translation workflows.
 
-## <img src="assets/icons/caravan_buddy_icon_100101.png" width="28" height="28" valign="middle"> Key Features
+### Translation, formatting, and safety
+- DeepL and local LLM translation integrations.
+- DPAPI credential protection on Windows and secret redaction in logs/diagnostic exports.
+- Shared NGUI tag handling, ruby/gradient formatting, and dialogue overflow indicators.
+- Workspace persistence, undo/redo, file-integrity safeguards, and window-geometry protections.
 
-### 1. Zero-Pipeline In-Place Repacking & Data Integrity
-* **Instant Patching**: Open any `.unity3d` story asset directly. Edit the dialogue text or speaker name and hit **Ctrl+Shift+S** (or **Ctrl+S** to save your `.misora` workspace session); Misora repacks the bundle in-memory with verified atomic same-directory `.tmp` staging, path ID verification, and byte-exact binary serialization (`>H` command IDs, base64 bit-inverted payloads).
-* **Bi-directional XUAT Sync**: When saving a bundle correction, Misora automatically locates and updates the matching community translation dictionary (`.txt`) under `Translation\en\Text\`, escaping newlines, preserving BOM/CRLF formatting, and creating automated `.bak` backups.
-* **Strict Text Encoding**: Multi-encoding engine with deterministic BOM detection (`UTF-8-SIG`, `UTF-16`) and strict CP932 / Windows-31J Japanese fallback without silent `errors="replace"` corruption.
-
-### 2. Dual-View Story Editor & All Script Flow
-* **Dialogue View (Clean Dialogue)**: Displays dialogue exactly as the player sees it in-game, uninterrupted by technical script cues for lip-sync (`lip_sync`), animations (`chara_anim`), camera pans, or voice cues (`voice`).
-* **All Script View (`Ctrl+Alt+C`)**: Read and edit entire story chapters seamlessly in a modern scrollable card flow, with synchronized live carets, real-time speaker badges, and Box 0 chapter metadata synopsis editing.
-* **Raw Commands View (Technical Records)**: Displays the full sequence of underlying engine command records with line markers and decoded arguments.
-* **Placeholder Insertion**: Insert `{playername}` with a single click or shortcut (**Ctrl+P**). Misora automatically maps `{playername}` $\leftrightarrow$ `{0}` between community dictionaries and the game engine.
-
-### 3. Clean Story Interchange Format (CSIF) & Paste Preview
-* **Interchange Codec**: Export and import scripts via universal CSIF format (`Ctrl+Shift+E` / `Ctrl+Shift+I`) with explicit narration (`@@_`), speaker markers (`@@Speaker`), metadata blocks (`@@!title`), and sparse 1-based addressing (`@@#N|Speaker`).
-* **Script Paste Preview**: Multi-line clipboard paste launches an interactive preview dialog displaying diffs, block counts, and speaker overrides before applying changes.
-* **Translation Lock (`Ctrl+L`)**: Mark proofread boxes with a lock badge `🔒` to protect them from batch machine translation, script paste overwrites, and multi-file replace operations.
-
-### 4. Advanced Multi-Scope Search & Replace
-* **Multi-Scope**: Search within active file, target folder, or across the whole project (`RedirectedResources` + `Text`).
-* **Structured Bundle Replace-All**: Decodes compressed UnityFS/LZ4 story assets on-the-fly, counting and replacing matches directly in dialogue boxes with full atomic backup snapshotting and transactional undo/redo rollback.
-* **Japanese Unicode Normalization**: Full NFKC grapheme cluster matching supporting half-width katakana (`ｶﾞ` $\leftrightarrow$ `ガ`), combining dakuten/handakuten (`か\u3099` $\leftrightarrow$ `が`), full-width punctuation, and whitespace insensitivity.
-* **Regex & Live Highlight**: Real-time search query highlighting with interactive results tree.
-
-### 5. Machine Translation, Security & Safety
-* **DeepL & Local LLM Integration**: Fast single-box and batch translation with rate-limiting delay and non-blocking background workers.
-* **DPAPI Credential Security**: API keys stored encrypted using Windows Data Protection API (`dpapi:...`); secrets automatically redacted from logs and diagnostic exports.
-* **NGUI Tag Engine & Pixel-Calibrated Rulers**: Single-source NGUI syntax highlighting, vertical hyphen gradient generation (`[c0-c1]`), ruby text (`[rub:...]`), and pixel-calibrated overflow rulers & inline/gutter highlights (50 digit-widths estimate / line 4+).
-* **Workspace & Geometry Safety**: Safe multi-folder drop notifications and virtual screen coordinate clamping to prevent off-screen window restoration.
-
----
-
-## <img src="assets/icons/caravan_buddy_icon_126401.png" width="28" height="28" valign="middle"> Keyboard Shortcuts
+## Keyboard shortcuts
 
 | Shortcut | Action | Description |
 | :--- | :--- | :--- |
-| **Ctrl + O** | Open File | Open a `.unity3d` bundle or `.txt` story script |
+| **Ctrl + O** | Open File | Open a `.unity3d` bundle or supported story text file |
 | **Ctrl + Shift + O** | Open Folder | Select a folder scope for multi-file search |
-| **Ctrl + S** | Save Project | Save `.misora` workspace session (open files, active box, view state, and stable locks; does not overwrite bundle/XUAT) |
-| **Ctrl + Shift + S** | Save File / Patch Bundle | Save active `.v2.txt`/`.txt` or repack `.unity3d` bundle in-place and sync to XUAT `.txt` |
+| **Ctrl + S** | Save Project | Save `.misora` workspace state; does not overwrite bundle/XUAT |
+| **Ctrl + Shift + S** | Save File / Patch Bundle | Save active script or repack an opened bundle |
 | **Ctrl + W** | Close File | Close active document with Save/Discard/Cancel prompts |
-| **Ctrl + Z** | Undo | Undo last operation with per-file revision tracking |
-| **Ctrl + Y** / **Ctrl + Shift + Z** | Redo | Redo last reverted operation |
-| **Ctrl + F** | Find | Open Find panel and focus search entry |
+| **Ctrl + Z** | Undo | Undo the last operation |
+| **Ctrl + Y** / **Ctrl + Shift + Z** | Redo | Redo the last reverted operation |
+| **Ctrl + F** | Find | Open Find panel |
 | **Ctrl + H** | Replace | Open Find & Replace panel |
-| **Ctrl + Shift + F** | Project Search | Switch search scope to whole project |
-| **Ctrl + P** | Insert Placeholder | Inserts `{playername}` at current cursor position |
-| **Ctrl + L** | Translation Lock | Toggle translation lock on active dialogue box |
-| **Ctrl + Shift + I** | Import Script | Import Clean Story Interchange Format (CSIF) script |
-| **Ctrl + Shift + E** | Export Script | Export story to CSIF text file |
-| **Ctrl + Alt + C** | All Script View | Switch to scrollable All Script flow view |
+| **Ctrl + Shift + F** | Project Search | Switch search scope to the project |
+| **Ctrl + P** | Insert Placeholder | Insert `{playername}` at the current cursor |
+| **Ctrl + L** | Translation Lock | Toggle translation lock on the active dialogue box |
+| **Ctrl + Shift + I** | Import Script | Import CSIF |
+| **Ctrl + Shift + E** | Export Script | Export CSIF |
+| **Ctrl + Alt + C** | All Script View | Switch to scrollable All Script flow |
 | **Ctrl + Alt + V** | Page View | Switch to single-box Dialogue view |
 | **Alt + Left** | Previous Box | Navigate to previous dialogue box |
 | **Alt + Right** | Next Box | Navigate to next dialogue box |
-| **Ctrl + G** | Go to Box | Jump to specific dialogue box index |
+| **Ctrl + G** | Go to Box | Jump to a dialogue box index |
 | **F5** | Reload File | Revert changes and reload active document from disk |
-| **Return (in Find)** | Search | Execute search across selected scope |
+| **Return (in Find)** | Search | Execute search across the selected scope |
 | **Escape** | Dismiss / Close | Close search panel, dialogs, or dropdowns |
 
----
+## Quickstart
 
-## <img src="assets/icons/caravan_buddy_icon_100201.png" width="28" height="28" valign="middle"> Quickstart
+### Requirements
+- Python 3.11 or newer; Python 3.12 is the documented launcher baseline.
+- Install dependencies:
 
-### Prerequisites
-* **Python 3.11+** installed (Python 3.12 recommended).
-* **Dependencies**: Install required packages:
   ```bash
   pip install -r requirements.txt
   ```
 
-### Launching Misora
-Double-click `misora.bat` in Windows Explorer, or run:
-```bash
+### Launch
+On Windows, double-click `misora.bat`, or run:
+
+```powershell
 py -3.12 misora.py
 ```
 
-You can also pass a file or folder path directly on the command line, or drag and drop a `.unity3d` file directly onto `misora.bat`:
-```bash
-misora.bat "C:\Gacha\PriconneRe-TL\src\BepInEx\Translation\en\RedirectedResources\story\data\9080155.unity3d"
-```
+You can pass a file or folder path to the launcher/application, or drop a supported file/folder onto `misora.bat`.
 
----
+## Project structure
 
-## <img src="assets/icons/caravan_buddy_icon_103601.png" width="28" height="28" valign="middle"> Project Structure
-
-```
+```text
 Misora-Editor/
-├── assets/                 # Icons, preview frames, splash artwork
-├── core/                   # Story AST/codec, bundle IO, workspace, search, undo, XUAT, MTL, security
+├── assets/                 # Icons, splash screens, preview frames and artwork
+├── core/                   # Story model, serialization, bundle IO, search, undo, XUAT, MTL, security
+├── ui/
+│   ├── geometry.py         # Display geometry and DPI helpers
+│   ├── theme_utils.py      # Theme palettes and contrast helpers
+│   ├── widgets.py          # Shared Tk widgets and progress manager
+│   ├── dialogs/             # Common, MTL, and XUAT dialogs
+│   ├── mixins/              # Eight MisoraApp UI mixins
+│   └── legacy_seam.py      # Late-bound compatibility lookups
 ├── docs/
-│   ├── ai/                 # Context router + migration provenance
-│   ├── architecture/       # Generated AST symbol index
-│   ├── specs/              # Current technical contracts
-│   ├── project/            # Issues, decisions, test debt, deferrals, roadmap, milestones, ledger index
-│   ├── research/           # Post-T-04 audit findings (MAP/CQ)
-│   └── archive/            # Closed issue history and immutable snapshots
-├── tests/                  # Core, UI, lifecycle, serialization, and stabilization suites
-├── tools/                  # Read-only symbol-index generator
-├── CHANGELOG.md            # Version/stabilization chronology
-├── PROJECT_STATE.md        # Compact current-state dashboard
-├── AGENTS.md               # AI operating contract
-├── README.md               # User-facing documentation
-└── misora.py               # Tkinter application entry point (current monolith)
+│   ├── ai/                  # Agent context router and migration provenance
+│   ├── architecture/        # Ownership map and generated symbol index
+│   ├── specs/               # Technical contracts
+│   ├── project/             # Bugs, features, QA, decisions and milestones
+│   ├── research/            # Dated audits and research provenance
+│   └── archive/             # Historical closures and immutable snapshots
+├── tests/                   # Core, UI, lifecycle, serialization and extraction regressions
+├── tools/                   # Read-only development tools
+├── AGENTS.md                # AI agent operating contract
+├── PROJECT_STATE.md         # Compact current-state dashboard
+├── CHANGELOG.md             # Historical chronology; do not bulk-load for tasks
+└── misora.py                # Tk entry point and MisoraApp host/composition
 ```
 
----
+## AI and engineering documentation
 
-## <img src="assets/icons/caravan_buddy_icon_132501.png" width="28" height="28" valign="middle"> Running Unit Tests
+Misora is developed with substantial AI-agent assistance. Web agents, desktop/PC agents, IDE copilots, and local agents should all follow the same repository contract.
 
-Run the full automated test suite:
-```bash
+Start with:
+1. [AGENTS.md](AGENTS.md) — operating rules and safe engineering boundaries.
+2. [PROJECT_STATE.md](PROJECT_STATE.md) — compact current baseline.
+3. [AI Context Router](docs/ai/CONTEXT_ROUTER.md) — chooses the one topic document relevant to the task.
+
+Then load only the relevant document:
+- [Architecture and module ownership](docs/architecture/ARCHITECTURE.md)
+- [Technical specification and invariants](docs/specs/TECHNICAL_SPEC.md)
+- [Active bugs](docs/project/BUGS.md)
+- [Feature and UX backlog](docs/project/FEATURES.md)
+- [Manual QA queue](docs/project/MANUAL_QA.md)
+- [Completed milestones](docs/project/MILESTONES.md)
+
+The generated [symbol index](docs/architecture/MISORA_SYMBOL_INDEX.md) is navigation only. Do not treat it as proof of runtime behavior or load it wholesale.
+
+## Running tests
+
+Run the full test discovery command on the documented Windows/Python environment:
+
+```powershell
 py -3.12 -m unittest discover -s tests -v
 ```
 
----
+Test discovery totals can change as tests are added. A discovered-test count is not a passing-test count. Record the exact command, environment, and pass/skip/fail/error totals for each verification gate.
 
-## <img src="assets/icons/caravan_buddy_icon_133101.png" width="28" height="28" valign="middle"> License
+## License
 
 This project is licensed under the MIT License. Princess Connect! Re:Dive and its character assets are trademarks and copyright of Cygames, Inc.

@@ -1,20 +1,21 @@
 # Roadmap, Authorization & Watch List
 
-**Snapshot:** `v1.4.15.19` (`main@568bdb6fd2febfa0c31ee0355f96098ec4c92179` code) · 2026-12-03 `T-15` QA closeout & `DEF-10` next-track selection.
-**Rule:** planning order is not authorization. Issue presence, consensus, or a past roadmap never grants implementation permission.
+**Snapshot:** `main@586e77ab4c27823f79f2208566128ad644483f4d` · internal `1.4.15.32` · 2026-12-04.
+**Rule:** planning order is not authorization. Backlog presence, consensus, or a past roadmap never grants permission to implement.
 
 ## Current gate
 - Feature Freeze remains active.
-- Wave 2 Windows QA: `T-03`, `T-08a`, and `T-15` are `QA-VERIFIED / CLOSED`; `T-08b` (`M-1..M-2 NOT PASS`) remains `ACTIVE` pending post-freeze `T-08` ribbon redesign.
-- `T-16` (P2 intermittent XUAT popup on Save) was audited `NOT-FOUND` across `v1.4.15.11` & `v1.4.15.17` and remains `NEEDS-REPRO` awaiting screenshot/log — see [ISSUES.md](ISSUES.md).
-- **Next planned architecture track (`DEF-10`):** Project Lead selected **modular decomposition of `misora.py`** (`DEF-10`, see [DEFERRALS.md](DEFERRALS.md)) ahead of `T-08` ribbon redesign (which has pending Project Lead revisions to icon artwork and button functions). Implementation remains unauthorized until an independently reviewed `/plan` + architecture charter and explicit Project Lead `Proceed`.
-- Active UX & feature backlog (`T-08`, `T-17..T-22`, `T-05`, `T-06`, `T-06b`, `T-09`, `T-10`, `T-07`) remains triaged in [ISSUES.md](ISSUES.md) and gated on `DEF-10` / Feature Freeze lift + design sign-off.
-- Wave 3 dead-code work (`MAP-050..056`, `STAB-EXTRA-03`) remains verification-only under `DEC-20`; no deletion without a separate charter.
+- DEF-10 UI modular decomposition is COMPLETE (MOD-01..MOD-13, PR #5..#17). This closes the recorded decomposition milestone; it does not authorize dead-code removal, redesign or unrelated feature scope.
+- Active defects are limited to the records in [BUGS.md](BUGS.md): T-08b (confirmed, partial QA) and T-16 (reported, needs reproduction).
+- Requested capabilities remain in [FEATURES.md](FEATURES.md). T-08 is the proposed ribbon redesign linked to T-08b; T-17..T-22 and other proposals are backlog only.
+- Manual checks carried forward for revalidation are listed in [MANUAL_QA.md](MANUAL_QA.md).
+- Wave 3 dead-code work (MAP-050..056, STAB-EXTRA-03) remains verification-only under DEC-20. No deletion without a separate Project Lead charter.
 
 ## Watch items
-- `F-GPT-07`: JP-key drift / stable-key association risk; unverified at recorded `3edf43e`. Require source trace before `T-11` design.
-- `T-12`: recorded XUAT sync duration ~2.899 s over 1,814 files / 243k lines; async disk IO remains deferred. Never promise zero-latency without measurement.
-- `MAP-046`: sub-720px work-area watch; see [audit findings](../research/POST_T04_AUDIT.md).
+- `F-GPT-07`: JP-key drift / stable-key association risk; verify against current source before any related design or change.
+- `T-12`: XUAT disk sync historical measurement was ~2.899 s for 1,814 files / 243k lines; async disk IO remains deferred. Never promise zero latency without measurement.
+- `MAP-046`: sub-720px work-area behavior remains a recorded watch item; consult the research ledger only when that display scope is relevant.
+- Old test teardown observations such as `Tcl_AsyncDelete` are historical / needs-reproduction, not deterministic current failures; see [TEST_DEBT.md](TEST_DEBT.md).
 
 ## Authorization contract
-Each implementation task needs a fresh baseline, scope, evidence/repro, affected symbols/tests, acceptance criteria, rollback, independent review, and explicit Project Lead approval.
+A code task needs a fresh baseline, explicit scope, evidence/reproduction, affected symbols/tests, acceptance criteria, rollback, independent review where required, and explicit Project Lead approval. A completed milestone is historical status, not standing permission for another extraction.

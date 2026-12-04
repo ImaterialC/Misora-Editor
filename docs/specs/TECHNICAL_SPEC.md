@@ -1,12 +1,13 @@
 # Misora — Technical Specification & Invariants
 
-**Applies to:** `main@84da761cd5133a89e82fb72224a1e01f6ea15b60` · internal code baseline `1.4.15.17`.
-**Purpose:** current program contracts only. No issue backlog, bug chronology, milestone log, or research transcript.
-**Authority:** verify implementation in working-tree source and tests before modifying; binding exceptions/waivers live in [DECISIONS.md](../project/DECISIONS.md). Deferred contracts are indexed in [DEFERRALS.md](../project/DEFERRALS.md).
+**Applies to:** `main@586e77ab4c27823f79f2208566128ad644483f4d` · internal code baseline `1.4.15.32`.
+**Purpose:** current runtime/data contracts only. No issue backlog, milestone log, or research transcript.
+**Authority:** verify implementation in working-tree source and tests before modifying; binding exceptions/waivers live in [DECISIONS.md](../project/DECISIONS.md). Module ownership lives in [ARCHITECTURE.md](../architecture/ARCHITECTURE.md).
 
 ## Runtime and UI process
 - Python 3.12; Windows desktop application; Tkinter.
 - Exactly one `tk.Tk()` root (`MisoraApp`). Dialogs and splash use `Toplevel(parent=...)`; no secondary root or process.
+- Current `MisoraApp` MRO composes the eight UI mixins before `tk.Tk`; preserve order. See the Architecture Map for the exact order and package ownership.
 - Tk variables specify `master=`; check widget existence before operations. Runtime DPI awareness is not changed dynamically.
 - Canonical splash/icon modules: `assets/splash.py`, `assets/icon.py`.
 
@@ -18,23 +19,23 @@
 - Preserve Box 0 invariants.
 
 ## Serialization and text formats
-- Preserve command IDs/categories, unknown commands/arguments, argument arity, whitespace-only arguments, and Unicode separators.
+- Preserve command IDs/categories, unknown commands/arguments, argument arity, whitespace-only arguments and Unicode separators.
 - Narration uses `tag`; normalize `{playername}` to `{0}` only where required.
 - DEF-01's binary empty-argument sentinel is exactly one ASCII space (`" "`); do not trim or replace without a new decision and live-client evidence.
 - NGUI tags have one source: `core/ngui_tags.py`. Gradient syntax uses `[RRGGBB-RRGGBB]`; rendered-length metrics exclude markup.
 - CSIF: `@@Speaker`, `@@_`, `@@!meta`; sparse `@@#N|Speaker` addresses are 1-based. Reject mixed/duplicate/missing/out-of-range addresses; strip outer Markdown fences only.
 - Copy Box emits CSIF. Paste Box inserts after active box; Paste Script replaces forward. Plain Ctrl+V with CSIF headers requires an explicit interpretation prompt; headers must never leak into dialogue or binary args.
-- XUAT: one `key=value` per line. Decode strictly; preserve BOM, line endings, key whitespace, unchanged lines; escape newlines; Japanese keys remain identity-bound and immutable.
+- XUAT: one `key=value` per line. Decode strictly; preserve BOM, line endings, key whitespace and unchanged lines; escape newlines; Japanese keys remain identity-bound and immutable.
 
 ## Editing, undo, and dirty state
 - Widget edits enter through the central commit path; virtual `<<Cut>>`/`<<Paste>>` explicitly commit.
 - Flush pending edits before undo/redo/save/close/navigation/rebuild.
 - Pair undo batches in `finally`; mutate model first, refresh once; dirty state is revision-based.
-- Preserve transaction rollback, multi-segment identity, lock/JP-key provenance, and per-document undo ownership.
+- Preserve transaction rollback, multi-segment identity, lock/JP-key provenance and per-document undo ownership.
 
 ## Bundle and workspace persistence
-- Bundle save uses a same-directory temporary file; reopen and verify target TextAsset, object count, non-target bytes, and source fingerprint before `os.replace`. Guard re-entry.
-- External modification and stale-disk-divergence guards must follow the precedence in `DEC-18` / `DEC-21`.
+- Bundle save uses a same-directory temporary file; reopen and verify target TextAsset, object count, non-target bytes and source fingerprint before `os.replace`. Guard re-entry.
+- External modification and stale-disk-divergence guards follow DEC-18 / DEC-21 precedence.
 - Persist per-document view/selection/lock/JP state. Closing prunes undo; undo must not reopen a closed file.
 - Dirty close/exit prompts Save/Discard/Cancel; failed save aborts close. Reload/Revert reads disk.
 
@@ -50,6 +51,6 @@
 - Preserve a parse-failed config before applying defaults.
 
 ## UI behavior
-- Shortcuts are whitelist-only; preserve Text/Entry Ctrl+C/V/X/A, Shift, Caps Lock, AltGr, IME, and modal-grab behavior. Advertised accelerators must work.
-- Icon-only controls need tooltips, text fallback, and adequate theme contrast.
-- Overflow measurement/display thresholds are decision-controlled; do not conflate the native layout boundary with the UI indicator. Consult `DEC-08` and current source before changing either.
+- Shortcuts are whitelist-only; preserve Text/Entry Ctrl+C/V/X/A, Shift, Caps Lock, AltGr, IME and modal-grab behavior. Advertised accelerators must work.
+- Icon-only controls need tooltips, text fallback and adequate theme contrast.
+- Overflow measurement/display thresholds are decision-controlled; do not conflate the native layout boundary with the UI indicator. Consult DEC-08 and current source before changing either.
