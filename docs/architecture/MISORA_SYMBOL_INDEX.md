@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `f0c830919848aede96a37aee51686bdcc909220a`
+- Indexed Source Revision: `6a5de3a6a5190aeebe335ce64a32f0a98effa89c`
 - Indexed Python files: 41
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,7 +12,7 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `01a9355fdf43b4e935836802285832d48bc3f362c05b40d278c43d2cb645949c` | 0 |
+| `__init__.py` | `21e1605126f62c6d3bcc6e54d4739e455202dd78047bb27d111a42301699add5` | 0 |
 | `assets/__init__.py` | `d1ee6b7d89cf17c9445f6d1742643f74d8dd2000343900614faa341699fd753f` | 0 |
 | `assets/icon.py` | `38db1aa6463a8bf2417fdd4157a2e98aea7e4fc2f21f7eab199b24e3a3380e78` | 7 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
@@ -28,10 +28,10 @@
 | `core/security.py` | `774ae8ad9c6233cd8bc8d7f18ef2517a873b7ccbdec49044f05640f3f11d18f6` | 4 |
 | `core/story_ast.py` | `29f025e3712a3c2bdaa7c2521a87c21d59175ab9deaa415af0beefb87c6deb43` | 44 |
 | `core/text_encoding.py` | `16f5fa9894ccdcd6fb3b95c43e8e6930b8c576f2cbcda94018fabf0ffaf38bf0` | 7 |
-| `core/undo_journal.py` | `23c806ba37a5201e5958193431b7e06b2923bc644b3d9671b63446c9461a1d12` | 37 |
+| `core/undo_journal.py` | `d3a6112f9a24ba28592dcdf868b41a2d9a6b083053529e06db608141aa96a9e0` | 37 |
 | `core/word_wrap.py` | `00f1b172ed99078463a0e25ded03005598eda79a7213fa2f456cccf124be371a` | 15 |
 | `core/workspace.py` | `b8ce1863c3975d1ee45a0269dc8d7deb4197de7a59a48b46df6bf1cddf64de7f` | 17 |
-| `core/xuat_cleanup.py` | `c489a6f64580826b6685671370a9ae101fa7e2661ef24445ca137e54bb76f2d2` | 32 |
+| `core/xuat_cleanup.py` | `adfe61e6fc964fbc2b981826a621118d152658939de9902d476d7828c1d6c5ce` | 32 |
 | `core/xuat_index.py` | `78b2b1a44e999bacd94d20be295c998b3f17ffae0c8e8738b5a69812818f43a2` | 33 |
 | `core/xunity_sync.py` | `01cd5deeb13fa50e5f23a0981c44e8b82bd78544cf3494960a0a56c30ca30a74` | 22 |
 | `misora.py` | `6a1b54cc7f455a6328bf65b97101b37c3322300825fd4f3982e774f1b1fd0136` | 244 |
@@ -251,24 +251,24 @@
 | Undo / document lifecycle | `core/undo_journal.py` | 190 | method | `MasterUndoJournal.end_batch` | `self` |
 | Undo / document lifecycle | `core/undo_journal.py` | 211 | method | `MasterUndoJournal.batch` | `self, label: str, file_path: Optional[Any]=None` |
 | AST / serialization | `core/undo_journal.py` | 222 | method | `MasterUndoJournal.record` | `self, delta: Any, label: str=''` |
-| Undo / document lifecycle | `core/undo_journal.py` | 271 | method | `MasterUndoJournal._push_to_state` | `self, state: _FileJournalState, op: UndoOperation, key: str` |
-| Undo / document lifecycle | `core/undo_journal.py` | 284 | method | `MasterUndoJournal.can_undo` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 289 | method | `MasterUndoJournal.can_redo` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 294 | method | `MasterUndoJournal.undo_label` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 299 | method | `MasterUndoJournal.redo_label` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 304 | method | `MasterUndoJournal.pop_undo` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 314 | method | `MasterUndoJournal.pop_redo` | `self, file_path: Optional[Any]=None` |
-| Bundle / persistence | `core/undo_journal.py` | 324 | method | `MasterUndoJournal.mark_saved` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 330 | method | `MasterUndoJournal.is_clean` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 336 | method | `MasterUndoJournal.prune_file` | `self, file_path: str` |
-| Undo / document lifecycle | `core/undo_journal.py` | 347 | method | `MasterUndoJournal.clear` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 362 | method | `MasterUndoJournal.undo_depth` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 366 | method | `MasterUndoJournal.redo_depth` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 369 | method | `MasterUndoJournal.get_undo_depth` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 374 | method | `MasterUndoJournal.get_redo_depth` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 380 | method | `MasterUndoJournal._revision` | `self` |
-| Bundle / persistence | `core/undo_journal.py` | 385 | method | `MasterUndoJournal._saved_revision` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 390 | function | `_auto_label` | `delta: Any` |
+| Undo / document lifecycle | `core/undo_journal.py` | 273 | method | `MasterUndoJournal._push_to_state` | `self, state: _FileJournalState, op: UndoOperation, key: str` |
+| Undo / document lifecycle | `core/undo_journal.py` | 286 | method | `MasterUndoJournal.can_undo` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 291 | method | `MasterUndoJournal.can_redo` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 296 | method | `MasterUndoJournal.undo_label` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 301 | method | `MasterUndoJournal.redo_label` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 306 | method | `MasterUndoJournal.pop_undo` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 316 | method | `MasterUndoJournal.pop_redo` | `self, file_path: Optional[Any]=None` |
+| Bundle / persistence | `core/undo_journal.py` | 326 | method | `MasterUndoJournal.mark_saved` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 332 | method | `MasterUndoJournal.is_clean` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 338 | method | `MasterUndoJournal.prune_file` | `self, file_path: str` |
+| Undo / document lifecycle | `core/undo_journal.py` | 349 | method | `MasterUndoJournal.clear` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 364 | method | `MasterUndoJournal.undo_depth` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 368 | method | `MasterUndoJournal.redo_depth` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 371 | method | `MasterUndoJournal.get_undo_depth` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 376 | method | `MasterUndoJournal.get_redo_depth` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 382 | method | `MasterUndoJournal._revision` | `self` |
+| Bundle / persistence | `core/undo_journal.py` | 387 | method | `MasterUndoJournal._saved_revision` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 392 | function | `_auto_label` | `delta: Any` |
 | Other / unclassified | `core/word_wrap.py` | 30 | class | `WrapResult` | `` |
 | Other / unclassified | `core/word_wrap.py` | 42 | class | `_Token` | `` |
 | Other / unclassified | `core/word_wrap.py` | 48 | function | `_is_extending_codepoint` | `ch: str, cp: int` |
@@ -331,8 +331,8 @@
 | XUAT / text IO | `core/xuat_cleanup.py` | 740 | function | `_build_archive_header` | `ts_str: str, op_id: str, source_label: str, decoded: DecodedText, story_name: str, reason: str` |
 | XUAT / text IO | `core/xuat_cleanup.py` | 759 | function | `_write_combined_archive` | `archive_path: Path, sections: Sequence[Tuple[Path, str, DecodedText, List[str]]], op_id: str, ts_str: str, story_name: str, reason: str` |
 | XUAT / text IO | `core/xuat_cleanup.py` | 800 | function | `_write_per_source_archive` | `archive_path: Path, rel_lbl: str, dec: DecodedText, raw_lines: Sequence[str], op_id: str, ts_str: str, story_name: str, reason: str` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 860 | function | `execute_cleanup` | `candidates: Sequence[CleanupCandidate], source_fingerprints: Dict[Path, str], archive_dir: Union[str, Path], archive_ext: str=DEFAULT_ARCHIVE_EXT, archive_strategy: str='combined', linebreak_policy: str='remove_line_break', safety_backup_enabled: bool=True, safety_backup_dir: Optional[Union[str, Path]]=None, backup_path_fn: Optional[Callable[[Path, Path, str], Path]]=None, allow_unarchived_deletion: bool=False, story_name: str='', reason: str='xuat_cleanup', xuat_roots: Optional[Sequence[Union[str, Path]]]=None, per_file_validator: Optional[Callable[[Path, str], None]]=None` |
-| XUAT / text IO | `core/xuat_cleanup.py` | 1051 | function | `delete_empty_xuat_files` | `file_paths: Iterable[Union[str, Path]]` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 881 | function | `execute_cleanup` | `candidates: Sequence[CleanupCandidate], source_fingerprints: Dict[Path, str], archive_dir: Union[str, Path], archive_ext: str=DEFAULT_ARCHIVE_EXT, archive_strategy: str='combined', linebreak_policy: str='remove_line_break', safety_backup_enabled: bool=True, safety_backup_dir: Optional[Union[str, Path]]=None, backup_path_fn: Optional[Callable[[Path, Path, str], Path]]=None, allow_unarchived_deletion: bool=False, story_name: str='', reason: str='xuat_cleanup', xuat_roots: Optional[Sequence[Union[str, Path]]]=None, per_file_validator: Optional[Callable[[Path, str], None]]=None` |
+| XUAT / text IO | `core/xuat_cleanup.py` | 1082 | function | `delete_empty_xuat_files` | `file_paths: Iterable[Union[str, Path]]` |
 | XUAT / text IO | `core/xuat_index.py` | 50 | function | `_to_long_path` | `path: Path` |
 | XUAT / text IO | `core/xuat_index.py` | 65 | function | `_strip_long_path_prefix` | `path: Path` |
 | XUAT / text IO | `core/xuat_index.py` | 77 | function | `_is_excluded_xuat_file` | `path: Path` |

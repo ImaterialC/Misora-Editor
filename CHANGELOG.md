@@ -7,6 +7,29 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.33] — 2026-12-05 (BUGFIX-W1A — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **CON-06:** Prevent `MasterUndoJournal.record()` from coalescing across a saved revision or a non-empty redo stack, preserving dirty-state tracking, the saved text's Undo boundary, and normal rapid-typing coalescing.
+- **CON-05:** Accept strict CP932 verification for empty/ASCII-only output only when bytes are ASCII, BOM-free, and decode exactly to the expected text; apply the same guard to per-source archive verification. Detect archive trailing EOLs from decoded text so UTF-16 byte order cannot cause false positives or duplicate separators.
+- Added `tests/test_bugfix_w1a_core_data_safety.py` (`5` pure-Python headless `unittest` cases with no Tk root or Toplevel).
+- **Retracted (`CON-04`):** Retracted the `core/story_ast.py` `inject_box()` neighbor-breaker insertion during Gatekeeper Windows audit because `print -> print` same-speaker merges are intentional multi-segment AST behavior already protected via `DocumentRecordsDelta` under `STAB-W1-03` (`tests/test_stab_w1_03_speaker_paste_undo.py::test_06`); `core/story_ast.py` remains unchanged from `main@0fcfbc3a`.
+
+### Verification
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) and `ast.parse()` clean across `__init__.py`, `core/undo_journal.py`, `core/story_ast.py`, `core/xuat_cleanup.py`, and `tests/test_bugfix_w1a_core_data_safety.py` (**5/5 PASS**; `0` unused imports in the new test module; pure native `CRLF`, `bare_cr=0`, `bare_lf=0`, `bom=False`).
+  - Discovered test cases: `718` (`713 + 5` in `tests/test_bugfix_w1a_core_data_safety.py`).
+  - Targeted 19-suite sequential gate: **`130/130 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) across 4 isolated sub-batches — Sub-batch 1 (**`34/34 PASS`**: `test_bugfix_w1a_core_data_safety` `5/5`, `test_p3_s03_binary_v2`, `test_p3_s04_ast_mutations`, `test_stab_w1_04_v2_empty_and_inject_contract`, `test_stab_w1_05_ast_voice_span`), Sub-batch 2 (**`40/40 PASS`**: `test_p3_s07_undo_locks_raw`, `test_s7_undo_speaker_safety`, `test_stab_w1_02_singlefile_replace_undo`, `test_stab_w1_03_speaker_paste_undo`, `test_stab_w1_08_state_undo_lifecycle_safety`), Sub-batch 3 (**`37/37 PASS`**: `test_v15_s07_xuat_cleanup_archive`, `test_v15_s11_xuat_archiving_progress`, `test_s8b3_encoding_detection`, `test_stab_w1_06_xuat_mixed_eol_safety`, `test_p3_s10_xuat_integrity`), and Sub-batch 4 (**`19/19 PASS`**: `test_p3_s19_raw_commands_edit`, `test_p3_s05_treeview_csif`, `test_stab_w1_07_xuat_norm_escape_index`, `test_mod_05_ui_dialogs_xuat_extract`).
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`).
+  - **N-4 pending Commit 1:** `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration & `--check` via `tools/generate_symbol_index.py` will run immediately after Commit 1.
+- **Linux / Python 3.13.5 (initial PR sandbox pre-retraction):** BOM-safe `compile()` **5/5 PASS**, pre-retraction `tests.test_bugfix_w1a_core_data_safety` **7/7 PASS**, and **13/13 PASS** on selected headless tests from `test_p3_s03_binary_v2` (8) and `test_p3_s04_ast_mutations` (5); Tk-dependent suites (`DISPLAY=:0` unavailable) were not run in that sandbox.
+
+### Scope and release status
+- Six-file net allowlist: `__init__.py`, `core/undo_journal.py`, `core/xuat_cleanup.py`, `tests/test_bugfix_w1a_core_data_safety.py`, `PROJECT_STATE.md`, and `CHANGELOG.md` (plus N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` in follow-up commit). `core/story_ast.py`, `MILESTONES.md`, `misora.py`, UI/assets/tools, and existing tests remain untouched.
+- Internal code version is `1.4.15.33`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
 ## [Unreleased]
 ### Documentation
 - Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
