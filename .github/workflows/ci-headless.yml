@@ -11,13 +11,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-headless-\${{ github.workflow }}-\${{ github.ref }}
-  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
+  group: ci-headless-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   headless:
-    name: Headless tests / \${{ matrix.os }} / Python \${{ matrix.python-version }}
-    runs-on: \${{ matrix.os }}
+    name: Headless tests / ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -31,7 +31,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: \${{ matrix.python-version }}
+          python-version: ${{ matrix.python-version }}
 
       - name: Step A — BOM-safe in-memory compile
         shell: bash
@@ -87,11 +87,11 @@ jobs:
       - name: Step C — N-4 symbol index parity
         id: n4
         shell: bash
-        continue-on-error: \${{ github.event_name == 'pull_request' }}
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
 
       - name: Explain deferred N-4 parity on pull requests
-        if: \${{ steps.n4.outcome == 'failure' && github.event_name == 'pull_request' }}
+        if: ${{ steps.n4.outcome == 'failure' && github.event_name == 'pull_request' }}
         shell: bash
         run: |
           echo "::warning title=N-4 symbol index parity deferred::The N-4 symbol index check failed on this pull request. The indexed Python sources may need the normal Windows regeneration/commit workflow. This warning does not mask the independent headless regression suite; pushes to main remain strict."
