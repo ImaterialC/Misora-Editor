@@ -7,6 +7,28 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.35] — 2026-12-05 (BUGFIX-W2A — Internal Stabilization Patch, NOT a Public Release)
+
+> Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **CON-07 / CON-09 / CON-11 / CON-12 (`core/search_engine.py`, `ui/mixins/search_replace.py`):**
+  - Flush viewable editor widgets and save active document state before search snapshots; filter `removed_records` UIDs when cloning `StoryDocument` snapshots; search open v2 `.txt` `StoryDocument` snapshots even when `include_bundles=False` (with `include_text=True`); preserve empty-string `""` in-memory buffers (`is None` check) so cleared unsaved buffers shadow stale disk files.
+  - Include `.csv` and `.tsv` in `ProjectSearchEngine.search_directory()` and prune `BepInEx/plugins` and `BepInEx/config`; split plain-text lines with `split_lines_preserve_eol()` so Unicode line separators (such as `U+2028`) do not increment ASCII line numbers; preserve original offsets for expanding lowercase characters (e.g., `U+0130`) via `re.IGNORECASE`; skip zero-length regex matches in `_apply_compiled_replacement()` while expanding backreferences and honoring `count`.
+  - Re-enable `btn_find` immediately on `on_cancel_search()`, clear `_search_poll_job` and repair controls in `_process_search_queue()` `try...finally`, guard `_select_result_index()` against failed/unswitched `open_file()` and out-of-range `box_index`, and ignore partial/unchanged paths in `_on_folder_path_var_trace()`.
+- Added `tests/test_bugfix_w2a_search_engine_mixin.py` (`15` headless `unittest` cases; includes Gatekeeper Stage-2b `newline=""` fix on line 147 so `\r\n` bytes are written verbatim across Windows and POSIX `os.linesep`).
+
+### Verification
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) and `ast.parse()` **PASS** across `core/search_engine.py`, `ui/mixins/search_replace.py`, `tests/test_bugfix_w2a_search_engine_mixin.py`, and `__init__.py`.
+  - Discovered test cases: `740` (`725 + 15`; discovery count is not a full-suite pass claim). Targeted 12-suite sequential gate: **`92/92 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) across 3 isolated sub-batches — Sub-batch 1 (**`38/38 PASS`**: `test_bugfix_w2a_search_engine_mixin` `15/15`, `test_mod_13_ui_mixins_search_replace_extract` `5/5`, `test_s9a_search_unicode` `6/6`, `test_bugfix_w1b_replace_undo_save_kernel` `7/7`, `test_bugfix_w1a_core_data_safety` `5/5`), Sub-batch 2 (**`30/30 PASS`**: `test_p3_s08_search_roots_focus`, `test_p3_s14_toolbar_search_ui`, `test_s6_threading_decoupling`, `test_v15_s01_stability_remediation`), and Sub-batch 3 (**`24/24 PASS`**: `test_p3_s09_replace_all_backups` confirming Windows `test_guard_2_open_doc_key_normalizer` PASS, `test_stab_w1_01_multifile_replace_safety`, `test_stab_w1_02_singlefile_replace_undo`).
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`).
+  - **N-4 symbol index:** `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration runs immediately after Commit 1.
+
+### Scope and release status
+- Exact six-file allowlist prior to N-4: `__init__.py`, `CHANGELOG.md`, `PROJECT_STATE.md`, `core/search_engine.py`, `ui/mixins/search_replace.py`, and `tests/test_bugfix_w2a_search_engine_mixin.py`.
+- Internal code version is `1.4.15.35`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
 ## [1.4.15.34] — 2026-12-05 (BUGFIX-W1B — Internal Stabilization Patch, NOT a Public Release)
 
 > Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
