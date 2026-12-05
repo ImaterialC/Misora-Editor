@@ -1,6 +1,6 @@
 # Misora — Architecture & Module Ownership Map
 
-**Baseline:** `main@586e77ab4c27823f79f2208566128ad644483f4d` · internal `1.4.15.32`.
+**Baseline:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal `1.4.15.38`.
 **Purpose:** answer "where does this behavior belong?" This is a routing map, not a replacement for reading source. Verify current definitions and callers before editing.
 
 ## Runtime composition

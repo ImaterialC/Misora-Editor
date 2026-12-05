@@ -1,6 +1,6 @@
 # Feature & UX Backlog
 
-**Snapshot:** 2026-12-04 · baseline `main@586e77ab4c27823f79f2208566128ad644483f4d`.
+**Snapshot:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal `1.4.15.38` · 2026-12-05.
 **Scope:** proposed capabilities and UX changes. These records are not implementation authorization. Feature Freeze remains active.
 
 ## Active proposals

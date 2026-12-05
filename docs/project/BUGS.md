@@ -1,6 +1,6 @@
 # Active Bug Ledger
 
-**Snapshot:** `main@586e77ab4c27823f79f2208566128ad644483f4d` · 2026-12-04.
+**Snapshot:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal `1.4.15.38` · 2026-12-05.
 **Scope:** defects/regressions only. Feature requests are in [FEATURES.md](FEATURES.md); manual-only validation is in [MANUAL_QA.md](MANUAL_QA.md).
 
 ## Active defects and reports
