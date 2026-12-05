@@ -1,0 +1,139 @@
+name: Pure-Python Headless CI
+
+"on":
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-headless-\${{ github.workflow }}-\${{ github.ref }}
+  cancel-in-progress: \${{ github.event_name == 'pull_request' }}
+
+jobs:
+  headless:
+    name: Headless tests / \${{ matrix.os }} / Python \${{ matrix.python-version }}
+    runs-on: \${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.12"]
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: \${{ matrix.python-version }}
+
+      - name: Step A — BOM-safe in-memory compile
+        shell: bash
+        run: |
+          python -B -W error::SyntaxWarning - <<'PY'
+          from pathlib import Path
+          import codecs
+          import subprocess
+
+          root = Path.cwd()
+          tracked = subprocess.run(
+              ["git", "ls-files", "-z"],
+              check=True,
+              stdout=subprocess.PIPE,
+          ).stdout.split(b"\0")
+          selected = []
+          for raw_path in tracked:
+              if not raw_path:
+                  continue
+              rel = raw_path.decode("utf-8", errors="strict")
+              path = Path(rel)
+              if path.suffix != ".py":
+                  continue
+              if rel in {"__init__.py", "misora.py"} or path.parts[0] in {
+                  "core", "ui", "assets", "tools", "tests"
+              }:
+                  selected.append((rel, path))
+
+          for rel, path in sorted(selected):
+              source = codecs.decode(path.read_bytes(), "utf-8-sig", errors="strict")
+              compile(source, rel, "exec")
+          print(f"COMPILE PASS: {len(selected)} tracked Python files (utf-8-sig, in-memory)")
+          PY
+
+      - name: Step B — repository hygiene guards
+        shell: bash
+        run: |
+          python -B -W error::SyntaxWarning - <<'PY'
+          from pathlib import Path
+
+          root = Path.cwd()
+          limits = {"PROJECT_STATE.md": 15_360, "AGENTS.md": 6_144}
+          for name, limit in limits.items():
+              size = (root / name).stat().st_size
+              assert size <= limit, f"{name}: {size} bytes exceeds {limit}"
+              print(f"HYGIENE PASS: {name} {size} bytes <= {limit}")
+
+          pyc_files = list(root.rglob("*.pyc"))
+          assert not pyc_files, f"Found {len(pyc_files)} .pyc files: {pyc_files[:10]}"
+          print("HYGIENE PASS: 0 .pyc files before tests")
+          PY
+
+      - name: Step C — N-4 symbol index parity
+        id: n4
+        shell: bash
+        continue-on-error: \${{ github.event_name == 'pull_request' }}
+        run: python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
+
+      - name: Explain deferred N-4 parity on pull requests
+        if: \${{ steps.n4.outcome == 'failure' && github.event_name == 'pull_request' }}
+        shell: bash
+        run: |
+          echo "::warning title=N-4 symbol index parity deferred::The N-4 symbol index check failed on this pull request. The indexed Python sources may need the normal Windows regeneration/commit workflow. This warning does not mask the independent headless regression suite; pushes to main remain strict."
+
+      - name: Step D — verified headless unittest suites
+        shell: bash
+        run: |
+          python -B -W error::SyntaxWarning -m unittest -v \
+            tests.test_bugfix_w1a_core_data_safety \
+            tests.test_bugfix_w1b_replace_undo_save_kernel \
+            tests.test_bugfix_w2a_search_engine_mixin \
+            tests.test_bugfix_w2b_mtl_concurrency_drawer \
+            tests.test_bugfix_w3a_ui_shell_codec \
+            tests.test_mod_01_ui_foundation_extract \
+            tests.test_mod_02_ui_widgets_extract \
+            tests.test_mod_03_ui_dialogs_common_extract \
+            tests.test_mod_04_ui_dialogs_mtl_extract \
+            tests.test_mod_05_ui_dialogs_xuat_extract \
+            tests.test_mod_06_ui_mixins_chrome_extract \
+            tests.test_mod_07_ui_mixins_panels_extract \
+            tests.test_mod_08_ui_mixins_side_drawer_extract \
+            tests.test_mod_09_ui_mixins_speaker_autocomplete_extract \
+            tests.test_mod_10_ui_mixins_all_script_view_extract \
+            tests.test_mod_11_ui_mixins_shell_integration_extract \
+            tests.test_mod_12_ui_mixins_mtl_drawer_extract \
+            tests.test_mod_13_ui_mixins_search_replace_extract \
+            tests.test_script_codec \
+            tests.test_s9a_search_unicode \
+            tests.test_stab_w1_04_v2_empty_and_inject_contract \
+            tests.test_stab_w1_05_ast_voice_span \
+            tests.test_stab_w1_06_xuat_mixed_eol_safety \
+            tests.test_stab_w1_07_xuat_norm_escape_index \
+            tests.test_stab_w1_10_batch_rawbytes_mock_deepcopy \
+            tests.test_stab_w1_11_bundle_external_fingerprint
+
+      - name: Step E — post-run zero-bytecode assertion
+        shell: bash
+        run: |
+          python -B -W error::SyntaxWarning - <<'PY'
+          from pathlib import Path
+
+          pyc_files = list(Path.cwd().rglob("*.pyc"))
+          assert not pyc_files, f"Found {len(pyc_files)} .pyc files: {pyc_files[:10]}"
+          print("POST-RUN PASS: 0 .pyc files in checkout")
+          PY

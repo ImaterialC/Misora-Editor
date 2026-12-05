@@ -27,3 +27,11 @@ Stale `50x3` docstring at line 253 updated to `54d x 3` in `STAB-W0-01`. Underly
 ### E.3 `RESOLVED` (Test Hygiene — `STAB-W1-11` `2026-12-02`): `tests/test_s2_dirty_contract.py::test_07_on_save_xuat_failure_keeps_true_retains_modified_boxes`
 
 Pre-Commit-1 baseline on clean `HEAD` `70c6f7dd` reproduced `1 FAIL` (`test_07` swapped `app.current_doc = doc` without populating `_original_jp_by_uid` or registering JP keys on `sync_manager`, causing `STAB-W1-09` `MAP-029`/`MAP-060` to skip ineligible boxes without invoking `batch_sync`). Reconciled in `STAB-W1-11` by populating synthetic English `_original_jp_by_uid` + `sync_manager.register_jp_key()` (strictly test-fixture-only) and asserting `mock_batch_sync.assert_called_once()`. Verified in `tests/test_s2_dirty_contract.py` (`9 PASS + 3 SKIP` for missing bundle fixture, `test_07` PASS).
+
+## F. CI / tooling debt — TD-04
+
+| ID | Status | Automated coverage | Remaining verification |
+|---|---|---|---|
+| TD-04 | **In review — headless workflow proposed; hosted matrix results pending** | GitHub Actions on `ubuntu-latest` and `windows-latest`, Python 3.12; BOM-safe compile, size/bytecode hygiene, N-4 parity, and selected pure-Python headless regression suites | Tk/GUI suites and tests requiring proprietary `.unity3d` fixtures remain local Windows manual/targeted verification; they are not represented as hosted CI coverage. |
+
+The selected hosted test gate is intentionally limited to modules verified to run without `DISPLAY`, `tk.Tk()`, `Toplevel`, or production `.unity3d` fixtures. `tests.test_misora_core` is excluded because its current local run skips two fixture-dependent tests when the proprietary fixture is unavailable.
