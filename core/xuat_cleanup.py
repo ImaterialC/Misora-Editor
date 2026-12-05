@@ -944,12 +944,27 @@ def execute_cleanup(
 
     # Step 2: Re-verify SHA-256 fingerprints of ALL targeted source files BEFORE any disk write
     verify_source_fingerprints(target_files, source_fingerprints)
+    expected_fingerprints_by_key = {
+        _norm_path_key(path): digest
+        for path, digest in (source_fingerprints or {}).items()
+    }
 
     # Step 3: Strictly read & prepare edits + extract exact raw physical lines (Guardrails 3 & 4)
     prepared: List[Tuple[Path, str, bytes, DecodedText, List[str], str, Optional[str], int]] = []
     for k in ordered_keys:
         src_path, file_cands = grouped[k]
-        raw_bytes = _to_long_path(src_path).read_bytes()
+        expected_fp = expected_fingerprints_by_key.get(_norm_path_key(src_path))
+        try:
+            raw_bytes = _to_long_path(src_path).read_bytes()
+        except OSError:
+            raise StaleSourceError(
+                [(src_path, expected_fp or "<missing-fingerprint>", None)]
+            ) from None
+        actual_fp = hashlib.sha256(raw_bytes).hexdigest()
+        if not expected_fp or actual_fp != expected_fp:
+            raise StaleSourceError(
+                [(src_path, expected_fp or "<missing-fingerprint>", actual_fp)]
+            )
         decoded = detect_encoding_and_decode(raw_bytes)
         line_pairs = split_lines_preserve_eol(decoded.text)
 
@@ -1013,6 +1028,10 @@ def execute_cleanup(
 
     for idx, (src_path, _rel_lbl, orig_bytes, dec, _raw_lines, updated_text, target_nl, removed_n) in enumerate(prepared):
         bak_path: Optional[Path] = None
+        encoded_bytes: Optional[bytes] = None
+        source_write_started = False
+        expected_fp = expected_fingerprints_by_key.get(_norm_path_key(src_path))
+        lp_src = _to_long_path(src_path)
         try:
             if safety_backup_enabled:
                 bak_path = bak_gen(src_path, resolved_safety_dir, "xuat_cleanup")
@@ -1043,22 +1062,81 @@ def execute_cleanup(
                         raise ValueError(f"Encoding verification failed for {src_path.name}")
                 if bool(check_dec.has_bom) != bool(dec.has_bom):
                     raise ValueError(f"BOM verification failed for {src_path.name}")
+                # The temporary-file verification runs inside the atomic writer, immediately
+                # before os.replace; close the gap between the outer pre-commit check and replace.
+                try:
+                    current_source = lp_src.read_bytes() if lp_src.is_file() else None
+                except OSError:
+                    current_source = None
+                current_source_fp = (
+                    hashlib.sha256(current_source).hexdigest()
+                    if current_source is not None else None
+                )
+                if not expected_fp or current_source_fp != expected_fp:
+                    raise StaleSourceError(
+                        [(src_path, expected_fp or "<missing-fingerprint>", current_source_fp)]
+                    )
                 if per_file_validator is not None:
                     per_file_validator(src_path, updated_text)
 
+            # Re-check the exact source snapshot immediately before the atomic replace.
+            try:
+                current_before_commit = lp_src.read_bytes() if lp_src.is_file() else None
+            except OSError:
+                current_before_commit = None
+            current_before_commit_fp = (
+                hashlib.sha256(current_before_commit).hexdigest()
+                if current_before_commit is not None else None
+            )
+            if not expected_fp or current_before_commit_fp != expected_fp:
+                raise StaleSourceError(
+                    [(src_path, expected_fp or "<missing-fingerprint>", current_before_commit_fp)]
+                )
+
+            source_write_started = True
             _atomic_write_verified_bytes(src_path, encoded_bytes, verify_fn=_verify_source_tmp)
             report.modified_files.append(src_path)
             report.removed_count += removed_n
         except Exception as exc:
-            # Ensure src_path is preserved intact with orig_bytes
             report.errors.append((src_path, str(exc)))
             try:
-                lp_src = _to_long_path(src_path)
-                if not lp_src.exists() or lp_src.read_bytes() != orig_bytes:
+                current_bytes = lp_src.read_bytes() if lp_src.is_file() else None
+            except OSError as inspect_exc:
+                current_bytes = None
+                report.errors.append((
+                    src_path,
+                    f"Rollback conflict: could not inspect the current source; preserving it untouched ({inspect_exc}).",
+                ))
+
+            if current_bytes == orig_bytes:
+                # The source was never replaced; there is nothing to roll back.
+                if src_path not in report.untouched_files:
+                    report.untouched_files.append(src_path)
+            elif encoded_bytes is not None and current_bytes == encoded_bytes:
+                # The on-disk bytes exactly match this operation's replacement; restore its snapshot.
+                try:
                     _atomic_write_verified_bytes(src_path, orig_bytes)
-                report.rolled_back_files.append(src_path)
-            except Exception as rb_exc:
-                report.errors.append((src_path, f"Rollback restore failed: {rb_exc}"))
+                    report.rolled_back_files.append(src_path)
+                except Exception as rb_exc:
+                    report.errors.append((src_path, f"Rollback restore failed: {rb_exc}"))
+            elif source_write_started and not isinstance(exc, StaleSourceError):
+                # The atomic source-write attempt itself failed after it began. The atomic
+                # writer's in-flight verifier distinguishes this from an independent stale edit.
+                try:
+                    _atomic_write_verified_bytes(src_path, orig_bytes)
+                    report.rolled_back_files.append(src_path)
+                except Exception as rb_exc:
+                    report.errors.append((src_path, f"Rollback restore failed: {rb_exc}"))
+            else:
+                # Any third state (including a missing file) may be an independent edit/deletion.
+                # Never overwrite it with this operation's stale pre-commit snapshot.
+                report.errors.append((
+                    src_path,
+                    "Rollback conflict: source no longer matches either the original snapshot or this "
+                    "operation's replacement; preserving the independent on-disk state.",
+                ))
+                if src_path not in report.untouched_files:
+                    report.untouched_files.append(src_path)
             for rem_item in prepared[idx + 1 :]:
                 report.untouched_files.append(rem_item[0])
             break
