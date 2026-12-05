@@ -32,6 +32,8 @@ Pre-Commit-1 baseline on clean `HEAD` `70c6f7dd` reproduced `1 FAIL` (`test_07` 
 
 | ID | Status | Automated coverage | Remaining verification |
 |---|---|---|---|
-| TD-04 | **In review — headless workflow proposed; hosted matrix results pending** | GitHub Actions on `ubuntu-latest` and `windows-latest`, Python 3.12; BOM-safe compile, size/bytecode hygiene, N-4 parity, and selected pure-Python headless regression suites | Tk/GUI suites and tests requiring proprietary `.unity3d` fixtures remain local Windows manual/targeted verification; they are not represented as hosted CI coverage. |
+| TD-04 | **In review — hosted Ubuntu/Windows headless suites passing; N-4 parity warning remains** | GitHub Actions on `ubuntu-latest` and `windows-latest`, Python 3.12; BOM-safe compile of 143 tracked Python files, size/bytecode hygiene, N-4 symbol-index comparison, and 26 selected pure-Python headless suites (`179/179` passing per OS) | Tk/GUI suites and tests requiring proprietary `.unity3d` fixtures remain local Windows manual/targeted verification; they are not represented as hosted CI coverage. The current `MISORA_SYMBOL_INDEX.md` comparison still emits a PR warning and must be reconciled separately; pushes to `main` remain strict. |
 
 The selected hosted test gate is intentionally limited to modules verified to run without `DISPLAY`, `tk.Tk()`, `Toplevel`, or production `.unity3d` fixtures. `tests.test_misora_core` is excluded because its current local run skips two fixture-dependent tests when the proprietary fixture is unavailable.
+
+Latest verified hosted matrix: both Ubuntu and Windows complete successfully, with `179/179 PASS` and a post-run zero-`.pyc` assertion. N-4 currently reports `CHECK FAIL: generated index differs` on both runners; PR execution surfaces this as a warning, while `push` to `main` remains a hard failure.
