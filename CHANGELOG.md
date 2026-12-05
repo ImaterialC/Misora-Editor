@@ -12,6 +12,28 @@ This project uses a **project-specific four-part stabilization versioning** sche
 ### CI / Tooling
 - Add TD-04 GitHub Actions headless CI on Ubuntu and Windows with BOM-safe Python compile, repository hygiene guards, N-4 symbol-index parity, and verified stdlib-only regression suites. Tk/GUI and proprietary `.unity3d` fixture checks remain outside hosted CI.
 
+## [1.4.15.38] — 2026-12-05 (BUGFIX-W3B — Internal Stabilization Patch, NOT a Public Release)
+
+> Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **AUDIT-002 (`core/mtl_engine.py`):** Added fail-closed `_validate_llm_endpoint_url()` in `MTLEngine._translate_llm()` to reject malformed `http://`/`https://` URLs and refuse credential-bearing plaintext HTTP requests to non-loopback hosts.
+- **AUDIT-003 & AUDIT-004 (`core/xuat_cleanup.py`):** Bound `execute_cleanup()` preparation reads to expected SHA-256 fingerprints, added pre-commit and in-flight freshness validation (`StaleSourceError`), and added ownership-aware rollback so concurrent third-party edits or deletions are never overwritten with stale snapshots.
+- **AUDIT-007 (`misora.py`):** Batched startup session restoration inside `_deferred_restore()` using `open_file(..., refresh_ui=False)` followed by a single final UI refresh (`refresh_ui=True`) on the saved active tab (or last successfully restored tab).
+- Added `tests/test_bugfix_w3b_audit_hardening.py` (`7` stdlib-only headless `unittest` regressions) and added it to `.github/workflows/ci-headless.yml` Step D.
+
+### Verification
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) and `ast.parse()` **PASS** across `core/mtl_engine.py`, `core/xuat_cleanup.py`, `misora.py`, `tests/test_bugfix_w3b_audit_hardening.py`, and `__init__.py`.
+  - Discovered test cases: `773` (discovery count is not a full-suite pass claim). Targeted 34-suite gate: **`244/244 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) — **`186/186 PASS`** across all 27 CI headless suites, **`32/32 PASS`** across 4 GUI security/XUAT/MTL suites, and **`26/26 PASS`** across `test_phase3_performance_config`, `test_v15_s11e_polish_splash_menu_tooltips`, and `test_t01_empty_state_overlay`.
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`).
+- **Hosted GitHub Actions CI (`run 47510891175`, Python 3.12):** **`186/186 PASS`** on both `ubuntu-latest` and `windows-latest`.
+- **N-4 symbol index:** `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration & `--check` runs immediately after Commit 1.
+
+### Scope and release status
+- Exact eight-file allowlist prior to N-4: `__init__.py`, `.github/workflows/ci-headless.yml`, `CHANGELOG.md`, `PROJECT_STATE.md`, `core/mtl_engine.py`, `core/xuat_cleanup.py`, `misora.py`, and `tests/test_bugfix_w3b_audit_hardening.py`.
+- Internal code version is `1.4.15.38`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
 ## [1.4.15.37] — 2026-12-05 (BUGFIX-W3A — Internal Stabilization Patch, NOT a Public Release)
 
 > Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
