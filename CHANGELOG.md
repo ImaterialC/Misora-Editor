@@ -7,6 +7,29 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.36] — 2026-12-05 (BUGFIX-W2B — Internal Stabilization Patch, NOT a Public Release)
+
+> Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **CON-08 / CON-13 (`core/mtl_engine.py`, `ui/mixins/mtl_drawer.py`, `misora.py`):**
+  - Preserve the user's All Script scratchpad edits across background poll/cancel refreshes (`_refresh_mtl_all_script_view(..., reload_scratchpad=False)`), while keeping default `reload_scratchpad=True` for direct selection/refresh callers.
+  - Disable implicit XUAT Cache short-circuiting (`cfg.use_xuat_cache = engine_name == "XUAT Cache"`) when an explicit non-XUAT engine card or All Script batch translation is dispatched, while keeping `XUAT Cache` lookup enabled when `XUAT Cache` is explicitly selected.
+  - Guard LLM completion extraction against JSON `content: null` (`(msg.get("content") or "").strip()`), and teach `MTLEngine.test_connection()` to handle `XUAT Cache` dictionaries directly without sending a dummy phrase.
+  - Reset in-flight `"translating"` box statuses back to `"ready"` or `"empty"` on All Script batch cancellation, report unexpected batch worker exceptions via `out_q` error messages and `logger.exception(...)`, guard `on_translate_current_box()` (F8) while Box 0 metadata is active, and wrap `current_doc.inject_box()` inside `_poll_mtl_queue()` so AST injection failures warn and continue draining the queue.
+- Added `tests/test_bugfix_w2b_mtl_concurrency_drawer.py` (`12` pure-Python headless `unittest` regressions).
+
+### Verification
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) and `ast.parse()` **PASS** across `core/mtl_engine.py`, `ui/mixins/mtl_drawer.py`, `misora.py`, `tests/test_bugfix_w2b_mtl_concurrency_drawer.py`, and `__init__.py`.
+  - Discovered test cases: `752` (`740 + 12`; discovery count is not a full-suite pass claim). Targeted 11-suite sequential gate: **`76/76 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) across 2 isolated sub-batches — Sub-batch 1 (**`49/49 PASS`**: `test_bugfix_w2b_mtl_concurrency_drawer` `12/12`, `test_mod_12_ui_mixins_mtl_drawer_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_bugfix_w2a_search_engine_mixin` `15/15`, `test_bugfix_w1b_replace_undo_save_kernel` `7/7`, `test_bugfix_w1a_core_data_safety` `5/5`), Sub-batch 2 (**`27/27 PASS`**: `test_p3_s11_mtl_threading` `9/9`, `test_p3_s20_mtl_drawer_dialogue` `3/3`, `test_p3_s21_mtl_drawer_all_script` `3/3`, `test_stab_w1_10_batch_rawbytes_mock_deepcopy` `5/5`, `test_phase5_mtl_security_preview` `7/7`, confirming `test_02_security_dpapi_and_redaction` PASS on Windows).
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`).
+  - **N-4 symbol index:** `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration runs immediately after Commit 1.
+
+### Scope and release status
+- Exact seven-file allowlist prior to N-4: `__init__.py`, `CHANGELOG.md`, `PROJECT_STATE.md`, `core/mtl_engine.py`, `misora.py`, `tests/test_bugfix_w2b_mtl_concurrency_drawer.py`, and `ui/mixins/mtl_drawer.py`.
+- Internal code version is `1.4.15.36`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
 ## [1.4.15.35] — 2026-12-05 (BUGFIX-W2A — Internal Stabilization Patch, NOT a Public Release)
 
 > Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.

@@ -733,6 +733,7 @@ class MtlDrawerMixin:
 
         cfg = _legacy_mtl_config.from_dict(self.mtl_config.to_dict())
         cfg.active_engine = engine_name
+        cfg.use_xuat_cache = engine_name == "XUAT Cache"
         cfg.protect_tags = True
 
         req_meta = (
@@ -827,7 +828,10 @@ class MtlDrawerMixin:
                         self._mtl_all_statuses[ctx_key] = "error"
                         self._mtl_all_errors[ctx_key] = str(payload)
                     if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
-                        self._refresh_mtl_all_script_view(preserve_scroll=True)
+                        self._refresh_mtl_all_script_view(
+                            preserve_scroll=True,
+                            reload_scratchpad=False,
+                        )
                     continue
 
                 active = self._get_mtl_drawer_active_box()
@@ -972,7 +976,11 @@ class MtlDrawerMixin:
             self._refresh_mtl_all_script_view(preserve_scroll=True)
         return "break"
 
-    def _refresh_mtl_all_script_view(self, preserve_scroll: bool = False) -> None:
+    def _refresh_mtl_all_script_view(
+        self,
+        preserve_scroll: bool = False,
+        reload_scratchpad: bool = True,
+    ) -> None:
         """Render all boxes as non-truncated multi-line blocks in txt_mtl_all_list."""
         _legacy_get_box_uid = resolve_legacy_callable("_get_box_uid", _fallback_get_box_uid)
         _legacy_hash_mtl_source = resolve_legacy_callable("_hash_mtl_source", _fallback_hash_mtl_source)
@@ -997,7 +1005,8 @@ class MtlDrawerMixin:
                 msg = "Open a story document to translate." if not doc else "Story document has 0 dialogue boxes."
                 self.txt_mtl_all_list.insert("1.0", msg, ("mtl_status_empty",))
                 self._mtl_all_selected_uid = None
-                self._load_mtl_all_scratchpad()
+                if reload_scratchpad:
+                    self._load_mtl_all_scratchpad()
                 return
 
             valid_uids: List[Optional[int]] = [_legacy_get_box_uid(b) for b in doc.boxes]
@@ -1057,7 +1066,8 @@ class MtlDrawerMixin:
         finally:
             self.txt_mtl_all_list.config(state="disabled")
 
-        self._load_mtl_all_scratchpad()
+        if reload_scratchpad:
+            self._load_mtl_all_scratchpad()
 
     def _dispatch_mtl_all_box(self, box_idx: int, box: Box, eng: str, bypass_cache: bool = False) -> bool:
         """Dispatch translate_async for a single box in All Script mode, returning True if worker started."""
@@ -1090,6 +1100,7 @@ class MtlDrawerMixin:
 
         cfg = _legacy_mtl_config.from_dict(self.mtl_config.to_dict())
         cfg.active_engine = eng
+        cfg.use_xuat_cache = eng == "XUAT Cache"
         cfg.protect_tags = True
 
         req_meta = (

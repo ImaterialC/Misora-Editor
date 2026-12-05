@@ -334,7 +334,7 @@ class MTLEngine:
             if not choices:
                 raise ValueError("No completions returned by LLM endpoint.")
             msg = choices[0].get("message", {})
-            return msg.get("content", "").strip()
+            return (msg.get("content") or "").strip()
 
     def _test_deepl_usage(self, cfg: MTLConfig) -> Tuple[bool, str]:
         """Test DeepL connectivity using free /v2/usage endpoint without consuming character quota (DEEPL-TEST-COST)."""
@@ -355,7 +355,11 @@ class MTLEngine:
             limit = data.get("character_limit", 0)
             return True, f"DeepL Connected: {used:,} / {limit:,} characters used"
 
-    def test_connection(self, config: Optional[MTLConfig] = None) -> Tuple[bool, str]:
+    def test_connection(
+        self,
+        config: Optional[MTLConfig] = None,
+        xuat_cache: Optional[Any] = None,
+    ) -> Tuple[bool, str]:
         """Test the specified or active engine with a sample query or usage check."""
         cfg = config or self.config
         if cfg.active_engine == "DeepL":
@@ -364,9 +368,24 @@ class MTLEngine:
             except Exception as exc:
                 return False, f"DeepL Connection Failed: {exc}"
 
+        if cfg.active_engine == "XUAT Cache":
+            if xuat_cache is None or not xuat_cache:
+                return False, "XUAT Cache is empty or not loaded. Load a XUAT dictionary first."
+            if hasattr(xuat_cache, "lookup_translation"):
+                entry_count = getattr(xuat_cache, "entry_count", None)
+                suffix = f" ({entry_count} entries)" if entry_count is not None else ""
+                return True, f"XUAT Cache is ready{suffix}."
+            try:
+                sample_source, sample_translation = next(iter(xuat_cache.items()))
+            except (AttributeError, StopIteration, TypeError):
+                return False, "XUAT Cache is empty or invalid."
+            if not sample_translation:
+                return False, "XUAT Cache has no usable translations."
+            return True, f"XUAT Cache ready: '{sample_source}' -> '{sample_translation}'"
+
         test_phrase = "こんにちは、騎士君！"
         try:
-            res = self.translate(test_phrase, config=cfg)
+            res = self.translate(test_phrase, config=cfg, xuat_cache=xuat_cache)
             if res:
                 return True, f"Success: '{test_phrase}' -> '{res}'"
             return False, "Engine returned empty response."
