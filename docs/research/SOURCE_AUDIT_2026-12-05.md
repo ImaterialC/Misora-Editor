@@ -7,7 +7,7 @@
 
 ## Executive summary
 
-This audit currently records six source-level review candidates across persistence, credential transport, and XUAT cleanup:
+This audit currently records eight source-level review candidates across persistence, credential transport, XUAT cleanup, startup restoration, and All Script rendering:
 
 1. **Bundle save conflict detection:** the expected SHA-256 is checked before repacking, but the final pre-replace gate compares only file size and modification time. A same-size external rewrite that restores the original timestamp during the repack window can evade that final gate.
 2. **LLM API-key transport:** the configurable OpenAI-compatible endpoint accepts plain HTTP. When an API key is configured, the client attaches it as a Bearer Authorization header without rejecting or warning about a non-loopback HTTP destination. That transmits the credential without TLS.
@@ -15,6 +15,8 @@ This audit currently records six source-level review candidates across persisten
 4. **XUAT cleanup rollback ownership:** the exception handler may restore stale pre-operation bytes over an independent concurrent edit.
 5. **Concurrent XUAT archive updates:** independent read-modify-replace writers can lose each other's appended archive sections.
 6. **Atomic text-write permissions:** replacing an existing file with a newly created temporary file can reset POSIX permission bits to the current umask-derived mode.
+7. **Startup session restoration:** the deferred startup callback restores saved files sequentially on Tk's UI thread and calls `open_file()` with its default `refresh_ui=True` for each file, potentially repeating expensive rendering and blocking event processing until the restore loop finishes.
+8. **All Script initial layout:** the card widget pool is viewport-bounded, but `_rebuild_as_slots()` still allocates and fills three per-dialog arrays across the entire document before the first visible-card layout. Initial All Script entry therefore retains O(N) CPU and memory work despite widget virtualization.
 
 These are recorded as source-level findings, not as runtime-confirmed incidents. The second finding is configuration-dependent. The first is a narrow race requiring control of filesystem timestamps, but it affects a data-integrity boundary and deserves an explicit design decision.
 
@@ -384,3 +386,123 @@ The test must restore the process umask even if an assertion fails. Avoid parall
 4. On Windows, does replacement preserve or replace custom ACLs, and should a separate Windows test cover that behavior?
 
 A safe implementation should define metadata semantics explicitly. For existing files, preserving at least POSIX permission bits before `os.replace()` is the expected behavior unless the product intentionally wants to reset them. Windows ACL behavior should be handled and tested separately rather than inferred from POSIX results.
+
+
+---
+
+## AUDIT-007 — Startup session restoration performs sequential file loading and per-file UI refreshes on the Tk thread
+
+| Field | Assessment |
+|---|---|
+| Area | Startup responsiveness / session restoration |
+| Priority proposal | P2-P3 performance candidate — impact scales with number and complexity of restored files |
+| Evidence | `SOURCE-OBSERVED` |
+| Runtime reproduction / benchmark | `NEEDS-MEASUREMENT` |
+| Review state | `PERFORMANCE-REVIEW REQUIRED` |
+
+### Source path
+
+- [Deferred startup restore loop](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/misora.py#L744-L804): `_deferred_restore()` runs as a Tk `after_idle` callback. It iterates `_saved_opened_files` and invokes `self.open_file(fp)` sequentially, then opens `_saved_active_file` again to activate it.
+- [Synchronous file staging and parsing](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/misora.py#L4082-L4168): `open_file()` performs bundle loading via `load_bundle_story()` or reads/decodes/parses text scripts before returning. These operations occur in the caller's thread.
+- [Default UI refresh after every open](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/misora.py#L4310-L4367): unless explicitly disabled, `refresh_ui=True` causes `_update_views()`, dirty-state synchronization, menu synchronization, and status updates for each file.
+- [Existing batched workspace restore precedent](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/CHANGELOG.md): the S16 workspace implementation explicitly describes restoring tabs via `open_file(..., refresh_ui=False)` and syncing view/header/scope controls after the batch. Startup restoration does not currently use that same batching pattern.
+- [Existing startup tests](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/tests/test_phase3_performance_config.py): covers deferred restoration scheduling and several startup/config behaviors, but does not measure time-to-interactive, per-file UI refresh count, or responsiveness while restoring multiple large files.
+
+### Why this may explain slow startup
+
+Deferring restoration with `after_idle` prevents the work from being performed inside the constructor, but it does not make the restoration asynchronous. The callback still runs on Tk's event thread. While each file is being loaded and parsed, normal UI events cannot be serviced.
+
+Additionally, each successful `open_file(fp)` uses the default `refresh_ui=True`. With N saved files, the loop can execute the full editor-view refresh N times, even though only the final active file needs to be presented after restoration. The saved active file is then opened once more; this is normally a cache-hit switch, but it still performs active-context flushing and a UI refresh.
+
+The likely cost has two components that should be measured separately:
+
+1. **File preparation:** disk reads, strict decoding, UnityPy bundle loading, AST construction, and fingerprint work. This grows with total restored data and cannot safely be moved to a worker without reviewing UnityPy object/thread-affinity constraints.
+2. **Repeated presentation:** per-file `_update_views()`, dirty-state, and menu synchronization. This is avoidable in principle by using the already-supported `refresh_ui=False` path during the restore batch and presenting the final active document once.
+
+This is a responsiveness/performance candidate, not evidence of a deadlock or an unconditional startup failure. The actual user-visible impact depends on the number, size, and type of files restored.
+
+### Reproduction and measurement proposal (not executed here)
+
+Add a deterministic instrumentation test around startup restore:
+
+- Create 1, 3, and 10 synthetic v2 story files with controlled record counts, and separately include representative bundle fixtures where available.
+- Configure `saved_opened_files` and `saved_active_file` in an isolated config.
+- Patch/wrap `open_file`, `_update_views`, and the file-stage loader to count calls and record `time.perf_counter()` durations without changing behavior.
+- Run the Tk event loop until deferred restoration completes; record total restore duration, cumulative parse/load duration, `_update_views()` count, and time until the final active file is interactive.
+- Compare cold and warm runs; report median and p95 over repeated runs rather than relying on one wall-clock sample.
+- Verify the final active file, tab set, dirty state, locks, and view state remain identical.
+
+Expected source-level observation: for N restored paths, the current startup loop can trigger up to N full `open_file()` UI refreshes plus the final active-file activation refresh. A batching implementation should reduce the presentation refresh to one final update while preserving the file-loading and session semantics.
+
+Do not blindly move UnityPy parsing to a worker. First profile the preparation and presentation phases independently; only move thread-safe preparation work off the Tk thread, then marshal UI/state commits back to Tk.
+
+### Reviewer questions
+
+1. Does startup restore visibly block input/paint events with 3+ representative files on supported Windows hardware?
+2. How many `_update_views()` calls occur during restoration, including the final active-file switch?
+3. Can startup safely reuse the S16 `refresh_ui=False` batching pattern and perform one final presentation update?
+4. Is the second activation of `_saved_active_file` necessary after the restore loop, or can the active file be selected without repeating a full open/refresh?
+5. Which parts of `load_bundle_story()`, UnityPy, and AST construction are safe to execute off the Tk thread? Do not assume thread safety.
+
+---
+
+## AUDIT-008 — All Script virtualizes widgets but still builds O(N) logical slot arrays on initial render
+
+| Field | Assessment |
+|---|---|
+| Area | All Script view / large-document rendering |
+| Priority proposal | P2-P3 performance candidate — grows with dialogue-box count |
+| Evidence | `SOURCE-OBSERVED` |
+| Runtime reproduction / benchmark | `NEEDS-MEASUREMENT` |
+| Review state | `PERFORMANCE-REVIEW REQUIRED` |
+
+### Source path
+
+- [Full-document slot construction](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/ui/mixins/all_script_view.py#L500-L522): `_rebuild_as_slots()` allocates `_as_slots`, `_as_slot_offsets`, and `_as_slot_heights`, then iterates over every dialogue box to append a slot, offset, and height.
+- [Initial All Script render invokes full slot rebuild](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/ui/mixins/all_script_view.py#L1060-L1115): `_render_continuous_view()` computes metrics, ensures a viewport-sized widget pool, calls `_rebuild_as_slots(card_w)`, then lays out visible cards.
+- [Viewport-bounded widget pool](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/ui/mixins/all_script_view.py#L390-L445): pool capacity is based on viewport height and overscan, confirming that the number of Tk card widgets is bounded independently of document length.
+- [Existing 150/300/1000-box test](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/tests/test_v15_s10_all_script_quick_edit.py): `test_probe_1_virtualized_pool_bounded_across_150_300_1000_boxes_and_recycling_safety` checks that the widget pool remains bounded and constant across these document sizes. It does not assert that slot-array memory or initial render time is bounded, nor does it benchmark the first render.
+- [S10 design statement](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/CHANGELOG.md): describes the viewport-sized card pool as eliminating per-box widget explosions. This audit does not dispute that achievement; it identifies the remaining O(N) logical indexing work.
+
+### Why this may explain slow first entry into All Script
+
+The implementation virtualizes the expensive Tk widget instances, but it does not virtualize the logical geometry model. Before it can display the first visible cards, it creates three Python list entries per dialogue box and computes every vertical offset by accumulating each card's height.
+
+Consequently:
+
+- Tk widget count remains approximately constant as document size grows.
+- Initial slot construction time remains O(N).
+- The three slot arrays consume O(N) memory, with multiple Python objects per box.
+- The first visible-card layout then uses binary search over the offset list and binds only the viewport's cards.
+
+For the existing 1,000-box stress fixture this may be acceptable. Larger scripts or repeated toggles into All Script can make the full-document rebuild noticeable. The current source and tests establish the complexity, not a measured user-facing delay; severity must remain provisional until benchmarked.
+
+### Reproduction and measurement proposal (not executed here)
+
+Extend the S10 test suite with a performance/complexity benchmark:
+
+- Generate synthetic documents with 1,000, 5,000, 10,000, and (if practical) 25,000 dialogue boxes.
+- Measure `_rebuild_as_slots()` separately from `_layout_as_visible_cards()` using `time.perf_counter()`.
+- Measure peak allocations for slot construction with `tracemalloc` (or compare list lengths and approximate memory if Tk allocations contaminate the result).
+- Record the number of created pool widgets and number of cards actually bound after first render.
+- Repeat first entry and view toggles to determine whether arrays are rebuilt each time and whether caching/reusing slot geometry is safe after document edits, insertions, deletions, font changes, and viewport changes.
+- Keep correctness checks for Box 0 offsets, final scrollbar reachability, active-card identity, lock/selection recycling, and resize behavior.
+
+Potential design directions for review (not a patch proposal):
+
+1. Use compact numeric arrays (e.g. `array('q')` or another measured representation) rather than three lists of dictionaries/integers.
+2. Store a single cumulative-offset array and derive constant card heights instead of storing both slot objects and heights for every dialogue box.
+3. Rebuild or incrementally update geometry only when document structure or card metrics change; do not rebuild on scroll.
+4. For very large documents, consider arithmetic slot mapping for uniform-height dialogue cards and keep only Box 0's variable-height special case.
+
+Any optimization must preserve binary-search scrolling, dynamic viewport sizing, Box 0 synopsis height, active-card highlighting, and all S10 lock/selection invariants.
+
+### Reviewer questions
+
+1. What are median/p95 initial All Script entry times for 1k/5k/10k/25k boxes on supported Windows hardware?
+2. How much peak memory is attributable specifically to `_as_slots`, `_as_slot_offsets`, and `_as_slot_heights`?
+3. Does a compact offset-only model materially improve both time and memory?
+4. Can slot geometry be cached safely across view toggles and updated incrementally after structural edits?
+5. Is the existing 1,000-box stress test intended as a correctness bound only, or should a documented performance budget be added?
+
+Do not treat this candidate as a confirmed performance regression until representative benchmarks are collected.
