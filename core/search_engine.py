@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .bundle_io import load_bundle_story, dispose_unity_env
-from .text_encoding import read_text_file_strictly
+from .text_encoding import read_text_file_strictly, split_lines_preserve_eol
 from .story_ast import (
     ALL_WS_RE,
     BREAK_RE,
@@ -218,21 +218,16 @@ class ProjectSearchEngine:
 
             return whitespace_matcher
 
-        # Standard substring matching
+        # Standard substring matching. Regex IGNORECASE keeps offsets in the original
+        # string even when lower() would expand a Unicode character (for example U+0130).
         if not options.match_case:
-            q_lower = q.lower()
+            case_insensitive_rx = re.compile(re.escape(q), re.IGNORECASE)
 
             def case_insensitive_matcher(text: str):
-                t_lower = text.lower()
-                matches = []
-                start = 0
-                while True:
-                    pos = t_lower.find(q_lower, start)
-                    if pos == -1:
-                        break
-                    matches.append((pos, pos + len(q), text[pos:pos + len(q)]))
-                    start = pos + max(1, len(q))
-                return matches
+                return [
+                    (m.start(), m.end(), m.group())
+                    for m in case_insensitive_rx.finditer(text)
+                ]
 
             return case_insensitive_matcher
 
@@ -298,8 +293,14 @@ class ProjectSearchEngine:
         results: List[SearchResult] = []
         ext = file_path.suffix.lower()
 
-        # 1. Search in Unity3D bundle
-        if (ext in (".unity3d", ".asset") or (doc is not None and isinstance(doc, StoryDocument))) and options.include_bundles:
+        # 1. Search in Unity3D bundles and open v2 StoryDocument snapshots.
+        story_text_snapshot = (
+            isinstance(doc, StoryDocument) and ext == ".txt" and options.include_text
+        )
+        if (
+            ext in (".unity3d", ".asset")
+            or (doc is not None and isinstance(doc, StoryDocument))
+        ) and (options.include_bundles or story_text_snapshot):
             if should_cancel and should_cancel():
                 return results
             try:
@@ -397,10 +398,10 @@ class ProjectSearchEngine:
         elif ext in (".txt", ".json", ".csv", ".tsv") and options.include_text:
             try:
                 if isinstance(doc, str):
-                    lines = doc.splitlines()
+                    lines = [line for line, _eol in split_lines_preserve_eol(doc)]
                 else:
                     decoded = read_text_file_strictly(file_path)
-                    lines = decoded.text.splitlines()
+                    lines = [line for line, _eol in split_lines_preserve_eol(decoded.text)]
                 for line_idx, line in enumerate(lines, 1):
                     if should_cancel and should_cancel():
                         break
@@ -451,13 +452,24 @@ class ProjectSearchEngine:
         if options.include_bundles:
             exts.extend([".unity3d", ".asset"])
         if options.include_text:
-            exts.extend([".txt", ".json"])
+            exts.extend([".txt", ".json", ".csv", ".tsv"])
 
         def _on_walk_error(err: OSError):
             if on_error:
                 on_error(Path(err.filename or directory), f"Filesystem walk error: {err}")
 
         for root, dirs, files in os.walk(directory, onerror=_on_walk_error):
+            root_parts = [part.casefold() for part in Path(root).parts]
+            if any(
+                root_parts[index] == "bepinex"
+                and index + 1 < len(root_parts)
+                and root_parts[index + 1] in {"plugins", "config"}
+                for index in range(len(root_parts))
+            ):
+                dirs[:] = []
+                continue
+            if Path(root).name.casefold() == "bepinex":
+                dirs[:] = [name for name in dirs if name.casefold() not in {"plugins", "config"}]
             if should_cancel and should_cancel():
                 dirs[:] = []
                 break
@@ -483,7 +495,9 @@ class ProjectSearchEngine:
                 on_progress(idx, total_files, fp.name)
             mem_doc = None
             if in_memory_docs:
-                mem_doc = in_memory_docs.get(fp) or in_memory_docs.get(resolved_fp)
+                mem_doc = in_memory_docs.get(fp)
+                if mem_doc is None:
+                    mem_doc = in_memory_docs.get(resolved_fp)
             res = self.search_file(fp, options, doc=mem_doc, on_error=on_error, should_cancel=should_cancel)
             all_results.extend(res)
 
