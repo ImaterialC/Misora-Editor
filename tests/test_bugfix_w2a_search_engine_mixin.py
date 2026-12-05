@@ -144,7 +144,7 @@ class BugfixW2ASearchEngineMixinTests(unittest.TestCase):
 
     def test_04_unicode_line_separators_do_not_increment_ascii_line_number(self):
         path = self.root / "unicode.txt"
-        path.write_text("prefix\u2028needle\r\nneedle", encoding="utf-8")
+        path.write_text("prefix\u2028needle\r\nneedle", encoding="utf-8", newline="")
         results = self.engine.search_file(path, SearchOptions("needle", include_bundles=False))
         self.assertEqual([r.line_number for r in results], [1, 2])
         self.assertEqual(results[0].full_text, "prefix\u2028needle")
