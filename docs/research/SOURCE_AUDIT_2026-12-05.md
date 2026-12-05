@@ -7,12 +7,13 @@
 
 ## Executive summary
 
-This audit currently records four source-level review candidates across persistence, credential transport, and XUAT cleanup:
+This audit currently records five source-level review candidates across persistence, credential transport, and XUAT cleanup:
 
 1. **Bundle save conflict detection:** the expected SHA-256 is checked before repacking, but the final pre-replace gate compares only file size and modification time. A same-size external rewrite that restores the original timestamp during the repack window can evade that final gate.
 2. **LLM API-key transport:** the configurable OpenAI-compatible endpoint accepts plain HTTP. When an API key is configured, the client attaches it as a Bearer Authorization header without rejecting or warning about a non-loopback HTTP destination. That transmits the credential without TLS.
 3. **XUAT cleanup stale-preview race:** fingerprint verification is followed by a second read whose bytes are not bound to the preview digest before stale line numbers are applied.
 4. **XUAT cleanup rollback ownership:** the exception handler may restore stale pre-operation bytes over an independent concurrent edit.
+5. **Concurrent XUAT archive updates:** independent read-modify-replace writers can lose each other's appended archive sections.
 
 These are recorded as source-level findings, not as runtime-confirmed incidents. The second finding is configuration-dependent. The first is a narrow race requiring control of filesystem timestamps, but it affects a data-integrity boundary and deserves an explicit design decision.
 
@@ -269,4 +270,61 @@ A safe fix should make rollback ownership-aware: restore only when the current t
 ## Additional review note — command-ID range candidate rejected
 
 A possible v2 parser issue was investigated: `StoryDocument.from_v2_text()` itself can construct a `Record` with an integer command ID outside uint16, while `to_binary()` serializes using `struct.pack(">H", cid)`. However, the user-facing Raw Commands path calls `MisoraApp._parse_and_validate_raw_v2()`, which explicitly rejects IDs outside `0..65535` before binary serialization and round-trip validation. The current review therefore does **not** list this as an actionable application bug. A lower-level caller contract question remains only if external code is expected to call `from_v2_text()` directly and then serialize without validation.
+
+
+
+---
+
+## AUDIT-005 — Concurrent XUAT cleanup runs can lose archive entries
+
+| Field | Assessment |
+|---|---|
+| Area | XUAT cleanup / archive durability / concurrent operations |
+| Priority proposal | P2-P3 candidate — archive loss when cleanup runs overlap |
+| Evidence | `SOURCE-OBSERVED` |
+| Runtime reproduction | `NEEDS-REPRO` |
+| Review state | `REVIEW REQUIRED` |
+
+### Source path
+
+- [Combined archive read-modify-write](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/xuat_cleanup.py#L752-L785): `_write_combined_archive()` reads the existing archive into memory, appends the current cleanup sections, then writes the complete result through `_atomic_write_verified_bytes()`.
+- [Per-source archive read-modify-write](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/xuat_cleanup.py#L814-L870): the per-file strategy similarly reads existing archive bytes, appends a new block, and replaces the archive.
+- [Cleanup orchestration](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/xuat_cleanup.py#L870-L1049): archive writes occur before source modifications, but no archive-target lock, exclusive append protocol, or compare-and-swap check is visible in `execute_cleanup()`.
+
+### Why this may be a defect
+
+Atomic replacement prevents a reader from observing a partially written archive, but it does not serialize concurrent read-modify-write transactions.
+
+If two Misora processes (or two callers) perform cleanup operations that target the same combined archive:
+
+1. Run A reads the existing archive bytes.
+2. Run B reads the same existing archive bytes before A replaces it.
+3. A appends archive section A and atomically replaces the archive.
+4. B appends section B to its stale in-memory copy and atomically replaces the archive.
+5. The final archive contains B's section but not A's section (or vice versa, depending on replace order).
+
+Each cleanup operation may then proceed to remove its corresponding source entries. The archive-first ordering does not protect against this lost-update race: each archive write is individually atomic, but the combined append operation is not atomic as a transaction.
+
+The combined archive target is shared by name (`xuat_removed_archive<ext>`) within the selected archive directory, so independent cleanup batches can contend even when they operate on different source files. The per-source strategy can have the same issue when two runs archive the same source file.
+
+### Reproduction proposal (not executed here)
+
+Add a deterministic test for `_write_combined_archive()`:
+
+- Create an existing archive with a known baseline block.
+- Prepare two independent cleanup section payloads with distinct marker lines.
+- Instrument or patch `_atomic_write_verified_bytes()` so both callers have already computed their complete output bytes from the same baseline before either replacement is allowed to finish (a two-party barrier in the test is sufficient).
+- Run two writer calls against the same archive path.
+- Assert that the final archive contains the baseline and **both** new marker sections. The current read-modify-replace implementation is expected to lose one marker.
+
+A separate integration-level test should run two cleanup operations on distinct source files but the same combined archive directory, then verify that both source removals are represented in the archive.
+
+### Reviewer questions
+
+1. Can two independent callers/processes reach the same archive path concurrently? Check UI lifecycle and whether any process-wide or OS-level lock exists outside this module.
+2. Does the deterministic two-writer test lose one append against the pinned baseline?
+3. Should archive updates use a per-target inter-process lock, an append format with a safe serialization protocol, or an optimistic fingerprint/retry loop?
+4. If archive commit cannot be serialized, should source cleanup abort before deletion rather than proceed with an archive that may have lost another run's entries?
+
+A minimal safe design must serialize the archive read-modify-write transaction across processes or detect a changed archive and retry/reject before any source file is modified. Atomic replacement alone is insufficient.
 
