@@ -184,10 +184,12 @@ No Package A slice may weaken or bypass the following active repository invarian
     2. **`[ ⚙ Config ]`** — jumps directly to `Options -> MTL & Offline Plugins -> XUAT Cache Source`.
     3. **`[ ↻ Refresh ]`** — reloads index and re-runs lookup.
   - **Dual-Hover Dynamic Tooltips (`DEC-03` Compliant):** Two independent single-box 350 ms tooltips — one on `[ 📄↗ Open File ]`, one on the provenance pill — each displaying full path, source category, and exact line number (e.g., `story_0000011.txt (line 42) — Active Game Translation`).
-- **Explicit Source Fallback Precedence, Conflict Policy & Isolation:**
-  - **Fallback Precedence:** `1. Active Game -> 2. BackUp Translation -> 3. XUAT Cleanup Archive`. A lower-priority source is consulted **only** when higher-priority sources have no applicable match.
-  - **Non-Silent Conflict Surfacing:** If multiple differing candidates exist (within one category OR across categories), surface all candidates with explicit provenance (`category`, `file:line`) and require explicit user selection — **never silently pick or overwrite based on priority**.
-  - **Read-Only Isolation & Anti-Reingestion:** Backup and archive sources are strictly read-only during cache lookup and MUST live in excluded paths/extensions so active `XuatIndex` scanning never re-ingests cleanup archives or backups into game `Translation\en\Text`. Define file-mtime/SHA freshness invalidation when indexed files change on disk.
+- **Candidate Discovery, Precedence, Conflict Policy & Isolation (Unambiguous Separation):**
+  1. **Candidate Discovery (All Enabled Sources):** Inspect/index all enabled source categories (`Active Game`, `BackUp Translation`, `XUAT Cleanup Archive`) for same-key candidates so that both intra-category and cross-category value conflicts are reliably detected (never short-circuit candidate discovery before checking for conflicting values).
+  2. **Presentation & Non-Conflicting Fallback Order:** Use `1. Active Game -> 2. BackUp Translation -> 3. XUAT Cleanup Archive` as the ordering for presenting candidates and as the fallback selection order **only when there is no value conflict** (e.g., only one distinct translation value exists across discovered candidates, or only one category matches).
+  3. **Non-Silent Conflict Surfacing:** If differing translation values exist for the same key within one category OR across any categories, surface **all** differing candidates with explicit provenance (`category`, `file:line`) and require explicit user resolution — never silently discard a lower-priority candidate or auto-select by rank.
+  4. **No Silent Overwrite:** Category precedence must never silently overwrite an existing candidate or resolve an actual value conflict.
+  5. **Read-Only Isolation & Anti-Reingestion:** Backup and archive sources are strictly read-only during cache lookup and MUST live in excluded paths/extensions so active `XuatIndex` scanning never re-ingests cleanup archives or backups into game `Translation\en\Text`. Define file-mtime/SHA freshness invalidation when indexed files change on disk.
 - **Gated Tier 2 Data Contract Prerequisite (`T-11` & `T-13` — Proposal-Only / Unauthorized):**
   - Before coding `BackUp Translation` (`T-13`) or durable cross-session Master Undo (`T-11`), a separate approved data-contract specification MUST resolve:
     1. **Storage & Schema Consistency:** Plain `JP=EN` XUAT-style backup files cannot encode positional/hash metadata (`(asset_id, box_ordinal, seg_idx, source_sha256)`). Explicitly decide between a structured sidecar/index store outside patched `.unity3d` vs pure `JP=EN` dictionary backup (and how original JP is recovered once `.unity3d` already holds translated text).
@@ -209,12 +211,12 @@ No Package A slice may weaken or bypass the following active repository invarian
 
 ### 4.6 `PA-06` — Symmetric 4-Scope `Find & Replace`, 4-Stage Pre-Scan & Box 0 Protection (`T-17` / `T-18` / `T-19`)
 
-- **Symmetric 4-Scope Contract (Applies Identically to BOTH Find and Replace):**
-  Explicitly resolves the existing `current` scope asymmetry between `SearchReplaceMixin.on_start_search()` and `on_replace_all()`:
-  1. **`Current File` *(default)*:** Active document in memory (including dirty/unsaved buffer); instant, in-memory mutation via document API + undo.
-  2. **`Opened Files`:** All currently open documents in memory (using live dirty/unsaved buffers, **not** stale disk copies); Replace mutates in-memory documents via document API + undo (does **not** write directly to disk).
-  3. **`Selected Folder`:** Recursive/filtered candidate scan of the user-chosen folder (excluding backup/non-target directories).
-  4. **`Whole Game ⚠`:** Candidate scan across the configured Game Story/Translation Root, strictly preserving `BepInEx/plugins/` and `BepInEx/config/` exclusions.
+- **Symmetric 4-Scope Target Contract (Same Target Sets for BOTH Find and Replace; Find Is Strictly Read-Only):**
+  Explicitly resolves the existing `current` scope asymmetry between `SearchReplaceMixin.on_start_search()` and `on_replace_all()`. Across all four scopes, **Find is strictly read-only**; document mutation and undo transactions apply **only to Replace**:
+  1. **`Current File` *(default)*:** Active document in memory (including live dirty/unsaved buffer). **Find** is read-only; **Replace** performs instant in-memory mutation via the document API + undo.
+  2. **`Opened Files`:** All currently open documents in memory (using live dirty/unsaved buffers, **not** stale disk copies). **Find** is read-only; **Replace** mutates in-memory documents via the document API + undo (does **not** write directly to disk).
+  3. **`Selected Folder`:** Recursive/filtered candidate scan of the user-chosen folder (excluding backup/non-target directories). **Find** is read-only; **Replace** follows the 4-stage pre-scan and bulk disk-write conflict policy below.
+  4. **`Whole Game ⚠`:** Candidate scan across the configured Game Story/Translation Root, strictly preserving `BepInEx/plugins/` and `BepInEx/config/` exclusions. **Find** is read-only; **Replace** follows the 4-stage pre-scan and bulk disk-write conflict policy below.
 - **4-Stage `T-17` Pre-Scan Pipeline (Ordered, Non-Blocking):**
   1. **Stage 1 — Lightweight Candidate Enumeration:** Fast path listing to produce file-count estimates without reading full file contents.
   2. **Stage 2 — `Confirm Broad Replace All` Warning Dialog:** Shown before scanning `Whole Game` or large `Selected Folder`, displaying amber warning banner, `Operation Summary` (`Find -> Replace` + active flags), 4 radio scope options + `[ Browse... ]` for immediate narrowing, and safety indicators.
