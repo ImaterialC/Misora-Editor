@@ -1,6 +1,6 @@
 # Misora — Technical Specification & Invariants
 
-**Applies to:** `main@586e77ab4c27823f79f2208566128ad644483f4d` · internal code baseline `1.4.15.32`.
+**Applies to:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal code baseline `1.4.15.38`.
 **Purpose:** current runtime/data contracts only. No issue backlog, milestone log, or research transcript.
 **Authority:** verify implementation in working-tree source and tests before modifying; binding exceptions/waivers live in [DECISIONS.md](../project/DECISIONS.md). Module ownership lives in [ARCHITECTURE.md](../architecture/ARCHITECTURE.md).
 
@@ -26,6 +26,7 @@
 - CSIF: `@@Speaker`, `@@_`, `@@!meta`; sparse `@@#N|Speaker` addresses are 1-based. Reject mixed/duplicate/missing/out-of-range addresses; strip outer Markdown fences only.
 - Copy Box emits CSIF. Paste Box inserts after active box; Paste Script replaces forward. Plain Ctrl+V with CSIF headers requires an explicit interpretation prompt; headers must never leak into dialogue or binary args.
 - XUAT: one `key=value` per line. Decode strictly; preserve BOM, line endings, key whitespace and unchanged lines; escape newlines; Japanese keys remain identity-bound and immutable.
+- XUAT cleanup (`core/xuat_cleanup.py`): preparation read and pre-commit/in-flight replacement bind directly to the preview SHA-256 fingerprint, and failure rollback is ownership-aware (preserving independent concurrent external edits with an explicit rollback-conflict error).
 
 ## Editing, undo, and dirty state
 - Widget edits enter through the central commit path; virtual `<<Cut>>`/`<<Paste>>` explicitly commit.
@@ -48,6 +49,7 @@
 ## Security and configuration
 - TLS certificate/hostname verification remains enabled; no SSL bypass.
 - API keys must not be stored in plain config or logs; redact secrets; use the approved OS credential protection path.
+- LLM endpoints (`core/mtl_engine.py`): fail-closed refusal to send a non-empty Bearer API key over plaintext `http://` to non-loopback hosts (`https://`, loopback `localhost`/`*.localhost`/`127.0.0.0/8`/`::1`, and keyless HTTP remain supported; secrets never appear in error messages).
 - Preserve a parse-failed config before applying defaults.
 
 ## UI behavior

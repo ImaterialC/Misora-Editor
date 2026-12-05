@@ -1,6 +1,6 @@
 # Manual QA & Revalidation Queue
 
-**Snapshot:** records carried forward from the current issue ledger as of 2026-12-04. Several checks originate in earlier S11 / Wave 2 sessions; revalidate against the build under test before treating them as current defects.
+**Snapshot:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal `1.4.15.38` · 2026-12-05 — records carried forward from the current issue ledger. Several checks originate in earlier S11 / Wave 2 sessions; revalidate against the build under test before treating them as current defects.
 
 ## Targeted manual checks awaiting confirmation
 

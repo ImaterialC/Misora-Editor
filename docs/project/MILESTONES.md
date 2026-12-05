@@ -1,6 +1,6 @@
 # Completed Milestones
 
-**Current baseline:** `main@586e77ab4c27823f79f2208566128ad644483f4d` · internal code `1.4.15.32` · 2026-12-04.
+**Current baseline:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal code `1.4.15.38` · 2026-12-05.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
 
 ## DEF-10 — UI modular decomposition
@@ -27,6 +27,27 @@
 
 Windows 11 / Python 3.12.10 targeted verification recorded: **196/196 PASS** across 30 suites, 0 skip / 0 fail / 0 error. Test discovery reported 713 cases. This is a targeted gate, not a claim that a single full-suite run passed all 713 tests. See [PR #17](https://github.com/ImaterialC/Misora-Editor/pull/17) and the current [Project State](../../PROJECT_STATE.md).
 
+## Post-modularization stabilization bugfixes (`BUGFIX-W1A..W3B`, `1.4.15.33..1.4.15.38`)
+
+| Wave | Internal version | Merged PR | Scope & verification |
+|---|---:|---:|---|
+| `BUGFIX-W1A` | 1.4.15.33 | [#19](https://github.com/ImaterialC/Misora-Editor/pull/19) | `CON-05` (CP932/UTF-16 XUAT cleanup), `CON-06` (Undo save/redo boundary); `CON-04` withdrawn by design per `STAB-W1-03` (`130/130 PASS`, 19 Windows suites) |
+| `BUGFIX-W1B` | 1.4.15.34 | [#20](https://github.com/ImaterialC/Misora-Editor/pull/20) | `CON-01..03`, `CON-10` (Replace All/Next, atomic Undo/Redo rollback, canonical save & UID tracking; `177/177 PASS`, 29 Windows suites) |
+| `BUGFIX-W2A` | 1.4.15.35 | [#23](https://github.com/ImaterialC/Misora-Editor/pull/23) | `CON-07`, `CON-09`, `CON-11`, `CON-12` (Search snapshots, queue poll/cancel durability, result jump guards, scope/matcher parity; `92/92 PASS`, 12 Windows suites) |
+| `BUGFIX-W2B` | 1.4.15.36 | [#22](https://github.com/ImaterialC/Misora-Editor/pull/22) | `CON-08`, `CON-13` (All Script MTL scratchpad preservation, non-XUAT cache bypass, LLM null content, batch cancel & worker error handling; `76/76 PASS`, 11 Windows suites) |
+| `BUGFIX-W3A` | 1.4.15.37 | [#21](https://github.com/ImaterialC/Misora-Editor/pull/21) | `CON-14`, `CON-16`, `CON-17`, `CON-19` (ShellIntegration paths/clipboard/dirty/platform/DnD guards, Customize custom font, Hide-Find/Autocomplete focus, indented CSIF headers; `142/142 PASS`, 20 Windows suites) |
+| `BUGFIX-W3B` | 1.4.15.38 | [#27](https://github.com/ImaterialC/Misora-Editor/pull/27) | Closed Draft PR #24; `AUDIT-002` (fail-closed non-loopback HTTP LLM API key guard), `AUDIT-003/004` (XUAT cleanup SHA-256 bound read & ownership-aware rollback), `AUDIT-007` (batched `refresh_ui=False` startup restore); `AUDIT-001` retained per `DEC-18`; `AUDIT-005/006/008` deferred (`244/244 PASS`, 34 Windows suites; `773` discovered) |
+
+## CI / tooling (`TD-04`)
+
+- **PR [#26](https://github.com/ImaterialC/Misora-Editor/pull/26)** (merged `b5425ed2`, docs/CI-only): added `.github/workflows/ci-headless.yml` (cross-platform `ubuntu-latest` + `windows-latest`, Python `3.12`, stdlib-only) and LF-canonical `tools/generate_symbol_index.py` N-4 parity; extended in PR [#27](https://github.com/ImaterialC/Misora-Editor/pull/27) to 27 headless suites (`186/186 PASS` per OS).
+
+### 1.4.15.38 verification snapshot
+
+- **Windows 11 / Python 3.12.10 targeted gate (`34` suites):** **`244/244 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`).
+- **Hosted GitHub Actions CI (`27` headless suites, `ubuntu-latest` + `windows-latest`, Python `3.12`):** **`186/186 PASS`** per OS.
+- **Discovery & symbol index:** `773` discovered cases (not a full-suite pass claim); `N-4 CHECK PASS`.
+
 ## Earlier stabilization waves
 
 | Wave | Status | Outcome |
@@ -38,7 +59,7 @@ Windows 11 / Python 3.12.10 targeted verification recorded: **196/196 PASS** acr
 ## Version map
 
 - Latest public release: **1.4.15**.
-- Internal stabilization: **1.4.15.1 through 1.4.15.19** for STAB-W0..W2, followed by **1.4.15.20 through 1.4.15.32** for MOD-01..MOD-13. These are project-internal increments, not public releases or SemVer patch releases.
+- Internal stabilization: **1.4.15.1 through 1.4.15.19** for STAB-W0..W2, **1.4.15.20 through 1.4.15.32** for MOD-01..MOD-13, and **1.4.15.33 through 1.4.15.38** for BUGFIX-W1A..W3B. These are project-internal increments, not public releases or SemVer patch releases.
 - `v1.5.0`: CANCELLED / NOT RELEASED / promotion not authorized.
 - Docs-only commits do not increment the internal code version (DEC-16).
 
