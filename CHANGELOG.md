@@ -7,6 +7,37 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [1.4.15.37] — 2026-12-05 (BUGFIX-W3A — Internal Stabilization Patch, NOT a Public Release)
+
+> Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **CON-14 (`ui/mixins/shell_integration.py`):**
+  - Search `BepInEx/Translation/en/Text` and `BepInEx/Translation/en/RedirectedResources` in the shell openers alongside legacy paths.
+  - Route `_copy_to_clipboard()` through `safe_clipboard_set()` with `tk.TclError` fallback and explicit failure status/toast reporting.
+  - Prompt for unsaved changes in `_launch_editor_on_file()` when opening an inactive dirty tab via `open_documents` and `_find_open_doc_key()`.
+  - Guard `on_register_unity3d_association()` on non-Windows platforms (`sys.platform != "win32"`), and scope `.unity3d` unregistration to Misora-owned `Misora.Unity3dBundle` ProgID keys without deleting the shared `Software\Classes\.unity3d` key or other applications' `OpenWithList`.
+  - Track `_dnd_after_job` for scheduled Drag & Drop callbacks and return early in `_handle_dropped_paths()` if the window is already destroyed (`_destroyed` or `not winfo_exists()`).
+- **CON-16 (`ui/mixins/side_drawer.py`):**
+  - Pass `builtin_selected=True` from the built-in font combobox callback and preserve `var_custom_font` when `_on_font_pref_changed()` is triggered by font-size spinboxes.
+- **CON-17 (`ui/mixins/chrome.py`, `ui/mixins/speaker_autocomplete.py`):**
+  - Update `ChromeMixin._hide_search_bar()` focus target selection for active virtualized cards in Continuous view (`_as_visible_cards` / `cont_canvas`), Box 0 summary (`txt_box0_summary`), plain-text continuous view (`txt_continuous`), and dialogue box view (`txt_dialogue`).
+  - Always reset `_suppress_speaker_popup = False` in `_restore_speaker_focus_after_popup()` (`finally:` and early `_destroyed` return), and call `_flush_active_widget()` before closing autocomplete and jumping in `jump_to_speaker_box()`.
+- **CON-19 (`core/script_codec.py`):**
+  - Ignore leading horizontal whitespace (`lstrip(" \t")`) when recognizing `@@` CSIF headers (metadata `@@!`, sparse `@@#N|...`, and standard `@@...`) while leaving body lines intact.
+- Added `tests/test_bugfix_w3a_ui_shell_codec.py` (`14` pure-Python headless `unittest` regressions).
+
+### Verification
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) and `ast.parse()` **PASS** across `core/script_codec.py`, `ui/mixins/chrome.py`, `ui/mixins/shell_integration.py`, `ui/mixins/side_drawer.py`, `ui/mixins/speaker_autocomplete.py`, `tests/test_bugfix_w3a_ui_shell_codec.py`, and `__init__.py`.
+  - Discovered test cases: `766` (`752 + 14`; discovery count is not a full-suite pass claim). Targeted 20-suite sequential gate: **`142/142 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) across 3 isolated sub-batches — Sub-batch 1 (**`87/87 PASS`**: `test_bugfix_w3a_ui_shell_codec` `14/14`, `test_script_codec` `14/14`, `test_mod_06_ui_mixins_chrome_extract` `5/5`, `test_mod_08_ui_mixins_side_drawer_extract` `5/5`, `test_mod_09_ui_mixins_speaker_autocomplete_extract` `5/5`, `test_mod_11_ui_mixins_shell_integration_extract` `5/5`, `test_bugfix_w2b_mtl_concurrency_drawer` `12/12`, `test_bugfix_w2a_search_engine_mixin` `15/15`, `test_bugfix_w1b_replace_undo_save_kernel` `7/7`, `test_bugfix_w1a_core_data_safety` `5/5`), Sub-batch 2 (**`27/27 PASS`**: `test_p3_s05_treeview_csif` `4/4`, `test_p3_s13_ribbon_shortcuts` `4/4`, `test_p3_s15_selection_drawer_open` `4/4`, `test_v15_s04_layout_drawer_controls` `8/8`, `test_v15_s05_speaker_console_about` `7/7`), Sub-batch 3 (**`28/28 PASS`**: `test_p3_s16_misora_workspace` `4/4`, `test_stab_w2_04_t15_cross_file_clipboard_meta` `9/9`, `test_stab_w1_03_speaker_paste_undo` `6/6`, `test_p3_s14_toolbar_search_ui` `5/5`, `test_s9c_workspace_safety` `4/4`).
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`).
+  - **N-4 symbol index:** `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration runs immediately after Commit 1.
+
+### Scope and release status
+- Exact nine-file allowlist prior to N-4: `__init__.py`, `CHANGELOG.md`, `PROJECT_STATE.md`, `core/script_codec.py`, `tests/test_bugfix_w3a_ui_shell_codec.py`, `ui/mixins/chrome.py`, `ui/mixins/shell_integration.py`, `ui/mixins/side_drawer.py`, and `ui/mixins/speaker_autocomplete.py`.
+- Internal code version is `1.4.15.37`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
 ## [1.4.15.36] — 2026-12-05 (BUGFIX-W2B — Internal Stabilization Patch, NOT a Public Release)
 
 > Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
