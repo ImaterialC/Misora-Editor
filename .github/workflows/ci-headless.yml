@@ -107,7 +107,7 @@ jobs:
           temp_dir = Path(os.environ["RUNNER_TEMP"]) / "td04-temp"
           temp_dir.mkdir(parents=True, exist_ok=True)
           env_file = Path(os.environ["GITHUB_ENV"])
-          with env_file.open("a", encoding="utf-8", newline="\\n") as stream:
+          with env_file.open("a", encoding="utf-8") as stream:
               for name in ("TMPDIR", "TEMP", "TMP"):
                   stream.write(f"{name}={temp_dir}\\n")
           print(f"WINDOWS TEMP PASS: {temp_dir}")
