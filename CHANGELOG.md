@@ -7,6 +7,11 @@ This project uses a **project-specific four-part stabilization versioning** sche
 
 > **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
 
+## [Unreleased]
+
+### CI / Tooling
+- Add TD-04 GitHub Actions headless CI on Ubuntu and Windows with BOM-safe Python compile, repository hygiene guards, N-4 symbol-index parity, and verified stdlib-only regression suites. Tk/GUI and proprietary `.unity3d` fixture checks remain outside hosted CI.
+
 ## [1.4.15.37] — 2026-12-05 (BUGFIX-W3A — Internal Stabilization Patch, NOT a Public Release)
 
 > Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.

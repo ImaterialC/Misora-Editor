@@ -152,7 +152,7 @@ def parse_file(path: Path, root: Path) -> tuple[str, str, list[dict[str, object]
                     })
 
     rows.sort(key=lambda row: (int(row["line"]), str(row["kind"]), str(row["name"])))
-    return rel, sha256(raw), rows
+    return rel, sha256(raw.replace(b"\r\n", b"\n")), rows
 
 
 def render(root: Path) -> str:
@@ -228,7 +228,7 @@ def main(argv: Iterable[str] | None = None) -> int:
                 print(f"CHECK FAIL: output does not exist: {display_path}", file=sys.stderr)
                 return 1
             current = output.read_bytes()
-            if current != expected.encode("utf-8"):
+            if current.replace(b"\r\n", b"\n") != expected.encode("utf-8"):
                 print(f"CHECK FAIL: generated index differs: {display_path}", file=sys.stderr)
                 return 1
             print(f"CHECK PASS: {display_path}")
