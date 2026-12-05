@@ -281,7 +281,7 @@ class SideDrawerMixin:
             width=30,
         )
         self.cb_font.pack(side="right")
-        self.cb_font.bind("<<ComboboxSelected>>", lambda _e: self._on_font_pref_changed())
+        self.cb_font.bind("<<ComboboxSelected>>", lambda _e: self._on_font_pref_changed(builtin_selected=True))
         _legacy_create_tooltip(
             self.cb_font,
             "Global server font: Nunito Bold | Japanese server font: nintendoP_Humming-E_002pr\n"
@@ -600,12 +600,26 @@ class SideDrawerMixin:
             self.tab_glossary_frame.pack(fill="both", expand=True)
             self.btn_tab_glossary.configure(style="Pink.TButton")
 
-    def _on_font_pref_changed(self) -> None:
+    def _on_font_pref_changed(self, builtin_selected: bool = False) -> None:
         """Apply updated font family / size values from Customize panel."""
         _legacy_builtin_font_presets = resolve_legacy_symbol("BUILTIN_FONT_PRESETS", BUILTIN_FONT_PRESETS)
-        fam = self.var_font_family.get().strip() or self.prefs["dialogue_font_family"]
-        if hasattr(self, "var_custom_font") and fam in _legacy_builtin_font_presets:
-            self.var_custom_font.set("")
+        preset_family = self.var_font_family.get().strip()
+        custom_family = self.var_custom_font.get().strip() if hasattr(self, "var_custom_font") else ""
+
+        # Spinbox callbacks have no event argument. Preserve a selected custom
+        # family while only sizes change; the combobox event explicitly opts in
+        # to switching back to one of the built-in presets.
+        if (
+            not builtin_selected
+            and custom_family
+            and self.prefs.get("dialogue_font_family") == custom_family
+            and preset_family in _legacy_builtin_font_presets
+        ):
+            fam = custom_family
+        else:
+            fam = preset_family or self.prefs["dialogue_font_family"]
+            if builtin_selected and custom_family and fam in _legacy_builtin_font_presets:
+                self.var_custom_font.set("")
         try:
             d_sz = max(8, min(28, int(self.var_dlg_font_sz.get())))
         except Exception:

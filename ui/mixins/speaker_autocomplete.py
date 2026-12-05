@@ -66,6 +66,9 @@ class SpeakerAutocompleteMixin:
         if not self.current_doc or not self.current_doc.boxes:
             return None
 
+        flush_active_widget = getattr(self, "_flush_active_widget", None)
+        if callable(flush_active_widget):
+            flush_active_widget()
         self._close_speaker_autocomplete()
         matching_indices = [
             i for i, b in enumerate(self.current_doc.boxes) if b.speaker == speaker_name
@@ -381,16 +384,20 @@ class SpeakerAutocompleteMixin:
         on Windows after an overrideredirect popup was destroyed mid-click.
         """
         if getattr(self, "_destroyed", False):
-            return
-        if not hasattr(self, "entry_speaker") or not self.entry_speaker.winfo_exists():
-            return
-        if str(self.entry_speaker.cget("state")) == "disabled":
+            self._suppress_speaker_popup = False
             return
         try:
-            self.entry_speaker.focus_force()
-            self.entry_speaker.icursor("end")
-        except Exception:
-            pass
+            if not hasattr(self, "entry_speaker") or not self.entry_speaker.winfo_exists():
+                return
+            if str(self.entry_speaker.cget("state")) == "disabled":
+                return
+            try:
+                self.entry_speaker.focus_force()
+                self.entry_speaker.icursor("end")
+            except Exception:
+                pass
+        finally:
+            self._suppress_speaker_popup = False
 
     def _on_speaker_focus_out(self, _event: Optional[tk.Event] = None) -> None:
         """Defer FocusOut briefly so focus moving into our own autocomplete popup does not commit prematurely."""
