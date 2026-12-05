@@ -11,7 +11,10 @@ This audit currently records four source-level review candidates across persiste
 
 1. **Bundle save conflict detection:** the expected SHA-256 is checked before repacking, but the final pre-replace gate compares only file size and modification time. A same-size external rewrite that restores the original timestamp during the repack window can evade that final gate.
 2. **LLM API-key transport:** the configurable OpenAI-compatible endpoint accepts plain HTTP. When an API key is configured, the client attaches it as a Bearer Authorization header without rejecting or warning about a non-loopback HTTP destination. That transmits the credential without TLS.
-3. **XUAT cleanup stale-preview race:** fingerprint verification is followed by a second read whose bytes are not bound to the preview digest before stale line numbers are applied.\n4. **XUAT cleanup rollback ownership:** the exception handler may restore stale pre-operation bytes over an independent concurrent edit.\n\nThese are recorded as source-level findings, not as runtime-confirmed incidents. The second finding is configuration-dependent. The first is a narrow race requiring control of filesystem timestamps, but it affects a data-integrity boundary and deserves an explicit design decision.
+3. **XUAT cleanup stale-preview race:** fingerprint verification is followed by a second read whose bytes are not bound to the preview digest before stale line numbers are applied.
+4. **XUAT cleanup rollback ownership:** the exception handler may restore stale pre-operation bytes over an independent concurrent edit.
+
+These are recorded as source-level findings, not as runtime-confirmed incidents. The second finding is configuration-dependent. The first is a narrow race requiring control of filesystem timestamps, but it affects a data-integrity boundary and deserves an explicit design decision.
 
 No production code, tests, version values, or active issue ledgers are changed by this PR. It is intentionally documentation-only so independent reviewers can validate or reject the findings before implementation is proposed.
 
