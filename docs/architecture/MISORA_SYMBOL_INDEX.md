@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `e4d2169bc6a1f82f029321f6dd71fce4ea9edb64`
+- Indexed Source Revision: `8bfb79a899adf618cde4d8495dfc7193df9dcebc`
 - Indexed Python files: 41
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,7 +12,7 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `aa9edee05794ee4b14f74e97179ffe984daf50a9ad8812551f9ee304693e7f2e` | 0 |
+| `__init__.py` | `8606cab9334cd5666d71cfec0f4417f3186c795e664e4bc809ffa5d0f1f144a4` | 0 |
 | `assets/__init__.py` | `d1ee6b7d89cf17c9445f6d1742643f74d8dd2000343900614faa341699fd753f` | 0 |
 | `assets/icon.py` | `38db1aa6463a8bf2417fdd4157a2e98aea7e4fc2f21f7eab199b24e3a3380e78` | 7 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
@@ -23,7 +23,7 @@
 | `core/logger.py` | `23bf233761b5d6f7e1452814aaa2f59cfbb35458394d8720cf14918b3935d530` | 22 |
 | `core/mtl_engine.py` | `78f300ffe801bfb56f68e52ade841220e83d51518b45fcabc94564862bd4bba1` | 15 |
 | `core/ngui_tags.py` | `d4feb4554df18980260602d3a5c2967be5ae2d590c77d85a967f110d50f44ef3` | 7 |
-| `core/script_codec.py` | `992b56c32c63e3e69562ab9ea05ce4514ec5afbe76a0daf030564a9bc3e1cd8b` | 14 |
+| `core/script_codec.py` | `eb753cd902a9f0a41d618565463d154ed8a92d621e1ca8c520366cd0280119b1` | 14 |
 | `core/search_engine.py` | `953e4562b3b0509fa4c23b8c20ff0cf96379324298c2c1bc269bdf3f86f2b587` | 9 |
 | `core/security.py` | `774ae8ad9c6233cd8bc8d7f18ef2517a873b7ccbdec49044f05640f3f11d18f6` | 4 |
 | `core/story_ast.py` | `29f025e3712a3c2bdaa7c2521a87c21d59175ab9deaa415af0beefb87c6deb43` | 44 |
@@ -44,13 +44,13 @@
 | `ui/legacy_seam.py` | `f51e56c426a67b8f3f939d91c11cd72b3268093a9340829d13bf5bf3b0e6ca2b` | 3 |
 | `ui/mixins/__init__.py` | `48e837d7f1bfe61ea661fa376dd56f751686abc2a6388596db841cb80eb8d4ea` | 0 |
 | `ui/mixins/all_script_view.py` | `88195a11e0437d447028bce0ee2b99cb070ab9567b87dabb56d9f1c52545b531` | 61 |
-| `ui/mixins/chrome.py` | `99879af0b7f8f671770dcc229ad2b2b331de5e77f4ff9c4d70a49c860f518fa9` | 25 |
+| `ui/mixins/chrome.py` | `b06a83765202dc5335de7fe54ddf4b2e4129efda14c04d0c87e771542c2fea45` | 25 |
 | `ui/mixins/mtl_drawer.py` | `eda121303a12be7c48d624d4e778fa21e16c41911566f847da30446748ea8110` | 30 |
 | `ui/mixins/panels.py` | `b6fd4f584c0b2b9d81d7025ccb746c6fa3c5a5b446f819597bca15499185a04d` | 14 |
 | `ui/mixins/search_replace.py` | `2f4d723183130d79b9f5594555774c2d7d572061270eb80e765e8e3e43467440` | 23 |
-| `ui/mixins/shell_integration.py` | `9883d745c9b9b0e5cc0da21bd2524f4d349ccb89f58c454bc1a47269cdd5d7f7` | 28 |
-| `ui/mixins/side_drawer.py` | `8dee4068ab95338057ecd35652815fd9ddb2c8a92ef855af35d0eee770db1139` | 23 |
-| `ui/mixins/speaker_autocomplete.py` | `52b1aac90d998167c6c57f7af6d0d1b0ab98d40513ed1ebd9742fde5d2ff6f54` | 22 |
+| `ui/mixins/shell_integration.py` | `e6c69cc64f2e41ab899621de764d4339af44307c227564a6998cfa73a938780e` | 28 |
+| `ui/mixins/side_drawer.py` | `79f47dec39d183151ebeb59aa49d4f99ec885d005e2ef377e4e344cf29cd167f` | 23 |
+| `ui/mixins/speaker_autocomplete.py` | `7b15e4f53ab3e184e3ffcc7f9020d4ced33437149b1c95c9087d498d25c1d4e8` | 22 |
 | `ui/theme_utils.py` | `6e765e6b0b36d313cba3f3daa5d09a0e0dfa51ade39e1779ea9fcd9cb8fc06cc` | 5 |
 | `ui/widgets.py` | `3258f658306cbeaa4d6b4ee0935f77668e84ce9eea33b3adf788aa805655181a` | 50 |
 
@@ -162,12 +162,12 @@
 | AST / serialization | `core/script_codec.py` | 101 | function | `sniff_format` | `text: str` |
 | AST / serialization | `core/script_codec.py` | 143 | function | `parse` | `text: str, format: Optional[str]=None` |
 | AST / serialization | `core/script_codec.py` | 186 | function | `_parse_csif` | `lines: List[str], result: ParseResult` |
-| AST / serialization | `core/script_codec.py` | 292 | function | `_parse_legacy_box` | `text: str, result: ParseResult` |
-| AST / serialization | `core/script_codec.py` | 317 | function | `_parse_triple_enter` | `text: str, result: ParseResult` |
-| AST / serialization | `core/script_codec.py` | 324 | function | `_parse_paragraphs` | `text: str, result: ParseResult` |
-| AST / serialization | `core/script_codec.py` | 331 | function | `_parse_plain` | `text: str, result: ParseResult` |
-| AST / serialization | `core/script_codec.py` | 341 | function | `serialize` | `doc: StoryDocument, *, scope: str='all', box_indices: Optional[List[int]]=None, include_metadata: Union[str, bool]='auto'` |
-| AST / serialization | `core/script_codec.py` | 448 | function | `apply_to_document` | `doc: StoryDocument, result: ParseResult, *, mode: str='insert', start_box_index: int=0, overflow: str='create', apply_speakers: bool=True, apply_metadata: bool=True, locked_indices: Optional[Set[int]]=None` |
+| AST / serialization | `core/script_codec.py` | 294 | function | `_parse_legacy_box` | `text: str, result: ParseResult` |
+| AST / serialization | `core/script_codec.py` | 319 | function | `_parse_triple_enter` | `text: str, result: ParseResult` |
+| AST / serialization | `core/script_codec.py` | 326 | function | `_parse_paragraphs` | `text: str, result: ParseResult` |
+| AST / serialization | `core/script_codec.py` | 333 | function | `_parse_plain` | `text: str, result: ParseResult` |
+| AST / serialization | `core/script_codec.py` | 343 | function | `serialize` | `doc: StoryDocument, *, scope: str='all', box_indices: Optional[List[int]]=None, include_metadata: Union[str, bool]='auto'` |
+| AST / serialization | `core/script_codec.py` | 450 | function | `apply_to_document` | `doc: StoryDocument, result: ParseResult, *, mode: str='insert', start_box_index: int=0, overflow: str='create', apply_speakers: bool=True, apply_metadata: bool=True, locked_indices: Optional[Set[int]]=None` |
 | Search | `core/search_engine.py` | 35 | class | `SearchOptions` | `` |
 | Search | `core/search_engine.py` | 45 | class | `SearchResult` | `` |
 | Search | `core/search_engine.py` | 60 | class | `ProjectSearchEngine` | `` |
@@ -875,8 +875,8 @@
 | UI / Tk | `ui/mixins/chrome.py` | 881 | method | `ChromeMixin._sync_recent_files_menu` | `self` |
 | UI / Tk | `ui/mixins/chrome.py` | 903 | method | `ChromeMixin._clear_recent_files` | `self` |
 | UI / Tk | `ui/mixins/chrome.py` | 908 | method | `ChromeMixin._hide_search_bar` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 915 | method | `ChromeMixin._sync_edit_menu_states` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 930 | method | `ChromeMixin._sync_external_editor_menu` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 947 | method | `ChromeMixin._sync_edit_menu_states` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 962 | method | `ChromeMixin._sync_external_editor_menu` | `self` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 22 | function | `_fallback_get_box_uid` | `box: Any` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 34 | function | `_fallback_hash_mtl_source` | `text: str` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 39 | function | `_destroy_mtl_drawer_child` | `widget: tk.Widget` |
@@ -950,28 +950,28 @@
 | UI / Tk | `ui/mixins/shell_integration.py` | 170 | method | `ShellIntegrationMixin._check_batch_safety` | `self, files: List[Path]` |
 | UI / Tk | `ui/mixins/shell_integration.py` | 211 | method | `ShellIntegrationMixin._on_dnd_settings_dialog` | `self` |
 | UI / Tk | `ui/mixins/shell_integration.py` | 303 | method | `ShellIntegrationMixin._handle_dropped_paths` | `self, paths: List[Path]` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 398 | method | `ShellIntegrationMixin._on_open_debug_log_file` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 415 | method | `ShellIntegrationMixin._on_results_right_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 433 | method | `ShellIntegrationMixin._on_opened_files_right_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 442 | method | `ShellIntegrationMixin._show_file_context_menu` | `self, event: tk.Event, target_path: Path` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 497 | method | `ShellIntegrationMixin._open_containing_folder` | `self, target_path: Path` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 507 | method | `ShellIntegrationMixin._launch_editor_on_file` | `self, exe: str, target_path: Path` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 523 | method | `ShellIntegrationMixin._choose_app_and_open` | `self, target_path: Path` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 529 | method | `ShellIntegrationMixin._copy_to_clipboard` | `self, text: str` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 534 | method | `ShellIntegrationMixin.on_set_external_editor` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 545 | method | `ShellIntegrationMixin.on_clear_external_editor` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 554 | method | `ShellIntegrationMixin.on_launch_datamine` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 626 | method | `ShellIntegrationMixin.on_select_datamine_exe` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 642 | method | `ShellIntegrationMixin.on_open_datamine_folder` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 648 | method | `ShellIntegrationMixin.on_open_backups_folder` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 652 | method | `ShellIntegrationMixin.on_open_project_folder` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 665 | method | `ShellIntegrationMixin.on_open_bepinex_folder` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 669 | method | `ShellIntegrationMixin.on_open_program_folder` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 673 | method | `ShellIntegrationMixin.on_open_xuat_text_folder` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 703 | method | `ShellIntegrationMixin.on_open_redirected_resources_folder` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 725 | method | `ShellIntegrationMixin.on_open_selected_search_folder` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 732 | method | `ShellIntegrationMixin.on_open_paths_dialog` | `self` |
-| UI / Tk | `ui/mixins/shell_integration.py` | 945 | method | `ShellIntegrationMixin.on_register_unity3d_association` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 403 | method | `ShellIntegrationMixin._on_open_debug_log_file` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 420 | method | `ShellIntegrationMixin._on_results_right_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 438 | method | `ShellIntegrationMixin._on_opened_files_right_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 447 | method | `ShellIntegrationMixin._show_file_context_menu` | `self, event: tk.Event, target_path: Path` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 502 | method | `ShellIntegrationMixin._open_containing_folder` | `self, target_path: Path` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 512 | method | `ShellIntegrationMixin._launch_editor_on_file` | `self, exe: str, target_path: Path` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 540 | method | `ShellIntegrationMixin._choose_app_and_open` | `self, target_path: Path` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 546 | method | `ShellIntegrationMixin._copy_to_clipboard` | `self, text: str` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 572 | method | `ShellIntegrationMixin.on_set_external_editor` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 583 | method | `ShellIntegrationMixin.on_clear_external_editor` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 592 | method | `ShellIntegrationMixin.on_launch_datamine` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 664 | method | `ShellIntegrationMixin.on_select_datamine_exe` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 680 | method | `ShellIntegrationMixin.on_open_datamine_folder` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 686 | method | `ShellIntegrationMixin.on_open_backups_folder` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 690 | method | `ShellIntegrationMixin.on_open_project_folder` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 703 | method | `ShellIntegrationMixin.on_open_bepinex_folder` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 707 | method | `ShellIntegrationMixin.on_open_program_folder` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 711 | method | `ShellIntegrationMixin.on_open_xuat_text_folder` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 742 | method | `ShellIntegrationMixin.on_open_redirected_resources_folder` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 765 | method | `ShellIntegrationMixin.on_open_selected_search_folder` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 772 | method | `ShellIntegrationMixin.on_open_paths_dialog` | `self` |
+| UI / Tk | `ui/mixins/shell_integration.py` | 985 | method | `ShellIntegrationMixin.on_register_unity3d_association` | `self` |
 | UI / Tk | `ui/mixins/side_drawer.py` | 173 | class | `SideDrawerMixin` | `` |
 | UI / Tk | `ui/mixins/side_drawer.py` | 177 | method | `SideDrawerMixin._build_side_drawer` | `self` |
 | UI / Tk | `ui/mixins/side_drawer.py` | 242 | method | `SideDrawerMixin._build_customize_tab` | `self, parent: tk.Frame` |
@@ -980,43 +980,43 @@
 | UI / Tk | `ui/mixins/side_drawer.py` | 558 | method | `SideDrawerMixin._close_side_drawer` | `self` |
 | UI / Tk | `ui/mixins/side_drawer.py` | 569 | method | `SideDrawerMixin._toggle_side_drawer` | `self, tab: str` |
 | UI / Tk | `ui/mixins/side_drawer.py` | 575 | method | `SideDrawerMixin._switch_side_drawer_tab` | `self, tab: str` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 603 | method | `SideDrawerMixin._on_font_pref_changed` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 633 | method | `SideDrawerMixin._on_custom_font_selected` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 643 | method | `SideDrawerMixin._refresh_custom_fonts` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 656 | method | `SideDrawerMixin._open_fonts_folder` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 669 | method | `SideDrawerMixin._adjust_dialogue_font_size` | `self, delta: int` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 677 | method | `SideDrawerMixin._pick_theme_color` | `self, key: str` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 695 | method | `SideDrawerMixin._commit_theme_hex` | `self, key: str` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 718 | method | `SideDrawerMixin._apply_theme_preset` | `self, preset_name: str` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 742 | method | `SideDrawerMixin._reset_customization_defaults` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 767 | method | `SideDrawerMixin._filter_glossary` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 783 | method | `SideDrawerMixin._render_glossary_list` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 807 | method | `SideDrawerMixin._on_glossary_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 816 | method | `SideDrawerMixin._on_glossary_double_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 821 | method | `SideDrawerMixin._insert_selected_glossary_tag` | `self` |
-| UI / Tk | `ui/mixins/side_drawer.py` | 838 | method | `SideDrawerMixin._toggle_side_drawer_pin` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 603 | method | `SideDrawerMixin._on_font_pref_changed` | `self, builtin_selected: bool=False` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 647 | method | `SideDrawerMixin._on_custom_font_selected` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 657 | method | `SideDrawerMixin._refresh_custom_fonts` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 670 | method | `SideDrawerMixin._open_fonts_folder` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 683 | method | `SideDrawerMixin._adjust_dialogue_font_size` | `self, delta: int` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 691 | method | `SideDrawerMixin._pick_theme_color` | `self, key: str` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 709 | method | `SideDrawerMixin._commit_theme_hex` | `self, key: str` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 732 | method | `SideDrawerMixin._apply_theme_preset` | `self, preset_name: str` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 756 | method | `SideDrawerMixin._reset_customization_defaults` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 781 | method | `SideDrawerMixin._filter_glossary` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 797 | method | `SideDrawerMixin._render_glossary_list` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 821 | method | `SideDrawerMixin._on_glossary_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 830 | method | `SideDrawerMixin._on_glossary_double_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 835 | method | `SideDrawerMixin._insert_selected_glossary_tag` | `self` |
+| UI / Tk | `ui/mixins/side_drawer.py` | 852 | method | `SideDrawerMixin._toggle_side_drawer_pin` | `self` |
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 12 | class | `SpeakerAutocompleteMixin` | `` |
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 13 | method | `SpeakerAutocompleteMixin._on_speaker_dropdown_clicked` | `self` |
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 64 | method | `SpeakerAutocompleteMixin._jump_to_speaker` | `self, speaker_name: str` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 100 | method | `SpeakerAutocompleteMixin._is_widget_in_speaker_popup` | `self, widget: Optional[tk.Misc]` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 117 | method | `SpeakerAutocompleteMixin._is_speaker_popup_open` | `self` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 126 | method | `SpeakerAutocompleteMixin._get_speaker_autocomplete_candidates` | `self, filter_text: str` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 154 | method | `SpeakerAutocompleteMixin._open_speaker_autocomplete` | `self` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 205 | method | `SpeakerAutocompleteMixin._refresh_speaker_autocomplete` | `self` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 243 | method | `SpeakerAutocompleteMixin._close_speaker_autocomplete` | `self` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 264 | method | `SpeakerAutocompleteMixin._on_speaker_focus_in` | `self` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 276 | method | `SpeakerAutocompleteMixin._on_speaker_entry_clicked` | `self` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 282 | method | `SpeakerAutocompleteMixin._on_speaker_key_release` | `self, event: Optional[tk.Event]` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 299 | method | `SpeakerAutocompleteMixin._on_speaker_nav_down` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 313 | method | `SpeakerAutocompleteMixin._on_speaker_nav_up` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 327 | method | `SpeakerAutocompleteMixin._on_speaker_enter` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 342 | method | `SpeakerAutocompleteMixin._on_speaker_escape` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 346 | method | `SpeakerAutocompleteMixin._on_speaker_listbox_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 354 | method | `SpeakerAutocompleteMixin._accept_speaker_autocomplete_selection` | `self` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 375 | method | `SpeakerAutocompleteMixin._restore_speaker_entry_focus` | `self` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 395 | method | `SpeakerAutocompleteMixin._on_speaker_focus_out` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 406 | method | `SpeakerAutocompleteMixin._on_speaker_focus_out_deferred` | `self` |
-| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 419 | method | `SpeakerAutocompleteMixin._on_speaker_virtual_edit` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 103 | method | `SpeakerAutocompleteMixin._is_widget_in_speaker_popup` | `self, widget: Optional[tk.Misc]` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 120 | method | `SpeakerAutocompleteMixin._is_speaker_popup_open` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 129 | method | `SpeakerAutocompleteMixin._get_speaker_autocomplete_candidates` | `self, filter_text: str` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 157 | method | `SpeakerAutocompleteMixin._open_speaker_autocomplete` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 208 | method | `SpeakerAutocompleteMixin._refresh_speaker_autocomplete` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 246 | method | `SpeakerAutocompleteMixin._close_speaker_autocomplete` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 267 | method | `SpeakerAutocompleteMixin._on_speaker_focus_in` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 279 | method | `SpeakerAutocompleteMixin._on_speaker_entry_clicked` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 285 | method | `SpeakerAutocompleteMixin._on_speaker_key_release` | `self, event: Optional[tk.Event]` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 302 | method | `SpeakerAutocompleteMixin._on_speaker_nav_down` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 316 | method | `SpeakerAutocompleteMixin._on_speaker_nav_up` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 330 | method | `SpeakerAutocompleteMixin._on_speaker_enter` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 345 | method | `SpeakerAutocompleteMixin._on_speaker_escape` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 349 | method | `SpeakerAutocompleteMixin._on_speaker_listbox_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 357 | method | `SpeakerAutocompleteMixin._accept_speaker_autocomplete_selection` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 378 | method | `SpeakerAutocompleteMixin._restore_speaker_entry_focus` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 402 | method | `SpeakerAutocompleteMixin._on_speaker_focus_out` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 413 | method | `SpeakerAutocompleteMixin._on_speaker_focus_out_deferred` | `self` |
+| UI / Tk | `ui/mixins/speaker_autocomplete.py` | 426 | method | `SpeakerAutocompleteMixin._on_speaker_virtual_edit` | `self` |
 | UI / Tk | `ui/theme_utils.py` | 75 | function | `wcag_relative_luminance` | `hex_color: str` |
 | UI / Tk | `ui/theme_utils.py` | 90 | function | `wcag_contrast_ratio` | `hex_a: str, hex_b: str` |
 | UI / Tk | `ui/theme_utils.py` | 98 | function | `best_contrast_fg` | `bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff'` |
