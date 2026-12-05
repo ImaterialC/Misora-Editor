@@ -96,6 +96,23 @@ jobs:
         run: |
           echo "::warning title=N-4 symbol index parity deferred::The N-4 symbol index check failed on this pull request. The indexed Python sources may need the normal Windows regeneration/commit workflow. This warning does not mask the independent headless regression suite; pushes to main remain strict."
 
+      - name: Use canonical temporary directory on Windows
+        if: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          python -B -W error::SyntaxWarning - <<'PY'
+          import os
+          from pathlib import Path
+
+          temp_dir = Path(os.environ["RUNNER_TEMP"]) / "td04-temp"
+          temp_dir.mkdir(parents=True, exist_ok=True)
+          env_file = Path(os.environ["GITHUB_ENV"])
+          with env_file.open("a", encoding="utf-8", newline="\\n") as stream:
+              for name in ("TMPDIR", "TEMP", "TMP"):
+                  stream.write(f"{name}={temp_dir}\\n")
+          print(f"WINDOWS TEMP PASS: {temp_dir}")
+          PY
+
       - name: Step D — verified headless unittest suites
         shell: bash
         run: |
