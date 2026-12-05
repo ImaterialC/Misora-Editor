@@ -7,12 +7,12 @@
 
 ## Executive summary
 
-This audit identified two review candidates in independent subsystems:
+This audit currently records four source-level review candidates across persistence, credential transport, and XUAT cleanup:
 
 1. **Bundle save conflict detection:** the expected SHA-256 is checked before repacking, but the final pre-replace gate compares only file size and modification time. A same-size external rewrite that restores the original timestamp during the repack window can evade that final gate.
 2. **LLM API-key transport:** the configurable OpenAI-compatible endpoint accepts plain HTTP. When an API key is configured, the client attaches it as a Bearer Authorization header without rejecting or warning about a non-loopback HTTP destination. That transmits the credential without TLS.
 
-These are recorded as source-level findings, not as runtime-confirmed incidents. The second finding is configuration-dependent. The first is a narrow race requiring control of filesystem timestamps, but it affects a data-integrity boundary and deserves an explicit design decision.
+3. **XUAT cleanup stale-preview race:** fingerprint verification is followed by a second read whose bytes are not bound to the preview digest before stale line numbers are applied.\n4. **XUAT cleanup rollback ownership:** the exception handler may restore stale pre-operation bytes over an independent concurrent edit.\n\nThese are recorded as source-level findings, not as runtime-confirmed incidents. The second finding is configuration-dependent. The first is a narrow race requiring control of filesystem timestamps, but it affects a data-integrity boundary and deserves an explicit design decision.
 
 No production code, tests, version values, or active issue ledgers are changed by this PR. It is intentionally documentation-only so independent reviewers can validate or reject the findings before implementation is proposed.
 
@@ -205,3 +205,66 @@ A minimal fix should bind the preview fingerprint to the exact byte snapshot use
 ## Updated cross-check instructions
 
 Please include AUDIT-003 in the independent review. In particular, distinguish the preflight-to-read stale-line-index race from the later read-to-replace overwrite race, and test both independently. Return `CONFIRMED`, `REJECTED`, or `NEEDS-MORE-EVIDENCE` for each audit item with exact evidence.
+
+
+---
+
+## AUDIT-004 — XUAT cleanup rollback can overwrite an independent concurrent edit
+
+| Field | Assessment |
+|---|---|
+| Area | XUAT cleanup / failure recovery / data integrity |
+| Priority proposal | P2-P3 candidate — conditional failure-path data loss |
+| Evidence | `SOURCE-OBSERVED` |
+| Runtime reproduction | `NEEDS-REPRO` |
+| Review state | `REVIEW REQUIRED` |
+
+### Source path
+
+- [Original source snapshot is captured during preparation](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/xuat_cleanup.py#L951-L953): `execute_cleanup()` reads `orig_bytes` and derives the prepared output from that snapshot.
+- [Failure handler restores the old snapshot whenever current bytes differ](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/xuat_cleanup.py#L1014-L1049): after any exception in the per-file write block, the handler reads the current source and calls `_atomic_write_verified_bytes(src_path, orig_bytes)` if it is absent or differs from `orig_bytes`.
+- [Atomic helper](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/xuat_cleanup.py#L696-L727): the helper writes and verifies a temporary file, then replaces the target. It does not perform a compare-and-swap against the target's pre-operation fingerprint.
+
+### Why this may be a defect
+
+The rollback code treats every byte difference from `orig_bytes` as evidence that cleanup partially modified the source and that restoring the old snapshot is safe. That inference is not valid when another process can write the same source during cleanup.
+
+A possible failure sequence is:
+
+1. Cleanup captures `orig_bytes` and prepares the archive/output.
+2. Another process independently edits the source, producing `external_bytes`.
+3. Cleanup's source write fails before replacing the target (for example, because the target becomes temporarily inaccessible or the replace operation raises).
+4. The exception handler sees that current bytes differ from `orig_bytes`.
+5. It unconditionally writes `orig_bytes`, destroying the independent edit.
+
+This is distinct from AUDIT-003: AUDIT-003 concerns applying stale preview line numbers to a newer file version. AUDIT-004 concerns the exception/rollback branch overwriting a newer version while attempting recovery. It is also distinct from a partial cleanup write: the external writer's content is not necessarily a partial result of this operation.
+
+The failure precondition makes this less common than the primary stale-preview race, but the rollback branch is explicitly intended to protect user data. A rollback that cannot distinguish its own write from an external writer can itself cause data loss.
+
+### Reproduction proposal (not executed here)
+
+Add a deterministic unit test in `tests/test_v15_s07_xuat_cleanup_archive.py` using a temporary XUAT source:
+
+- Capture a valid cleanup analysis and its original fingerprint.
+- Patch `core.xuat_cleanup._atomic_write_verified_bytes` with a controlled side effect for the source-target call: write a distinct `external_bytes` payload to the source and then raise an `OSError` to simulate a failed cleanup replacement.
+- Allow the rollback call to execute the real helper.
+- Assert whether the final source equals `orig_bytes` (current implementation is expected to overwrite `external_bytes`).
+- A corrected contract should preserve the independent writer's bytes and report rollback conflict/incomplete recovery rather than restoring stale bytes blindly.
+
+The test must distinguish the first source-write invocation from the rollback invocation and must not rely on sleeps or actual concurrent threads.
+
+### Reviewer questions
+
+1. Does the deterministic injected failure prove that an external edit is replaced by the stale pre-operation snapshot?
+2. Can the code identify whether the target currently contains this operation's own prepared output, rather than merely comparing it with `orig_bytes`?
+3. Should rollback restore only when the current bytes match the exact bytes this operation attempted to commit, and otherwise report a rollback conflict?
+4. What should happen when the source is missing or inaccessible during rollback? Avoid converting uncertainty into an unconditional stale overwrite.
+
+A safe fix should make rollback ownership-aware: restore only when the current target state is attributable to this cleanup operation. Otherwise preserve the current file and surface an explicit recovery conflict.
+
+---
+
+## Additional review note — command-ID range candidate rejected
+
+A possible v2 parser issue was investigated: `StoryDocument.from_v2_text()` itself can construct a `Record` with an integer command ID outside uint16, while `to_binary()` serializes using `struct.pack(">H", cid)`. However, the user-facing Raw Commands path calls `MisoraApp._parse_and_validate_raw_v2()`, which explicitly rejects IDs outside `0..65535` before binary serialization and round-trip validation. The current review therefore does **not** list this as an actionable application bug. A lower-level caller contract question remains only if external code is expected to call `from_v2_text()` directly and then serialize without validation.
+
