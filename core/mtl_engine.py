@@ -7,6 +7,7 @@ and local XUAT dictionary caching using Python standard library only (urllib.req
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import queue
 import re
@@ -57,6 +58,40 @@ def _get_shared_ssl_context() -> ssl.SSLContext:
     return _shared_ssl_ctx
 
 # Default system prompt for LLM translation
+def _validate_llm_endpoint_url(base_url: str, api_key: str) -> str:
+    """Validate an LLM endpoint and refuse credential-bearing plaintext HTTP off-loopback."""
+    invalid_message = "Invalid LLM endpoint URL; expected an http:// or https:// URL with a hostname."
+    try:
+        parsed = urllib.parse.urlparse(base_url)
+        scheme = (parsed.scheme or "").lower()
+        hostname = parsed.hostname
+        # Accessing .port validates malformed and out-of-range ports without connecting.
+        parsed.port
+    except (TypeError, ValueError):
+        raise ValueError(invalid_message) from None
+
+    if scheme not in {"http", "https"} or not hostname:
+        raise ValueError(invalid_message)
+
+    normalized_host = hostname.lower()
+    is_loopback = (
+        normalized_host == "localhost"
+        or normalized_host.endswith(".localhost")
+    )
+    if not is_loopback:
+        try:
+            is_loopback = ipaddress.ip_address(normalized_host).is_loopback
+        except ValueError:
+            is_loopback = False
+
+    if scheme == "http" and api_key.strip() and not is_loopback:
+        raise ValueError(
+            "Refusing to send LLM API key over insecure plaintext HTTP to a non-loopback host. "
+            "Use https:// or a local loopback endpoint."
+        )
+    return base_url
+
+
 DEFAULT_LLM_PROMPT = (
     "You are an expert Japanese-to-English visual novel and game localization translator "
     "for 'Princess Connect! Re:Dive'. Translate the dialogue naturally while maintaining character "
@@ -305,7 +340,8 @@ class MTLEngine:
 
     def _translate_llm(self, text: str, cfg: MTLConfig) -> str:
         """Call OpenAI-compatible chat completion endpoint (Ollama, OpenRouter, etc.)."""
-        base_url = cfg.llm_base_url.rstrip("/")
+        base_url = cfg.llm_base_url.strip().rstrip("/")
+        _validate_llm_endpoint_url(base_url, cfg.llm_api_key)
         if not base_url.endswith("/chat/completions"):
             endpoint = f"{base_url}/chat/completions"
         else:

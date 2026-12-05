@@ -771,22 +771,38 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                         if (isinstance(fp, (str, Path)) and Path(fp).exists())
                     ]
                     total_fp = max(1, len(restored_paths))
+                    successfully_restored: List[Path] = []
                     for idx_fp, fp in enumerate(restored_paths, start=1):
                         if not self.winfo_exists() or getattr(self, "_destroyed", False):
                             return
                         try:
-                            self.open_file(fp)
+                            if self.open_file(fp, refresh_ui=False):
+                                successfully_restored.append(Path(fp))
                         except Exception as exc:
                             self.logger.error("File I/O", f"Failed restoring session file '{fp}': {exc}")
                         if splash_owns_reveal:
                             _rpt(0.95 + (0.04 * (idx_fp / total_fp)), f"Restoring file {idx_fp}/{total_fp}…")
-                    if hasattr(self, "_saved_active_file") and self._saved_active_file:
-                        act_exists = Path(self._saved_active_file).exists() if isinstance(self._saved_active_file, (str, Path)) else False
-                        if act_exists:
-                            try:
-                                self.open_file(self._saved_active_file)
-                            except Exception as exc:
-                                self.logger.error("File I/O", f"Failed activating session file '{self._saved_active_file}': {exc}")
+
+                    # Select the saved active tab (or the last successfully restored tab)
+                    # with one full UI refresh after all documents have been staged.
+                    active_target = None
+                    saved_active = getattr(self, "_saved_active_file", None)
+                    act_exists = (
+                        Path(saved_active).exists()
+                        if isinstance(saved_active, (str, Path)) else False
+                    )
+                    if act_exists:
+                        try:
+                            if self.open_file(saved_active, refresh_ui=True):
+                                active_target = Path(saved_active)
+                        except Exception as exc:
+                            self.logger.error("File I/O", f"Failed activating session file '{saved_active}': {exc}")
+                    if active_target is None and successfully_restored:
+                        fallback_active = successfully_restored[-1]
+                        try:
+                            self.open_file(fallback_active, refresh_ui=True)
+                        except Exception as exc:
+                            self.logger.error("File I/O", f"Failed activating last restored session file '{fallback_active}': {exc}")
                 if splash_owns_reveal:
                     _rpt(1.00, "Ready!")
                     self._rpt_done = True

@@ -144,7 +144,8 @@ jobs:
             tests.test_stab_w1_06_xuat_mixed_eol_safety \
             tests.test_stab_w1_07_xuat_norm_escape_index \
             tests.test_stab_w1_10_batch_rawbytes_mock_deepcopy \
-            tests.test_stab_w1_11_bundle_external_fingerprint
+            tests.test_stab_w1_11_bundle_external_fingerprint \
+            tests.test_bugfix_w3b_audit_hardening
 
       - name: Step E — post-run zero-bytecode assertion
         shell: bash
