@@ -144,3 +144,64 @@ Do not implement broad cleanup, dead-code removal, UI redesign, or unrelated fea
 - No proprietary production `.unity3d` fixture was used.
 - No code-version bump is made because this is documentation-only.
 - The PR is intentionally a draft and must remain unmerged until independent AI review resolves the findings.
+
+
+---
+
+## AUDIT-003 — XUAT cleanup fingerprint check is not bound to the bytes used to build the edit
+
+| Field | Assessment |
+|---|---|
+| Area | XUAT cleanup / stale-preview data integrity |
+| Priority proposal | P2 candidate — a concurrent edit can redirect line-number-based cleanup |
+| Evidence | `SOURCE-OBSERVED` |
+| Runtime reproduction | `NEEDS-REPRO` |
+| Review state | `REVIEW REQUIRED` |
+
+### Source path
+
+- [Fingerprint verification](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/xuat_cleanup.py#L945-L946): all targeted files are checked against the preview's SHA-256.
+- [Post-verification source read and line-number application](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/xuat_cleanup.py#L948-L985): each source is then read again, split into physical lines, and candidate line numbers from the earlier analysis are used to choose the archive lines and remove/blank those positions.
+- [Commit of modified source](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/xuat_cleanup.py#L1014-L1049): after archive creation, prepared bytes are written through the atomic replace helper. There is no second source fingerprint comparison binding the prepared bytes to the preview fingerprint immediately before replacement.
+- [Existing stale-source test](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/tests/test_v15_s07_xuat_cleanup_archive.py#L186-L218): the regression changes the source before `execute_cleanup()` begins, so the preflight SHA-256 correctly aborts. It does not exercise a change after preflight but before the second read.
+
+### Why this may be a defect
+
+The SHA-256 preflight proves that a target file matched the preview at the instant `verify_source_fingerprints()` read it. It does not prove that the later `raw_bytes = ...read_bytes()` at lines 951–953 are those same bytes.
+
+If another process changes the file after the fingerprint check but before the read, the current implementation can:
+
+1. Accept the old preview fingerprint.
+2. Read a newer file version.
+3. Apply stale candidate line numbers from the old XUAT index to the new physical-line layout.
+4. Archive the selected lines from the newer version at those old positions.
+5. Atomically replace the source with the modified newer version.
+
+For example, if the preview selected line 2 for removal and an external writer inserts a new header line at line 1 after preflight, the cleanup may remove the new line 2 rather than the translation entry originally selected. This can silently remove an unrelated entry while the intended translation remains.
+
+This race does not require preserving timestamps or file sizes: the modification occurs after the one SHA-256 check, and the later read does not compare its bytes with the expected digest. A further change after the read can also be overwritten by the eventual replace; that is a separate commit-window race.
+
+### Reproduction proposal (not executed here)
+
+Add a deterministic regression test to `tests/test_v15_s07_xuat_cleanup_archive.py`:
+
+- Build an XUAT file with a header and two translations; capture the XUAT index fingerprints and select the second physical line as an `AppliedXuatRecord`.
+- Patch `core.xuat_cleanup.verify_source_fingerprints` with a wrapper that calls the real verifier first, then inserts a new header/comment line at the start of the source file before returning.
+- Call `execute_cleanup()` with the original analysis and fingerprint map.
+- Assert the implementation raises `StaleSourceError` (or another explicit stale-preview conflict) before writing the archive or modifying the source.
+- Against the current source, verify whether it instead archives/removes the now-shifted line number. Keep the test deterministic; do not rely on sleeps or filesystem watcher timing.
+
+### Reviewer questions
+
+1. Does the deterministic interposed-write test reproduce the stale-line deletion?
+2. Should the preparation read compare `hashlib.sha256(raw_bytes)` against the expected digest, or should the verified byte snapshot be passed forward and used for all preparation?
+3. What additional freshness check is required immediately before `os.replace()` to avoid overwriting edits made after preparation?
+4. Does the rollback path preserve a concurrent writer's data, or can it restore stale `orig_bytes` over a newer version after an error?
+
+A minimal fix should bind the preview fingerprint to the exact byte snapshot used for candidate line selection, then add a pre-commit freshness guard. Consider rollback semantics separately: never restore stale bytes over an independently changed source without first detecting that conflict.
+
+---
+
+## Updated cross-check instructions
+
+Please include AUDIT-003 in the independent review. In particular, distinguish the preflight-to-read stale-line-index race from the later read-to-replace overwrite race, and test both independently. Return `CONFIRMED`, `REJECTED`, or `NEEDS-MORE-EVIDENCE` for each audit item with exact evidence.
