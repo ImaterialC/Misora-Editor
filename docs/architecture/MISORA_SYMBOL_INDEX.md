@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `d42f2032c44ecd9014496ebd6599384ea7a24875`
+- Indexed Source Revision: `e4d2169bc6a1f82f029321f6dd71fce4ea9edb64`
 - Indexed Python files: 41
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,7 +12,7 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `36fa51fe486e360981b117921c16df85cb1ef47d209a10fee459bf50d8b2e14d` | 0 |
+| `__init__.py` | `aa9edee05794ee4b14f74e97179ffe984daf50a9ad8812551f9ee304693e7f2e` | 0 |
 | `assets/__init__.py` | `d1ee6b7d89cf17c9445f6d1742643f74d8dd2000343900614faa341699fd753f` | 0 |
 | `assets/icon.py` | `38db1aa6463a8bf2417fdd4157a2e98aea7e4fc2f21f7eab199b24e3a3380e78` | 7 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
@@ -21,10 +21,10 @@
 | `core/bundle_io.py` | `29dafb3c13f71607a3e4ce24096d8db50b59afe0fe311317ad59c74a287ee78a` | 14 |
 | `core/font_manager.py` | `bbf899669cea67735faedfc319a7905192a5f87e24e5a3069bdb31db7f4d9965` | 10 |
 | `core/logger.py` | `23bf233761b5d6f7e1452814aaa2f59cfbb35458394d8720cf14918b3935d530` | 22 |
-| `core/mtl_engine.py` | `06bfdd1ed662dbfc01fb43dd85e867f327e9a4c53aec093b3f72a39b3fac8b92` | 15 |
+| `core/mtl_engine.py` | `78f300ffe801bfb56f68e52ade841220e83d51518b45fcabc94564862bd4bba1` | 15 |
 | `core/ngui_tags.py` | `d4feb4554df18980260602d3a5c2967be5ae2d590c77d85a967f110d50f44ef3` | 7 |
 | `core/script_codec.py` | `992b56c32c63e3e69562ab9ea05ce4514ec5afbe76a0daf030564a9bc3e1cd8b` | 14 |
-| `core/search_engine.py` | `d4dbaf5b258f049611203949bbbe0771ec2de31348262de2a6036903c0d9553f` | 9 |
+| `core/search_engine.py` | `953e4562b3b0509fa4c23b8c20ff0cf96379324298c2c1bc269bdf3f86f2b587` | 9 |
 | `core/security.py` | `774ae8ad9c6233cd8bc8d7f18ef2517a873b7ccbdec49044f05640f3f11d18f6` | 4 |
 | `core/story_ast.py` | `29f025e3712a3c2bdaa7c2521a87c21d59175ab9deaa415af0beefb87c6deb43` | 44 |
 | `core/text_encoding.py` | `16f5fa9894ccdcd6fb3b95c43e8e6930b8c576f2cbcda94018fabf0ffaf38bf0` | 7 |
@@ -34,7 +34,7 @@
 | `core/xuat_cleanup.py` | `adfe61e6fc964fbc2b981826a621118d152658939de9902d476d7828c1d6c5ce` | 32 |
 | `core/xuat_index.py` | `78b2b1a44e999bacd94d20be295c998b3f17ffae0c8e8738b5a69812818f43a2` | 33 |
 | `core/xunity_sync.py` | `01cd5deeb13fa50e5f23a0981c44e8b82bd78544cf3494960a0a56c30ca30a74` | 22 |
-| `misora.py` | `198c31f00a45acce218733e0ce4e594cd92985d7cd96d13a0c3384c4a496cb68` | 245 |
+| `misora.py` | `f12a8bf52d63a966606860ba5b8f044493bc3719067b9ae31a76cc99d178083a` | 245 |
 | `ui/__init__.py` | `d568339308d988f88c2936e1cfc6745c3e680ae50fdcc5323c20f098a5fd1a23` | 0 |
 | `ui/dialogs/__init__.py` | `ccee76ef5c3a4d977b361b5c0c52122715fdde88d965f574c2bc0b455a94fc8c` | 0 |
 | `ui/dialogs/common.py` | `a2e4e99e8da8f3c1dd698dec00fb1c0cca821ca0cf3ae23ca32333d5f490f619` | 27 |
@@ -45,9 +45,9 @@
 | `ui/mixins/__init__.py` | `48e837d7f1bfe61ea661fa376dd56f751686abc2a6388596db841cb80eb8d4ea` | 0 |
 | `ui/mixins/all_script_view.py` | `88195a11e0437d447028bce0ee2b99cb070ab9567b87dabb56d9f1c52545b531` | 61 |
 | `ui/mixins/chrome.py` | `99879af0b7f8f671770dcc229ad2b2b331de5e77f4ff9c4d70a49c860f518fa9` | 25 |
-| `ui/mixins/mtl_drawer.py` | `bbc720cac4372bf15103d57ac015cdd9439b66abc464ead5b4e708cc7eba47bc` | 30 |
+| `ui/mixins/mtl_drawer.py` | `eda121303a12be7c48d624d4e778fa21e16c41911566f847da30446748ea8110` | 30 |
 | `ui/mixins/panels.py` | `b6fd4f584c0b2b9d81d7025ccb746c6fa3c5a5b446f819597bca15499185a04d` | 14 |
-| `ui/mixins/search_replace.py` | `0978a448d86bc2bd5a07237541639a1019705e31f3e106cccc7859e2d9d96503` | 22 |
+| `ui/mixins/search_replace.py` | `2f4d723183130d79b9f5594555774c2d7d572061270eb80e765e8e3e43467440` | 23 |
 | `ui/mixins/shell_integration.py` | `9883d745c9b9b0e5cc0da21bd2524f4d349ccb89f58c454bc1a47269cdd5d7f7` | 28 |
 | `ui/mixins/side_drawer.py` | `8dee4068ab95338057ecd35652815fd9ddb2c8a92ef855af35d0eee770db1139` | 23 |
 | `ui/mixins/speaker_autocomplete.py` | `52b1aac90d998167c6c57f7af6d0d1b0ab98d40513ed1ebd9742fde5d2ff6f54` | 22 |
@@ -145,8 +145,8 @@
 | MTL / network | `core/mtl_engine.py` | 262 | method | `MTLEngine._translate_local` | `self, text: str, cfg: MTLConfig` |
 | MTL / network | `core/mtl_engine.py` | 306 | method | `MTLEngine._translate_llm` | `self, text: str, cfg: MTLConfig` |
 | MTL / network | `core/mtl_engine.py` | 339 | method | `MTLEngine._test_deepl_usage` | `self, cfg: MTLConfig` |
-| MTL / network | `core/mtl_engine.py` | 358 | method | `MTLEngine.test_connection` | `self, config: Optional[MTLConfig]=None` |
-| MTL / network | `core/mtl_engine.py` | 377 | function | `translate_async` | `text: str, config: MTLConfig, on_success: Optional[Callable[[str], None]]=None, on_error: Optional[Callable[[str], None]]=None, xuat_cache: Optional[Dict[str, str]]=None, *, out_queue: Optional[queue.Queue]=None, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None` |
+| MTL / network | `core/mtl_engine.py` | 358 | method | `MTLEngine.test_connection` | `self, config: Optional[MTLConfig]=None, xuat_cache: Optional[Any]=None` |
+| MTL / network | `core/mtl_engine.py` | 396 | function | `translate_async` | `text: str, config: MTLConfig, on_success: Optional[Callable[[str], None]]=None, on_error: Optional[Callable[[str], None]]=None, xuat_cache: Optional[Dict[str, str]]=None, *, out_queue: Optional[queue.Queue]=None, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None` |
 | NGUI / CSIF | `core/ngui_tags.py` | 63 | function | `normalize_gradient_syntax` | `text: str` |
 | NGUI / CSIF | `core/ngui_tags.py` | 74 | function | `strip_tags` | `text: str` |
 | NGUI / CSIF | `core/ngui_tags.py` | 89 | function | `get_rendered_length` | `text: str` |
@@ -174,9 +174,9 @@
 | Search | `core/search_engine.py` | 66 | method | `ProjectSearchEngine._norm_search_with_spans` | `text: str, match_case: bool=False` |
 | Search | `core/search_engine.py` | 122 | method | `ProjectSearchEngine._build_highlighted_snippet` | `source_text: str, start: int, end: int, max_len: int=84` |
 | Search | `core/search_engine.py` | 177 | method | `ProjectSearchEngine._compile_matcher` | `cls, options: SearchOptions` |
-| Search | `core/search_engine.py` | 253 | method | `ProjectSearchEngine._build_raw_to_clean_map` | `raw_text: str` |
-| Search | `core/search_engine.py` | 282 | method | `ProjectSearchEngine.search_file` | `self, file_path: Union[str, Path], options: SearchOptions, doc: Optional[Union[StoryDocument, str]]=None, on_error: Optional[Callable[[Path, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None` |
-| Search | `core/search_engine.py` | 430 | method | `ProjectSearchEngine.search_directory` | `self, directory: Union[str, Path], options: SearchOptions, recursive: bool=True, on_progress: Optional[Callable[[int, int, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, in_memory_docs: Optional[Dict[Path, Any]]=None, on_error: Optional[Callable[[Path, str], None]]=None, skip_paths: Optional[set]=None` |
+| Search | `core/search_engine.py` | 248 | method | `ProjectSearchEngine._build_raw_to_clean_map` | `raw_text: str` |
+| Search | `core/search_engine.py` | 277 | method | `ProjectSearchEngine.search_file` | `self, file_path: Union[str, Path], options: SearchOptions, doc: Optional[Union[StoryDocument, str]]=None, on_error: Optional[Callable[[Path, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None` |
+| Search | `core/search_engine.py` | 431 | method | `ProjectSearchEngine.search_directory` | `self, directory: Union[str, Path], options: SearchOptions, recursive: bool=True, on_progress: Optional[Callable[[int, int, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, in_memory_docs: Optional[Dict[Path, Any]]=None, on_error: Optional[Callable[[Path, str], None]]=None, skip_paths: Optional[set]=None` |
 | MTL / network | `core/security.py` | 15 | class | `DPAPISecurityError` | `` |
 | MTL / network | `core/security.py` | 33 | function | `protect_secret` | `plaintext: str` |
 | MTL / network | `core/security.py` | 80 | function | `unprotect_secret` | `ciphertext: str` |
@@ -605,34 +605,34 @@
 | UI / Tk | `misora.py` | 11277 | method | `MisoraApp.on_open_ai_prompt_settings` | `self` |
 | UI / Tk | `misora.py` | 11301 | method | `MisoraApp._on_mtl_drawer_apply_engine` | `self, engine_name: str` |
 | UI / Tk | `misora.py` | 11364 | method | `MisoraApp._cancel_mtl_all_batch` | `self` |
-| UI / Tk | `misora.py` | 11408 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
-| UI / Tk | `misora.py` | 11461 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self` |
-| UI / Tk | `misora.py` | 11654 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
-| AST / serialization | `misora.py` | 11734 | method | `MisoraApp.on_translate_current_box` | `self` |
-| UI / Tk | `misora.py` | 11782 | method | `MisoraApp._poll_mtl_queue` | `self` |
-| UI / Tk | `misora.py` | 11892 | method | `MisoraApp.on_batch_translate` | `self` |
-| UI / Tk | `misora.py` | 11899 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
-| UI / Tk | `misora.py` | 11934 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str, source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False` |
-| AST / serialization | `misora.py` | 12283 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
-| UI / Tk | `misora.py` | 12297 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
-| XUAT / text IO | `misora.py` | 12340 | method | `MisoraApp._get_xuat_index_roots` | `self` |
-| XUAT / text IO | `misora.py` | 12349 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True` |
-| XUAT / text IO | `misora.py` | 12408 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
-| XUAT / text IO | `misora.py` | 12464 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
-| XUAT / text IO | `misora.py` | 12475 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| XUAT / text IO | `misora.py` | 12500 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
-| Bundle / persistence | `misora.py` | 12507 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
-| XUAT / text IO | `misora.py` | 12537 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 12552 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 12598 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| UI / Tk | `misora.py` | 12628 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 12672 | method | `MisoraApp._get_word_wrap_params` | `self` |
-| UI / Tk | `misora.py` | 12678 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False` |
-| UI / Tk | `misora.py` | 12818 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
-| UI / Tk | `misora.py` | 12828 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
-| UI / Tk | `misora.py` | 12891 | method | `MisoraApp.on_about` | `self` |
-| UI / Tk | `misora.py` | 13002 | method | `MisoraApp.on_support_me` | `self` |
-| UI / Tk | `misora.py` | 13034 | function | `main` | `` |
+| UI / Tk | `misora.py` | 11424 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
+| UI / Tk | `misora.py` | 11477 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self` |
+| UI / Tk | `misora.py` | 11676 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
+| AST / serialization | `misora.py` | 11756 | method | `MisoraApp.on_translate_current_box` | `self` |
+| UI / Tk | `misora.py` | 11809 | method | `MisoraApp._poll_mtl_queue` | `self` |
+| UI / Tk | `misora.py` | 11929 | method | `MisoraApp.on_batch_translate` | `self` |
+| UI / Tk | `misora.py` | 11936 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
+| UI / Tk | `misora.py` | 11971 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str, source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False` |
+| AST / serialization | `misora.py` | 12320 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
+| UI / Tk | `misora.py` | 12334 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
+| XUAT / text IO | `misora.py` | 12377 | method | `MisoraApp._get_xuat_index_roots` | `self` |
+| XUAT / text IO | `misora.py` | 12386 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True` |
+| XUAT / text IO | `misora.py` | 12445 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
+| XUAT / text IO | `misora.py` | 12501 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
+| XUAT / text IO | `misora.py` | 12512 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| XUAT / text IO | `misora.py` | 12537 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
+| Bundle / persistence | `misora.py` | 12544 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
+| XUAT / text IO | `misora.py` | 12574 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 12589 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 12635 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| UI / Tk | `misora.py` | 12665 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 12709 | method | `MisoraApp._get_word_wrap_params` | `self` |
+| UI / Tk | `misora.py` | 12715 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False` |
+| UI / Tk | `misora.py` | 12855 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
+| UI / Tk | `misora.py` | 12865 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
+| UI / Tk | `misora.py` | 12928 | method | `MisoraApp.on_about` | `self` |
+| UI / Tk | `misora.py` | 13039 | method | `MisoraApp.on_support_me` | `self` |
+| UI / Tk | `misora.py` | 13071 | function | `main` | `` |
 | UI / Tk | `ui/dialogs/common.py` | 37 | function | `_resolve_show_paypal_button` | `` |
 | UI / Tk | `ui/dialogs/common.py` | 45 | function | `safe_grab_release` | `dialog: Optional[tk.Toplevel]` |
 | UI / Tk | `ui/dialogs/common.py` | 57 | class | `ProjectDiffDialog` | `` |
@@ -896,17 +896,17 @@
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 651 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_all` | `self` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 693 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 697 | method | `MtlDrawerMixin._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 758 | method | `MtlDrawerMixin._poll_mtl_drawer_queue` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 864 | method | `MtlDrawerMixin._is_mtl_empty_or_punct` | `text: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 873 | method | `MtlDrawerMixin._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 877 | method | `MtlDrawerMixin._find_box_index_by_uid` | `self, box_uid: Any` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 887 | method | `MtlDrawerMixin._flush_mtl_all_scratchpad` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 904 | method | `MtlDrawerMixin._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 948 | method | `MtlDrawerMixin._on_mtl_all_engine_changed` | `self, _event=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 953 | method | `MtlDrawerMixin._on_mtl_all_list_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 975 | method | `MtlDrawerMixin._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1062 | method | `MtlDrawerMixin._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1116 | method | `MtlDrawerMixin._on_mtl_all_script_refresh_selected` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 759 | method | `MtlDrawerMixin._poll_mtl_drawer_queue` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 868 | method | `MtlDrawerMixin._is_mtl_empty_or_punct` | `text: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 877 | method | `MtlDrawerMixin._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 881 | method | `MtlDrawerMixin._find_box_index_by_uid` | `self, box_uid: Any` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 891 | method | `MtlDrawerMixin._flush_mtl_all_scratchpad` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 908 | method | `MtlDrawerMixin._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 952 | method | `MtlDrawerMixin._on_mtl_all_engine_changed` | `self, _event=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 957 | method | `MtlDrawerMixin._on_mtl_all_list_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 979 | method | `MtlDrawerMixin._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False, reload_scratchpad: bool=True` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1072 | method | `MtlDrawerMixin._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1127 | method | `MtlDrawerMixin._on_mtl_all_script_refresh_selected` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 13 | class | `PanelsMixin` | `` |
 | UI / Tk | `ui/mixins/panels.py` | 14 | method | `PanelsMixin._build_main_panels` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1597 | method | `PanelsMixin._set_ribbon_colors` | `self, primary_hex: str, secondary_hex: str` |
@@ -921,28 +921,29 @@
 | UI / Tk | `ui/mixins/panels.py` | 1718 | method | `PanelsMixin._set_left_panel_visible` | `self, visible: bool` |
 | UI / Tk | `ui/mixins/panels.py` | 1758 | method | `PanelsMixin._on_toggle_left_panel` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1763 | method | `PanelsMixin._toggle_dock_collapse` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 20 | function | `_fallback_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
-| UI / Tk | `ui/mixins/search_replace.py` | 42 | class | `SearchReplaceMixin` | `` |
-| UI / Tk | `ui/mixins/search_replace.py` | 45 | method | `SearchReplaceMixin._resolve_project_search_roots` | `self, proj_dir: Optional[Path]` |
-| UI / Tk | `ui/mixins/search_replace.py` | 82 | method | `SearchReplaceMixin._get_project_display_path` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 99 | method | `SearchReplaceMixin._on_folder_path_var_trace` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 116 | method | `SearchReplaceMixin._sync_scope_widgets` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 150 | method | `SearchReplaceMixin.on_browse_scope_path` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 158 | method | `SearchReplaceMixin.on_browse_project_folder` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 171 | method | `SearchReplaceMixin.on_show_find` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 182 | method | `SearchReplaceMixin.on_show_find_in_files` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 186 | method | `SearchReplaceMixin.on_show_replace` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 196 | method | `SearchReplaceMixin.on_start_search` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 344 | method | `SearchReplaceMixin._reset_search_results_state` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 356 | method | `SearchReplaceMixin.on_cancel_search` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 368 | method | `SearchReplaceMixin._run_background_search` | `self, paths: List[Path], options: SearchOptions, mem_docs: Optional[Dict[Path, Any]]=None, search_seq: int=1, skip_paths: Optional[set]=None, initial_skipped: Optional[List[Tuple[Path, str]]]=None, cancel_event: Optional[threading.Event]=None` |
-| UI / Tk | `ui/mixins/search_replace.py` | 461 | method | `SearchReplaceMixin._process_search_queue` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 573 | method | `SearchReplaceMixin._render_search_results` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 636 | method | `SearchReplaceMixin._on_results_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/search_replace.py` | 655 | method | `SearchReplaceMixin._on_results_step` | `self, delta: int` |
-| UI / Tk | `ui/mixins/search_replace.py` | 668 | method | `SearchReplaceMixin._select_result_index` | `self, idx: int, jump: bool=True` |
-| UI / Tk | `ui/mixins/search_replace.py` | 756 | method | `SearchReplaceMixin.on_clear_search` | `self` |
-| UI / Tk | `ui/mixins/search_replace.py` | 766 | method | `SearchReplaceMixin._apply_compiled_replacement` | `self, text: str, matcher: Callable[[str], List[Any]], replacement: str, is_regex: bool=False, ignore_ws: bool=False, count: int=0, regex_pattern: Optional[re.Pattern]=None` |
+| UI / Tk | `ui/mixins/search_replace.py` | 22 | function | `_normalized_path_key` | `path: Any` |
+| UI / Tk | `ui/mixins/search_replace.py` | 31 | function | `_fallback_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
+| UI / Tk | `ui/mixins/search_replace.py` | 53 | class | `SearchReplaceMixin` | `` |
+| UI / Tk | `ui/mixins/search_replace.py` | 56 | method | `SearchReplaceMixin._resolve_project_search_roots` | `self, proj_dir: Optional[Path]` |
+| UI / Tk | `ui/mixins/search_replace.py` | 93 | method | `SearchReplaceMixin._get_project_display_path` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 110 | method | `SearchReplaceMixin._on_folder_path_var_trace` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 134 | method | `SearchReplaceMixin._sync_scope_widgets` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 168 | method | `SearchReplaceMixin.on_browse_scope_path` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 176 | method | `SearchReplaceMixin.on_browse_project_folder` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 189 | method | `SearchReplaceMixin.on_show_find` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 200 | method | `SearchReplaceMixin.on_show_find_in_files` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 204 | method | `SearchReplaceMixin.on_show_replace` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 214 | method | `SearchReplaceMixin.on_start_search` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 376 | method | `SearchReplaceMixin._reset_search_results_state` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 388 | method | `SearchReplaceMixin.on_cancel_search` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 402 | method | `SearchReplaceMixin._run_background_search` | `self, paths: List[Path], options: SearchOptions, mem_docs: Optional[Dict[Path, Any]]=None, search_seq: int=1, skip_paths: Optional[set]=None, initial_skipped: Optional[List[Tuple[Path, str]]]=None, cancel_event: Optional[threading.Event]=None` |
+| UI / Tk | `ui/mixins/search_replace.py` | 497 | method | `SearchReplaceMixin._process_search_queue` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 619 | method | `SearchReplaceMixin._render_search_results` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 682 | method | `SearchReplaceMixin._on_results_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/search_replace.py` | 701 | method | `SearchReplaceMixin._on_results_step` | `self, delta: int` |
+| UI / Tk | `ui/mixins/search_replace.py` | 714 | method | `SearchReplaceMixin._select_result_index` | `self, idx: int, jump: bool=True` |
+| UI / Tk | `ui/mixins/search_replace.py` | 814 | method | `SearchReplaceMixin.on_clear_search` | `self` |
+| UI / Tk | `ui/mixins/search_replace.py` | 824 | method | `SearchReplaceMixin._apply_compiled_replacement` | `self, text: str, matcher: Callable[[str], List[Any]], replacement: str, is_regex: bool=False, ignore_ws: bool=False, count: int=0, regex_pattern: Optional[re.Pattern]=None` |
 | UI / Tk | `ui/mixins/shell_integration.py` | 28 | class | `ShellIntegrationMixin` | `` |
 | UI / Tk | `ui/mixins/shell_integration.py` | 35 | method | `ShellIntegrationMixin._init_drag_and_drop` | `self` |
 | UI / Tk | `ui/mixins/shell_integration.py` | 147 | method | `ShellIntegrationMixin._cleanup_drag_and_drop` | `self` |

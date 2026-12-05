@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import queue
 import re
 import threading
@@ -16,6 +17,16 @@ from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 
 
 _DEFAULT_SCRIPT_DIR = Path(__file__).resolve().parents[2]
+
+
+def _normalized_path_key(path: Any) -> str:
+    """Return a resolved, platform-normalized path key for search-result identity."""
+    try:
+        normalized = Path(path).resolve()
+    except (OSError, RuntimeError, TypeError, ValueError):
+        normalized = Path(os.path.abspath(os.fspath(path)))
+    return os.path.normcase(os.path.normpath(str(normalized)))
+
 
 def _fallback_put_queue_cancellable(
     q: queue.Queue,
@@ -108,7 +119,14 @@ class SearchReplaceMixin:
         if s == "project":
             if val:
                 p = Path(val)
-                self._set_project_folder(p)
+                current_project = getattr(self, "project_folder", None)
+                if current_project is None:
+                    current_project = getattr(self, "bepinex_project_folder", None)
+                if p.is_dir() and (
+                    current_project is None
+                    or _normalized_path_key(p) != _normalized_path_key(current_project)
+                ):
+                    self._set_project_folder(p)
         elif s == "folder":
             if val:
                 self.selected_search_folder = Path(val)
@@ -271,6 +289,18 @@ class SearchReplaceMixin:
             self._progress_mgr.start("search", current_seq, f"Searching '{query}'...", cancel_event=cancel_event)
         self.logger.info("Search", f"Started search query='{query}' scope={scope} roots={len(target_paths)}")
 
+        # Commit pending editor state before making worker-thread snapshots. A withdrawn
+        # shell has no user-editable widget contents to flush (headless/hidden host parity).
+        if hasattr(self, "_flush_active_widget"):
+            try:
+                editor_is_viewable = bool(self.winfo_viewable())
+            except Exception:
+                editor_is_viewable = True
+            if editor_is_viewable:
+                self._flush_active_widget()
+        if hasattr(self, "_save_active_document_state"):
+            self._save_active_document_state()
+
         mem_docs: Dict[Path, Any] = {}
         skip_paths: set = set()
         initial_skipped: List[Tuple[Path, str]] = []
@@ -283,9 +313,11 @@ class SearchReplaceMixin:
                         orig_doc = entry["doc"]
                         # Capture immutable snapshot on UI thread before thread start (Rule 15 / SEARCH-RACE)
                         try:
+                            removed_uids = getattr(orig_doc, "removed_records", ())
                             snap_records = [
                                 Record(cmd_id=r.cmd_id, cmd_name=r.cmd_name, args=list(r.args), category=r.category)
                                 for r in orig_doc.records
+                                if r.uid not in removed_uids
                             ]
                             mem_docs[resolved_fp] = StoryDocument(snap_records)
                         except Exception as ex:
@@ -358,6 +390,8 @@ class SearchReplaceMixin:
         if hasattr(self, "_search_cancel_event") and self._search_cancel_event is not None:
             self._search_cancel_event.set()
         self._is_searching = False
+        if hasattr(self, "btn_find"):
+            self.btn_find.config(state="normal")
         self.btn_cancel.config(state="disabled")
         if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
             self._progress_mgr.cancel("search", getattr(self, "_search_seq", 0), "Cancelling search...")
@@ -423,7 +457,9 @@ class SearchReplaceMixin:
                             continue
                         mem_doc = None
                         if mem_docs:
-                            mem_doc = mem_docs.get(target) or mem_docs.get(resolved_target)
+                            mem_doc = mem_docs.get(target)
+                            if mem_doc is None:
+                                mem_doc = mem_docs.get(resolved_target)
                         results = self.search_engine.search_file(
                             target,
                             options,
@@ -461,114 +497,124 @@ class SearchReplaceMixin:
     def _process_search_queue(self) -> None:
         """Polls results from background worker thread and renders highlighted hits."""
         try:
-            while True:
-                msg = self.search_queue.get_nowait()
-                kind = msg[0]
-
-                # Drop stale search messages (BUG-22)
-                seq = None
-                if kind == "batch" and len(msg) >= 3:
-                    seq = msg[2]
-                elif kind == "progress" and len(msg) >= 5:
-                    seq = msg[4]
-                elif kind == "finished" and len(msg) >= 4:
-                    seq = msg[3]
-
-                if seq is not None and hasattr(self, "_search_seq") and seq != self._search_seq:
-                    continue
-
-                if kind == "progress":
-                    _, cur, tot, fname, *_ = msg
-                    if tot > 0 and hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
-                        self._progress_mgr.update("search", seq or getattr(self, "_search_seq", 0), cur / tot, f"Searching ({cur}/{tot}): {fname}")
-
-                elif kind == "batch":
-                    batch_results: List[SearchResult] = msg[1]
-                    if batch_results:
-                        for r in batch_results:
-                            res_idx = len(self.active_search_results)
-                            self.active_search_results.append(r)
-                            fkey = str(r.file_path)
-                            grp = self._file_group_lookup.get(fkey)
-                            if grp is None:
-                                grp = {
-                                    "key": fkey,
-                                    "path": r.file_path,
-                                    "collapsed": False,
-                                    "indices": [],
-                                }
-                                self._file_group_lookup[fkey] = grp
-                                self.search_file_groups.append(grp)
-                            grp["indices"].append(res_idx)
-                        self._render_search_results()
-
-                elif kind == "finished":
-                    self._is_searching = False
-                    total = len(self.active_search_results)
-                    skipped = msg[2] if len(msg) > 2 else []
-                    skip_count = len(skipped)
-                    cancel_ev = getattr(self, "_search_cancel_event", None)
-                    is_cancelled = (cancel_ev is not None and cancel_ev.is_set()) or bool(getattr(self, "search_cancel_flag", False))
-
-                    if is_cancelled:
-                        skip_info = f" ({skip_count} skipped)" if skip_count else ""
-                        self.lbl_results_title.config(text=f"Search Cancelled ({total} matches{skip_info})")
-                        status_msg = f"Search cancelled. Found {total} matches{skip_info}."
-                    elif total == 0:
-                        if skip_count:
-                            self.lbl_results_title.config(text=f"Search Results (0 matches, {skip_count} skipped)")
-                            status_msg = f"Search complete. 0 matches ({skip_count} skipped)."
-                        else:
-                            self.lbl_results_title.config(text="Search Results (0 matches)")
-                            status_msg = "Search complete. No matches found."
-                    else:
-                        skip_info = f" ({skip_count} skipped)" if skip_count else ""
-                        self.lbl_results_title.config(text=f"Search Results ({total} matches{skip_info})")
-                        status_msg = f"Search complete. Found {total} matches{skip_info}."
-
-                    self.btn_find.config(state="normal")
-                    self.btn_cancel.config(state="disabled")
-                    if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
-                        msg_seq = seq if seq is not None else getattr(self, "_search_seq", 0)
+            try:
+                while True:
+                    msg = self.search_queue.get_nowait()
+                    kind = msg[0]
+                    # Drop stale search messages (BUG-22)
+                    seq = None
+                    if kind == "batch" and len(msg) >= 3:
+                        seq = msg[2]
+                    elif kind == "progress" and len(msg) >= 5:
+                        seq = msg[4]
+                    elif kind == "finished" and len(msg) >= 4:
+                        seq = msg[3]
+                    if seq is not None and hasattr(self, "_search_seq") and seq != self._search_seq:
+                        continue
+                    if kind == "progress":
+                        _, cur, tot, fname, *_ = msg
+                        if tot > 0 and hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+                            self._progress_mgr.update("search", seq or getattr(self, "_search_seq", 0), cur / tot, f"Searching ({cur}/{tot}): {fname}")
+                    elif kind == "batch":
+                        batch_results: List[SearchResult] = msg[1]
+                        if batch_results:
+                            for r in batch_results:
+                                res_idx = len(self.active_search_results)
+                                self.active_search_results.append(r)
+                                fkey = str(r.file_path)
+                                grp = self._file_group_lookup.get(fkey)
+                                if grp is None:
+                                    grp = {
+                                        "key": fkey,
+                                        "path": r.file_path,
+                                        "collapsed": False,
+                                        "indices": [],
+                                    }
+                                    self._file_group_lookup[fkey] = grp
+                                    self.search_file_groups.append(grp)
+                                grp["indices"].append(res_idx)
+                            self._render_search_results()
+                    elif kind == "finished":
+                        self._is_searching = False
+                        total = len(self.active_search_results)
+                        skipped = msg[2] if len(msg) > 2 else []
+                        skip_count = len(skipped)
+                        cancel_ev = getattr(self, "_search_cancel_event", None)
+                        is_cancelled = (cancel_ev is not None and cancel_ev.is_set()) or bool(getattr(self, "search_cancel_flag", False))
                         if is_cancelled:
-                            self._progress_mgr.cancel("search", msg_seq, status_msg)
+                            skip_info = f" ({skip_count} skipped)" if skip_count else ""
+                            self.lbl_results_title.config(text=f"Search Cancelled ({total} matches{skip_info})")
+                            status_msg = f"Search cancelled. Found {total} matches{skip_info}."
+                        elif total == 0:
+                            if skip_count:
+                                self.lbl_results_title.config(text=f"Search Results (0 matches, {skip_count} skipped)")
+                                status_msg = f"Search complete. 0 matches ({skip_count} skipped)."
+                            else:
+                                self.lbl_results_title.config(text="Search Results (0 matches)")
+                                status_msg = "Search complete. No matches found."
                         else:
-                            self._progress_mgr.complete("search", msg_seq, status_msg)
-                    else:
-                        self.progress_bar.pack_forget()
-                        self.lbl_status.config(text=status_msg)
-                    if skipped:
-                        formatted_skipped = [
-                            f"{p.name if isinstance(p, Path) else p} ({reason})"
-                            if isinstance(item, tuple) and len(item) == 2 and (p := item[0], reason := item[1])
-                            else str(item)
-                            for item in skipped
-                        ]
-                        self.logger.warning("Search", f"Skipped inaccessible paths: {', '.join(formatted_skipped)}")
-                    self.logger.info("Search", f"Search finished. Total matches={total}, skipped={skip_count}")
-                    if not self.var_preview_compiled.get():
-                        if self.var_continuous_view.get():
-                            self._highlight_continuous_matches()
+                            skip_info = f" ({skip_count} skipped)" if skip_count else ""
+                            self.lbl_results_title.config(text=f"Search Results ({total} matches{skip_info})")
+                            status_msg = f"Search complete. Found {total} matches{skip_info}."
+                        self.btn_find.config(state="normal")
+                        self.btn_cancel.config(state="disabled")
+                        if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+                            msg_seq = seq if seq is not None else getattr(self, "_search_seq", 0)
+                            if is_cancelled:
+                                self._progress_mgr.cancel("search", msg_seq, status_msg)
+                            else:
+                                self._progress_mgr.complete("search", msg_seq, status_msg)
                         else:
-                            self._highlight_dialogue_matches()
-
-        except queue.Empty:
-            pass
-
-        self._search_poll_job = None
-        try:
-            if getattr(self, "_destroyed", False) or not self.winfo_exists():
-                return
-            search_th = getattr(self, "_search_thread", None)
-            keep_polling = (
-                bool(getattr(self, "_is_searching", False))
-                or (search_th is not None and search_th.is_alive())
-                or (not self.search_queue.empty())
-            )
-            if keep_polling:
-                self._search_poll_job = self.after(100, self._process_search_queue)
-        except Exception:
-            pass
+                            self.progress_bar.pack_forget()
+                            self.lbl_status.config(text=status_msg)
+                        if skipped:
+                            formatted_skipped = [
+                                f"{p.name if isinstance(p, Path) else p} ({reason})"
+                                if isinstance(item, tuple) and len(item) == 2 and (p := item[0], reason := item[1])
+                                else str(item)
+                                for item in skipped
+                            ]
+                            self.logger.warning("Search", f"Skipped inaccessible paths: {', '.join(formatted_skipped)}")
+                        self.logger.info("Search", f"Search finished. Total matches={total}, skipped={skip_count}")
+                        if not self.var_preview_compiled.get():
+                            if self.var_continuous_view.get():
+                                self._highlight_continuous_matches()
+                            else:
+                                self._highlight_dialogue_matches()
+            except queue.Empty:
+                pass
+            except Exception as ex:
+                try:
+                    self.logger.warning("Search", f"Search queue polling error: {ex}")
+                except Exception:
+                    pass
+        finally:
+            self._search_poll_job = None
+            try:
+                if getattr(self, "_destroyed", False) or not self.winfo_exists():
+                    return
+                search_th = getattr(self, "_search_thread", None)
+                keep_polling = (
+                    bool(getattr(self, "_is_searching", False))
+                    or (search_th is not None and search_th.is_alive())
+                    or (not self.search_queue.empty())
+                )
+                if not keep_polling:
+                    cancel_ev = getattr(self, "_search_cancel_event", None)
+                    was_cancelled = bool(getattr(self, "search_cancel_flag", False)) or (
+                        cancel_ev is not None and cancel_ev.is_set()
+                    )
+                    try:
+                        find_is_disabled = self.btn_find.cget("state") == "disabled"
+                    except Exception:
+                        find_is_disabled = False
+                    if find_is_disabled or was_cancelled:
+                        self.btn_find.config(state="normal")
+                        self.btn_cancel.config(state="disabled")
+                else:
+                    self._search_poll_job = self.after(100, self._process_search_queue)
+            except Exception:
+                pass
 
     def _render_search_results(self) -> None:
         """Render grouped search hits with WCAG contrast-safe inline keyword highlighting."""
@@ -693,8 +739,18 @@ class SearchReplaceMixin:
         if self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
 
-        if not self.current_file_path or self.current_file_path != res.file_path:
-            self.open_file(res.file_path)
+        if (
+            not self.current_file_path
+            or _normalized_path_key(self.current_file_path) != _normalized_path_key(res.file_path)
+        ):
+            opened = self.open_file(res.file_path)
+            if opened is False:
+                return
+        if (
+            not self.current_file_path
+            or _normalized_path_key(self.current_file_path) != _normalized_path_key(res.file_path)
+        ):
+            return
 
         if (res.box_index == -1 or res.line_number == 0) and self.current_doc and self.current_doc.has_metadata():
             self.is_box0_active = True
@@ -721,6 +777,8 @@ class SearchReplaceMixin:
 
         self.is_box0_active = False
         if res.box_index is not None and self.current_doc:
+            if not (0 <= res.box_index < len(self.current_doc.boxes)):
+                return
             self.current_box_idx = res.box_index
             if self.var_continuous_view.get():
                 self._update_views()
@@ -794,8 +852,19 @@ class SearchReplaceMixin:
                 q = getattr(self, "search_var", None).get() if getattr(self, "search_var", None) else ""
                 flags = 0 if getattr(self, "var_case", None) and self.var_case.get() else re.IGNORECASE
                 rx = re.compile(q, flags)
-            new_text, num = rx.subn(replacement, text, count=count)
-            return new_text, num
+            matches = [m for m in rx.finditer(text) if m.end() > m.start()]
+            if count > 0:
+                matches = matches[:count]
+            if not matches:
+                return text, 0
+            result = text
+            for match in reversed(matches):
+                result = (
+                    result[:match.start()]
+                    + match.expand(replacement)
+                    + result[match.end():]
+                )
+            return result, len(matches)
 
         matches = matcher(text)
         if not matches:

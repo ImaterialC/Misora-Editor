@@ -11372,6 +11372,22 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         self._mtl_all_batch_gen = old_gen + 1
         if hasattr(self, "_mtl_batch_pending"):
             self._mtl_batch_pending.pop(old_gen, None)
+        for ctx_key, status in getattr(self, "_mtl_all_statuses", {}).items():
+            if status == "translating":
+                cached_result = getattr(self, "_mtl_all_results", {}).get(ctx_key)
+                self._mtl_all_statuses[ctx_key] = (
+                    "ready" if isinstance(cached_result, str) and cached_result.strip() else "empty"
+                )
+        if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
+            try:
+                self._refresh_mtl_all_script_view(
+                    preserve_scroll=True,
+                    reload_scratchpad=False,
+                )
+            except Exception as exc:
+                logger = getattr(self, "logger", None)
+                if logger is not None:
+                    logger.warning("MTL", f"Failed refreshing All Script view after batch cancellation: {exc}")
         cancel_ev = getattr(self, "_mtl_all_batch_cancel", None)
         if cancel_ev is not None:
             try:
@@ -11492,6 +11508,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         xuat_cache = getattr(self, "xuat_entries", None)
         base_cfg = MTLConfig.from_dict(self.mtl_config.to_dict())
         base_cfg.active_engine = eng
+        base_cfg.use_xuat_cache = eng == "XUAT Cache"
         base_cfg.protect_tags = True
 
         tasks: List[Tuple[str, Tuple[Any, ...]]] = []
@@ -11547,16 +11564,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                         if isinstance(t, threading.Thread) and t.is_alive():
                             t.join()
                     else:
-                        try:
-                            engine = MTLEngine(base_cfg)
-                            res = engine.translate(orig_text, config=base_cfg, xuat_cache=xuat_cache)
-                            if not batch_cancel.is_set():
-                                out_q.put(("success", req_meta, res))
-                        except Exception as exc:
-                            if not batch_cancel.is_set():
-                                out_q.put(("error", req_meta, str(exc)))
+                        engine = MTLEngine(base_cfg)
+                        res = engine.translate(orig_text, config=base_cfg, xuat_cache=xuat_cache)
+                        if not batch_cancel.is_set():
+                            out_q.put(("success", req_meta, res))
+                except Exception as exc:
+                    if not batch_cancel.is_set():
+                        out_q.put(("error", req_meta, str(exc)))
                 finally:
                     pending_sem.release()
+
+            worker_logger = getattr(self, "logger", None)
 
             class _DaemonMTLPool:
                 """Lightweight daemon-thread worker pool replacing ThreadPoolExecutor (MAP-004)."""
@@ -11590,8 +11608,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                             break
                         try:
                             fn(*args)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            if worker_logger is not None:
+                                worker_logger.exception("Unexpected MTL All Script worker failure:", exc)
+                            req_meta = args[1] if len(args) > 1 else None
+                            if not self._batch_cancel.is_set() and isinstance(req_meta, tuple):
+                                out_q.put(("error", req_meta, str(exc)))
 
                 def submit(self, fn: Any, *args: Any) -> None:
                     if self._shutdown_ev.is_set() or self._cancel_ev.is_set():
@@ -11733,6 +11755,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
 
     def on_translate_current_box(self) -> None:
         """Translate the dialogue in the active box using configured active engine (F8 / Rule 15 / BUG-27)."""
+        if getattr(self, "is_box0_active", False):
+            notice = "F8 translation is unavailable while Box 0 metadata is active. Select a dialogue box first."
+            self.show_toast(notice)
+            self.lbl_status.config(text=notice)
+            return
         if not self.current_doc or not self.current_doc.boxes:
             self.show_toast("No story document loaded")
             return
@@ -11841,7 +11868,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     old_speaker = target_box.speaker
                     old_text = target_box.clean_text
                     old_segs = [s.text for s in target_box.segs]
-                    self.current_doc.inject_box(found_idx, old_speaker, result)
+                    try:
+                        self.current_doc.inject_box(found_idx, old_speaker, result)
+                    except Exception as exc:
+                        self.logger.warning(
+                            "MTL",
+                            f"Failed applying translation to Box {found_idx + 1}: {exc}",
+                        )
+                        notice = f"Translation result could not be applied: {exc}"
+                        self.show_toast(notice)
+                        self.lbl_status.config(text=notice)
+                        continue
                     new_box = self.current_doc.boxes[found_idx]
                     new_segs = [s.text for s in new_box.segs]
 
