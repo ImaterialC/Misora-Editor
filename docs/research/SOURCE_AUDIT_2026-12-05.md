@@ -7,13 +7,14 @@
 
 ## Executive summary
 
-This audit currently records five source-level review candidates across persistence, credential transport, and XUAT cleanup:
+This audit currently records six source-level review candidates across persistence, credential transport, and XUAT cleanup:
 
 1. **Bundle save conflict detection:** the expected SHA-256 is checked before repacking, but the final pre-replace gate compares only file size and modification time. A same-size external rewrite that restores the original timestamp during the repack window can evade that final gate.
 2. **LLM API-key transport:** the configurable OpenAI-compatible endpoint accepts plain HTTP. When an API key is configured, the client attaches it as a Bearer Authorization header without rejecting or warning about a non-loopback HTTP destination. That transmits the credential without TLS.
 3. **XUAT cleanup stale-preview race:** fingerprint verification is followed by a second read whose bytes are not bound to the preview digest before stale line numbers are applied.
 4. **XUAT cleanup rollback ownership:** the exception handler may restore stale pre-operation bytes over an independent concurrent edit.
 5. **Concurrent XUAT archive updates:** independent read-modify-replace writers can lose each other's appended archive sections.
+6. **Atomic text-write permissions:** replacing an existing file with a newly created temporary file can reset POSIX permission bits to the current umask-derived mode.
 
 These are recorded as source-level findings, not as runtime-confirmed incidents. The second finding is configuration-dependent. The first is a narrow race requiring control of filesystem timestamps, but it affects a data-integrity boundary and deserves an explicit design decision.
 
@@ -328,3 +329,58 @@ A separate integration-level test should run two cleanup operations on distinct 
 
 A minimal safe design must serialize the archive read-modify-write transaction across processes or detect a changed archive and retry/reject before any source file is modified. Atomic replacement alone is insufficient.
 
+
+
+---
+
+## AUDIT-006 — Atomic text replacement does not preserve existing POSIX permission bits
+
+| Field | Assessment |
+|---|---|
+| Area | Shared text persistence helper / filesystem metadata |
+| Priority proposal | P2-P3 candidate — confidentiality/integrity depends on deployment permissions |
+| Evidence | `SOURCE-OBSERVED` |
+| Runtime reproduction | `NEEDS-REPRO` |
+| Platform scope | POSIX mode-bit behavior is deterministic; Windows ACL behavior requires separate validation |
+| Review state | `REVIEW REQUIRED` |
+
+### Source path
+
+- [Temporary file creation and replacement](https://github.com/ImaterialC/Misora-Editor/blob/638cf0f749b466eccd547e25359cd5a36308642b/core/text_encoding.py#L178-L211): `write_atomic_encoded()` creates a fresh sibling `.tmp` file using `Path.write_bytes()`, then replaces the destination with `os.replace()`.
+- The helper does not inspect the existing target's `stat.S_IMODE`, copy its mode to the temporary file, or otherwise preserve filesystem metadata before replacement.
+
+### Why this may be a defect
+
+On POSIX systems, creating a new file with `Path.write_bytes()` uses the process creation mode filtered by the current umask. Replacing an existing file with that new inode therefore replaces the existing mode bits as well.
+
+Example under a common `022` umask:
+
+1. Existing story or dictionary file has mode `0600` (owner-only).
+2. `write_atomic_encoded()` creates a new temporary file with mode `0644`.
+3. `os.replace(tmp_file, path)` replaces the original file.
+4. The saved file is now readable by group/other users, despite the original being owner-only.
+
+The reverse can also occur: a restrictive umask may make a formerly shared file owner-only. This can silently alter access policy whenever the helper is used to save an existing file. The helper is shared by workspace and text persistence paths, so impact depends on the file and operating-system permissions in use.
+
+This is not a claim that every user is exposed: default file modes and umask vary, and Windows ACL inheritance/replacement semantics need platform-specific review. The POSIX mode-bit behavior is the narrow, directly testable claim.
+
+### Reproduction proposal (not executed here)
+
+Add a POSIX-only test (skip on Windows):
+
+- Create a target file and set its mode to `0o600` with `os.chmod()`.
+- Set a controlled umask such as `0o022` for the duration of the test, restoring it in `finally`.
+- Call `write_atomic_encoded(target, "updated\\n")`.
+- Assert that `stat.S_IMODE(target.stat().st_mode)` remains `0o600`.
+- Current implementation is expected to produce `0o644` under that controlled umask.
+
+The test must restore the process umask even if an assertion fails. Avoid parallel execution while changing process-global umask.
+
+### Reviewer questions
+
+1. Is preserving mode bits part of the persistence helper's contract, or should this helper explicitly document that it resets permissions?
+2. Does the proposed POSIX test reproduce the mode change on the pinned baseline?
+3. Should the helper preserve existing mode bits for existing targets and apply a documented secure default for new targets?
+4. On Windows, does replacement preserve or replace custom ACLs, and should a separate Windows test cover that behavior?
+
+A safe implementation should define metadata semantics explicitly. For existing files, preserving at least POSIX permission bits before `os.replace()` is the expected behavior unless the product intentionally wants to reset them. Windows ACL behavior should be handled and tested separately rather than inferred from POSIX results.
