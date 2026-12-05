@@ -28,6 +28,14 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Keep tracked text checkout LF-normalized for deterministic checks
+        shell: bash
+        run: |
+          git config core.autocrlf false
+          git config core.eol lf
+          git checkout-index --force --all
+          echo "CHECKOUT LINE ENDINGS: tracked text files checked out as LF"
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
