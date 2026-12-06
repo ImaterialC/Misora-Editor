@@ -1026,6 +1026,10 @@ class PanelsMixin:
         self._pa01_select_box_canvas_item = self.ruler_clean.create_window(
             (1, 0), window=self.cb_sel_box_gutter, anchor="nw", width=22, height=20,
         )
+        _legacy_create_tooltip(
+            self.cb_sel_box_gutter,
+            "Select Box — Select or deselect the active dialogue box",
+        )
         # Legacy attribute seams now resolve to the one active-box selector; no Row-3 mode duplicate exists.
         self.cb_dialogue_select = self.cb_sel_box_gutter
         self.cb_sel_box_toolbar = self.cb_sel_box_gutter
