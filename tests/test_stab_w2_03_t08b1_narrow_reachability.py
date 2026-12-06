@@ -245,6 +245,8 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         nav_center = (app.btn_prev.winfo_rootx() + app.btn_next.winfo_rootx() + app.btn_next.winfo_width()) / 2
         header_center = app.header_center.winfo_rootx() + app.header_center.winfo_width() / 2
         self.assertLessEqual(abs(nav_center - header_center), 6)
+        self.assertEqual(app.header_center.winfo_manager(), "grid")
+        self.assertEqual(app.header_center.place_info(), {})
         self.assertEqual(app.btn_translate.winfo_manager(), "")
         self.assertEqual(app.btn_ai_prompt.winfo_manager(), "")
 
@@ -267,9 +269,23 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
             ):
                 self._assert_widget_reachable(widget, f"{name}@{geo}", min_width=2)
 
-            self.assertLessEqual(int(app.btn_sel_story.cget("width")), 3)
-            self.assertLessEqual(int(app.btn_ribbon_undo.cget("width")), 3)
+            # Classic Tk image-bearing controls interpret width as PIXELS, not characters.
+            for name in app._pa01_adaptive_button_names:
+                widget = getattr(app, name)
+                if widget.winfo_class() in {"Button", "Checkbutton"} and str(widget.cget("image")):
+                    with self.subTest(geometry=geo, widget=name):
+                        self.assertEqual(int(widget.cget("width")), 26)
+                        self.assertGreater(int(widget.cget("width")), 12)
+                        self.assertGreater(widget.winfo_width(), 12, "actual rendered control must not be pixel-clipped")
             self.assertLessEqual(int(app.btn_format_buttons["Sub"].cget("width")), 3)
+
+            # Grid tracks must remain non-overlapping at both snapped widths.
+            left_right = app.header_left.winfo_rootx() + app.header_left.winfo_width()
+            center_left = app.header_center.winfo_rootx()
+            center_right = center_left + app.header_center.winfo_width()
+            right_left = app.header_right.winfo_rootx()
+            self.assertLessEqual(left_right, center_left, f"header left/center overlap at {geo}")
+            self.assertLessEqual(center_right, right_left, f"header center/right overlap at {geo}")
 
             for use_all_script in (False, True):
                 app.var_continuous_view.set(use_all_script)
@@ -306,26 +322,27 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         self.assertLess(app.btn_revert.winfo_rootx(), app.btn_save.winfo_rootx())
 
     def test_06_map045_withdrawn_select_box_and_ruler_disposition(self) -> None:
-        """MAP-045: withdrawn _update_dialogue_select_box_ui stays single-packed; only 3 ruler lines remain."""
+        """MAP-045: withdrawn always-active selector stays single-packed in the default fallback strip."""
         app = self.app
-        app.var_select_box_mode.set(True)
-        app._on_toggle_select_box_mode()
+        self.assertFalse(app.var_select_box_mode.get())
+        self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
         app.update_idletasks()
         app.update()
-        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "pack")
-        self.assertEqual(app.cb_dialogue_select.winfo_ismapped(), 1)
+        self.assertEqual(app.cb_sel_box_fallback.winfo_ismapped(), 1)
+        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "canvas")
 
         app.withdraw()
         app.update_idletasks()
-        self.assertEqual(app.cb_dialogue_select.winfo_ismapped(), 0)
+        self.assertEqual(app.cb_sel_box_fallback.winfo_ismapped(), 0)
         for _ in range(3):
             app._update_dialogue_select_box_ui()
-        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "pack")
+        self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
+        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "canvas")
 
         app.deiconify()
         app.update_idletasks()
         app.update()
-        self.assertEqual(app.cb_dialogue_select.winfo_ismapped(), 1)
+        self.assertEqual(app.cb_sel_box_fallback.winfo_ismapped(), 1)
 
         src = (REPO_ROOT / "misora.py").read_text(encoding="utf-8-sig")
         tree = ast.parse(src)
