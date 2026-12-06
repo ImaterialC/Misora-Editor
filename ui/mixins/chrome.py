@@ -366,6 +366,10 @@ class ChromeMixin:
         tools_menu.add_command(label="Translate Current Box", command=self.on_translate_current_box, accelerator="F8")
         tools_menu.add_command(label="Batch Translate Story...", command=self.on_batch_translate)
         tools_menu.add_command(label="XUAT Translation Archiving...", command=self.on_clean_archive_xuat)
+        tools_menu.add_command(
+            label="Clear Dialogue (Keep Skeleton Only)...",
+            command=self.on_clear_dialogue_skeleton,
+        )
         tools_menu.add_separator()
 
         self.datamine_menu = self.kyouka_menu = _menu(tools_menu)
