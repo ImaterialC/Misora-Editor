@@ -413,7 +413,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
 
         self.title("Misora: Story Editor")
         self.geometry("1280x820")
-        self.minsize(720, 620)
+        self.minsize(620, 560)
         # Use super().withdraw() internally so initial splash hiding never flips _caller_withdrew (Q-05)
         super().withdraw()
 
@@ -1248,6 +1248,25 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 _ch = getattr(_w, "children", None)
                 if isinstance(_ch, dict):
                     _ch.clear()
+                _tip = getattr(_w, "_tooltip", None)
+                if _tip is not None:
+                    try:
+                        _tip.cancel_timer()
+                        _tip.hide_tip()
+                    except Exception:
+                        pass
+                    _tip.widget = None
+                    _tip._label = None
+                    _tip.tip_window = None
+                    try:
+                        _w._tooltip = None
+                    except Exception:
+                        pass
+                if hasattr(_w, "_pa01_icon_ref"):
+                    try:
+                        _w._pa01_icon_ref = None
+                    except Exception:
+                        pass
                 if hasattr(_w, "master"):
                     _w.master = None
                 if hasattr(_w, "_tclCommands"):
@@ -2852,7 +2871,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
     def apply_ngui_wrapper(self, open_tag: str, close_tag: str, default_inner: str = "") -> None:
         """Ensure Raw Edit mode is active, then wrap selection or insert NGUI tags at caret."""
         if not getattr(self, "is_box0_active", False) and self.current_doc and self.is_box_locked(self.current_box_idx):
-            self.show_toast(f"Box #{self.current_box_idx + 1} is locked.")
+            self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
             return
 
         if self.var_preview_compiled.get():
@@ -3325,7 +3344,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
     def on_insert_ruby(self) -> None:
         """Open a compact modal prompt to wrap base text with [rub:ruby]base[/rub]."""
         if not getattr(self, "is_box0_active", False) and self.current_doc and self.is_box_locked(self.current_box_idx):
-            self.show_toast(f"Box #{self.current_box_idx + 1} is locked.")
+            self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
             return
 
         if self.var_preview_compiled.get():
@@ -4502,7 +4521,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
                     lock_bg = self.theme["bg_panel"]
                     lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
-                    ico_lock = load_pa01_icon(self, "lock_open", bg_hex=lock_bg)
+                    ico_lock = load_pa01_icon(self, "lock_open", bg_hex=lock_bg, size=(18, 18))
                     lock_kw = {"text": "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
                     if ico_lock is not None:
                         lock_kw["image"] = ico_lock
@@ -4577,7 +4596,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             is_locked = self.current_box_idx in self._locked_boxes
             lock_bg = self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
             lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
-            ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg)
+            ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg, size=(18, 18))
             lock_kw = {
                 "text": "🔒" if is_locked else "🔓",
                 "bg": lock_bg,
@@ -5350,7 +5369,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 is_locked = box_idx in self._locked_boxes
                 lock_bg = self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
                 lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
-                ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg)
+                ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg, size=(18, 18))
                 lock_kw = {"text": "🔒" if is_locked else "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
                 if ico_lock is not None:
                     lock_kw["image"] = ico_lock
@@ -5369,7 +5388,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             text = self.current_doc.boxes[box_idx].clean_text
             self.clipboard_clear()
             self.clipboard_append(text)
-            self.show_toast(f"📋 Copied dialogue from Box #{box_idx + 1}")
+            self.show_toast(f"📋 Copied dialogue from Dialogue Box #{box_idx + 1}")
 
     def _card_shortcut_wrap(self, w: tk.Text, open_t: str, close_t: str) -> None:
         """Wrap selected text in card editor with NGUI tags."""
@@ -5410,8 +5429,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self.set_status("Failed to copy script to clipboard (OS clipboard busy).", is_error=True)
             return
         box_count = len(self.current_doc.boxes)
-        self.show_toast(f"📋 Copied {box_count} boxes (CSIF format)")
-        self.lbl_status.config(text=f"Copied script ({box_count} boxes in CSIF format) to clipboard")
+        self.show_toast(f"📋 Copied {box_count} dialogue boxes (CSIF format)")
+        self.lbl_status.config(text=f"Copied script ({box_count} dialogue boxes in CSIF format) to clipboard")
 
     on_copy_script_triple_enter = on_copy_script
 
@@ -5431,7 +5450,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
             t = self.theme
             btn_bg = t.get("bg_panel", "#faf8fe")
-            ico_pin = load_pa01_icon(self, "pin_off", bg_hex=btn_bg)
+            ico_pin = self.get_icon("pin", (16, 16), dpi_aware=True)
             pin_kw = {"bg": btn_bg, "relief": "flat"}
             if ico_pin is not None:
                 pin_kw["image"] = ico_pin
@@ -5461,7 +5480,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         t = self.theme
         if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
             pin_bg = t["highlight_bg"]
-            ico_pin = load_pa01_icon(self, "pin_on", bg_hex=pin_bg)
+            ico_pin = self.get_icon("pin", (16, 16), dpi_aware=True)
             pin_kw = {"bg": pin_bg, "relief": "sunken"}
             if ico_pin is not None:
                 pin_kw["image"] = ico_pin
@@ -5470,7 +5489,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 self.ico_pin = ico_pin
             self.btn_pin_speaker.config(**pin_kw)
         disp = captured if captured else "(Narration)"
-        self.show_toast(f"📌 Speaker Pinned: '{disp}' locked for Next/Prev & New Box")
+        self.show_toast(f"📌 Speaker Pinned: '{disp}' locked for Next/Prev & New Dialogue Box")
 
     def on_select_whole_story(self) -> None:
         """Select whole story / all text across document."""
@@ -5482,7 +5501,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 self._update_select_all_boxes_ui()
                 if hasattr(self, "_refresh_as_visible_selection_slots"):
                     self._refresh_as_visible_selection_slots()
-                self.show_toast(f"Selected all {len(self.current_doc.boxes)} boxes")
+                self.show_toast(f"Selected all {len(self.current_doc.boxes)} dialogue boxes")
             elif hasattr(self, "txt_continuous") and self.txt_continuous.winfo_exists():
                 self.txt_continuous.focus_set()
                 self.txt_continuous.tag_add("sel", "1.0", "end-1c")
@@ -5491,7 +5510,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             if hasattr(self, "txt_dialogue"):
                 self.txt_dialogue.focus_set()
                 self.txt_dialogue.tag_add("sel", "1.0", "end-1c")
-                self.show_toast("Selected all text in current box")
+                self.show_toast("Selected all text in current dialogue box")
 
     def on_text_cut(self) -> None:
         """Cut text in active editor to clipboard and commit immediately."""
@@ -5841,7 +5860,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self._render_continuous_view()
         self._sync_clean_view_to_current_box()
         self._dirty_state_changed()
-        self.show_toast(f"➕ Created new Box #{ins_idx + 1}")
+        self.show_toast(f"➕ Created new Dialogue Box #{ins_idx + 1}")
 
     def on_box_copy(self) -> None:
         """Copy selected box(es) or current box to box clipboard using CSIF format (Part C.1)."""
@@ -5864,14 +5883,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 meta_csif = serialize(self.current_doc, scope="metadata", include_metadata=True)
                 if meta_csif:
                     if self.safe_clipboard_set(meta_csif) is False:
-                        self.show_toast("Failed to copy Box 0 metadata to clipboard", is_error=True)
-                        self.set_status("Failed to copy Box 0 metadata (OS clipboard busy).", is_error=True)
+                        self.show_toast("Failed to copy Meta (Dialogue Box #0) metadata to clipboard", is_error=True)
+                        self.set_status("Failed to copy Meta (Dialogue Box #0) metadata (OS clipboard busy).", is_error=True)
                         return
                     self._box_clipboard = []
                     self._box_clipboard_jp_keys = None
                     self._box_clipboard_text = meta_csif
-                    self.show_toast("📋📦 Copied Box 0 metadata (CSIF)")
-                    self.lbl_status.config(text="Copied Box 0 metadata in CSIF format to clipboard")
+                    self.show_toast("📋📦 Copied Meta (Dialogue Box #0) metadata (CSIF)")
+                    self.lbl_status.config(text="Copied Meta (Dialogue Box #0) metadata in CSIF format to clipboard")
                     return
             self.show_toast("No dialogue boxes selected to copy")
             return
@@ -5886,8 +5905,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         )
 
         if self.safe_clipboard_set(csif_str) is False:
-            self.show_toast("Failed to copy box(es) to clipboard", is_error=True)
-            self.set_status("Failed to copy box(es) to clipboard (OS clipboard busy).", is_error=True)
+            self.show_toast("Failed to copy dialogue box(es) to clipboard", is_error=True)
+            self.set_status("Failed to copy dialogue box(es) to clipboard (OS clipboard busy).", is_error=True)
             return
 
         self._box_clipboard = [BoxSnapshot.from_box(self.current_doc.boxes[idx]) for idx in targets]
@@ -5897,8 +5916,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             for idx in targets
         ]
         self._box_clipboard_text = csif_str
-        self.show_toast(f"📋📦 Copied {len(targets)} box(es) (CSIF)")
-        self.lbl_status.config(text=f"Copied {len(targets)} box(es) in CSIF format to clipboard")
+        self.show_toast(f"📋📦 Copied {len(targets)} dialogue box(es) (CSIF)")
+        self.lbl_status.config(text=f"Copied {len(targets)} dialogue box(es) in CSIF format to clipboard")
 
     def on_box_cut(self) -> None:
         """Cut selected box(es) or current box in one undo batch."""
@@ -5914,7 +5933,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         unlocked_targets = [idx for idx in raw_targets if not self.is_box_locked(idx)]
         locked_count = len(raw_targets) - len(unlocked_targets)
         if locked_count > 0:
-            self.show_toast(f"🔒 Skipped {locked_count} locked box(es).")
+            self.show_toast(f"🔒 Skipped {locked_count} locked dialogue box(es).")
         if not unlocked_targets:
             return
 
@@ -5964,7 +5983,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         self._mark_document_dirty(self.current_file_path)
         self._dirty_state_changed()
         self._update_views()
-        self.show_toast(f"✂📦 Cut {len(targets)} box(es)")
+        self.show_toast(f"✂📦 Cut {len(targets)} dialogue box(es)")
 
     @staticmethod
     def _clone_box_snapshot(snap: BoxSnapshot) -> BoxSnapshot:
@@ -6181,7 +6200,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 clip_jp_keys = [None] * len(snaps_to_apply)
 
         if not snaps_to_apply:
-            self.show_toast("Box clipboard is empty")
+            self.show_toast("Dialogue Box clipboard is empty")
             return
 
         block_count = len(snaps_to_apply)
@@ -6260,7 +6279,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self._mark_document_dirty(self.current_file_path)
             self._dirty_state_changed()
             self._update_views()
-            self.show_toast(f"📥📦 Inserted {len(snaps_to_apply)} box(es)")
+            self.show_toast(f"📥📦 Inserted {len(snaps_to_apply)} dialogue box(es)")
             return
 
         if mode != "replace":
@@ -6268,17 +6287,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
 
         # Strict Replace Mode Contract (U-01):
         if not selected_targets:
-            self.show_toast("No boxes selected to replace.")
-            self.set_status("Paste Replace aborted: no boxes selected.", is_error=True)
+            self.show_toast("No dialogue boxes selected to replace.")
+            self.set_status("Paste Replace aborted: no dialogue boxes selected.", is_error=True)
             return
 
         if any(i < 0 or i >= total_boxes for i in selected_targets):
-            self.show_toast("Box 0 (metadata) cannot be replaced.")
-            self.set_status("Paste Replace aborted: Box 0 (metadata) cannot be replaced.", is_error=True)
+            self.show_toast("Meta (Dialogue Box #0) cannot be replaced.")
+            self.set_status("Paste Replace aborted: Meta (Dialogue Box #0) cannot be replaced.", is_error=True)
             return
 
         if len(selected_targets) != block_count:
-            msg = f"Selected {len(selected_targets)} boxes, but clipboard contains {block_count} boxes."
+            msg = f"Selected {len(selected_targets)} dialogue boxes, but clipboard contains {block_count} dialogue boxes."
             self.show_toast(msg)
             self.set_status(f"Paste Replace aborted: {msg}", is_error=True)
             return
@@ -6286,7 +6305,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         locked_list = [i for i in selected_targets if self.is_box_locked(i)]
         if locked_list:
             locked_str = ", ".join(f"#{i + 1}" for i in locked_list)
-            msg = f"Box(es) {locked_str} are locked. No boxes replaced."
+            msg = f"Dialogue Box(es) {locked_str} are locked. No dialogue boxes replaced."
             self.show_toast(f"🔒 {msg}")
             self.set_status(f"Paste Replace aborted: {msg}", is_error=True)
             return
@@ -6382,7 +6401,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         self._dirty_state_changed()
         self._update_views()
 
-        msg = f"Replaced {len(recorded_deltas)} box(es)"
+        msg = f"Replaced {len(recorded_deltas)} dialogue box(es)"
         self.show_toast(f"🔄📦 {msg}")
         self.lbl_status.config(text=msg)
 
@@ -6431,7 +6450,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 targets_to_mutate.append(t_idx)
 
         if not targets_to_mutate:
-            self.show_toast("🔒 All target boxes are locked against edits.")
+            self.show_toast("🔒 All target dialogue boxes are locked against edits.")
             return "break"
 
         mutated_count = 0
@@ -6529,9 +6548,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
                 self._render_continuous_view()
             self._sync_clean_view_to_current_box()
-            self.show_toast(f"Pasted across {mutated_count} box(es)")
+            self.show_toast(f"Pasted across {mutated_count} dialogue box(es)")
         else:
-            self.show_toast("🔒 Target box(es) were locked; no edits applied.")
+            self.show_toast("🔒 Target dialogue box(es) were locked; no edits applied.")
         return "break"
 
     def _on_size_dropdown_clicked(self) -> None:
@@ -6552,7 +6571,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
     def on_insert_font_size(self, size_val: Optional[str]) -> None:
         """Insert font size tags (<size=...>...</size>) around selection or at caret."""
         if not getattr(self, "is_box0_active", False) and self.current_doc and self.is_box_locked(self.current_box_idx):
-            self.show_toast(f"Box #{self.current_box_idx + 1} is locked.")
+            self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
             return
 
         if self.var_continuous_view.get() and self.current_doc:
@@ -7076,7 +7095,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         # Lock check SECOND (U-02 Lock-Before-Unpin: preserve Speaker Pin when blocked)
         if self.is_box_locked(idx):
             self.speaker_var.set(old_sp)
-            self.show_toast(f"Box #{idx + 1} is locked; speaker rename blocked.")
+            self.show_toast(f"Dialogue Box #{idx + 1} is locked; speaker rename blocked.")
             return False
 
         box_uid = _get_box_uid(box)
@@ -7266,7 +7285,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             disp_sp = updated_sp or "(Narration)"
             self.show_toast(f"Speaker Pin released — speaker changed to {disp_sp}. Click 📌 to pin {disp_sp}.")
         else:
-            self.show_toast(f"Renamed Box #{idx + 1} speaker to {updated_sp or '(Narration)'}")
+            self.show_toast(f"Renamed Dialogue Box #{idx + 1} speaker to {updated_sp or '(Narration)'}")
         return True
 
     def _on_speaker_edited(self) -> None:
@@ -7675,7 +7694,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         if not self.current_doc or not self.current_doc.boxes:
             return
         if getattr(self, "is_box0_active", False):
-            self.show_toast("Box 0 metadata cannot be locked.")
+            self.show_toast("Meta (Dialogue Box #0) cannot be locked.")
             return
         b_idx = self.current_box_idx
         if not (0 <= b_idx < len(self.current_doc.boxes)):
@@ -7693,12 +7712,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             if b_uid is not None:
                 self._locked_box_uids.discard(b_uid)
             self._locked_boxes.discard(b_idx)
-            self.show_toast(f"🔓 Box {b_idx + 1} unlocked")
+            self.show_toast(f"🔓 Dialogue Box #{b_idx + 1} unlocked")
         else:
             if b_uid is not None:
                 self._locked_box_uids.add(b_uid)
             self._locked_boxes.add(b_idx)
-            self.show_toast(f"🔒 Box {b_idx + 1} locked from batch/paste edits")
+            self.show_toast(f"🔒 Dialogue Box #{b_idx + 1} locked from batch/paste edits")
 
         if self.current_file_path:
             cur_p = Path(self.current_file_path).resolve()

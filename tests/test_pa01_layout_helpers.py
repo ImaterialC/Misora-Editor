@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from ui.pa01_layout import (
     BOX0_SUMMARY_MAX_DIGITS,
     BOX0_SUMMARY_MAX_LINES,
+    PA01_COMPACT_TOOLBAR_WIDTH,
     PA01_NARROW_WIDTH,
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
@@ -17,6 +18,8 @@ from ui.pa01_layout import (
     select_active_editor_text,
     set_tooltip_text,
     sync_pa01_box_select_toggle,
+    sync_pa01_footer_labels,
+    sync_pa01_nav_capsule,
     sync_pa01_preview_button,
     sync_pa01_view_segments,
     sync_select_box_placement,
@@ -135,7 +138,9 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         )
 
         self.assertEqual(PA01_NARROW_WIDTH, 1000)
-        self.assertTrue(apply_pa01_adaptive_controls(app, 800))
+        self.assertEqual(PA01_COMPACT_TOOLBAR_WIDTH, 760)
+        self.assertFalse(apply_pa01_adaptive_controls(app, 800))
+        self.assertTrue(apply_pa01_adaptive_controls(app, 700))
         for widget in (with_image, image_check, dpi_image):
             # Classic Tk image-bearing controls use pixel units for width.
             expected_width = 38 if widget is dpi_image else 26
@@ -274,6 +279,32 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         self.assertEqual(format_box_counter_text(0, 4, is_box0=False, compact=False), "Box 1 / 4")
         self.assertEqual(format_box_counter_text(0, 4, is_box0=False, compact=True), "1/4")
 
+        # Row 1 capsule and footer helpers: Row 1 keeps text even when _pa01_compact_mode=True;
+        # footer shortens below 760 and restores at >= 760.
+        lbl_counter = FakeWidget(text="Box 0 / 0")
+        cb_xuat = FakeWidget(text="Also update matching XUAT .txt dictionary on Save")
+        btn_rev = FakeWidget(text=" Revert Box")
+        btn_sav = FakeWidget(text=" Save File / Patch Bundle (Ctrl+Shift+S)")
+        nav_app = SimpleNamespace(
+            _pa01_compact_mode=True,
+            _pa01_nav_state=(0, 4, False),
+            lbl_box_counter=lbl_counter,
+            cb_sync_xuat=cb_xuat,
+            btn_revert=btn_rev,
+            btn_save=btn_sav,
+        )
+        sync_pa01_nav_capsule(nav_app)
+        self.assertEqual(lbl_counter.options["text"], "Box 1 / 4")
+        self.assertEqual(lbl_counter.options["width"], 11)
+        self.assertTrue(sync_pa01_footer_labels(nav_app, 620))
+        self.assertEqual(cb_xuat.options["text"], "Sync XUAT")
+        self.assertEqual(btn_rev.options["text"], "Revert")
+        self.assertEqual(btn_sav.options["text"], "Save / Patch")
+        self.assertFalse(sync_pa01_footer_labels(nav_app, 768))
+        self.assertEqual(cb_xuat.options["text"], "Also update matching XUAT .txt dictionary on Save")
+        self.assertEqual(btn_rev.options["text"], " Revert Box")
+        self.assertEqual(btn_sav.options["text"], " Save File / Patch Bundle (Ctrl+Shift+S)")
+
         events = []
         btn = FakeWidget(text="Select")
         btn._tooltip = SimpleNamespace(set_text=lambda t: setattr(btn._tooltip, "text", t), text="")
@@ -294,19 +325,25 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         )
         self.assertEqual(get_pa01_select_state(app), ("none", 0, 3))
         sync_pa01_box_select_toggle(app)
-        self.assertIn("None selected", btn._tooltip.text)
+        self.assertEqual(btn._tooltip.text, "Select All Dialogue Boxes — 0 selected")
 
         app._selected_boxes = {0}
         self.assertEqual(get_pa01_select_state(app), ("partial", 1, 3))
         sync_pa01_box_select_toggle(app)
-        self.assertIn("Some selected", btn._tooltip.text)
+        self.assertEqual(
+            btn._tooltip.text,
+            "Some selected — 1/3 dialogue boxes selected (click to select all dialogue boxes)",
+        )
         self.assertNotIn("One selected", btn._tooltip.text)
 
         toggle_pa01_box_selection(app)
         self.assertEqual(events[-1], "all")
         self.assertEqual(get_pa01_select_state(app), ("all", 3, 3))
         sync_pa01_box_select_toggle(app)
-        self.assertIn("All selected", btn._tooltip.text)
+        self.assertEqual(
+            btn._tooltip.text,
+            "Deselect All Dialogue Boxes — All 3/3 dialogue boxes selected",
+        )
 
         toggle_pa01_box_selection(app)
         self.assertEqual(events[-1], "none")

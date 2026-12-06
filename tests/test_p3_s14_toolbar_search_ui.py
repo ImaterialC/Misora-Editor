@@ -260,7 +260,7 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
         self.app.var_show_ngui_ribbon.set(True)
         self.app._on_toggle_ngui_ribbon()
 
-        for geo in ("1280x720", "960x720", "768x720"):
+        for geo in ("1280x720", "960x720", "768x720", "620x560"):
             self.app.geometry(geo)
             self.app.update_idletasks()
             self.app.update()
@@ -283,7 +283,7 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
                     f"{name} clipped off right edge at {geo} (right={widget_right} > parent_right={top_right})"
                 )
 
-            if geo == "768x720":
+            if geo == "620x560":
                 # Classic image-bearing Tk controls interpret width in PIXELS, not
                 # characters. Their compact width must clear the source image plus padding.
                 for name, widget in (
@@ -303,7 +303,9 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
                         f"{name} requested width must not clip its source image"
                     )
                 # Text-only controls continue to use character-unit widths.
-                self.assertLessEqual(int(self.app.btn_format_buttons["Sub"].cget("width")), 3)
+                self.assertLessEqual(int(self.app.btn_format_buttons["B"].cget("width")), 3)
+            elif geo == "768x720":
+                self.assertEqual(int(self.app.btn_format_buttons["Sub"].cget("width")), 0)
 
         # 2. View > NGUI Formatting Row OFF
         self.app.var_show_ngui_ribbon.set(False)

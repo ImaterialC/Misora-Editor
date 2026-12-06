@@ -357,6 +357,58 @@ def draw_palette(draw: ImageDraw.ImageDraw, pal: Dict[str, str]) -> None:
     _cap(draw, 96, 158, 16, pal["swatch_green"])
 
 
+def draw_grad(draw: ImageDraw.ImageDraw, pal: Dict[str, str]) -> None:
+    """Flat stepped vertical gradient bars inside a rounded frame."""
+    p = pal["primary"]
+    # Three stepped horizontal color bars inside a clean rounded container
+    draw.rounded_rectangle((46, 52, 210, 94), radius=10, fill=pal["swatch_red"])
+    draw.rounded_rectangle((46, 106, 210, 148), radius=10, fill=pal["accent"])
+    draw.rounded_rectangle((46, 160, 210, 202), radius=10, fill=pal["swatch_blue"])
+    draw.rounded_rectangle((36, 40, 220, 214), radius=24, outline=p, width=STROKE_THIN)
+
+
+def draw_ruby(draw: ImageDraw.ImageDraw, pal: Dict[str, str]) -> None:
+    """Furigana representation: small superscript ruby strokes above a horizontal base bar (====)."""
+    p = pal["primary"]
+    a = pal["accent"]
+    # Small furigana strokes/dots at top
+    _round_line(draw, [(60, 68), (106, 68)], color=a, width=22)
+    _round_line(draw, [(150, 68), (196, 68)], color=a, width=22)
+    # Bold horizontal base bar (====)
+    _round_line(draw, [(40, 136), (216, 136)], color=p, width=22)
+    _round_line(draw, [(40, 186), (216, 186)], color=p, width=22)
+
+
+def draw_fmt_sub(draw: ImageDraw.ImageDraw, pal: Dict[str, str]) -> None:
+    """Crisp X₂ subscript icon."""
+    p = pal["primary"]
+    a = pal["accent"]
+    _round_line(draw, [(40, 52), (130, 162)], color=p, width=22)
+    _round_line(draw, [(130, 52), (40, 162)], color=p, width=22)
+    # Subscript '2' at bottom-right
+    _round_line(
+        draw,
+        [(154, 148), (172, 134), (200, 134), (216, 148), (214, 168), (154, 212), (218, 212)],
+        color=a,
+        width=18,
+    )
+
+
+def draw_fmt_sup(draw: ImageDraw.ImageDraw, pal: Dict[str, str]) -> None:
+    """Crisp X² superscript icon."""
+    p = pal["primary"]
+    a = pal["accent"]
+    _round_line(draw, [(40, 94), (130, 204)], color=p, width=22)
+    _round_line(draw, [(130, 94), (40, 204)], color=p, width=22)
+    # Superscript '2' at top-right
+    _round_line(
+        draw,
+        [(154, 56), (172, 42), (200, 42), (216, 56), (214, 76), (154, 120), (218, 120)],
+        color=a,
+        width=18,
+    )
+
+
 ICON_SPECS: Dict[str, Callable[[ImageDraw.ImageDraw, Dict[str, str]], None]] = {
     # Row 1
     "lock_open": draw_lock_open,
@@ -388,6 +440,10 @@ ICON_SPECS: Dict[str, Callable[[ImageDraw.ImageDraw, Dict[str, str]], None]] = {
     # Row 4
     "player": draw_player,
     "palette": draw_palette,
+    "grad": draw_grad,
+    "ruby": draw_ruby,
+    "fmt_sub": draw_fmt_sub,
+    "fmt_sup": draw_fmt_sup,
 }
 
 

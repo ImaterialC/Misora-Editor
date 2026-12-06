@@ -472,6 +472,11 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
             "ico_redo",
             "ico_player",
             "ico_palette",
+            "ico_grad",
+            "ico_ruby",
+            "ico_fmt_sub",
+            "ico_fmt_sup",
+            "ico_pin",
         ):
             self.assertIsNotNone(getattr(self.app, attr, None), f"Expected retained PhotoImage self.{attr}")
 
@@ -480,14 +485,28 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         for attr in (
             "btn_sel_story", "btn_cut", "btn_copy", "btn_paste",
             "btn_box_select_toggle", "btn_box_cut", "btn_box_copy", "btn_box_insert", "btn_box_replace",
-            "btn_ribbon_undo", "btn_ribbon_redo", "btn_player", "btn_color",
+            "btn_ribbon_undo", "btn_ribbon_redo", "btn_player", "btn_color", "btn_grad", "btn_ruby",
         ):
             img_name = str(getattr(self.app, attr).cget("image"))
             self.assertTrue(img_name, f"{attr} must carry a PA-01 vector icon")
             w = int(self.app.tk.call("image", "width", img_name))
             h = int(self.app.tk.call("image", "height", img_name))
             dims.add((w, h))
+        for fmt_key in ("Sub", "Sup"):
+            img_name = str(self.app.btn_format_buttons[fmt_key].cget("image"))
+            self.assertTrue(img_name, f"btn_format_buttons[{fmt_key!r}] must carry a PA-01 vector icon")
+            w = int(self.app.tk.call("image", "width", img_name))
+            h = int(self.app.tk.call("image", "height", img_name))
+            dims.add((w, h))
         self.assertEqual(len(dims), 1, f"All Row 3 & Row 4 PA-01 icons must share identical dimensions, got {dims}")
+
+        # Verify representational fonts on B/I/U/S and legacy red pin on btn_pin_speaker
+        self.assertIn("bold", str(self.app.btn_format_buttons["B"].cget("font")))
+        self.assertIn("italic", str(self.app.btn_format_buttons["I"].cget("font")))
+        self.assertIn("underline", str(self.app.btn_format_buttons["U"].cget("font")))
+        self.assertIn("overstrike", str(self.app.btn_format_buttons["S"].cget("font")))
+        self.assertEqual(str(self.app.btn_pin_speaker.cget("image")), str(self.app.ico_pin))
+        self.assertIn('get_icon("pin", (16, 16), dpi_aware=True)', (_REPO / "ui" / "mixins" / "panels.py").read_text(encoding="utf-8"))
 
         combined_src = (
             (_REPO / "misora.py").read_text(encoding="utf-8")

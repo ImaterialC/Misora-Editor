@@ -115,7 +115,7 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
             self.app.on_box_paste(confirm=False, mode="replace")
         self.assertEqual(doc.boxes[0].clean_text, "Line 1")
         self.assertTrue(
-            any("no boxes selected" in str(c.args[0]).lower() for c in mock_toast.call_args_list),
+            any("no dialogue boxes selected" in str(c.args[0]).lower() for c in mock_toast.call_args_list),
             "Direct replace with empty selection must notify user",
         )
 
@@ -136,7 +136,7 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
             self.app.on_box_paste(confirm=False, mode="replace")
         self.assertEqual(doc.boxes[0].clean_text, "Line 1")
         self.assertTrue(
-            any("box 0" in str(c.args[0]).lower() for c in mock_toast.call_args_list),
+            any("dialogue box #0" in str(c.args[0]).lower() for c in mock_toast.call_args_list),
             "Box 0 in selection must abort Replace with clear notification",
         )
 

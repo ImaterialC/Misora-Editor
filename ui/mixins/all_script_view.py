@@ -290,7 +290,7 @@ class AllScriptViewMixin:
             # the Row-3 All/None bulk actions for compatibility.
             self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
-        self.show_toast(f"Select Box mode {'enabled' if enabled else 'disabled'}")
+        self.show_toast(f"Dialogue Box selection mode {'enabled' if enabled else 'disabled'}")
 
     def _update_select_all_boxes_ui(self) -> None:
         """Synchronize the Row-3 3-mode Select Toggle across Dialogue & All Script views (T-19)."""
@@ -319,7 +319,8 @@ class AllScriptViewMixin:
         else:
             self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
-        self.show_toast(f"Selected all {len(self._selected_boxes)} boxes")
+        suffix = " (including Meta)" if has_meta else ""
+        self.show_toast(f"Selected all {len(self._selected_boxes)} dialogue boxes{suffix}")
 
     def _on_deselect_all_boxes(self) -> None:
         """Clear all box selections while keeping Translation Lock states untouched (Q-10)."""
@@ -332,7 +333,7 @@ class AllScriptViewMixin:
         else:
             self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
-        self.show_toast("Deselected all boxes (0 selected)")
+        self.show_toast("Deselected all dialogue boxes (0 selected)")
 
     def _update_dialogue_select_box_ui(self) -> None:
         """Synchronize the always-active ruler/fallback selector for the current Dialogue box."""
@@ -346,17 +347,17 @@ class AllScriptViewMixin:
         if not self.current_doc:
             self.var_dialogue_box_sel.set(False)
             control_state = "disabled"
-            selection_tip = "Select Box — Open a dialogue document to select the active box"
+            selection_tip = "Select Dialogue Box — Open a story file to select the active dialogue box"
         else:
             is_box0 = bool(getattr(self, "is_box0_active", False))
             b_idx = -1 if is_box0 else self.current_box_idx
-            b_label = "Box #0 (Meta)" if is_box0 else f"Box #{self.current_box_idx + 1}"
+            b_label = "Meta (Dialogue Box #0)" if is_box0 else f"Dialogue Box #{self.current_box_idx + 1}"
             selected = b_idx in self._selected_boxes
             self.var_dialogue_box_sel.set(selected)
             control_state = "normal"
             count = len(self._selected_boxes)
             state_label = "selected" if selected else "not selected"
-            selection_tip = f"Select Box — {b_label} is {state_label} ({count} selected)"
+            selection_tip = f"Select Dialogue Box — {b_label} is {state_label} ({count} selected)"
         # Both visible placements share the same BooleanVar and enabled state; only one is mapped at a time.
         for widget_name in ("cb_sel_box_gutter", "cb_sel_box_fallback"):
             widget = getattr(self, widget_name, None)
@@ -369,7 +370,7 @@ class AllScriptViewMixin:
         """Select/deselect the active Dialogue box and confirm the exact resulting selection count."""
         is_box0 = bool(getattr(self, "is_box0_active", False))
         box_index = -1 if is_box0 else self.current_box_idx
-        box_label = "Box #0 (Metadata)" if is_box0 else f"Box #{self.current_box_idx + 1}"
+        box_label = "Meta (Dialogue Box #0)" if is_box0 else f"Dialogue Box #{self.current_box_idx + 1}"
         selected = bool(self.var_dialogue_box_sel.get())
 
         if selected:
@@ -978,7 +979,7 @@ class AllScriptViewMixin:
         self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
         self.show_toast(
-            f"Box #{box_idx + 1} {'selected' if selected else 'deselected'} "
+            f"Dialogue Box #{box_idx + 1} {'selected' if selected else 'deselected'} "
             f"({len(self._selected_boxes)} selected)"
         )
         return "break"
@@ -1003,7 +1004,7 @@ class AllScriptViewMixin:
         self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
         self.show_toast(
-            f"Box #0 (Metadata) {'selected' if selected else 'deselected'} "
+            f"Meta (Dialogue Box #0) {'selected' if selected else 'deselected'} "
             f"({len(self._selected_boxes)} selected)"
         )
         return "break"

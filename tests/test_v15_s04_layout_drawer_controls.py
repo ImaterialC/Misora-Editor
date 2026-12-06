@@ -190,7 +190,7 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
         app.cb_sel_box_fallback.invoke()
         app.update_idletasks()
         self.assertFalse(app.var_select_box_mode.get(), "Deselecting the last box returns the multi-select mode to idle")
-        self.assertIn("None selected", app.btn_box_select_toggle._tooltip.text)
+        self.assertEqual(app.btn_box_select_toggle._tooltip.text, "Select All Dialogue Boxes — 0 selected")
         self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
 
         # Row 4: Full Row 4 (including Player) hides cleanly when View -> NGUI Formatting Row is OFF.

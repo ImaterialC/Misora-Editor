@@ -720,10 +720,16 @@ class ChromeMixin:
             tk.Frame(self, bg=t["bg_panel"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1),
             "panel_box"
         )
-        action_bar.pack(fill="x", padx=8, pady=(0, 6))
+        self.action_bar = action_bar
+        pack_kw = {"side": "bottom", "fill": "x", "padx": 8, "pady": (0, 6)}
+        if hasattr(self, "h_paned") and self.h_paned.winfo_exists():
+            pack_kw["before"] = self.h_paned
+        action_bar.pack(**pack_kw)
 
         self.ico_save = self.get_icon("save", (15, 15))
         self.btn_save = ttk.Button(action_bar, text=" Save File / Patch Bundle (Ctrl+Shift+S)", image=self.ico_save, compound="left", style="Pink.TButton", command=self.on_save)
+        self.btn_save._pa01_wide_label = " Save File / Patch Bundle (Ctrl+Shift+S)"
+        self.btn_save._pa01_compact_label = "Save / Patch"
         self.btn_save.pack(side="right", padx=4)
         _legacy_create_tooltip(
             self.btn_save,
@@ -732,8 +738,10 @@ class ChromeMixin:
 
         self.ico_revert = self.get_icon("revert", (15, 15))
         self.btn_revert = ttk.Button(action_bar, text=" Revert Box", image=self.ico_revert, compound="left", style="TButton", command=self.on_revert_box)
+        self.btn_revert._pa01_wide_label = " Revert Box"
+        self.btn_revert._pa01_compact_label = "Revert"
         self.btn_revert.pack(side="right", padx=4)
-        _legacy_create_tooltip(self.btn_revert, "Revert Box — Discard unsaved edits on the active dialogue box")
+        _legacy_create_tooltip(self.btn_revert, "Revert Dialogue Box — Discard unsaved edits on the active dialogue box")
 
         self.var_sync_xuat = tk.BooleanVar(master=self, value=True)
         self.cb_sync_xuat = ttk.Checkbutton(
@@ -742,6 +750,8 @@ class ChromeMixin:
             variable=self.var_sync_xuat,
             style="Panel.TCheckbutton"
         )
+        self.cb_sync_xuat._pa01_wide_label = "Also update matching XUAT .txt dictionary on Save"
+        self.cb_sync_xuat._pa01_compact_label = "Sync XUAT"
         self.cb_sync_xuat.pack(side="right", padx=(8, 12))
         _legacy_create_tooltip(self.cb_sync_xuat, "Sync XUAT on Save — Keep matching XUAT .txt translation entries updated when saving")
 

@@ -106,7 +106,7 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         # Select Box 1 directly through the fallback checkbox; no mode-on step is required.
         with mock.patch.object(self.app, "show_toast") as toast:
             self.app.cb_sel_box_fallback.invoke()
-            toast.assert_called_once_with("Box #1 selected (1 selected)")
+            toast.assert_called_once_with("Dialogue Box #1 selected (1 selected)")
         self.assertIn(0, self.app._selected_boxes)
         self.assertTrue(self.app.var_select_box_mode.get(), "Selecting a box updates selection mode")
         self.assertEqual(self.app.btn_box_select_toggle.winfo_manager(), "pack")
@@ -118,18 +118,18 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         self.app.current_box_idx = 2
         self.app._update_views()
         self.app.update()
-        self.assertIn("Box #3", self.app.cb_sel_box_fallback._tooltip.text)
+        self.assertIn("Dialogue Box #3", self.app.cb_sel_box_fallback._tooltip.text)
         self.assertIn("(1 selected)", self.app.cb_sel_box_fallback._tooltip.text)
 
         with mock.patch.object(self.app, "show_toast") as toast:
             self.app.cb_sel_box_fallback.invoke()
-            toast.assert_called_once_with("Box #3 selected (2 selected)")
+            toast.assert_called_once_with("Dialogue Box #3 selected (2 selected)")
         self.assertEqual(self.app._selected_boxes, {0, 2})
 
         # Deselect the active Box 3 and confirm feedback/count remain exact.
         with mock.patch.object(self.app, "show_toast") as toast:
             self.app.cb_sel_box_fallback.invoke()
-            toast.assert_called_once_with("Box #3 deselected (1 selected)")
+            toast.assert_called_once_with("Dialogue Box #3 deselected (1 selected)")
         self.assertEqual(self.app._selected_boxes, {0})
 
         # Part 2: All Script checkboxes are always visible/clickable, even from the
@@ -155,7 +155,7 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         with mock.patch.object(self.app, "show_toast") as toast:
             card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
             self.app.update()
-            toast.assert_called_once_with("Box #1 selected (1 selected)")
+            toast.assert_called_once_with("Dialogue Box #1 selected (1 selected)")
         self.assertEqual(self.app._selected_boxes, {0})
         self.assertTrue(self.app.var_select_box_mode.get())
         self.assertEqual(card0.lbl_sel.cget("text"), "[x] ")
@@ -163,7 +163,7 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         with mock.patch.object(self.app, "show_toast") as toast:
             card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
             self.app.update()
-            toast.assert_called_once_with("Box #1 deselected (0 selected)")
+            toast.assert_called_once_with("Dialogue Box #1 deselected (0 selected)")
         self.assertEqual(self.app._selected_boxes, set())
         self.assertFalse(self.app.var_select_box_mode.get())
         self.assertEqual(card0.lbl_sel.cget("text"), "[ ] ")
@@ -171,7 +171,7 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         with mock.patch.object(self.app, "show_toast") as toast:
             card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
             self.app.update()
-            toast.assert_called_once_with("Box #1 selected (1 selected)")
+            toast.assert_called_once_with("Dialogue Box #1 selected (1 selected)")
         self.assertEqual(self.app._selected_boxes, {0})
         self.assertTrue(self.app.var_select_box_mode.get())
 
@@ -179,35 +179,35 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         with mock.patch.object(self.app, "show_toast") as toast:
             box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
             self.app.update()
-            toast.assert_called_once_with("Box #0 (Metadata) selected (2 selected)")
+            toast.assert_called_once_with("Meta (Dialogue Box #0) selected (2 selected)")
         self.assertEqual(self.app._selected_boxes, {0, -1})
         self.assertEqual(box0.lbl_sel.cget("text"), "[x] ")
 
         with mock.patch.object(self.app, "show_toast") as toast:
             box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
             self.app.update()
-            toast.assert_called_once_with("Box #0 (Metadata) deselected (1 selected)")
+            toast.assert_called_once_with("Meta (Dialogue Box #0) deselected (1 selected)")
         self.assertEqual(self.app._selected_boxes, {0})
 
         # Deselect the final card, then prove Box 0 can re-enter from the idle state.
         with mock.patch.object(self.app, "show_toast") as toast:
             card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
             self.app.update()
-            toast.assert_called_once_with("Box #1 deselected (0 selected)")
+            toast.assert_called_once_with("Dialogue Box #1 deselected (0 selected)")
         self.assertFalse(self.app.var_select_box_mode.get())
         self.assertEqual(card0.lbl_sel.cget("text"), "[ ] ")
 
         with mock.patch.object(self.app, "show_toast") as toast:
             box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
             self.app.update()
-            toast.assert_called_once_with("Box #0 (Metadata) selected (1 selected)")
+            toast.assert_called_once_with("Meta (Dialogue Box #0) selected (1 selected)")
         self.assertEqual(self.app._selected_boxes, {-1})
         self.assertTrue(self.app.var_select_box_mode.get())
 
         with mock.patch.object(self.app, "show_toast") as toast:
             box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
             self.app.update()
-            toast.assert_called_once_with("Box #0 (Metadata) deselected (0 selected)")
+            toast.assert_called_once_with("Meta (Dialogue Box #0) deselected (0 selected)")
         self.assertEqual(self.app._selected_boxes, set())
         self.assertFalse(self.app.var_select_box_mode.get())
 
@@ -223,12 +223,12 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         # All Script Box 0 and per-card toggles give the same Box ID + resulting count feedback.
         with mock.patch.object(self.app, "show_toast") as toast:
             self.app._on_as_box0_sel_click()
-            toast.assert_called_once_with("Box #0 (Metadata) selected (2 selected)")
+            toast.assert_called_once_with("Meta (Dialogue Box #0) selected (2 selected)")
         self.assertEqual(self.app._selected_boxes, {0, -1})
 
         with mock.patch.object(self.app, "show_toast") as toast:
             self.app._on_as_card_sel_click(card0)
-            toast.assert_called_once_with("Box #1 deselected (1 selected)")
+            toast.assert_called_once_with("Dialogue Box #1 deselected (1 selected)")
         self.assertEqual(self.app._selected_boxes, {-1})
 
         lock_x_on = card0.lbl_lock.winfo_rootx()
