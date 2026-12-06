@@ -79,7 +79,16 @@ def apply_pa01_adaptive_controls(app: Any, width: Optional[int] = None) -> bool:
             # Tk classic Button/Checkbutton switch width to PIXELS when an image is set.
             # Never pass character-count widths (2..N) to those image-bearing controls.
             if classic_image_widget:
-                pixel_width = 26 if compact else 0
+                # Use the actual Tk image dimensions so DPI-aware PhotoImages keep a small
+                # border/padding allowance instead of being clipped by a fixed 26px cap.
+                image_pixel_width = 0
+                try:
+                    image_pixel_width = int(
+                        widget.tk.call("image", "width", str(widget.cget("image")))
+                    )
+                except Exception:
+                    pass
+                pixel_width = max(26, image_pixel_width + 8) if compact else 0
             else:
                 # ttk always uses text units; classic text-only controls also use character units.
                 pixel_width = compact_width if compact else max(0, len(label) + 2)
