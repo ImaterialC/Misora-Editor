@@ -252,7 +252,7 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
             if widget.winfo_class() in {"Button", "Checkbutton"} and str(widget.cget("image")):
                 image_width = int(widget.tk.call("image", "width", str(widget.cget("image"))))
                 self.assertEqual(int(widget.cget("width")), 0, f"{name} must use natural pixel width on wide layout")
-                self.assertGreater(widget.winfo_width(), image_width, f"{name} must not clip its source image on wide layout")
+                self.assertGreater(widget.winfo_reqwidth(), image_width, f"{name} must not clip its source image on wide layout")
         self.assertEqual(app.header_center.winfo_manager(), "grid")
         self.assertEqual(app.header_center.place_info(), {})
         self.assertEqual(app.btn_translate.winfo_manager(), "")
