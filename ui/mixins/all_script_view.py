@@ -346,7 +346,7 @@ class AllScriptViewMixin:
             return
         if not self.current_doc:
             self.var_dialogue_box_sel.set(False)
-            checkbox.configure(state="disabled")
+            control_state = "disabled"
             selection_tip = "Select Box — Open a dialogue document to select the active box"
         else:
             is_box0 = bool(getattr(self, "is_box0_active", False))
@@ -354,14 +354,17 @@ class AllScriptViewMixin:
             b_label = "Box #0 (Metadata)" if is_box0 else f"Box #{self.current_box_idx + 1}"
             selected = b_idx in self._selected_boxes
             self.var_dialogue_box_sel.set(selected)
-            checkbox.configure(state="normal")
+            control_state = "normal"
             count = len(self._selected_boxes)
             state_label = "selected" if selected else "not selected"
             selection_tip = f"Select Box — {b_label} is {state_label} ({count} selected)"
-        # Both visible placements share the same BooleanVar, but only one is mapped at a time.
+        # Both visible placements share the same BooleanVar and enabled state; only one is mapped at a time.
         for widget_name in ("cb_sel_box_gutter", "cb_sel_box_fallback"):
             widget = getattr(self, widget_name, None)
-            tooltip = getattr(widget, "_tooltip", None) if widget is not None else None
+            if widget is None or not widget.winfo_exists():
+                continue
+            widget.configure(state=control_state)
+            tooltip = getattr(widget, "_tooltip", None)
             if tooltip is not None:
                 tooltip.text = selection_tip
 
