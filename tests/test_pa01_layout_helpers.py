@@ -107,14 +107,17 @@ class TestPA01LayoutHelpers(unittest.TestCase):
     def test_adaptive_controls_compact_then_restore_with_pixel_safe_image_widths(self):
         with_image = FakeWidget(text="Select All", image="photo", klass="Button")
         image_check = FakeWidget(text="Select Boxes", image="photo", klass="Checkbutton")
+        dpi_image = FakeWidget(text="Replace", image="photo", klass="Button")
+        dpi_image.tk = SimpleNamespace(call=lambda *_args: 30)
         no_image = FakeWidget(text="Cut", image="", klass="Button")
         ttk_button = FakeWidget(text="All", image="", klass="TButton")
         app = SimpleNamespace(
             _pa01_adaptive_button_names=(
-                "with_image", "image_check", "no_image", "ttk_button",
+                "with_image", "image_check", "dpi_image", "no_image", "ttk_button",
             ),
             with_image=with_image,
             image_check=image_check,
+            dpi_image=dpi_image,
             no_image=no_image,
             ttk_button=ttk_button,
             winfo_width=lambda: 800,
@@ -122,9 +125,10 @@ class TestPA01LayoutHelpers(unittest.TestCase):
 
         self.assertEqual(PA01_NARROW_WIDTH, 1000)
         self.assertTrue(apply_pa01_adaptive_controls(app, 800))
-        for widget in (with_image, image_check):
+        for widget in (with_image, image_check, dpi_image):
             # Classic Tk image-bearing controls use pixel units for width.
-            self.assertEqual(widget.options["width"], 26)
+            expected_width = 38 if widget is dpi_image else 26
+            self.assertEqual(widget.options["width"], expected_width)
             self.assertGreater(widget.options["width"], 12, "image buttons must not be clipped to character-count pixels")
             self.assertEqual(widget.options["text"], "")
             self.assertEqual(widget.options["compound"], "none")
@@ -134,9 +138,12 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         self.assertNotIn("pady", ttk_button.config_calls[-1])
 
         self.assertFalse(apply_pa01_adaptive_controls(app, 1280))
-        for widget in (with_image, image_check):
+        for widget in (with_image, image_check, dpi_image):
             self.assertEqual(widget.options["width"], 0, "wide image-bearing classic widgets must use natural width")
-            self.assertEqual(widget.options["text"], "Select All" if widget is with_image else "Select Boxes")
+            self.assertEqual(
+                widget.options["text"],
+                "Select All" if widget is with_image else ("Select Boxes" if widget is image_check else "Replace"),
+            )
         self.assertEqual(no_image.options["text"], "Cut")
         self.assertEqual(no_image.options["width"], 5)
         self.assertEqual(ttk_button.options["text"], "All")
