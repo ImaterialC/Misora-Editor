@@ -247,7 +247,8 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         self.assertLessEqual(abs(nav_center - header_center), 6)
         parent_center = app.gd_header.winfo_rootx() + app.gd_header.winfo_width() / 2
         self.assertLessEqual(abs(header_center - parent_center), 6, "wide-grid navigation must be centered in the entire header")
-        for name, widget in app._pa01_adaptive_button_names and ((n, getattr(app, n)) for n in app._pa01_adaptive_button_names):
+        for name in app._pa01_adaptive_button_names:
+            widget = getattr(app, name)
             if widget.winfo_class() in {"Button", "Checkbutton"} and str(widget.cget("image")):
                 image_width = int(widget.tk.call("image", "width", str(widget.cget("image"))))
                 self.assertEqual(int(widget.cget("width")), 0, f"{name} must use natural pixel width on wide layout")
