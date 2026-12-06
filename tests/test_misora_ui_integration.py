@@ -225,13 +225,18 @@ class TestMisoraUIIntegration(unittest.TestCase):
         """Ribbon buttons are compact (<= 500px total) and explicit Undo/Redo buttons exist."""
         self.assertTrue(hasattr(self.app, "btn_ribbon_undo"))
         self.assertTrue(hasattr(self.app, "btn_ribbon_redo"))
-        self.assertEqual(self.app.btn_ribbon_undo.cget("text"), "↶")
-        self.assertEqual(self.app.btn_ribbon_redo.cget("text"), "↷")
+        self.assertIn(str(self.app.btn_ribbon_undo.cget("text")), ("Undo", "↶"))
+        self.assertIn(str(self.app.btn_ribbon_redo.cget("text")), ("Redo", "↷"))
 
         ribbon = self.app.btn_ribbon_swatch.master
         self.app.update_idletasks()
         total_w = ribbon.winfo_reqwidth()
-        self.assertLessEqual(total_w, 550, f"Ribbon width {total_w}px exceeded 550px limit")
+        self.assertLessEqual(total_w, 550, f"Wide ribbon width {total_w}px exceeded 550px limit")
+        from ui.pa01_layout import apply_pa01_adaptive_controls
+        apply_pa01_adaptive_controls(self.app, 800)
+        self.app.update_idletasks()
+        compact_w = ribbon.winfo_reqwidth()
+        self.assertLessEqual(compact_w, 550, f"Compact ribbon width {compact_w}px exceeded 550px limit")
 
     def test_12_inject_box_no_trailing_spaces(self):
         """Injecting text into multi-segment box does not add trailing spaces."""
@@ -265,12 +270,12 @@ class TestMisoraUIIntegration(unittest.TestCase):
         self.app.open_file(bundle_path)
         self.assertEqual(self.app.current_box_idx, 0)
         self.assertFalse(self.app.is_box0_active)
-        self.assertIn("Box: 1 / 39", self.app.lbl_box_counter.cget("text"))
+        self.assertIn("Box 1 / 39", self.app.lbl_box_counter.cget("text"))
 
         # Navigate to Box 0 via Prev button
         self.app.on_prev_box()
         self.assertTrue(self.app.is_box0_active)
-        self.assertIn("Box: 0 / 39 (Story Metadata)", self.app.lbl_box_counter.cget("text"))
+        self.assertEqual(self.app.lbl_box_counter.cget("text"), "Meta")
         self.assertEqual(self.app.speaker_var.get(), "")
         self.assertEqual(str(self.app.entry_speaker.cget("state")), "disabled")
 
@@ -283,7 +288,7 @@ class TestMisoraUIIntegration(unittest.TestCase):
         self.app.on_next_box()
         self.assertFalse(self.app.is_box0_active)
         self.assertEqual(self.app.current_box_idx, 0)
-        self.assertIn("Box: 1 / 39", self.app.lbl_box_counter.cget("text"))
+        self.assertIn("Box 1 / 39", self.app.lbl_box_counter.cget("text"))
 
     def test_15_box0_metadata_editing_and_undo_redo(self):
         """Editing Box 0 metadata records undo operations and correctly reverts/re-applies."""
@@ -342,7 +347,7 @@ class TestMisoraUIIntegration(unittest.TestCase):
         # Test selecting Box 0 in Continuous View
         self.app._focus_continuous_box(-1, move_cursor=True)
         self.assertTrue(self.app.is_box0_active)
-        self.assertIn("Box: 0 / 39 (Story Metadata)", self.app.lbl_box_counter.cget("text"))
+        self.assertEqual(self.app.lbl_box_counter.cget("text"), "Meta")
 
         # Switch back to Page View
         self.app.var_continuous_view.set(False)
@@ -369,7 +374,7 @@ class TestMisoraUIIntegration(unittest.TestCase):
         self.app._select_result_index(0, jump=True)
 
         self.assertTrue(self.app.is_box0_active)
-        self.assertIn("Box: 0 / 39 (Story Metadata)", self.app.lbl_box_counter.cget("text"))
+        self.assertEqual(self.app.lbl_box_counter.cget("text"), "Meta")
 
     def test_18_custom_theme_apply(self):
         """Setting preset to Custom and clicking apply commits custom colors properly."""
@@ -629,7 +634,7 @@ class TestMisoraUIIntegration(unittest.TestCase):
 
         # View must remain on Box 5 and contain the edit
         self.assertEqual(self.app.current_box_idx, 5)
-        self.assertIn("Box: 6 / 39", self.app.lbl_box_counter.cget("text"))
+        self.assertIn("Box 6 / 39", self.app.lbl_box_counter.cget("text"))
         self.assertIn("[Tested Card Edit]", self.app.txt_dialogue.get("1.0", "end-1c"))
 
         # Toggle back to Continuous View

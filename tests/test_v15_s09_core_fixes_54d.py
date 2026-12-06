@@ -473,7 +473,7 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
         self.app.is_box0_active = True
         self.app._update_views()
         self.app._update_char_overflow_indicator("X" * 200 + "\nL2\nL3\nL4")
-        self.assertEqual(self.app.lbl_char_overflow.cget("text"), "Metadata (unmeasured)")
+        self.assertRegex(str(self.app.lbl_char_overflow.cget("text")), r"^\d+/57d · \d+/5L$")
         stats = self.app.apply_auto_word_wrap(scope="current")
         self.assertEqual(stats["wrapped"], 0)
 

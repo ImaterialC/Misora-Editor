@@ -231,43 +231,108 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         self._assert_widget_reachable(app.lbl_status, "lbl_status", min_width=2)
         self._assert_widget_reachable(app.status_progress_bar, "status_progress_bar", min_width=2)
 
-    def test_04_top_header_all_script_preview_dock_collapsed_and_s04_order(self) -> None:
-        """Preserves s04 X-order at 1280x820 and keeps view_group reachable with dock collapsed."""
+    def test_04_pa01_snap_rails_centered_navigation_and_adaptive_controls(self) -> None:
+        """PA-01: centered navigation and compact side rails stay reachable at 946px and 768px."""
         app = self.app
-        ordered = [
-            app.view_group,
-            app.btn_translate,
-            app.btn_ai_prompt,
-            app.btn_prev,
-            app.btn_next,
-            app.lbl_char_overflow,
-            app.lbl_box_counter,
-        ]
-        xs = [w.winfo_rootx() for w in ordered]
-        self.assertEqual(xs, sorted(xs), f"test_v15_s04 header X-order drifted: {xs}")
-        self.assertTrue(all(xs[i] < xs[i + 1] for i in range(len(xs) - 1)))
 
-        app._toggle_dock_collapse()
-        self.assertTrue(app._dock_collapsed)
+        app.geometry("1280x820+40+40")
+        app.update_idletasks()
+        app.update()
+        self.assertFalse(app._pa01_narrow_mode)
+        self.assertEqual(app.view_group.master, app.header_left)
+        self.assertEqual(app.nav_capsule.master, app.header_center)
+        self.assertEqual(app.btn_prev.master, app.nav_capsule)
+        self.assertEqual(app.btn_next.master, app.nav_capsule)
+        nav_center = (app.btn_prev.winfo_rootx() + app.btn_next.winfo_rootx() + app.btn_next.winfo_width()) / 2
+        header_center = app.header_center.winfo_rootx() + app.header_center.winfo_width() / 2
+        self.assertLessEqual(abs(nav_center - header_center), 6)
+        parent_center = app.gd_header.winfo_rootx() + app.gd_header.winfo_width() / 2
+        self.assertLessEqual(abs(header_center - parent_center), 6, "wide-grid navigation must be centered in the entire header")
+        for name in app._pa01_adaptive_button_names:
+            widget = getattr(app, name)
+            if widget.winfo_class() in {"Button", "Checkbutton"} and str(widget.cget("image")):
+                image_width = int(widget.tk.call("image", "width", str(widget.cget("image"))))
+                self.assertEqual(int(widget.cget("width")), 0, f"{name} must use natural pixel width on wide layout")
+                self.assertGreater(widget.winfo_reqwidth(), image_width, f"{name} must not clip its source image on wide layout")
+        self.assertEqual(app.header_center.winfo_manager(), "grid")
+        self.assertEqual(app.header_center.place_info(), {})
+        self.assertEqual(app.btn_translate.winfo_manager(), "")
+        self.assertEqual(app.btn_ai_prompt.winfo_manager(), "")
 
-        for use_all_script in (False, True):
-            app.var_continuous_view.set(use_all_script)
-            app._on_toggle_continuous_view()
-            app.geometry("946x720+40+40")
+        for geo in ("946x720+40+40", "768x720+40+40"):
+            app.geometry(geo)
             app.update_idletasks()
             app.update()
-            self._assert_widget_reachable(app.view_group, "view_group@946", min_width=100)
-            self._assert_widget_reachable(app.cb_cont, "cb_cont@946", min_width=40)
-            self._assert_widget_reachable(app.cb_compiled, "cb_compiled@946", min_width=40)
+            self.assertTrue(app._pa01_narrow_mode, f"{geo} should activate PA-01 snap mode")
+            self.assertTrue(app._dock_collapsed, f"{geo} should collapse the left dock")
+            self.assertEqual(app.left_rail.winfo_manager(), "pack")
+            self.assertEqual(app.right_rail.winfo_manager(), "pack")
+
+            for name, widget in (
+                ("view_group", app.view_group),
+                ("center navigation", app.header_center),
+                ("edit toolbar", app.edit_toolbar_row),
+                ("metric pill", app.lbl_char_overflow),
+            ):
+                self._assert_widget_reachable(widget, f"{name}@{geo}", min_width=2)
+
+            # Classic Tk image-bearing controls interpret width as PIXELS, not characters.
+            prev_ribbon = bool(app.var_show_ngui_ribbon.get())
+            app.var_show_ngui_ribbon.set(True)
+            app._on_toggle_ngui_ribbon()
+            app.update_idletasks()
+            app.update()
+            try:
+                self._assert_widget_reachable(app.ribbon_actions_row, f"NGUI row@{geo}", min_width=2)
+                self._assert_widget_reachable(app.btn_player, f"Player@{geo}", min_width=2)
+                for name in app._pa01_adaptive_button_names:
+                    widget = getattr(app, name)
+                    if widget.winfo_class() in {"Button", "Checkbutton"} and str(widget.cget("image")):
+                        image_width = int(widget.tk.call("image", "width", str(widget.cget("image"))))
+                        with self.subTest(geometry=geo, widget=name):
+                            self.assertEqual(int(widget.cget("width")), max(26, image_width + 8))
+                            self.assertGreater(int(widget.cget("width")), 12)
+                            self.assertGreater(
+                                widget.winfo_reqwidth(), image_width,
+                                "requested control width must exceed the source icon width",
+                            )
+                            if widget.winfo_ismapped():
+                                self.assertGreater(
+                                    widget.winfo_width(), image_width,
+                                    "rendered control must exceed the source icon width and cannot pixel-clip it",
+                                )
+            finally:
+                app.var_show_ngui_ribbon.set(prev_ribbon)
+                app._on_toggle_ngui_ribbon()
+                app.update_idletasks()
+            self.assertLessEqual(int(app.btn_format_buttons["Sub"].cget("width")), 3)
+
+            # Grid tracks must remain non-overlapping at both snapped widths.
+            left_right = app.header_left.winfo_rootx() + app.header_left.winfo_width()
+            center_left = app.header_center.winfo_rootx()
+            center_right = center_left + app.header_center.winfo_width()
+            right_left = app.header_right.winfo_rootx()
+            self.assertLessEqual(left_right, center_left, f"header left/center overlap at {geo}")
+            self.assertLessEqual(center_right, right_left, f"header center/right overlap at {geo}")
+
+            for use_all_script in (False, True):
+                app.var_continuous_view.set(use_all_script)
+                app._on_toggle_continuous_view()
+                app.update_idletasks()
+                app.update()
+                self._assert_widget_reachable(app.view_group, f"view mode@{geo}", min_width=24)
+                self._assert_widget_reachable(app.cb_cont, f"All Script@{geo}", min_width=2)
+                self._assert_widget_reachable(app.cb_compiled, f"Preview@{geo}", min_width=2)
 
         app.var_continuous_view.set(False)
         app._on_toggle_continuous_view()
-        app.geometry("768x720+40+40")
+        app.geometry("1280x820+40+40")
         app.update_idletasks()
         app.update()
-        self._assert_widget_reachable(app.view_group, "view_group@768", min_width=100)
-        self._assert_widget_reachable(app.cb_cont, "cb_cont@768", min_width=40)
-        self._assert_widget_reachable(app.cb_compiled, "cb_compiled@768", min_width=2)
+        self.assertFalse(app._pa01_narrow_mode)
+        self.assertFalse(app._dock_collapsed)
+        self.assertEqual(app.left_rail.winfo_manager(), "")
+        self.assertEqual(app.right_rail.winfo_manager(), "")
 
     def test_05_wide_1280x820_visual_order_preserved(self) -> None:
         """At 1280x820, action_bar maintains lbl_status < cb_sync_xuat < btn_revert < btn_save."""
@@ -285,26 +350,27 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         self.assertLess(app.btn_revert.winfo_rootx(), app.btn_save.winfo_rootx())
 
     def test_06_map045_withdrawn_select_box_and_ruler_disposition(self) -> None:
-        """MAP-045: withdrawn _update_dialogue_select_box_ui stays single-packed; only 3 ruler lines remain."""
+        """MAP-045: withdrawn always-active selector stays single-packed in the default fallback strip."""
         app = self.app
-        app.var_select_box_mode.set(True)
-        app._on_toggle_select_box_mode()
+        self.assertFalse(app.var_select_box_mode.get())
+        self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
         app.update_idletasks()
         app.update()
-        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "pack")
-        self.assertEqual(app.cb_dialogue_select.winfo_ismapped(), 1)
+        self.assertEqual(app.cb_sel_box_fallback.winfo_ismapped(), 1)
+        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "canvas")
 
         app.withdraw()
         app.update_idletasks()
-        self.assertEqual(app.cb_dialogue_select.winfo_ismapped(), 0)
+        self.assertEqual(app.cb_sel_box_fallback.winfo_ismapped(), 0)
         for _ in range(3):
             app._update_dialogue_select_box_ui()
-        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "pack")
+        self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
+        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "canvas")
 
         app.deiconify()
         app.update_idletasks()
         app.update()
-        self.assertEqual(app.cb_dialogue_select.winfo_ismapped(), 1)
+        self.assertEqual(app.cb_sel_box_fallback.winfo_ismapped(), 1)
 
         src = (REPO_ROOT / "misora.py").read_text(encoding="utf-8-sig")
         tree = ast.parse(src)
