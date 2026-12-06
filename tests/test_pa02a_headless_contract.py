@@ -473,6 +473,7 @@ class TestPA02aBottomDockCollapse(unittest.TestCase):
             _bottom_dock_collapsed=False,
             _is_widget_packed=lambda widget: widget.winfo_manager() == "pack",
         )
+        app._toggle_bottom_dock = lambda: BottomDockMixin._toggle_bottom_dock(app)
         BottomDockMixin._toggle_bottom_dock(app)
         self.assertTrue(app._bottom_dock_collapsed)
         self.assertFalse(paned.forgotten)
