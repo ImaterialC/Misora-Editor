@@ -142,6 +142,18 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         # Check Box 1 lock glyph horizontal position with Select Box ON
         card0 = self.app._as_visible_cards.get(0)
         self.assertIsNotNone(card0, "Box 1 card must be visible in pool")
+
+        # All Script Box 0 and per-card toggles give the same Box ID + resulting count feedback.
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app._on_as_box0_sel_click()
+            toast.assert_called_once_with("Box #0 (Metadata) selected (2 selected)")
+        self.assertEqual(self.app._selected_boxes, {0, -1})
+
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app._on_as_card_sel_click(card0)
+            toast.assert_called_once_with("Box #1 deselected (1 selected)")
+        self.assertEqual(self.app._selected_boxes, {-1})
+
         lock_x_on = card0.lbl_lock.winfo_rootx()
         self.assertGreater(lock_x_on, 0, "Lock glyph must have positive x coordinate")
 
