@@ -347,7 +347,9 @@ class BottomDockMixin:
             self._exit_raw_edit_mode(refresh=True)
 
         self._bottom_tab = target
-        frames = {
+        if getattr(self, "_bottom_dock_collapsed", False):
+            self._toggle_bottom_dock()
+        frames =
             "raw": getattr(self, "tab_raw_frame", None),
             "raw_text": getattr(self, "tab_raw_text_frame", None),
             "quick_edit": getattr(self, "tab_quick_edit_frame", None),
@@ -395,18 +397,37 @@ class BottomDockMixin:
             pass
 
     def _toggle_bottom_dock(self) -> None:
-        """Collapse/reopen the bottom dock without destroying its cached widgets."""
+        """Collapse/reopen dock content while keeping its tab bar and toggle reachable."""
         paned = getattr(self, "v_paned", None)
         dock = getattr(self, "bottom_view", None)
         if paned is None or dock is None:
             return
         collapsed = not bool(getattr(self, "_bottom_dock_collapsed", False))
+        frames = (
+            getattr(self, "tab_raw_frame", None),
+            getattr(self, "tab_raw_text_frame", None),
+            getattr(self, "tab_quick_edit_frame", None),
+            getattr(self, "tab_debug_console_frame", None),
+        )
         try:
             if collapsed:
-                paned.forget(dock)
+                for frame in frames:
+                    if frame is not None and self._is_widget_packed(frame):
+                        frame.pack_forget()
+                # Keep bottom_view (and bottom_tab_bar) in the PanedWindow so
+                # the same button remains available to expand the dock again.
+                paned.paneconfigure(dock, minsize=32, height=32, stretch="never")
                 self.btn_bottom_collapse.configure(text="^")
             else:
-                paned.add(dock, minsize=80, height=200, stretch="never")
+                paned.paneconfigure(dock, minsize=80, height=200, stretch="never")
+                active_frame = {
+                    "raw": getattr(self, "tab_raw_frame", None),
+                    "raw_text": getattr(self, "tab_raw_text_frame", None),
+                    "quick_edit": getattr(self, "tab_quick_edit_frame", None),
+                    "debug_console": getattr(self, "tab_debug_console_frame", None),
+                }.get(getattr(self, "_bottom_tab", "raw"))
+                if active_frame is not None and not self._is_widget_packed(active_frame):
+                    active_frame.pack(fill="both", expand=True)
                 self.btn_bottom_collapse.configure(text="v")
             self._bottom_dock_collapsed = collapsed
         except Exception:

@@ -14,10 +14,11 @@ from core.raw_text_snapshot import (
     RawTextLoadSnapshot, build_restore_snapshot, capture_raw_text_snapshot,
     original_for_current_index, register_raw_text_transform, transform_raw_text,
 )
-from core.story_ast import BoxSnapshot, Record, Seg, Box
+from core.story_ast import BoxSnapshot, Record, Seg, Box, StoryDocument
 from core.logger import MisoraLogger, LogEntry
 from core import boot_guard
 from ui.dialogs.debug_console import DebugConsoleController, filter_log_entries
+from ui.mixins.bottom_dock import BottomDockMixin
 
 
 def _box(speaker, text, voice="", kind="print", extra="name"):
@@ -300,7 +301,8 @@ class TestPA02aDebugConsoleController(unittest.TestCase):
         window = controller.open_popout()
         self.assertIsNotNone(window)
         self.assertEqual(len(controller.views), 2)
-        controller.close_popout()
+        self.assertTrue(callable(window.protocol_handler))
+        window.protocol_handler()
         self.assertEqual(len(controller.views), 1)
         self.assertTrue(window.destroyed)
         self.assertEqual(logger.close_calls, 0)
@@ -308,6 +310,186 @@ class TestPA02aDebugConsoleController(unittest.TestCase):
         controller.shutdown()
         self.assertEqual(logger.close_calls, 0)
         self.assertTrue(app.cancelled)
+
+
+class _FakeUndoJournal:
+    def __init__(self):
+        self.events = []
+
+    def record(self, delta, label=""):
+        self.events.append((delta, label))
+
+
+class _FakeDockFrame:
+    def __init__(self, packed=False):
+        self.manager = "pack" if packed else ""
+
+    def pack(self, **_kwargs):
+        self.manager = "pack"
+
+    def pack_forget(self):
+        self.manager = ""
+
+    def winfo_manager(self):
+        return self.manager
+
+
+class _FakeDockButton:
+    def __init__(self):
+        self.options = {}
+
+    def configure(self, **kwargs):
+        self.options.update(kwargs)
+
+
+class _FakePanedWindow:
+    def __init__(self):
+        self.options = []
+        self.forgotten = []
+
+    def paneconfigure(self, widget, **kwargs):
+        self.options.append((widget, kwargs))
+
+    def forget(self, widget):
+        self.forgotten.append(widget)
+
+
+class TestPA02aRestoreLifecycle(unittest.TestCase):
+    def test_open_cache_capture_reload_and_close_lifecycle_contract(self):
+        root = Path(__file__).resolve().parent.parent
+        source = (root / "misora.py").read_text(encoding="utf-8")
+        tree = ast.parse(source, filename="misora.py")
+        app = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "MisoraApp")
+        methods = {
+            node.name: node for node in app.body
+            if isinstance(node, ast.FunctionDef)
+        }
+        open_source = ast.get_source_segment(source, methods["open_file"])
+        close_source = ast.get_source_segment(source, methods["close_file"])
+        self.assertIn("if not reload_from_disk and cache_k is not None", open_source)
+        self.assertIn("capture_raw_text_snapshot(doc)", open_source)
+        self.assertIn('staged["cache"]["raw_text_snapshot"]', open_source)
+        self.assertIn('self.open_documents[file_path] = staged["cache"]', open_source)
+        self.assertIn("del self.open_documents[doc_key]", close_source)
+        # Snapshot capture is on the new-load/reload path, not the cache-hit path.
+        self.assertLess(open_source.index('if staged["kind"] == "cache"'), open_source.index("capture_raw_text_snapshot(doc)"))
+
+    def test_restore_records_one_delta_preserves_lock_and_can_undo(self):
+        import misora
+
+        doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Actor", "translated", "extras"])])
+        original = capture_raw_text_snapshot(
+            SimpleNamespace(boxes=[_box("Actor", "Japanese", extra="extras")])
+        ).boxes[0]
+        original_uid = doc.boxes[0].uid
+        file_path = Path(tempfile.gettempdir()) / "pa02a-restore-contract.v2"
+
+        app = SimpleNamespace(
+            current_doc=doc,
+            current_box_idx=0,
+            current_file_path=file_path,
+            is_box0_active=False,
+            _locked_box_uids={original_uid},
+            _locked_boxes={0},
+            _modified_box_uids=set(),
+            _modified_boxes=set(),
+            _original_jp_by_uid={},
+            open_documents={},
+            sync_manager=None,
+            undo_journal=_FakeUndoJournal(),
+            _current_raw_text_original=lambda: original,
+            _get_active_text_widget=lambda: None,
+            _ensure_delta_target_active=lambda _path: True,
+            _find_open_doc_key=lambda path: Path(path).resolve(),
+            _mark_document_dirty=lambda _path: None,
+            _update_views=lambda: None,
+            _track_modified_box_uid=lambda _idx: None,
+            show_toast=lambda *_a, **_k: None,
+        )
+
+        def _resync():
+            app._locked_boxes = {
+                i for i, box in enumerate(app.current_doc.boxes)
+                if box.uid in app._locked_box_uids
+            }
+        app._resync_box_indices_from_uids = _resync
+        app._apply_delta = lambda delta, reverse=False, refresh_ui=True: misora.MisoraApp._apply_delta(
+            app, delta, reverse=reverse, refresh_ui=refresh_ui,
+        )
+
+        self.assertTrue(BottomDockMixin._restore_raw_text_dialogue_box(app))
+        self.assertEqual(doc.boxes[0].text, "Japanese")
+        self.assertEqual(doc.boxes[0].speaker, "Actor")
+        self.assertEqual(len(app.undo_journal.events), 1)
+        delta, label = app.undo_journal.events[0]
+        from core.undo_journal import BoxSnapshotReplaceDelta
+        self.assertIsInstance(delta, BoxSnapshotReplaceDelta)
+        self.assertEqual(delta.source, "raw_text_restore")
+        self.assertEqual(label, "Restore Dialogue Box #1")
+        restored_uid = doc.boxes[0].uid
+        self.assertNotEqual(restored_uid, original_uid)
+        self.assertEqual(app._locked_box_uids, {restored_uid})
+        self.assertEqual(app._locked_boxes, {0})
+
+        self.assertTrue(misora.MisoraApp._apply_delta(app, delta, reverse=True, refresh_ui=False))
+        self.assertEqual(doc.boxes[0].text, "translated")
+        self.assertEqual(app._locked_box_uids, {doc.boxes[0].uid})
+        self.assertEqual(app._locked_boxes, {0})
+
+    def test_restore_is_disabled_for_box_zero_meta(self):
+        doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Actor", "text"])])
+        app = SimpleNamespace(
+            current_doc=doc,
+            current_box_idx=0,
+            is_box0_active=True,
+            _current_raw_text_original=lambda: capture_raw_text_snapshot(doc).boxes[0],
+            undo_journal=_FakeUndoJournal(),
+            show_toast=lambda *_a, **_k: None,
+        )
+        self.assertFalse(BottomDockMixin._restore_raw_text_dialogue_box(app))
+        self.assertEqual(app.undo_journal.events, [])
+
+
+class TestPA02aBottomDockCollapse(unittest.TestCase):
+    def test_collapse_keeps_toggle_reachable_and_tab_click_reopens(self):
+        paned = _FakePanedWindow()
+        dock = _FakeDockFrame(packed=True)
+        raw = _FakeDockFrame(packed=True)
+        raw_text = _FakeDockFrame()
+        quick_edit = _FakeDockFrame()
+        debug = _FakeDockFrame()
+        button = _FakeDockButton()
+        app = SimpleNamespace(
+            v_paned=paned,
+            bottom_view=dock,
+            tab_raw_frame=raw,
+            tab_raw_text_frame=raw_text,
+            tab_quick_edit_frame=quick_edit,
+            tab_debug_console_frame=debug,
+            btn_bottom_collapse=button,
+            _bottom_tab="raw",
+            _bottom_dock_collapsed=False,
+            _is_widget_packed=lambda widget: widget.winfo_manager() == "pack",
+        )
+        BottomDockMixin._toggle_bottom_dock(app)
+        self.assertTrue(app._bottom_dock_collapsed)
+        self.assertFalse(paned.forgotten)
+        self.assertEqual(dock.winfo_manager(), "pack")
+        self.assertEqual(raw.winfo_manager(), "")
+        self.assertEqual(button.options.get("text"), "^")
+        self.assertEqual(paned.options[-1][1]["minsize"], 32)
+
+        app._flush_quick_edit_session = lambda: True
+        app._exit_raw_edit_mode = lambda **_kw: None
+        app._refresh_quick_edit_pane = lambda **_kw: None
+        app._refresh_raw_text_panel = lambda: None
+        app._update_bottom_tab_styles = lambda: None
+        app._update_quick_edit_tab_visibility = lambda: None
+        app._switch_bottom_tab = lambda tab, flush=True: BottomDockMixin._switch_bottom_tab(app, tab, flush)
+        BottomDockMixin._switch_bottom_tab(app, "raw_text")
+        self.assertFalse(app._bottom_dock_collapsed)
+        self.assertEqual(raw_text.winfo_manager(), "pack")
+        self.assertEqual(button.options.get("text"), "v")
 
 
 class TestPA02aStaticContracts(unittest.TestCase):
