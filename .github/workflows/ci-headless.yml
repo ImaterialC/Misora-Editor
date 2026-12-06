@@ -98,6 +98,7 @@ jobs:
         run: |
           echo "::warning title=N-4 symbol index parity deferred::The N-4 symbol index check failed on this pull request. The indexed Python sources may need the normal Windows regeneration/commit workflow. This warning does not mask the independent headless regression suite; pushes to main remain strict."
 
+
       - name: Prepare canonical Windows temp directory
         if: ${{ runner.os == 'Windows' }}
         shell: bash
@@ -145,7 +146,9 @@ jobs:
             tests.test_stab_w1_07_xuat_norm_escape_index \
             tests.test_stab_w1_10_batch_rawbytes_mock_deepcopy \
             tests.test_stab_w1_11_bundle_external_fingerprint \
-            tests.test_bugfix_w3b_audit_hardening
+            tests.test_bugfix_w3b_audit_hardening \
+            tests.test_pa01_layout_helpers \
+            tests.test_pa01_layout_contract
 
       - name: Step E — post-run zero-bytecode assertion
         shell: bash

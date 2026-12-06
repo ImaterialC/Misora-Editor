@@ -115,7 +115,7 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
             self.app.on_box_paste(confirm=False, mode="replace")
         self.assertEqual(doc.boxes[0].clean_text, "Line 1")
         self.assertTrue(
-            any("no boxes selected" in str(c.args[0]).lower() for c in mock_toast.call_args_list),
+            any("no dialogue boxes selected" in str(c.args[0]).lower() for c in mock_toast.call_args_list),
             "Direct replace with empty selection must notify user",
         )
 
@@ -136,7 +136,7 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
             self.app.on_box_paste(confirm=False, mode="replace")
         self.assertEqual(doc.boxes[0].clean_text, "Line 1")
         self.assertTrue(
-            any("box 0" in str(c.args[0]).lower() for c in mock_toast.call_args_list),
+            any("dialogue box #0" in str(c.args[0]).lower() for c in mock_toast.call_args_list),
             "Box 0 in selection must abort Replace with clear notification",
         )
 
@@ -473,7 +473,7 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
         self.app.is_box0_active = True
         self.app._update_views()
         self.app._update_char_overflow_indicator("X" * 200 + "\nL2\nL3\nL4")
-        self.assertEqual(self.app.lbl_char_overflow.cget("text"), "Metadata (unmeasured)")
+        self.assertRegex(str(self.app.lbl_char_overflow.cget("text")), r"^\d+/57d · \d+/5L$")
         stats = self.app.apply_auto_word_wrap(scope="current")
         self.assertEqual(stats["wrapped"], 0)
 

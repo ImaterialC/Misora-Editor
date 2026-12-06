@@ -4,9 +4,8 @@
 Tests for Phase 3 Session 14 (Track 2 · Group G1):
 - BUG-38: Search Bar 5-Col Grid & Find/Replace Geometry Alignment
 - FEAT-01: Hide Folder Path Entry & Browse on Scope 'current'
-- FEAT-02: Player Icon-Only ({playername} fallback, no {0} text) & Remove [-] from Ribbon
-- FEAT-03: Rename Continuous View -> All Script, Unified VIEW Group, Mode Headers & Raw Commands
-- BUG-39 + FEAT-04: Responsive Grid/Stacked Rows (no clipping at 1280x720 / 960x720) & View > Toggle NGUI Ribbon
+- PA-01: Player label / tooltip contract, four-row editor layout, and Select All vs Select Whole Story
+- PA-01: six-item menu routing, adaptive action controls, selection fallback, and snap rails
 """
 from __future__ import annotations
 
@@ -166,7 +165,7 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
     # Probe 3: FEAT-02 & FEAT-03 — Player Icon, Ribbon Clean, Headers, Raw Commands
     # -------------------------------------------------------------------------
     def test_probe_03_feat02_feat03_player_ribbon_headers(self) -> None:
-        """FEAT-02 & FEAT-03: No [-] in ribbon, Player button is icon-only outside ribbon, headers & Raw Commands correct."""
+        """PA-01: no legacy [-] in ribbon, Player has a readable non-placeholder label, and view state remains stable."""
         ribbon_frame = getattr(self.app, "ribbon_frame", None)
         self.assertIsNotNone(ribbon_frame, "self.app.ribbon_frame must exist")
 
@@ -188,16 +187,13 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
         )
         self.assertEqual(btn_dash.winfo_manager(), "", "btn_dash must not be mapped/packed")
 
-        # 2. Player button is icon-only, sits OUTSIDE ribbon_frame, no "{0}" in label, valid tooltip
+        # 2. Player is a labeled Row-4 action outside the NGUI-formatting cluster, no "{0}" in label.
         btn_player = getattr(self.app, "btn_player", None)
         self.assertIsNotNone(btn_player, "btn_player must exist")
-        self.assertNotEqual(
-            btn_player.master, ribbon_frame,
-            "btn_player must be moved OUT of ribbon_frame into speaker/text-actions area"
-        )
+        self.assertEqual(btn_player.master, self.app.ribbon_actions_row)
         player_text = btn_player.cget("text")
+        self.assertEqual(player_text, "Player", "Row-4 Player button must have a stable readable label")
         self.assertNotIn("{0}", player_text, "btn_player label text must not contain '{0}'")
-        self.assertTrue(bool(player_text.strip()), "btn_player must have a non-empty Unicode fallback text (e.g. 👤)")
 
         tip = getattr(btn_player, "_tooltip", None)
         self.assertIsNotNone(tip, "btn_player must have an attached ToolTip")
@@ -222,6 +218,7 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
         self.app._on_toggle_continuous_view()
         self.app.update_idletasks()
         self.assertFalse(self.app.var_preview_compiled.get())
+        self.assertEqual(str(self.app.cb_compiled.cget("state")), "disabled")
         self.assertEqual(self.app.lbl_gd_title.cget("text"), "All Script")
 
         # All Script ON, Preview toggle attempt -> still "All Script"
@@ -238,7 +235,7 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
     # Probe 4: BUG-39 & FEAT-04 — Responsive Rows & Toggle NGUI Ribbon
     # -------------------------------------------------------------------------
     def test_probe_04_bug39_feat04_responsive_rows_and_ngui_toggle(self) -> None:
-        """BUG-39 & FEAT-04: Toolbars do not clip parent at 1280x720 / 960x720; View > Toggle NGUI Ribbon hides/shows."""
+        """PA-01: four rows fit at wide/narrow widths; only the NGUI cluster toggles while Player stays visible."""
         # 1. Bounds check at 1280x720 and 960x720
         top_view = getattr(self.app, "top_view", None)
         self.assertIsNotNone(top_view, "self.app.top_view must exist")
@@ -253,18 +250,17 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
         self.assertIsNotNone(ribbon_frame, "ribbon_frame must exist")
         self.assertIsNotNone(btn_player, "btn_player must exist")
 
-        # 1. Default NGUI ribbon is hidden (U12), then toggle ON to check bounds at 1280x720 and 960x720
+        # 1. NGUI row is visible by default and must fit wide and snapped widths.
         self.assertTrue(
             hasattr(self.app, "var_show_ngui_ribbon"),
             "self.app.var_show_ngui_ribbon BooleanVar must exist"
         )
-        self.assertFalse(self.app.var_show_ngui_ribbon.get(), "NGUI ribbon must be hidden by default (U12)")
-        self.assertEqual(ribbon_frame.winfo_manager(), "", "ribbon_frame must be unmapped by default")
-
+        self.assertFalse(self.app.var_show_ngui_ribbon.get(), "PA-01 preserves the existing default-off NGUI preference")
+        self.assertEqual(self.app.ribbon_actions_row.winfo_manager(), "", "Row 4 collapses completely when saved preference is OFF")
         self.app.var_show_ngui_ribbon.set(True)
         self.app._on_toggle_ngui_ribbon()
 
-        for geo in ("1280x720", "960x720"):
+        for geo in ("1280x720", "960x720", "768x720", "620x560"):
             self.app.geometry(geo)
             self.app.update_idletasks()
             self.app.update()
@@ -276,6 +272,8 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
                 ("view_group", view_group),
                 ("actions_bar", actions_bar),
                 ("ribbon_frame", ribbon_frame),
+                ("ribbon_actions_row", self.app.ribbon_actions_row),
+                ("edit_toolbar_row", self.app.edit_toolbar_row),
                 ("btn_player", btn_player),
             ]:
                 self.assertGreater(widget.winfo_width(), 0, f"{name} must have positive width at {geo}")
@@ -285,20 +283,45 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
                     f"{name} clipped off right edge at {geo} (right={widget_right} > parent_right={top_right})"
                 )
 
-        # 2. View > Toggle NGUI Ribbon OFF
+            if geo == "620x560":
+                # Classic image-bearing Tk controls interpret width in PIXELS, not
+                # characters. Their compact width must clear the source image plus padding.
+                for name, widget in (
+                    ("btn_sel_story", self.app.btn_sel_story),
+                    ("btn_ribbon_undo", self.app.btn_ribbon_undo),
+                ):
+                    image_name = str(widget.cget("image"))
+                    self.assertTrue(image_name, f"{name} must retain its image")
+                    image_width = int(widget.tk.call("image", "width", image_name))
+                    configured_width = int(widget.cget("width"))
+                    self.assertGreaterEqual(
+                        configured_width, max(26, image_width + 8),
+                        f"{name} compact pixel width must protect its source image"
+                    )
+                    self.assertGreater(
+                        widget.winfo_reqwidth(), image_width,
+                        f"{name} requested width must not clip its source image"
+                    )
+                # Text-only controls continue to use character-unit widths.
+                self.assertLessEqual(int(self.app.btn_format_buttons["B"].cget("width")), 3)
+            elif geo == "768x720":
+                self.assertEqual(int(self.app.btn_format_buttons["Sub"].cget("width")), 0)
+
+        # 2. View > NGUI Formatting Row OFF
         self.app.var_show_ngui_ribbon.set(False)
         self.app._on_toggle_ngui_ribbon()
         self.app.update_idletasks()
         self.app.update()
 
         self.assertEqual(
-            ribbon_frame.winfo_manager(), "",
-            "ribbon_frame must be unmapped when var_show_ngui_ribbon is False"
+            self.app.ribbon_actions_row.winfo_manager(), "",
+            "Row 4 (including Player) must collapse completely when var_show_ngui_ribbon is False"
         )
         self.assertNotEqual(
             actions_bar.winfo_manager(), "",
-            "actions_bar must remain visible when NGUI ribbon is toggled off"
+            "Text / Box / History action row must remain visible when NGUI is toggled off"
         )
+        self.assertFalse(btn_player.winfo_ismapped(), "Player hides with Row 4 when NGUI formatting is OFF")
 
         # Verify saved to config
         self.assertTrue(misora.CONFIG_PATH.is_file(), "Config file must be persisted")

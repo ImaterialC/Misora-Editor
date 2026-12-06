@@ -206,7 +206,7 @@ class TestT04RegressionGuards(_T04OverflowTestBase):
         self.app.is_box0_active = True
         self.app._update_views()
         self.app.update_idletasks()
-        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "Metadata (unmeasured)")
+        self.assertRegex(str(self.app.lbl_char_overflow.cget("text")), r"^\d+/57d · \d+/5L$")
         self.assertEqual(self._tag_ranges(self.app.txt_dialogue, "line_overflow"), ())
 
     def test_guard_7_header_label_muted_at_54d_no_width_overflow(self) -> None:

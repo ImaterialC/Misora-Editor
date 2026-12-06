@@ -204,6 +204,18 @@ def get_icon(
         return None
 
 
+def get_pa01_icon(
+    name: str,
+    is_light: bool = True,
+    size: Tuple[int, int] = (16, 16),
+    master: Optional[tk.Widget] = None,
+    dpi_aware: bool = True,
+) -> Optional[tk.PhotoImage]:
+    """Retrieve a theme-aware PA-01 vector icon from pa01/{light|dark}/<name>."""
+    variant = "light" if is_light else "dark"
+    return get_icon(f"pa01/{variant}/{name}", size=size, master=master, dpi_aware=dpi_aware)
+
+
 def prune_icon_cache(root_widget: Optional[tk.Widget] = None) -> int:
     """Evict cached icons associated with destroyed widgets or a specific widget (S8b-2).
 

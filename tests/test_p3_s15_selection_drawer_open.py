@@ -90,60 +90,147 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         self.app._update_views()
         self.app.update()
 
-        # Part 1: Dialogue View Select Box
-        # Checkbox widget must exist
-        self.assertTrue(
-            hasattr(self.app, "cb_dialogue_select"),
-            "cb_dialogue_select widget must exist in Dialogue view header"
-        )
+        # Part 1: Dialogue View Select Box is always active without enabling a separate mode.
+        self.assertTrue(hasattr(self.app, "cb_dialogue_select"))
+        self.assertIs(self.app.cb_dialogue_select, self.app.cb_sel_box_gutter)
+        self.assertIs(self.app.cb_sel_box_toolbar, self.app.cb_sel_box_gutter)
+        self.assertEqual(str(self.app.cb_sel_box_gutter.cget("variable")), str(self.app.var_dialogue_box_sel))
+        self.assertEqual(str(self.app.cb_sel_box_fallback.cget("variable")), str(self.app.var_dialogue_box_sel))
 
-        # Toggle Select Box Mode ON
-        self.app.var_select_box_mode.set(True)
-        self.app._on_toggle_select_box_mode()
-        self.app.update()
+        # The default show_column_ruler=False uses the fallback strip, already available.
+        self.assertFalse(self.app.var_select_box_mode.get())
+        self.assertEqual(self.app.cb_sel_box_fallback.winfo_manager(), "pack")
+        self.assertTrue(self.app.cb_sel_box_fallback.winfo_ismapped())
+        self.assertEqual(self.app.cb_sel_box_gutter.winfo_manager(), "canvas")
 
-        self.assertTrue(
-            self.app.cb_dialogue_select.winfo_ismapped(),
-            "cb_dialogue_select must be visible in Dialogue view when Select Box mode is active"
-        )
-        cb_text = self.app.cb_dialogue_select.cget("text")
-        self.assertIn("Select Box #1", cb_text)
-        self.assertIn("0 selected", cb_text)
-
-        # Check Box 1
-        self.app.var_dialogue_box_sel.set(True)
-        self.app._on_dialogue_box_sel_toggle()
+        # Select Box 1 directly through the fallback checkbox; no mode-on step is required.
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app.cb_sel_box_fallback.invoke()
+            toast.assert_called_once_with("Dialogue Box #1 selected (1 selected)")
         self.assertIn(0, self.app._selected_boxes)
+        self.assertTrue(self.app.var_select_box_mode.get(), "Selecting a box updates selection mode")
+        self.assertEqual(self.app.btn_box_select_toggle.winfo_manager(), "pack")
+        self.assertIn("Some selected", self.app.btn_box_select_toggle._tooltip.text)
+        self.assertEqual(self.app.btn_select_all_boxes.winfo_manager(), "")
+        self.assertEqual(self.app.btn_deselect_all_boxes.winfo_manager(), "")
 
-        # Step to Box 3
+        # Step to Box 3; the one active selector/fallback updates its live status.
         self.app.current_box_idx = 2
         self.app._update_views()
         self.app.update()
+        self.assertIn("Dialogue Box #3", self.app.cb_sel_box_fallback._tooltip.text)
+        self.assertIn("(1 selected)", self.app.cb_sel_box_fallback._tooltip.text)
 
-        cb_text3 = self.app.cb_dialogue_select.cget("text")
-        self.assertIn("Select Box #3", cb_text3)
-        self.assertIn("1 selected", cb_text3)
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app.cb_sel_box_fallback.invoke()
+            toast.assert_called_once_with("Dialogue Box #3 selected (2 selected)")
+        self.assertEqual(self.app._selected_boxes, {0, 2})
 
-        # Check Box 3
-        self.app.var_dialogue_box_sel.set(True)
-        self.app._on_dialogue_box_sel_toggle()
-        self.assertEqual(
-            self.app._selected_boxes, {0, 2},
-            "Checking Box 1 and Box 3 in Dialogue view must yield _selected_boxes == {0, 2}"
-        )
+        # Deselect the active Box 3 and confirm feedback/count remain exact.
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app.cb_sel_box_fallback.invoke()
+            toast.assert_called_once_with("Dialogue Box #3 deselected (1 selected)")
+        self.assertEqual(self.app._selected_boxes, {0})
 
-        # Part 2: All Script (Virtualized Pool) Box #0 Select Box & Reserved Lock Slot
+        # Part 2: All Script checkboxes are always visible/clickable, even from the
+        # startup state (no selection, var_select_box_mode=False).
+        self.app._selected_boxes.clear()
+        self.app.var_select_box_mode.set(False)
         self.app.var_continuous_view.set(True)
         self.app._on_toggle_continuous_view()
         self.app.update()
 
-        # Box #0 (-1) must be present in All Script slots & have Select Box slot
+        # Box #0 (-1) must be present in All Script slots & have Select Box slot.
         self.assertTrue(any(s.get("box_idx") == -1 for s in self.app._as_slots), "Box #0 must be present in All Script slots")
         self.assertIsNotNone(self.app._as_box0_card, "Box #0 card must exist")
-
-        # Check Box 1 lock glyph horizontal position with Select Box ON
         card0 = self.app._as_visible_cards.get(0)
         self.assertIsNotNone(card0, "Box 1 card must be visible in pool")
+        box0 = self.app._as_box0_card
+
+        self.assertFalse(self.app.var_select_box_mode.get())
+        self.assertEqual(card0.lbl_sel.cget("text"), "[ ] ")
+        self.assertEqual(box0.lbl_sel.cget("text"), "[ ] ")
+
+        # Click Box 1 from idle -> selected -> last item deselected -> selected again.
+        with mock.patch.object(self.app, "show_toast") as toast:
+            card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
+            self.app.update()
+            toast.assert_called_once_with("Dialogue Box #1 selected (1 selected)")
+        self.assertEqual(self.app._selected_boxes, {0})
+        self.assertTrue(self.app.var_select_box_mode.get())
+        self.assertEqual(card0.lbl_sel.cget("text"), "[x] ")
+
+        with mock.patch.object(self.app, "show_toast") as toast:
+            card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
+            self.app.update()
+            toast.assert_called_once_with("Dialogue Box #1 deselected (0 selected)")
+        self.assertEqual(self.app._selected_boxes, set())
+        self.assertFalse(self.app.var_select_box_mode.get())
+        self.assertEqual(card0.lbl_sel.cget("text"), "[ ] ")
+
+        with mock.patch.object(self.app, "show_toast") as toast:
+            card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
+            self.app.update()
+            toast.assert_called_once_with("Dialogue Box #1 selected (1 selected)")
+        self.assertEqual(self.app._selected_boxes, {0})
+        self.assertTrue(self.app.var_select_box_mode.get())
+
+        # Exercise the independent Box 0 checkbox through the same always-on path.
+        with mock.patch.object(self.app, "show_toast") as toast:
+            box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
+            self.app.update()
+            toast.assert_called_once_with("Meta (Dialogue Box #0) selected (2 selected)")
+        self.assertEqual(self.app._selected_boxes, {0, -1})
+        self.assertEqual(box0.lbl_sel.cget("text"), "[x] ")
+
+        with mock.patch.object(self.app, "show_toast") as toast:
+            box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
+            self.app.update()
+            toast.assert_called_once_with("Meta (Dialogue Box #0) deselected (1 selected)")
+        self.assertEqual(self.app._selected_boxes, {0})
+
+        # Deselect the final card, then prove Box 0 can re-enter from the idle state.
+        with mock.patch.object(self.app, "show_toast") as toast:
+            card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
+            self.app.update()
+            toast.assert_called_once_with("Dialogue Box #1 deselected (0 selected)")
+        self.assertFalse(self.app.var_select_box_mode.get())
+        self.assertEqual(card0.lbl_sel.cget("text"), "[ ] ")
+
+        with mock.patch.object(self.app, "show_toast") as toast:
+            box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
+            self.app.update()
+            toast.assert_called_once_with("Meta (Dialogue Box #0) selected (1 selected)")
+        self.assertEqual(self.app._selected_boxes, {-1})
+        self.assertTrue(self.app.var_select_box_mode.get())
+
+        with mock.patch.object(self.app, "show_toast") as toast:
+            box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
+            self.app.update()
+            toast.assert_called_once_with("Meta (Dialogue Box #0) deselected (0 selected)")
+        self.assertEqual(self.app._selected_boxes, set())
+        self.assertFalse(self.app.var_select_box_mode.get())
+
+        # Restore one selected dialogue box so the follow-up combined-selection checks
+        # retain their established Box 0 + Box 1 count expectations.
+        card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
+        self.app.update()
+        self.assertEqual(self.app._selected_boxes, {0})
+        self.assertTrue(self.app.var_select_box_mode.get())
+
+        # Check Box 1 lock glyph horizontal position with Select Box ON.
+
+        # All Script Box 0 and per-card toggles give the same Box ID + resulting count feedback.
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app._on_as_box0_sel_click()
+            toast.assert_called_once_with("Meta (Dialogue Box #0) selected (2 selected)")
+        self.assertEqual(self.app._selected_boxes, {0, -1})
+
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app._on_as_card_sel_click(card0)
+            toast.assert_called_once_with("Dialogue Box #1 deselected (1 selected)")
+        self.assertEqual(self.app._selected_boxes, {-1})
+
         lock_x_on = card0.lbl_lock.winfo_rootx()
         self.assertGreater(lock_x_on, 0, "Lock glyph must have positive x coordinate")
 

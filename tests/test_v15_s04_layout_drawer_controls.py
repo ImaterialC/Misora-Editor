@@ -95,83 +95,123 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
     # ------------------------------------------------------------------
     # Defect / Behavior Probes (MUST FAIL pre-patch, PASS post-patch)
     # ------------------------------------------------------------------
-    def test_probe_1_header_and_edit_group_layout_order(self) -> None:
-        """Probe 1 (U09-U14, U22, 4.2): 3-row hierarchy, flat Lock before Dialogue, Row 1 VIEW+icon MTL/AI, Row 2 Edit+Player+Undo/Redo, Ribbon OFF default."""
-        # 1. Flat borderless Lock immediately before lbl_gd_title on Row 1 (gd_header)
-        lock_btn = self.app.btn_lock_box
-        title_lbl = self.app.lbl_gd_title
-        gd_header = title_lbl.master
+    def test_probe_1_pa01_four_row_layout_and_interim_controls(self) -> None:
+        """PA-01: verifies four-row ownership, fixed navigation, selection semantics, and interim visibility."""
+        app = self.app
+        lock_btn = app.btn_lock_box
+        self.assertEqual(lock_btn.master, app.view_group.master, "Lock and view mode share the far-left header group")
+        self.assertEqual(int(lock_btn.cget("bd")), 0)
+        self.assertEqual(str(lock_btn.cget("relief")), "flat")
+        self.assertEqual(int(lock_btn.cget("highlightthickness")), 0)
+        self.assertEqual(app.lbl_gd_title.winfo_manager(), "", "Legacy title label is state-only and not rendered")
 
-        self.assertEqual(lock_btn.master, gd_header, "btn_lock_box must be in Row 1 (gd_header)")
-        self.assertEqual(int(lock_btn.cget("bd")), 0, "btn_lock_box must be borderless (bd=0)")
-        self.assertEqual(str(lock_btn.cget("relief")), "flat", "btn_lock_box must have relief='flat'")
-        self.assertEqual(int(lock_btn.cget("highlightthickness")), 0, "btn_lock_box must have highlightthickness=0")
-        self.assertLess(
-            lock_btn.winfo_rootx(),
-            title_lbl.winfo_rootx(),
-            "btn_lock_box must appear before lbl_gd_title ('Dialogue')",
-        )
-
-        # Lock styling stays flat when toggled locked and unlocked
         doc = self._create_sample_doc()
         path = self.tmp_dir / "s04_lock.unity3d"
-        self.app.open_documents[path] = {"doc": doc, "plain_text": ""}
-        self.app.current_file_path = path
-        self.app.current_doc = doc
-        self.app.current_box_idx = 0
-        self.app._update_views()
-        self.app.on_toggle_lock_current_box()
+        app.open_documents[path] = {"doc": doc, "plain_text": ""}
+        app.current_file_path = path
+        app.current_doc = doc
+        app.current_box_idx = 0
+        app.is_box0_active = False
+        app._update_views()
+        app.on_toggle_lock_current_box()
         self.assertEqual(int(lock_btn.cget("bd")), 0)
         self.assertEqual(str(lock_btn.cget("relief")), "flat")
         self.assertEqual(int(lock_btn.cget("highlightthickness")), 0)
 
-        # 2. VIEW group in Row 1 left of icon-only MTL & AI Prompt, then Prev, Next, Overflow, Counter
-        self.assertEqual(self.app.view_group.master, gd_header, "view_group must sit in Row 1 (gd_header)")
-        self.assertEqual(self.app.btn_translate.master, gd_header)
-        self.assertEqual(self.app.btn_ai_prompt.master, gd_header)
+        app.update_idletasks()
+        app.update()
+        self.assertEqual(app.view_group.master, app.header_left)
+        self.assertEqual(app.cb_dialogue_mode.master, app.view_group)
+        self.assertEqual(app.cb_cont.master, app.view_group)
+        self.assertEqual(app.cb_compiled.master, app.header_left)
+        self.assertEqual(app.btn_prev.master, app.nav_capsule)
+        self.assertEqual(app.btn_next.master, app.nav_capsule)
+        self.assertEqual(app.lbl_box_counter.master, app.nav_capsule)
+        self.assertEqual(app.nav_capsule.master, app.header_center)
+        self.assertEqual(app.lbl_char_overflow.master, app.header_right)
 
-        self.app.update_idletasks()
-        self.app.update()
-        self.assertLess(
-            self.app.view_group.winfo_rootx(),
-            self.app.btn_translate.winfo_rootx(),
-            "view_group must sit left of btn_translate (MTL)",
-        )
-        self.assertLess(self.app.btn_translate.winfo_rootx(), self.app.btn_ai_prompt.winfo_rootx())
-        self.assertLess(self.app.btn_ai_prompt.winfo_rootx(), self.app.btn_prev.winfo_rootx())
-        self.assertLess(self.app.btn_prev.winfo_rootx(), self.app.btn_next.winfo_rootx())
-        self.assertLess(self.app.btn_next.winfo_rootx(), self.app.lbl_char_overflow.winfo_rootx())
-        self.assertLess(self.app.lbl_char_overflow.winfo_rootx(), self.app.lbl_box_counter.winfo_rootx())
+        nav_center = (app.btn_prev.winfo_rootx() + app.btn_next.winfo_rootx() + app.btn_next.winfo_width()) / 2
+        header_center = app.header_center.winfo_rootx() + app.header_center.winfo_width() / 2
+        self.assertLessEqual(abs(nav_center - header_center), 6, "Prev / Box counter / Next remain centered")
+        self.assertLess(lock_btn.winfo_rootx(), app.view_group.winfo_rootx())
+        self.assertEqual(app.btn_translate.winfo_manager(), "", "MTL is a View/Tools menu entry, not a Row-1 button")
+        self.assertEqual(app.btn_ai_prompt.winfo_manager(), "", "AI Prompt remains out of PA-01 Row-1 surfaces")
+        self.assertIn("Ctrl+T", app.btn_translate._tooltip.text)
+        self.assertIn("Ctrl+Shift+T", app.btn_ai_prompt._tooltip.text)
 
-        # Icon-only MTL & AI Prompt when icons exist
-        if self.app.ico_mtl:
-            self.assertEqual(str(self.app.btn_translate.cget("compound")), "none")
-        if self.app.ico_ai:
-            self.assertEqual(str(self.app.btn_ai_prompt.cget("compound")), "none")
-        self.assertIn("Ctrl+T", self.app.btn_translate._tooltip.text)
-        self.assertIn("Ctrl+Shift+T", self.app.btn_ai_prompt._tooltip.text)
+        # Row 2: Actor entry -> speaker dropdown -> pin -> voice cue; DEF-06 implementation is untouched.
+        actor_children = app.speaker_view_row.winfo_children()
+        self.assertLess(actor_children.index(app.entry_speaker), actor_children.index(app.btn_speaker_dropdown))
+        self.assertLess(actor_children.index(app.btn_speaker_dropdown), actor_children.index(app.btn_pin_speaker))
+        self.assertLess(actor_children.index(app.btn_pin_speaker), actor_children.index(app.lbl_voice_cue))
+        self.assertTrue(app.speaker_view_row.winfo_children()[0].cget("text").startswith("Actor"))
 
-        # Smaller Prev/Next
-        self.assertEqual(self.app.btn_prev.cget("text").strip(), "Prev")
-        self.assertEqual(self.app.btn_next.cget("text").strip(), "Next")
+        # Row 3: Text, Box, History clusters are independent and ordered.
+        self.assertEqual(app.actions_bar.master, app.edit_toolbar_row)
+        self.assertEqual(app.text_actions_cluster.master, app.actions_bar)
+        self.assertEqual(app.box_actions_cluster.master, app.actions_bar)
+        self.assertEqual(app.history_actions_cluster.master, app.actions_bar)
+        self.assertEqual(app.btn_sel_story.master, app.text_actions_cluster)
+        self.assertEqual(app.btn_cut.master, app.text_actions_cluster)
+        self.assertEqual(app.btn_copy.master, app.text_actions_cluster)
+        self.assertEqual(app.btn_paste.master, app.text_actions_cluster)
+        self.assertEqual(app.btn_box_select_toggle.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_cut.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_copy.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_insert.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_replace.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_new.winfo_manager(), "")
+        self.assertEqual(app.btn_box_paste.winfo_manager(), "")
+        self.assertEqual(app.btn_ribbon_undo.master, app.history_actions_cluster)
+        self.assertEqual(app.btn_ribbon_redo.master, app.history_actions_cluster)
+        # Ruler/fallback controls are always present and select the active box directly.
+        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "canvas")
+        self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
+        self.assertFalse(app.var_select_box_mode.get())
 
-        # 3. Row 2: actions_bar in speaker_view_row with Player + Undo/Redo at far right
-        speaker_row = self.app.speaker_view_row
-        actions_bar = self.app.actions_bar
-        self.assertEqual(actions_bar.master, speaker_row, "actions_bar must move to Row 2 (speaker_view_row)")
-        self.assertEqual(self.app.btn_player.master, actions_bar, "btn_player must sit inside actions_bar")
-        self.assertEqual(self.app.btn_ribbon_undo.master, actions_bar, "btn_ribbon_undo must sit inside actions_bar")
-        self.assertEqual(self.app.btn_ribbon_redo.master, actions_bar, "btn_ribbon_redo must sit inside actions_bar")
-        self.assertNotEqual(self.app.btn_ribbon_undo.master, self.app.ribbon_frame)
-        self.assertNotEqual(self.app.btn_ribbon_redo.master, self.app.ribbon_frame)
+        # Ctrl+A toolbar action is text selection; whole-story multi-box selection remains a separate Ctrl+Alt+A command.
+        app.txt_dialogue.delete("1.0", "end")
+        app.txt_dialogue.insert("1.0", "PA-01 active editor selection")
+        app.btn_sel_story.invoke()
+        app.update_idletasks()
+        self.assertTrue(app.txt_dialogue.tag_ranges("sel"))
+        edit_labels = []
+        for idx in range(app.edit_menu.index("end") + 1):
+            if app.edit_menu.type(idx) == "command":
+                edit_labels.append(str(app.edit_menu.entrycget(idx, "label")))
+        self.assertIn("Select Whole Story Dialogue", edit_labels)
 
-        self.assertLess(self.app.btn_box_paste.winfo_rootx(), self.app.btn_player.winfo_rootx())
-        self.assertLess(self.app.btn_player.winfo_rootx(), self.app.btn_ribbon_undo.winfo_rootx())
-        self.assertLess(self.app.btn_ribbon_undo.winfo_rootx(), self.app.btn_ribbon_redo.winfo_rootx())
+        app.cb_sel_box_fallback.invoke()
+        app.update_idletasks()
+        self.assertTrue(app.var_select_box_mode.get(), "Selecting the active box updates selection state")
+        self.assertIn("Some selected", app.btn_box_select_toggle._tooltip.text)
+        self.assertEqual(app.btn_select_all_boxes.winfo_manager(), "")
+        self.assertEqual(app.btn_deselect_all_boxes.winfo_manager(), "")
+        app.cb_sel_box_fallback.invoke()
+        app.update_idletasks()
+        self.assertFalse(app.var_select_box_mode.get(), "Deselecting the last box returns the multi-select mode to idle")
+        self.assertEqual(app.btn_box_select_toggle._tooltip.text, "Select All Dialogue Boxes — 0 selected")
+        self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
 
-        # 4. Row 3: NGUI ribbon defaults to OFF
-        self.assertFalse(self.app.var_show_ngui_ribbon.get(), "NGUI ribbon must default to OFF (False)")
-        self.assertEqual(self.app.ribbon_frame.winfo_manager(), "", "ribbon_frame must be hidden by default")
+        # Row 4: Full Row 4 (including Player) hides cleanly when View -> NGUI Formatting Row is OFF.
+        self.assertEqual(app.btn_player.master, app.ribbon_actions_row)
+        self.assertEqual(app.ribbon_frame.master, app.ribbon_actions_row)
+        self.assertEqual(app.btn_player.cget("text"), "Player")
+        self.assertNotIn("{0}", app.btn_player.cget("text"))
+        self.assertFalse(app.var_show_ngui_ribbon.get(), "Preserve the existing default-off NGUI preference")
+        self.assertEqual(app.ribbon_actions_row.winfo_manager(), "")
+        self.assertFalse(app.btn_player.winfo_ismapped())
+        app.var_show_ngui_ribbon.set(True)
+        app._on_toggle_ngui_ribbon()
+        app.update_idletasks()
+        self.assertEqual(app.ribbon_actions_row.winfo_manager(), "pack")
+        self.assertEqual(app.ribbon_frame.winfo_manager(), "pack")
+        self.assertEqual(app.btn_player.winfo_manager(), "pack")
+        app.var_show_ngui_ribbon.set(False)
+        app._on_toggle_ngui_ribbon()
+        app.update_idletasks()
+        self.assertEqual(app.ribbon_actions_row.winfo_manager(), "")
+        self.assertFalse(app.btn_player.winfo_ismapped())
 
     def test_probe_2_drawer_repeated_toggle_preserves_state_and_skips_expensive_rebuilds(self) -> None:
         """Probe 2 (U03, 4.4): Repeated Left/Right drawer toggles + resize preserve state with zero expensive rebuilds."""
@@ -314,7 +354,7 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
         # Verify cascade label exists inside translator_menu
         end_idx = self.app.translator_menu.index("end")
         labels = [self.app.translator_menu.entrycget(i, "label") for i in range(end_idx + 1) if self.app.translator_menu.type(i) != "separator"]
-        self.assertIn("Enabled Engines", labels)
+        self.assertIn("Enabled MTL Engines", labels)
 
         # Toggle DeepL via menu variable + callback
         self.assertFalse(self.app._mtl_drawer_enabled_engines.get("DeepL", False))
@@ -413,7 +453,11 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
                 )
 
             # Check tk.Checkbutton widgets directly
-            for cb_name in ("cb_dialogue_select", "cb_sel_box", "cb_cont", "cb_compiled"):
+            for cb_name in (
+                "cb_dialogue_select", "cb_sel_box", "cb_sel_box_toolbar",
+                "cb_sel_box_gutter", "cb_sel_box_fallback",
+                "cb_dialogue_mode", "cb_cont", "cb_compiled",
+            ):
                 cb = getattr(self.app, cb_name)
                 bg = str(cb.cget("bg"))
                 fg = str(cb.cget("fg"))

@@ -451,40 +451,86 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
             self.assertIsNotNone(ico_scaled)
             self.assertEqual((ico_scaled.width(), ico_scaled.height()), (30, 30))
 
-        # 2. Verified toolbar/header icon wiring & parked BoxConversation.png check
+        # 2. Verified PA-01 vector icon pack & chooser wiring check
         for attr in (
             "ico_mtl",
             "ico_all_script",
-            "ico_plus",
+            "ico_preview",
+            "ico_prev",
+            "ico_next",
+            "ico_pin",
+            "ico_sel_story",
+            "ico_cut",
+            "ico_copy",
+            "ico_paste",
+            "ico_box_sel_none",
             "ico_box_cut",
             "ico_box_copy",
-            "ico_box_paste",
-            "ico_box_select_all",
-            "ico_box_select_none",
+            "ico_box_insert",
+            "ico_box_replace",
+            "ico_undo",
+            "ico_redo",
+            "ico_player",
+            "ico_palette",
+            "ico_grad",
+            "ico_ruby",
+            "ico_fmt_sub",
+            "ico_fmt_sup",
+            "ico_pin",
         ):
             self.assertIsNotNone(getattr(self.app, attr, None), f"Expected retained PhotoImage self.{attr}")
+
+        # Verify Row 3 & Row 4 PA-01 vector icons share identical dimensions
+        dims = set()
+        for attr in (
+            "btn_sel_story", "btn_cut", "btn_copy", "btn_paste",
+            "btn_box_select_toggle", "btn_box_cut", "btn_box_copy", "btn_box_insert", "btn_box_replace",
+            "btn_ribbon_undo", "btn_ribbon_redo", "btn_player", "btn_color", "btn_grad", "btn_ruby",
+        ):
+            img_name = str(getattr(self.app, attr).cget("image"))
+            self.assertTrue(img_name, f"{attr} must carry a PA-01 vector icon")
+            w = int(self.app.tk.call("image", "width", img_name))
+            h = int(self.app.tk.call("image", "height", img_name))
+            dims.add((w, h))
+        for fmt_key in ("Sub", "Sup"):
+            img_name = str(self.app.btn_format_buttons[fmt_key].cget("image"))
+            self.assertTrue(img_name, f"btn_format_buttons[{fmt_key!r}] must carry a PA-01 vector icon")
+            w = int(self.app.tk.call("image", "width", img_name))
+            h = int(self.app.tk.call("image", "height", img_name))
+            dims.add((w, h))
+        self.assertEqual(len(dims), 1, f"All Row 3 & Row 4 PA-01 icons must share identical dimensions, got {dims}")
+
+        # Verify representational fonts on B/I/U/S and legacy red pin on btn_pin_speaker
+        self.assertIn("bold", str(self.app.btn_format_buttons["B"].cget("font")))
+        self.assertIn("italic", str(self.app.btn_format_buttons["I"].cget("font")))
+        self.assertIn("underline", str(self.app.btn_format_buttons["U"].cget("font")))
+        self.assertIn("overstrike", str(self.app.btn_format_buttons["S"].cget("font")))
+        self.assertEqual(str(self.app.btn_pin_speaker.cget("image")), str(self.app.ico_pin))
+        self.assertIn('get_icon("pin", (16, 16), dpi_aware=True)', (_REPO / "ui" / "mixins" / "panels.py").read_text(encoding="utf-8"))
 
         combined_src = (
             (_REPO / "misora.py").read_text(encoding="utf-8")
             + "\n"
             + (_REPO / "ui" / "mixins" / "panels.py").read_text(encoding="utf-8")
+            + "\n"
+            + (_REPO / "ui" / "pa01_layout.py").read_text(encoding="utf-8")
         )
         self.assertIn('get_icon("language-translation-icon"', combined_src)
-        self.assertIn('get_icon("BoxConversationList"', combined_src)
-        self.assertIn('get_icon("BoxD"', combined_src)
-        self.assertIn('get_icon("BoxCopy"', combined_src)
-        self.assertIn('get_icon("BoxCut"', combined_src)
-        self.assertIn('get_icon("BoxPaste"', combined_src)
         self.assertIn('get_icon("BoxInsert"', combined_src)
         self.assertIn('get_icon("BoxReplace"', combined_src)
+        self.assertIn("mode_dialogue", combined_src)
+        self.assertIn("mode_all_script", combined_src)
+        self.assertIn("box_sel_none", combined_src)
+        self.assertIn("box_sel_partial", combined_src)
+        self.assertIn("box_sel_all", combined_src)
+        self.assertIn("box_insert", combined_src)
+        self.assertIn("box_replace", combined_src)
         self.assertNotIn('"BoxConversation"', combined_src)
         self.assertNotIn("'BoxConversation'", combined_src)
 
-        # Q-10 gd_header icons & fallback text
-        self.assertTrue(str(self.app.btn_select_all_boxes.cget("image")))
-        self.assertTrue(str(self.app.btn_deselect_all_boxes.cget("image")))
-        self.assertEqual(str(self.app.btn_select_all_boxes.cget("text")), "All")
-        self.assertEqual(str(self.app.btn_deselect_all_boxes.cget("text")), "None")
+        # Row-3 3-mode Select Toggle button carries icon & label
+        self.assertTrue(str(self.app.btn_box_select_toggle.cget("image")))
+        self.assertEqual(str(self.app.btn_box_select_toggle.cget("text")), "Select")
 
         # 3. _show_box_paste_mode_dialog wires BoxInsert -> btn_ins and BoxReplace -> btn_rep
         captured_chooser_btns: dict[str, str] = {}
@@ -581,8 +627,8 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
             finally:
                 dlg_fb._on_close()
 
-    def test_probe_6_q16_main_menu_inventory_and_ngui_glossary_dedup(self) -> None:
-        """[Probe 6 — Q-16] Top-level NGUI Glossary & duplicate glossary/customize menu entries removed; actions preserved."""
+    def test_probe_6_pa01_six_item_menu_inventory_and_live_routing(self) -> None:
+        """PA-01: exact six-item menubar, existing command routing, and omitted future controls."""
         menubar = self.app.nametowidget(self.app.cget("menu"))
         top_cascades: dict[str, tk.Menu] = {}
         top_labels: list[str] = []
@@ -594,31 +640,83 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
                     top_labels.append(lbl)
                     top_cascades[lbl] = self.app.nametowidget(menubar.entrycget(i, "menu"))
 
-        self.assertNotIn("NGUI Glossary", top_labels)
-        self.assertEqual(
-            top_labels,
-            ["File", "Edit", "View", "Tools", "Search", "Customize", "Folders & Files", "Translator", "Datamine", "Debug", "Help"],
-        )
+        self.assertEqual(top_labels, ["File", "Edit", "View", "Tools", "Options", "Help"])
+        self.assertNotIn("Search", top_labels)
+        self.assertNotIn("Datamine", top_labels)
+        self.assertNotIn("Customize", top_labels)
+        self.assertNotIn("Debug", top_labels)
 
-        # Edit keeps Reset Color Tag ([-])
         edit_labels = [lbl for _, lbl in _menu_items(self.app.edit_menu) if lbl]
+        self.assertIn("Find...", edit_labels)
+        self.assertIn("Find in Files...", edit_labels)
+        self.assertIn("Replace...", edit_labels)
+        self.assertIn("Clear Search Results", edit_labels)
+        self.assertIn("Select Whole Story Dialogue", edit_labels)
         self.assertIn("Reset Color Tag ([-])", edit_labels)
 
-        # View keeps sole canonical drawer toggles
         view_labels = [lbl for _, lbl in _menu_items(self.app.view_menu) if lbl]
-        self.assertIn("Toggle NGUI Glossary Panel", view_labels)
+        self.assertIn("All Script View", view_labels)
+        self.assertIn("Preview Compiled NGUI Attributes", view_labels)
+        self.assertIn("Show Left Panel", view_labels)
         self.assertIn("Toggle Customization Panel", view_labels)
+        self.assertIn("Toggle NGUI Glossary Panel", view_labels)
+        self.assertIn("Toggle MTL Panel", view_labels)
 
-        # Customize drops duplicates
-        cust_labels = [lbl for _, lbl in _menu_items(top_cascades["Customize"]) if lbl]
-        self.assertNotIn("Display & Theme Settings...", cust_labels)
-        self.assertNotIn("AI / LLM Translation Prompt Settings...", cust_labels)
+        tools_labels = [lbl for _, lbl in _menu_items(self.app.tools_menu) if lbl]
+        self.assertIn("Auto Word Wrap...", tools_labels)
+        self.assertIn("Kyouka Connection", tools_labels)
+        self.assertIn("Clear Dialogue (Keep Skeleton Only)...", tools_labels)
+        clear_item = next(
+            idx for idx, (_mtype, label) in enumerate(_menu_items(self.app.tools_menu))
+            if label == "Clear Dialogue (Keep Skeleton Only)..."
+        )
+        clear_command = self.app.tools_menu.entrycget(clear_item, "command")
+        self.assertTrue(clear_command)
+        self.assertNotIn("Launch Datamine Tool", tools_labels)
+        kyouka_labels = [lbl for _, lbl in _menu_items(self.app.kyouka_menu) if lbl]
+        self.assertIn("Launch Kyouka Connection", kyouka_labels)
+        self.assertIn("Select Kyouka Executable / Script...", kyouka_labels)
 
-        # Help removes NGUI & Ruby Glossary duplicate and exposes Support the Creator... + About
+        options_labels = [lbl for _, lbl in _menu_items(self.app.options_menu) if lbl]
+        self.assertEqual(
+            options_labels,
+            ["Appearance / Customize", "Paths & Folders", "MTL & XUAT Settings", "Debug"],
+        )
+        appearance_menu = self.app.nametowidget(self.app.options_menu.entrycget(0, "menu"))
+        appearance_labels = [lbl for _, lbl in _menu_items(appearance_menu) if lbl]
+        self.assertIn("Open Appearance / Customize Panel", appearance_labels)
+        paths_menu = self.app.nametowidget(self.app.options_menu.entrycget(1, "menu"))
+        paths_labels = [lbl for _, lbl in _menu_items(paths_menu) if lbl]
+        self.assertIn("Configure Paths & Backups...", paths_labels)
+        settings_menu = self.app.nametowidget(self.app.options_menu.entrycget(2, "menu"))
+        settings_labels = [lbl for _, lbl in _menu_items(settings_menu) if lbl]
+        self.assertIn("Configure MTL Sources & Keys...", settings_labels)
+        self.assertIn("Configure AI / LLM Prompt Header...", settings_labels)
+        debug_menu = self.app.nametowidget(self.app.options_menu.entrycget(3, "menu"))
+        debug_labels = [lbl for _, lbl in _menu_items(debug_menu) if lbl]
+        self.assertIn("Log Categories", debug_labels)
+        self.assertIn("Log Level", debug_labels)
+        self.assertIn("Safety", debug_labels)
+
         help_labels = [lbl for _, lbl in _menu_items(top_cascades["Help"]) if lbl]
         self.assertNotIn("NGUI & Ruby Glossary", help_labels)
         self.assertIn("Support the Creator...", help_labels)
         self.assertIn("About Misora: Story Editor", help_labels)
+
+        # No PA-02/PA-04 placeholders or inert controls are exposed in menu descendants.
+        all_labels = []
+        def collect(menu: tk.Menu) -> None:
+            for i, (mtype, label) in enumerate(_menu_items(menu)):
+                if label:
+                    all_labels.append(label)
+                if mtype == "cascade":
+                    child = self.app.nametowidget(menu.entrycget(i, "menu"))
+                    collect(child)
+        for top in top_cascades.values():
+            collect(top)
+        joined = " ".join(all_labels).lower()
+        self.assertNotIn("insert box", joined)
+        self.assertNotIn("dual", joined)
 
     def test_probe_7_q17_complete_3_layer_tooltips(self) -> None:
         """[Probe 7 — Q-17] Complete 350ms ToolTip coverage across Search, Left Dock, Workspace, Side Drawer, and Import/Cleanup dialogs."""
@@ -717,12 +815,11 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         ])
         self._open_story(doc, "guard2.v2.txt")
 
-        # Q-10 Box 0 exclusion
+        # T-19 Box 0 inclusion in Select All
         self.app.var_select_box_mode.set(True)
         self.app._on_toggle_select_box_mode()
         self.app._on_select_all_boxes()
-        self.assertEqual(self.app._selected_boxes, {0})
-        self.assertNotIn(-1, self.app._selected_boxes)
+        self.assertEqual(self.app._selected_boxes, {-1, 0})
 
         # Q-11 MTL Globe URLs
         self.assertEqual(set(self.app._MTL_GLOBE_URLS.keys()), {"Google", "DeepL"})

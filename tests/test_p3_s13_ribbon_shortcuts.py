@@ -315,6 +315,9 @@ class TestP3S13RibbonShortcuts(unittest.TestCase):
             elif getattr(tip, "delay_ms", None) != 350:
                 missing_tooltips.append(f"{name} (delay_ms={getattr(tip, 'delay_ms', None)} != 350)")
 
+            if name == "cb_sel_box":
+                # Compact unlabeled checkbox square; full status lives in its dynamic tooltip.
+                continue
             txt = widget.cget("text")
             if not txt or not txt.strip():
                 missing_text.append(name)

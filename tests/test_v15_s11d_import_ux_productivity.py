@@ -423,7 +423,7 @@ class TestV15S11dImportUxProductivity(S11dTestBase):
             cdlg._on_close()
 
     def test_probe_3_select_all_box_excludes_box0_and_preserves_translation_lock(self) -> None:
-        """[Probe 3] Q-10 All/None box controls in gd_header across Dialogue & All Script views + Box 0 exclusion + locks."""
+        """[Probe 3] T-19 3-mode box select toggle across Dialogue & All Script views + Box 0 inclusion + locks."""
         doc = StoryDocument([
             Record(cmd_id=0, cmd_name="fade", args=["Title"]),
             Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Line 1"]),
@@ -437,47 +437,46 @@ class TestV15S11dImportUxProductivity(S11dTestBase):
         self.app.on_toggle_lock_current_box()
         locked_snapshot = set(self.app._locked_box_uids)
 
-        self.assertTrue(hasattr(self.app, "btn_select_all_boxes"))
-        self.assertTrue(hasattr(self.app, "btn_deselect_all_boxes"))
-        self.assertTrue(hasattr(self.app.btn_select_all_boxes, "_tooltip"))
-        self.assertTrue(hasattr(self.app.btn_deselect_all_boxes, "_tooltip"))
+        self.assertTrue(hasattr(self.app, "btn_box_select_toggle"))
+        self.assertTrue(hasattr(self.app.btn_box_select_toggle, "_tooltip"))
+        self.assertTrue(self.app._is_widget_packed(self.app.btn_box_select_toggle))
         self.assertFalse(self.app._is_widget_packed(self.app.btn_select_all_boxes))
+        self.assertFalse(self.app._is_widget_packed(self.app.btn_deselect_all_boxes))
+        self.assertEqual(self.app.btn_box_select_toggle._tooltip.text, "Select All Dialogue Boxes — 0 selected")
 
-        # Enable Select Box mode in Dialogue view
-        self.app.var_select_box_mode.set(True)
-        self.app._on_toggle_select_box_mode()
-        self.app.update_idletasks()
-        self.assertTrue(self.app._is_widget_packed(self.app.btn_select_all_boxes))
-        self.assertTrue(self.app._is_widget_packed(self.app.btn_deselect_all_boxes))
+        # Select 1 box -> partial ("Some selected"); clicking 3-mode toggle selects ALL (including Box 0 / -1)
+        self.app._selected_boxes = {0}
+        self.app._update_select_all_boxes_ui()
+        self.assertIn("Some selected", self.app.btn_box_select_toggle._tooltip.text)
 
-        # Select All while Box 0 is active -> selects 0..2, never -1, locks preserved
         self.app.is_box0_active = True
         self.app._update_views()
-        self.assertTrue(self.app._is_widget_packed(self.app.btn_select_all_boxes))
-        self.app._on_select_all_boxes()
-        self.assertEqual(self.app._selected_boxes, {0, 1, 2})
-        self.assertNotIn(-1, self.app._selected_boxes)
+        self.app.btn_box_select_toggle.invoke()
+        self.assertEqual(self.app._selected_boxes, {-1, 0, 1, 2})
         self.assertEqual(self.app._locked_box_uids, locked_snapshot)
+        self.assertEqual(
+            self.app.btn_box_select_toggle._tooltip.text,
+            "Deselect All Dialogue Boxes — All 4/4 dialogue boxes selected",
+        )
 
-        # Switch to All Script view -> buttons STAY visible
+        # Switch to All Script view -> 3-mode toggle stays visible & synced; clicking again deselects all
         self.app.var_continuous_view.set(True)
         self.app._on_toggle_continuous_view()
         self.app.update_idletasks()
-        self.assertTrue(self.app._is_widget_packed(self.app.btn_select_all_boxes))
-        self.assertTrue(self.app._is_widget_packed(self.app.btn_deselect_all_boxes))
-
-        # Deselect clears all, Select All re-selects {0, 1, 2}
-        self.app._on_deselect_all_boxes()
+        self.assertTrue(self.app._is_widget_packed(self.app.btn_box_select_toggle))
+        self.app.btn_box_select_toggle.invoke()
         self.assertEqual(self.app._selected_boxes, set())
-        self.app._on_select_all_boxes()
-        self.assertEqual(self.app._selected_boxes, {0, 1, 2})
+        self.assertEqual(self.app.btn_box_select_toggle._tooltip.text, "Select All Dialogue Boxes — 0 selected")
 
-        # Disable Select Box mode -> hides cleanly & clears selection
+        # Clicking from None selects all including Box 0 (-1)
+        self.app.btn_box_select_toggle.invoke()
+        self.assertEqual(self.app._selected_boxes, {-1, 0, 1, 2})
+
+        # Disable Select Box mode -> clears selection cleanly
         self.app.var_select_box_mode.set(False)
         self.app._on_toggle_select_box_mode()
-        self.assertFalse(self.app._is_widget_packed(self.app.btn_select_all_boxes))
-        self.assertFalse(self.app._is_widget_packed(self.app.btn_deselect_all_boxes))
         self.assertEqual(self.app._selected_boxes, set())
+        self.assertEqual(self.app.btn_box_select_toggle._tooltip.text, "Select All Dialogue Boxes — 0 selected")
 
     def test_probe_4_mtl_globe_copies_clipboard_opens_official_site_and_window_title_metadata(self) -> None:
         """[Probe 4] Q-11 MTL Globe (Google/DeepL only, safe clipboard, Box 0 safe) + Q-12 dynamic episode window title."""

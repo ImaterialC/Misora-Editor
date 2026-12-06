@@ -1,0 +1,769 @@
+"""PA-01 UI layout helpers.
+
+Pure presentation helpers only. This module deliberately has no dependency on
+MisoraApp or the legacy host module.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from assets.icon import get_icon, get_pa01_icon
+from ui.theme_utils import HEX_COLOR_RE, best_contrast_fg, wcag_relative_luminance
+
+PA01_NARROW_WIDTH = 1000
+PA01_COMPACT_TOOLBAR_WIDTH = 760
+BOX0_SUMMARY_MAX_DIGITS = 57
+BOX0_SUMMARY_MAX_LINES = 5
+_PLAIN_NGUI_TAG_RE = re.compile(r"\[/?[^\]]+\]")
+
+
+def set_tooltip_text(widget: Any, tip_text: str) -> None:
+    """Update a widget's ToolTip via set_text(), falling back to .text for test doubles."""
+    tooltip = getattr(widget, "_tooltip", None)
+    if tooltip is None:
+        return
+    setter = getattr(tooltip, "set_text", None)
+    if callable(setter):
+        setter(tip_text)
+    else:
+        tooltip.text = tip_text
+
+
+def _is_light_color_or_app(app: Any, bg_hex: Optional[str] = None) -> bool:
+    if isinstance(bg_hex, str) and HEX_COLOR_RE.match(bg_hex):
+        return wcag_relative_luminance(bg_hex) >= 0.179
+    fn = getattr(app, "_is_light_theme", None)
+    if callable(fn):
+        try:
+            return bool(fn())
+        except Exception:
+            pass
+    theme = getattr(app, "theme", {}) or {}
+    return wcag_relative_luminance(str(theme.get("bg_panel", "#ffffff"))) >= 0.179
+
+
+def load_pa01_icon(
+    app: Any,
+    name: str,
+    bg_hex: Optional[str] = None,
+    size: Tuple[int, int] = (16, 16),
+) -> Any:
+    """Load a theme/background-contrast-aware PA-01 vector icon via app.get_icon when present."""
+    is_light = _is_light_color_or_app(app, bg_hex)
+    variant = "light" if is_light else "dark"
+    getter = getattr(app, "get_icon", None)
+    if callable(getter):
+        return getter(f"pa01/{variant}/{name}", size, dpi_aware=True)
+    return get_pa01_icon(name, is_light=is_light, size=size, master=app, dpi_aware=True)
+
+
+def sync_select_box_placement(app: Any) -> None:
+    """Place the always-active current-box selector in the ruler gutter or fallback strip."""
+    canvas = getattr(app, "ruler_clean", None)
+    item_id = getattr(app, "_pa01_select_box_canvas_item", None)
+    fallback = getattr(app, "selection_fallback_strip", None)
+    if canvas is None or item_id is None or fallback is None:
+        return
+    try:
+        if not canvas.winfo_exists() or not fallback.winfo_exists():
+            return
+        continuous = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+        box0_active = bool(getattr(app, "is_box0_active", False))
+        use_gutter_corner = (
+            bool(getattr(app, "show_line_numbers", False))
+            and bool(getattr(app, "show_column_ruler", False))
+            and not box0_active
+            and not continuous
+        )
+        needs_fallback = not continuous and not use_gutter_corner
+        canvas.itemconfigure(item_id, state="normal" if use_gutter_corner else "hidden")
+        if not needs_fallback:
+            fallback.pack_forget()
+        elif fallback.winfo_manager() != "pack":
+            anchor = (
+                getattr(app, "panel_box0_metadata", None)
+                if box0_active
+                else getattr(app, "clean_editor_row", None)
+            )
+            if anchor is not None and anchor.winfo_exists() and anchor.winfo_manager() == "pack":
+                fallback.pack(fill="x", before=anchor, padx=(0, 2), pady=(0, 2))
+            else:
+                fallback.pack(fill="x", padx=(0, 2), pady=(0, 2))
+    except Exception:
+        # Layout refresh is best-effort during widget construction/teardown.
+        return
+
+
+def format_box_counter_text(
+    box_idx: int,
+    total_boxes: int,
+    is_box0: bool = False,
+    compact: bool = False,
+) -> str:
+    """Return fixed-capsule center text: 'Meta' on Box 0, 'Box X / N' wide, 'X/N' compact."""
+    if is_box0:
+        return "Meta"
+    if total_boxes <= 0:
+        return "0/0" if compact else "Box 0 / 0"
+    return f"{box_idx + 1}/{total_boxes}" if compact else f"Box {box_idx + 1} / {total_boxes}"
+
+
+def sync_pa01_nav_capsule(
+    app: Any,
+    box_idx: Optional[int] = None,
+    total_boxes: Optional[int] = None,
+    is_box0: Optional[bool] = None,
+) -> None:
+    """Synchronize the segmented Row-1 nav capsule label and stationary fixed width (always full text)."""
+    if box_idx is not None:
+        app._pa01_nav_state = (int(box_idx), int(total_boxes or 0), bool(is_box0))
+    b_idx, total, box0 = getattr(app, "_pa01_nav_state", (0, 0, False))
+    lbl = getattr(app, "lbl_box_counter", None)
+    if lbl is not None:
+        try:
+            if lbl.winfo_exists():
+                lbl.configure(
+                    text=format_box_counter_text(b_idx, total, is_box0=box0, compact=False),
+                    width=11,
+                    anchor="center",
+                )
+        except Exception:
+            pass
+
+
+def sync_pa01_footer_labels(app: Any, width: Optional[int] = None) -> bool:
+    """Shorten footer labels below PA01_COMPACT_TOOLBAR_WIDTH and restore full labels when wide."""
+    try:
+        measured = int(width if width is not None else app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured <= 1:
+        return bool(getattr(app, "_pa01_compact_mode", False))
+    compact = measured < PA01_COMPACT_TOOLBAR_WIDTH
+    footer_specs = (
+        ("cb_sync_xuat", "Also update matching XUAT .txt dictionary on Save", "Sync XUAT"),
+        ("btn_revert", " Revert Box", "Revert"),
+        ("btn_save", " Save File / Patch Bundle (Ctrl+Shift+S)", "Save / Patch"),
+    )
+    for attr_name, default_wide, default_compact in footer_specs:
+        widget = getattr(app, attr_name, None)
+        if widget is None:
+            continue
+        try:
+            if not widget.winfo_exists():
+                continue
+            wide_lbl = str(getattr(widget, "_pa01_wide_label", default_wide) or default_wide)
+            compact_lbl = str(getattr(widget, "_pa01_compact_label", default_compact) or default_compact)
+            widget.configure(text=compact_lbl if compact else wide_lbl)
+        except Exception:
+            continue
+    return compact
+
+
+def apply_pa01_adaptive_controls(app: Any, width: Optional[int] = None) -> bool:
+    """Switch Row 3/Row 4 ribbon actions and footer between labeled and compact presentations."""
+    try:
+        measured = int(width if width is not None else app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured <= 1:
+        return bool(getattr(app, "_pa01_compact_mode", False))
+    compact = measured < PA01_COMPACT_TOOLBAR_WIDTH
+    app._pa01_compact_mode = compact
+    adaptive_widgets = []
+    for name in getattr(app, "_pa01_adaptive_button_names", ()):
+        widget = getattr(app, name, None)
+        if widget is not None:
+            adaptive_widgets.append(widget)
+    format_buttons = getattr(app, "btn_format_buttons", {})
+    if isinstance(format_buttons, dict):
+        adaptive_widgets.extend(format_buttons.values())
+
+    for widget in adaptive_widgets:
+        try:
+            if not widget.winfo_exists():
+                continue
+            if not hasattr(widget, "_pa01_wide_label"):
+                widget._pa01_wide_label = str(widget.cget("text") or "")
+            label = str(getattr(widget, "_pa01_wide_label", "") or "")
+            fallback = getattr(widget, "_pa01_compact_label", label[:1] or "•")
+            has_image = bool(str(widget.cget("image") or ""))
+            compact_width = int(getattr(widget, "_pa01_compact_width", max(2, min(3, len(fallback)))))
+            widget_class = str(widget.winfo_class()) if hasattr(widget, "winfo_class") else ""
+            classic_image_widget = widget_class in {"Button", "Checkbutton"} and has_image
+            tier_pady = int(getattr(widget, "_pa01_pady", 0) or 0)
+            # Tk classic Button/Checkbutton switch width to PIXELS when an image is set.
+            # Never pass character-count widths (2..N) to those image-bearing controls.
+            if classic_image_widget:
+                image_pixel_width = 0
+                image_pixel_height = 0
+                try:
+                    img_name = str(widget.cget("image"))
+                    image_pixel_width = int(widget.tk.call("image", "width", img_name))
+                    image_pixel_height = int(widget.tk.call("image", "height", img_name))
+                except Exception:
+                    pass
+                min_px_w = 26 if (tier_pady >= 4 or tier_pady == 0) else 24
+                min_px_h = 24 if tier_pady >= 4 else 20
+                pixel_width = max(min_px_w, image_pixel_width + 8) if compact else 0
+                pixel_height = max(min_px_h, image_pixel_height + 2 * tier_pady) if compact else 0
+            else:
+                # ttk always uses text units; classic text-only controls also use character units.
+                pixel_width = compact_width if compact else max(0, len(label) + 2)
+                pixel_height = 0
+            wide_compound = getattr(widget, "_pa01_compound", "left")
+            wide_padx = getattr(widget, "_pa01_wide_padx", 2)
+            compact_padx = int(getattr(widget, "_pa01_compact_padx", 0) or 0)
+            options = {
+                "text": fallback if compact and not has_image else ("" if compact else label),
+                "compound": "none" if compact else wide_compound,
+                "width": pixel_width,
+            }
+            if widget_class not in {"TButton", "TCheckbutton"}:
+                options.update({"padx": compact_padx if compact else wide_padx, "pady": tier_pady})
+                if classic_image_widget:
+                    options["height"] = pixel_height
+            widget.configure(**options)
+            min_sq_px = int(getattr(widget, "_pa01_min_compact_px", 0) or 0)
+            if compact and not classic_image_widget and min_sq_px > 0 and hasattr(widget, "winfo_reqwidth"):
+                req_w = int(widget.winfo_reqwidth())
+                req_h = int(widget.winfo_reqheight())
+                target_sq = max(min_sq_px, req_h)
+                if req_w < target_sq:
+                    extra_padx = compact_padx + ((target_sq - req_w + 1) // 2)
+                    widget.configure(padx=extra_padx)
+        except Exception:
+            continue
+
+    sync_pa01_view_segments(app)
+    sync_pa01_preview_button(app)
+    sync_pa01_nav_capsule(app)
+    sync_pa01_box_select_toggle(app)
+    sync_pa01_footer_labels(app, measured)
+    return compact
+
+
+def sync_pa01_header_grid(app: Any, width: Optional[int] = None) -> bool:
+    """Use equal side tracks on wide headers and relax them at snap widths to prevent collisions."""
+    header = getattr(app, "gd_header", None)
+    if header is None:
+        return False
+    try:
+        measured = int(width if width is not None else app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured <= 1:
+        return False
+    uniform = "hdr_side" if measured >= PA01_NARROW_WIDTH else ""
+    try:
+        if not header.winfo_exists():
+            return False
+        header.grid_columnconfigure(0, weight=1, uniform=uniform)
+        header.grid_columnconfigure(1, weight=0, uniform="")
+        header.grid_columnconfigure(2, weight=1, uniform=uniform)
+    except Exception:
+        return False
+    app._pa01_header_uniform = bool(uniform)
+    return bool(uniform)
+
+
+def select_active_editor_text(app: Any) -> None:
+    """Select the full contents of the currently active editor widget."""
+    try:
+        widget = app._get_active_text_widget()
+    except Exception:
+        widget = getattr(app, "txt_dialogue", None)
+    if widget is None:
+        return
+    try:
+        if not widget.winfo_exists():
+            return
+        widget.focus_set()
+        if hasattr(widget, "tag_add"):
+            widget.tag_add("sel", "1.0", "end-1c")
+            widget.mark_set("insert", "end-1c")
+            widget.see("insert")
+        elif hasattr(widget, "selection_range"):
+            widget.selection_range(0, "end")
+            widget.icursor("end")
+    except Exception:
+        return
+
+
+def apply_pa01_responsive_panels(app: Any, width: Optional[int] = None) -> bool:
+    """Collapse docked navigation into side rails below the PA-01 snap threshold."""
+    try:
+        measured = int(width if width is not None else app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured <= 1:
+        return bool(getattr(app, "_pa01_narrow_mode", False))
+    narrow = measured < PA01_NARROW_WIDTH
+    previous = getattr(app, "_pa01_narrow_mode", None)
+    if previous is narrow:
+        return narrow
+
+    if narrow:
+        app._pa01_restore_left_on_wide = not bool(getattr(app, "_dock_collapsed", False))
+        app._pa01_restore_right_on_wide = bool(getattr(app, "_side_drawer_visible", False))
+        app._pa01_restore_right_tab = getattr(app, "_side_drawer_tab", "mtl")
+        if app._pa01_restore_left_on_wide and hasattr(app, "_set_left_panel_visible"):
+            app._set_left_panel_visible(False)
+        if app._pa01_restore_right_on_wide and hasattr(app, "_close_side_drawer"):
+            app._close_side_drawer()
+        right_rail = getattr(app, "right_rail", None)
+        if right_rail is not None and right_rail.winfo_exists() and right_rail.winfo_manager() != "pack":
+            v_paned = getattr(app, "v_paned", None)
+            if v_paned is not None and getattr(v_paned, "winfo_exists", lambda: False)() and v_paned.winfo_manager() == "pack":
+                right_rail.pack(side="right", fill="y", padx=(0, 2), pady=(2, 2), before=v_paned)
+            else:
+                right_rail.pack(side="right", fill="y", padx=(0, 2), pady=(2, 2))
+    else:
+        right_rail = getattr(app, "right_rail", None)
+        if right_rail is not None:
+            try:
+                right_rail.pack_forget()
+            except Exception:
+                pass
+        if getattr(app, "_pa01_restore_left_on_wide", False) and bool(getattr(app, "_dock_collapsed", False)):
+            if hasattr(app, "_set_left_panel_visible"):
+                app._set_left_panel_visible(True)
+        if getattr(app, "_pa01_restore_right_on_wide", False):
+            try:
+                app._open_side_drawer(getattr(app, "_pa01_restore_right_tab", "mtl"))
+            except Exception:
+                pass
+        app._pa01_restore_left_on_wide = False
+        app._pa01_restore_right_on_wide = False
+
+    app._pa01_narrow_mode = narrow
+    return narrow
+
+
+def update_voice_cue_badge(app: Any, voice_cue: Any, segment_count: int) -> None:
+    """Render a compact speaker-icon voice-cue badge and retain the full value in its tooltip."""
+    raw_cue = str(voice_cue or "").strip()
+    segment_suffix = f" ({segment_count} segs)" if segment_count > 1 else ""
+    label = getattr(app, "lbl_voice_cue", None)
+    ico = None
+    if raw_cue or segment_count > 1:
+        theme = getattr(app, "theme", {}) or {}
+        if label is not None and getattr(label, "_pa01_uses_vector_icon", False):
+            ico = load_pa01_icon(app, "voice_cue", bg_hex=str(theme.get("bg_panel", "#ffffff")))
+    if raw_cue:
+        available = max(8, 27 - len(segment_suffix))
+        shown = raw_cue if len(raw_cue) <= available else raw_cue[: max(1, available - 1)] + "…"
+        display = f" {shown}{segment_suffix}" if ico is not None else f"🔊 {shown}{segment_suffix}"
+        tip_text = f"Voice Cue — {raw_cue}{segment_suffix}"
+    elif segment_count > 1:
+        display = f" {segment_suffix.strip()}" if ico is not None else f"🔊{segment_suffix}"
+        tip_text = f"Voice Cue — No voice command; {segment_count} text segments"
+    else:
+        display = ""
+        tip_text = "Voice Cue — No voice command"
+    try:
+        if label is not None and label.winfo_exists():
+            if ico is not None:
+                label.config(text=display, image=ico, compound="left")
+                label._pa01_icon_ref = ico
+            elif getattr(label, "_pa01_uses_vector_icon", False):
+                label.config(text=display, image="", compound="none")
+            else:
+                label.config(text=display)
+            set_tooltip_text(label, tip_text)
+        badge = getattr(app, "lbl_segs_badge", None)
+        if badge is not None and badge.winfo_exists():
+            badge.config(text="")
+    except Exception:
+        pass
+    sync_select_box_placement(app)
+
+
+def get_pa01_box_cluster_palette(
+    theme: Optional[Dict[str, str]] = None,
+    is_light: Optional[bool] = None,
+) -> Dict[str, str]:
+    """Return light/dark theme-aware soft lavender Box-cluster colors with WCAG-safe button foreground."""
+    theme_map = theme or {}
+    if is_light is None:
+        is_light = wcag_relative_luminance(str(theme_map.get("bg_panel", "#ffffff"))) >= 0.179
+    if is_light:
+        cluster_bg = "#ede4fa"
+        cluster_border = "#b8a6d4"
+        btn_bg = "#e4d7f7"
+        btn_hover = "#d7c4f2"
+    else:
+        cluster_bg = "#2a213b"
+        cluster_border = "#634b8a"
+        btn_bg = "#35294c"
+        btn_hover = "#443561"
+    fg_dark = str(theme_map.get("fg_text", "#14141a"))
+    return {
+        "cluster_bg": cluster_bg,
+        "cluster_border": cluster_border,
+        "cluster_fg": best_contrast_fg(cluster_bg, fg_dark, "#ffffff"),
+        "btn_bg": btn_bg,
+        "btn_hover": btn_hover,
+        "btn_fg": best_contrast_fg(btn_bg, fg_dark, "#ffffff"),
+    }
+
+
+def sync_pa01_view_segments(app: Any) -> None:
+    """Sync the single Dialogue <-> All Script toggle switch button (always keeps text label)."""
+    theme = getattr(app, "theme", {}) or {}
+    selected_bg = "#4b2e68"
+    selected_fg = "#ffffff"
+    normal_bg = str(theme.get("bg_editor", "#f5f5f5"))
+    normal_fg = str(theme.get("fg_text", "#202020"))
+    selected = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+
+    bg = selected_bg if selected else normal_bg
+    fg = selected_fg if selected else normal_fg
+    label = "All Script" if selected else "Dialogue"
+    icon_name = "mode_all_script" if selected else "mode_dialogue"
+
+    seen: set[int] = set()
+    for name in ("cb_cont", "cb_dialogue_mode"):
+        widget = getattr(app, name, None)
+        if widget is None or id(widget) in seen:
+            continue
+        seen.add(id(widget))
+        try:
+            if not widget.winfo_exists():
+                continue
+            ico = load_pa01_icon(app, icon_name, bg_hex=bg, size=(18, 18))
+            kwargs: Dict[str, Any] = {
+                "bg": bg,
+                "fg": fg,
+                "activebackground": bg,
+                "activeforeground": fg,
+                "selectcolor": bg,
+                "disabledforeground": fg,
+                "relief": "flat",
+                "bd": 0,
+                "text": label,
+                "width": 0,
+                "padx": 6,
+                "pady": 5,
+            }
+            if ico is not None:
+                kwargs["image"] = ico
+                kwargs["compound"] = "left"
+                widget._pa01_icon_ref = ico
+                if name == "cb_cont":
+                    app.ico_all_script = ico
+            elif hasattr(widget, "cget") and str(widget.cget("image") or ""):
+                kwargs["compound"] = "left"
+            widget.configure(**kwargs)
+        except Exception:
+            continue
+
+
+def sync_pa01_preview_button(app: Any) -> None:
+    """Sync the frameless Preview toggle button (always keeps 'Preview' text label)."""
+    widget = getattr(app, "cb_compiled", None)
+    if widget is None:
+        return
+    try:
+        if not widget.winfo_exists():
+            return
+    except Exception:
+        return
+    theme = getattr(app, "theme", {}) or {}
+    is_cont = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+    is_on = bool(getattr(getattr(app, "var_preview_compiled", None), "get", lambda: False)()) and not is_cont
+
+    bg = str(theme.get("highlight_bg", "#e8dbfa")) if is_on else str(theme.get("bg_panel", "#ffffff"))
+    fg = best_contrast_fg(bg, str(theme.get("fg_text", "#221833")), "#ffffff")
+    dis_fg = str(theme.get("fg_muted", "#6b5a88"))
+    ico = load_pa01_icon(app, "preview_on" if is_on else "preview_off", bg_hex=bg, size=(18, 18))
+
+    kwargs: Dict[str, Any] = {
+        "bg": bg,
+        "fg": fg,
+        "activebackground": str(theme.get("highlight_bg", bg)),
+        "activeforeground": fg,
+        "selectcolor": bg,
+        "disabledforeground": dis_fg,
+        "relief": "flat",
+        "bd": 0,
+        "highlightthickness": 0,
+        "text": "Preview",
+        "width": 0,
+        "padx": 6,
+        "pady": 5,
+    }
+    if ico is not None:
+        kwargs["image"] = ico
+        kwargs["compound"] = "left"
+        widget._pa01_icon_ref = ico
+        app.ico_preview = ico
+    try:
+        widget.configure(**kwargs)
+    except Exception:
+        pass
+
+
+def get_pa01_select_state(app: Any) -> Tuple[str, int, int]:
+    """Return ('none'|'partial'|'all', selected_count, total_selectable_count) including Meta/Box 0."""
+    doc = getattr(app, "current_doc", None)
+    selectable: set[int] = set()
+    if doc is not None:
+        boxes = getattr(doc, "boxes", None) or ()
+        selectable.update(range(len(boxes)))
+        has_meta = getattr(doc, "has_metadata", None)
+        if callable(has_meta) and has_meta():
+            selectable.add(-1)
+    raw_selected = getattr(app, "_selected_boxes", set()) or set()
+    selected = set(raw_selected) & selectable
+    total = len(selectable)
+    count = len(selected)
+    if total == 0 or count == 0:
+        return ("none", count, total)
+    if count >= total:
+        return ("all", count, total)
+    return ("partial", count, total)
+
+
+def sync_pa01_box_select_toggle(app: Any) -> None:
+    """Update the Row-3 3-mode Select Toggle button icon and DEC-04 tooltip."""
+    btn = getattr(app, "btn_box_select_toggle", None)
+    if btn is None:
+        return
+    try:
+        if not btn.winfo_exists():
+            return
+    except Exception:
+        return
+    state, count, total = get_pa01_select_state(app)
+    theme = getattr(app, "theme", {}) or {}
+    box_pal = get_pa01_box_cluster_palette(theme)
+    icon_name = {
+        "none": "box_sel_none",
+        "partial": "box_sel_partial",
+        "all": "box_sel_all",
+    }[state]
+    ico = load_pa01_icon(app, icon_name, bg_hex=box_pal["btn_bg"])
+    compact = bool(getattr(app, "_pa01_compact_mode", False))
+    kwargs: Dict[str, Any] = {
+        "text": "" if compact else "Select",
+        "compound": "none" if compact else ("left" if ico is not None else "none"),
+    }
+    if ico is not None:
+        kwargs["image"] = ico
+        btn._pa01_icon_ref = ico
+    try:
+        btn.configure(**kwargs)
+    except Exception:
+        pass
+
+    if state == "all":
+        tip = f"Deselect All Dialogue Boxes — All {total}/{total} dialogue boxes selected"
+    elif state == "partial":
+        tip = f"Some selected — {count}/{total} dialogue boxes selected (click to select all dialogue boxes)"
+    else:
+        tip = "Select All Dialogue Boxes — 0 selected"
+    set_tooltip_text(btn, tip)
+
+
+def toggle_pa01_box_selection(app: Any) -> None:
+    """Click handler for the Row-3 3-mode Select Toggle (None/Some -> Select All; All -> Deselect)."""
+    state, _count, total = get_pa01_select_state(app)
+    if total == 0:
+        if hasattr(app, "show_toast"):
+            app.show_toast("No story document loaded")
+        return
+    if state == "all":
+        app._on_deselect_all_boxes()
+    else:
+        app._on_select_all_boxes()
+
+
+def refresh_pa01_theme_icons(app: Any) -> None:
+    """Re-bind light/dark PA-01 vector icons and 1px dividers after a theme switch."""
+    theme = getattr(app, "theme", {}) or {}
+    is_light = _is_light_color_or_app(app)
+    box_pal = get_pa01_box_cluster_palette(theme, is_light=is_light)
+    border_col = str(theme.get("border", "#d4c4ec"))
+
+    for sep in getattr(app, "_pa01_dividers", ()):
+        try:
+            if sep is not None and sep.winfo_exists():
+                sep_bg = box_pal["cluster_border"] if getattr(sep, "_pa01_is_box_sep", False) else border_col
+                sep.configure(bg=sep_bg)
+        except Exception:
+            pass
+
+    dark_p = not is_light
+    try:
+        r_btn_bg = app._shift_hex(theme["bg_panel"], 10 if dark_p else -8)
+    except Exception:
+        r_btn_bg = str(theme.get("bg_editor", "#f5f5f5"))
+
+    row1_bindings = (
+        ("btn_prev", "nav_prev", r_btn_bg, "ico_prev"),
+        ("btn_next", "nav_next", r_btn_bg, "ico_next"),
+    )
+    for attr_name, icon_name, bg_hex, ico_attr in row1_bindings:
+        widget = getattr(app, attr_name, None)
+        if widget is None:
+            continue
+        try:
+            if not widget.winfo_exists():
+                continue
+            ico = load_pa01_icon(app, icon_name, bg_hex=bg_hex, size=(18, 18))
+            if ico is not None:
+                widget.configure(image=ico)
+                widget._pa01_icon_ref = ico
+                setattr(app, ico_attr, ico)
+        except Exception:
+            continue
+
+    icon_bindings = (
+        ("btn_sel_story", "text_select_all", r_btn_bg, "ico_sel_story"),
+        ("btn_cut", "text_cut", r_btn_bg, "ico_cut"),
+        ("btn_copy", "text_copy", r_btn_bg, "ico_copy"),
+        ("btn_paste", "text_paste", r_btn_bg, "ico_paste"),
+        ("btn_box_cut", "box_cut", box_pal["btn_bg"], "ico_box_cut"),
+        ("btn_box_copy", "box_copy", box_pal["btn_bg"], "ico_box_copy"),
+        ("btn_box_insert", "box_insert", box_pal["btn_bg"], "ico_box_insert"),
+        ("btn_box_replace", "box_replace", box_pal["btn_bg"], "ico_box_replace"),
+        ("btn_ribbon_undo", "undo", r_btn_bg, "ico_undo"),
+        ("btn_ribbon_redo", "redo", r_btn_bg, "ico_redo"),
+        ("btn_player", "player", r_btn_bg, "ico_player"),
+        ("btn_color", "palette", r_btn_bg, "ico_palette"),
+        ("btn_grad", "grad", r_btn_bg, "ico_grad"),
+        ("btn_ruby", "ruby", r_btn_bg, "ico_ruby"),
+    )
+    for attr_name, icon_name, bg_hex, ico_attr in icon_bindings:
+        widget = getattr(app, attr_name, None)
+        if widget is None:
+            continue
+        try:
+            if not widget.winfo_exists():
+                continue
+            ico = load_pa01_icon(app, icon_name, bg_hex=bg_hex)
+            if ico is not None:
+                widget.configure(image=ico)
+                widget._pa01_icon_ref = ico
+                setattr(app, ico_attr, ico)
+        except Exception:
+            continue
+
+    format_buttons = getattr(app, "btn_format_buttons", {}) or {}
+    if isinstance(format_buttons, dict):
+        for fmt_key, icon_name, ico_attr in (
+            ("Sub", "fmt_sub", "ico_fmt_sub"),
+            ("Sup", "fmt_sup", "ico_fmt_sup"),
+        ):
+            fmt_btn = format_buttons.get(fmt_key)
+            if fmt_btn is None:
+                continue
+            try:
+                if not fmt_btn.winfo_exists():
+                    continue
+                ico = load_pa01_icon(app, icon_name, bg_hex=r_btn_bg)
+                if ico is not None:
+                    fmt_btn.configure(image=ico)
+                    fmt_btn._pa01_icon_ref = ico
+                    setattr(app, ico_attr, ico)
+            except Exception:
+                continue
+
+    # Lock button
+    btn_lock = getattr(app, "btn_lock_box", None)
+    if btn_lock is not None:
+        try:
+            if btn_lock.winfo_exists():
+                is_locked = False
+                if getattr(app, "current_doc", None) and not getattr(app, "is_box0_active", False):
+                    is_locked = getattr(app, "current_box_idx", -1) in getattr(app, "_locked_boxes", set())
+                lock_bg = str(btn_lock.cget("bg") or theme.get("bg_panel", "#ffffff"))
+                ico_lock = load_pa01_icon(app, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg, size=(18, 18))
+                if ico_lock is not None:
+                    btn_lock.configure(image=ico_lock, compound="none")
+                    btn_lock._pa01_icon_ref = ico_lock
+        except Exception:
+            pass
+
+    # Pin button (legacy red pin)
+    btn_pin = getattr(app, "btn_pin_speaker", None)
+    if btn_pin is not None:
+        try:
+            if btn_pin.winfo_exists():
+                getter = getattr(app, "get_icon", None)
+                ico_pin = (
+                    getter("pin", (16, 16), dpi_aware=True)
+                    if callable(getter)
+                    else get_icon("pin", (16, 16), master=app, dpi_aware=True)
+                )
+                if ico_pin is not None:
+                    btn_pin.configure(image=ico_pin, compound="none")
+                    btn_pin._pa01_icon_ref = ico_pin
+                    app.ico_pin = ico_pin
+        except Exception:
+            pass
+
+    # Swatch button neutral bg (preserves active swatch color!)
+    swatch = getattr(app, "btn_ribbon_swatch", None)
+    if swatch is not None:
+        try:
+            if swatch.winfo_exists():
+                active_col = getattr(app, "_active_ngui_color", "#ffffff")
+                swatch.configure(bg=active_col, activebackground=active_col)
+        except Exception:
+            pass
+
+    sync_pa01_view_segments(app)
+    sync_pa01_preview_button(app)
+    sync_pa01_box_select_toggle(app)
+
+
+def measure_box0_summary_metrics(
+    text: str,
+    measure_fn: Any,
+    ref_54d_w: int,
+) -> Tuple[int, int, bool]:
+    """Measure Box 0 Synopsis / Summary against verified 57d x 5L advisory capacity."""
+    digit_w = max(1e-6, float(ref_54d_w) / 54.0)
+    safe_57d_w = float(BOX0_SUMMARY_MAX_DIGITS) * digit_w
+    cleaned = _PLAIN_NGUI_TAG_RE.sub("", text or "")
+    paragraphs = cleaned.split("\n") if cleaned else [""]
+
+    visual_widths: List[int] = []
+    for para in paragraphs:
+        if not para:
+            visual_widths.append(0)
+            continue
+        words = para.split(" ")
+        cur = ""
+        for word in words:
+            candidate = word if not cur else f"{cur} {word}"
+            cand_w = int(measure_fn(candidate))
+            if cand_w <= safe_57d_w:
+                cur = candidate
+            else:
+                if cur:
+                    visual_widths.append(int(measure_fn(cur)))
+                    cur = ""
+                # Handle a single long token wider than 57d by character splitting
+                if int(measure_fn(word)) <= safe_57d_w:
+                    cur = word
+                else:
+                    chunk = ""
+                    for ch in word:
+                        if chunk and int(measure_fn(chunk + ch)) > safe_57d_w:
+                            visual_widths.append(int(measure_fn(chunk)))
+                            chunk = ch
+                        else:
+                            chunk += ch
+                    cur = chunk
+        if cur or not words:
+            visual_widths.append(int(measure_fn(cur)))
+
+    line_count = max(1, len(visual_widths))
+    max_px = max(visual_widths, default=0)
+    d_equiv = int(round(max_px / digit_w))
+    is_overflow = (line_count > BOX0_SUMMARY_MAX_LINES) or (max_px > safe_57d_w)
+    return (d_equiv, line_count, is_overflow)
