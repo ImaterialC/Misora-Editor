@@ -202,6 +202,7 @@ from ui.mixins.all_script_view import AllScriptViewMixin, _AllScriptPoolCard, _A
 from ui.mixins.shell_integration import ShellIntegrationMixin
 from ui.mixins.mtl_drawer import MtlDrawerMixin
 from ui.mixins.search_replace import SearchReplaceMixin
+from ui.pa01_layout import sync_select_box_placement, update_voice_cue_badge
 
 _ORIG_TRANSLATE_ASYNC = translate_async
 
@@ -2746,6 +2747,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self.gd_inner.update_idletasks()
             self._sync_gd_scroll_bounds()
         self._redraw_pixel_rulers()
+        sync_select_box_placement(self)
         self.show_toast(f"Line numbers {'enabled' if visible else 'hidden'}")
         self._save_user_prefs(silent=True)
 
@@ -2778,6 +2780,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self._sync_gd_scroll_bounds()
         if visible:
             self._redraw_pixel_rulers()
+        sync_select_box_placement(self)
         self.show_toast(f"Column ruler {'enabled' if visible else 'hidden'}")
         self._save_user_prefs(silent=True)
 
@@ -4400,7 +4403,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self._clear_card_registry()  # S4: prune stale card refs on plain-text / empty state
             self.speaker_var.set("")
             self.lbl_box_counter.config(text="Box: 0 / 0")
-            self.lbl_voice_cue.config(text="")
+            update_voice_cue_badge(self, "", 0)
 
             self.txt_dialogue.config(state="normal")
             self.txt_dialogue.delete("1.0", tk.END)
@@ -4441,7 +4444,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self._clear_hidden_box0_widgets()
             self._hide_dialogue_preview_and_restore_editor()
             self.speaker_var.set("")
-            self.lbl_voice_cue.config(text="")
+            update_voice_cue_badge(self, "", 0)
             self.txt_dialogue.config(state="normal")
             self.txt_dialogue.delete("1.0", tk.END)
             self.txt_continuous.config(state="normal")
@@ -4469,7 +4472,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 if hasattr(self, "btn_speaker_dropdown"):
                     self.btn_speaker_dropdown.config(state="disabled")
                 self.lbl_box_counter.config(text=f"Box: 0 / {total_boxes} (Story Metadata)")
-                self.lbl_voice_cue.config(text="")
+                update_voice_cue_badge(self, "", 0)
                 if hasattr(self, "btn_prev"):
                     self.btn_prev.config(state="disabled")
                 if hasattr(self, "btn_next"):
@@ -4529,9 +4532,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         self._speaker_ac_user_typed = False
         self.lbl_box_counter.config(text=f"Box: {self.current_box_idx + 1} / {total_boxes}")
         if hasattr(self, "lbl_voice_cue"):
-            self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
+            update_voice_cue_badge(self, box.voice_cue, len(box.segs))
         if hasattr(self, "lbl_segs_badge"):
-            self.lbl_segs_badge.config(text=f"{len(box.segs)} segs" if len(box.segs) > 1 else "")
+            self.lbl_segs_badge.config(text="")
 
         if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
             is_locked = self.current_box_idx in self._locked_boxes
@@ -5272,7 +5275,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             if hasattr(self, "btn_speaker_dropdown"):
                 self.btn_speaker_dropdown.config(state="disabled")
             self.lbl_box_counter.config(text=f"Box: 0 / {total} (Story Metadata)")
-            self.lbl_voice_cue.config(text="")
+            update_voice_cue_badge(self, "", 0)
             if hasattr(self, "btn_prev"):
                 self.btn_prev.config(state="disabled")
             if hasattr(self, "btn_next"):
@@ -5287,9 +5290,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self._speaker_ac_user_typed = False
             self.lbl_box_counter.config(text=f"Box: {box_idx + 1} / {total}")
             if hasattr(self, "lbl_voice_cue"):
-                self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
+                update_voice_cue_badge(self, box.voice_cue, len(box.segs))
             if hasattr(self, "lbl_segs_badge"):
-                self.lbl_segs_badge.config(text=f"{len(box.segs)} segs" if len(box.segs) > 1 else "")
+                self.lbl_segs_badge.config(text="")
             if hasattr(self, "btn_prev"):
                 can_prev = (box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
                 self.btn_prev.config(state="normal" if can_prev else "disabled")
@@ -5660,9 +5663,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         if hasattr(self, "lbl_box_counter"):
             self.lbl_box_counter.config(text=f"Box: {self.current_box_idx + 1} / {total}")
         if hasattr(self, "lbl_voice_cue"):
-            self.lbl_voice_cue.config(text=f"Voice Cue: {box.voice_cue}" if box.voice_cue else "")
+            update_voice_cue_badge(self, box.voice_cue, len(box.segs))
         if hasattr(self, "lbl_segs_badge"):
-            self.lbl_segs_badge.config(text=f"{len(box.segs)} segs" if len(box.segs) > 1 else "")
+            self.lbl_segs_badge.config(text="")
         self._update_dialogue_select_box_ui()
 
         if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists() and not self.var_continuous_view.get():

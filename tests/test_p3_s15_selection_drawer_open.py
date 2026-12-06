@@ -107,8 +107,11 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
             "cb_dialogue_select must be visible in Dialogue view when Select Box mode is active"
         )
         cb_text = self.app.cb_dialogue_select.cget("text")
-        self.assertIn("Select Box #1", cb_text)
-        self.assertIn("0 selected", cb_text)
+        if getattr(self.app, "_pa01_compact_mode", False):
+            self.assertEqual(cb_text, "Box")
+        else:
+            self.assertIn("Select Box #1", cb_text)
+            self.assertIn("0 selected", cb_text)
 
         # Check Box 1
         self.app.var_dialogue_box_sel.set(True)
@@ -121,8 +124,11 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         self.app.update()
 
         cb_text3 = self.app.cb_dialogue_select.cget("text")
-        self.assertIn("Select Box #3", cb_text3)
-        self.assertIn("1 selected", cb_text3)
+        if getattr(self.app, "_pa01_compact_mode", False):
+            self.assertEqual(cb_text3, "Box")
+        else:
+            self.assertIn("Select Box #3", cb_text3)
+            self.assertIn("1 selected", cb_text3)
 
         # Check Box 3
         self.app.var_dialogue_box_sel.set(True)

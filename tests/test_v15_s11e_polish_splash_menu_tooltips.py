@@ -581,8 +581,8 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
             finally:
                 dlg_fb._on_close()
 
-    def test_probe_6_q16_main_menu_inventory_and_ngui_glossary_dedup(self) -> None:
-        """[Probe 6 — Q-16] Top-level NGUI Glossary & duplicate glossary/customize menu entries removed; actions preserved."""
+    def test_probe_6_pa01_six_item_menu_inventory_and_live_routing(self) -> None:
+        """PA-01: exact six-item menubar, existing command routing, and omitted future controls."""
         menubar = self.app.nametowidget(self.app.cget("menu"))
         top_cascades: dict[str, tk.Menu] = {}
         top_labels: list[str] = []
@@ -594,31 +594,76 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
                     top_labels.append(lbl)
                     top_cascades[lbl] = self.app.nametowidget(menubar.entrycget(i, "menu"))
 
-        self.assertNotIn("NGUI Glossary", top_labels)
-        self.assertEqual(
-            top_labels,
-            ["File", "Edit", "View", "Tools", "Search", "Customize", "Folders & Files", "Translator", "Datamine", "Debug", "Help"],
-        )
+        self.assertEqual(top_labels, ["File", "Edit", "View", "Tools", "Options", "Help"])
+        self.assertNotIn("Search", top_labels)
+        self.assertNotIn("Datamine", top_labels)
+        self.assertNotIn("Customize", top_labels)
+        self.assertNotIn("Debug", top_labels)
 
-        # Edit keeps Reset Color Tag ([-])
         edit_labels = [lbl for _, lbl in _menu_items(self.app.edit_menu) if lbl]
+        self.assertIn("Find...", edit_labels)
+        self.assertIn("Find in Files...", edit_labels)
+        self.assertIn("Replace...", edit_labels)
+        self.assertIn("Clear Search Results", edit_labels)
+        self.assertIn("Select Whole Story Dialogue", edit_labels)
         self.assertIn("Reset Color Tag ([-])", edit_labels)
 
-        # View keeps sole canonical drawer toggles
         view_labels = [lbl for _, lbl in _menu_items(self.app.view_menu) if lbl]
-        self.assertIn("Toggle NGUI Glossary Panel", view_labels)
+        self.assertIn("All Script View", view_labels)
+        self.assertIn("Preview Compiled NGUI Attributes", view_labels)
+        self.assertIn("Show Left Panel", view_labels)
         self.assertIn("Toggle Customization Panel", view_labels)
+        self.assertIn("Toggle NGUI Glossary Panel", view_labels)
+        self.assertIn("Toggle MTL Panel", view_labels)
 
-        # Customize drops duplicates
-        cust_labels = [lbl for _, lbl in _menu_items(top_cascades["Customize"]) if lbl]
-        self.assertNotIn("Display & Theme Settings...", cust_labels)
-        self.assertNotIn("AI / LLM Translation Prompt Settings...", cust_labels)
+        tools_labels = [lbl for _, lbl in _menu_items(self.app.tools_menu) if lbl]
+        self.assertIn("Auto Word Wrap...", tools_labels)
+        self.assertIn("Kyouka Connection", tools_labels)
+        self.assertNotIn("Launch Datamine Tool", tools_labels)
+        kyouka_labels = [lbl for _, lbl in _menu_items(self.app.kyouka_menu) if lbl]
+        self.assertIn("Launch Kyouka Connection", kyouka_labels)
+        self.assertIn("Select Kyouka Executable / Script...", kyouka_labels)
 
-        # Help removes NGUI & Ruby Glossary duplicate and exposes Support the Creator... + About
+        options_labels = [lbl for _, lbl in _menu_items(self.app.options_menu) if lbl]
+        self.assertEqual(
+            options_labels,
+            ["Appearance / Customize", "Paths & Folders", "MTL & XUAT Settings", "Debug"],
+        )
+        appearance_menu = self.app.nametowidget(self.app.options_menu.entrycget(0, "menu"))
+        appearance_labels = [lbl for _, lbl in _menu_items(appearance_menu) if lbl]
+        self.assertIn("Open Appearance / Customize Panel", appearance_labels)
+        paths_menu = self.app.nametowidget(self.app.options_menu.entrycget(1, "menu"))
+        paths_labels = [lbl for _, lbl in _menu_items(paths_menu) if lbl]
+        self.assertIn("Configure Paths & Backups...", paths_labels)
+        settings_menu = self.app.nametowidget(self.app.options_menu.entrycget(2, "menu"))
+        settings_labels = [lbl for _, lbl in _menu_items(settings_menu) if lbl]
+        self.assertIn("Configure MTL Sources & Keys...", settings_labels)
+        self.assertIn("Configure AI / LLM Prompt Header...", settings_labels)
+        debug_menu = self.app.nametowidget(self.app.options_menu.entrycget(3, "menu"))
+        debug_labels = [lbl for _, lbl in _menu_items(debug_menu) if lbl]
+        self.assertIn("Log Categories", debug_labels)
+        self.assertIn("Log Level", debug_labels)
+        self.assertIn("Safety", debug_labels)
+
         help_labels = [lbl for _, lbl in _menu_items(top_cascades["Help"]) if lbl]
         self.assertNotIn("NGUI & Ruby Glossary", help_labels)
         self.assertIn("Support the Creator...", help_labels)
         self.assertIn("About Misora: Story Editor", help_labels)
+
+        # No PA-02/PA-04 placeholders or inert controls are exposed in menu descendants.
+        all_labels = []
+        def collect(menu: tk.Menu) -> None:
+            for i, label in _menu_items(menu):
+                if label:
+                    all_labels.append(label)
+                if menu.type(i) == "cascade":
+                    child = self.app.nametowidget(menu.entrycget(i, "menu"))
+                    collect(child)
+        for top in top_cascades.values():
+            collect(top)
+        joined = " ".join(all_labels).lower()
+        self.assertNotIn("insert box", joined)
+        self.assertNotIn("dual", joined)
 
     def test_probe_7_q17_complete_3_layer_tooltips(self) -> None:
         """[Probe 7 — Q-17] Complete 350ms ToolTip coverage across Search, Left Dock, Workspace, Side Drawer, and Import/Cleanup dialogs."""

@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.ngui_tags import NGUI_TAG_RE
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.pa01_layout import sync_select_box_placement
 from ui.theme_utils import best_contrast_fg
 
 
@@ -302,7 +303,7 @@ class AllScriptViewMixin:
             anchor = (
                 self.cb_dialogue_select
                 if hasattr(self, "cb_dialogue_select") and self._is_widget_packed(self.cb_dialogue_select)
-                else (self.lbl_gd_title if hasattr(self, "lbl_gd_title") and self.lbl_gd_title.winfo_exists() else None)
+                else getattr(self, "cb_sel_box_toolbar", None)
             )
             if not self._is_widget_packed(self.btn_select_all_boxes):
                 kw: Dict[str, Any] = {"side": "left", "padx": (4, 0)}
@@ -343,6 +344,7 @@ class AllScriptViewMixin:
 
     def _update_dialogue_select_box_ui(self) -> None:
         """Update inline Select Box checkbox in Dialogue view header."""
+        sync_select_box_placement(self)
         if not hasattr(self, "cb_dialogue_select") or not self.cb_dialogue_select.winfo_exists():
             return
         if not self.var_select_box_mode.get() or self.var_continuous_view.get() or not self.current_doc:
@@ -353,16 +355,18 @@ class AllScriptViewMixin:
         b_num = 0 if is_box0 else (self.current_box_idx + 1)
         self.var_dialogue_box_sel.set(b_idx in self._selected_boxes)
         sel_count = len(self._selected_boxes)
-        self.cb_dialogue_select.config(text=f"Select Box #{b_num} ({sel_count} selected)")
+        wide_label = f"Select Box #{b_num} ({sel_count} selected)"
+        self.cb_dialogue_select._pa01_wide_label = wide_label
+        if bool(getattr(self, "_pa01_compact_mode", False)):
+            self.cb_dialogue_select.config(text="Box")
+        else:
+            self.cb_dialogue_select.config(text=wide_label)
         if self.cb_dialogue_select.winfo_manager() != "pack":
-            if (
-                hasattr(self, "lbl_gd_title")
-                and self.lbl_gd_title.winfo_exists()
-                and self.lbl_gd_title.winfo_manager() == "pack"
-            ):
-                self.cb_dialogue_select.pack(side="left", padx=(10, 0), after=self.lbl_gd_title)
+            anchor = getattr(self, "cb_sel_box_toolbar", None)
+            if anchor is not None and anchor.winfo_exists():
+                self.cb_dialogue_select.pack(side="left", padx=(3, 0), after=anchor)
             else:
-                self.cb_dialogue_select.pack(side="left", padx=(10, 0))
+                self.cb_dialogue_select.pack(side="left", padx=(3, 0))
 
     def _on_dialogue_box_sel_toggle(self) -> None:
         """Toggle selection of current box in Dialogue view."""

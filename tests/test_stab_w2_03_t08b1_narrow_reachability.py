@@ -231,43 +231,64 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         self._assert_widget_reachable(app.lbl_status, "lbl_status", min_width=2)
         self._assert_widget_reachable(app.status_progress_bar, "status_progress_bar", min_width=2)
 
-    def test_04_top_header_all_script_preview_dock_collapsed_and_s04_order(self) -> None:
-        """Preserves s04 X-order at 1280x820 and keeps view_group reachable with dock collapsed."""
+    def test_04_pa01_snap_rails_centered_navigation_and_adaptive_controls(self) -> None:
+        """PA-01: centered navigation and compact side rails stay reachable at 946px and 768px."""
         app = self.app
-        ordered = [
-            app.view_group,
-            app.btn_translate,
-            app.btn_ai_prompt,
-            app.btn_prev,
-            app.btn_next,
-            app.lbl_char_overflow,
-            app.lbl_box_counter,
-        ]
-        xs = [w.winfo_rootx() for w in ordered]
-        self.assertEqual(xs, sorted(xs), f"test_v15_s04 header X-order drifted: {xs}")
-        self.assertTrue(all(xs[i] < xs[i + 1] for i in range(len(xs) - 1)))
 
-        app._toggle_dock_collapse()
-        self.assertTrue(app._dock_collapsed)
+        app.geometry("1280x820+40+40")
+        app.update_idletasks()
+        app.update()
+        self.assertFalse(app._pa01_narrow_mode)
+        self.assertEqual(app.view_group.master, app.header_left)
+        self.assertEqual(app.btn_prev.master, app.header_center)
+        self.assertEqual(app.btn_next.master, app.header_center)
+        nav_center = (app.btn_prev.winfo_rootx() + app.btn_next.winfo_rootx() + app.btn_next.winfo_width()) / 2
+        header_center = app.header_center.winfo_rootx() + app.header_center.winfo_width() / 2
+        self.assertLessEqual(abs(nav_center - header_center), 6)
+        self.assertEqual(app.btn_translate.winfo_manager(), "")
+        self.assertEqual(app.btn_ai_prompt.winfo_manager(), "")
 
-        for use_all_script in (False, True):
-            app.var_continuous_view.set(use_all_script)
-            app._on_toggle_continuous_view()
-            app.geometry("946x720+40+40")
+        for geo in ("946x720+40+40", "768x720+40+40"):
+            app.geometry(geo)
             app.update_idletasks()
             app.update()
-            self._assert_widget_reachable(app.view_group, "view_group@946", min_width=100)
-            self._assert_widget_reachable(app.cb_cont, "cb_cont@946", min_width=40)
-            self._assert_widget_reachable(app.cb_compiled, "cb_compiled@946", min_width=40)
+            self.assertTrue(app._pa01_narrow_mode, f"{geo} should activate PA-01 snap mode")
+            self.assertTrue(app._dock_collapsed, f"{geo} should collapse the left dock")
+            self.assertEqual(app.left_rail.winfo_manager(), "pack")
+            self.assertEqual(app.right_rail.winfo_manager(), "pack")
+
+            for name, widget in (
+                ("view_group", app.view_group),
+                ("center navigation", app.header_center),
+                ("edit toolbar", app.edit_toolbar_row),
+                ("NGUI row", app.ribbon_actions_row),
+                ("Player", app.btn_player),
+                ("metric pill", app.lbl_char_overflow),
+            ):
+                self._assert_widget_reachable(widget, f"{name}@{geo}", min_width=2)
+
+            self.assertLessEqual(int(app.btn_sel_story.cget("width")), 3)
+            self.assertLessEqual(int(app.btn_ribbon_undo.cget("width")), 3)
+            self.assertLessEqual(int(app.btn_format_buttons["Sub"].cget("width")), 3)
+
+            for use_all_script in (False, True):
+                app.var_continuous_view.set(use_all_script)
+                app._on_toggle_continuous_view()
+                app.update_idletasks()
+                app.update()
+                self._assert_widget_reachable(app.view_group, f"view mode@{geo}", min_width=60)
+                self._assert_widget_reachable(app.cb_cont, f"All Script@{geo}", min_width=2)
+                self._assert_widget_reachable(app.cb_compiled, f"Preview@{geo}", min_width=2)
 
         app.var_continuous_view.set(False)
         app._on_toggle_continuous_view()
-        app.geometry("768x720+40+40")
+        app.geometry("1280x820+40+40")
         app.update_idletasks()
         app.update()
-        self._assert_widget_reachable(app.view_group, "view_group@768", min_width=100)
-        self._assert_widget_reachable(app.cb_cont, "cb_cont@768", min_width=40)
-        self._assert_widget_reachable(app.cb_compiled, "cb_compiled@768", min_width=2)
+        self.assertFalse(app._pa01_narrow_mode)
+        self.assertFalse(app._dock_collapsed)
+        self.assertEqual(app.left_rail.winfo_manager(), "")
+        self.assertEqual(app.right_rail.winfo_manager(), "")
 
     def test_05_wide_1280x820_visual_order_preserved(self) -> None:
         """At 1280x820, action_bar maintains lbl_status < cb_sync_xuat < btn_revert < btn_save."""
