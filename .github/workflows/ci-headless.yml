@@ -98,6 +98,21 @@ jobs:
         run: |
           echo "::warning title=N-4 symbol index parity deferred::The N-4 symbol index check failed on this pull request. The indexed Python sources may need the normal Windows regeneration/commit workflow. This warning does not mask the independent headless regression suite; pushes to main remain strict."
 
+
+      - name: PA-01 N-4 generation handoff (temporary)
+        if: ${{ github.event_name == 'pull_request' }}
+        shell: bash
+        run: python -B -W error::SyntaxWarning tools/generate_symbol_index.py
+
+      - name: Upload generated N-4 symbol index (temporary)
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: pa01-n4-symbol-index
+          path: docs/architecture/MISORA_SYMBOL_INDEX.md
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Prepare canonical Windows temp directory
         if: ${{ runner.os == 'Windows' }}
         shell: bash
