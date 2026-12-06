@@ -1048,6 +1048,10 @@ class PanelsMixin:
             "check_panel",
         )
         self.cb_sel_box_fallback.pack(side="left", padx=(2, 8))
+        _legacy_create_tooltip(
+            self.cb_sel_box_fallback,
+            "Select Box — Select or deselect the active dialogue box",
+        )
         self.cb_sel_box = self.cb_sel_box_fallback  # Legacy named selector now targets the active, labeled fallback.
 
         if self.show_column_ruler:
