@@ -19,11 +19,7 @@ class BottomDockMixin:
         _legacy_create_tooltip: Any,
     ) -> None:
         """Build all four Bottom Dock tabs; PanelsMixin remains the composition point."""
-        # BOTTOM VIEW: Tabbed Quick Edit & Raw Commands (S10 U-03 + S19)
-        bottom_view = self._tag_role(tk.Frame(self.v_paned, bg=t["bg_panel"]), "panel")
-        self.bottom_view = bottom_view
-        self.v_paned.add(bottom_view, minsize=80, height=200, stretch="never")
-
+        # The caller (PanelsMixin._build_main_panels) owns bottom_view and its PanedWindow slot.
         self.bottom_tab_bar = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
         self.bottom_tab_bar.pack(fill="x", padx=8, pady=(4, 0))
 
