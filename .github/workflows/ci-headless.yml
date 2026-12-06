@@ -8,7 +8,7 @@ name: Pure-Python Headless CI
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-headless-${{ github.workflow }}-${{ github.ref }}
@@ -28,9 +28,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.ref || github.ref }}
           fetch-depth: 0
-          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -100,38 +98,6 @@ jobs:
         run: |
           echo "::warning title=N-4 symbol index parity deferred::The N-4 symbol index check failed on this pull request. The indexed Python sources may need the normal Windows regeneration/commit workflow. This warning does not mask the independent headless regression suite; pushes to main remain strict."
 
-
-      - name: PA-01 N-4 generation handoff (temporary)
-        if: ${{ github.event_name == 'pull_request' }}
-        shell: bash
-        run: python -B -W error::SyntaxWarning tools/generate_symbol_index.py
-
-      - name: Upload generated N-4 symbol index (temporary)
-        if: ${{ github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: pa01-n4-symbol-index
-          path: docs/architecture/MISORA_SYMBOL_INDEX.md
-          if-no-files-found: error
-          retention-days: 1
-
-      - name: Commit canonical N-4 index to PR branch (temporary)
-        if: ${{ github.event_name == 'pull_request' && runner.os == 'Windows' }}
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/architecture/MISORA_SYMBOL_INDEX.md
-          if git diff --cached --quiet; then
-            echo "N-4 index already matches generated content"
-          else
-            git commit -m "PA-01: regenerate canonical symbol index"
-            auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-            git -c http.extraheader="AUTHORIZATION: basic $auth" push origin "HEAD:refs/heads/${GITHUB_HEAD_REF}"
-            unset auth GITHUB_TOKEN
-          fi
 
       - name: Prepare canonical Windows temp directory
         if: ${{ runner.os == 'Windows' }}
