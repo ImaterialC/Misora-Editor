@@ -619,6 +619,13 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         tools_labels = [lbl for _, lbl in _menu_items(self.app.tools_menu) if lbl]
         self.assertIn("Auto Word Wrap...", tools_labels)
         self.assertIn("Kyouka Connection", tools_labels)
+        self.assertIn("Clear Dialogue (Keep Skeleton Only)...", tools_labels)
+        clear_item = next(
+            i for i, label in _menu_items(self.app.tools_menu)
+            if label == "Clear Dialogue (Keep Skeleton Only)..."
+        )
+        clear_command = self.app.tools_menu.entrycget(clear_item, "command")
+        self.assertTrue(clear_command)
         self.assertNotIn("Launch Datamine Tool", tools_labels)
         kyouka_labels = [lbl for _, lbl in _menu_items(self.app.kyouka_menu) if lbl]
         self.assertIn("Launch Kyouka Connection", kyouka_labels)
