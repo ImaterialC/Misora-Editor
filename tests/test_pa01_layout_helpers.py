@@ -22,6 +22,7 @@ class FakeWidget:
         self.klass = klass
         self.pack_calls = []
         self.config_calls = []
+        self.grid_configures = {}
 
     def winfo_exists(self):
         return True
@@ -47,6 +48,9 @@ class FakeWidget:
 
     def pack_forget(self):
         self.manager = ""
+
+    def grid_columnconfigure(self, index, **kwargs):
+        self.grid_configures[index] = kwargs
 
 
 class FakeCanvas(FakeWidget):
@@ -100,13 +104,17 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         self.assertEqual(canvas.item_configures[-1], (17, {"state": "hidden"}))
         self.assertEqual(fallback.winfo_manager(), "")
 
-    def test_adaptive_controls_compact_then_restore_without_ttk_padding_options(self):
-        with_image = FakeWidget(text="Select All", image="photo")
-        no_image = FakeWidget(text="Cut", image="")
+    def test_adaptive_controls_compact_then_restore_with_pixel_safe_image_widths(self):
+        with_image = FakeWidget(text="Select All", image="photo", klass="Button")
+        image_check = FakeWidget(text="Select Boxes", image="photo", klass="Checkbutton")
+        no_image = FakeWidget(text="Cut", image="", klass="Button")
         ttk_button = FakeWidget(text="All", image="", klass="TButton")
         app = SimpleNamespace(
-            _pa01_adaptive_button_names=("with_image", "no_image", "ttk_button"),
+            _pa01_adaptive_button_names=(
+                "with_image", "image_check", "no_image", "ttk_button",
+            ),
             with_image=with_image,
+            image_check=image_check,
             no_image=no_image,
             ttk_button=ttk_button,
             winfo_width=lambda: 800,
@@ -114,17 +122,39 @@ class TestPA01LayoutHelpers(unittest.TestCase):
 
         self.assertEqual(PA01_NARROW_WIDTH, 1000)
         self.assertTrue(apply_pa01_adaptive_controls(app, 800))
-        self.assertEqual(with_image.options["text"], "")
-        self.assertEqual(with_image.options["compound"], "none")
+        for widget in (with_image, image_check):
+            # Classic Tk image-bearing controls use pixel units for width.
+            self.assertEqual(widget.options["width"], 26)
+            self.assertGreater(widget.options["width"], 12, "image buttons must not be clipped to character-count pixels")
+            self.assertEqual(widget.options["text"], "")
+            self.assertEqual(widget.options["compound"], "none")
         self.assertEqual(no_image.options["text"], "C")
         self.assertEqual(no_image.options["width"], 2)
         self.assertNotIn("padx", ttk_button.config_calls[-1])
         self.assertNotIn("pady", ttk_button.config_calls[-1])
 
         self.assertFalse(apply_pa01_adaptive_controls(app, 1280))
-        self.assertEqual(with_image.options["text"], "Select All")
+        for widget in (with_image, image_check):
+            self.assertEqual(widget.options["width"], 0, "wide image-bearing classic widgets must use natural width")
+            self.assertEqual(widget.options["text"], "Select All" if widget is with_image else "Select Boxes")
         self.assertEqual(no_image.options["text"], "Cut")
+        self.assertEqual(no_image.options["width"], 5)
         self.assertEqual(ttk_button.options["text"], "All")
+        self.assertEqual(ttk_button.options["width"], 5)
+
+    def test_header_grid_uses_balanced_tracks_wide_and_relaxed_tracks_narrow(self):
+        from ui.pa01_layout import sync_pa01_header_grid
+
+        header = FakeWidget()
+        app = SimpleNamespace(gd_header=header, winfo_width=lambda: 1280)
+        self.assertTrue(sync_pa01_header_grid(app, 1280))
+        self.assertEqual(header.grid_configures[0], {"weight": 1, "uniform": "hdr_side"})
+        self.assertEqual(header.grid_configures[1], {"weight": 0, "uniform": ""})
+        self.assertEqual(header.grid_configures[2], {"weight": 1, "uniform": "hdr_side"})
+
+        self.assertFalse(sync_pa01_header_grid(app, 768))
+        self.assertEqual(header.grid_configures[0], {"weight": 1, "uniform": ""})
+        self.assertEqual(header.grid_configures[2], {"weight": 1, "uniform": ""})
 
     def test_snap_mode_collapses_and_restores_only_previously_visible_panels(self):
         left = FakeWidget()
