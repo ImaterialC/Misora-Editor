@@ -285,9 +285,9 @@ class AllScriptViewMixin:
                 self._refresh_as_visible_selection_slots()
             else:
                 self._render_continuous_view()
-            if hasattr(self, "cb_dialogue_select") and self.cb_dialogue_select.winfo_exists():
-                self.cb_dialogue_select.pack_forget()
         else:
+            # The active-box selector is always available in Dialogue view; mode only gates
+            # bulk All/None actions and the per-card selection controls in All Script.
             self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
         self.show_toast(f"Select Box mode {'enabled' if enabled else 'disabled'}")
@@ -300,18 +300,12 @@ class AllScriptViewMixin:
             return
         show = bool(getattr(self, "var_select_box_mode", None) and self.var_select_box_mode.get()) and bool(self.current_doc)
         if show:
-            anchor = (
-                self.cb_dialogue_select
-                if hasattr(self, "cb_dialogue_select") and self._is_widget_packed(self.cb_dialogue_select)
-                else getattr(self, "cb_sel_box_toolbar", None)
-            )
+            # These buttons are siblings of New/Cut/Copy/Paste Box actions in Row 3.
+            # Do not anchor to the ruler checkbox: it is canvas-managed, not pack-managed.
             if not self._is_widget_packed(self.btn_select_all_boxes):
-                kw: Dict[str, Any] = {"side": "left", "padx": (4, 0)}
-                if anchor is not None:
-                    kw["after"] = anchor
-                self.btn_select_all_boxes.pack(**kw)
+                self.btn_select_all_boxes.pack(side="left", padx=(4, 0))
             if not self._is_widget_packed(self.btn_deselect_all_boxes):
-                self.btn_deselect_all_boxes.pack(side="left", padx=(2, 0), after=self.btn_select_all_boxes)
+                self.btn_deselect_all_boxes.pack(side="left", padx=(2, 0))
         else:
             if self._is_widget_packed(self.btn_select_all_boxes):
                 self.btn_select_all_boxes.pack_forget()
@@ -343,40 +337,56 @@ class AllScriptViewMixin:
         self.show_toast("Deselected all boxes")
 
     def _update_dialogue_select_box_ui(self) -> None:
-        """Update inline Select Box checkbox in Dialogue view header."""
+        """Synchronize the always-active ruler/fallback selector for the current Dialogue box."""
         sync_select_box_placement(self)
-        if not hasattr(self, "cb_dialogue_select") or not self.cb_dialogue_select.winfo_exists():
+        checkbox = getattr(self, "cb_dialogue_select", None)
+        if checkbox is None or not checkbox.winfo_exists():
             return
-        if not self.var_select_box_mode.get() or self.var_continuous_view.get() or not self.current_doc:
-            self.cb_dialogue_select.pack_forget()
+        if self.var_continuous_view.get():
             return
-        is_box0 = getattr(self, "is_box0_active", False)
-        b_idx = -1 if is_box0 else self.current_box_idx
-        b_num = 0 if is_box0 else (self.current_box_idx + 1)
-        self.var_dialogue_box_sel.set(b_idx in self._selected_boxes)
-        sel_count = len(self._selected_boxes)
-        wide_label = f"Select Box #{b_num} ({sel_count} selected)"
-        self.cb_dialogue_select._pa01_wide_label = wide_label
-        if bool(getattr(self, "_pa01_compact_mode", False)):
-            self.cb_dialogue_select.config(text="Box")
+        if not self.current_doc:
+            self.var_dialogue_box_sel.set(False)
+            checkbox.configure(state="disabled")
+            selection_tip = "Select Box — Open a dialogue document to select the active box"
         else:
-            self.cb_dialogue_select.config(text=wide_label)
-        if self.cb_dialogue_select.winfo_manager() != "pack":
-            anchor = getattr(self, "cb_sel_box_toolbar", None)
-            if anchor is not None and anchor.winfo_exists():
-                self.cb_dialogue_select.pack(side="left", padx=(3, 0), after=anchor)
-            else:
-                self.cb_dialogue_select.pack(side="left", padx=(3, 0))
+            is_box0 = bool(getattr(self, "is_box0_active", False))
+            b_idx = -1 if is_box0 else self.current_box_idx
+            b_label = "Box #0 (Metadata)" if is_box0 else f"Box #{self.current_box_idx + 1}"
+            selected = b_idx in self._selected_boxes
+            self.var_dialogue_box_sel.set(selected)
+            checkbox.configure(state="normal")
+            count = len(self._selected_boxes)
+            state_label = "selected" if selected else "not selected"
+            selection_tip = f"Select Box — {b_label} is {state_label} ({count} selected)"
+        # Both visible placements share the same BooleanVar, but only one is mapped at a time.
+        for widget_name in ("cb_sel_box_gutter", "cb_sel_box_fallback"):
+            widget = getattr(self, widget_name, None)
+            tooltip = getattr(widget, "_tooltip", None) if widget is not None else None
+            if tooltip is not None:
+                tooltip.text = selection_tip
 
     def _on_dialogue_box_sel_toggle(self) -> None:
-        """Toggle selection of current box in Dialogue view."""
-        is_box0 = getattr(self, "is_box0_active", False)
-        b_idx = -1 if is_box0 else self.current_box_idx
-        if self.var_dialogue_box_sel.get():
-            self._selected_boxes.add(b_idx)
+        """Select/deselect the active Dialogue box and confirm the exact resulting selection count."""
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+        box_index = -1 if is_box0 else self.current_box_idx
+        box_label = "Box #0 (Metadata)" if is_box0 else f"Box #{self.current_box_idx + 1}"
+        selected = bool(self.var_dialogue_box_sel.get())
+
+        if selected:
+            self._selected_boxes.add(box_index)
+            # Selecting the active box automatically exposes the coherent All/None controls.
+            self.var_select_box_mode.set(True)
         else:
-            self._selected_boxes.discard(b_idx)
+            self._selected_boxes.discard(box_index)
+            if not self._selected_boxes:
+                self.var_select_box_mode.set(False)
+
         self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        self.show_toast(
+            f"{box_label} {'selected' if selected else 'deselected'} "
+            f"({len(self._selected_boxes)} selected)"
+        )
 
     def _get_as_viewport_size(self) -> Tuple[int, int]:
         """Return current All Script canvas viewport (width, height) in pixels."""
