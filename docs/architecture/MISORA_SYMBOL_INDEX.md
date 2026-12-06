@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `3336bc50292c3d1b0cd4be648062a96a9a6e4281`
+- Indexed Source Revision: `6b024401e8dc266025d1aace90bc9d86ed850773`
 - Indexed Python files: 42
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -43,15 +43,15 @@
 | `ui/geometry.py` | `4acb289daa8c6cd0be9dde8d2e6e86b83f3dfa5c84ac568c3111e35e0aa42e20` | 5 |
 | `ui/legacy_seam.py` | `70133426ae141c2fe013a7904d0916f4659f1d1452b11c8fd80ce69a286d2488` | 3 |
 | `ui/mixins/__init__.py` | `2b072caafcf86e26710450e601c8c1eae913407753a3af2ba23fd03f49e7a04c` | 0 |
-| `ui/mixins/all_script_view.py` | `857714f264ec7d40b8cc1bad8bebf7d74b64234f462d8e7e06a83a46643a0c44` | 61 |
-| `ui/mixins/chrome.py` | `7b9051db377585eaea6a5f5a7ef12a9ec9cedd9dd08cf9dcdd19a401dcce6529` | 25 |
+| `ui/mixins/all_script_view.py` | `5db17f0d1ea99ba8fdd934681a781f31a5404748f8f52349f4c0cceb34753343` | 61 |
+| `ui/mixins/chrome.py` | `960d457a4b88e5cec009a36d03be2d1a39eaea719ad68399fe05375dc992ab08` | 25 |
 | `ui/mixins/mtl_drawer.py` | `62fb47b455f43ed451ef8354d82b9cbd905f8e986a1837361f4feae6dcb55207` | 30 |
-| `ui/mixins/panels.py` | `31cb64524fc182678c3cd80b7675f86329a6b776104e655591eb08c06f9622b2` | 14 |
+| `ui/mixins/panels.py` | `4a8e13dee17ef4a30e27b50413753eebbb84b536cd2a1e4f9c7758d66481bfbd` | 14 |
 | `ui/mixins/search_replace.py` | `5d0b1aba956c259c6b65257abd1fb1ddf8f2a352e80e251cf349821982d50981` | 23 |
 | `ui/mixins/shell_integration.py` | `6f6012307dbcb3b5402023572b5bd641df530deb8435c303aac0539dbd1bffab` | 28 |
 | `ui/mixins/side_drawer.py` | `69a08c46cbd2246e9fe7577da1cc03da6965d0b430c21a38c59583daa6bdd684` | 23 |
 | `ui/mixins/speaker_autocomplete.py` | `716585600a60b292620a9bcb05043e28046d89bdf57d8a228e287632f05c43e3` | 22 |
-| `ui/pa01_layout.py` | `30fb32aae12786bb68becf1f11c16ae166993975c5b2b2f26db8a86da5dd41bb` | 6 |
+| `ui/pa01_layout.py` | `7445d807a19a69fdbe93e91d451723b6e6fa968e6f508f5fe289e5af49eab0c7` | 7 |
 | `ui/theme_utils.py` | `57b35af5aa5c015cb29abb5730800cc72bdcf57196099ecdaac46fa9d98ecdee` | 5 |
 | `ui/widgets.py` | `e65cc6598ef19294586717e10711480e42f6b783d1d191b420a2ecf6f5fcf7fa` | 50 |
 
@@ -807,53 +807,53 @@
 | UI / Tk | `ui/mixins/all_script_view.py` | 269 | method | `AllScriptViewMixin._resize_cont_canvas` | `self, width: int` |
 | UI / Tk | `ui/mixins/all_script_view.py` | 278 | method | `AllScriptViewMixin._on_toggle_select_box_mode` | `self` |
 | UI / Tk | `ui/mixins/all_script_view.py` | 295 | method | `AllScriptViewMixin._update_select_all_boxes_ui` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 321 | method | `AllScriptViewMixin._on_select_all_boxes` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 334 | method | `AllScriptViewMixin._on_deselect_all_boxes` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 345 | method | `AllScriptViewMixin._update_dialogue_select_box_ui` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 315 | method | `AllScriptViewMixin._on_select_all_boxes` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 328 | method | `AllScriptViewMixin._on_deselect_all_boxes` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 339 | method | `AllScriptViewMixin._update_dialogue_select_box_ui` | `self` |
 | UI / Tk | `ui/mixins/all_script_view.py` | 371 | method | `AllScriptViewMixin._on_dialogue_box_sel_toggle` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 381 | method | `AllScriptViewMixin._get_as_viewport_size` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 402 | method | `AllScriptViewMixin._compute_as_card_metrics` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 418 | method | `AllScriptViewMixin._ensure_as_pool_capacity` | `self, viewport_h: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 450 | method | `AllScriptViewMixin._recompute_as_pool_for_height` | `self, viewport_h: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 456 | method | `AllScriptViewMixin._on_as_viewport_resized` | `self, width: int, height: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 480 | method | `AllScriptViewMixin._recompute_as_box0_height` | `self, card_w: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 504 | method | `AllScriptViewMixin._rebuild_as_slots` | `self, card_w: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 528 | method | `AllScriptViewMixin._ensure_as_box0_card` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 536 | method | `AllScriptViewMixin._bind_as_box0_card` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 586 | method | `AllScriptViewMixin._apply_as_card_visual_state` | `self, card: _AllScriptPoolCard, is_active: bool` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 616 | method | `AllScriptViewMixin._patch_as_card_header` | `self, card: _AllScriptPoolCard, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 645 | method | `AllScriptViewMixin._populate_as_card_body` | `self, card: _AllScriptPoolCard, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 690 | method | `AllScriptViewMixin._bind_as_pool_card` | `self, card: _AllScriptPoolCard, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 712 | method | `AllScriptViewMixin._patch_as_visible_card_body` | `self, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 720 | method | `AllScriptViewMixin._patch_as_visible_card_header` | `self, box_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 727 | method | `AllScriptViewMixin._refresh_as_visible_selection_slots` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 737 | method | `AllScriptViewMixin._sync_as_active_highlight` | `self, force_box0: bool=False` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 756 | method | `AllScriptViewMixin._set_as_active_card` | `self, old_idx: Optional[int], new_idx: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 760 | method | `AllScriptViewMixin._update_as_scrollbar_thumb` | `self, viewport_h: int` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 771 | method | `AllScriptViewMixin._layout_as_visible_cards` | `self, viewport_w_override: Optional[int]=None, viewport_h_override: Optional[int]=None, force_rebind: bool=False` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 889 | method | `AllScriptViewMixin._on_as_scrollbar` | `self, *args: Any` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 909 | method | `AllScriptViewMixin._on_as_mousewheel` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 925 | method | `AllScriptViewMixin._on_as_card_shift_mousewheel` | `self, event: tk.Event, card: _AllScriptPoolCard` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 933 | method | `AllScriptViewMixin._on_as_card_key_scroll` | `self, card: _AllScriptPoolCard, direction: str` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 957 | method | `AllScriptViewMixin._on_as_card_sel_click` | `self, card: _AllScriptPoolCard` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 969 | method | `AllScriptViewMixin._on_as_card_lock_click` | `self, card: _AllScriptPoolCard` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 977 | method | `AllScriptViewMixin._on_as_box0_sel_click` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 988 | method | `AllScriptViewMixin._on_as_box0_click` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1001 | method | `AllScriptViewMixin._on_as_box0_double_click` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1009 | method | `AllScriptViewMixin._on_as_card_click` | `self, card: _AllScriptPoolCard` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1024 | method | `AllScriptViewMixin._on_as_card_double_click` | `self, card: _AllScriptPoolCard` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1034 | method | `AllScriptViewMixin._render_continuous_view` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1116 | method | `AllScriptViewMixin._focus_continuous_box` | `self, box_idx: int, move_cursor: bool=True, char_offset: int=0, explicit_span: Optional[Tuple[int, int]]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1177 | method | `AllScriptViewMixin._find_continuous_box_at_index` | `self, tk_index: str` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1183 | method | `AllScriptViewMixin._nearest_continuous_box_to_index` | `self, tk_index: str` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1187 | method | `AllScriptViewMixin._on_continuous_cursor_moved` | `self, event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1190 | method | `AllScriptViewMixin._on_continuous_key_guard` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1193 | method | `AllScriptViewMixin._on_continuous_copy` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1196 | method | `AllScriptViewMixin._on_continuous_paste_guard` | `self, _event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1199 | method | `AllScriptViewMixin._on_continuous_cut_guard` | `self, _event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1202 | method | `AllScriptViewMixin._on_continuous_key_release` | `self, _event: tk.Event` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1205 | method | `AllScriptViewMixin._sync_continuous_box_from_widget` | `self` |
-| UI / Tk | `ui/mixins/all_script_view.py` | 1208 | method | `AllScriptViewMixin._highlight_continuous_matches` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 394 | method | `AllScriptViewMixin._get_as_viewport_size` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 415 | method | `AllScriptViewMixin._compute_as_card_metrics` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 431 | method | `AllScriptViewMixin._ensure_as_pool_capacity` | `self, viewport_h: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 463 | method | `AllScriptViewMixin._recompute_as_pool_for_height` | `self, viewport_h: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 469 | method | `AllScriptViewMixin._on_as_viewport_resized` | `self, width: int, height: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 493 | method | `AllScriptViewMixin._recompute_as_box0_height` | `self, card_w: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 517 | method | `AllScriptViewMixin._rebuild_as_slots` | `self, card_w: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 541 | method | `AllScriptViewMixin._ensure_as_box0_card` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 549 | method | `AllScriptViewMixin._bind_as_box0_card` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 599 | method | `AllScriptViewMixin._apply_as_card_visual_state` | `self, card: _AllScriptPoolCard, is_active: bool` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 629 | method | `AllScriptViewMixin._patch_as_card_header` | `self, card: _AllScriptPoolCard, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 658 | method | `AllScriptViewMixin._populate_as_card_body` | `self, card: _AllScriptPoolCard, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 703 | method | `AllScriptViewMixin._bind_as_pool_card` | `self, card: _AllScriptPoolCard, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 725 | method | `AllScriptViewMixin._patch_as_visible_card_body` | `self, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 733 | method | `AllScriptViewMixin._patch_as_visible_card_header` | `self, box_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 740 | method | `AllScriptViewMixin._refresh_as_visible_selection_slots` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 750 | method | `AllScriptViewMixin._sync_as_active_highlight` | `self, force_box0: bool=False` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 769 | method | `AllScriptViewMixin._set_as_active_card` | `self, old_idx: Optional[int], new_idx: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 773 | method | `AllScriptViewMixin._update_as_scrollbar_thumb` | `self, viewport_h: int` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 784 | method | `AllScriptViewMixin._layout_as_visible_cards` | `self, viewport_w_override: Optional[int]=None, viewport_h_override: Optional[int]=None, force_rebind: bool=False` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 902 | method | `AllScriptViewMixin._on_as_scrollbar` | `self, *args: Any` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 922 | method | `AllScriptViewMixin._on_as_mousewheel` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 938 | method | `AllScriptViewMixin._on_as_card_shift_mousewheel` | `self, event: tk.Event, card: _AllScriptPoolCard` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 946 | method | `AllScriptViewMixin._on_as_card_key_scroll` | `self, card: _AllScriptPoolCard, direction: str` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 970 | method | `AllScriptViewMixin._on_as_card_sel_click` | `self, card: _AllScriptPoolCard` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 992 | method | `AllScriptViewMixin._on_as_card_lock_click` | `self, card: _AllScriptPoolCard` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1000 | method | `AllScriptViewMixin._on_as_box0_sel_click` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1021 | method | `AllScriptViewMixin._on_as_box0_click` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1034 | method | `AllScriptViewMixin._on_as_box0_double_click` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1042 | method | `AllScriptViewMixin._on_as_card_click` | `self, card: _AllScriptPoolCard` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1057 | method | `AllScriptViewMixin._on_as_card_double_click` | `self, card: _AllScriptPoolCard` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1067 | method | `AllScriptViewMixin._render_continuous_view` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1149 | method | `AllScriptViewMixin._focus_continuous_box` | `self, box_idx: int, move_cursor: bool=True, char_offset: int=0, explicit_span: Optional[Tuple[int, int]]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1210 | method | `AllScriptViewMixin._find_continuous_box_at_index` | `self, tk_index: str` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1216 | method | `AllScriptViewMixin._nearest_continuous_box_to_index` | `self, tk_index: str` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1220 | method | `AllScriptViewMixin._on_continuous_cursor_moved` | `self, event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1223 | method | `AllScriptViewMixin._on_continuous_key_guard` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1226 | method | `AllScriptViewMixin._on_continuous_copy` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1229 | method | `AllScriptViewMixin._on_continuous_paste_guard` | `self, _event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1232 | method | `AllScriptViewMixin._on_continuous_cut_guard` | `self, _event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1235 | method | `AllScriptViewMixin._on_continuous_key_release` | `self, _event: tk.Event` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1238 | method | `AllScriptViewMixin._sync_continuous_box_from_widget` | `self` |
+| UI / Tk | `ui/mixins/all_script_view.py` | 1241 | method | `AllScriptViewMixin._highlight_continuous_matches` | `self` |
 | UI / Tk | `ui/mixins/chrome.py` | 15 | class | `_ReplaceRowProxy` | `` |
 | UI / Tk | `ui/mixins/chrome.py` | 18 | method | `_ReplaceRowProxy.__init__` | `self, app: Any` |
 | UI / Tk | `ui/mixins/chrome.py` | 21 | method | `_ReplaceRowProxy.pack_forget` | `self` |
@@ -869,16 +869,16 @@
 | UI / Tk | `ui/mixins/chrome.py` | 128 | method | `ChromeMixin._display_toast` | `self, message: str, duration_ms: int, is_accent: bool, is_error: bool` |
 | UI / Tk | `ui/mixins/chrome.py` | 186 | method | `ChromeMixin._dismiss_toast` | `self` |
 | UI / Tk | `ui/mixins/chrome.py` | 209 | method | `ChromeMixin._build_menu` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 505 | method | `ChromeMixin._build_search_bar` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 681 | method | `ChromeMixin._show_replace_row` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 692 | method | `ChromeMixin._hide_replace_row` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 703 | method | `ChromeMixin._sync_debug_menu_states` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 712 | method | `ChromeMixin._build_status_bar` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 755 | method | `ChromeMixin._sync_recent_files_menu` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 777 | method | `ChromeMixin._clear_recent_files` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 782 | method | `ChromeMixin._hide_search_bar` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 821 | method | `ChromeMixin._sync_edit_menu_states` | `self` |
-| UI / Tk | `ui/mixins/chrome.py` | 836 | method | `ChromeMixin._sync_external_editor_menu` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 509 | method | `ChromeMixin._build_search_bar` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 685 | method | `ChromeMixin._show_replace_row` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 696 | method | `ChromeMixin._hide_replace_row` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 707 | method | `ChromeMixin._sync_debug_menu_states` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 716 | method | `ChromeMixin._build_status_bar` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 759 | method | `ChromeMixin._sync_recent_files_menu` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 781 | method | `ChromeMixin._clear_recent_files` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 786 | method | `ChromeMixin._hide_search_bar` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 825 | method | `ChromeMixin._sync_edit_menu_states` | `self` |
+| UI / Tk | `ui/mixins/chrome.py` | 840 | method | `ChromeMixin._sync_external_editor_menu` | `self` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 22 | function | `_fallback_get_box_uid` | `box: Any` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 34 | function | `_fallback_hash_mtl_source` | `text: str` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 39 | function | `_destroy_mtl_drawer_child` | `widget: tk.Widget` |
@@ -909,20 +909,20 @@
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 979 | method | `MtlDrawerMixin._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False, reload_scratchpad: bool=True` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 1072 | method | `MtlDrawerMixin._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 1127 | method | `MtlDrawerMixin._on_mtl_all_script_refresh_selected` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 19 | class | `PanelsMixin` | `` |
-| UI / Tk | `ui/mixins/panels.py` | 20 | method | `PanelsMixin._build_main_panels` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1682 | method | `PanelsMixin._set_ribbon_colors` | `self, primary_hex: str, secondary_hex: str` |
-| UI / Tk | `ui/mixins/panels.py` | 1694 | method | `PanelsMixin._apply_active_ribbon_color` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1698 | method | `PanelsMixin._apply_active_ribbon_gradient` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1703 | method | `PanelsMixin.on_open_color_picker` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1719 | method | `PanelsMixin._sync_preview_toggle_availability` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1736 | method | `PanelsMixin._update_top_header_title` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1748 | method | `PanelsMixin._on_toggle_ngui_ribbon` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1759 | method | `PanelsMixin._on_dialogue_preview_configure` | `self, event: Optional[tk.Event]=None` |
-| UI / Tk | `ui/mixins/panels.py` | 1770 | method | `PanelsMixin._update_empty_state_visibility` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1795 | method | `PanelsMixin._set_left_panel_visible` | `self, visible: bool` |
-| UI / Tk | `ui/mixins/panels.py` | 1833 | method | `PanelsMixin._on_toggle_left_panel` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1838 | method | `PanelsMixin._toggle_dock_collapse` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 20 | class | `PanelsMixin` | `` |
+| UI / Tk | `ui/mixins/panels.py` | 21 | method | `PanelsMixin._build_main_panels` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1673 | method | `PanelsMixin._set_ribbon_colors` | `self, primary_hex: str, secondary_hex: str` |
+| UI / Tk | `ui/mixins/panels.py` | 1685 | method | `PanelsMixin._apply_active_ribbon_color` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1689 | method | `PanelsMixin._apply_active_ribbon_gradient` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1694 | method | `PanelsMixin.on_open_color_picker` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1710 | method | `PanelsMixin._sync_preview_toggle_availability` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1727 | method | `PanelsMixin._update_top_header_title` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1739 | method | `PanelsMixin._on_toggle_ngui_ribbon` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1750 | method | `PanelsMixin._on_dialogue_preview_configure` | `self, event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/panels.py` | 1761 | method | `PanelsMixin._update_empty_state_visibility` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1786 | method | `PanelsMixin._set_left_panel_visible` | `self, visible: bool` |
+| UI / Tk | `ui/mixins/panels.py` | 1824 | method | `PanelsMixin._on_toggle_left_panel` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1829 | method | `PanelsMixin._toggle_dock_collapse` | `self` |
 | UI / Tk | `ui/mixins/search_replace.py` | 22 | function | `_normalized_path_key` | `path: Any` |
 | UI / Tk | `ui/mixins/search_replace.py` | 31 | function | `_fallback_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
 | UI / Tk | `ui/mixins/search_replace.py` | 53 | class | `SearchReplaceMixin` | `` |
@@ -1021,10 +1021,11 @@
 | UI / Tk | `ui/mixins/speaker_autocomplete.py` | 426 | method | `SpeakerAutocompleteMixin._on_speaker_virtual_edit` | `self` |
 | UI / Tk | `ui/pa01_layout.py` | 13 | function | `sync_select_box_placement` | `app: Any` |
 | UI / Tk | `ui/pa01_layout.py` | 50 | function | `apply_pa01_adaptive_controls` | `app: Any, width: Optional[int]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 90 | function | `select_active_editor_text` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 113 | function | `apply_pa01_responsive_panels` | `app: Any, width: Optional[int]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 158 | function | `update_voice_cue_badge` | `app: Any, voice_cue: Any, segment_count: int` |
-| UI / Tk | `ui/pa01_layout.py` | 187 | function | `sync_pa01_view_segments` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 108 | function | `sync_pa01_header_grid` | `app: Any, width: Optional[int]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 131 | function | `select_active_editor_text` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 154 | function | `apply_pa01_responsive_panels` | `app: Any, width: Optional[int]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 199 | function | `update_voice_cue_badge` | `app: Any, voice_cue: Any, segment_count: int` |
+| UI / Tk | `ui/pa01_layout.py` | 228 | function | `sync_pa01_view_segments` | `app: Any` |
 | UI / Tk | `ui/theme_utils.py` | 75 | function | `wcag_relative_luminance` | `hex_color: str` |
 | UI / Tk | `ui/theme_utils.py` | 90 | function | `wcag_contrast_ratio` | `hex_a: str, hex_b: str` |
 | UI / Tk | `ui/theme_utils.py` | 98 | function | `best_contrast_fg` | `bg_hex: str, dark_fg: str='#14141a', light_fg: str='#ffffff'` |
