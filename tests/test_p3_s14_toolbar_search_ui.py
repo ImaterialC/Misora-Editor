@@ -285,8 +285,25 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
                 )
 
             if geo == "768x720":
-                self.assertLessEqual(int(self.app.btn_sel_story.cget("width")), 3)
-                self.assertLessEqual(int(self.app.btn_ribbon_undo.cget("width")), 3)
+                # Classic image-bearing Tk controls interpret width in PIXELS, not
+                # characters. Their compact width must clear the source image plus padding.
+                for name, widget in (
+                    ("btn_sel_story", self.app.btn_sel_story),
+                    ("btn_ribbon_undo", self.app.btn_ribbon_undo),
+                ):
+                    image_name = str(widget.cget("image"))
+                    self.assertTrue(image_name, f"{name} must retain its image")
+                    image_width = int(widget.tk.call("image", "width", image_name))
+                    configured_width = int(widget.cget("width"))
+                    self.assertGreaterEqual(
+                        configured_width, max(26, image_width + 8),
+                        f"{name} compact pixel width must protect its source image"
+                    )
+                    self.assertGreater(
+                        widget.winfo_reqwidth(), image_width,
+                        f"{name} requested width must not clip its source image"
+                    )
+                # Text-only controls continue to use character-unit widths.
                 self.assertLessEqual(int(self.app.btn_format_buttons["Sub"].cget("width")), 3)
 
         # 2. View > NGUI Formatting Row OFF

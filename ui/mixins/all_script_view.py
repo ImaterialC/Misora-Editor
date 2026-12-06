@@ -280,14 +280,16 @@ class AllScriptViewMixin:
         enabled = bool(self.var_select_box_mode.get())
         if not enabled:
             self._selected_boxes.clear()
+        if hasattr(self, "var_select_box_mode"):
+            self.var_select_box_mode.set(bool(self._selected_boxes))
         if self.var_continuous_view.get():
             if self.current_doc and hasattr(self, "_refresh_as_visible_selection_slots"):
                 self._refresh_as_visible_selection_slots()
             else:
                 self._render_continuous_view()
         else:
-            # The active-box selector is always available in Dialogue view; mode only gates
-            # bulk All/None actions and the per-card selection controls in All Script.
+            # All Script card selectors remain always available; this state only gates
+            # the Row-3 All/None bulk actions for compatibility.
             self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
         self.show_toast(f"Select Box mode {'enabled' if enabled else 'disabled'}")
@@ -317,6 +319,8 @@ class AllScriptViewMixin:
         if not self.current_doc or not self.current_doc.boxes:
             return
         self._selected_boxes = set(range(len(self.current_doc.boxes)))
+        if hasattr(self, "var_select_box_mode"):
+            self.var_select_box_mode.set(bool(self._selected_boxes))
         if self.var_continuous_view.get():
             if hasattr(self, "_refresh_as_visible_selection_slots"):
                 self._refresh_as_visible_selection_slots()
@@ -556,8 +560,7 @@ class AllScriptViewMixin:
         d_font_tuple = self._get_dialogue_font_tuple(d_sz)
         editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
         is_active = bool(getattr(self, "is_box0_active", False))
-        sel_mode = bool(self.var_select_box_mode.get())
-        sel_tok = ("[x] " if -1 in self._selected_boxes else "[ ] ") if sel_mode else "    "
+        sel_tok = "[x] " if -1 in self._selected_boxes else "[ ] "
         hdr_bg = t["highlight_bg"] if is_active else ("#dfd1f5" if self._is_light_theme() else "#2d1d29")
         card_bg = t["bg_panel"]
         border_col = t["misora_pink"] if is_active else t["border"]
@@ -633,8 +636,7 @@ class AllScriptViewMixin:
         box = self.current_doc.boxes[box_idx]
         d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
         d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
-        sel_mode = bool(self.var_select_box_mode.get())
-        sel_tok = ("[x] " if box_idx in self._selected_boxes else "[ ] ") if sel_mode else "    "
+        sel_tok = "[x] " if box_idx in self._selected_boxes else "[ ] "
         is_locked = self.is_box_locked(box_idx)
         lk_tok = "🔒" if is_locked else "🔓"
 
@@ -740,8 +742,7 @@ class AllScriptViewMixin:
     def _refresh_as_visible_selection_slots(self) -> None:
         """Update Select Box slots on all visible pooled cards and Box 0 in-place."""
         if self._as_box0_card is not None and self._as_box0_card.winfo_exists() and self.current_doc and self.current_doc.has_metadata():
-            sel_mode = bool(self.var_select_box_mode.get())
-            sel_tok = ("[x] " if -1 in self._selected_boxes else "[ ] ") if sel_mode else "    "
+            sel_tok = "[x] " if -1 in self._selected_boxes else "[ ] "
             self._as_box0_card.lbl_sel.config(text=sel_tok)
         for b_idx, card in list(self._as_visible_cards.items()):
             if card.winfo_exists() and card.bound_box_idx == b_idx:
@@ -969,17 +970,17 @@ class AllScriptViewMixin:
 
     def _on_as_card_sel_click(self, card: _AllScriptPoolCard) -> str:
         box_idx = card.bound_box_idx
-        if box_idx is None or not self.var_select_box_mode.get():
+        if box_idx is None:
             return "break"
         if box_idx in self._selected_boxes:
             self._selected_boxes.discard(box_idx)
             selected = False
-            if not self._selected_boxes:
-                self.var_select_box_mode.set(False)
         else:
             self._selected_boxes.add(box_idx)
             selected = True
-            self.var_select_box_mode.set(True)
+        # The cards are always interactive; this compatibility state reflects whether
+        # there is an active selection and controls only the Row-3 All/None actions.
+        self.var_select_box_mode.set(bool(self._selected_boxes))
         self._patch_as_card_header(card, box_idx)
         self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
@@ -998,17 +999,13 @@ class AllScriptViewMixin:
         return "break"
 
     def _on_as_box0_sel_click(self) -> str:
-        if not self.var_select_box_mode.get():
-            return "break"
         if -1 in self._selected_boxes:
             self._selected_boxes.discard(-1)
             selected = False
-            if not self._selected_boxes:
-                self.var_select_box_mode.set(False)
         else:
             self._selected_boxes.add(-1)
             selected = True
-            self.var_select_box_mode.set(True)
+        self.var_select_box_mode.set(bool(self._selected_boxes))
         self._refresh_as_visible_selection_slots()
         self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
