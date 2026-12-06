@@ -349,7 +349,7 @@ class BottomDockMixin:
         self._bottom_tab = target
         if getattr(self, "_bottom_dock_collapsed", False):
             self._toggle_bottom_dock()
-        frames =
+        frames = {
             "raw": getattr(self, "tab_raw_frame", None),
             "raw_text": getattr(self, "tab_raw_text_frame", None),
             "quick_edit": getattr(self, "tab_quick_edit_frame", None),
