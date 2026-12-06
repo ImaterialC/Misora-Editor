@@ -68,7 +68,9 @@ def apply_pa01_adaptive_controls(app: Any, width: Optional[int] = None) -> bool:
         try:
             if not widget.winfo_exists():
                 continue
-            label = getattr(widget, "_pa01_wide_label", str(widget.cget("text") or ""))
+            if not hasattr(widget, "_pa01_wide_label"):
+                widget._pa01_wide_label = str(widget.cget("text") or "")
+            label = str(getattr(widget, "_pa01_wide_label", "") or "")
             fallback = getattr(widget, "_pa01_compact_label", label[:1] or "•")
             has_image = bool(str(widget.cget("image") or ""))
             compact_width = max(2, min(3, len(fallback)))
