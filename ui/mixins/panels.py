@@ -12,6 +12,7 @@ from ui.pa01_layout import (
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
     select_active_editor_text,
+    sync_pa01_header_grid,
     sync_select_box_placement,
 )
 
@@ -293,15 +294,16 @@ class PanelsMixin:
         # Row 1: segmented mode, fixed-centre navigation, advisory metric pill.
         gd_header = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
         gd_header.pack(fill="x", padx=6, pady=(4, 2))
-        gd_header.grid_columnconfigure(0, weight=1)
+        gd_header.grid_columnconfigure(0, weight=1, uniform="hdr_side")
         gd_header.grid_columnconfigure(1, weight=0)
-        gd_header.grid_columnconfigure(2, weight=1)
+        gd_header.grid_columnconfigure(2, weight=1, uniform="hdr_side")
         header_left = self._tag_role(tk.Frame(gd_header, bg=t["bg_panel"]), "panel")
         header_left.grid(row=0, column=0, sticky="w")
         header_center = self._tag_role(tk.Frame(gd_header, bg=t["bg_panel"]), "panel")
-        header_center.place(relx=0.5, y=0, anchor="n")
+        header_center.grid(row=0, column=1, sticky="n")
         header_right = self._tag_role(tk.Frame(gd_header, bg=t["bg_panel"]), "panel")
         header_right.grid(row=0, column=2, sticky="e")
+        self.gd_header = gd_header
         self.header_left = header_left
         self.header_center = header_center
         self.header_right = header_right
@@ -485,7 +487,7 @@ class PanelsMixin:
         fg_accent = _legacy_best_contrast_fg(accent_bg)
 
         self.lbl_voice_cue = self._tag_role(
-            tk.Label(self.speaker_view_row, text="", width=34, anchor="w", bg=t["bg_panel"], fg=t["accent_blue"], font=("Segoe UI", max(8, u_sz - 1))),
+            tk.Label(self.speaker_view_row, text="", anchor="w", bg=t["bg_panel"], fg=t["accent_blue"], font=("Segoe UI", max(8, u_sz - 1))),
             "label_voice",
         )
         self.lbl_voice_cue.pack(side="left", padx=(2, 4))
@@ -749,36 +751,8 @@ class PanelsMixin:
         self.history_actions_cluster = self._tag_role(
             tk.Frame(self.actions_bar, bg=t["bg_editor"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1), "ribbon")
         self.history_actions_cluster.pack(side="left", padx=(3, 0))
-        self.cb_dialogue_select = self._tag_role(
-            tk.Checkbutton(
-                self.box_actions_cluster, text="Current Box", variable=self.var_dialogue_box_sel,
-                command=self._on_dialogue_box_sel_toggle, font=("Segoe UI", max(8, u_sz - 2)),
-                bg=box_cluster_bg, fg=box_cluster_fg, activebackground=box_cluster_bg,
-                activeforeground=box_cluster_fg, disabledforeground=box_cluster_fg,
-                selectcolor=box_cluster_bg, bd=0, cursor="hand2",
-            ),
-            "check_panel",
-        )
-        self.cb_dialogue_select._pa01_compact_label = "Box"
-        _legacy_create_tooltip(self.cb_dialogue_select, "Select Active Box — Include or exclude the active box in multi-box actions")
+        # Select Box is now the always-active ruler/fallback control; legacy names are aliased there.
         self.ico_sel_box = self.get_icon("box", (14, 14))
-        self.cb_sel_box_toolbar = self._tag_role(
-            tk.Checkbutton(
-                self.box_actions_cluster, text="Select Boxes", image=self.ico_sel_box,
-                compound="left" if self.ico_sel_box else "none",
-                variable=self.var_select_box_mode, command=self._on_toggle_select_box_mode,
-                font=("Segoe UI", max(8, u_sz - 2), "bold"), bg=box_cluster_bg, fg=box_cluster_fg,
-                selectcolor=box_cluster_bg, activebackground=box_cluster_bg,
-                activeforeground=box_cluster_fg, disabledforeground=box_cluster_fg,
-                padx=3, pady=0, cursor="hand2",
-            ),
-            "check_ribbon",
-        )
-        self.cb_sel_box_toolbar.pack(side="left", padx=2, pady=1)
-        self.cb_sel_box = self.cb_sel_box_toolbar  # Legacy alias keeps the former toolbar control identity.
-        self.cb_sel_box_toolbar._pa01_wide_label = "Select Boxes"
-        self.cb_sel_box_toolbar._pa01_compact_label = "SB"
-        _legacy_create_tooltip(self.cb_sel_box_toolbar, "Select Boxes — Toggle multi-box selection mode")
         self.ico_box_select_all = self.get_icon("BoxSelectAll", (20, 20), dpi_aware=True)
         self.btn_select_all_boxes = ttk.Button(
             self.box_actions_cluster, text="All",
@@ -937,13 +911,14 @@ class PanelsMixin:
             "btn_box_new", "btn_box_cut", "btn_box_copy", "btn_box_paste",
             "btn_ribbon_undo", "btn_ribbon_redo",
             "btn_color", "btn_grad", "btn_clear_color", "btn_ruby", "btn_size",
-            "btn_select_all_boxes", "btn_deselect_all_boxes", "cb_sel_box_toolbar", "cb_dialogue_select",
+            "btn_select_all_boxes", "btn_deselect_all_boxes",
         )
         self.bind(
             "<Configure>",
             lambda event: (
                 apply_pa01_adaptive_controls(self, event.width),
                 apply_pa01_responsive_panels(self, event.width),
+                sync_pa01_header_grid(self, event.width),
             ) if event.widget is self else None,
             add="+",
         )
@@ -951,6 +926,7 @@ class PanelsMixin:
         self.after_idle(lambda: (
             apply_pa01_adaptive_controls(self),
             apply_pa01_responsive_panels(self),
+            sync_pa01_header_grid(self),
             sync_select_box_placement(self),
         ))
 
@@ -1039,22 +1015,28 @@ class PanelsMixin:
         gutter_control_fg = _legacy_best_contrast_fg(gutter_bg, t["fg_text"], "#ffffff")
         self.cb_sel_box_gutter = self._tag_role(
             tk.Checkbutton(
-                self.ruler_clean, text="", variable=self.var_select_box_mode,
-                command=self._on_toggle_select_box_mode, bg=gutter_bg, fg=gutter_control_fg,
+                self.ruler_clean, text="", variable=self.var_dialogue_box_sel,
+                command=self._on_dialogue_box_sel_toggle, bg=gutter_bg, fg=gutter_control_fg,
                 activebackground=gutter_bg, activeforeground=gutter_control_fg,
                 disabledforeground=gutter_control_fg, selectcolor=gutter_bg, bd=0,
                 padx=0, pady=0, cursor="hand2",
             ),
             "check_panel",
         )
-        _legacy_create_tooltip(self.cb_sel_box_gutter, "Select Box — Toggle multi-box selection mode")
-        self._pa01_select_box_canvas_item = self.ruler_clean.create_window((1, 0), window=self.cb_sel_box_gutter, anchor="nw", width=22, height=20)
+        self._pa01_select_box_canvas_item = self.ruler_clean.create_window(
+            (1, 0), window=self.cb_sel_box_gutter, anchor="nw", width=22, height=20,
+        )
+        # Legacy attribute seams now resolve to the one active-box selector; no Row-3 mode duplicate exists.
+        self.cb_dialogue_select = self.cb_sel_box_gutter
+        self.cb_sel_box_toolbar = self.cb_sel_box_gutter
+        self.cb_sel_box = self.cb_sel_box_gutter
+
         self.selection_fallback_strip = self._tag_role(tk.Frame(text_container, bg=t["bg_panel"]), "panel")
         fallback_control_fg = _legacy_best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
         self.cb_sel_box_fallback = self._tag_role(
             tk.Checkbutton(
                 self.selection_fallback_strip, text="Select Box",
-                variable=self.var_select_box_mode, command=self._on_toggle_select_box_mode,
+                variable=self.var_dialogue_box_sel, command=self._on_dialogue_box_sel_toggle,
                 bg=t["bg_panel"], fg=fallback_control_fg, activebackground=t["bg_panel"],
                 activeforeground=fallback_control_fg, disabledforeground=fallback_control_fg,
                 selectcolor=t["bg_panel"], bd=0, cursor="hand2",
@@ -1062,7 +1044,7 @@ class PanelsMixin:
             "check_panel",
         )
         self.cb_sel_box_fallback.pack(side="left", padx=(2, 8))
-        _legacy_create_tooltip(self.cb_sel_box_fallback, "Select Box — Toggle multi-box selection mode")
+
         if self.show_column_ruler:
             self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
 
