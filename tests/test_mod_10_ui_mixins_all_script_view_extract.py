@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import tkinter as tk
 import misora
-from ui.mixins import AllScriptViewMixin, ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin
+from ui.mixins import AllScriptViewMixin, BottomDockMixin, ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin
 from ui.mixins import all_script_view
 
 METHODS = (
@@ -94,7 +94,14 @@ class TestMod10AllScriptViewExtract(unittest.TestCase):
             self.assertIn(name, misora.MisoraApp.__dict__)
             self.assertNotIn(name, AllScriptViewMixin.__dict__)
 
-        mixins = (ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin)
+        self.assertIn(BottomDockMixin, misora.MisoraApp.__bases__)
+        for name in ("_build_bottom_dock", "_update_bottom_tab_styles", "_switch_bottom_tab",
+                     "_update_quick_edit_tab_visibility", "_restore_raw_text_dialogue_box"):
+            self.assertIn(name, BottomDockMixin.__dict__)
+            self.assertNotIn(name, misora.MisoraApp.__dict__)
+            self.assertEqual(getattr(misora.MisoraApp, name).__module__, "ui.mixins.bottom_dock")
+
+        mixins = (ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin)
         callable_sets = [
             {n for n, v in cls.__dict__.items() if not n.startswith("__") and callable(v)}
             for cls in mixins

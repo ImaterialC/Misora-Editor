@@ -1,0 +1,534 @@
+"""Unified Bottom Dock composition and controller (PA-02a)."""
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import ttk
+from pathlib import Path
+from typing import Any
+
+from core.raw_text_snapshot import build_restore_snapshot, original_for_current_index, transform_raw_text
+from core.undo_journal import BoxSnapshotReplaceDelta
+from ui.legacy_seam import resolve_legacy_callable
+from ui.theme_utils import best_contrast_fg
+
+
+class BottomDockMixin:
+    def _build_bottom_dock(
+        self, bottom_view: tk.Frame, t: dict[str, Any], d_font_tuple: Any,
+        r_sz: int, u_sz: int, _legacy_best_contrast_fg: Any,
+        _legacy_create_tooltip: Any,
+    ) -> None:
+        """Build all four Bottom Dock tabs; PanelsMixin remains the composition point."""
+        # BOTTOM VIEW: Tabbed Quick Edit & Raw Commands (S10 U-03 + S19)
+        bottom_view = self._tag_role(tk.Frame(self.v_paned, bg=t["bg_panel"]), "panel")
+        self.bottom_view = bottom_view
+        self.v_paned.add(bottom_view, minsize=80, height=200, stretch="never")
+
+        self.bottom_tab_bar = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        self.bottom_tab_bar.pack(fill="x", padx=8, pady=(4, 0))
+
+        self.btn_tab_quick_edit = tk.Button(
+            self.bottom_tab_bar,
+            text="Quick Edit",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            command=lambda: self._switch_bottom_tab("quick_edit"),
+        )
+        _legacy_create_tooltip(self.btn_tab_quick_edit, "Quick Edit — Edit active segment text without changing raw command layout")
+
+        self.btn_tab_raw_commands = tk.Button(
+            self.bottom_tab_bar,
+            text="Raw Commands",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            command=lambda: self._switch_bottom_tab("raw"),
+        )
+        self.btn_tab_raw_commands.pack(side="left", padx=(0, 4))
+        _legacy_create_tooltip(self.btn_tab_raw_commands, "Raw Commands — Inspect or edit low-level binary/v2 command arguments")
+
+        self.btn_tab_raw_text = tk.Button(
+            self.bottom_tab_bar, text="Raw Text",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat", bd=0, padx=10, pady=3, cursor="hand2",
+            command=lambda: self._switch_bottom_tab("raw_text"),
+        )
+        self.btn_tab_raw_text.pack(side="left", padx=(0, 4))
+        _legacy_create_tooltip(self.btn_tab_raw_text, "Raw Text — Inspect the original Dialogue Box actor and dialogue snapshot")
+
+        self.btn_tab_quick_edit.pack(side="left", padx=(0, 4))
+        self.btn_tab_debug_console = tk.Button(
+            self.bottom_tab_bar, text="Debug Console",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat", bd=0, padx=10, pady=3, cursor="hand2",
+            command=lambda: self._switch_bottom_tab("debug_console"),
+        )
+        self.btn_tab_debug_console.pack(side="left", padx=(0, 4))
+        _legacy_create_tooltip(self.btn_tab_debug_console, "Debug Console — View application diagnostics")
+
+        # Quick Edit Tab Body (Q-22 unified single-box surface parity with Dialogue Editor; zero ruler / red overflow)
+        self.tab_quick_edit_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        qe_header = self._tag_role(tk.Frame(self.tab_quick_edit_frame, bg=t["bg_panel"]), "panel")
+        qe_header.pack(fill="x", padx=8, pady=(4, 2))
+        self.lbl_qe_title = self._tag_role(
+            tk.Label(qe_header, text="Quick Edit", font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["fg_muted"]),
+            "label_muted",
+        )
+        self.lbl_qe_title.pack(side="left")
+
+        self.lbl_qe_segs_badge = tk.Label(
+            qe_header,
+            text="",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            fg=t["fg_muted"],
+            bg=t["bg_panel"],
+            anchor="e",
+        )
+        self.lbl_qe_segs_badge.pack(side="right", padx=(0, 6))
+
+        self.qe_body_wrap = self._tag_role(tk.Frame(self.tab_quick_edit_frame, bg=t["bg_panel"]), "panel")
+        self.qe_body_wrap.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+
+        qe_editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+        qe_hl_fg = _legacy_best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
+        self.qe_scroll_y = tk.Scrollbar(self.qe_body_wrap, orient="vertical")
+        self.qe_scroll_x = tk.Scrollbar(self.qe_body_wrap, orient="horizontal")
+        self.txt_quick_edit = tk.Text(
+            self.qe_body_wrap,
+            wrap="none",
+            undo=False,
+            exportselection=True,
+            font=d_font_tuple,
+            bg=t["bg_editor"],
+            fg=qe_editor_fg,
+            insertbackground=t["misora_pink"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=qe_hl_fg,
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+            padx=8,
+            pady=4,
+            state="normal",
+            xscrollcommand=self.qe_scroll_x.set,
+            yscrollcommand=self.qe_scroll_y.set,
+        )
+        self.qe_scroll_y.config(command=self.txt_quick_edit.yview)
+        self.qe_scroll_x.config(command=self.txt_quick_edit.xview)
+
+        self.lbl_qe_placeholder = tk.Label(
+            self.qe_body_wrap,
+            text="Select a dialogue box to edit",
+            font=("Segoe UI", u_sz),
+            fg=t["fg_muted"],
+            bg=t["bg_panel"],
+            anchor="center",
+        )
+        self.lbl_qe_placeholder.pack(fill="both", expand=True)
+
+        self._install_shortcuts_bindtag(self.txt_quick_edit)
+        self.txt_quick_edit.bind("<KeyRelease>", lambda _e: self._on_quick_edit_changed())
+        self.txt_quick_edit.bind("<<Paste>>", lambda _e: self.after_idle(self._on_quick_edit_changed))
+        self.txt_quick_edit.bind("<<Cut>>", lambda _e: self.after_idle(self._on_quick_edit_changed))
+        self.txt_quick_edit.bind("<FocusOut>", self._on_quick_edit_focus_out)
+        self.txt_quick_edit.bind("<Control-z>", lambda e: self._shortcut_undo())
+        self.txt_quick_edit.bind("<Control-y>", lambda e: self._shortcut_redo())
+        self.txt_quick_edit.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
+        self.txt_quick_edit.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
+        self._qe_seg_widgets: List[tk.Text] = []
+
+        # Raw Commands Tab Body (preserves lbl_raw_title == "Raw Commands" & S19 Edit Raw v2)
+        self.tab_raw_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        raw_header = self._tag_role(tk.Frame(self.tab_raw_frame, bg=t["bg_panel"]), "panel")
+        raw_header.pack(fill="x", padx=8, pady=4)
+        self._raw_edit_mode: bool = False
+        self.lbl_raw_title = self._tag_role(
+            tk.Label(raw_header, text="Raw Commands", font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["fg_muted"]),
+            "label_muted"
+        )
+        self.lbl_raw_title.pack(side="left")
+
+        self.btn_edit_raw = self._tag_role(
+            tk.Button(
+                raw_header,
+                text="Edit Raw (v2)",
+                font=("Segoe UI", max(8, u_sz - 1)),
+                relief="flat",
+                bd=0,
+                padx=8,
+                pady=2,
+                cursor="hand2",
+                command=self.on_enter_raw_edit_mode,
+                state="disabled",
+            ),
+            "ribbon_btn",
+        )
+        self.btn_edit_raw.pack(side="right", padx=(4, 0))
+        _legacy_create_tooltip(self.btn_edit_raw, "Edit whole file as lossless v2 Raw Commands (S19)")
+
+        self.btn_cancel_raw = self._tag_role(
+            tk.Button(
+                raw_header,
+                text="Revert / Cancel",
+                font=("Segoe UI", max(8, u_sz - 1)),
+                relief="flat",
+                bd=0,
+                padx=8,
+                pady=2,
+                cursor="hand2",
+                command=self.on_cancel_raw_edit_mode,
+            ),
+            "ribbon_btn",
+        )
+        _legacy_create_tooltip(self.btn_cancel_raw, "Discard Raw Commands edits and return to read-only view")
+
+        self.btn_apply_raw = self._tag_role(
+            tk.Button(
+                raw_header,
+                text="Apply Raw",
+                font=("Segoe UI", max(8, u_sz - 1), "bold"),
+                relief="flat",
+                bd=0,
+                padx=8,
+                pady=2,
+                cursor="hand2",
+                command=self.on_apply_raw_commands,
+            ),
+            "ribbon_primary_btn",
+        )
+        _legacy_create_tooltip(self.btn_apply_raw, "Validate and apply Raw Commands v2 edits to workspace")
+
+        raw_container = self._tag_role(tk.Frame(self.tab_raw_frame, bg=t["bg_panel"]), "panel")
+        raw_container.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+
+        raw_scroll_y = tk.Scrollbar(raw_container)
+        raw_scroll_y.pack(side="right", fill="y")
+        raw_scroll_x = tk.Scrollbar(raw_container, orient="horizontal")
+        raw_scroll_x.pack(side="bottom", fill="x")
+
+        self.txt_raw = tk.Text(
+            raw_container,
+            wrap="none",
+            state="disabled",
+            font=("Consolas", r_sz),
+            bg=self._shift_hex(t["bg_editor"], -6),
+            fg=t["fg_muted"],
+            insertbackground=t["misora_pink"],
+            padx=8,
+            pady=6,
+            bd=1,
+            relief="solid",
+            yscrollcommand=raw_scroll_y.set,
+            xscrollcommand=raw_scroll_x.set
+        )
+        self.txt_raw.pack(fill="both", expand=True)
+        raw_scroll_y.config(command=self.txt_raw.yview)
+        raw_scroll_x.config(command=self.txt_raw.xview)
+        # Raw Text is a session-only, read-only Tier-1 snapshot surface.
+        self.tab_raw_text_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        raw_text_header = self._tag_role(tk.Frame(self.tab_raw_text_frame, bg=t["bg_panel"]), "panel")
+        raw_text_header.pack(fill="x", padx=8, pady=(4, 2))
+        self.lbl_raw_text_title = tk.Label(
+            raw_text_header, text="Raw Text — Original Dialogue Box Snapshot",
+            font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["fg_muted"],
+        )
+        self.lbl_raw_text_title.pack(side="left")
+        self.var_raw_text_transform = tk.StringVar(self, value="Original")
+        self.cmb_raw_text_transform = ttk.Combobox(
+            raw_text_header, textvariable=self.var_raw_text_transform,
+            values=("Original", "MeCab"), state="readonly", width=10,
+        )
+        self.cmb_raw_text_transform.pack(side="right", padx=(4, 0))
+        self.cmb_raw_text_transform.bind("<<ComboboxSelected>>", lambda _e: self._refresh_raw_text_panel())
+        self.btn_restore_dialogue_box = ttk.Button(
+            raw_text_header, text="↺ Restore Dialogue Box",
+            command=self._restore_raw_text_dialogue_box, style="Small.TButton",
+        )
+        self.btn_restore_dialogue_box.pack(side="right", padx=(4, 0))
+        self._raw_text_restore_tooltip = _legacy_create_tooltip(
+            self.btn_restore_dialogue_box,
+            "Restore Dialogue Box — Restore the original actor and dialogue as one undoable edit",
+            delay_ms=350,
+        )
+        raw_text_body = self._tag_role(tk.Frame(self.tab_raw_text_frame, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
+        raw_text_body.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        self.txt_raw_text = tk.Text(
+            raw_text_body, wrap="word", state="disabled", font=d_font_tuple,
+            bg=t["bg_editor"], fg=t["fg_text"], padx=8, pady=6,
+            bd=0, relief="flat", exportselection=False,
+        )
+        raw_text_scroll = ttk.Scrollbar(raw_text_body, orient="vertical", command=self.txt_raw_text.yview)
+        self.txt_raw_text.configure(yscrollcommand=raw_text_scroll.set)
+        self.txt_raw_text.pack(side="left", fill="both", expand=True)
+        raw_text_scroll.pack(side="right", fill="y")
+        self._raw_text_current_original = None
+
+        # The controller starts after AUDIT-007 session restore, never per-file.
+        self.tab_debug_console_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        from ui.dialogs.debug_console import DebugConsoleController, DebugConsoleView
+        self._debug_console_controller = DebugConsoleController(
+            self, self.logger, getattr(self.logger, "log_file_path", None),
+        )
+        self.debug_console_view = DebugConsoleView(
+            self.tab_debug_console_frame, self._debug_console_controller, is_popout=False,
+        )
+        self.debug_console_view.pack(fill="both", expand=True)
+        self._debug_console_controller.attach(self.debug_console_view)
+
+        self.btn_bottom_collapse = ttk.Button(
+            self.bottom_tab_bar, text="v", style="Small.TButton", width=2,
+            command=self._toggle_bottom_dock,
+        )
+        self.btn_bottom_collapse.pack(side="right", padx=(2, 2))
+        _legacy_create_tooltip(self.btn_bottom_collapse, "Collapse Bottom Dock")
+
+        self._bottom_dock_collapsed = False
+        self._switch_bottom_tab("raw", flush=False)
+        self._update_quick_edit_tab_visibility()
+    def _update_bottom_tab_styles(self) -> None:
+        if not hasattr(self, "btn_tab_raw_commands"):
+            return
+        legacy_best = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        theme = self.theme
+        active_bg = theme["misora_pink"]
+        active_fg = legacy_best(active_bg)
+        normal_bg = theme["bg_panel"]
+        normal_fg = legacy_best(normal_bg, theme["fg_text"], "#ffffff")
+        active_tab = getattr(self, "_bottom_tab", "raw")
+        buttons = {
+            "raw": getattr(self, "btn_tab_raw_commands", None),
+            "raw_text": getattr(self, "btn_tab_raw_text", None),
+            "quick_edit": getattr(self, "btn_tab_quick_edit", None),
+            "debug_console": getattr(self, "btn_tab_debug_console", None),
+        }
+        for key, button in buttons.items():
+            if button is not None:
+                try:
+                    button.configure(bg=active_bg if key == active_tab else normal_bg,
+                                     fg=active_fg if key == active_tab else normal_fg)
+                except Exception:
+                    pass
+        for name in ("qe_body_wrap", "lbl_qe_placeholder", "lbl_qe_segs_badge"):
+            widget = getattr(self, name, None)
+            if widget is not None:
+                try:
+                    if widget.winfo_exists():
+                        kwargs = {"bg": theme["bg_panel"]}
+                        if name != "qe_body_wrap":
+                            kwargs["fg"] = theme["fg_muted"]
+                        widget.configure(**kwargs)
+                except Exception:
+                    pass
+        widget = getattr(self, "txt_quick_edit", None)
+        if widget is not None:
+            try:
+                if widget.winfo_exists():
+                    widget.configure(
+                        bg=theme["bg_editor"],
+                        fg=legacy_best(theme["bg_editor"], theme["fg_text"], "#ffffff"),
+                        insertbackground=theme["misora_pink"],
+                        selectbackground=theme["highlight_bg"],
+                        selectforeground=legacy_best(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
+                    )
+            except Exception:
+                pass
+
+    def _switch_bottom_tab(self, tab_name: str, flush: bool = True) -> None:
+        """Switch among Raw Commands, Raw Text, Quick Edit, and Debug Console."""
+        allowed = {"raw", "raw_text", "quick_edit", "debug_console"}
+        target = tab_name if tab_name in allowed else "raw"
+        previous = getattr(self, "_bottom_tab", "raw")
+        if flush and previous == "quick_edit" and target != "quick_edit":
+            self._flush_quick_edit_session()
+        if previous == "raw" and target != "raw" and getattr(self, "_raw_edit_mode", False):
+            self._exit_raw_edit_mode(refresh=True)
+
+        self._bottom_tab = target
+        frames = {
+            "raw": getattr(self, "tab_raw_frame", None),
+            "raw_text": getattr(self, "tab_raw_text_frame", None),
+            "quick_edit": getattr(self, "tab_quick_edit_frame", None),
+            "debug_console": getattr(self, "tab_debug_console_frame", None),
+        }
+        for key, frame in frames.items():
+            if frame is None:
+                continue
+            try:
+                if key == target:
+                    if not self._is_widget_packed(frame):
+                        frame.pack(fill="both", expand=True)
+                elif self._is_widget_packed(frame):
+                    frame.pack_forget()
+            except Exception:
+                pass
+        if target == "quick_edit":
+            self._refresh_quick_edit_pane(force=True)
+        elif target == "raw_text":
+            self._refresh_raw_text_panel()
+        elif target == "debug_console":
+            controller = getattr(self, "_debug_console_controller", None)
+            if controller is not None:
+                controller._broadcast()
+        self._update_bottom_tab_styles()
+        self._update_quick_edit_tab_visibility()
+
+    def _update_quick_edit_tab_visibility(self) -> None:
+        """Hide only the user-facing tab in Dialogue mode; retain widget and API."""
+        button = getattr(self, "btn_tab_quick_edit", None)
+        if button is None:
+            return
+        continuous = bool(getattr(getattr(self, "var_continuous_view", None), "get", lambda: False)())
+        try:
+            manager = button.winfo_manager()
+            if continuous and not manager:
+                debug_button = getattr(self, "btn_tab_debug_console", None)
+                if debug_button is not None and debug_button.winfo_manager():
+                    button.pack(side="left", padx=(0, 4), before=debug_button)
+                else:
+                    button.pack(side="left", padx=(0, 4))
+            elif not continuous and manager:
+                button.pack_forget()
+        except Exception:
+            pass
+
+    def _toggle_bottom_dock(self) -> None:
+        """Collapse/reopen the bottom dock without destroying its cached widgets."""
+        paned = getattr(self, "v_paned", None)
+        dock = getattr(self, "bottom_view", None)
+        if paned is None or dock is None:
+            return
+        collapsed = not bool(getattr(self, "_bottom_dock_collapsed", False))
+        try:
+            if collapsed:
+                paned.forget(dock)
+                self.btn_bottom_collapse.configure(text="^")
+            else:
+                paned.add(dock, minsize=80, height=200, stretch="never")
+                self.btn_bottom_collapse.configure(text="v")
+            self._bottom_dock_collapsed = collapsed
+        except Exception:
+            self._bottom_dock_collapsed = not collapsed
+
+    def _current_raw_text_original(self):
+        if not getattr(self, "current_doc", None) or getattr(self, "is_box0_active", False):
+            return None
+        path = getattr(self, "current_file_path", None)
+        if path is None:
+            return None
+        key = self._find_open_doc_key(path) if hasattr(self, "_find_open_doc_key") else Path(path).resolve()
+        entry = getattr(self, "open_documents", {}).get(key)
+        if not isinstance(entry, dict):
+            return None
+        snapshot = entry.get("raw_text_snapshot")
+        if snapshot is None:
+            return None
+        return original_for_current_index(snapshot, self.current_doc, int(getattr(self, "current_box_idx", -1)))
+
+    def _refresh_raw_text_panel(self) -> None:
+        widget = getattr(self, "txt_raw_text", None)
+        if widget is None:
+            return
+        try:
+            if not widget.winfo_exists():
+                return
+        except Exception:
+            return
+        original = self._current_raw_text_original()
+        self._raw_text_current_original = original
+        if getattr(self, "is_box0_active", False):
+            text = "Meta (Box 0) is metadata, not a dialogue box. Restore is disabled."
+        elif original is None:
+            text = "No unambiguous original snapshot is available for this Dialogue Box.\nRestore is disabled (fail-closed)."
+        else:
+            context = {
+                "file_path": str(getattr(self, "current_file_path", "") or ""),
+                "box_index": int(getattr(self, "current_box_idx", -1)),
+                "speaker": original.speaker,
+                "voice_cue": original.voice_cue,
+            }
+            transform = str(getattr(self, "var_raw_text_transform", None).get()
+                            if getattr(self, "var_raw_text_transform", None) is not None else "Original")
+            display = "\n\n".join([original.speaker, "\n".join(original.seg_texts)])
+            if transform.strip().lower() != "original":
+                display = transform_raw_text(display, context=context, transform=transform)
+            text = display
+        try:
+            widget.configure(state="normal")
+            widget.delete("1.0", "end")
+            widget.insert("1.0", text)
+            widget.configure(state="disabled")
+        except Exception:
+            pass
+        button = getattr(self, "btn_restore_dialogue_box", None)
+        if button is not None:
+            enabled = original is not None and not bool(getattr(self, "is_box0_active", False))
+            try:
+                button.configure(state="normal" if enabled else "disabled")
+            except Exception:
+                pass
+            tip = (
+                "Restore Dialogue Box — Restore its original actor and dialogue (one Undo operation)"
+                if enabled else
+                "Restore Dialogue Box — Unavailable for Meta (Box 0) or ambiguous/unmatched Dialogue Boxes"
+            )
+            tooltip = getattr(button, "_tooltip", None)
+            if tooltip is not None and hasattr(tooltip, "set_text"):
+                tooltip.set_text(tip)
+
+    def _restore_raw_text_dialogue_box(self) -> bool:
+        """Restore the selected box through BoxSnapshotReplaceDelta and canonical _apply_delta."""
+        if getattr(self, "is_box0_active", False) or not getattr(self, "current_doc", None):
+            if hasattr(self, "show_toast"):
+                self.show_toast("Meta (Box 0) is not a restorable Dialogue Box.")
+            return False
+        index = int(getattr(self, "current_box_idx", -1))
+        original = self._current_raw_text_original()
+        if original is None or not (0 <= index < len(self.current_doc.boxes)):
+            if hasattr(self, "show_toast"):
+                self.show_toast("This Dialogue Box has no unambiguous original snapshot; restore was blocked.")
+            return False
+
+        from core.story_ast import BoxSnapshot
+        current = BoxSnapshot.from_box(self.current_doc.boxes[index])
+        try:
+            replacement = build_restore_snapshot(current, original)
+        except Exception as exc:
+            if hasattr(self, "show_toast"):
+                self.show_toast(f"Dialogue Box restore was blocked: {exc}")
+            return False
+
+        file_path = str(getattr(self, "current_file_path", "") or "")
+        box_uid = getattr(self.current_doc.boxes[index], "uid", None)
+        delta = BoxSnapshotReplaceDelta(
+            box_index=index,
+            old_snapshot=current,
+            new_snapshot=replacement,
+            file_path=file_path,
+            box_uid=box_uid,
+            source="raw_text_restore",
+        )
+        if not self._apply_delta(delta, reverse=False, refresh_ui=True):
+            if hasattr(self, "show_toast"):
+                self.show_toast("Dialogue Box restore failed safely; no Undo operation was recorded.")
+            return False
+        self.undo_journal.record(delta, label=f"Restore Dialogue Box #{index + 1}")
+        if hasattr(self, "show_toast"):
+            self.show_toast(f"Restored Dialogue Box #{index + 1}. Undo is available.")
+        return True
+
+    def _start_debug_console(self) -> None:
+        controller = getattr(self, "_debug_console_controller", None)
+        if controller is not None:
+            controller.start()
+
+    def _shutdown_debug_console(self) -> None:
+        controller = getattr(self, "_debug_console_controller", None)
+        if controller is not None:
+            controller.shutdown()

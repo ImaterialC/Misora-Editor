@@ -1,9 +1,12 @@
 # Feature & UX Backlog
 
-**Snapshot:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal `1.4.15.38` · 2026-12-05.
-**Scope:** proposed capabilities and UX changes. These records are not implementation authorization. Feature Freeze remains active.
+**Snapshot:** `main@7381d12df0daa25cc6d9737675600c3921a655bb` · internal `1.4.15.38` · 2026-12-07.
+**Scope:** proposed capabilities and UX changes. These records are not blanket implementation authorization. Per-slice authorization is recorded in the owning issue/decision; all other proposals remain frozen.
 
 ## Active proposals
+
+| **PA-02a** | P1 | `PROJECT-LEAD-GO` · Issue #31 comment 7465841671 | Authorized Sub-PR 1 only: four-tab Bottom Dock (Raw Commands, in-memory Raw Text Tier 1 + render-only MeCab hook, adaptive Quick Edit, Debug Console/pop-out), pre-Tk boot guard, `pyw -3.12` launcher and console fallback. Baseline `7381d12df0daa25cc6d9737675600c3921a655bb`; keep internal code `1.4.15.38`, public release `1.4.15`; no merge authority is implied. |
+| **PA-02b** | P2 | `PARKED` · Issue #31 | Separate later sub-PR only after PA-02a merges and a new execution gate: adaptive Dual View, Options & Settings modal, and complete Right-Drawer Customize retirement. Explicitly excluded from PA-02a. |
 
 | ID | Priority | Evidence | Proposal / gate |
 |---|---|---|---|

@@ -1,0 +1,352 @@
+"""Dockable, single-consumer Debug Console with a detachable Toplevel.
+
+The controller owns the only logger-queue poller.  Views are passive subscribers;
+docking/pop-out never closes the shared MisoraLogger.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from collections import deque
+from pathlib import Path
+from typing import Any, Iterable, Optional
+
+
+def filter_log_entries(entries: Iterable[Any], level: str = "All", query: str = "") -> list[Any]:
+    """Pure filter helper shared by the Tk view and headless tests."""
+    level_key = str(level or "All").strip().upper()
+    needle = str(query or "").casefold().strip()
+    result = []
+    for entry in entries:
+        entry_level = str(getattr(entry, "level", "") or "").upper()
+        if level_key == "WARN":
+            if entry_level not in {"WARN", "WARNING"}:
+                continue
+        elif level_key != "ALL" and entry_level != level_key:
+            continue
+        line = entry.format_line() if callable(getattr(entry, "format_line", None)) else str(entry)
+        if needle and needle not in line.casefold():
+            continue
+        result.append(entry)
+    return result
+
+
+def _entry_key(entry: Any) -> tuple[str, str, str, str]:
+    return (
+        str(getattr(entry, "timestamp", "")),
+        str(getattr(entry, "level", "")),
+        str(getattr(entry, "category", "")),
+        str(getattr(entry, "message", "")),
+    )
+
+
+class DebugConsoleController:
+    """One UI-thread poller, fan-out to docked/pop-out views, bounded display state."""
+
+    def __init__(self, app: Any, logger: Any, log_path: Any,
+                 view_factory: Any = None, window_factory: Any = None):
+        self.app = app
+        self.logger = logger
+        self.log_path = Path(log_path) if log_path else None
+        self.views: list[Any] = []
+        self.entries: deque[Any] = deque(maxlen=2000)
+        self._paused_pending: deque[Any] = deque(maxlen=2000)
+        self.paused = False
+        self._started = False
+        self._stopped = False
+        self._poll_job: Optional[str] = None
+        self._window = None
+        self._popout_view = None
+        self._view_factory = view_factory
+        self._window_factory = window_factory
+
+    def attach(self, view: Any) -> None:
+        if view not in self.views:
+            self.views.append(view)
+        setter = getattr(view, "set_entries", None)
+        if callable(setter):
+            setter(list(self.entries))
+        pause_setter = getattr(view, "set_paused", None)
+        if callable(pause_setter):
+            pause_setter(self.paused)
+
+    def detach(self, view: Any) -> None:
+        try:
+            self.views.remove(view)
+        except ValueError:
+            pass
+
+    def _schedule(self) -> None:
+        if self._stopped or self._poll_job is not None:
+            return
+        try:
+            self._poll_job = self.app.after(200, self._poll)
+        except Exception:
+            self._poll_job = None
+
+    def start(self) -> None:
+        """Seed history once, consume its queued duplicates, then start one poller."""
+        if self._started or self._stopped:
+            return
+        self._started = True
+        history = list(self.logger.get_history())
+        known = {_entry_key(item) for item in history}
+        queued = self.logger.drain_ui_entries()
+        self.entries.extend(history[-2000:])
+        for entry in queued:
+            key = _entry_key(entry)
+            if key not in known:
+                self.entries.append(entry)
+                known.add(key)
+        self._broadcast()
+        self._schedule()
+
+    def _poll(self) -> None:
+        self._poll_job = None
+        if self._stopped:
+            return
+        try:
+            drained = self.logger.drain_ui_entries()
+        except Exception:
+            drained = []
+        if self.paused:
+            self._paused_pending.extend(drained)
+        else:
+            self._append(drained)
+        self._schedule()
+
+    def _append(self, items: Iterable[Any]) -> None:
+        for item in items:
+            self.entries.append(item)
+        if items:
+            self._broadcast()
+
+    def _broadcast(self) -> None:
+        snapshot = list(self.entries)
+        for view in tuple(self.views):
+            setter = getattr(view, "set_entries", None)
+            if callable(setter):
+                try:
+                    setter(snapshot)
+                except Exception:
+                    self.detach(view)
+
+    def set_paused(self, paused: bool) -> None:
+        paused = bool(paused)
+        if self.paused == paused:
+            return
+        self.paused = paused
+        if not paused and self._paused_pending:
+            pending = list(self._paused_pending)
+            self._paused_pending.clear()
+            self._append(pending)
+        for view in tuple(self.views):
+            setter = getattr(view, "set_paused", None)
+            if callable(setter):
+                try:
+                    setter(self.paused)
+                except Exception:
+                    self.detach(view)
+
+    def toggle_pause(self) -> None:
+        self.set_paused(not self.paused)
+
+    def clear_display(self) -> None:
+        """Clear only this console session's display; logger history/file are untouched."""
+        self.entries.clear()
+        self._paused_pending.clear()
+        self._broadcast()
+
+    def open_popout(self, master: Any = None) -> Any:
+        if self._window is not None:
+            try:
+                if self._window.winfo_exists():
+                    self._window.lift()
+                    self._window.focus_set()
+                    return self._window
+            except Exception:
+                pass
+        if self._window_factory is not None:
+            window = self._window_factory(master)
+        else:
+            import tkinter as tk
+            window = tk.Toplevel(master or self.app)
+        self._window = window
+        try:
+            window.title("Misora Debug Console")
+            window.geometry("900x520")
+        except Exception:
+            pass
+        factory = self._view_factory or DebugConsoleView
+        view = factory(window, self, is_popout=True)
+        self._popout_view = view
+        packer = getattr(view, "pack", None)
+        if callable(packer):
+            packer(fill="both", expand=True)
+        self.attach(view)
+        protocol = getattr(window, "protocol", None)
+        if callable(protocol):
+            protocol("WM_DELETE_WINDOW", self.close_popout)
+        return window
+
+    def close_popout(self) -> None:
+        """Detach and destroy only the child Toplevel; retain the shared logger."""
+        window, view = self._window, self._popout_view
+        self._window = None
+        self._popout_view = None
+        if view is not None:
+            self.detach(view)
+        if window is not None:
+            try:
+                if window.winfo_exists():
+                    window.destroy()
+            except Exception:
+                pass
+
+    def open_log(self) -> bool:
+        if self.log_path is None or not self.log_path.exists():
+            return False
+        try:
+            if os.name == "nt":
+                os.startfile(str(self.log_path))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", str(self.log_path)])
+            else:
+                subprocess.Popen(["xdg-open", str(self.log_path)])
+            return True
+        except Exception:
+            return False
+
+    def shutdown(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
+        job, self._poll_job = self._poll_job, None
+        if job is not None:
+            try:
+                self.app.after_cancel(job)
+            except Exception:
+                pass
+        self.close_popout()
+        for view in tuple(self.views):
+            try:
+                view.destroy()
+            except Exception:
+                pass
+        self.views.clear()
+        self.app = None
+        self.logger = None
+
+
+# Tk imports are isolated to this UI module; importing it does not create a root.
+import tkinter as tk
+from tkinter import ttk
+
+
+class DebugConsoleView(ttk.Frame):
+    """Passive console view.  The controller, not each view, owns polling."""
+
+    def __init__(self, parent: Any, controller: DebugConsoleController, is_popout: bool = False):
+        super().__init__(parent)
+        self.controller: Optional[DebugConsoleController] = controller
+        self.is_popout = bool(is_popout)
+        self._entries: list[Any] = []
+        self._level = tk.StringVar(self, value="All")
+        self._search = tk.StringVar(self, value="")
+        self._build()
+        self.bind("<Destroy>", self._on_destroy, add="+")
+
+    def _build(self) -> None:
+        toolbar = ttk.Frame(self)
+        toolbar.pack(fill="x", padx=6, pady=5)
+        ttk.Label(toolbar, text="Level").pack(side="left", padx=(0, 4))
+        levels = ttk.Combobox(toolbar, textvariable=self._level, values=("All", "INFO", "WARN", "ERROR"),
+                              state="readonly", width=8)
+        levels.pack(side="left", padx=(0, 8))
+        levels.bind("<<ComboboxSelected>>", lambda _e: self._render())
+        ttk.Entry(toolbar, textvariable=self._search, width=24).pack(side="left", padx=(0, 6))
+        self._search.trace_add("write", lambda *_a: self._render())
+        self.btn_pause = ttk.Button(toolbar, text="Pause", command=self._toggle_pause)
+        self.btn_pause.pack(side="left", padx=2)
+        ttk.Button(toolbar, text="Clear", command=self._clear).pack(side="left", padx=2)
+        ttk.Button(toolbar, text="Copy", command=self._copy).pack(side="left", padx=2)
+        ttk.Button(toolbar, text="Open Log", command=self._open_log).pack(side="left", padx=2)
+        if self.is_popout:
+            ttk.Button(toolbar, text="↙ Re-dock", command=self._re_dock).pack(side="right", padx=2)
+        else:
+            ttk.Button(toolbar, text="↗ Pop-out", command=self._pop_out).pack(side="right", padx=2)
+
+        body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.text = tk.Text(body, wrap="none", state="disabled", font=("Consolas", 9), undo=False)
+        ybar = ttk.Scrollbar(body, orient="vertical", command=self.text.yview)
+        xbar = ttk.Scrollbar(body, orient="horizontal", command=self.text.xview)
+        self.text.configure(yscrollcommand=ybar.set, xscrollcommand=xbar.set)
+        self.text.grid(row=0, column=0, sticky="nsew")
+        ybar.grid(row=0, column=1, sticky="ns")
+        xbar.grid(row=1, column=0, sticky="ew")
+        body.rowconfigure(0, weight=1)
+        body.columnconfigure(0, weight=1)
+
+    def set_entries(self, entries: Iterable[Any]) -> None:
+        self._entries = list(entries)
+        self._render()
+
+    def set_paused(self, paused: bool) -> None:
+        try:
+            self.btn_pause.configure(text="Resume" if paused else "Pause")
+        except Exception:
+            pass
+
+    def _render(self) -> None:
+        if not hasattr(self, "text"):
+            return
+        entries = filter_log_entries(self._entries, self._level.get(), self._search.get())
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        for entry in entries:
+            line = entry.format_line() if callable(getattr(entry, "format_line", None)) else str(entry)
+            self.text.insert("end", line + "\n")
+        self.text.configure(state="disabled")
+        if entries:
+            self.text.see("end")
+
+    def _toggle_pause(self) -> None:
+        if self.controller is not None:
+            self.controller.toggle_pause()
+
+    def _clear(self) -> None:
+        if self.controller is not None:
+            self.controller.clear_display()
+
+    def _copy(self) -> None:
+        entries = filter_log_entries(self._entries, self._level.get(), self._search.get())
+        lines = [e.format_line() if callable(getattr(e, "format_line", None)) else str(e) for e in entries]
+        try:
+            self.clipboard_clear()
+            self.clipboard_append("\n".join(lines))
+        except Exception:
+            pass
+
+    def _open_log(self) -> None:
+        if self.controller is not None:
+            self.controller.open_log()
+
+    def _pop_out(self) -> None:
+        if self.controller is not None:
+            self.controller.open_popout(self.winfo_toplevel())
+
+    def _re_dock(self) -> None:
+        if self.controller is not None:
+            self.controller.close_popout()
+
+    def _on_destroy(self, event: Any = None) -> None:
+        if event is not None and getattr(event, "widget", None) is not self:
+            return
+        controller, self.controller = self.controller, None
+        if controller is not None:
+            controller.detach(self)
+
+
+__all__ = ["DebugConsoleController", "DebugConsoleView", "filter_log_entries"]
