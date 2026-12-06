@@ -970,10 +970,20 @@ class AllScriptViewMixin:
             return "break"
         if box_idx in self._selected_boxes:
             self._selected_boxes.discard(box_idx)
+            selected = False
+            if not self._selected_boxes:
+                self.var_select_box_mode.set(False)
         else:
             self._selected_boxes.add(box_idx)
+            selected = True
+            self.var_select_box_mode.set(True)
         self._patch_as_card_header(card, box_idx)
         self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        self.show_toast(
+            f"Box #{box_idx + 1} {'selected' if selected else 'deselected'} "
+            f"({len(self._selected_boxes)} selected)"
+        )
         return "break"
 
     def _on_as_card_lock_click(self, card: _AllScriptPoolCard) -> str:
@@ -989,10 +999,20 @@ class AllScriptViewMixin:
             return "break"
         if -1 in self._selected_boxes:
             self._selected_boxes.discard(-1)
+            selected = False
+            if not self._selected_boxes:
+                self.var_select_box_mode.set(False)
         else:
             self._selected_boxes.add(-1)
+            selected = True
+            self.var_select_box_mode.set(True)
         self._refresh_as_visible_selection_slots()
         self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        self.show_toast(
+            f"Box #0 (Metadata) {'selected' if selected else 'deselected'} "
+            f"({len(self._selected_boxes)} selected)"
+        )
         return "break"
 
     def _on_as_box0_click(self) -> None:
