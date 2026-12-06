@@ -90,53 +90,45 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         self.app._update_views()
         self.app.update()
 
-        # Part 1: Dialogue View Select Box
-        # Checkbox widget must exist
-        self.assertTrue(
-            hasattr(self.app, "cb_dialogue_select"),
-            "cb_dialogue_select widget must exist in Dialogue view header"
-        )
+        # Part 1: Dialogue View Select Box is always active without enabling a separate mode.
+        self.assertTrue(hasattr(self.app, "cb_dialogue_select"))
+        self.assertIs(self.app.cb_dialogue_select, self.app.cb_sel_box_gutter)
+        self.assertIs(self.app.cb_sel_box_toolbar, self.app.cb_sel_box_gutter)
+        self.assertEqual(self.app.cb_sel_box_gutter.cget("variable"), str(self.app.var_dialogue_box_sel))
+        self.assertEqual(self.app.cb_sel_box_fallback.cget("variable"), str(self.app.var_dialogue_box_sel))
 
-        # Toggle Select Box Mode ON
-        self.app.var_select_box_mode.set(True)
-        self.app._on_toggle_select_box_mode()
-        self.app.update()
+        # The default show_column_ruler=False uses the fallback strip, already available.
+        self.assertFalse(self.app.var_select_box_mode.get())
+        self.assertEqual(self.app.cb_sel_box_fallback.winfo_manager(), "pack")
+        self.assertTrue(self.app.cb_sel_box_fallback.winfo_ismapped())
+        self.assertEqual(self.app.cb_sel_box_gutter.winfo_manager(), "canvas")
 
-        self.assertTrue(
-            self.app.cb_dialogue_select.winfo_ismapped(),
-            "cb_dialogue_select must be visible in Dialogue view when Select Box mode is active"
-        )
-        cb_text = self.app.cb_dialogue_select.cget("text")
-        if getattr(self.app, "_pa01_compact_mode", False):
-            self.assertEqual(cb_text, "Box")
-        else:
-            self.assertIn("Select Box #1", cb_text)
-            self.assertIn("0 selected", cb_text)
-
-        # Check Box 1
-        self.app.var_dialogue_box_sel.set(True)
-        self.app._on_dialogue_box_sel_toggle()
+        # Select Box 1 directly through the fallback checkbox; no mode-on step is required.
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app.cb_sel_box_fallback.invoke()
+            toast.assert_called_once_with("Box #1 selected (1 selected)")
         self.assertIn(0, self.app._selected_boxes)
+        self.assertTrue(self.app.var_select_box_mode.get(), "Selecting a box exposes the All/None multi-select controls")
+        self.assertEqual(self.app.btn_select_all_boxes.winfo_manager(), "pack")
+        self.assertEqual(self.app.btn_deselect_all_boxes.winfo_manager(), "pack")
 
-        # Step to Box 3
+        # Step to Box 3; the one active selector/fallback updates its live status.
         self.app.current_box_idx = 2
         self.app._update_views()
         self.app.update()
+        self.assertIn("Box #3", self.app.cb_sel_box_fallback._tooltip.text)
+        self.assertIn("(1 selected)", self.app.cb_sel_box_fallback._tooltip.text)
 
-        cb_text3 = self.app.cb_dialogue_select.cget("text")
-        if getattr(self.app, "_pa01_compact_mode", False):
-            self.assertEqual(cb_text3, "Box")
-        else:
-            self.assertIn("Select Box #3", cb_text3)
-            self.assertIn("1 selected", cb_text3)
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app.cb_sel_box_fallback.invoke()
+            toast.assert_called_once_with("Box #3 selected (2 selected)")
+        self.assertEqual(self.app._selected_boxes, {0, 2})
 
-        # Check Box 3
-        self.app.var_dialogue_box_sel.set(True)
-        self.app._on_dialogue_box_sel_toggle()
-        self.assertEqual(
-            self.app._selected_boxes, {0, 2},
-            "Checking Box 1 and Box 3 in Dialogue view must yield _selected_boxes == {0, 2}"
-        )
+        # Deselect the active Box 3 and confirm feedback/count remain exact.
+        with mock.patch.object(self.app, "show_toast") as toast:
+            self.app.cb_sel_box_fallback.invoke()
+            toast.assert_called_once_with("Box #3 deselected (1 selected)")
+        self.assertEqual(self.app._selected_boxes, {0})
 
         # Part 2: All Script (Virtualized Pool) Box #0 Select Box & Reserved Lock Slot
         self.app.var_continuous_view.set(True)
