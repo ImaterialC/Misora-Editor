@@ -273,10 +273,14 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
             for name in app._pa01_adaptive_button_names:
                 widget = getattr(app, name)
                 if widget.winfo_class() in {"Button", "Checkbutton"} and str(widget.cget("image")):
+                    image_width = int(widget.tk.call("image", "width", str(widget.cget("image"))))
                     with self.subTest(geometry=geo, widget=name):
-                        self.assertEqual(int(widget.cget("width")), 26)
+                        self.assertEqual(int(widget.cget("width")), max(26, image_width + 8))
                         self.assertGreater(int(widget.cget("width")), 12)
-                        self.assertGreater(widget.winfo_width(), 12, "actual rendered control must not be pixel-clipped")
+                        self.assertGreater(
+                            widget.winfo_width(), image_width,
+                            "rendered control must exceed the source icon width and cannot pixel-clip it",
+                        )
             self.assertLessEqual(int(app.btn_format_buttons["Sub"].cget("width")), 3)
 
             # Grid tracks must remain non-overlapping at both snapped widths.
