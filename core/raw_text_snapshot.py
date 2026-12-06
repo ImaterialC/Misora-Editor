@@ -201,8 +201,9 @@ def original_for_current_index(snapshot: RawTextLoadSnapshot, document: Any,
 def build_restore_snapshot(current_snapshot: Any, original: RawTextBoxSnapshot) -> Any:
     """Create a current BoxSnapshot restoring only Actor + Dialogue.
 
-    Kind, voice cue, raw-break boundaries, and extra arguments remain sourced
-    from the current box so unrelated structural/current command metadata survives.
+    Kind, voice cue, and extra arguments remain sourced from the current box.
+    raw_breaks contains raw segment payloads (not merely separators), so it must
+    come from the original snapshot together with seg_texts.
     """
     from core.story_ast import BoxSnapshot
 
@@ -214,7 +215,7 @@ def build_restore_snapshot(current_snapshot: Any, original: RawTextBoxSnapshot) 
         voice_cue=current_snapshot.voice_cue,
         kind=current_snapshot.kind,
         seg_texts=seg_texts,
-        raw_breaks=list(current_snapshot.raw_breaks) if current_snapshot.raw_breaks is not None else None,
+        raw_breaks=list(original.raw_breaks) if original.raw_breaks else None,
         extra_args=[list(values) for values in current_snapshot.extra_args]
         if current_snapshot.extra_args is not None else None,
     )

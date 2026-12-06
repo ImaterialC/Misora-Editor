@@ -151,14 +151,16 @@ class TestPA02aRawTextSnapshot(unittest.TestCase):
     def test_restore_snapshot_restores_actor_text_and_preserves_structure(self):
         current = BoxSnapshot(
             speaker="Changed", voice_cue="current-voice", kind="print",
-            seg_texts=["translated"], raw_breaks=["\r\n"], extra_args=[["current-extra"]],
+            seg_texts=["translated"], raw_breaks=["translated"], extra_args=[["current-extra"]],
         )
-        original = capture_raw_text_snapshot(SimpleNamespace(boxes=[_box("Original Actor", "Japanese")])).boxes[0]
+        original = capture_raw_text_snapshot(
+            SimpleNamespace(boxes=[_box("Original Actor", "Japanese", extra="original-extra")])
+        ).boxes[0]
         restored = build_restore_snapshot(current, original)
         self.assertEqual(restored.speaker, "Original Actor")
         self.assertEqual(restored.seg_texts, ["Japanese"])
         self.assertEqual(restored.voice_cue, "current-voice")
-        self.assertEqual(restored.raw_breaks, ["\r\n"])
+        self.assertEqual(restored.raw_breaks, ["Japanese"])
         self.assertEqual(restored.extra_args, [["current-extra"]])
 
     def test_restore_segment_mismatch_is_rejected(self):
