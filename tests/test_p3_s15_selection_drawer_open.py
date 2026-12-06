@@ -94,8 +94,8 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         self.assertTrue(hasattr(self.app, "cb_dialogue_select"))
         self.assertIs(self.app.cb_dialogue_select, self.app.cb_sel_box_gutter)
         self.assertIs(self.app.cb_sel_box_toolbar, self.app.cb_sel_box_gutter)
-        self.assertEqual(self.app.cb_sel_box_gutter.cget("variable"), str(self.app.var_dialogue_box_sel))
-        self.assertEqual(self.app.cb_sel_box_fallback.cget("variable"), str(self.app.var_dialogue_box_sel))
+        self.assertEqual(str(self.app.cb_sel_box_gutter.cget("variable")), str(self.app.var_dialogue_box_sel))
+        self.assertEqual(str(self.app.cb_sel_box_fallback.cget("variable")), str(self.app.var_dialogue_box_sel))
 
         # The default show_column_ruler=False uses the fallback strip, already available.
         self.assertFalse(self.app.var_select_box_mode.get())
@@ -108,9 +108,11 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
             self.app.cb_sel_box_fallback.invoke()
             toast.assert_called_once_with("Box #1 selected (1 selected)")
         self.assertIn(0, self.app._selected_boxes)
-        self.assertTrue(self.app.var_select_box_mode.get(), "Selecting a box exposes the All/None multi-select controls")
-        self.assertEqual(self.app.btn_select_all_boxes.winfo_manager(), "pack")
-        self.assertEqual(self.app.btn_deselect_all_boxes.winfo_manager(), "pack")
+        self.assertTrue(self.app.var_select_box_mode.get(), "Selecting a box updates selection mode")
+        self.assertEqual(self.app.btn_box_select_toggle.winfo_manager(), "pack")
+        self.assertIn("Some selected", self.app.btn_box_select_toggle._tooltip.text)
+        self.assertEqual(self.app.btn_select_all_boxes.winfo_manager(), "")
+        self.assertEqual(self.app.btn_deselect_all_boxes.winfo_manager(), "")
 
         # Step to Box 3; the one active selector/fallback updates its live status.
         self.app.current_box_idx = 2

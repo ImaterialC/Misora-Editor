@@ -394,6 +394,9 @@ class SpeakerAutocompleteMixin:
             try:
                 self.entry_speaker.focus_force()
                 self.entry_speaker.icursor("end")
+                upd = getattr(self, "update", None)
+                if callable(upd):
+                    upd()
             except Exception:
                 pass
         finally:

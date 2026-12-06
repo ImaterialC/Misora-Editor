@@ -202,7 +202,19 @@ from ui.mixins.all_script_view import AllScriptViewMixin, _AllScriptPoolCard, _A
 from ui.mixins.shell_integration import ShellIntegrationMixin
 from ui.mixins.mtl_drawer import MtlDrawerMixin
 from ui.mixins.search_replace import SearchReplaceMixin
-from ui.pa01_layout import sync_select_box_placement, update_voice_cue_badge
+from ui.pa01_layout import (
+    BOX0_SUMMARY_MAX_DIGITS,
+    BOX0_SUMMARY_MAX_LINES,
+    get_pa01_box_cluster_palette,
+    load_pa01_icon,
+    measure_box0_summary_metrics,
+    refresh_pa01_theme_icons,
+    sync_pa01_nav_capsule,
+    sync_pa01_preview_button,
+    sync_pa01_view_segments,
+    sync_select_box_placement,
+    update_voice_cue_badge,
+)
 
 _ORIG_TRANSLATE_ASYNC = translate_async
 
@@ -1651,10 +1663,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             try:
                 if role == "dark":
                     w.configure(bg=t["bg_dark"])
-                elif role == "panel":
+                elif role in ("panel", "actions_toolbar"):
                     w.configure(bg=t["bg_panel"])
                 elif role == "ribbon":
                     w.configure(bg=t["bg_editor"], highlightbackground=t["border"])
+                elif role == "box_cluster":
+                    box_pal = get_pa01_box_cluster_palette(t, self._is_light_theme())
+                    w.configure(bg=box_pal["cluster_bg"], highlightbackground=box_pal["cluster_border"])
                 elif role == "panel_box":
                     w.configure(bg=t["bg_panel"], highlightbackground=t["border"])
                 elif role == "editor_box":
@@ -1692,6 +1707,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                         fg=r_btn_fg,
                         activebackground=r_btn_h,
                         activeforeground=r_btn_fg,
+                    )
+                elif role == "ribbon_box_btn":
+                    box_pal = get_pa01_box_cluster_palette(t, self._is_light_theme())
+                    w.configure(
+                        bg=box_pal["btn_bg"],
+                        fg=box_pal["btn_fg"],
+                        activebackground=box_pal["btn_hover"],
+                        activeforeground=box_pal["btn_fg"],
                     )
                 elif role in ("ribbon_undo_btn", "ribbon_redo_btn"):
                     dark_p = self._is_dark_color(t["bg_panel"])
@@ -1971,6 +1994,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 btn.configure(bg=t[key], activebackground=t[key])
             if key in self._theme_hex_vars and self._theme_hex_vars[key].get().lower() != t[key].lower():
                 self._theme_hex_vars[key].set(t[key])
+
+        refresh_pa01_theme_icons(self)
+        sync_pa01_nav_capsule(self)
 
         if self.var_preview_compiled.get():
             self._update_views()
@@ -4402,7 +4428,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self._hide_dialogue_preview_and_restore_editor()
             self._clear_card_registry()  # S4: prune stale card refs on plain-text / empty state
             self.speaker_var.set("")
-            self.lbl_box_counter.config(text="Box: 0 / 0")
+            sync_pa01_nav_capsule(self, 0, 0, False)
             update_voice_cue_badge(self, "", 0)
 
             self.txt_dialogue.config(state="normal")
@@ -4454,7 +4480,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 self.txt_raw.delete("1.0", tk.END)
             finally:
                 self.txt_raw.config(state="disabled")
-            self.lbl_box_counter.config(text="Box: 0 / 0")
+            sync_pa01_nav_capsule(self, 0, 0, False)
             self._auto_resize_dialogue_box()
             self._refresh_mtl_drawer_box()
             if hasattr(self, "_refresh_quick_edit_pane"):
@@ -4471,8 +4497,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     self.entry_speaker.config(state="disabled")
                 if hasattr(self, "btn_speaker_dropdown"):
                     self.btn_speaker_dropdown.config(state="disabled")
-                self.lbl_box_counter.config(text=f"Box: 0 / {total_boxes} (Story Metadata)")
+                sync_pa01_nav_capsule(self, 0, total_boxes, True)
                 update_voice_cue_badge(self, "", 0)
+                if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+                    lock_bg = self.theme["bg_panel"]
+                    lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+                    ico_lock = load_pa01_icon(self, "lock_open", bg_hex=lock_bg)
+                    lock_kw = {"text": "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+                    if ico_lock is not None:
+                        lock_kw["image"] = ico_lock
+                        lock_kw["compound"] = "none"
+                        self.btn_lock_box._pa01_icon_ref = ico_lock
+                    self.btn_lock_box.config(**lock_kw)
                 if hasattr(self, "btn_prev"):
                     self.btn_prev.config(state="disabled")
                 if hasattr(self, "btn_next"):
@@ -4490,6 +4526,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                         self.ruler_clean.pack_forget()
                     if hasattr(self, "panel_box0_metadata") and not self._is_widget_packed(self.panel_box0_metadata):
                         self.panel_box0_metadata.pack(fill="both", expand=True)
+                    sync_select_box_placement(self)
 
                     meta = self.current_doc.get_metadata()
                     self.var_box0_title.set(meta.get("title", ""))
@@ -4530,7 +4567,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self.btn_speaker_dropdown.config(state="normal")
         self.speaker_var.set(box.speaker)
         self._speaker_ac_user_typed = False
-        self.lbl_box_counter.config(text=f"Box: {self.current_box_idx + 1} / {total_boxes}")
+        sync_pa01_nav_capsule(self, self.current_box_idx, total_boxes, False)
         if hasattr(self, "lbl_voice_cue"):
             update_voice_cue_badge(self, box.voice_cue, len(box.segs))
         if hasattr(self, "lbl_segs_badge"):
@@ -4540,14 +4577,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             is_locked = self.current_box_idx in self._locked_boxes
             lock_bg = self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
             lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
-            self.btn_lock_box.config(
-                text="🔒" if is_locked else "🔓",
-                bg=lock_bg,
-                fg=lock_fg,
-                bd=0,
-                relief="flat",
-                highlightthickness=0,
-            )
+            ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg)
+            lock_kw = {
+                "text": "🔒" if is_locked else "🔓",
+                "bg": lock_bg,
+                "fg": lock_fg,
+                "bd": 0,
+                "relief": "flat",
+                "highlightthickness": 0,
+            }
+            if ico_lock is not None:
+                lock_kw["image"] = ico_lock
+                lock_kw["compound"] = "none"
+                self.btn_lock_box._pa01_icon_ref = ico_lock
+            self.btn_lock_box.config(**lock_kw)
 
         if hasattr(self, "btn_prev"):
             can_prev = (self.current_box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
@@ -5274,8 +5317,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 self.entry_speaker.config(state="disabled")
             if hasattr(self, "btn_speaker_dropdown"):
                 self.btn_speaker_dropdown.config(state="disabled")
-            self.lbl_box_counter.config(text=f"Box: 0 / {total} (Story Metadata)")
+            sync_pa01_nav_capsule(self, 0, total, True)
             update_voice_cue_badge(self, "", 0)
+            if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+                lock_bg = self.theme["bg_panel"]
+                lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+                ico_lock = load_pa01_icon(self, "lock_open", bg_hex=lock_bg)
+                lock_kw = {"text": "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+                if ico_lock is not None:
+                    lock_kw["image"] = ico_lock
+                    lock_kw["compound"] = "none"
+                    self.btn_lock_box._pa01_icon_ref = ico_lock
+                self.btn_lock_box.config(**lock_kw)
             if hasattr(self, "btn_prev"):
                 self.btn_prev.config(state="disabled")
             if hasattr(self, "btn_next"):
@@ -5288,11 +5341,22 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 self.btn_speaker_dropdown.config(state="normal")
             self.speaker_var.set(box.speaker)
             self._speaker_ac_user_typed = False
-            self.lbl_box_counter.config(text=f"Box: {box_idx + 1} / {total}")
+            sync_pa01_nav_capsule(self, box_idx, total, False)
             if hasattr(self, "lbl_voice_cue"):
                 update_voice_cue_badge(self, box.voice_cue, len(box.segs))
             if hasattr(self, "lbl_segs_badge"):
                 self.lbl_segs_badge.config(text="")
+            if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+                is_locked = box_idx in self._locked_boxes
+                lock_bg = self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
+                lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+                ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg)
+                lock_kw = {"text": "🔒" if is_locked else "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+                if ico_lock is not None:
+                    lock_kw["image"] = ico_lock
+                    lock_kw["compound"] = "none"
+                    self.btn_lock_box._pa01_icon_ref = ico_lock
+                self.btn_lock_box.config(**lock_kw)
             if hasattr(self, "btn_prev"):
                 can_prev = (box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
                 self.btn_prev.config(state="normal" if can_prev else "disabled")
@@ -5367,7 +5431,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
             t = self.theme
             btn_bg = t.get("bg_panel", "#faf8fe")
-            self.btn_pin_speaker.config(bg=btn_bg, relief="flat")
+            ico_pin = load_pa01_icon(self, "pin_off", bg_hex=btn_bg)
+            pin_kw = {"bg": btn_bg, "relief": "flat"}
+            if ico_pin is not None:
+                pin_kw["image"] = ico_pin
+                pin_kw["compound"] = "none"
+                self.btn_pin_speaker._pa01_icon_ref = ico_pin
+                self.ico_pin = ico_pin
+            self.btn_pin_speaker.config(**pin_kw)
         if notify and was_pinned:
             self.show_toast("Speaker Unpinned")
 
@@ -5389,7 +5460,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         self._pinned_speaker_name = captured
         t = self.theme
         if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
-            self.btn_pin_speaker.config(bg=t["highlight_bg"], relief="sunken")
+            pin_bg = t["highlight_bg"]
+            ico_pin = load_pa01_icon(self, "pin_on", bg_hex=pin_bg)
+            pin_kw = {"bg": pin_bg, "relief": "sunken"}
+            if ico_pin is not None:
+                pin_kw["image"] = ico_pin
+                pin_kw["compound"] = "none"
+                self.btn_pin_speaker._pa01_icon_ref = ico_pin
+                self.ico_pin = ico_pin
+            self.btn_pin_speaker.config(**pin_kw)
         disp = captured if captured else "(Narration)"
         self.show_toast(f"📌 Speaker Pinned: '{disp}' locked for Next/Prev & New Box")
 
@@ -5661,7 +5740,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             self.speaker_var.set(box.speaker)
         self._speaker_ac_user_typed = False
         if hasattr(self, "lbl_box_counter"):
-            self.lbl_box_counter.config(text=f"Box: {self.current_box_idx + 1} / {total}")
+            sync_pa01_nav_capsule(self, self.current_box_idx, total, False)
         if hasattr(self, "lbl_voice_cue"):
             update_voice_cue_badge(self, box.voice_cue, len(box.segs))
         if hasattr(self, "lbl_segs_badge"):
@@ -7439,7 +7518,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         chars = len(txt)
         lines = txt.count("\n") + (1 if txt else 0)
         self.lbl_box0_summary_len.config(
-            text=f"Summary: {chars} chars | {lines} lines (In-game display: ~3-4 lines)"
+            text=f"Summary: {chars} chars | {lines} lines (In-game capacity: {BOX0_SUMMARY_MAX_DIGITS}d × {BOX0_SUMMARY_MAX_LINES}L)"
         )
 
     def _on_box0_metadata_edited(self) -> bool:
@@ -7483,6 +7562,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                     c0_txt.delete("1.0", tk.END)
                     c0_txt.insert("1.0", new_summary)
             self._update_box0_char_counter()
+            self._update_char_overflow_indicator()
             self._update_raw_view()
             return True
         return False
@@ -7772,13 +7852,28 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         }
 
     def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
-        """Update pixel-calibrated 54d x 3L indicator in dialogue header (U06, DEF-04)."""
+        """Update pixel-calibrated 54d x 3L (or Box 0 57d x 5L) advisory indicator in Row 1."""
         lbl = getattr(self, "lbl_char_overflow", None)
         if not lbl or not lbl.winfo_exists():
             return
         t = self.theme
+        ov_fg = "#c9184a" if self._is_light_theme() else "#ff5c7c"
         if getattr(self, "is_box0_active", False):
-            lbl.config(text="Metadata (unmeasured)", fg=t["fg_muted"])
+            if text is None:
+                if hasattr(self, "txt_box0_summary") and self.txt_box0_summary.winfo_exists():
+                    text = self.txt_box0_summary.get("1.0", "end-1c")
+                elif self.current_doc and hasattr(self.current_doc, "get_metadata"):
+                    text = str(self.current_doc.get_metadata().get("summary", "") or "")
+                else:
+                    text = ""
+            f = self._get_dialogue_measure_font()
+            ref_54d_w = self._get_54d_reference_safe_w()
+            d_equiv, line_count, is_ov = measure_box0_summary_metrics(text, f.measure, ref_54d_w)
+            lbl.config(
+                text=f"{d_equiv}/{BOX0_SUMMARY_MAX_DIGITS}d · {line_count}/{BOX0_SUMMARY_MAX_LINES}L",
+                bg=t["bg_panel"],
+                fg=ov_fg if is_ov else t["fg_muted"],
+            )
             return
         if text is None:
             if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
@@ -7791,10 +7886,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         d_equiv = int(round(max_px / digit_w))
         line_count = metrics["line_count"]
         is_ov = bool(metrics["has_width_overflow"] or metrics["has_line_overflow"])
-        ov_fg = "#c9184a" if self._is_light_theme() else "#ff5c7c"
         d_prefix = ">" if (metrics["has_width_overflow"] and d_equiv <= DIALOGUE_MAX_DIGITS) else ""
         lbl.config(
             text=f"{d_prefix}{d_equiv}/{DIALOGUE_MAX_DIGITS}d · {line_count}/{DIALOGUE_MAX_LINES}L",
+            bg=t["bg_panel"],
             fg=ov_fg if is_ov else t["fg_muted"],
         )
 
@@ -7869,7 +7964,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         marker_fg = t["misora_pink"]
 
         canvas.configure(bg=gutter_bg)
-        canvas.delete("all")
+        keep_item = getattr(self, "_pa01_select_box_canvas_item", None)
+        for item_id in canvas.find_all():
+            if item_id != keep_item:
+                canvas.delete(item_id)
 
         safe_w = self._get_54d_reference_safe_w()
         digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
@@ -7908,6 +8006,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
 
         canvas.create_line(ov_x, 0, ov_x, ch, fill=marker_fg, width=2)
         canvas.create_text(ov_x + 5, 2, text=f">{DIALOGUE_MAX_DIGITS}d", anchor="nw", fill=red_fg, font=("Segoe UI", 7, "bold"))
+        if keep_item is not None and canvas is getattr(self, "ruler_clean", None):
+            try:
+                canvas.tag_raise(keep_item)
+            except Exception:
+                pass
 
     def _redraw_pixel_rulers(self) -> None:
         """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""

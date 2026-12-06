@@ -73,6 +73,14 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('command=self.on_open_paths_dialog', source)
         self.assertIn('command=self.on_open_mtl_settings', source)
         self.assertIn('postcommand=self._sync_debug_menu_states', source)
+        self.assertIn(
+            'view_menu.add_command(label="Toggle MTL Panel", command=lambda: self._toggle_side_drawer("mtl"))',
+            source,
+        )
+        self.assertIn(
+            'tools_menu.add_command(label="Translator Assistant...", command=self.on_open_translator_assistant, accelerator="Ctrl+T")',
+            source,
+        )
         self.assertNotIn('menubar.add_cascade(label="Search"', source)
         self.assertNotIn('menubar.add_cascade(label="Datamine"', source)
         self.assertNotIn('menubar.add_cascade(label="Customize"', source)
@@ -88,11 +96,13 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         positions = [source.index(marker) for marker in row_markers]
         self.assertEqual(positions, sorted(positions))
 
-        self.assertIn('tk.Radiobutton(\n                self.view_group, text="Dialogue"', source)
-        self.assertIn('variable=self.var_continuous_view, value=True', source)
+        self.assertIn('self.cb_cont = self._tag_role(', source)
+        self.assertIn('self.cb_dialogue_mode = self.cb_cont', source)
+        self.assertIn('variable=self.var_continuous_view, onvalue=True, offvalue=False', source)
         self.assertIn('command=self._on_toggle_preview_compiled', source)
-        self.assertIn('self.btn_prev = ttk.Button(header_center', source)
-        self.assertIn('self.btn_next = ttk.Button(header_center', source)
+        self.assertIn('self.nav_capsule = self._tag_role(', source)
+        self.assertIn('self.btn_prev = self._tag_role(', source)
+        self.assertIn('self.btn_next = self._tag_role(', source)
         self.assertIn('self.lbl_char_overflow = tk.Label(\n            header_right', source)
         self.assertIn('header_center.grid(row=0, column=1, sticky="n")', source)
         self.assertNotIn('header_center.place(', source)
@@ -107,15 +117,17 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('self.text_actions_cluster.pack(side="left"', source)
         self.assertIn('self.box_actions_cluster.pack(side="left"', source)
         self.assertIn('self.history_actions_cluster.pack(side="left"', source)
-        self.assertIn('command=self.on_box_new', source)
-        self.assertIn('command=self.on_box_paste', source)
+        self.assertIn('self.btn_box_select_toggle = self._tag_role(', source)
+        self.assertIn('command=lambda: self.on_box_paste(mode="insert")', source)
+        self.assertIn('command=lambda: self.on_box_paste(mode="replace")', source)
+        self.assertIn('self.ribbon_actions_row.pack_forget()', source)
 
         self.assertIn('self.btn_player = self._tag_role(', source)
         self.assertIn('self.ribbon_actions_row, text="Player"', source)
         self.assertNotIn('text="Dual"', source)
         self.assertNotIn('label="Dual"', source)
-        self.assertNotIn('text="Insert Box"', source)
-        self.assertNotIn('label="Insert Box"', source)
+        self.assertIn('self.box_actions_cluster, text="Insert Box"', source)
+        self.assertIn('self.box_actions_cluster, text="Replace Box"', source)
 
     def test_text_select_all_and_whole_story_shortcuts_are_disjoint(self) -> None:
         panels = _read("ui/mixins/panels.py")

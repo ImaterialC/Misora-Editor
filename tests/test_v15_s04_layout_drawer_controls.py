@@ -124,9 +124,10 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
         self.assertEqual(app.cb_dialogue_mode.master, app.view_group)
         self.assertEqual(app.cb_cont.master, app.view_group)
         self.assertEqual(app.cb_compiled.master, app.header_left)
-        self.assertEqual(app.btn_prev.master, app.header_center)
-        self.assertEqual(app.btn_next.master, app.header_center)
-        self.assertEqual(app.lbl_box_counter.master, app.header_center)
+        self.assertEqual(app.btn_prev.master, app.nav_capsule)
+        self.assertEqual(app.btn_next.master, app.nav_capsule)
+        self.assertEqual(app.lbl_box_counter.master, app.nav_capsule)
+        self.assertEqual(app.nav_capsule.master, app.header_center)
         self.assertEqual(app.lbl_char_overflow.master, app.header_right)
 
         nav_center = (app.btn_prev.winfo_rootx() + app.btn_next.winfo_rootx() + app.btn_next.winfo_width()) / 2
@@ -154,8 +155,13 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
         self.assertEqual(app.btn_cut.master, app.text_actions_cluster)
         self.assertEqual(app.btn_copy.master, app.text_actions_cluster)
         self.assertEqual(app.btn_paste.master, app.text_actions_cluster)
-        self.assertEqual(app.btn_box_new.master, app.box_actions_cluster)
-        self.assertEqual(app.btn_box_paste.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_select_toggle.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_cut.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_copy.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_insert.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_replace.master, app.box_actions_cluster)
+        self.assertEqual(app.btn_box_new.winfo_manager(), "")
+        self.assertEqual(app.btn_box_paste.winfo_manager(), "")
         self.assertEqual(app.btn_ribbon_undo.master, app.history_actions_cluster)
         self.assertEqual(app.btn_ribbon_redo.master, app.history_actions_cluster)
         # Ruler/fallback controls are always present and select the active box directly.
@@ -177,34 +183,35 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
 
         app.cb_sel_box_fallback.invoke()
         app.update_idletasks()
-        self.assertTrue(app.var_select_box_mode.get(), "Selecting the active box enables bulk selection controls")
-        self.assertEqual(app.btn_select_all_boxes.winfo_manager(), "pack")
-        self.assertEqual(app.btn_deselect_all_boxes.winfo_manager(), "pack")
+        self.assertTrue(app.var_select_box_mode.get(), "Selecting the active box updates selection state")
+        self.assertIn("Some selected", app.btn_box_select_toggle._tooltip.text)
+        self.assertEqual(app.btn_select_all_boxes.winfo_manager(), "")
+        self.assertEqual(app.btn_deselect_all_boxes.winfo_manager(), "")
         app.cb_sel_box_fallback.invoke()
         app.update_idletasks()
         self.assertFalse(app.var_select_box_mode.get(), "Deselecting the last box returns the multi-select mode to idle")
-        self.assertEqual(app.btn_select_all_boxes.winfo_manager(), "")
-        self.assertEqual(app.btn_deselect_all_boxes.winfo_manager(), "")
+        self.assertIn("None selected", app.btn_box_select_toggle._tooltip.text)
         self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
 
-        # Row 4: Player remains independent of the NGUI formatting toggle.
+        # Row 4: Full Row 4 (including Player) hides cleanly when View -> NGUI Formatting Row is OFF.
         self.assertEqual(app.btn_player.master, app.ribbon_actions_row)
         self.assertEqual(app.ribbon_frame.master, app.ribbon_actions_row)
         self.assertEqual(app.btn_player.cget("text"), "Player")
         self.assertNotIn("{0}", app.btn_player.cget("text"))
         self.assertFalse(app.var_show_ngui_ribbon.get(), "Preserve the existing default-off NGUI preference")
-        self.assertEqual(app.ribbon_actions_row.winfo_manager(), "pack")
-        self.assertEqual(app.ribbon_frame.winfo_manager(), "")
-        self.assertNotEqual(app.btn_player.winfo_manager(), "")
+        self.assertEqual(app.ribbon_actions_row.winfo_manager(), "")
+        self.assertFalse(app.btn_player.winfo_ismapped())
         app.var_show_ngui_ribbon.set(True)
         app._on_toggle_ngui_ribbon()
+        app.update_idletasks()
         self.assertEqual(app.ribbon_actions_row.winfo_manager(), "pack")
         self.assertEqual(app.ribbon_frame.winfo_manager(), "pack")
+        self.assertEqual(app.btn_player.winfo_manager(), "pack")
         app.var_show_ngui_ribbon.set(False)
         app._on_toggle_ngui_ribbon()
-        self.assertEqual(app.ribbon_actions_row.winfo_manager(), "pack")
-        self.assertNotEqual(app.btn_player.winfo_manager(), "")
-        self.assertEqual(app.ribbon_frame.winfo_manager(), "")
+        app.update_idletasks()
+        self.assertEqual(app.ribbon_actions_row.winfo_manager(), "")
+        self.assertFalse(app.btn_player.winfo_ismapped())
 
     def test_probe_2_drawer_repeated_toggle_preserves_state_and_skips_expensive_rebuilds(self) -> None:
         """Probe 2 (U03, 4.4): Repeated Left/Right drawer toggles + resize preserve state with zero expensive rebuilds."""
@@ -347,7 +354,7 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
         # Verify cascade label exists inside translator_menu
         end_idx = self.app.translator_menu.index("end")
         labels = [self.app.translator_menu.entrycget(i, "label") for i in range(end_idx + 1) if self.app.translator_menu.type(i) != "separator"]
-        self.assertIn("Enabled Engines", labels)
+        self.assertIn("Enabled MTL Engines", labels)
 
         # Toggle DeepL via menu variable + callback
         self.assertFalse(self.app._mtl_drawer_enabled_engines.get("DeepL", False))

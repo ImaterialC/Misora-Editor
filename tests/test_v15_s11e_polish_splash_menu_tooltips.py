@@ -451,40 +451,67 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
             self.assertIsNotNone(ico_scaled)
             self.assertEqual((ico_scaled.width(), ico_scaled.height()), (30, 30))
 
-        # 2. Verified toolbar/header icon wiring & parked BoxConversation.png check
+        # 2. Verified PA-01 vector icon pack & chooser wiring check
         for attr in (
             "ico_mtl",
             "ico_all_script",
-            "ico_plus",
+            "ico_preview",
+            "ico_prev",
+            "ico_next",
+            "ico_pin",
+            "ico_sel_story",
+            "ico_cut",
+            "ico_copy",
+            "ico_paste",
+            "ico_box_sel_none",
             "ico_box_cut",
             "ico_box_copy",
-            "ico_box_paste",
-            "ico_box_select_all",
-            "ico_box_select_none",
+            "ico_box_insert",
+            "ico_box_replace",
+            "ico_undo",
+            "ico_redo",
+            "ico_player",
+            "ico_palette",
         ):
             self.assertIsNotNone(getattr(self.app, attr, None), f"Expected retained PhotoImage self.{attr}")
+
+        # Verify Row 3 & Row 4 PA-01 vector icons share identical dimensions
+        dims = set()
+        for attr in (
+            "btn_sel_story", "btn_cut", "btn_copy", "btn_paste",
+            "btn_box_select_toggle", "btn_box_cut", "btn_box_copy", "btn_box_insert", "btn_box_replace",
+            "btn_ribbon_undo", "btn_ribbon_redo", "btn_player", "btn_color",
+        ):
+            img_name = str(getattr(self.app, attr).cget("image"))
+            self.assertTrue(img_name, f"{attr} must carry a PA-01 vector icon")
+            w = int(self.app.tk.call("image", "width", img_name))
+            h = int(self.app.tk.call("image", "height", img_name))
+            dims.add((w, h))
+        self.assertEqual(len(dims), 1, f"All Row 3 & Row 4 PA-01 icons must share identical dimensions, got {dims}")
 
         combined_src = (
             (_REPO / "misora.py").read_text(encoding="utf-8")
             + "\n"
             + (_REPO / "ui" / "mixins" / "panels.py").read_text(encoding="utf-8")
+            + "\n"
+            + (_REPO / "ui" / "pa01_layout.py").read_text(encoding="utf-8")
         )
         self.assertIn('get_icon("language-translation-icon"', combined_src)
-        self.assertIn('get_icon("BoxConversationList"', combined_src)
-        self.assertIn('get_icon("BoxD"', combined_src)
-        self.assertIn('get_icon("BoxCopy"', combined_src)
-        self.assertIn('get_icon("BoxCut"', combined_src)
-        self.assertIn('get_icon("BoxPaste"', combined_src)
         self.assertIn('get_icon("BoxInsert"', combined_src)
         self.assertIn('get_icon("BoxReplace"', combined_src)
+        self.assertIn("mode_dialogue", combined_src)
+        self.assertIn("mode_all_script", combined_src)
+        self.assertIn("box_sel_none", combined_src)
+        self.assertIn("box_sel_partial", combined_src)
+        self.assertIn("box_sel_all", combined_src)
+        self.assertIn("box_insert", combined_src)
+        self.assertIn("box_replace", combined_src)
         self.assertNotIn('"BoxConversation"', combined_src)
         self.assertNotIn("'BoxConversation'", combined_src)
 
-        # Q-10 gd_header icons & fallback text
-        self.assertTrue(str(self.app.btn_select_all_boxes.cget("image")))
-        self.assertTrue(str(self.app.btn_deselect_all_boxes.cget("image")))
-        self.assertEqual(str(self.app.btn_select_all_boxes.cget("text")), "All")
-        self.assertEqual(str(self.app.btn_deselect_all_boxes.cget("text")), "None")
+        # Row-3 3-mode Select Toggle button carries icon & label
+        self.assertTrue(str(self.app.btn_box_select_toggle.cget("image")))
+        self.assertEqual(str(self.app.btn_box_select_toggle.cget("text")), "Select")
 
         # 3. _show_box_paste_mode_dialog wires BoxInsert -> btn_ins and BoxReplace -> btn_rep
         captured_chooser_btns: dict[str, str] = {}
@@ -621,7 +648,7 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         self.assertIn("Kyouka Connection", tools_labels)
         self.assertIn("Clear Dialogue (Keep Skeleton Only)...", tools_labels)
         clear_item = next(
-            i for i, label in _menu_items(self.app.tools_menu)
+            idx for idx, (_mtype, label) in enumerate(_menu_items(self.app.tools_menu))
             if label == "Clear Dialogue (Keep Skeleton Only)..."
         )
         clear_command = self.app.tools_menu.entrycget(clear_item, "command")
@@ -660,10 +687,10 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         # No PA-02/PA-04 placeholders or inert controls are exposed in menu descendants.
         all_labels = []
         def collect(menu: tk.Menu) -> None:
-            for i, label in _menu_items(menu):
+            for i, (mtype, label) in enumerate(_menu_items(menu)):
                 if label:
                     all_labels.append(label)
-                if menu.type(i) == "cascade":
+                if mtype == "cascade":
                     child = self.app.nametowidget(menu.entrycget(i, "menu"))
                     collect(child)
         for top in top_cascades.values():
@@ -769,12 +796,11 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         ])
         self._open_story(doc, "guard2.v2.txt")
 
-        # Q-10 Box 0 exclusion
+        # T-19 Box 0 inclusion in Select All
         self.app.var_select_box_mode.set(True)
         self.app._on_toggle_select_box_mode()
         self.app._on_select_all_boxes()
-        self.assertEqual(self.app._selected_boxes, {0})
-        self.assertNotIn(-1, self.app._selected_boxes)
+        self.assertEqual(self.app._selected_boxes, {-1, 0})
 
         # Q-11 MTL Globe URLs
         self.assertEqual(set(self.app._MTL_GLOBE_URLS.keys()), {"Google", "DeepL"})

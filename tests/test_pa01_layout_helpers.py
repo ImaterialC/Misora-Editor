@@ -5,14 +5,25 @@ import unittest
 from types import SimpleNamespace
 
 from ui.pa01_layout import (
+    BOX0_SUMMARY_MAX_DIGITS,
+    BOX0_SUMMARY_MAX_LINES,
     PA01_NARROW_WIDTH,
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
+    format_box_counter_text,
+    get_pa01_box_cluster_palette,
+    get_pa01_select_state,
+    measure_box0_summary_metrics,
     select_active_editor_text,
-    sync_select_box_placement,
-    update_voice_cue_badge,
+    set_tooltip_text,
+    sync_pa01_box_select_toggle,
+    sync_pa01_preview_button,
     sync_pa01_view_segments,
+    sync_select_box_placement,
+    toggle_pa01_box_selection,
+    update_voice_cue_badge,
 )
+from ui.theme_utils import THEME_PRESETS, wcag_contrast_ratio
 
 
 class FakeWidget:
@@ -66,7 +77,7 @@ class TestPA01LayoutHelpers(unittest.TestCase):
     def test_select_box_gutter_and_fallback_placements_are_deterministic(self):
         canvas = FakeCanvas()
         fallback = FakeWidget()
-        clean_editor = FakeWidget()
+        clean_editor = FakeWidget(manager="pack")
         box0_panel = FakeWidget(manager="pack")
         app = SimpleNamespace(
             ruler_clean=canvas,
@@ -237,28 +248,111 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         self.assertEqual(segs.options["text"], "")
 
     def test_segmented_view_mode_uses_readable_selected_and_unselected_colors(self):
-        dialogue = FakeWidget(text="Dialogue")
-        all_script = FakeWidget(text="All Script")
+        toggle = FakeWidget(text="Dialogue")
         app = SimpleNamespace(
-            theme={"bg_editor": "#f4f4f4", "fg_text": "#202020"},
+            theme={"bg_editor": "#f4f4f4", "fg_text": "#202020", "bg_panel": "#ffffff"},
             var_continuous_view=SimpleNamespace(get=lambda: False),
-            cb_dialogue_mode=dialogue,
-            cb_cont=all_script,
+            cb_dialogue_mode=toggle,
+            cb_cont=toggle,
         )
         sync_pa01_view_segments(app)
-        self.assertEqual(dialogue.options["bg"], "#4b2e68")
-        self.assertEqual(dialogue.options["fg"], "#ffffff")
-        self.assertEqual(dialogue.options["relief"], "sunken")
-        self.assertEqual(all_script.options["bg"], "#f4f4f4")
-        self.assertEqual(all_script.options["fg"], "#202020")
-        self.assertEqual(all_script.options["relief"], "flat")
+        self.assertEqual(toggle.options["bg"], "#f4f4f4")
+        self.assertEqual(toggle.options["fg"], "#202020")
+        self.assertEqual(toggle.options["text"], "Dialogue")
+        self.assertEqual(toggle.options["relief"], "flat")
 
         app.var_continuous_view = SimpleNamespace(get=lambda: True)
         sync_pa01_view_segments(app)
-        self.assertEqual(dialogue.options["bg"], "#f4f4f4")
-        self.assertEqual(all_script.options["bg"], "#4b2e68")
-        self.assertEqual(all_script.options["fg"], "#ffffff")
-        self.assertEqual(all_script.options["relief"], "sunken")
+        self.assertEqual(toggle.options["bg"], "#4b2e68")
+        self.assertEqual(toggle.options["fg"], "#ffffff")
+        self.assertEqual(toggle.options["text"], "All Script")
+        self.assertEqual(toggle.options["relief"], "flat")
+
+    def test_nav_counter_format_and_three_mode_select_toggle_helpers(self):
+        self.assertEqual(format_box_counter_text(0, 4, is_box0=True, compact=False), "Meta")
+        self.assertEqual(format_box_counter_text(0, 4, is_box0=True, compact=True), "Meta")
+        self.assertEqual(format_box_counter_text(0, 4, is_box0=False, compact=False), "Box 1 / 4")
+        self.assertEqual(format_box_counter_text(0, 4, is_box0=False, compact=True), "1/4")
+
+        events = []
+        btn = FakeWidget(text="Select")
+        btn._tooltip = SimpleNamespace(set_text=lambda t: setattr(btn._tooltip, "text", t), text="")
+        doc = SimpleNamespace(boxes=[object(), object()], has_metadata=lambda: True)
+        app = SimpleNamespace(
+            theme=THEME_PRESETS["Misora Purple & White"],
+            current_doc=doc,
+            _selected_boxes=set(),
+            btn_box_select_toggle=btn,
+            _on_select_all_boxes=lambda: (
+                events.append("all"),
+                app._selected_boxes.update({-1, 0, 1}),
+            ),
+            _on_deselect_all_boxes=lambda: (
+                events.append("none"),
+                app._selected_boxes.clear(),
+            ),
+        )
+        self.assertEqual(get_pa01_select_state(app), ("none", 0, 3))
+        sync_pa01_box_select_toggle(app)
+        self.assertIn("None selected", btn._tooltip.text)
+
+        app._selected_boxes = {0}
+        self.assertEqual(get_pa01_select_state(app), ("partial", 1, 3))
+        sync_pa01_box_select_toggle(app)
+        self.assertIn("Some selected", btn._tooltip.text)
+        self.assertNotIn("One selected", btn._tooltip.text)
+
+        toggle_pa01_box_selection(app)
+        self.assertEqual(events[-1], "all")
+        self.assertEqual(get_pa01_select_state(app), ("all", 3, 3))
+        sync_pa01_box_select_toggle(app)
+        self.assertIn("All selected", btn._tooltip.text)
+
+        toggle_pa01_box_selection(app)
+        self.assertEqual(events[-1], "none")
+        self.assertEqual(get_pa01_select_state(app), ("none", 0, 3))
+
+    def test_box0_summary_57d_5l_measurement_and_tooltip_helper(self):
+        self.assertEqual(BOX0_SUMMARY_MAX_DIGITS, 57)
+        self.assertEqual(BOX0_SUMMARY_MAX_LINES, 5)
+        d, lines, ov = measure_box0_summary_metrics("Short summary.", lambda s: len(s) * 10, 540)
+        self.assertEqual((d, lines, ov), (14, 1, False))
+        d2, lines2, ov2 = measure_box0_summary_metrics("\n".join(["Hello"] * 6), lambda s: len(s) * 10, 540)
+        self.assertEqual((d2, lines2, ov2), (5, 6, True))
+
+        called = []
+        w1 = FakeWidget()
+        w1._tooltip = SimpleNamespace(set_text=lambda t: called.append(t), text="")
+        set_tooltip_text(w1, "via_method")
+        self.assertEqual(called, ["via_method"])
+
+        w2 = FakeWidget()
+        w2._tooltip = SimpleNamespace(text="")
+        set_tooltip_text(w2, "via_attr")
+        self.assertEqual(w2._tooltip.text, "via_attr")
+
+    def test_box_cluster_palette_is_theme_aware_and_wcag_accessible(self):
+        light_pal = get_pa01_box_cluster_palette(THEME_PRESETS["Misora Purple & White"], is_light=True)
+        dark_pal = get_pa01_box_cluster_palette(THEME_PRESETS["Misora Classic (Dark)"], is_light=False)
+        self.assertNotEqual(light_pal["cluster_bg"], dark_pal["cluster_bg"])
+        self.assertNotEqual(light_pal["cluster_bg"], "#4b2e68")
+        for name, theme in THEME_PRESETS.items():
+            pal = get_pa01_box_cluster_palette(theme)
+            self.assertGreaterEqual(wcag_contrast_ratio(pal["btn_fg"], pal["btn_bg"]), 4.5, name)
+            self.assertGreaterEqual(wcag_contrast_ratio(pal["cluster_fg"], pal["cluster_bg"]), 4.5, name)
+
+    def test_unrealized_sentinel_width_does_not_trigger_compact_or_narrow_mode(self):
+        btn = FakeWidget(text="All", image="photo", klass="TButton")
+        app = SimpleNamespace(
+            _pa01_adaptive_button_names=("btn",),
+            _pa01_compact_mode=False,
+            _pa01_narrow_mode=False,
+            btn=btn,
+            winfo_width=lambda: 1,
+        )
+        self.assertFalse(apply_pa01_adaptive_controls(app))
+        self.assertFalse(apply_pa01_responsive_panels(app))
+        self.assertEqual(btn.config_calls, [])
 
 
 if __name__ == "__main__":

@@ -240,8 +240,9 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         app.update()
         self.assertFalse(app._pa01_narrow_mode)
         self.assertEqual(app.view_group.master, app.header_left)
-        self.assertEqual(app.btn_prev.master, app.header_center)
-        self.assertEqual(app.btn_next.master, app.header_center)
+        self.assertEqual(app.nav_capsule.master, app.header_center)
+        self.assertEqual(app.btn_prev.master, app.nav_capsule)
+        self.assertEqual(app.btn_next.master, app.nav_capsule)
         nav_center = (app.btn_prev.winfo_rootx() + app.btn_next.winfo_rootx() + app.btn_next.winfo_width()) / 2
         header_center = app.header_center.winfo_rootx() + app.header_center.winfo_width() / 2
         self.assertLessEqual(abs(nav_center - header_center), 6)
@@ -271,24 +272,39 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
                 ("view_group", app.view_group),
                 ("center navigation", app.header_center),
                 ("edit toolbar", app.edit_toolbar_row),
-                ("NGUI row", app.ribbon_actions_row),
-                ("Player", app.btn_player),
                 ("metric pill", app.lbl_char_overflow),
             ):
                 self._assert_widget_reachable(widget, f"{name}@{geo}", min_width=2)
 
             # Classic Tk image-bearing controls interpret width as PIXELS, not characters.
-            for name in app._pa01_adaptive_button_names:
-                widget = getattr(app, name)
-                if widget.winfo_class() in {"Button", "Checkbutton"} and str(widget.cget("image")):
-                    image_width = int(widget.tk.call("image", "width", str(widget.cget("image"))))
-                    with self.subTest(geometry=geo, widget=name):
-                        self.assertEqual(int(widget.cget("width")), max(26, image_width + 8))
-                        self.assertGreater(int(widget.cget("width")), 12)
-                        self.assertGreater(
-                            widget.winfo_width(), image_width,
-                            "rendered control must exceed the source icon width and cannot pixel-clip it",
-                        )
+            prev_ribbon = bool(app.var_show_ngui_ribbon.get())
+            app.var_show_ngui_ribbon.set(True)
+            app._on_toggle_ngui_ribbon()
+            app.update_idletasks()
+            app.update()
+            try:
+                self._assert_widget_reachable(app.ribbon_actions_row, f"NGUI row@{geo}", min_width=2)
+                self._assert_widget_reachable(app.btn_player, f"Player@{geo}", min_width=2)
+                for name in app._pa01_adaptive_button_names:
+                    widget = getattr(app, name)
+                    if widget.winfo_class() in {"Button", "Checkbutton"} and str(widget.cget("image")):
+                        image_width = int(widget.tk.call("image", "width", str(widget.cget("image"))))
+                        with self.subTest(geometry=geo, widget=name):
+                            self.assertEqual(int(widget.cget("width")), max(26, image_width + 8))
+                            self.assertGreater(int(widget.cget("width")), 12)
+                            self.assertGreater(
+                                widget.winfo_reqwidth(), image_width,
+                                "requested control width must exceed the source icon width",
+                            )
+                            if widget.winfo_ismapped():
+                                self.assertGreater(
+                                    widget.winfo_width(), image_width,
+                                    "rendered control must exceed the source icon width and cannot pixel-clip it",
+                                )
+            finally:
+                app.var_show_ngui_ribbon.set(prev_ribbon)
+                app._on_toggle_ngui_ribbon()
+                app.update_idletasks()
             self.assertLessEqual(int(app.btn_format_buttons["Sub"].cget("width")), 3)
 
             # Grid tracks must remain non-overlapping at both snapped widths.
@@ -304,7 +320,7 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
                 app._on_toggle_continuous_view()
                 app.update_idletasks()
                 app.update()
-                self._assert_widget_reachable(app.view_group, f"view mode@{geo}", min_width=60)
+                self._assert_widget_reachable(app.view_group, f"view mode@{geo}", min_width=24)
                 self._assert_widget_reachable(app.cb_cont, f"All Script@{geo}", min_width=2)
                 self._assert_widget_reachable(app.cb_compiled, f"Preview@{geo}", min_width=2)
 

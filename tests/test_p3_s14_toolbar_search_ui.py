@@ -256,8 +256,7 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
             "self.app.var_show_ngui_ribbon BooleanVar must exist"
         )
         self.assertFalse(self.app.var_show_ngui_ribbon.get(), "PA-01 preserves the existing default-off NGUI preference")
-        self.assertEqual(ribbon_frame.winfo_manager(), "", "ribbon_frame remains hidden when the saved preference is OFF")
-        self.assertEqual(self.app.ribbon_actions_row.winfo_manager(), "pack")
+        self.assertEqual(self.app.ribbon_actions_row.winfo_manager(), "", "Row 4 collapses completely when saved preference is OFF")
         self.app.var_show_ngui_ribbon.set(True)
         self.app._on_toggle_ngui_ribbon()
 
@@ -313,15 +312,14 @@ class TestP3S14ToolbarSearchUI(unittest.TestCase):
         self.app.update()
 
         self.assertEqual(
-            ribbon_frame.winfo_manager(), "",
-            "ribbon_frame must be unmapped when var_show_ngui_ribbon is False"
+            self.app.ribbon_actions_row.winfo_manager(), "",
+            "Row 4 (including Player) must collapse completely when var_show_ngui_ribbon is False"
         )
         self.assertNotEqual(
             actions_bar.winfo_manager(), "",
             "Text / Box / History action row must remain visible when NGUI is toggled off"
         )
-        self.assertEqual(self.app.ribbon_actions_row.winfo_manager(), "pack")
-        self.assertNotEqual(btn_player.winfo_manager(), "", "Player stays visible when NGUI formatting is hidden")
+        self.assertFalse(btn_player.winfo_ismapped(), "Player hides with Row 4 when NGUI formatting is OFF")
 
         # Verify saved to config
         self.assertTrue(misora.CONFIG_PATH.is_file(), "Config file must be persisted")

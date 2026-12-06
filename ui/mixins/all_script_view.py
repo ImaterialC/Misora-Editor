@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.ngui_tags import NGUI_TAG_RE
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
-from ui.pa01_layout import sync_select_box_placement
+from ui.pa01_layout import set_tooltip_text, sync_pa01_box_select_toggle, sync_select_box_placement
 from ui.theme_utils import best_contrast_fg
 
 
@@ -280,8 +280,6 @@ class AllScriptViewMixin:
         enabled = bool(self.var_select_box_mode.get())
         if not enabled:
             self._selected_boxes.clear()
-        if hasattr(self, "var_select_box_mode"):
-            self.var_select_box_mode.set(bool(self._selected_boxes))
         if self.var_continuous_view.get():
             if self.current_doc and hasattr(self, "_refresh_as_visible_selection_slots"):
                 self._refresh_as_visible_selection_slots()
@@ -295,30 +293,24 @@ class AllScriptViewMixin:
         self.show_toast(f"Select Box mode {'enabled' if enabled else 'disabled'}")
 
     def _update_select_all_boxes_ui(self) -> None:
-        """Idempotently show/hide All/None Box selection buttons across Dialogue & All Script views (Q-10)."""
-        if not (hasattr(self, "btn_select_all_boxes") and hasattr(self, "btn_deselect_all_boxes")):
-            return
-        if not (self.btn_select_all_boxes.winfo_exists() and self.btn_deselect_all_boxes.winfo_exists()):
-            return
-        show = bool(getattr(self, "var_select_box_mode", None) and self.var_select_box_mode.get()) and bool(self.current_doc)
-        if show:
-            # These buttons are siblings of New/Cut/Copy/Paste Box actions in Row 3.
-            # Do not anchor to the ruler checkbox: it is canvas-managed, not pack-managed.
-            if not self._is_widget_packed(self.btn_select_all_boxes):
-                self.btn_select_all_boxes.pack(side="left", padx=(4, 0))
-            if not self._is_widget_packed(self.btn_deselect_all_boxes):
-                self.btn_deselect_all_boxes.pack(side="left", padx=(2, 0))
-        else:
-            if self._is_widget_packed(self.btn_select_all_boxes):
-                self.btn_select_all_boxes.pack_forget()
-            if self._is_widget_packed(self.btn_deselect_all_boxes):
-                self.btn_deselect_all_boxes.pack_forget()
+        """Synchronize the Row-3 3-mode Select Toggle across Dialogue & All Script views (T-19)."""
+        sync_pa01_box_select_toggle(self)
+        for attr_name in ("btn_select_all_boxes", "btn_deselect_all_boxes"):
+            btn = getattr(self, attr_name, None)
+            if btn is not None and btn.winfo_exists() and self._is_widget_packed(btn):
+                btn.pack_forget()
 
     def _on_select_all_boxes(self) -> None:
-        """Select all dialogue boxes (0..N-1), strictly excluding Box 0 (-1) and preserving locks (Q-10)."""
-        if not self.current_doc or not self.current_doc.boxes:
+        """Select all boxes including Box 0 / Meta (-1) while preserving locks (T-19)."""
+        if not self.current_doc:
             return
-        self._selected_boxes = set(range(len(self.current_doc.boxes)))
+        has_meta = callable(getattr(self.current_doc, "has_metadata", None)) and self.current_doc.has_metadata()
+        if not self.current_doc.boxes and not has_meta:
+            return
+        selected = set(range(len(self.current_doc.boxes)))
+        if has_meta:
+            selected.add(-1)
+        self._selected_boxes = selected
         if hasattr(self, "var_select_box_mode"):
             self.var_select_box_mode.set(bool(self._selected_boxes))
         if self.var_continuous_view.get():
@@ -327,22 +319,25 @@ class AllScriptViewMixin:
         else:
             self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
-        self.show_toast(f"Selected all {len(self.current_doc.boxes)} dialogue boxes")
+        self.show_toast(f"Selected all {len(self._selected_boxes)} boxes")
 
     def _on_deselect_all_boxes(self) -> None:
         """Clear all box selections while keeping Translation Lock states untouched (Q-10)."""
         self._selected_boxes.clear()
+        if hasattr(self, "var_select_box_mode"):
+            self.var_select_box_mode.set(False)
         if self.var_continuous_view.get():
             if hasattr(self, "_refresh_as_visible_selection_slots"):
                 self._refresh_as_visible_selection_slots()
         else:
             self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
-        self.show_toast("Deselected all boxes")
+        self.show_toast("Deselected all boxes (0 selected)")
 
     def _update_dialogue_select_box_ui(self) -> None:
         """Synchronize the always-active ruler/fallback selector for the current Dialogue box."""
         sync_select_box_placement(self)
+        sync_pa01_box_select_toggle(self)
         checkbox = getattr(self, "cb_dialogue_select", None)
         if checkbox is None or not checkbox.winfo_exists():
             return
@@ -355,7 +350,7 @@ class AllScriptViewMixin:
         else:
             is_box0 = bool(getattr(self, "is_box0_active", False))
             b_idx = -1 if is_box0 else self.current_box_idx
-            b_label = "Box #0 (Metadata)" if is_box0 else f"Box #{self.current_box_idx + 1}"
+            b_label = "Box #0 (Meta)" if is_box0 else f"Box #{self.current_box_idx + 1}"
             selected = b_idx in self._selected_boxes
             self.var_dialogue_box_sel.set(selected)
             control_state = "normal"
@@ -368,9 +363,7 @@ class AllScriptViewMixin:
             if widget is None or not widget.winfo_exists():
                 continue
             widget.configure(state=control_state)
-            tooltip = getattr(widget, "_tooltip", None)
-            if tooltip is not None:
-                tooltip.text = selection_tip
+            set_tooltip_text(widget, selection_tip)
 
     def _on_dialogue_box_sel_toggle(self) -> None:
         """Select/deselect the active Dialogue box and confirm the exact resulting selection count."""
@@ -1024,7 +1017,7 @@ class AllScriptViewMixin:
         self._set_as_active_card(old_idx, -1)
         self._sync_header_controls_for_card(-1)
         self._update_raw_view()
-        self._update_char_overflow_indicator("")
+        self._update_char_overflow_indicator()
         self._refresh_quick_edit_pane()
         self._refresh_mtl_drawer_box()
 
@@ -1188,7 +1181,7 @@ class AllScriptViewMixin:
         if target_idx >= 0 and 0 <= target_idx < total and hasattr(self, "_update_char_overflow_indicator"):
             self._update_char_overflow_indicator(self.current_doc.boxes[target_idx].clean_text)
         elif hasattr(self, "_update_char_overflow_indicator"):
-            self._update_char_overflow_indicator("")
+            self._update_char_overflow_indicator()
         if hasattr(self, "_refresh_quick_edit_pane"):
             self._refresh_quick_edit_pane()
 

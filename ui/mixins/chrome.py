@@ -339,7 +339,7 @@ class ChromeMixin:
         )
         view_menu.add_command(label="Toggle Customization Panel", command=lambda: self._toggle_side_drawer("customize"), accelerator="Ctrl+,")
         view_menu.add_command(label="Toggle NGUI Glossary Panel", command=lambda: self._toggle_side_drawer("glossary"), accelerator="F1")
-        view_menu.add_command(label="Toggle MTL Panel", command=lambda: self._toggle_side_drawer("mtl"), accelerator="Ctrl+T")
+        view_menu.add_command(label="Toggle MTL Panel", command=lambda: self._toggle_side_drawer("mtl"))
         view_menu.add_separator()
         self.var_show_line_numbers = tk.BooleanVar(master=self, value=self.show_line_numbers)
         view_menu.add_checkbutton(
