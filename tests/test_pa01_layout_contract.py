@@ -79,9 +79,9 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         source = _read("ui/mixins/panels.py")
         row_markers = [
             "# Row 1: segmented mode",
-            "# Row 2: Actor context",
+            "# Row 2: Speaker Controls",
             "# Row 3 — Text | Box | History",
-            "# Row 4: Player insertion",
+            "# Row 4 — Player insertion",
         ]
         positions = [source.index(marker) for marker in row_markers]
         self.assertEqual(positions, sorted(positions))
