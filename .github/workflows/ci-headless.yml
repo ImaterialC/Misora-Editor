@@ -8,7 +8,7 @@ name: Pure-Python Headless CI
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ci-headless-${{ github.workflow }}-${{ github.ref }}
@@ -28,9 +28,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.head.ref || github.ref }}
           fetch-depth: 0
-          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -93,29 +91,6 @@ jobs:
         shell: bash
         continue-on-error: ${{ github.event_name == 'pull_request' }}
         run: python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
-
-      - name: PA-01 regenerate canonical symbol index (temporary)
-        if: ${{ github.event_name == 'pull_request' }}
-        shell: bash
-        run: python -B -W error::SyntaxWarning tools/generate_symbol_index.py
-
-      - name: PA-01 commit regenerated symbol index (temporary)
-        if: ${{ github.event_name == 'pull_request' && runner.os == 'Windows' }}
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/architecture/MISORA_SYMBOL_INDEX.md
-          if git diff --cached --quiet; then
-            echo "N-4 index already matches the generator output"
-          else
-            git commit -m "PA-01: regenerate canonical symbol index"
-            auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-            git -c http.extraheader="AUTHORIZATION: basic $auth" push origin "HEAD:refs/heads/${GITHUB_HEAD_REF}"
-            unset auth GITHUB_TOKEN
-          fi
 
       - name: Explain deferred N-4 parity on pull requests
         if: ${{ steps.n4.outcome == 'failure' && github.event_name == 'pull_request' }}
