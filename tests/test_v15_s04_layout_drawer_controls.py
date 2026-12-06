@@ -158,7 +158,10 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
         self.assertEqual(app.btn_box_paste.master, app.box_actions_cluster)
         self.assertEqual(app.btn_ribbon_undo.master, app.history_actions_cluster)
         self.assertEqual(app.btn_ribbon_redo.master, app.history_actions_cluster)
-        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "", "Current Box inclusion appears only while Select Boxes mode is active")
+        # Ruler/fallback controls are always present and select the active box directly.
+        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "canvas")
+        self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
+        self.assertFalse(app.var_select_box_mode.get())
 
         # Ctrl+A toolbar action is text selection; whole-story multi-box selection remains a separate Ctrl+Alt+A command.
         app.txt_dialogue.delete("1.0", "end")
@@ -172,15 +175,17 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
                 edit_labels.append(str(app.edit_menu.entrycget(idx, "label")))
         self.assertIn("Select Whole Story Dialogue", edit_labels)
 
-        app.var_select_box_mode.set(True)
-        app._on_toggle_select_box_mode()
+        app.cb_sel_box_fallback.invoke()
         app.update_idletasks()
-        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "pack")
+        self.assertTrue(app.var_select_box_mode.get(), "Selecting the active box enables bulk selection controls")
         self.assertEqual(app.btn_select_all_boxes.winfo_manager(), "pack")
         self.assertEqual(app.btn_deselect_all_boxes.winfo_manager(), "pack")
-        app.var_select_box_mode.set(False)
-        app._on_toggle_select_box_mode()
-        self.assertEqual(app.cb_dialogue_select.winfo_manager(), "")
+        app.cb_sel_box_fallback.invoke()
+        app.update_idletasks()
+        self.assertFalse(app.var_select_box_mode.get(), "Deselecting the last box returns the multi-select mode to idle")
+        self.assertEqual(app.btn_select_all_boxes.winfo_manager(), "")
+        self.assertEqual(app.btn_deselect_all_boxes.winfo_manager(), "")
+        self.assertEqual(app.cb_sel_box_fallback.winfo_manager(), "pack")
 
         # Row 4: Player remains independent of the NGUI formatting toggle.
         self.assertEqual(app.btn_player.master, app.ribbon_actions_row)
