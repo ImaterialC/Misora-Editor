@@ -11,7 +11,7 @@ PA01_NARROW_WIDTH = 1000
 
 
 def sync_select_box_placement(app: Any) -> None:
-    """Place the multi-box mode toggle in the ruler gutter or deterministic fallback strip."""
+    """Place the always-active current-box selector in the ruler gutter or fallback strip."""
     canvas = getattr(app, "ruler_clean", None)
     item_id = getattr(app, "_pa01_select_box_canvas_item", None)
     fallback = getattr(app, "selection_fallback_strip", None)
@@ -74,18 +74,50 @@ def apply_pa01_adaptive_controls(app: Any, width: Optional[int] = None) -> bool:
             fallback = getattr(widget, "_pa01_compact_label", label[:1] or "•")
             has_image = bool(str(widget.cget("image") or ""))
             compact_width = max(2, min(3, len(fallback)))
+            widget_class = str(widget.winfo_class()) if hasattr(widget, "winfo_class") else ""
+            classic_image_widget = widget_class in {"Button", "Checkbutton"} and has_image
+            # Tk classic Button/Checkbutton switch width to PIXELS when an image is set.
+            # Never pass character-count widths (2..N) to those image-bearing controls.
+            if classic_image_widget:
+                pixel_width = 26 if compact else 0
+            else:
+                # ttk always uses text units; classic text-only controls also use character units.
+                pixel_width = compact_width if compact else max(0, len(label) + 2)
             options = {
                 "text": fallback if compact and not has_image else ("" if compact else label),
                 "compound": "none" if compact else "left",
-                "width": compact_width if compact else max(0, len(label) + 2),
+                "width": pixel_width,
             }
-            widget_class = str(widget.winfo_class()) if hasattr(widget, "winfo_class") else ""
             if widget_class not in {"TButton", "TCheckbutton"}:
                 options.update({"padx": 0 if compact else 4, "pady": 0 if compact else 1})
             widget.configure(**options)
         except Exception:
             continue
     return compact
+
+
+def sync_pa01_header_grid(app: Any, width: Optional[int] = None) -> bool:
+    """Use equal side tracks on wide headers and relax them at snap widths to prevent collisions."""
+    header = getattr(app, "gd_header", None)
+    if header is None:
+        return False
+    try:
+        measured = int(width if width is not None else app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured <= 0:
+        return False
+    uniform = "hdr_side" if measured >= PA01_NARROW_WIDTH else ""
+    try:
+        if not header.winfo_exists():
+            return False
+        header.grid_columnconfigure(0, weight=1, uniform=uniform)
+        header.grid_columnconfigure(1, weight=0, uniform="")
+        header.grid_columnconfigure(2, weight=1, uniform=uniform)
+    except Exception:
+        return False
+    app._pa01_header_uniform = bool(uniform)
+    return bool(uniform)
 
 def select_active_editor_text(app: Any) -> None:
     """Select the full contents of the currently active editor widget."""
