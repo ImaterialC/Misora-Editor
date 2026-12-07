@@ -5,11 +5,10 @@
 
 ## Active proposals
 
-| **PA-02a** | P1 | `PROJECT-LEAD-GO` · Issue #31 comment 7465841671 | Authorized Sub-PR 1 only: four-tab Bottom Dock (Raw Commands, in-memory Raw Text Tier 1 + render-only MeCab hook, adaptive Quick Edit, Debug Console/pop-out), pre-Tk boot guard, `pyw -3.12` launcher and console fallback. Baseline `7381d12df0daa25cc6d9737675600c3921a655bb`; keep internal code `1.4.15.38`, public release `1.4.15`; no merge authority is implied. |
-| **PA-02b** | P2 | `PARKED` · Issue #31 | Separate later sub-PR only after PA-02a merges and a new execution gate: adaptive Dual View, Options & Settings modal, and complete Right-Drawer Customize retirement. Explicitly excluded from PA-02a. |
-
 | ID | Priority | Evidence | Proposal / gate |
 |---|---|---|---|
+| **PA-02a** | P1 | `PROJECT-LEAD-GO` · Issue #31 comment 7465841671 | Authorized Sub-PR 1 only: four-tab Bottom Dock (Raw Commands, in-memory Raw Text Tier 1 + render-only MeCab hook, adaptive Quick Edit, Debug Console/pop-out), pre-Tk boot guard, `pyw -3.12` launcher and console fallback. Baseline `7381d12df0daa25cc6d9737675600c3921a655bb`; keep internal code `1.4.15.38`, public release `1.4.15`; no merge authority is implied. |
+| **PA-02b** | P2 | `PARKED` · Issue #31 | Separate later sub-PR only after PA-02a merges and a new execution gate: adaptive Dual View, Options & Settings modal, and complete Right-Drawer Customize retirement. Explicitly excluded from PA-02a. |
 | **T-08** | P2 | `PROPOSAL` | Ribbon redesign to address the T-08b narrow/snap layout issue. Stabilize Prev/Next positions; evaluate Info, View/Nav, MTL-AI-Edit and NGUI rows. View-type label default OFF; Title/Subtitle visibility coupled (hiding Title hides Subtitle; Title-only allowed); consider removing the ribbon Select Box toggle because card checkboxes remain available. Pending Project Lead revisions to icon artwork and button functions, plus approved mockup and usability sign-off at 768p / 125% DPI. |
 | **T-17** | P2 | `PROPOSAL` | Add a pre-scan warning and scope selector before broad Replace All scans (Whole Game / Selected Folder / Opened Files) to prevent unexpected long scans/freezes. |
 | **T-18** | P2 | `PROPOSAL` | Add explicit Current File scope to Replace; coordinate its behavior with Project/Opened Files, Selected Folder and Whole Game/Translation Root scopes. |

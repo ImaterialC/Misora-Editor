@@ -12,7 +12,8 @@ from unittest.mock import patch
 
 from core.raw_text_snapshot import (
     RawTextLoadSnapshot, build_restore_snapshot, capture_raw_text_snapshot,
-    original_for_current_index, register_raw_text_transform, transform_raw_text,
+    original_for_current_index, register_raw_text_transform, resolve_raw_text_snapshot,
+    transform_raw_text,
 )
 from core.story_ast import BoxSnapshot, Record, Seg, Box, StoryDocument
 from core.logger import MisoraLogger, LogEntry
@@ -148,6 +149,55 @@ class TestPA02aRawTextSnapshot(unittest.TestCase):
         duplicated = SimpleNamespace(boxes=[_box("A", "same"), _box("A", "same")])
         self.assertIsNone(original_for_current_index(original, duplicated, 0))
 
+    def test_same_speaker_duplicate_identity_uses_direct_mapping_without_structure_change(self):
+        original = capture_raw_text_snapshot(SimpleNamespace(boxes=[
+            _box("A", "original one"),
+            _box("A", "original two"),
+            _box("A", "original three"),
+        ]))
+        for edited_count in (1, 2):
+            current_boxes = [
+                _box("A", f"translated {i + 1}" if i < edited_count else f"original {i + 1}")
+                for i in range(3)
+            ]
+            resolved = resolve_raw_text_snapshot(
+                original, SimpleNamespace(boxes=current_boxes)
+            )
+            self.assertTrue(all(item.restorable for item in resolved))
+            self.assertEqual([item.current_index for item in resolved], [0, 1, 2])
+
+    def test_structural_duplicate_ambiguity_still_fails_closed_after_exact_elimination(self):
+        original = capture_raw_text_snapshot(SimpleNamespace(boxes=[
+            _box("A", "original A", voice="voice-a"),
+            _box("B", "original B", voice="voice-b"),
+        ]))
+        # B is an exact unique survivor and is locked first. A was duplicated
+        # structurally, so neither modified A candidate can be guessed.
+        current = SimpleNamespace(boxes=[
+            _box("A", "edited A one", voice="voice-a"),
+            _box("A", "edited A two", voice="voice-a"),
+            _box("B", "original B", voice="voice-b"),
+        ])
+        resolved = resolve_raw_text_snapshot(original, current)
+        self.assertFalse(resolved[0].restorable)
+        self.assertEqual(resolved[0].reason, "ambiguous structure")
+        self.assertTrue(resolved[1].restorable)
+        self.assertEqual(resolved[1].current_index, 2)
+
+    def test_structural_change_locks_exact_candidates_before_modified_boxes(self):
+        original = capture_raw_text_snapshot(SimpleNamespace(boxes=[
+            _box("A", "original A"),
+            _box("A", "original B"),
+        ]))
+        current = SimpleNamespace(boxes=[
+            _box("A", "edited A"),
+            _box("A", "original B"),
+            _box("Z", "inserted", voice="new-voice"),
+        ])
+        resolved = resolve_raw_text_snapshot(original, current)
+        self.assertTrue(all(item.restorable for item in resolved))
+        self.assertEqual([item.current_index for item in resolved], [0, 1])
+
     def test_restore_snapshot_restores_actor_text_and_preserves_structure(self):
         current = BoxSnapshot(
             speaker="Changed", voice_cue="current-voice", kind="print",
@@ -199,7 +249,14 @@ class TestPA02aBootGuardAndLogger(unittest.TestCase):
                 out, err = boot_guard.guard_null_streams(crash)
                 self.assertIsNotNone(out)
                 self.assertIsNotNone(err)
+                self.assertFalse(crash.exists())
+                self.assertEqual(err.write(""), 0)
+                err.flush()
+                self.assertFalse(crash.exists())
+                err.write("first diagnostic\\n")
+                err.flush()
                 self.assertTrue(crash.exists())
+                self.assertIn("first diagnostic", crash.read_text(encoding="utf-8"))
             finally:
                 try:
                     if sys.stdout is not None:

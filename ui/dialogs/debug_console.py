@@ -244,8 +244,8 @@ import tkinter as tk
 from tkinter import ttk
 
 
-class DebugConsoleView(ttk.Frame):
-    """Passive console view.  The controller, not each view, owns polling."""
+class DebugConsoleView(tk.Frame):
+    """Passive themed console view; its controller alone owns the poller."""
 
     def __init__(self, parent: Any, controller: DebugConsoleController, is_popout: bool = False):
         super().__init__(parent)
@@ -254,40 +254,157 @@ class DebugConsoleView(ttk.Frame):
         self._entries: list[Any] = []
         self._level = tk.StringVar(self, value="All")
         self._search = tk.StringVar(self, value="")
+        self._level_buttons: dict[str, tk.Button] = {}
         self._build()
         self.bind("<Destroy>", self._on_destroy, add="+")
 
-    def _build(self) -> None:
-        toolbar = ttk.Frame(self)
-        toolbar.pack(fill="x", padx=6, pady=5)
-        ttk.Label(toolbar, text="Level").pack(side="left", padx=(0, 4))
-        levels = ttk.Combobox(toolbar, textvariable=self._level, values=("All", "INFO", "WARN", "ERROR"),
-                              state="readonly", width=8)
-        levels.pack(side="left", padx=(0, 8))
-        levels.bind("<<ComboboxSelected>>", lambda _e: self._render())
-        ttk.Entry(toolbar, textvariable=self._search, width=24).pack(side="left", padx=(0, 6))
-        self._search.trace_add("write", lambda *_a: self._render())
-        self.btn_pause = ttk.Button(toolbar, text="Pause", command=self._toggle_pause)
-        self.btn_pause.pack(side="left", padx=2)
-        ttk.Button(toolbar, text="Clear", command=self._clear).pack(side="left", padx=2)
-        ttk.Button(toolbar, text="Copy", command=self._copy).pack(side="left", padx=2)
-        ttk.Button(toolbar, text="Open Log", command=self._open_log).pack(side="left", padx=2)
-        if self.is_popout:
-            ttk.Button(toolbar, text="↙ Re-dock", command=self._re_dock).pack(side="right", padx=2)
-        else:
-            ttk.Button(toolbar, text="↗ Pop-out", command=self._pop_out).pack(side="right", padx=2)
+    def _attach_tooltip(self, widget: Any, text: str) -> None:
+        """Attach the shared delayed tooltip without importing the application."""
+        try:
+            from ui.widgets import ToolTip
+            ToolTip(widget, text, delay_ms=350)
+        except Exception:
+            pass
 
-        body = ttk.Frame(self)
-        body.pack(fill="both", expand=True, padx=6, pady=(0, 6))
-        self.text = tk.Text(body, wrap="none", state="disabled", font=("Consolas", 9), undo=False)
-        ybar = ttk.Scrollbar(body, orient="vertical", command=self.text.yview)
-        xbar = ttk.Scrollbar(body, orient="horizontal", command=self.text.xview)
+    def _build(self) -> None:
+        self.toolbar = tk.Frame(self, bd=0)
+        self.toolbar.pack(fill="x", padx=6, pady=5)
+        self._level_label = tk.Label(self.toolbar, text="Level", anchor="w")
+        self._level_label.pack(side="left", padx=(0, 4))
+
+        for level in ("All", "INFO", "WARN", "ERROR"):
+            button = tk.Button(
+                self.toolbar, text=level, relief="flat", bd=0,
+                padx=7, pady=3, cursor="hand2",
+                command=lambda selected=level: self._set_level(selected),
+            )
+            button.pack(side="left", padx=(0, 3))
+            self._level_buttons[level] = button
+            self._attach_tooltip(button, f"Show {level} log entries")
+
+        self._search_entry = tk.Entry(
+            self.toolbar, textvariable=self._search, width=24, relief="solid", bd=1,
+        )
+        self._search_entry.pack(side="left", padx=(3, 6))
+        self._attach_tooltip(self._search_entry, "Search visible log messages")
+
+        self._search.trace_add("write", lambda *_a: self._render())
+
+        self.btn_pause = tk.Button(
+            self.toolbar, text="Pause", relief="flat", bd=0, padx=7, pady=3,
+            cursor="hand2", command=self._toggle_pause,
+        )
+        self.btn_pause.pack(side="left", padx=2)
+        self._attach_tooltip(self.btn_pause, "Pause or resume live log updates")
+
+        self.btn_clear = tk.Button(
+            self.toolbar, text="Clear", relief="flat", bd=0, padx=7, pady=3,
+            cursor="hand2", command=self._clear,
+        )
+        self.btn_clear.pack(side="left", padx=2)
+        self._attach_tooltip(self.btn_clear, "Clear this console display without deleting log history")
+
+        self.btn_copy = tk.Button(
+            self.toolbar, text="Copy", relief="flat", bd=0, padx=7, pady=3,
+            cursor="hand2", command=self._copy,
+        )
+        self.btn_copy.pack(side="left", padx=2)
+        self._attach_tooltip(self.btn_copy, "Copy the filtered console entries")
+
+        self.btn_open_log = tk.Button(
+            self.toolbar, text="Open Log", relief="flat", bd=0, padx=7, pady=3,
+            cursor="hand2", command=self._open_log,
+        )
+        self.btn_open_log.pack(side="left", padx=2)
+        self._attach_tooltip(self.btn_open_log, "Open the persistent application log file")
+
+        if self.is_popout:
+            self.btn_redock = tk.Button(
+                self.toolbar, text="↙ Re-dock", relief="flat", bd=0,
+                padx=7, pady=3, cursor="hand2", command=self._re_dock,
+            )
+            self.btn_redock.pack(side="right", padx=2)
+            self._attach_tooltip(self.btn_redock, "Close this pop-out and return to the Bottom Dock")
+
+        self.body = tk.Frame(self, bd=0)
+        self.body.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.text = tk.Text(
+            self.body, wrap="none", state="disabled",
+            font=("Consolas", 9), undo=False, bd=0, relief="flat",
+        )
+        ybar = tk.Scrollbar(self.body, orient="vertical", command=self.text.yview)
+        xbar = tk.Scrollbar(self.body, orient="horizontal", command=self.text.xview)
         self.text.configure(yscrollcommand=ybar.set, xscrollcommand=xbar.set)
         self.text.grid(row=0, column=0, sticky="nsew")
         ybar.grid(row=0, column=1, sticky="ns")
         xbar.grid(row=1, column=0, sticky="ew")
-        body.rowconfigure(0, weight=1)
-        body.columnconfigure(0, weight=1)
+        self.body.rowconfigure(0, weight=1)
+        self.body.columnconfigure(0, weight=1)
+
+        root = self.winfo_toplevel()
+        self.apply_theme(getattr(root, "theme", {}) or {})
+
+    def _set_level(self, level: str) -> None:
+        self._level.set(level)
+        self._render()
+
+    def apply_theme(self, theme: Any) -> None:
+        """Apply the host's current palette to controls and semantic log tags."""
+        t = theme if isinstance(theme, dict) else {}
+        panel = t.get("bg_panel", "#292929")
+        editor = t.get("bg_editor", panel)
+        fg = t.get("fg_text", "#eeeeee")
+        muted = t.get("fg_muted", fg)
+        accent = t.get("misora_pink", "#d63384")
+        highlight = t.get("highlight_bg", accent)
+        blue = t.get("accent_blue", fg)
+        yellow = t.get("accent_yellow", muted)
+
+        try:
+            from ui.theme_utils import best_contrast_fg
+            accent_fg = best_contrast_fg(accent)
+            highlight_fg = best_contrast_fg(highlight, fg, "#ffffff")
+        except Exception:
+            accent_fg = "#ffffff"
+            highlight_fg = "#ffffff"
+
+        self.configure(bg=panel)
+        for frame in (getattr(self, "toolbar", None), getattr(self, "body", None)):
+            if frame is not None:
+                frame.configure(bg=panel)
+        self._level_label.configure(bg=panel, fg=muted)
+        self._search_entry.configure(
+            bg=editor, fg=fg, insertbackground=accent,
+            selectbackground=highlight, selectforeground=highlight_fg,
+        )
+        for level, button in self._level_buttons.items():
+            selected = str(self._level.get()).upper() == level.upper()
+            button.configure(
+                bg=accent if selected else panel,
+                fg=accent_fg if selected else muted,
+                activebackground=accent if selected else highlight,
+                activeforeground=accent_fg if selected else fg,
+                font=("Segoe UI", 8, "bold" if selected else "normal"),
+            )
+        for button in (
+            getattr(self, "btn_pause", None),
+            getattr(self, "btn_clear", None),
+            getattr(self, "btn_copy", None),
+            getattr(self, "btn_open_log", None),
+            getattr(self, "btn_redock", None),
+        ):
+            if button is not None:
+                button.configure(
+                    bg=panel, fg=fg, activebackground=highlight,
+                    activeforeground=fg, font=("Segoe UI", 8),
+                )
+        self.text.configure(
+            bg=editor, fg=fg, insertbackground=accent,
+            selectbackground=highlight, selectforeground=highlight_fg,
+        )
+        self.text.tag_configure("INFO", foreground=blue)
+        self.text.tag_configure("WARN", foreground=yellow)
+        self.text.tag_configure("ERROR", foreground=accent)
 
     def set_entries(self, entries: Iterable[Any]) -> None:
         self._entries = list(entries)
@@ -302,15 +419,31 @@ class DebugConsoleView(ttk.Frame):
     def _render(self) -> None:
         if not hasattr(self, "text"):
             return
+        try:
+            if not self.text.winfo_exists():
+                return
+        except Exception:
+            return
+
         entries = filter_log_entries(self._entries, self._level.get(), self._search.get())
-        self.text.configure(state="normal")
-        self.text.delete("1.0", "end")
-        for entry in entries:
-            line = entry.format_line() if callable(getattr(entry, "format_line", None)) else str(entry)
-            self.text.insert("end", line + "\n")
-        self.text.configure(state="disabled")
-        if entries:
-            self.text.see("end")
+        try:
+            self.text.configure(state="normal")
+            self.text.delete("1.0", "end")
+            for entry in entries:
+                line = entry.format_line() if callable(getattr(entry, "format_line", None)) else str(entry)
+                level = str(getattr(entry, "level", "") or "").strip().upper()
+                tag = "WARN" if level in {"WARN", "WARNING"} else (
+                    "ERROR" if level in {"ERROR", "CRITICAL"} else (
+                        "INFO" if level == "INFO" else None
+                    )
+                )
+                self.text.insert("end", line + "\n", tag or ())
+            self.text.configure(state="disabled")
+            if entries:
+                self.text.see("end")
+        except Exception:
+            # A pop-out may be destroyed while a queued broadcast is rendering.
+            return
 
     def _toggle_pause(self) -> None:
         if self.controller is not None:

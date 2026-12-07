@@ -138,7 +138,7 @@ class BottomDockMixin:
         self.txt_quick_edit.bind("<Control-y>", lambda e: self._shortcut_redo())
         self.txt_quick_edit.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
         self.txt_quick_edit.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
-        self._qe_seg_widgets: List[tk.Text] = []
+        self._qe_seg_widgets: list[tk.Text] = []
 
         # Raw Commands Tab Body (preserves lbl_raw_title == "Raw Commands" & S19 Edit Raw v2)
         self.tab_raw_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
@@ -231,9 +231,12 @@ class BottomDockMixin:
         self.tab_raw_text_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
         raw_text_header = self._tag_role(tk.Frame(self.tab_raw_text_frame, bg=t["bg_panel"]), "panel")
         raw_text_header.pack(fill="x", padx=8, pady=(4, 2))
-        self.lbl_raw_text_title = tk.Label(
-            raw_text_header, text="Raw Text — Original Dialogue Box Snapshot",
-            font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["fg_muted"],
+        self.lbl_raw_text_title = self._tag_role(
+            tk.Label(
+                raw_text_header, text="Raw Text — Original Dialogue Box Snapshot",
+                font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["fg_muted"],
+            ),
+            "label_muted",
         )
         self.lbl_raw_text_title.pack(side="left")
         self.var_raw_text_transform = tk.StringVar(self, value="Original")
@@ -242,6 +245,11 @@ class BottomDockMixin:
             values=("Original", "MeCab"), state="readonly", width=10,
         )
         self.cmb_raw_text_transform.pack(side="right", padx=(4, 0))
+        _legacy_create_tooltip(
+            self.cmb_raw_text_transform,
+            "Raw Text transform — Choose Original or render-only MeCab display",
+            delay_ms=350,
+        )
         self.cmb_raw_text_transform.bind("<<ComboboxSelected>>", lambda _e: self._refresh_raw_text_panel())
         self.btn_restore_dialogue_box = ttk.Button(
             raw_text_header, text="↺ Restore Dialogue Box",
@@ -283,7 +291,19 @@ class BottomDockMixin:
             command=self._toggle_bottom_dock,
         )
         self.btn_bottom_collapse.pack(side="right", padx=(2, 2))
-        _legacy_create_tooltip(self.btn_bottom_collapse, "Collapse Bottom Dock")
+        _legacy_create_tooltip(
+            self.btn_bottom_collapse, "Collapse Bottom Dock", delay_ms=350,
+        )
+        self.btn_debug_popout = ttk.Button(
+            self.bottom_tab_bar, text="↗ Pop-out", style="Small.TButton",
+            command=self._open_debug_console_popout,
+        )
+        self.btn_debug_popout.pack(side="right", padx=(2, 2))
+        _legacy_create_tooltip(
+            self.btn_debug_popout,
+            "Pop out the Debug Console; activate it to open or focus the separate window",
+            delay_ms=350,
+        )
 
         self._bottom_dock_collapsed = False
         self._switch_bottom_tab("raw", flush=False)
@@ -333,6 +353,31 @@ class BottomDockMixin:
                         selectbackground=theme["highlight_bg"],
                         selectforeground=legacy_best(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
                     )
+            except Exception:
+                pass
+
+        raw_text = getattr(self, "txt_raw_text", None)
+        if raw_text is not None:
+            try:
+                if raw_text.winfo_exists():
+                    raw_text.configure(
+                        bg=theme["bg_editor"],
+                        fg=legacy_best(theme["bg_editor"], theme["fg_text"], "#ffffff"),
+                        insertbackground=theme["misora_pink"],
+                        selectbackground=theme["highlight_bg"],
+                        selectforeground=legacy_best(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
+                    )
+                    get_font = getattr(self, "_get_dialogue_font_tuple", None)
+                    if callable(get_font):
+                        raw_text.configure(font=get_font(getattr(self, "dialogue_font_size", 10)))
+            except Exception:
+                pass
+
+        console_view = getattr(self, "debug_console_view", None)
+        apply_console_theme = getattr(console_view, "apply_theme", None)
+        if callable(apply_console_theme):
+            try:
+                apply_console_theme(theme)
             except Exception:
                 pass
 
@@ -430,8 +475,21 @@ class BottomDockMixin:
                     active_frame.pack(fill="both", expand=True)
                 self.btn_bottom_collapse.configure(text="v")
             self._bottom_dock_collapsed = collapsed
+            tooltip = getattr(self.btn_bottom_collapse, "_tooltip", None)
+            if tooltip is not None and hasattr(tooltip, "set_text"):
+                tooltip.set_text("Expand Bottom Dock" if collapsed else "Collapse Bottom Dock")
         except Exception:
             self._bottom_dock_collapsed = not collapsed
+
+    def _open_debug_console_popout(self) -> Any:
+        """Open or focus the Debug Console's detachable view."""
+        controller = getattr(self, "_debug_console_controller", None)
+        if controller is None:
+            return None
+        try:
+            return controller.open_popout(self.winfo_toplevel())
+        except Exception:
+            return None
 
     def _current_raw_text_original(self):
         if not getattr(self, "current_doc", None) or getattr(self, "is_box0_active", False):
@@ -506,6 +564,16 @@ class BottomDockMixin:
                 self.show_toast("Meta (Box 0) is not a restorable Dialogue Box.")
             return False
         index = int(getattr(self, "current_box_idx", -1))
+        # Flush both active editor surfaces before the current AST is snapshotted.
+        for flush_name in ("_flush_active_widget", "_flush_quick_edit_session"):
+            flush = getattr(self, flush_name, None)
+            if callable(flush):
+                try:
+                    flush()
+                except Exception as exc:
+                    if hasattr(self, "show_toast"):
+                        self.show_toast(f"Dialogue Box restore was blocked because pending edits could not be flushed: {exc}")
+                    return False
         original = self._current_raw_text_original()
         if original is None or not (0 <= index < len(self.current_doc.boxes)):
             if hasattr(self, "show_toast"):

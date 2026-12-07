@@ -24,6 +24,74 @@ def _open_crash_stream(path: Path):
     return open(path, "a", encoding="utf-8", errors="backslashreplace", buffering=1)
 
 
+class _LazyCrashStream:
+    """Text stderr proxy that opens the boot log only when data is written."""
+
+    encoding = "utf-8"
+    errors = "backslashreplace"
+
+    def __init__(self, path: Path):
+        self._path = Path(path)
+        self._stream = None
+
+    @property
+    def name(self) -> str:
+        return str(self._path)
+
+    @property
+    def closed(self) -> bool:
+        return bool(self._stream is not None and self._stream.closed)
+
+    def _open(self):
+        if self._stream is None:
+            try:
+                self._stream = _open_crash_stream(self._path)
+            except Exception:
+                return None
+        return self._stream
+
+    def write(self, value: Any) -> int:
+        text = value if isinstance(value, str) else str(value)
+        if not text:
+            return 0
+        stream = self._open()
+        if stream is not None:
+            try:
+                return stream.write(text)
+            except Exception:
+                pass
+        try:
+            os.write(2, text.encode(self.encoding, errors=self.errors))
+        except Exception:
+            pass
+        return len(text)
+
+    def flush(self) -> None:
+        if self._stream is not None:
+            try:
+                self._stream.flush()
+            except Exception:
+                pass
+
+    def close(self) -> None:
+        if self._stream is not None:
+            try:
+                self._stream.close()
+            except Exception:
+                pass
+
+    def isatty(self) -> bool:
+        return False
+
+    def writable(self) -> bool:
+        return True
+
+    def fileno(self) -> int:
+        if self._stream is None:
+            raise OSError("lazy crash log has not been opened")
+        return self._stream.fileno()
+
+
 def guard_null_streams(crash_log_path: Path, stdout: Any = ..., stderr: Any = ...) -> tuple[Any, Any]:
     """Install safe streams when pythonw supplies None; return active stream pair."""
     current_out = sys.stdout if stdout is ... else stdout
@@ -35,10 +103,7 @@ def guard_null_streams(crash_log_path: Path, stdout: Any = ..., stderr: Any = ..
             current_out = None
         sys.stdout = current_out
     if current_err is None:
-        try:
-            current_err = _open_crash_stream(Path(crash_log_path))
-        except Exception:
-            current_err = None
+        current_err = _LazyCrashStream(Path(crash_log_path))
         sys.stderr = current_err
     return current_out, current_err
 

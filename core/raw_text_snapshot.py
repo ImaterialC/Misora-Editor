@@ -144,47 +144,115 @@ def _current_candidates(saved: RawTextBoxSnapshot, current_boxes: Iterable[Any])
 
 def resolve_raw_text_snapshot(snapshot: RawTextLoadSnapshot,
                               document_or_boxes: Any) -> Tuple[SnapshotResolution, ...]:
-    """Remap after raw-record replacement/undo; unmatched and ambiguous boxes fail closed.
+    """Resolve original boxes without ordinal guessing after structural changes.
 
-    Exact dialogue matches take priority; otherwise a unique same-actor structural
-    match is accepted, then a unique structural match.  Duplicate candidates are
-    never resolved by ordinal or runtime UID.
+    An unchanged identity sequence preserves direct 1:1 index mapping.  When
+    structure changes, unique exact matches are locked in a first pass and
+    removed from the candidate pool before modified boxes are considered.
+    Remaining genuinely ambiguous boxes fail closed.
     """
     current_boxes = getattr(document_or_boxes, "boxes", document_or_boxes)
     current_boxes = tuple(current_boxes or ())
-    proposed: list[SnapshotResolution] = []
+
+    current_values = [_box_values(box) for box in current_boxes]
+    current_identities = [
+        DialogueBoxIdentity(voice, kind, len(texts), extras)
+        for _speaker, voice, kind, texts, _raw, extras in current_values
+    ]
+
+    # Text and actor edits do not alter structural identity.  If the complete
+    # ordered structure still matches, the original index is authoritative,
+    # even when several boxes share an identical DialogueBoxIdentity.
+    if len(current_boxes) == len(snapshot.boxes) and all(
+        current_identities[index] == saved.identity
+        for index, saved in enumerate(snapshot.boxes)
+    ):
+        return tuple(
+            SnapshotResolution(index, index, True, "unchanged structure")
+            for index, _saved in enumerate(snapshot.boxes)
+        )
+
+    candidate_sets = [
+        _current_candidates(saved, current_boxes) for saved in snapshot.boxes
+    ]
+
+    # Pass 1: lock only one-to-one exact matches.  A current index claimed by
+    # multiple original boxes is not locked; it remains ambiguous below.
+    exact_options = [
+        [idx for idx, (_speaker, texts) in candidates if texts == saved.seg_texts]
+        for saved, candidates in zip(snapshot.boxes, candidate_sets)
+    ]
+    unique_exact = {
+        original_idx: matches[0]
+        for original_idx, matches in enumerate(exact_options)
+        if len(matches) == 1
+    }
+    exact_claims: Dict[int, list[int]] = {}
+    for original_idx, current_idx in unique_exact.items():
+        exact_claims.setdefault(current_idx, []).append(original_idx)
+    locked = {
+        current_idx for current_idx, owners in exact_claims.items()
+        if len(owners) == 1
+    }
+
+    proposed: list[Optional[SnapshotResolution]] = [None] * len(snapshot.boxes)
+    for original_idx, current_idx in unique_exact.items():
+        if current_idx in locked:
+            proposed[original_idx] = SnapshotResolution(
+                original_idx, current_idx, True, "exact"
+            )
+
+    # Pass 2: exact matches are unavailable to modified boxes.  A remaining
+    # structural candidate is accepted only when actor or total structure
+    # uniquely identifies it; duplicates remain fail-closed.
     for original_idx, saved in enumerate(snapshot.boxes):
-        candidates = _current_candidates(saved, current_boxes)
-        if not candidates:
-            proposed.append(SnapshotResolution(original_idx, None, False, "unmatched"))
+        if proposed[original_idx] is not None:
             continue
-        exact = [idx for idx, (speaker, texts) in candidates if texts == saved.seg_texts]
-        same_actor = [idx for idx, (speaker, _texts) in candidates if speaker == saved.speaker]
-        if len(exact) == 1:
-            proposed.append(SnapshotResolution(original_idx, exact[0], True, "exact"))
-        elif len(exact) > 1:
-            proposed.append(SnapshotResolution(original_idx, None, False, "ambiguous exact match"))
-        elif len(same_actor) == 1:
-            proposed.append(SnapshotResolution(original_idx, same_actor[0], True, "unique actor/structure"))
+        candidates = [
+            (idx, values) for idx, values in candidate_sets[original_idx]
+            if idx not in locked
+        ]
+        if not candidates:
+            proposed[original_idx] = SnapshotResolution(
+                original_idx, None, False, "unmatched"
+            )
+            continue
+
+        same_actor = [
+            idx for idx, (speaker, _texts) in candidates
+            if speaker == saved.speaker
+        ]
+        if len(same_actor) == 1:
+            proposed[original_idx] = SnapshotResolution(
+                original_idx, same_actor[0], True, "unique actor/structure"
+            )
         elif len(candidates) == 1:
-            proposed.append(SnapshotResolution(original_idx, candidates[0][0], True, "unique structure"))
+            proposed[original_idx] = SnapshotResolution(
+                original_idx, candidates[0][0], True, "unique structure"
+            )
         else:
-            proposed.append(SnapshotResolution(original_idx, None, False, "ambiguous structure"))
+            proposed[original_idx] = SnapshotResolution(
+                original_idx, None, False, "ambiguous structure"
+            )
+
+    resolved = [
+        item if item is not None else SnapshotResolution(i, None, False, "unmatched")
+        for i, item in enumerate(proposed)
+    ]
 
     # A pair of original boxes must never silently claim the same current box.
     owners: Dict[int, list[int]] = {}
-    for i, item in enumerate(proposed):
+    for i, item in enumerate(resolved):
         if item.restorable and item.current_index is not None:
             owners.setdefault(item.current_index, []).append(i)
     for current_idx, owner_indices in owners.items():
         if len(owner_indices) > 1:
             for owner_idx in owner_indices:
-                item = proposed[owner_idx]
-                proposed[owner_idx] = SnapshotResolution(
+                item = resolved[owner_idx]
+                resolved[owner_idx] = SnapshotResolution(
                     item.original_index, None, False, "ambiguous remap collision"
                 )
-    return tuple(proposed)
-
+    return tuple(resolved)
 
 def original_for_current_index(snapshot: RawTextLoadSnapshot, document: Any,
                                current_index: int) -> Optional[RawTextBoxSnapshot]:

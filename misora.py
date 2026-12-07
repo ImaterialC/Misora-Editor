@@ -5409,6 +5409,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if hasattr(self, "btn_next"):
                 self.btn_next.config(state="normal" if box_idx < total - 1 else "disabled")
 
+        if hasattr(self, "_refresh_raw_text_panel"):
+            self._refresh_raw_text_panel()
+
     def _copy_single_card_dialogue(self, box_idx: int) -> None:
         """Copy dialogue from a single Box Card to clipboard."""
         if self.current_doc and 0 <= box_idx < len(self.current_doc.boxes):
