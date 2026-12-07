@@ -284,12 +284,12 @@ class PanelsMixin:
         self.btn_rail_ai.pack(fill="x", pady=1)
         self.btn_rail_glossary = ttk.Button(self.right_rail, text="文", style="Small.TButton", width=2, command=lambda: (self._set_left_panel_visible(False), self._toggle_side_drawer("glossary")))
         self.btn_rail_glossary.pack(fill="x", pady=1)
-        self.btn_rail_customize = ttk.Button(self.right_rail, text="⚙", style="Small.TButton", width=2, command=lambda: (self._set_left_panel_visible(False), self._toggle_side_drawer("customize")))
-        self.btn_rail_customize.pack(fill="x", pady=1)
+        self.btn_rail_options = ttk.Button(self.right_rail, text="⚙", style="Small.TButton", width=2, command=lambda: (self._set_left_panel_visible(False), self._open_options_dialog("appearance")))
+        self.btn_rail_options.pack(fill="x", pady=1)
         _legacy_create_tooltip(self.btn_rail_mtl, "MTL Drawer")
         _legacy_create_tooltip(self.btn_rail_ai, "AI Prompt Settings")
         _legacy_create_tooltip(self.btn_rail_glossary, "NGUI Glossary")
-        _legacy_create_tooltip(self.btn_rail_customize, "Appearance / Customize")
+        _legacy_create_tooltip(self.btn_rail_options, "Options & Settings — Appearance & Customize (Ctrl+,)", delay_ms=350)
         self.v_paned.pack(side="left", fill="both", expand=True)
 
         # TOP VIEW: Game Display View (Page-by-Page OR Continuous Dialog Stream)
@@ -406,6 +406,30 @@ class PanelsMixin:
         self.var_preview_compiled.trace_add("write", lambda *_: sync_pa01_preview_button(self))
         sync_pa01_preview_button(self)
         _legacy_create_tooltip(self.cb_compiled, "Toggle Compiled Attribute Preview (read-only)")
+
+        self.btn_dual_view = tk.Button(
+            header_left,
+            text="[ ◫ Dual ]",
+            font=("Segoe UI", 9, "bold"),
+            bg=t["bg_panel"],
+            fg=t["fg_text"],
+            activebackground=t["highlight_bg"],
+            activeforeground=t["fg_text"],
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            padx=6,
+            pady=5,
+            cursor="hand2",
+            command=lambda: getattr(self, "_dual_view_controller", None) and self._dual_view_controller.toggle(),
+        )
+        self.btn_dual_view.pack(side="left", fill="y", padx=(2, 0))
+        self.btn_dual_view._pa01_pady = 5
+        _legacy_create_tooltip(
+            self.btn_dual_view,
+            "Dual View — Compare original source and translated Dialogue Box side by side",
+            delay_ms=350,
+        )
 
         self.nav_capsule = self._tag_role(
             tk.Frame(header_center, bg=t["bg_editor"], bd=1, relief="solid", highlightthickness=0),
@@ -1265,10 +1289,32 @@ class PanelsMixin:
 
         text_container = self._tag_role(tk.Frame(self.gd_inner, bg=t["bg_panel"]), "panel")
         text_container.pack(fill="both", expand=True, padx=6, pady=(2, 10))
+        self.dual_split = tk.PanedWindow(
+            text_container, orient=tk.HORIZONTAL, bg=t["bg_panel"],
+            bd=0, relief="flat", sashwidth=4, sashrelief="flat",
+            showhandle=False, opaqueresize=True,
+        )
+        self.dual_split.pack(fill="both", expand=True)
+        self.dual_target_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
+        self.dual_source_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
+        self.dual_split.add(self.dual_target_frame, stretch="always")
+
+        self.lbl_dual_target = self._tag_role(
+            tk.Label(
+                self.dual_target_frame,
+                text="Target (Editable Translation)",
+                bg=t["bg_panel"],
+                fg=t["fg_text"],
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ),
+            "label",
+        )
+        self.lbl_dual_target.pack(fill="x", padx=8, pady=(4, 0))
 
         # Pixel-Calibrated Horizontal Ruler for Clean View (S17 / BUG-40, FEAT-09)
         self.ruler_clean = tk.Canvas(
-            text_container,
+            self.dual_target_frame,
             height=20,
             bg=gutter_bg,
             bd=0,
@@ -1299,7 +1345,7 @@ class PanelsMixin:
         self.cb_sel_box_toolbar = self.cb_sel_box_gutter
         self.cb_sel_box = self.cb_sel_box_gutter
 
-        self.selection_fallback_strip = self._tag_role(tk.Frame(text_container, bg=t["bg_panel"]), "panel")
+        self.selection_fallback_strip = self._tag_role(tk.Frame(self.dual_target_frame, bg=t["bg_panel"]), "panel")
         fallback_control_fg = _legacy_best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
         self.cb_sel_box_fallback = self._tag_role(
             tk.Checkbutton(
@@ -1321,7 +1367,7 @@ class PanelsMixin:
         if self.show_column_ruler:
             self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
 
-        self.clean_editor_row = tk.Frame(text_container, bg=t["bg_panel"])
+        self.clean_editor_row = tk.Frame(self.dual_target_frame, bg=t["bg_panel"])
         self.clean_editor_row.pack(fill="both", expand=True)
 
         # Horizontal Scrollbar for wrap="none" Dialogue Editor (packed bottom before side="left" children; Q-03)
@@ -1391,7 +1437,7 @@ class PanelsMixin:
 
         # Code-Drawn Game-Style Dialogue Preview (S18 / FEAT-10, NO-02, NO-12)
         self.dialogue_preview_canvas = self._tag_role(
-            tk.Canvas(text_container, bg=t["bg_panel"], highlightthickness=0, bd=0),
+            tk.Canvas(self.dual_target_frame, bg=t["bg_panel"], highlightthickness=0, bd=0),
             "panel",
         )
         self.txt_dialogue_preview = tk.Text(
@@ -1422,7 +1468,7 @@ class PanelsMixin:
         self._preview_saved_editor_state = None
 
         # Dedicated Box 0 Story Metadata Panel (Option 1)
-        self.panel_box0_metadata = self._tag_role(tk.Frame(text_container, bg=t["bg_panel"]), "panel")
+        self.panel_box0_metadata = self._tag_role(tk.Frame(self.dual_target_frame, bg=t["bg_panel"]), "panel")
 
         row_title = self._tag_role(tk.Frame(self.panel_box0_metadata, bg=t["bg_panel"]), "panel")
         row_title.pack(fill="x", padx=4, pady=3)
@@ -1723,6 +1769,19 @@ class PanelsMixin:
             bottom_view, t, d_font_tuple, r_sz, u_sz,
             _legacy_best_contrast_fg, _legacy_create_tooltip,
         )
+
+
+        # PA-02b controller is created after the Raw Text transform and Bottom Dock exist.
+        from ui.dual_view import DualViewController
+        self._dual_view_controller = DualViewController(self)
+        self.bind(
+            "<Configure>",
+            lambda event: self._dual_view_controller.on_width_changed(event.width)
+            if event.widget is self and getattr(self, "_dual_view_controller", None) is not None
+            else None,
+            add="+",
+        )
+        self.after_idle(lambda: self._dual_view_controller.on_width_changed(self.winfo_width()))
 
     def _set_ribbon_colors(self, primary_hex: str, secondary_hex: str) -> None:
         _legacy_hex_color_re = resolve_legacy_symbol("HEX_COLOR_RE", HEX_COLOR_RE)

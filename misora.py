@@ -601,9 +601,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         # Side Drawer (Customization, NGUI Glossary, & MTL) state
         self._side_drawer_visible: bool = False
-        self._side_drawer_tab: str = "customize"
-        self._theme_swatch_buttons: Dict[str, tk.Button] = {}
-        self._theme_hex_vars: Dict[str, tk.StringVar] = {}
+        self._side_drawer_tab: str = "glossary"
+        self._options_modal = None
+        self._dual_view_controller = None
         self._glossary_line_map: Dict[int, int] = {}
         self._selected_glossary_idx: int = 0
         self._filtered_glossary_items: List[Dict[str, str]] = list(NGUI_GLOSSARY_ITEMS)
@@ -1035,8 +1035,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         "var_show_ngui_ribbon", "var_show_left_panel", "var_show_line_numbers",
         "var_show_column_ruler", "var_case", "var_regex", "var_ignore_ws",
         "var_inc_bundles", "var_inc_text", "folder_path_var",
-        "var_dialogue_box_sel", "var_font_family", "var_custom_font",
-        "var_dlg_font_sz", "var_raw_font_sz", "var_ui_font_sz", "var_preset",
+        "var_dialogue_box_sel",
         "var_glossary_filter", "var_sync_xuat", "var_mtl_all_engine",
         "var_box0_title", "var_box0_subtitle", "var_select_box_mode",
         "search_var", "replace_var", "scope_var", "speaker_var",
@@ -1048,6 +1047,21 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
         self._teardown_done = True
         self._destroyed = True
+        modal = getattr(self, "_options_modal", None)
+        if modal is not None:
+            try:
+                modal.close(from_app=True)
+            except Exception:
+                pass
+            self._options_modal = None
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            try:
+                dual.destroy()
+            except Exception:
+                pass
+            self._dual_view_controller = None
+
         if hasattr(self, "_shutdown_debug_console"):
             try:
                 self._shutdown_debug_console()
@@ -1195,7 +1209,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         for attr in self._TK_VAR_ATTRS:
             if hasattr(self, attr):
                 setattr(self, attr, None)
-        for container in ("var_log_categories", "_theme_hex_vars", "_mtl_drawer_engine_vars"):
+        for container in ("var_log_categories", "_mtl_drawer_engine_vars"):
             c = getattr(self, container, None)
             if isinstance(c, dict):
                 c.clear()
@@ -1627,8 +1641,6 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def dialogue_font_family(self, value: str) -> None:
         val = str(value).strip() or PRESET_GLOBAL
         self.prefs["dialogue_font_family"] = val
-        if hasattr(self, "var_font_family") and val in BUILTIN_FONT_PRESETS:
-            self.var_font_family.set(val)
 
     @property
     def dialogue_font_size(self) -> int:
@@ -1639,8 +1651,6 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def dialogue_font_size(self, value: int) -> None:
         sz = max(8, min(28, int(value)))
         self.prefs["dialogue_font_size"] = sz
-        if hasattr(self, "var_dlg_font_sz"):
-            self.var_dlg_font_sz.set(sz)
 
     def _get_available_font_families(self) -> Tuple[str, ...]:
         try:
@@ -2028,11 +2038,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if hasattr(self, "_apply_mtl_all_script_theme_tags"):
             self._apply_mtl_all_script_theme_tags()
 
-        for key, btn in self._theme_swatch_buttons.items():
-            if key in t:
-                btn.configure(bg=t[key], activebackground=t[key])
-            if key in self._theme_hex_vars and self._theme_hex_vars[key].get().lower() != t[key].lower():
-                self._theme_hex_vars[key].set(t[key])
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            dual.apply_theme()
 
         refresh_pa01_theme_icons(self)
         sync_pa01_nav_capsule(self)
@@ -3972,7 +3980,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind("<Control-y>", lambda e: self.on_redo())
         self.bind("<Control-Shift-Z>", lambda e: self.on_redo())
         self.bind("<Control-Shift-z>", lambda e: self.on_redo())
-        self.bind("<Control-comma>", lambda e: self._toggle_side_drawer("customize"))
+        self.bind("<Control-comma>", lambda e: self._open_options_dialog("appearance"))
         self.bind("<F1>", lambda e: self._toggle_side_drawer("glossary"))
         self.bind("<F5>", lambda e: self.on_reload())
         self.bind("<F9>", lambda e: self.on_launch_datamine())

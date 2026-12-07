@@ -66,6 +66,39 @@ class _AllScriptPoolCard(tk.Frame):
         self.body_wrap.pack_propagate(False)
         self.body_wrap.pack(anchor="w", padx=12, pady=(0, 6))
 
+        self.txt_source = tk.Text(
+            self.body_wrap,
+            width=1,
+            height=3,
+            wrap="none",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+            padx=8,
+            pady=4,
+            takefocus=1,
+            exportselection=False,
+        )
+        self.txt_source.pack_forget()
+        self.txt_source._as_pool_card = self  # type: ignore[attr-defined]
+        self.txt_source.bind(
+            "<Button-1>",
+            lambda _e, c=self: (c.txt_source.focus_set(), self.app._on_as_card_click(c))[1],
+        )
+        self.txt_source.bind(
+            "<Double-Button-1>",
+            lambda _e, c=self: (self.app._on_as_card_double_click(c), "break")[1],
+        )
+        self.txt_source.bind("<Shift-MouseWheel>", lambda e, c=self: self.app._on_as_card_shift_mousewheel(e, c))
+        self.txt_source.bind("<Up>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "up"))
+        self.txt_source.bind("<Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "down"))
+        self.txt_source.bind("<Prior>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "prior"))
+        self.txt_source.bind("<Next>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "next"))
+        self.app._install_shortcuts_bindtag(self.txt_source)
+
         self.txt_body = tk.Text(
             self.body_wrap,
             width=1,
@@ -106,6 +139,7 @@ class _AllScriptPoolCard(tk.Frame):
         )
         self.txt_body.bind("<Return>", lambda _e, c=self: (self.app._on_as_card_double_click(c), "break")[1])
         self.txt_body.bind("<MouseWheel>", self.app._on_as_mousewheel)
+        self.txt_source.bind("<MouseWheel>", self.app._on_as_mousewheel)
         self.txt_body.bind("<Shift-MouseWheel>", lambda e, c=self: self.app._on_as_card_shift_mousewheel(e, c))
         self.txt_body.bind("<Up>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "up"))
         self.txt_body.bind("<Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "down"))
@@ -433,15 +467,15 @@ class AllScriptViewMixin:
             return
         slot_h = max(1, int(getattr(self, "_as_card_slot_h", 120) or 120))
         overscan = int(getattr(self, "_as_pool_overscan", 3) or 3)
-        needed = max(4, math.ceil(max(1, viewport_h) / slot_h) + overscan)
+        needed = min(1000, max(4, math.ceil(max(1, viewport_h) / slot_h) + overscan))
 
         while len(self._as_card_pool) < needed:
             card = _legacy_pool_card_cls(self.cont_canvas, self)
             card.win_id = self.cont_canvas.create_window(-2000, -2000, window=card, anchor="nw", state="hidden")
             self._as_card_pool.append(card)
 
-        if len(self._as_card_pool) > needed + 6:
-            keep = needed + 2
+        if len(self._as_card_pool) > min(1000, needed + 6):
+            keep = min(1000, needed + 2)
             while len(self._as_card_pool) > keep:
                 victim = None
                 for c in reversed(self._as_card_pool):
@@ -710,6 +744,9 @@ class AllScriptViewMixin:
         card.bound_box_uid = new_uid
         self._patch_as_card_header(card, box_idx)
         self._populate_as_card_body(card, box_idx)
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and hasattr(card, "txt_source"):
+            dual.populate_pool_card_source(card, box_idx)
 
         if prev_idx != box_idx or prev_uid != new_uid:
             try:

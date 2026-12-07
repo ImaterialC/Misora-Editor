@@ -408,6 +408,9 @@ class BottomDockMixin:
 
     def _switch_bottom_tab(self, tab_name: str, flush: bool = True) -> None:
         """Switch among Raw Commands, Raw Text, Quick Edit, and Debug Console."""
+        dual = getattr(self, "_dual_view_controller", None)
+        if tab_name == "raw_text" and dual is not None and getattr(dual, "active", False):
+            tab_name = "raw"
         allowed = {"raw", "raw_text", "quick_edit", "debug_console"}
         target = tab_name if tab_name in allowed else "raw"
         previous = getattr(self, "_bottom_tab", "raw")
@@ -583,6 +586,11 @@ class BottomDockMixin:
             tooltip = getattr(button, "_tooltip", None) or getattr(self, "_raw_text_restore_tooltip", None)
             if tooltip is not None and hasattr(tooltip, "set_text"):
                 tooltip.set_text(tip)
+
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            dual.refresh_source()
+
 
     def _restore_raw_text_dialogue_box(self) -> bool:
         """Restore the selected box through BoxSnapshotReplaceDelta and canonical _apply_delta."""

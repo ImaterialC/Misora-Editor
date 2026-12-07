@@ -207,10 +207,6 @@ class ChromeMixin:
             self._toast_active = False
 
     def _build_menu(self) -> None:
-        _legacy_theme_presets = resolve_legacy_symbol("THEME_PRESETS", THEME_PRESETS)
-        _legacy_always_on_category = resolve_legacy_symbol("ALWAYS_ON_CATEGORY", ALWAYS_ON_CATEGORY)
-        _legacy_log_categories = resolve_legacy_symbol("LOG_CATEGORIES", LOG_CATEGORIES)
-        _legacy_log_levels = resolve_legacy_symbol("LOG_LEVELS", LOG_LEVELS)
         _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
         t = self.theme
         panel_fg = _legacy_best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
@@ -337,7 +333,7 @@ class ChromeMixin:
             command=self._on_toggle_left_panel,
             selectcolor=t["misora_pink"],
         )
-        view_menu.add_command(label="Toggle Customization Panel", command=lambda: self._toggle_side_drawer("customize"), accelerator="Ctrl+,")
+        view_menu.add_command(label="Appearance & Customize...", command=lambda: self._open_options_dialog("appearance"), accelerator="Ctrl+,")
         view_menu.add_command(label="Toggle NGUI Glossary Panel", command=lambda: self._toggle_side_drawer("glossary"), accelerator="F1")
         view_menu.add_command(label="Toggle MTL Panel", command=lambda: self._toggle_side_drawer("mtl"))
         view_menu.add_separator()
@@ -381,118 +377,25 @@ class ChromeMixin:
         menubar.add_cascade(label="Tools", menu=tools_menu)
 
         # ------------------------------------------------------------------
-        # Options — interim direct wiring; PA-02 owns later modal unification.
+        # Options — centralized PA-02b Options & Settings modal.
         # ------------------------------------------------------------------
         self.options_menu = options_menu = _menu(menubar)
-
-        self.customize_menu = cust_menu = _menu(options_menu)
-        cust_menu.add_command(label="Open Appearance / Customize Panel", command=lambda: self._toggle_side_drawer("customize"))
-        cust_menu.add_command(label="Increase Dialogue Font Size", command=lambda: self._adjust_dialogue_font_size(1))
-        cust_menu.add_command(label="Decrease Dialogue Font Size", command=lambda: self._adjust_dialogue_font_size(-1))
-        cust_menu.add_separator()
-        preset_sub = _menu(cust_menu)
-        for preset_name in _legacy_theme_presets:
-            preset_sub.add_command(label=preset_name, command=lambda pn=preset_name: self._apply_theme_preset(pn))
-        cust_menu.add_cascade(label="Theme Presets", menu=preset_sub)
-        cust_menu.add_separator()
-        cust_menu.add_command(label="Reset Display & Colors to Default", command=self._reset_customization_defaults)
-        options_menu.add_cascade(label="Appearance / Customize", menu=cust_menu)
-
-        self.folders_menu = folders_menu = _menu(options_menu)
-        folders_menu.add_command(label="Configure Paths & Backups...", command=self.on_open_paths_dialog)
-        folders_menu.add_separator()
-        folders_menu.add_command(label="Open Backups Folder", command=self.on_open_backups_folder)
-        folders_menu.add_command(label="Open Project / Mod Root Folder", command=self.on_open_project_folder)
-        folders_menu.add_command(label="Open Text Translation Folder (Text / XUAT)", command=self.on_open_xuat_text_folder)
-        folders_menu.add_command(label="Open Redirected Resources Folder", command=self.on_open_redirected_resources_folder)
-        folders_menu.add_command(label="Open Selected Search Folder", command=self.on_open_selected_search_folder)
-        folders_menu.add_command(label="Open Misora Program Folder", command=self.on_open_program_folder)
-        folders_menu.add_separator()
-        folders_menu.add_command(label="Register .unity3d Association (Current User)...", command=self.on_register_unity3d_association)
-        options_menu.add_cascade(label="Paths & Folders", menu=folders_menu)
-
-        self.translator_menu = mtl_menu = _menu(options_menu)
-        mtl_menu.add_command(label="Open MTL Drawer", command=lambda: self._toggle_side_drawer("mtl"))
-        mtl_menu.add_command(label="Configure MTL Sources & Keys...", command=self.on_open_mtl_settings)
-        mtl_menu.add_command(label="Configure AI / LLM Prompt Header...", command=self.on_open_ai_prompt_settings)
-        mtl_menu.add_separator()
-        self.mtl_engines_menu = _menu(mtl_menu)
-        for eng in self._MTL_DRAWER_ENGINE_ORDER:
-            self.mtl_engines_menu.add_checkbutton(
-                label=eng,
-                variable=self._mtl_drawer_engine_vars[eng],
-                command=lambda e=eng: self._on_mtl_drawer_engine_toggled(e),
-                selectcolor=t["misora_pink"],
-            )
-        mtl_menu.add_cascade(label="Enabled MTL Engines", menu=self.mtl_engines_menu)
-        mtl_menu.add_command(label="Apply Translation from Clipboard...", command=self.on_apply_translation_clipboard)
-        mtl_menu.add_command(label="Copy AI Translation Prompt", command=self.on_copy_ai_prompt, accelerator="Ctrl+Shift+T")
-        mtl_menu.add_command(label="XUAT Cleanup & Archive Settings...", command=self._on_xuat_cleanup_settings_dialog)
-        options_menu.add_cascade(label="MTL & XUAT Settings", menu=mtl_menu)
-
-        # Debug retains all existing dynamic state and safety handlers.
-        self.debug_menu = debug_menu = _menu(options_menu)
-        debug_menu.configure(postcommand=self._sync_debug_menu_states)
-        cat_sub = _menu(debug_menu)
-        for cat in _legacy_log_categories:
-            if cat == _legacy_always_on_category:
-                cat_sub.add_checkbutton(
-                    label=f"{cat} (Always On)",
-                    variable=self.var_log_categories[cat],
-                    state="disabled",
-                    selectcolor=t["misora_pink"],
-                )
-            else:
-                cat_sub.add_checkbutton(
-                    label=cat,
-                    variable=self.var_log_categories[cat],
-                    command=self._on_debug_settings_changed,
-                    selectcolor=t["misora_pink"],
-                )
-        debug_menu.add_cascade(label="Log Categories", menu=cat_sub)
-
-        lvl_sub = _menu(debug_menu)
-        for lvl_name in _legacy_log_levels:
-            lvl_sub.add_radiobutton(
-                label=lvl_name,
-                variable=self.var_log_level,
-                value=lvl_name,
-                command=self._on_debug_settings_changed,
-                selectcolor=t["misora_pink"],
-            )
-        debug_menu.add_cascade(label="Log Level", menu=lvl_sub)
-
-        self._ext_editor_menu = _menu(debug_menu)
-        self._ext_editor_menu.configure(postcommand=self._sync_external_editor_menu)
-        self._sync_external_editor_menu()
-        debug_menu.add_cascade(label="External Editor", menu=self._ext_editor_menu)
-        debug_menu.add_separator()
-        debug_menu.add_checkbutton(
-            label="Log to File",
-            variable=self.var_log_to_file,
-            command=self._on_debug_settings_changed,
-            selectcolor=t["misora_pink"],
+        options_menu.add_command(
+            label="Appearance & Customize",
+            command=lambda: self._open_options_dialog("appearance"),
         )
-        self._idx_open_log = debug_menu.index("end") + 1
-        debug_menu.add_command(label="Open Log File", command=self._on_open_debug_log_file)
-        self._idx_clear_log = debug_menu.index("end") + 1
-        debug_menu.add_command(label="Clear Log File", command=self._on_clear_debug_log_file)
-        debug_menu.add_separator()
-        debug_menu.add_command(label="Drag & Drop Safety Settings...", command=self._on_dnd_settings_dialog)
-
-        self.debug_safety_menu = _menu(debug_menu)
-        self.debug_safety_menu.add_checkbutton(
-            label="Auto-backup XUAT files before cleanup edits",
-            variable=self.var_xuat_safety_backup,
-            command=self._on_toggle_xuat_safety_backup,
-            selectcolor=t["misora_pink"],
+        options_menu.add_command(
+            label="Paths & Folders",
+            command=lambda: self._open_options_dialog("paths"),
         )
-        self.debug_safety_menu.add_command(
-            label="XUAT Cleanup & Archive Settings...",
-            command=self._on_xuat_cleanup_settings_dialog,
+        options_menu.add_command(
+            label="MTL & XUAT Settings",
+            command=lambda: self._open_options_dialog("mtl"),
         )
-        debug_menu.add_cascade(label="Safety", menu=self.debug_safety_menu)
-        options_menu.add_cascade(label="Debug", menu=debug_menu)
+        options_menu.add_command(
+            label="Debug & Console",
+            command=lambda: self._open_options_dialog("debug"),
+        )
 
         menubar.add_cascade(label="Options", menu=options_menu)
 
