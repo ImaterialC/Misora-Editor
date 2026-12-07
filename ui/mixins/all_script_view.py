@@ -1222,6 +1222,9 @@ class AllScriptViewMixin:
             self._update_char_overflow_indicator()
         if hasattr(self, "_refresh_quick_edit_pane"):
             self._refresh_quick_edit_pane()
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            dual.refresh_source()
 
         if explicit_span is not None and target_idx >= 0:
             card = getattr(self, "_as_visible_cards", {}).get(target_idx)

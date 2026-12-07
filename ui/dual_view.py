@@ -118,7 +118,7 @@ class DualViewController:
         self._sync_pool_cards()
         toast = getattr(app, "show_toast", None)
         if callable(toast):
-            toast("Dual View enabled for Dialogue Box and All Script." if self.active else "Dual View disabled.")
+            toast("Dual View enabled for Dialogue Box and All Script." if self.active else "Dual View for Dialogue Box disabled.")
 
     def on_width_changed(self, width: int) -> None:
         """Collapse below PA01_COMPACT_TOOLBAR_WIDTH and restore immediately on widening."""
@@ -230,11 +230,17 @@ class DualViewController:
         if app is None:
             return
         button = getattr(app, "btn_tab_raw_text", None)
-        anchor = getattr(app, "btn_tab_quick_edit", None)
+        quick_edit = getattr(app, "btn_tab_quick_edit", None)
+        debug_console = getattr(app, "btn_tab_debug_console", None)
         if button is None:
             return
         try:
             if button.winfo_exists() and not button.winfo_manager():
+                # Preserve the dock's canonical Raw Commands → Raw Text → Quick Edit → Debug order.
+                anchor = (
+                    quick_edit if quick_edit is not None and quick_edit.winfo_manager()
+                    else debug_console
+                )
                 if anchor is not None and anchor.winfo_manager():
                     button.pack(side="left", padx=(0, 4), before=anchor)
                 else:
