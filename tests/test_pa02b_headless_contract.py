@@ -155,6 +155,9 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn("self._as_box0_card", source)
         self.assertIn("self._as_card_pool", source)
         self.assertNotIn("_dual_card_pool", source)
+        focus = _method(tree, "AllScriptViewMixin", "_focus_continuous_box")
+        focus_source = ast.get_source_segment(source, focus) or ""
+        self.assertIn("dual.refresh_source()", focus_source)
 
     def test_options_modal_has_four_categories_and_tears_down_traces(self) -> None:
         self.assertEqual(
@@ -170,8 +173,13 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn('tk.Toplevel(app)', modal)
         self.assertIn('self.window.title("Options & Settings")', modal)
         self.assertIn('"Global (Nunito Bold)", "JP"', modal)
-        self.assertIn("APPEARANCE_COLORS = (\"bg_panel\", \"bg_editor\", \"misora_pink\", \"fg_text\")", modal)
+        self.assertIn("APPEARANCE_COLOR_LABELS = {", modal)
+        self.assertIn('getattr(app, "_current_project_path", None)', modal)
+        self.assertIn('"Game Folder", game or "Not configured"', modal)
+        self.assertIn('"Translation Root", translation', modal)
+        self.assertIn('"Backups", backups', modal)
         for label in (
+            "Project", "Game Folder", "Translation Root", "Backups",
             "Dialogue Font", "Live Preview (JP + EN)", "Reset Defaults",
             "Cancel", "Apply & Save", "Fonts Folder...",
             "Project", "Game Folder", "Translation Root", "Backups",

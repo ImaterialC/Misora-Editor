@@ -16,6 +16,12 @@ from ui.widgets import create_tooltip
 
 
 APPEARANCE_COLORS = ("bg_panel", "bg_editor", "misora_pink", "fg_text")
+APPEARANCE_COLOR_LABELS = {
+    "bg_panel": "Panel BG",
+    "bg_editor": "Editor BG",
+    "misora_pink": "Accent",
+    "fg_text": "Text",
+}
 CATEGORIES = (
     ("appearance", "Appearance & Customize"),
     ("paths", "Paths & Folders"),
@@ -214,7 +220,7 @@ class OptionsSettingsModal:
         for key in APPEARANCE_COLORS:
             row = tk.Frame(body, bg=theme["bg_panel"])
             row.pack(fill="x", pady=3)
-            tk.Label(row, text=key.replace("_", " ").title(), width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]).pack(side="left")
+            tk.Label(row, text=APPEARANCE_COLOR_LABELS[key], width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]).pack(side="left")
             value = tk.StringVar(master=self.window, value=str(theme.get(key, "#ffffff")))
             self._color_vars[key] = value
             entry = ttk.Entry(row, textvariable=value, width=12)
@@ -456,7 +462,7 @@ class OptionsSettingsModal:
         self._apply_appearance(save=True)
         app = self.app
         if app is not None and hasattr(app, "show_toast"):
-            app.show_toast("Options & Settings saved.")
+            app.show_toast("Dialogue Box appearance settings saved.")
         self._live_preview_started = False
         self.close(commit=True)
 
@@ -480,21 +486,61 @@ class OptionsSettingsModal:
         if app is None:
             return
         self._section_title(parent, "Paths & Folders", "Project, Game Folder, Translation Root, and Backups remain distinct path roles.")
-        project = getattr(app, "project_folder", None)
-        game = getattr(app, "bepinex_project_folder", None)
+        workspace = getattr(app, "_current_project_path", None)
+        opened = getattr(app, "open_documents", {}) or {}
+        current_file = getattr(app, "current_file_path", None)
+        active_state = "dirty" if bool(getattr(app, "is_dirty", False)) else "clean"
+        if workspace:
+            project = f"{workspace} · {len(opened)} opened file(s)"
+        else:
+            project = f"No saved .misora workspace · {len(opened)} opened file(s)"
+        if current_file:
+            project += f" · active {Path(current_file).name} ({active_state})"
+
+        # project_folder is the configured Game / Mod root; do not relabel it Project.
+        game = getattr(app, "project_folder", None) or getattr(app, "bepinex_project_folder", None)
         roots = getattr(app, "xuat_search_roots", None) or []
         translation = roots[0] if roots else "Not resolved"
-        backups = getattr(app, "backup_folder", None) or (
-            Path(resolve_legacy_symbol("SCRIPT_DIR", Path(__file__).resolve().parents[2])) / "backups"
-        )
-        self._path_row(parent, "Project", project or "Not configured")
+        backups = getattr(app, "backup_folder", None)
+        if not backups:
+            get_backup_dir = getattr(app, "_get_backup_dir", None)
+            if callable(get_backup_dir):
+                try:
+                    backups = get_backup_dir()
+                except Exception:
+                    backups = None
+        if not backups:
+            backups = Path(resolve_legacy_symbol("SCRIPT_DIR", Path(__file__).resolve().parents[2])) / "backups"
+
+        self._path_row(parent, "Project", project)
         self._path_row(parent, "Game Folder", game or "Not configured")
         self._path_row(parent, "Translation Root", translation)
         self._path_row(parent, "Backups", backups)
-        ttk.Button(parent, text="Configure Paths & Backups...", command=lambda: app.on_open_paths_dialog()).pack(anchor="w", pady=(14, 4))
-        ttk.Button(parent, text="Open Project Folder", command=lambda: app.on_open_project_folder()).pack(anchor="w", pady=2)
-        ttk.Button(parent, text="Open Translation Root", command=lambda: app.on_open_xuat_text_folder()).pack(anchor="w", pady=2)
-        ttk.Button(parent, text="Open Backups Folder", command=lambda: app.on_open_backups_folder()).pack(anchor="w", pady=2)
+
+        ttk.Button(
+            parent, text="Open Project (.misora)...",
+            command=lambda: app.on_open_project(),
+        ).pack(anchor="w", pady=(14, 4))
+        ttk.Button(
+            parent, text="Save Project (.misora)",
+            command=lambda: app.on_save_project(),
+        ).pack(anchor="w", pady=2)
+        ttk.Button(
+            parent, text="Configure Paths & Backups...",
+            command=lambda: app.on_open_paths_dialog(),
+        ).pack(anchor="w", pady=(8, 2))
+        ttk.Button(
+            parent, text="Open Game Folder",
+            command=lambda: app.on_open_project_folder(),
+        ).pack(anchor="w", pady=2)
+        ttk.Button(
+            parent, text="Open Translation Root",
+            command=lambda: app.on_open_xuat_text_folder(),
+        ).pack(anchor="w", pady=2)
+        ttk.Button(
+            parent, text="Open Backups Folder",
+            command=lambda: app.on_open_backups_folder(),
+        ).pack(anchor="w", pady=2)
 
     def _path_row(self, parent: tk.Widget, label: str, value: Any) -> None:
         app = self.app
