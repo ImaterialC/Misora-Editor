@@ -562,6 +562,12 @@ class TestPA02aStaticContracts(unittest.TestCase):
         workflow = (root / ".github/workflows/ci-headless.yml").read_text(encoding="utf-8")
         self.assertIn("contents: read", workflow)
         self.assertIn("tests.test_pa02a_headless_contract", workflow)
+        self.assertNotIn("pa02a-n4-symbol-index", workflow)
+        self.assertNotIn("Regenerate N-4 symbol index for review artifact", workflow)
+        launcher = (root / "misora.bat").read_text(encoding="utf-8")
+        self.assertIn('start "" pyw -3.12 "%~dp0misora.py" %*', launcher)
+        self.assertIn('start "" pyw -%%V "%~dp0misora.py" %*', launcher)
+        self.assertIn('start "" pythonw "%~dp0misora.py" %*', launcher)
 
     def test_no_module_scope_import_misora_in_new_modules(self):
         root = Path(__file__).resolve().parent.parent
