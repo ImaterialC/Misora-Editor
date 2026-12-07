@@ -90,7 +90,10 @@ jobs:
         id: n4
         shell: bash
         continue-on-error: ${{ github.event_name == 'pull_request' }}
-        run: python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
+        run: |
+          echo "N-4 diagnostic HEAD: $(git rev-parse HEAD)"
+          echo "N-4 diagnostic source revision: $(git log -1 --format=%H HEAD -- __init__.py misora.py ':(glob)core/*.py' ':(glob)assets/*.py' ':(glob)ui/**/*.py')"
+          python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
 
       - name: Explain deferred N-4 parity on pull requests
         if: ${{ steps.n4.outcome == 'failure' && github.event_name == 'pull_request' }}
