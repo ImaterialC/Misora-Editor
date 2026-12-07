@@ -170,7 +170,6 @@ class DebugConsoleController:
         if self._window_factory is not None:
             window = self._window_factory(master)
         else:
-            import tkinter as tk
             window = tk.Toplevel(master or self.app)
         self._window = window
         try:
@@ -178,6 +177,18 @@ class DebugConsoleController:
             window.geometry("900x520")
         except Exception:
             pass
+        if isinstance(window, tk.Toplevel):
+            try:
+                from assets.icon import apply_window_icon
+                apply_window_icon(window)
+            except Exception:
+                pass
+            app_theme = getattr(self.app, "theme", None)
+            if isinstance(app_theme, dict) and app_theme.get("bg_panel"):
+                try:
+                    window.configure(bg=app_theme["bg_panel"])
+                except Exception:
+                    pass
         factory = self._view_factory or DebugConsoleView
         view = factory(window, self, is_popout=True)
         self._popout_view = view
@@ -218,6 +229,24 @@ class DebugConsoleController:
         except Exception:
             return False
 
+    def apply_theme(self, theme: Any) -> None:
+        """Apply updated theme colors to the pop-out Toplevel and all console views."""
+        t = dict(theme) if isinstance(theme, dict) else {}
+        panel = t.get("bg_panel")
+        if panel and self._window is not None:
+            try:
+                if self._window.winfo_exists():
+                    self._window.configure(bg=panel)
+            except Exception:
+                pass
+        for view in tuple(self.views):
+            applier = getattr(view, "apply_theme", None)
+            if callable(applier):
+                try:
+                    applier(t)
+                except Exception:
+                    pass
+
     def shutdown(self) -> None:
         if self._stopped:
             return
@@ -252,8 +281,10 @@ class DebugConsoleView(tk.Frame):
         self.controller: Optional[DebugConsoleController] = controller
         self.is_popout = bool(is_popout)
         self._entries: list[Any] = []
+        self._last_theme: dict[str, Any] = {}
         self._level = tk.StringVar(self, value="All")
         self._search = tk.StringVar(self, value="")
+        self._search_trace_id: Optional[str] = None
         self._level_buttons: dict[str, tk.Button] = {}
         self._build()
         self.bind("<Destroy>", self._on_destroy, add="+")
@@ -288,7 +319,7 @@ class DebugConsoleView(tk.Frame):
         self._search_entry.pack(side="left", padx=(3, 6))
         self._attach_tooltip(self._search_entry, "Search visible log messages")
 
-        self._search.trace_add("write", lambda *_a: self._render())
+        self._search_trace_id = self._search.trace_add("write", lambda *_a: self._render())
 
         self.btn_pause = tk.Button(
             self.toolbar, text="Pause", relief="flat", bd=0, padx=7, pady=3,
@@ -341,16 +372,47 @@ class DebugConsoleView(tk.Frame):
         self.body.rowconfigure(0, weight=1)
         self.body.columnconfigure(0, weight=1)
 
-        root = self.winfo_toplevel()
-        self.apply_theme(getattr(root, "theme", {}) or {})
+        theme = getattr(getattr(self.controller, "app", None), "theme", None)
+        if not isinstance(theme, dict) or not theme:
+            theme = getattr(self.winfo_toplevel(), "theme", None)
+        self.apply_theme(theme or {})
+
+    def _apply_level_button_styles(self, theme: Any = None) -> None:
+        t = theme if isinstance(theme, dict) else self._last_theme
+        panel = t.get("bg_panel", "#292929")
+        fg = t.get("fg_text", "#eeeeee")
+        muted = t.get("fg_muted", fg)
+        accent = t.get("misora_pink", "#d63384")
+        highlight = t.get("highlight_bg", accent)
+        try:
+            from ui.theme_utils import best_contrast_fg
+            accent_fg = best_contrast_fg(accent)
+        except Exception:
+            accent_fg = "#ffffff"
+        current_level = str(self._level.get()).upper() if self._level is not None else "ALL"
+        for level, button in self._level_buttons.items():
+            selected = current_level == level.upper()
+            try:
+                button.configure(
+                    bg=accent if selected else panel,
+                    fg=accent_fg if selected else muted,
+                    activebackground=accent if selected else highlight,
+                    activeforeground=accent_fg if selected else fg,
+                    font=("Segoe UI", 8, "bold" if selected else "normal"),
+                )
+            except Exception:
+                pass
 
     def _set_level(self, level: str) -> None:
-        self._level.set(level)
+        if self._level is not None:
+            self._level.set(level)
+        self._apply_level_button_styles(self._last_theme)
         self._render()
 
     def apply_theme(self, theme: Any) -> None:
         """Apply the host's current palette to controls and semantic log tags."""
-        t = theme if isinstance(theme, dict) else {}
+        t = dict(theme) if isinstance(theme, dict) else {}
+        self._last_theme = t
         panel = t.get("bg_panel", "#292929")
         editor = t.get("bg_editor", panel)
         fg = t.get("fg_text", "#eeeeee")
@@ -369,6 +431,13 @@ class DebugConsoleView(tk.Frame):
             highlight_fg = "#ffffff"
 
         self.configure(bg=panel)
+        if self.is_popout:
+            try:
+                top = self.winfo_toplevel()
+                if isinstance(top, tk.Toplevel):
+                    top.configure(bg=panel)
+            except Exception:
+                pass
         for frame in (getattr(self, "toolbar", None), getattr(self, "body", None)):
             if frame is not None:
                 frame.configure(bg=panel)
@@ -377,15 +446,7 @@ class DebugConsoleView(tk.Frame):
             bg=editor, fg=fg, insertbackground=accent,
             selectbackground=highlight, selectforeground=highlight_fg,
         )
-        for level, button in self._level_buttons.items():
-            selected = str(self._level.get()).upper() == level.upper()
-            button.configure(
-                bg=accent if selected else panel,
-                fg=accent_fg if selected else muted,
-                activebackground=accent if selected else highlight,
-                activeforeground=accent_fg if selected else fg,
-                font=("Segoe UI", 8, "bold" if selected else "normal"),
-            )
+        self._apply_level_button_styles(t)
         for button in (
             getattr(self, "btn_pause", None),
             getattr(self, "btn_clear", None),
@@ -417,7 +478,7 @@ class DebugConsoleView(tk.Frame):
             pass
 
     def _render(self) -> None:
-        if not hasattr(self, "text"):
+        if not hasattr(self, "text") or self._level is None or self._search is None:
             return
         try:
             if not self.text.winfo_exists():
@@ -454,6 +515,8 @@ class DebugConsoleView(tk.Frame):
             self.controller.clear_display()
 
     def _copy(self) -> None:
+        if self._level is None or self._search is None:
+            return
         entries = filter_log_entries(self._entries, self._level.get(), self._search.get())
         lines = [e.format_line() if callable(getattr(e, "format_line", None)) else str(e) for e in entries]
         try:
@@ -477,9 +540,43 @@ class DebugConsoleView(tk.Frame):
     def _on_destroy(self, event: Any = None) -> None:
         if event is not None and getattr(event, "widget", None) is not self:
             return
+        trace_id, self._search_trace_id = self._search_trace_id, None
+        if trace_id and self._search is not None:
+            try:
+                self._search.trace_remove("write", trace_id)
+            except Exception:
+                pass
+        for widget in (
+            *self._level_buttons.values(),
+            getattr(self, "_search_entry", None),
+            getattr(self, "btn_pause", None),
+            getattr(self, "btn_clear", None),
+            getattr(self, "btn_copy", None),
+            getattr(self, "btn_open_log", None),
+            getattr(self, "btn_redock", None),
+        ):
+            tip = getattr(widget, "_tooltip", None) if widget is not None else None
+            if tip is not None:
+                try:
+                    tip.cancel_timer()
+                    tip.hide_tip()
+                except Exception:
+                    pass
+                tip.widget = None
+                tip._label = None
+                tip.tip_window = None
+                try:
+                    widget._tooltip = None
+                except Exception:
+                    pass
         controller, self.controller = self.controller, None
         if controller is not None:
             controller.detach(self)
+        self._entries.clear()
+        self._level_buttons.clear()
+        self._last_theme = {}
+        self._level = None
+        self._search = None
 
 
 __all__ = ["DebugConsoleController", "DebugConsoleView", "filter_log_entries"]

@@ -1299,7 +1299,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             for attr, val in list(self.__dict__.items()):
                 if val is not self and (
                     isinstance(val, tk.Misc)
-                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy")
+                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy", "ToolTip", "DebugConsoleController")
                 ):
                     setattr(self, attr, None)
             gc.collect()
@@ -2611,6 +2611,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             background=btn_bg,
             foreground=fg_on_editor,
             arrowcolor=t["misora_pink"],
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", t["bg_editor"])],
+            foreground=[("readonly", fg_on_editor)],
+            selectbackground=[("readonly", t["bg_editor"])],
+            selectforeground=[("readonly", fg_on_editor)],
         )
 
         # Treeview & Treeview.Heading Styling (BUG-31 / DEP-1 FIRST)

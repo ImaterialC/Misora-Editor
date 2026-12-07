@@ -9,7 +9,18 @@ from typing import Any
 from core.raw_text_snapshot import build_restore_snapshot, original_for_current_index, transform_raw_text
 from core.undo_journal import BoxSnapshotReplaceDelta
 from ui.legacy_seam import resolve_legacy_callable
-from ui.theme_utils import best_contrast_fg
+from ui.theme_utils import HEX_COLOR_RE, best_contrast_fg, wcag_relative_luminance
+
+
+def _compute_readonly_tint(bg_hex: str) -> str:
+    """Return a subtle read-only background tint distinguishable from editable bg_editor."""
+    if not HEX_COLOR_RE.match(str(bg_hex or "")):
+        return bg_hex
+    delta = 8 if wcag_relative_luminance(bg_hex) < 0.179 else -8
+    r = max(0, min(255, int(bg_hex[1:3], 16) + delta))
+    g = max(0, min(255, int(bg_hex[3:5], 16) + delta))
+    b = max(0, min(255, int(bg_hex[5:7], 16) + delta))
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 class BottomDockMixin:
@@ -261,14 +272,16 @@ class BottomDockMixin:
             "Restore Dialogue Box — Restore the original actor and dialogue as one undoable edit",
             delay_ms=350,
         )
-        raw_text_body = self._tag_role(tk.Frame(self.tab_raw_text_frame, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
-        raw_text_body.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        readonly_bg = _compute_readonly_tint(t["bg_editor"])
+        readonly_fg = _legacy_best_contrast_fg(readonly_bg, t["fg_text"], "#ffffff")
+        self.raw_text_body = tk.Frame(self.tab_raw_text_frame, bg=readonly_bg, bd=1, relief="solid")
+        self.raw_text_body.pack(fill="both", expand=True, padx=8, pady=(0, 6))
         self.txt_raw_text = tk.Text(
-            raw_text_body, wrap="word", state="disabled", font=d_font_tuple,
-            bg=t["bg_editor"], fg=t["fg_text"], padx=8, pady=6,
+            self.raw_text_body, wrap="word", state="disabled", font=d_font_tuple,
+            bg=readonly_bg, fg=readonly_fg, padx=8, pady=6,
             bd=0, relief="flat", exportselection=False,
         )
-        raw_text_scroll = ttk.Scrollbar(raw_text_body, orient="vertical", command=self.txt_raw_text.yview)
+        raw_text_scroll = ttk.Scrollbar(self.raw_text_body, orient="vertical", command=self.txt_raw_text.yview)
         self.txt_raw_text.configure(yscrollcommand=raw_text_scroll.set)
         self.txt_raw_text.pack(side="left", fill="both", expand=True)
         raw_text_scroll.pack(side="right", fill="y")
@@ -291,7 +304,7 @@ class BottomDockMixin:
             command=self._toggle_bottom_dock,
         )
         self.btn_bottom_collapse.pack(side="right", padx=(2, 2))
-        _legacy_create_tooltip(
+        self._bottom_collapse_tooltip = _legacy_create_tooltip(
             self.btn_bottom_collapse, "Collapse Bottom Dock", delay_ms=350,
         )
         self.btn_debug_popout = ttk.Button(
@@ -360,9 +373,13 @@ class BottomDockMixin:
         if raw_text is not None:
             try:
                 if raw_text.winfo_exists():
+                    readonly_bg = _compute_readonly_tint(theme["bg_editor"])
+                    raw_text_body = getattr(self, "raw_text_body", None)
+                    if raw_text_body is not None and raw_text_body.winfo_exists():
+                        raw_text_body.configure(bg=readonly_bg)
                     raw_text.configure(
-                        bg=theme["bg_editor"],
-                        fg=legacy_best(theme["bg_editor"], theme["fg_text"], "#ffffff"),
+                        bg=readonly_bg,
+                        fg=legacy_best(readonly_bg, theme["fg_text"], "#ffffff"),
                         insertbackground=theme["misora_pink"],
                         selectbackground=theme["highlight_bg"],
                         selectforeground=legacy_best(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
@@ -373,13 +390,21 @@ class BottomDockMixin:
             except Exception:
                 pass
 
-        console_view = getattr(self, "debug_console_view", None)
-        apply_console_theme = getattr(console_view, "apply_theme", None)
-        if callable(apply_console_theme):
+        console_controller = getattr(self, "_debug_console_controller", None)
+        apply_controller_theme = getattr(console_controller, "apply_theme", None)
+        if callable(apply_controller_theme):
             try:
-                apply_console_theme(theme)
+                apply_controller_theme(theme)
             except Exception:
                 pass
+        else:
+            console_view = getattr(self, "debug_console_view", None)
+            apply_console_theme = getattr(console_view, "apply_theme", None)
+            if callable(apply_console_theme):
+                try:
+                    apply_console_theme(theme)
+                except Exception:
+                    pass
 
     def _switch_bottom_tab(self, tab_name: str, flush: bool = True) -> None:
         """Switch among Raw Commands, Raw Text, Quick Edit, and Debug Console."""
@@ -475,7 +500,9 @@ class BottomDockMixin:
                     active_frame.pack(fill="both", expand=True)
                 self.btn_bottom_collapse.configure(text="v")
             self._bottom_dock_collapsed = collapsed
-            tooltip = getattr(self.btn_bottom_collapse, "_tooltip", None)
+            tooltip = getattr(self.btn_bottom_collapse, "_tooltip", None) or getattr(
+                self, "_bottom_collapse_tooltip", None
+            )
             if tooltip is not None and hasattr(tooltip, "set_text"):
                 tooltip.set_text("Expand Bottom Dock" if collapsed else "Collapse Bottom Dock")
         except Exception:
@@ -553,7 +580,7 @@ class BottomDockMixin:
                 if enabled else
                 "Restore Dialogue Box — Unavailable for Meta (Box 0) or ambiguous/unmatched Dialogue Boxes"
             )
-            tooltip = getattr(button, "_tooltip", None)
+            tooltip = getattr(button, "_tooltip", None) or getattr(self, "_raw_text_restore_tooltip", None)
             if tooltip is not None and hasattr(tooltip, "set_text"):
                 tooltip.set_text(tip)
 
