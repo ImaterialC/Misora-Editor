@@ -90,17 +90,7 @@ jobs:
         id: n4
         shell: bash
         continue-on-error: ${{ github.event_name == 'pull_request' }}
-        run: |
-          python -B -W error::SyntaxWarning tools/generate_symbol_index.py
-          python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
-          python -B - <<'PY'
-          from pathlib import Path
-
-          index = Path("docs/architecture/MISORA_SYMBOL_INDEX.md")
-          print("PA02B_INDEX_BEGIN")
-          print(index.read_text(encoding="utf-8"))
-          print("PA02B_INDEX_END")
-          PY
+        run: python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
 
       - name: Explain deferred N-4 parity on pull requests
         if: ${{ steps.n4.outcome == 'failure' && github.event_name == 'pull_request' }}
