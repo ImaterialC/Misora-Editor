@@ -121,6 +121,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn("self.cb_sel_box_gutter", panels)
         self.assertIn("self.txt_dialogue", panels)
         self.assertIn("self.dual_split", panels)
+        self.assertIn("str(self.source_frame) in pane_names", dual)
         self.assertIn('values=("Original", "MeCab")', dual)
         self.assertIn("original_for_current_index", dual)
         self.assertIn("transform_raw_text", dual)

@@ -177,7 +177,8 @@ class DualViewController:
                 enabled = False
         else:
             try:
-                if self.source_frame in self.split.panes():
+                pane_names = {str(pane) for pane in self.split.panes()}
+                if str(self.source_frame) in pane_names:
                     self.split.forget(self.source_frame)
             except Exception:
                 try:
