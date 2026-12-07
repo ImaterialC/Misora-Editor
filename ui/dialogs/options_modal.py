@@ -124,6 +124,17 @@ class OptionsSettingsModal:
                 tooltip.on_destroy()
             except Exception:
                 pass
+            widget = getattr(tooltip, "widget", None)
+            try:
+                if widget is not None and getattr(widget, "_tooltip", None) is tooltip:
+                    delattr(widget, "_tooltip")
+            except Exception:
+                pass
+            for attr in ("widget", "_label", "tip_window"):
+                try:
+                    setattr(tooltip, attr, None)
+                except Exception:
+                    pass
         self._tooltips.clear()
         if self._page is not None:
             try:

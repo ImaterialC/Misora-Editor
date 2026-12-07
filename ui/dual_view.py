@@ -28,12 +28,16 @@ class DualViewController:
         self.split = app.dual_split
         self.source_frame = app.dual_source_frame
         self.target_frame = app.dual_target_frame
-        self.button_tooltip = create_tooltip(
-            app.btn_dual_view,
-            "Dual View — Compare original source and translated Dialogue Box side by side",
-            delay_ms=350,
-        )
-        self._tooltip_refs.append(self.button_tooltip)
+        # Reuse the existing Row 1 tooltip created through the legacy seam; avoid
+        # stacking duplicate hover bindings on the same persistent button.
+        self.button_tooltip = getattr(app.btn_dual_view, "_tooltip", None)
+        if self.button_tooltip is None:
+            self.button_tooltip = create_tooltip(
+                app.btn_dual_view,
+                "Dual View — Compare original source and translated Dialogue Box side by side",
+                delay_ms=350,
+            )
+            self._tooltip_refs.append(self.button_tooltip)
         theme = app.theme
         panel_bg = theme["bg_panel"]
         self.header = tk.Frame(self.source_frame, bg=panel_bg)
@@ -419,6 +423,17 @@ class DualViewController:
                 tooltip.on_destroy()
             except Exception:
                 pass
+            widget = getattr(tooltip, "widget", None)
+            try:
+                if widget is not None and getattr(widget, "_tooltip", None) is tooltip:
+                    delattr(widget, "_tooltip")
+            except Exception:
+                pass
+            for attr in ("widget", "_label", "tip_window"):
+                try:
+                    setattr(tooltip, attr, None)
+                except Exception:
+                    pass
         self._tooltip_refs.clear()
         if app is not None:
             self._restore_raw_tab_visibility()
