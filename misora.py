@@ -8,6 +8,18 @@ of Princess Connect! Re:Dive Unity3D story bundles (.unity3d) and XUAT translati
 """
 from __future__ import annotations
 
+# DEC-05: install the stdlib-only pythonw guard before importing Tk or application modules.
+import sys as _boot_sys
+import importlib.util as _boot_importlib_util
+from pathlib import Path as _BootPath
+_boot_guard_path = _BootPath(__file__).resolve().parent / "core" / "boot_guard.py"
+_boot_guard_spec = _boot_importlib_util.spec_from_file_location("_misora_early_boot_guard", _boot_guard_path)
+if _boot_guard_spec is None or _boot_guard_spec.loader is None:
+    raise RuntimeError("Misora early-boot guard could not be loaded")
+_boot_guard_module = _boot_importlib_util.module_from_spec(_boot_guard_spec)
+_boot_guard_spec.loader.exec_module(_boot_guard_module)
+BOOT_GUARD_CONSOLE = _boot_guard_module.install_boot_guard(_BootPath(__file__).resolve().parent, _boot_sys.argv)
+
 import collections
 import colorsys
 import concurrent.futures
@@ -196,6 +208,7 @@ from ui.dialogs.xuat import (
 
 from ui.mixins.chrome import ChromeMixin, _ReplaceRowProxy
 from ui.mixins.panels import PanelsMixin
+from ui.mixins.bottom_dock import BottomDockMixin
 from ui.mixins.side_drawer import SideDrawerMixin, NGUI_GLOSSARY_ITEMS
 from ui.mixins.speaker_autocomplete import SpeakerAutocompleteMixin
 from ui.mixins.all_script_view import AllScriptViewMixin, _AllScriptPoolCard, _AllScriptBox0Card
@@ -402,7 +415,7 @@ def restore_stable_locks(
 
 
 
-class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, ShellIntegrationMixin, MtlDrawerMixin, SearchReplaceMixin, tk.Tk):
+class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, ShellIntegrationMixin, MtlDrawerMixin, SearchReplaceMixin, tk.Tk):
     """Main Application Window for Misora: Story Editor."""
 
     def __init__(self, initial_path: Optional[str] = None, show_splash: bool = True, _progress_callback=None, restore_session: bool = True):
@@ -816,6 +829,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                             self.open_file(fallback_active, refresh_ui=True)
                         except Exception as exc:
                             self.logger.error("File I/O", f"Failed activating last restored session file '{fallback_active}': {exc}")
+                if hasattr(self, "_start_debug_console"):
+                    self._start_debug_console()
                 if splash_owns_reveal:
                     _rpt(1.00, "Ready!")
                     self._rpt_done = True
@@ -1033,6 +1048,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             return
         self._teardown_done = True
         self._destroyed = True
+        if hasattr(self, "_shutdown_debug_console"):
+            try:
+                self._shutdown_debug_console()
+            except Exception:
+                pass
 
         if hasattr(self, "_close_splash_safely"):
             try:
@@ -1279,7 +1299,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             for attr, val in list(self.__dict__.items()):
                 if val is not self and (
                     isinstance(val, tk.Misc)
-                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy")
+                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy", "ToolTip", "DebugConsoleController")
                 ):
                     setattr(self, attr, None)
             gc.collect()
@@ -2591,6 +2611,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             background=btn_bg,
             foreground=fg_on_editor,
             arrowcolor=t["misora_pink"],
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", t["bg_editor"])],
+            foreground=[("readonly", fg_on_editor)],
+            selectbackground=[("readonly", t["bg_editor"])],
+            selectforeground=[("readonly", fg_on_editor)],
         )
 
         # Treeview & Treeview.Heading Styling (BUG-31 / DEP-1 FIRST)
@@ -4399,6 +4426,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
             entry = staged["entry"]
             self.is_dirty = bool(entry.get("dirty", False))
         else:
+            if doc is not None and isinstance(staged.get("cache"), dict):
+                from core.raw_text_snapshot import capture_raw_text_snapshot
+                staged["cache"]["raw_text_snapshot"] = capture_raw_text_snapshot(doc)
             self.open_documents[file_path] = staged["cache"]
             # Q-08: Record immutable original Box 0 metadata snapshot after cache pruning
             meta_key = self._norm_meta_path_key(file_path)
@@ -4439,6 +4469,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         if hasattr(self, "_sync_raw_edit_buttons"):
             self._sync_raw_edit_buttons()
         compiled = self.var_preview_compiled.get()
+        if hasattr(self, "_update_quick_edit_tab_visibility"):
+            self._update_quick_edit_tab_visibility()
+        if hasattr(self, "_refresh_raw_text_panel"):
+            self._refresh_raw_text_panel()
 
         if not self.current_doc:
             if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
@@ -5381,6 +5415,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
                 self.btn_prev.config(state="normal" if can_prev else "disabled")
             if hasattr(self, "btn_next"):
                 self.btn_next.config(state="normal" if box_idx < total - 1 else "disabled")
+
+        if hasattr(self, "_refresh_raw_text_panel"):
+            self._refresh_raw_text_panel()
 
     def _copy_single_card_dialogue(self, box_idx: int) -> None:
         """Copy dialogue from a single Box Card to clipboard."""
@@ -6679,60 +6716,6 @@ class MisoraApp(ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMi
         except Exception:
             pass
 
-
-    # -------------------------------------------------------------------------
-    # Bottom Pane Tab Switcher & Segment-Aware Quick Edit (S10 U-03)
-    # -------------------------------------------------------------------------
-    def _update_bottom_tab_styles(self) -> None:
-        if not hasattr(self, "btn_tab_quick_edit") or not hasattr(self, "btn_tab_raw_commands"):
-            return
-        t = self.theme
-        active_fg = best_contrast_fg(t["misora_pink"])
-        normal_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-        if getattr(self, "_bottom_tab", "raw") == "quick_edit":
-            self.btn_tab_quick_edit.configure(bg=t["misora_pink"], fg=active_fg)
-            self.btn_tab_raw_commands.configure(bg=t["bg_panel"], fg=normal_fg)
-        else:
-            self.btn_tab_raw_commands.configure(bg=t["misora_pink"], fg=active_fg)
-            self.btn_tab_quick_edit.configure(bg=t["bg_panel"], fg=normal_fg)
-        if hasattr(self, "qe_body_wrap") and self.qe_body_wrap.winfo_exists():
-            self.qe_body_wrap.configure(bg=t["bg_panel"])
-        if hasattr(self, "lbl_qe_placeholder") and self.lbl_qe_placeholder.winfo_exists():
-            self.lbl_qe_placeholder.configure(bg=t["bg_panel"], fg=t["fg_muted"])
-        if hasattr(self, "lbl_qe_segs_badge") and self.lbl_qe_segs_badge.winfo_exists():
-            self.lbl_qe_segs_badge.configure(bg=t["bg_panel"], fg=t["fg_muted"])
-        if hasattr(self, "txt_quick_edit") and self.txt_quick_edit.winfo_exists():
-            qe_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
-            qe_hl_fg = best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
-            self.txt_quick_edit.configure(
-                bg=t["bg_editor"],
-                fg=qe_fg,
-                insertbackground=t["misora_pink"],
-                selectbackground=t["highlight_bg"],
-                selectforeground=qe_hl_fg,
-            )
-
-    def _switch_bottom_tab(self, tab_name: str, flush: bool = True) -> None:
-        """Switch bottom pane between Quick Edit and Raw Commands (preserving Raw Commands label)."""
-        prev_tab = getattr(self, "_bottom_tab", "raw")
-        if flush and prev_tab == "quick_edit" and tab_name != "quick_edit":
-            self._flush_quick_edit_session()
-        if prev_tab == "raw" and tab_name != "raw" and getattr(self, "_raw_edit_mode", False):
-            self._exit_raw_edit_mode(refresh=True)
-
-        self._bottom_tab = "quick_edit" if tab_name == "quick_edit" else "raw"
-        if self._bottom_tab == "quick_edit":
-            if hasattr(self, "tab_raw_frame") and self._is_widget_packed(self.tab_raw_frame):
-                self.tab_raw_frame.pack_forget()
-            if hasattr(self, "tab_quick_edit_frame") and not self._is_widget_packed(self.tab_quick_edit_frame):
-                self.tab_quick_edit_frame.pack(fill="both", expand=True)
-            self._refresh_quick_edit_pane(force=True)
-        else:
-            if hasattr(self, "tab_quick_edit_frame") and self._is_widget_packed(self.tab_quick_edit_frame):
-                self.tab_quick_edit_frame.pack_forget()
-            if hasattr(self, "tab_raw_frame") and not self._is_widget_packed(self.tab_raw_frame):
-                self.tab_raw_frame.pack(fill="both", expand=True)
-        self._update_bottom_tab_styles()
 
     def _rebuild_quick_edit_widgets(self, box: Optional[Box], box_idx: Optional[int]) -> None:
         """Show/hide unified single-box Quick Edit surface with idempotent pack geometry (Q-22)."""

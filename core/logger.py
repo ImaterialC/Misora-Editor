@@ -285,5 +285,9 @@ class MisoraLogger:
                 return True
             except Exception as exc:
                 self._file_error_warned = True
-                print(f"[Misora] Failed to clear log file: {exc}", file=sys.stderr)
+                try:
+                    if sys.stderr is not None:
+                        print(f"[Misora] Failed to clear log file: {exc}", file=sys.stderr)
+                except Exception:
+                    pass
                 return False
