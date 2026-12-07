@@ -431,11 +431,14 @@ class OptionsSettingsModal:
             return
         prefs, colors = self._collect_appearance()
         app.prefs.update(prefs)
-        if self._pending_base_theme:
-            app.theme.update(self._pending_base_theme)
+        base_theme = getattr(self, "_pending_base_theme", None)
+        if base_theme:
+            app.theme.update(base_theme)
         for key, value in colors.items():
             app.theme[key] = value
-        if "misora_pink" in colors:
+        if "misora_pink" in colors and (
+            not base_theme or colors["misora_pink"] != base_theme.get("misora_pink")
+        ):
             app.theme["misora_pink_hover"] = app._shift_hex(colors["misora_pink"], 22)
             app.theme["misora_pink_active"] = app._shift_hex(colors["misora_pink"], -26)
         app._apply_theme_and_fonts_live(save=save)

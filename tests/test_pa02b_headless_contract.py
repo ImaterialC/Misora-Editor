@@ -213,7 +213,11 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         modal._apply_preset_to_vars()
         modal._apply_appearance(save=False)
 
-        for key in ("bg_dark", "fg_muted", "highlight_bg", "border"):
+        for key in (
+            "bg_dark", "fg_muted", "highlight_bg", "border",
+            "misora_pink_hover", "misora_pink_active", "accent_blue",
+            "accent_green", "accent_yellow",
+        ):
             with self.subTest(theme_key=key):
                 self.assertEqual(app.theme[key], dark[key])
         self.assertEqual(app.theme["bg_panel"], dark["bg_panel"])
