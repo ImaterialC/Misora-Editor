@@ -1,0 +1,32 @@
+name: PA-02a one-time N-4 regeneration
+on:
+  push:
+    branches:
+      - feat/pa-02a-bottom-dock-debug-pyw
+permissions:
+  contents: write
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feat/pa-02a-bottom-dock-debug-pyw
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Regenerate and verify exact N-4 index
+        shell: bash
+        run: |
+          python -B tools/generate_symbol_index.py
+          python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
+          if git diff --quiet -- docs/architecture/MISORA_SYMBOL_INDEX.md; then
+            echo "N-4 symbol index already matches the generator output"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/architecture/MISORA_SYMBOL_INDEX.md
+          git commit -m "docs(pa-02a): regenerate byte-exact N-4 symbol index"
+          git push origin HEAD:refs/heads/feat/pa-02a-bottom-dock-debug-pyw
