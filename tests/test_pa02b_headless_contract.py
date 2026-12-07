@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from ui.dialogs.options_modal import CATEGORIES
 from ui.dual_view import DualViewController
+from ui.widgets import ToolTip
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -217,6 +218,34 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         ):
             self.assertIn(f'label="{category}"', chrome)
             self.assertIn(f'self._open_options_dialog("{key}")', chrome)
+
+    def test_tooltip_teardown_breaks_widget_backlinks_and_event_bindings(self) -> None:
+        class FakeWidget:
+            def __init__(self) -> None:
+                self._tooltip = None
+                self.bindings = []
+                self.unbound = []
+
+            def bind(self, sequence, callback, add=None):
+                func_id = f"bind-{len(self.bindings)}"
+                self.bindings.append((sequence, callback, add, func_id))
+                return func_id
+
+            def unbind(self, sequence, func_id=None):
+                self.unbound.append((sequence, func_id))
+
+        widget = FakeWidget()
+        tip = ToolTip(widget, "Dialogue Box tooltip", delay_ms=350)
+        self.assertIs(widget._tooltip, tip)
+        self.assertIs(tip.widget, widget)
+        tip.on_destroy()
+        self.assertIsNone(widget._tooltip)
+        self.assertIsNone(tip.widget)
+        self.assertEqual(
+            widget.unbound,
+            [(sequence, func_id) for sequence, _callback, _add, func_id in widget.bindings],
+        )
+        self.assertEqual(tip._bindings, [])
 
     def test_new_modules_and_modified_mixins_have_no_module_scope_misora_import(self) -> None:
         paths = (
