@@ -90,10 +90,7 @@ jobs:
         id: n4
         shell: bash
         continue-on-error: ${{ github.event_name == 'pull_request' }}
-        run: |
-          echo "N-4 diagnostic HEAD: $(git rev-parse HEAD)"
-          echo "N-4 diagnostic source revision: $(git log -1 --format=%H HEAD -- __init__.py misora.py ':(glob)core/*.py' ':(glob)assets/*.py' ':(glob)ui/**/*.py')"
-          python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
+        run: python -B -W error::SyntaxWarning tools/generate_symbol_index.py --check
 
       - name: Explain deferred N-4 parity on pull requests
         if: ${{ steps.n4.outcome == 'failure' && github.event_name == 'pull_request' }}
@@ -101,20 +98,6 @@ jobs:
         run: |
           echo "::warning title=N-4 symbol index parity deferred::The N-4 symbol index check failed on this pull request. The indexed Python sources may need the normal Windows regeneration/commit workflow. This warning does not mask the independent headless regression suite; pushes to main remain strict."
 
-
-      - name: Build diagnostic N-4 snapshot
-        if: ${{ steps.n4.outcome == 'failure' && github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' }}
-        shell: bash
-        run: python -B tools/generate_symbol_index.py
-
-      - name: Upload diagnostic N-4 snapshot
-        if: ${{ steps.n4.outcome == 'failure' && github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: audit-n4-diagnostic
-          path: docs/architecture/MISORA_SYMBOL_INDEX.md
-          if-no-files-found: error
-          retention-days: 7
 
       - name: Prepare canonical Windows temp directory
         if: ${{ runner.os == 'Windows' }}
