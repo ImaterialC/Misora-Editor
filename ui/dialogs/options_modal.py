@@ -296,7 +296,7 @@ class OptionsSettingsModal:
         if app is None:
             return "Custom"
         current = {key: app.theme.get(key) for key in APPEARANCE_COLORS}
-        for name, preset in self.theme_presets.items()
+        for name, preset in self.theme_presets.items():
             if all(preset.get(key) == value for key, value in current.items()):
                 return name
         return "Custom"
