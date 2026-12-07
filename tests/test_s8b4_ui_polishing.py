@@ -239,8 +239,17 @@ class TestS8b4UIPolishing(unittest.TestCase):
 
         self.assertFalse(self.app._side_drawer_visible)
 
-        # Open drawer
-        self.app._open_side_drawer("customize")
+        # Legacy Customize callers redirect to the single Options & Settings modal.
+        modal = self.app._open_side_drawer("customize")
+        self.app.update()
+        self.assertIs(modal, self.app._options_modal)
+        self.assertTrue(modal.window.winfo_exists())
+        self.assertFalse(self.app._side_drawer_visible)
+        self.assertEqual(len(modal._category_buttons), 4)
+        modal.close()
+
+        # Glossary and MTL remain in the dockable right drawer.
+        self.app._open_side_drawer("glossary")
         self.app.update()
         self.assertTrue(self.app._side_drawer_visible)
         drawer_minsize = int(self.app.h_paned.panecget(self.app.side_drawer, "minsize"))

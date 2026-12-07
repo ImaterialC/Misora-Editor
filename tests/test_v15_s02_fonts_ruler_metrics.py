@@ -103,17 +103,19 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
 
     def test_probe_1_dialogue_font_presets_only_global_and_jp(self):
         """Probe 1: Strictly 2 built-in font presets, tooltip/help mentions both, legacy config migrates."""
-        cbs = _find_comboboxes(self.app.tab_customize_frame)
-        self.assertGreaterEqual(len(cbs), 2)
-        font_cb = cbs[0]
-        vals = tuple(font_cb.cget("values"))
-        self.assertEqual(
-            vals,
-            ("Global — Nunito Bold", "Japanese — nintendoP_Humming-E_002pr"),
-        )
-        labels = " ".join(_collect_label_texts(self.app.tab_customize_frame))
-        self.assertIn("Nunito Bold", labels)
-        self.assertIn("nintendoP_Humming-E_002pr", labels)
+        modal = self.app._open_options_dialog("appearance")
+        try:
+            cbs = _find_comboboxes(modal.window)
+            self.assertGreaterEqual(len(cbs), 2)
+            font_cb = cbs[1]
+            vals = tuple(font_cb.cget("values"))
+            self.assertEqual(vals[:2], ("Global (Nunito Bold)", "JP"))
+            self.assertEqual(modal._appearance_vars["font_family"].get(), "Global (Nunito Bold)")
+            labels = " ".join(_collect_label_texts(modal.window))
+            self.assertIn("Dialogue Font", labels)
+            self.assertIn("JP", vals)
+        finally:
+            modal.close()
 
         # Legacy config migration
         legacy_cfg = {"dialogue_font_family": "Consolas", "dialogue_font_size": 14}
@@ -143,20 +145,22 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
 
     def test_probe_3_measure_font_uses_prefs_and_ruler_stays_constant(self):
         """Probe 3: _get_dialogue_measure_font follows prefs; ruler safe_w stays constant; 54d vs >54d non-overlapping."""
-        self.app.var_dlg_font_sz.set(14)
-        self.app.var_font_family.set("Global — Nunito Bold")
-        self.app._on_font_pref_changed()
+        modal = self.app._open_options_dialog("appearance")
+        modal._appearance_vars["dialogue_font_size"].set("14")
+        modal._appearance_vars["font_family"].set("Global (Nunito Bold)")
+        modal._apply_appearance(save=False)
         f_global = self.app._get_dialogue_measure_font()
         self.assertEqual(int(f_global.cget("size")), 14)
         self.assertEqual(f_global.cget("family"), self.app.dialogue_font_family)
         safe_w_global = self.app._measure_dialogue_metrics("")["safe_w"]
 
-        self.app.var_font_family.set("Japanese — nintendoP_Humming-E_002pr")
-        self.app._on_font_pref_changed()
+        modal._appearance_vars["font_family"].set("JP")
+        modal._apply_appearance(save=False)
         f_jp = self.app._get_dialogue_measure_font()
         self.assertEqual(int(f_jp.cget("size")), 14)
         self.assertEqual(f_jp.cget("family"), self.app.dialogue_font_family)
         safe_w_jp = self.app._measure_dialogue_metrics("")["safe_w"]
+        modal.close(commit=True)
 
         # Horizontal ruler 54d limit stays constant across Global & JP font switches
         self.assertEqual(safe_w_global, safe_w_jp)
@@ -183,10 +187,12 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
 
     def test_probe_4_gutter_updates_font_size_on_pref_change(self):
         """Probe 4: gutter_clean updates font size and spacing in lockstep when dialogue_font_size changes."""
-        self.app.var_dlg_font_sz.set(11)
-        self.app._on_font_pref_changed()
-        self.app.var_dlg_font_sz.set(16)
-        self.app._on_font_pref_changed()
+        modal = self.app._open_options_dialog("appearance")
+        modal._appearance_vars["dialogue_font_size"].set("11")
+        modal._apply_appearance(save=False)
+        modal._appearance_vars["dialogue_font_size"].set("16")
+        modal._apply_appearance(save=False)
+        modal.close(commit=True)
         self.app.update_idletasks()
 
         g_font = tkfont.Font(root=self.app, font=self.app.gutter_clean.cget("font"))
@@ -199,9 +205,9 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
     def test_probe_5_char_overflow_indicator_turns_red_and_no_max_label(self):
         """Probe 5: lbl_char_overflow has no '(max)', stays normal on 54d/tags, turns red on >54d or 4+ lines."""
         self.assertTrue(hasattr(self.app, "lbl_char_overflow"))
-        self.app.var_font_family.set("Global — Nunito Bold")
-        self.app.var_dlg_font_sz.set(11)
-        self.app._on_font_pref_changed()
+        self.app.prefs["dialogue_font_family"] = "Global — Nunito Bold"
+        self.app.prefs["dialogue_font_size"] = 11
+        self.app._apply_theme_and_fonts_live(save=False)
 
         self._load_doc("Hello")
         txt_short = str(self.app.lbl_char_overflow.cget("text"))

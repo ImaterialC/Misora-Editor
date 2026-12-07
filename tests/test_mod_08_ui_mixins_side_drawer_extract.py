@@ -31,21 +31,12 @@ from ui.mixins import chrome, panels, side_drawer
 
 SIDE_DRAWER_METHODS = (
     "_build_side_drawer",
-    "_build_customize_tab",
     "_build_glossary_tab",
     "_open_side_drawer",
     "_close_side_drawer",
     "_toggle_side_drawer",
     "_switch_side_drawer_tab",
-    "_on_font_pref_changed",
-    "_on_custom_font_selected",
-    "_refresh_custom_fonts",
-    "_open_fonts_folder",
-    "_adjust_dialogue_font_size",
-    "_pick_theme_color",
-    "_commit_theme_hex",
-    "_apply_theme_preset",
-    "_reset_customization_defaults",
+    "_open_options_dialog",
     "_filter_glossary",
     "_render_glossary_list",
     "_on_glossary_click",
@@ -95,7 +86,6 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
         self.assertIs(NGUI_GLOSSARY_ITEMS, side_drawer.NGUI_GLOSSARY_ITEMS)
         self.assertIs(side_drawer.tk, misora.tk)
         self.assertIs(side_drawer.ttk, misora.ttk)
-        self.assertIs(side_drawer.colorchooser, misora.colorchooser)
         self.assertIs(_ReplaceRowProxy, chrome._ReplaceRowProxy)
 
         for name in SIDE_DRAWER_METHODS:
@@ -109,7 +99,7 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
             name for name, value in SideDrawerMixin.__dict__.items()
             if not name.startswith("__") and callable(value)
         }
-        self.assertEqual(len(callables), 22)
+        self.assertEqual(len(callables), 13)
         self.assertEqual(callables, set(SIDE_DRAWER_METHODS))
 
         for name in ("_apply_theme_and_fonts_live", "_apply_styles", "_insert_text_wrapper"):
@@ -197,17 +187,7 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
         tree = ast.parse(side_path.read_text(encoding="utf-8"), filename=str(side_path))
         expected = {
             "_build_side_drawer": {"resolve_legacy_callable": {"create_tooltip"}},
-            "_build_customize_tab": {
-                "resolve_legacy_symbol": {"BUILTIN_FONT_PRESETS", "PRESET_GLOBAL", "THEME_PRESETS"},
-                "resolve_legacy_callable": {"create_tooltip"},
-            },
             "_build_glossary_tab": {"resolve_legacy_callable": {"create_tooltip"}},
-            "_on_font_pref_changed": {"resolve_legacy_symbol": {"BUILTIN_FONT_PRESETS"}},
-            "_open_fonts_folder": {"resolve_legacy_symbol": {"SCRIPT_DIR"}},
-            "_pick_theme_color": {"resolve_legacy_symbol": {"colorchooser"}},
-            "_commit_theme_hex": {"resolve_legacy_symbol": {"HEX_COLOR_RE"}},
-            "_apply_theme_preset": {"resolve_legacy_symbol": {"THEME_PRESETS"}},
-            "_reset_customization_defaults": {"resolve_legacy_symbol": {"DEFAULT_PREFS"}},
             "_filter_glossary": {"resolve_legacy_symbol": {"NGUI_GLOSSARY_ITEMS"}},
         }
         for method_name, requirements in expected.items():
@@ -224,11 +204,15 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
                     f"{method_name} lacks {resolver} for {symbols - actual.get(resolver, set())}",
                 )
 
-        self.assertEqual(side_drawer._DEFAULT_SCRIPT_DIR, misora.SCRIPT_DIR)
-        fallback_keys = {"dialogue_font_family", "dialogue_font_size", "raw_font_size", "ui_font_size", "theme"}
-        self.assertEqual(set(side_drawer._FALLBACK_DEFAULT_PREFS), fallback_keys)
-        for key in fallback_keys:
-            self.assertEqual(side_drawer._FALLBACK_DEFAULT_PREFS[key], misora.DEFAULT_PREFS[key])
+        side_source = side_path.read_text(encoding="utf-8")
+        for retired in (
+            "tab_customize_frame", "btn_tab_customize", "_build_customize_tab",
+            "_theme_hex_vars", "_theme_swatch_buttons", "_on_font_pref_changed",
+            "_pick_theme_color", "_commit_theme_hex", "_apply_theme_preset",
+        ):
+            self.assertNotIn(retired, side_source)
+        self.assertIn('if tab == "customize":', side_source)
+        self.assertIn('self._open_options_dialog("appearance")', side_source)
 
         class FakeVar:
             def __init__(self, value: str) -> None:
@@ -263,18 +247,6 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
         SideDrawerMixin._filter_glossary(fallback)
         self.assertEqual(fallback._filtered_glossary_items, side_drawer.NGUI_GLOSSARY_ITEMS)
         self.assertEqual(len(fallback._filtered_glossary_items), len(NGUI_GLOSSARY_ITEMS))
-
-        theme_calls = []
-        fake_theme_app = SimpleNamespace(
-            _theme_hex_vars={"bg_panel": FakeVar("legacy")},
-            theme={"bg_panel": "#111111"},
-            _theme_swatch_buttons={},
-            _apply_theme_and_fonts_live=lambda *, save: theme_calls.append(save),
-        )
-        with mock.patch.object(misora, "HEX_COLOR_RE", re.compile(r"^#legacy$")):
-            SideDrawerMixin._commit_theme_hex(fake_theme_app, "bg_panel")
-        self.assertEqual(fake_theme_app.theme["bg_panel"], "#legacy")
-        self.assertEqual(theme_calls, [True])
 
         pin_calls = []
 
@@ -311,66 +283,47 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
             and node.func.value.id == "tk"
             and node.func.attr.endswith("Var")
         ]
-        self.assertEqual(len(tk_var_calls), 8)
+        self.assertEqual(len(tk_var_calls), 1)
         for call in tk_var_calls:
             master = next((kw.value for kw in call.keywords if kw.arg == "master"), None)
             self.assertIsInstance(master, ast.Name)
             self.assertEqual(master.id, "self")
 
-        customize = _get_method(side_tree, "SideDrawerMixin", "_build_customize_tab")
         glossary = _get_method(side_tree, "SideDrawerMixin", "_build_glossary_tab")
         variable_attributes = set()
-        for method in (customize, glossary):
-            for node in ast.walk(method):
-                if not isinstance(node, (ast.Assign, ast.AnnAssign)):
-                    continue
-                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                value = node.value
-                is_tk_var = (
-                    isinstance(value, ast.Call)
-                    and isinstance(value.func, ast.Attribute)
-                    and isinstance(value.func.value, ast.Name)
-                    and value.func.value.id == "tk"
-                    and value.func.attr.endswith("Var")
-                )
-                if is_tk_var:
-                    for target in targets:
-                        if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
-                            variable_attributes.add(target.attr)
+        for node in ast.walk(glossary):
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = node.value
+            is_tk_var = (
+                isinstance(value, ast.Call)
+                and isinstance(value.func, ast.Attribute)
+                and isinstance(value.func.value, ast.Name)
+                and value.func.value.id == "tk"
+                and value.func.attr.endswith("Var")
+            )
+            if is_tk_var:
+                for target in targets:
+                    if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name) and target.value.id == "self":
+                        variable_attributes.add(target.attr)
 
-        expected_attributes = {
-            "var_font_family","var_custom_font","var_dlg_font_sz","var_raw_font_sz",
-            "var_ui_font_sz","var_preset","var_glossary_filter",
-        }
-        self.assertEqual(variable_attributes, expected_attributes)
+        self.assertEqual(variable_attributes, {"var_glossary_filter"})
         self.assertTrue(variable_attributes.issubset(set(misora.MisoraApp._TK_VAR_ATTRS)))
 
         misora_path = REPO_ROOT / "misora.py"
         misora_tree = ast.parse(misora_path.read_text(encoding="utf-8"), filename=str(misora_path))
         teardown = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
-        direct_clear = any(
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "clear"
-            and isinstance(node.func.value, ast.Attribute)
-            and node.func.value.attr == "_theme_hex_vars"
-            for node in ast.walk(teardown)
-        )
-        loop_clear = any(
-            isinstance(node, ast.For)
-            and any(
-                isinstance(c, ast.Constant) and c.value == "_theme_hex_vars"
-                for c in ast.walk(node.iter)
-            )
-            and any(
-                isinstance(call, ast.Call)
-                and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "clear"
-                for call in ast.walk(node)
-            )
-            for node in ast.walk(teardown)
-        )
-        self.assertTrue(direct_clear or loop_clear)
+        teardown_source = ast.get_source_segment(misora_path.read_text(encoding="utf-8"), teardown) or ""
+        self.assertIn('modal.close(from_app=True)', teardown_source)
+        self.assertIn('dual.destroy()', teardown_source)
+        self.assertNotIn('_theme_hex_vars', teardown_source)
+
+        modal_path = REPO_ROOT / "ui" / "dialogs" / "options_modal.py"
+        modal_source = modal_path.read_text(encoding="utf-8")
+        self.assertIn('trace_remove("write", trace_id)', modal_source)
+        self.assertIn('tooltip.on_destroy()', modal_source)
+        self.assertIn('self.app = None', modal_source)
 
     def test_05_symbol_indexer_includes_side_drawer_mixin(self) -> None:
         indexer_path = REPO_ROOT / "tools" / "generate_symbol_index.py"

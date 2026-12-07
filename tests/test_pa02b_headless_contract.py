@@ -1,0 +1,243 @@
+"""PA-02b static/headless integration contracts for Dual View and centralized Options."""
+from __future__ import annotations
+
+import ast
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from ui.dialogs.options_modal import CATEGORIES
+from ui.dual_view import DualViewController
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _source(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def _class(tree: ast.Module, name: str) -> ast.ClassDef:
+    return next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == name)
+
+
+def _method(tree: ast.Module, class_name: str, method_name: str) -> ast.FunctionDef:
+    cls = _class(tree, class_name)
+    return next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == method_name)
+
+
+def _has_module_scope_misora_import(source: str, path: str) -> bool:
+    tree = ast.parse(source, filename=path)
+    return any(
+        isinstance(node, ast.Import) and any(alias.name == "misora" for alias in node.names)
+        or isinstance(node, ast.ImportFrom) and node.module == "misora"
+        for node in tree.body
+    )
+
+
+class TestPA02BHeadlessContract(unittest.TestCase):
+    def test_dual_visibility_narrow_collapse_and_raw_text_deduplication(self) -> None:
+        self.assertEqual(DualViewController.MIN_WIDTH, 760)
+        self.assertIn("PA01_COMPACT_TOOLBAR_WIDTH", _source("ui/dual_view.py"))
+        state = {"active": True, "requested": True, "set": [], "sync": 0}
+
+        class Button:
+            def __init__(self) -> None:
+                self.options = {}
+
+            def configure(self, **kwargs) -> None:
+                self.options.update(kwargs)
+
+        app = SimpleNamespace(btn_dual_view=Button(), _as_card_pool=[])
+        controller = object.__new__(DualViewController)
+        controller.app = app
+        controller.destroyed = False
+        controller.requested = True
+        controller.button_tooltip = None
+        controller.active = True
+        controller._set_active = lambda enabled: (
+            state["set"].append(enabled),
+            setattr(controller, "active", bool(enabled)),
+        )
+        controller._sync_pool_cards = lambda: state.__setitem__("sync", state["sync"] + 1)
+
+        controller.on_width_changed(759)
+        self.assertFalse(controller.requested)
+        self.assertFalse(controller.active)
+        self.assertEqual(app.btn_dual_view.options["state"], "disabled")
+        self.assertEqual(state["set"], [False])
+        self.assertEqual(state["sync"], 1)
+
+        controller.on_width_changed(760)
+        self.assertEqual(app.btn_dual_view.options["state"], "normal")
+        self.assertEqual(state["set"], [False], "Dual must not silently re-open after a narrow auto-collapse")
+
+        raw_state = {"manager": "pack", "calls": []}
+
+        class TabButton:
+            def winfo_exists(self) -> bool:
+                return True
+
+            def winfo_manager(self) -> str:
+                return raw_state["manager"]
+
+            def pack_forget(self) -> None:
+                raw_state["manager"] = ""
+                raw_state["calls"].append(("forget",))
+
+            def pack(self, **kwargs) -> None:
+                raw_state["manager"] = "pack"
+                raw_state["calls"].append(("pack", kwargs))
+
+        raw = TabButton()
+        anchor = TabButton()
+        app._bottom_tab = "raw_text"
+        app._switch_bottom_tab = lambda tab, flush=False: raw_state["calls"].append(("switch", tab, flush))
+        app.btn_tab_raw_text = raw
+        app.btn_tab_quick_edit = anchor
+        controller._hide_raw_tab()
+        self.assertEqual(raw_state["calls"][0], ("switch", "raw", False))
+        self.assertEqual(raw_state["calls"][1], ("forget",))
+        controller._restore_raw_tab_visibility()
+        self.assertEqual(raw_state["manager"], "pack")
+        self.assertEqual(raw_state["calls"][-1][0], "pack")
+
+        dual_source = _source("ui/dual_view.py")
+        dock_source = _source("ui/mixins/bottom_dock.py")
+        self.assertIn('if tab_name == "raw_text" and dual is not None', dock_source)
+        self.assertIn("self._hide_raw_tab()", dual_source)
+        self.assertIn("self._restore_raw_tab_visibility()", dual_source)
+        self.assertIn('self._switch_bottom_tab("raw", flush=False)', dual_source)
+
+    def test_dialogue_dual_reuses_canonical_snapshot_restore_and_editor_host(self) -> None:
+        dual = _source("ui/dual_view.py")
+        panels = _source("ui/mixins/panels.py")
+        dock = _source("ui/mixins/bottom_dock.py")
+
+        self.assertIn("Source (Original · Read-Only)", dual)
+        self.assertIn("Target (Editable Translation)", panels)
+        self.assertIn('text="[ ◫ Dual ]"', panels)
+        self.assertIn("self.ruler_clean", panels)
+        self.assertIn("self.cb_sel_box_gutter", panels)
+        self.assertIn("self.txt_dialogue", panels)
+        self.assertIn("self.dual_split", panels)
+        self.assertIn('values=("Original", "MeCab")', dual)
+        self.assertIn("original_for_current_index", dual)
+        self.assertIn("transform_raw_text", dual)
+        self.assertIn("restore = getattr(app, \"_restore_raw_text_dialogue_box\", None)", dual)
+        self.assertIn("self._restore_raw_text_dialogue_box", dock)
+        self.assertIn("bool(getattr(app, \"is_box0_active\", False))", dual)
+        self.assertIn("Restore is disabled (fail-closed)", dual)
+
+    def test_all_script_dual_extends_the_bounded_recycled_pool_only(self) -> None:
+        source = _source("ui/mixins/all_script_view.py")
+        dual = _source("ui/dual_view.py")
+        tree = ast.parse(source)
+        pool = _method(tree, "_AllScriptViewMixin", "_ensure_as_pool_capacity") if any(
+            isinstance(node, ast.ClassDef) and node.name == "_AllScriptViewMixin" for node in tree.body
+        ) else None
+        if pool is None:
+            pool = next(
+                node for node in ast.walk(tree)
+                if isinstance(node, ast.FunctionDef) and node.name == "_ensure_as_pool_capacity"
+            )
+        pool_text = ast.get_source_segment(source, pool) or ""
+        self.assertIn("min(1000", pool_text)
+        self.assertIn("keep = min(1000", pool_text)
+        self.assertIn("self.txt_source = tk.Text(", source)
+        self.assertIn("dual.populate_pool_card_source(card, box_idx)", source)
+        self.assertIn("self._as_card_pool", dual)
+        self.assertNotIn("_AllScriptPoolCard(", dual, "Dual must not create a second card tree")
+        self.assertNotIn("_AllScriptBox0Card(", dual)
+        self.assertIn("class _AllScriptBox0Card", source)
+        self.assertIn("self._as_box0_card", source)
+        self.assertIn("self._as_card_pool", source)
+        self.assertNotIn("_dual_card_pool", source)
+
+    def test_options_modal_has_four_categories_and_tears_down_traces(self) -> None:
+        self.assertEqual(
+            CATEGORIES,
+            (
+                ("appearance", "Appearance & Customize"),
+                ("paths", "Paths & Folders"),
+                ("mtl", "MTL & XUAT Settings"),
+                ("debug", "Debug & Console"),
+            ),
+        )
+        modal = _source("ui/dialogs/options_modal.py")
+        self.assertIn('self.window = tk.Toplevel(app)', modal)
+        self.assertIn('self.window.title("Options & Settings")', modal)
+        self.assertIn('"Global (Nunito Bold)", "JP"', modal)
+        self.assertIn("APPEARANCE_COLORS = (\"bg_panel\", \"bg_editor\", \"misora_pink\", \"fg_text\")", modal)
+        for label in (
+            "Dialogue Font", "Live Preview (JP + EN)", "Reset Defaults",
+            "Cancel", "Apply & Save", "Fonts Folder...",
+            "Project", "Game Folder", "Translation Root", "Backups",
+            "MTL & XUAT Settings", "Log Level", "Log to File",
+            "↗ Pop-out Debug Console",
+        ):
+            self.assertIn(label, modal)
+        self.assertNotIn("AI Prompt", modal)
+        self.assertNotIn("Offline Plugins", modal)
+        self.assertIn("controller.open_popout(master=app)", modal)
+        self.assertIn('variable.trace_remove("write", trace_id)', modal)
+        self.assertIn("tooltip.on_destroy()", modal)
+        self.assertIn("self.app = None", modal)
+        self.assertIn('self.window.protocol("WM_DELETE_WINDOW", self.close)', modal)
+
+    def test_customize_drawer_retirement_compatibility_redirect_and_menu_routes(self) -> None:
+        drawer = _source("ui/mixins/side_drawer.py")
+        panels = _source("ui/mixins/panels.py")
+        chrome = _source("ui/mixins/chrome.py")
+        host = _source("misora.py")
+
+        for retired in (
+            "tab_customize_frame", "btn_tab_customize", "_build_customize_tab",
+            "_theme_hex_vars", "_theme_swatch_buttons",
+        ):
+            self.assertNotIn(retired, drawer)
+            self.assertNotIn(retired, host)
+        self.assertIn('def _open_side_drawer(self, tab: str = "glossary")', drawer)
+        self.assertIn('def _toggle_side_drawer(self, tab: str = "glossary")', drawer)
+        self.assertIn('if tab == "customize":', drawer)
+        self.assertIn('self._open_options_dialog("appearance")', drawer)
+        self.assertIn('self._switch_side_drawer_tab("glossary")', drawer)
+        self.assertIn('self._build_mtl_tab(self.tab_mtl_frame)', drawer)
+
+        self.assertIn("self.btn_rail_options", panels)
+        self.assertIn('self._open_options_dialog("appearance")', panels)
+        self.assertIn('command=lambda: self._open_options_dialog("appearance")', chrome)
+        self.assertIn('command=lambda e: self._open_options_dialog("appearance")', host)
+        for category, key in (
+            ("Appearance & Customize", "appearance"),
+            ("Paths & Folders", "paths"),
+            ("MTL & XUAT Settings", "mtl"),
+            ("Debug & Console", "debug"),
+        ):
+            self.assertIn(f'label="{category}"', chrome)
+            self.assertIn(f'self._open_options_dialog("{key}")', chrome)
+
+    def test_new_modules_and_modified_mixins_have_no_module_scope_misora_import(self) -> None:
+        paths = (
+            "ui/dual_view.py",
+            "ui/dialogs/options_modal.py",
+            "ui/mixins/side_drawer.py",
+            "ui/mixins/panels.py",
+            "ui/mixins/chrome.py",
+            "ui/mixins/bottom_dock.py",
+            "ui/mixins/all_script_view.py",
+        )
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertFalse(_has_module_scope_misora_import(_source(path), path))
+        self.assertIn("resolve_legacy_symbol", _source("ui/legacy_seam.py"))
+        self.assertIn("PA-02b", _source("docs/project/FEATURES.md"))
+        workflow = _source(".github/workflows/ci-headless.yml")
+        self.assertIn("tests.test_pa02b_headless_contract", workflow)
+        self.assertIn("permissions:\\n  contents: read", workflow)
+        self.assertNotIn("actions/upload-artifact", workflow)
+        self.assertIn("0 .pyc files", workflow)
+
+
+if __name__ == "__main__":
+    unittest.main()

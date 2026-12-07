@@ -5,9 +5,8 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any, Optional
 
-from core.logger import ALWAYS_ON_CATEGORY, LOG_CATEGORIES, LOG_LEVELS
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
-from ui.theme_utils import THEME_PRESETS, best_contrast_fg
+from ui.theme_utils import best_contrast_fg
 from ui.widgets import create_tooltip
 
 _DEFAULT_DEBUG_LOG_PATH = Path(__file__).resolve().parents[2] / "misora_debug.log"

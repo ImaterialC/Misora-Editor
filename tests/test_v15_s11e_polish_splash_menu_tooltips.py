@@ -678,25 +678,26 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         self.assertIn("Select Kyouka Executable / Script...", kyouka_labels)
 
         options_labels = [lbl for _, lbl in _menu_items(self.app.options_menu) if lbl]
-        self.assertEqual(
-            options_labels,
-            ["Appearance / Customize", "Paths & Folders", "MTL & XUAT Settings", "Debug"],
-        )
-        appearance_menu = self.app.nametowidget(self.app.options_menu.entrycget(0, "menu"))
-        appearance_labels = [lbl for _, lbl in _menu_items(appearance_menu) if lbl]
-        self.assertIn("Open Appearance / Customize Panel", appearance_labels)
-        paths_menu = self.app.nametowidget(self.app.options_menu.entrycget(1, "menu"))
-        paths_labels = [lbl for _, lbl in _menu_items(paths_menu) if lbl]
-        self.assertIn("Configure Paths & Backups...", paths_labels)
-        settings_menu = self.app.nametowidget(self.app.options_menu.entrycget(2, "menu"))
-        settings_labels = [lbl for _, lbl in _menu_items(settings_menu) if lbl]
-        self.assertIn("Configure MTL Sources & Keys...", settings_labels)
-        self.assertIn("Configure AI / LLM Prompt Header...", settings_labels)
-        debug_menu = self.app.nametowidget(self.app.options_menu.entrycget(3, "menu"))
-        debug_labels = [lbl for _, lbl in _menu_items(debug_menu) if lbl]
-        self.assertIn("Log Categories", debug_labels)
-        self.assertIn("Log Level", debug_labels)
-        self.assertIn("Safety", debug_labels)
+        expected_categories = [
+            "Appearance & Customize", "Paths & Folders",
+            "MTL & XUAT Settings", "Debug & Console",
+        ]
+        self.assertEqual(options_labels, expected_categories)
+        for index, category in enumerate(expected_categories):
+            self.assertTrue(self.app.options_menu.entrycget(index, "command"), category)
+
+        # All four entry points resolve inside one modal with exactly four active categories.
+        for key, label in (
+            ("appearance", "Appearance & Customize"),
+            ("paths", "Paths & Folders"),
+            ("mtl", "MTL & XUAT Settings"),
+            ("debug", "Debug & Console"),
+        ):
+            modal = self.app._open_options_dialog(key)
+            self.assertEqual([text for _key, text in __import__("ui.dialogs.options_modal", fromlist=["CATEGORIES"]).CATEGORIES], expected_categories)
+            self.assertEqual(len(modal._category_buttons), 4)
+            self.assertEqual(modal.window.title(), "Options & Settings")
+            modal.close()
 
         help_labels = [lbl for _, lbl in _menu_items(top_cascades["Help"]) if lbl]
         self.assertNotIn("NGUI & Ruby Glossary", help_labels)
@@ -735,19 +736,25 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
             self.assertTrue(getattr(tip, "text", "").strip(), f"Layer 1 widget self.{attr} has empty ToolTip")
             self.assertEqual(getattr(tip, "delay_ms", None), 350, f"Layer 1 self.{attr} delay_ms != 350")
 
-        # Layer 2: Right Side Drawer (Customize & NGUI Glossary)
-        layer2_widgets = [
-            "cb_custom_font", "btn_refresh_fonts", "btn_open_fonts_folder",
-            "cb_preset", "btn_apply_preset", "btn_reset_custom",
-            "ent_glossary_filter", "btn_insert_glossary",
-        ]
-        for attr in layer2_widgets:
+        # Layer 2: Central Options modal + the retained Glossary drawer.
+        modal = self.app._open_options_dialog("appearance")
+        try:
+            self.assertEqual(len(modal._category_buttons), 4)
+            self.assertTrue(modal._tooltips)
+            for tip in modal._tooltips:
+                self.assertTrue(getattr(tip, "text", "").strip())
+                self.assertEqual(getattr(tip, "delay_ms", None), 350)
+        finally:
+            modal.close()
+
+        self.app._open_side_drawer("glossary")
+        for attr in ("ent_glossary_filter", "btn_insert_glossary"):
             w = getattr(self.app, attr, None)
-            self.assertIsNotNone(w, f"Missing Layer 2 widget attr self.{attr}")
+            self.assertIsNotNone(w, f"Missing Glossary widget attr self.{attr}")
             tip = getattr(w, "_tooltip", None)
-            self.assertIsNotNone(tip, f"Layer 2 widget self.{attr} missing ToolTip")
-            self.assertTrue(getattr(tip, "text", "").strip(), f"Layer 2 widget self.{attr} has empty ToolTip")
-            self.assertEqual(getattr(tip, "delay_ms", None), 350, f"Layer 2 self.{attr} delay_ms != 350")
+            self.assertIsNotNone(tip, f"Glossary widget self.{attr} missing ToolTip")
+            self.assertTrue(getattr(tip, "text", "").strip())
+            self.assertEqual(getattr(tip, "delay_ms", None), 350)
 
         # Layer 3: ImportFromXUATDialog & XuatCleanupDialog
         proj_dir, text_dir = self._make_xuat_tree()

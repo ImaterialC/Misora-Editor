@@ -271,11 +271,10 @@ class SideDrawerMixin:
 
         self._render_glossary_list()
 
-    def _open_side_drawer(self, tab: str = "glossary") -> None:
+    def _open_side_drawer(self, tab: str = "glossary") -> Any:
         """Open Glossary/MTL; legacy Customize callers redirect to the Options modal."""
         if tab == "customize":
-            self._open_options_dialog("appearance")
-            return
+            return self._open_options_dialog("appearance")
         if not hasattr(self, "h_paned") or not self.h_paned.winfo_exists():
             return
         if not hasattr(self, "side_drawer") or not self.side_drawer.winfo_exists():
@@ -298,20 +297,18 @@ class SideDrawerMixin:
                     self.h_paned.forget(self.side_drawer)
             self._side_drawer_visible = False
 
-    def _toggle_side_drawer(self, tab: str = "glossary") -> None:
+    def _toggle_side_drawer(self, tab: str = "glossary") -> Any:
         """Compatibility redirect for Customize; Glossary and MTL retain toggle semantics."""
         if tab == "customize":
-            self._open_options_dialog("appearance")
-            return
+            return self._open_options_dialog("appearance")
         if self._side_drawer_visible and self._side_drawer_tab == tab:
             self._close_side_drawer()
         else:
             self._open_side_drawer(tab)
 
-    def _switch_side_drawer_tab(self, tab: str) -> None:
+    def _switch_side_drawer_tab(self, tab: str) -> Any:
         if tab == "customize":
-            self._open_options_dialog("appearance")
-            return
+            return self._open_options_dialog("appearance")
         if tab not in ("glossary", "mtl"):
             tab = "glossary"
         self._side_drawer_tab = tab
