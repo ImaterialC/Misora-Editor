@@ -997,7 +997,8 @@
 | UI / Tk | `ui/mixins/panels.py` | 1764 | method | `PanelsMixin._sync_preview_toggle_availability` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1782 | method | `PanelsMixin._update_top_header_title` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1794 | method | `PanelsMixin._on_toggle_ngui_ribbon` | `self` |
-| UI / Tk | `ui/mixins/panels.py` | 1809 | method | `PanelsMixin._on_dialogue_preview_configure` | `self, event: Optional[tk.Event]=None` || UI / Tk | `ui/mixins/panels.py` | 1820 | method | `PanelsMixin._update_empty_state_visibility` | `self` |
+| UI / Tk | `ui/mixins/panels.py` | 1809 | method | `PanelsMixin._on_dialogue_preview_configure` | `self, event: Optional[tk.Event]=None` |
+| UI / Tk | `ui/mixins/panels.py` | 1820 | method | `PanelsMixin._update_empty_state_visibility` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1845 | method | `PanelsMixin._set_left_panel_visible` | `self, visible: bool` |
 | UI / Tk | `ui/mixins/panels.py` | 1888 | method | `PanelsMixin._on_toggle_left_panel` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1893 | method | `PanelsMixin._toggle_dock_collapse` | `self` |
