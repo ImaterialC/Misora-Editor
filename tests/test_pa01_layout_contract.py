@@ -125,7 +125,7 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
 
         self.assertIn('self.btn_player = self._tag_role(', source)
         self.assertIn('self.ribbon_actions_row, text="Player"', source)
-        self.assertIn('text="[ ◫ Dual ]"', source)
+        self.assertIn('text="◫ Dual"', source)
         self.assertNotIn('label="Dual"', source)
         self.assertIn('self.box_actions_cluster, text="Select"', source)
         self.assertIn('self.box_actions_cluster, text="Cut"', source)

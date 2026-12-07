@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from ui.dialogs.options_modal import CATEGORIES
+from ui.dialogs.options_modal import APPEARANCE_COLORS, CATEGORIES, OptionsSettingsModal
 from ui.dual_view import DualViewController
 from ui.widgets import ToolTip
 
@@ -61,6 +61,11 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             setattr(controller, "active", bool(enabled)),
         )
         controller._sync_pool_cards = lambda: state.__setitem__("sync", state["sync"] + 1)
+
+        controller.on_width_changed(1)
+        self.assertNotIn("state", app.btn_dual_view.options)
+        self.assertEqual(state["set"], [])
+        self.assertEqual(state["sync"], 0)
 
         controller.on_width_changed(759)
         self.assertFalse(controller.requested)
@@ -117,7 +122,11 @@ class TestPA02BHeadlessContract(unittest.TestCase):
 
         self.assertIn("Source (Original · Read-Only)", dual)
         self.assertIn("Target (Editable Translation)", panels)
-        self.assertIn('text="[ ◫ Dual ]"', panels)
+        self.assertIn('text="◫ Dual"', panels)
+        self.assertNotIn('text="[ ◫ Dual ]"', panels)
+        self.assertNotIn("self.lbl_dual_target.pack(", panels)
+        self.assertIn("target_header.pack(**pack_options)", dual)
+        self.assertIn("target_header.pack_forget()", dual)
         self.assertIn("self.ruler_clean", panels)
         self.assertIn("self.cb_sel_box_gutter", panels)
         self.assertIn("self.txt_dialogue", panels)
@@ -148,6 +157,9 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn("keep = min(1000", pool_text)
         self.assertIn("self.txt_source = tk.Text(", source)
         self.assertIn("dual.populate_pool_card_source(card, box_idx)", source)
+        self.assertIn('source.pack(side="left", fill="both", expand=True, before=target)', dual)
+        self.assertIn('source.pack_forget()', dual)
+        self.assertIn('raw_widget = getattr(app, "txt_raw_text", None)', dual)
         self.assertIn('getattr(app, "_as_card_pool", ())', dual)
         self.assertNotIn("_AllScriptPoolCard(", dual, "Dual must not create a second card tree")
         self.assertNotIn("_AllScriptBox0Card(", dual)
@@ -158,6 +170,53 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         focus = _method(tree, "AllScriptViewMixin", "_focus_continuous_box")
         focus_source = ast.get_source_segment(source, focus) or ""
         self.assertIn("dual.refresh_source()", focus_source)
+
+    def test_full_theme_preset_switch_applies_non_swatch_palette_keys(self) -> None:
+        from ui.theme_utils import THEME_PRESETS
+
+        class FakeVar:
+            def __init__(self, value):
+                self.value = value
+
+            def get(self):
+                return self.value
+
+            def set(self, value):
+                self.value = value
+
+        light = dict(THEME_PRESETS["Misora Purple & White"])
+        dark = dict(THEME_PRESETS["Misora Classic (Dark)"])
+        app = SimpleNamespace(
+            theme=dict(light),
+            prefs={},
+            _shift_hex=lambda color, _amount: color,
+            _apply_theme_and_fonts_live=lambda **_kwargs: None,
+        )
+        modal = object.__new__(OptionsSettingsModal)
+        modal.app = app
+        modal.theme_presets = dict(THEME_PRESETS)
+        modal._pending_base_theme = None
+        modal._closing = False
+        modal._color_buttons = {}
+        modal._appearance_vars = {
+            "preset": FakeVar("Misora Classic (Dark)"),
+            "font_family": FakeVar("Global (Nunito Bold)"),
+            "dialogue_font_size": FakeVar("11"),
+            "raw_font_size": FakeVar("9"),
+            "ui_font_size": FakeVar("9"),
+        }
+        modal._color_vars = {
+            key: FakeVar(light[key]) for key in APPEARANCE_COLORS
+        }
+        modal._update_preview_sample = lambda: None
+
+        modal._apply_preset_to_vars()
+        modal._apply_appearance(save=False)
+
+        for key in ("bg_dark", "fg_muted", "highlight_bg", "border"):
+            with self.subTest(theme_key=key):
+                self.assertEqual(app.theme[key], dark[key])
+        self.assertEqual(app.theme["bg_panel"], dark["bg_panel"])
 
     def test_options_modal_has_four_categories_and_tears_down_traces(self) -> None:
         self.assertEqual(
@@ -187,7 +246,14 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             "↗ Pop-out Debug Console",
         ):
             self.assertIn(label, modal)
-        self.assertNotIn("AI Prompt", modal)
+        for command_label in (
+            "Open Redirected Resources Folder", "Open Misora Program Folder",
+            "Register .unity3d Association (Current User)...",
+            "Configure AI / LLM Prompt Header...", "Apply Translation from Clipboard...",
+            "Copy AI Translation Prompt", "Drag & Drop Safety Settings...",
+            "Set / Change Editor Program...", "Clear Editor Selection", "External Editor:",
+        ):
+            self.assertIn(command_label, modal)
         self.assertNotIn("Offline Plugins", modal)
         self.assertIn("controller.open_popout(master=app)", modal)
         self.assertIn('variable.trace_remove("write", trace_id)', modal)

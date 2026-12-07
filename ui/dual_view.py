@@ -125,6 +125,8 @@ class DualViewController:
         app = self.app
         if app is None or self.destroyed:
             return
+        if int(width or 0) <= 1:
+            return
         narrow = int(width or 0) < self.MIN_WIDTH
         button = getattr(app, "btn_dual_view", None)
         if button is not None:
@@ -186,6 +188,24 @@ class DualViewController:
                 except Exception:
                     pass
         self.active = enabled
+        target_header = getattr(app, "lbl_dual_target", None)
+        if target_header is not None:
+            try:
+                if enabled:
+                    target_frame = getattr(app, "dual_target_frame", self.target_frame)
+                    first_packed = next(
+                        (child for child in target_frame.winfo_children()
+                         if child is not target_header and child.winfo_manager() == "pack"),
+                        None,
+                    )
+                    pack_options = {"fill": "x", "padx": 8, "pady": (4, 0)}
+                    if first_packed is not None:
+                        pack_options["before"] = first_packed
+                    target_header.pack(**pack_options)
+                else:
+                    target_header.pack_forget()
+            except Exception:
+                pass
         if enabled:
             self._hide_raw_tab()
             self.refresh_source()
@@ -374,16 +394,34 @@ class DualViewController:
         )
         try:
             theme = app.theme
+            raw_widget = getattr(app, "txt_raw_text", None)
+            if raw_widget is not None and raw_widget.winfo_exists():
+                source_bg = raw_widget.cget("bg")
+                source_fg = raw_widget.cget("fg")
+            else:
+                source_bg = theme["bg_editor"]
+                source_fg = best_contrast_fg(source_bg, theme["fg_text"], "#ffffff")
             source.configure(
                 state="normal",
-                bg=getattr(card, "_dual_source_bg", theme["bg_editor"]),
-                fg=getattr(card, "_dual_source_fg", best_contrast_fg(theme["bg_editor"], theme["fg_text"], "#ffffff")),
+                bg=source_bg,
+                fg=source_fg,
                 font=app._get_dialogue_font_tuple(app.dialogue_font_size),
                 wrap="none",
             )
             source.delete("1.0", "end")
             source.insert("1.0", text)
             source.configure(state="disabled")
+            all_script = bool(
+                getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)()
+            )
+            target = getattr(card, "txt_body", None)
+            if target is not None:
+                if self.active and all_script:
+                    source.pack(side="left", fill="both", expand=True, before=target)
+                    target.pack_configure(side="left", fill="both", expand=True)
+                else:
+                    source.pack_forget()
+                    target.pack_configure(side="top", fill="both", expand=True)
         except Exception:
             pass
 

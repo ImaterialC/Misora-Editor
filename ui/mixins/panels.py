@@ -409,7 +409,7 @@ class PanelsMixin:
 
         self.btn_dual_view = tk.Button(
             header_left,
-            text="[ ◫ Dual ]",
+            text="◫ Dual",
             font=("Segoe UI", 9, "bold"),
             bg=t["bg_panel"],
             fg=t["fg_text"],
@@ -1310,7 +1310,7 @@ class PanelsMixin:
             ),
             "label",
         )
-        self.lbl_dual_target.pack(fill="x", padx=8, pady=(4, 0))
+        # DualViewController packs this label only while Dual View is active.
 
         # Pixel-Calibrated Horizontal Ruler for Clean View (S17 / BUG-40, FEAT-09)
         self.ruler_clean = tk.Canvas(

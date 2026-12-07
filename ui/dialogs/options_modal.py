@@ -71,6 +71,7 @@ class OptionsSettingsModal:
         self._live_preview_started = False
         self._original_prefs = dict(app.prefs)
         self._original_theme = dict(app.theme)
+        self._pending_base_theme: Optional[dict[str, Any]] = None
         self._default = resolve_legacy_symbol("DEFAULT_PREFS", _default_prefs())
 
         root = self.window
@@ -204,7 +205,7 @@ class OptionsSettingsModal:
         preset_combo = ttk.Combobox(
             preset_row,
             textvariable=self._appearance_vars["preset"],
-            values=tuple(THEME_PRESETS.keys()) + ("Custom",),
+            values=tuple(self.theme_presets.keys()) + ("Custom",),
             state="readonly",
             width=30,
         )
@@ -321,6 +322,7 @@ class OptionsSettingsModal:
     def _apply_preset_to_vars(self) -> None:
         name = self._appearance_vars["preset"].get()
         preset = self.theme_presets.get(name)
+        self._pending_base_theme = dict(preset) if preset else None
         if preset:
             for key, variable in self._color_vars.items():
                 if key in preset:
@@ -347,7 +349,7 @@ class OptionsSettingsModal:
 
     def _active_preset_for_values(self) -> str:
         values = {key: var.get().lower() for key, var in self._color_vars.items()}
-        for name, preset in THEME_PRESETS.items():
+        for name, preset in self.theme_presets.items():
             if all(str(preset.get(key, "")).lower() == value for key, value in values.items()):
                 return name
         return "Custom"
@@ -429,6 +431,8 @@ class OptionsSettingsModal:
             return
         prefs, colors = self._collect_appearance()
         app.prefs.update(prefs)
+        if self._pending_base_theme:
+            app.theme.update(self._pending_base_theme)
         for key, value in colors.items():
             app.theme[key] = value
         if "misora_pink" in colors:
@@ -449,6 +453,7 @@ class OptionsSettingsModal:
     def reset_defaults(self) -> None:
         defaults = dict(self._default)
         theme = dict(defaults.get("theme", self.theme_presets.get("Misora Purple & White", {})))
+        self._pending_base_theme = dict(theme)
         self._appearance_vars["preset"].set("Misora Purple & White")
         self._appearance_vars["font_family"].set(self._display_font_name(str(defaults.get("dialogue_font_family", PRESET_GLOBAL))))
         for key in ("dialogue_font_size", "raw_font_size", "ui_font_size"):
@@ -541,6 +546,18 @@ class OptionsSettingsModal:
             parent, text="Open Backups Folder",
             command=lambda: app.on_open_backups_folder(),
         ).pack(anchor="w", pady=2)
+        ttk.Button(
+            parent, text="Open Redirected Resources Folder",
+            command=app.on_open_redirected_resources_folder,
+        ).pack(anchor="w", pady=2)
+        ttk.Button(
+            parent, text="Open Misora Program Folder",
+            command=app.on_open_program_folder,
+        ).pack(anchor="w", pady=2)
+        ttk.Button(
+            parent, text="Register .unity3d Association (Current User)...",
+            command=app.on_register_unity3d_association,
+        ).pack(anchor="w", pady=2)
 
     def _path_row(self, parent: tk.Widget, label: str, value: Any) -> None:
         app = self.app
@@ -561,6 +578,9 @@ class OptionsSettingsModal:
         ttk.Button(parent, text="Open MTL Drawer", command=lambda: app._open_side_drawer("mtl")).pack(anchor="w", pady=4)
         ttk.Button(parent, text="Configure MTL Sources & Keys...", command=app.on_open_mtl_settings).pack(anchor="w", pady=4)
         ttk.Button(parent, text="XUAT Cleanup & Archive Settings...", command=app._on_xuat_cleanup_settings_dialog).pack(anchor="w", pady=4)
+        ttk.Button(parent, text="Configure AI / LLM Prompt Header...", command=app.on_open_ai_prompt_settings).pack(anchor="w", pady=4)
+        ttk.Button(parent, text="Apply Translation from Clipboard...", command=app.on_apply_translation_clipboard).pack(anchor="w", pady=4)
+        ttk.Button(parent, text="Copy AI Translation Prompt", command=app.on_copy_ai_prompt).pack(anchor="w", pady=4)
         ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
         tk.Label(parent, text="Enabled MTL Engines", bg=app.theme["bg_panel"], fg=app.theme["fg_text"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
         for name, variable in getattr(app, "_mtl_drawer_engine_vars", {}).items():
@@ -607,6 +627,25 @@ class OptionsSettingsModal:
             controls, text="↗ Pop-out Debug Console",
             command=self._popout_debug_console,
         ).pack(side="right")
+        ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
+        ttk.Button(
+            parent, text="Drag & Drop Safety Settings...",
+            command=app._on_dnd_settings_dialog,
+        ).pack(anchor="w", pady=3)
+        editor_path = getattr(app, "external_editor_path", None)
+        editor_label = Path(editor_path).name if editor_path else "(None - default)"
+        tk.Label(
+            parent, text=f"External Editor: {editor_label}",
+            bg=app.theme["bg_panel"], fg=app.theme["fg_muted"], anchor="w",
+        ).pack(anchor="w", pady=(6, 2))
+        ttk.Button(
+            parent, text="Set / Change Editor Program...",
+            command=app.on_set_external_editor,
+        ).pack(anchor="w", pady=2)
+        ttk.Button(
+            parent, text="Clear Editor Selection",
+            command=app.on_clear_external_editor,
+        ).pack(anchor="w", pady=2)
 
     def _popout_debug_console(self) -> Any:
         app = self.app
