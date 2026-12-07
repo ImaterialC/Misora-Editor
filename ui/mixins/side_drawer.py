@@ -345,7 +345,11 @@ class SideDrawerMixin:
                 except Exception:
                     pass
         from ui.dialogs.options_modal import OptionsSettingsModal
-        modal = OptionsSettingsModal(self, category)
+        modal = OptionsSettingsModal(
+            self,
+            category,
+            theme_presets=getattr(self, "_options_theme_presets", None),
+        )
         self._options_modal = modal
         return modal
 

@@ -6,7 +6,7 @@ from tkinter import ttk
 from typing import Any, Optional
 
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
-from ui.theme_utils import best_contrast_fg
+from ui.theme_utils import THEME_PRESETS, best_contrast_fg
 from ui.widgets import create_tooltip
 
 _DEFAULT_DEBUG_LOG_PATH = Path(__file__).resolve().parents[2] / "misora_debug.log"
@@ -207,6 +207,7 @@ class ChromeMixin:
 
     def _build_menu(self) -> None:
         _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        self._options_theme_presets = resolve_legacy_symbol("THEME_PRESETS", THEME_PRESETS)
         t = self.theme
         panel_fg = _legacy_best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
         accent_fg = _legacy_best_contrast_fg(t["misora_pink"])

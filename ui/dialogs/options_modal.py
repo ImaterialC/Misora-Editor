@@ -38,8 +38,16 @@ def _default_prefs() -> dict[str, Any]:
 class OptionsSettingsModal:
     """Own one Toplevel and its variables/traces; close() severs every app reference."""
 
-    def __init__(self, app: Any, category: str = "appearance") -> None:
+    def __init__(
+        self,
+        app: Any,
+        category: str = "appearance",
+        theme_presets: Optional[dict[str, Any]] = None,
+    ) -> None:
         self.app: Optional[Any] = app
+        self.theme_presets = dict(
+            theme_presets or resolve_legacy_symbol("THEME_PRESETS", THEME_PRESETS)
+        )
         self.window: Optional[tk.Toplevel] = tk.Toplevel(app)
         self.window.title("Options & Settings")
         self.window.transient(app)
@@ -288,14 +296,14 @@ class OptionsSettingsModal:
         if app is None:
             return "Custom"
         current = {key: app.theme.get(key) for key in APPEARANCE_COLORS}
-        for name, preset in THEME_PRESETS.items():
+        for name, preset in self.theme_presets.items()
             if all(preset.get(key) == value for key, value in current.items()):
                 return name
         return "Custom"
 
     def _apply_preset_to_vars(self) -> None:
         name = self._appearance_vars["preset"].get()
-        preset = THEME_PRESETS.get(name)
+        preset = self.theme_presets.get(name)
         if preset:
             for key, variable in self._color_vars.items():
                 if key in preset:
@@ -423,7 +431,7 @@ class OptionsSettingsModal:
 
     def reset_defaults(self) -> None:
         defaults = dict(self._default)
-        theme = dict(defaults.get("theme", THEME_PRESETS.get("Misora Purple & White", {})))
+        theme = dict(defaults.get("theme", self.theme_presets.get("Misora Purple & White", {})))
         self._appearance_vars["preset"].set("Misora Purple & White")
         self._appearance_vars["font_family"].set(self._display_font_name(str(defaults.get("dialogue_font_family", PRESET_GLOBAL))))
         for key in ("dialogue_font_size", "raw_font_size", "ui_font_size"):

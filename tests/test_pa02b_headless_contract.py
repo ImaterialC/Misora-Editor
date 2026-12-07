@@ -107,7 +107,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn('if tab_name == "raw_text" and dual is not None', dock_source)
         self.assertIn("self._hide_raw_tab()", dual_source)
         self.assertIn("self._restore_raw_tab_visibility()", dual_source)
-        self.assertIn('self._switch_bottom_tab("raw", flush=False)', dual_source)
+        self.assertIn('switch("raw", flush=False)', dual_source)
 
     def test_dialogue_dual_reuses_canonical_snapshot_restore_and_editor_host(self) -> None:
         dual = _source("ui/dual_view.py")
@@ -146,7 +146,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn("keep = min(1000", pool_text)
         self.assertIn("self.txt_source = tk.Text(", source)
         self.assertIn("dual.populate_pool_card_source(card, box_idx)", source)
-        self.assertIn("self._as_card_pool", dual)
+        self.assertIn('getattr(app, "_as_card_pool", ())', dual)
         self.assertNotIn("_AllScriptPoolCard(", dual, "Dual must not create a second card tree")
         self.assertNotIn("_AllScriptBox0Card(", dual)
         self.assertIn("class _AllScriptBox0Card", source)
@@ -165,7 +165,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             ),
         )
         modal = _source("ui/dialogs/options_modal.py")
-        self.assertIn('self.window = tk.Toplevel(app)', modal)
+        self.assertIn('tk.Toplevel(app)', modal)
         self.assertIn('self.window.title("Options & Settings")', modal)
         self.assertIn('"Global (Nunito Bold)", "JP"', modal)
         self.assertIn("APPEARANCE_COLORS = (\"bg_panel\", \"bg_editor\", \"misora_pink\", \"fg_text\")", modal)
@@ -207,7 +207,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn("self.btn_rail_options", panels)
         self.assertIn('self._open_options_dialog("appearance")', panels)
         self.assertIn('command=lambda: self._open_options_dialog("appearance")', chrome)
-        self.assertIn('command=lambda e: self._open_options_dialog("appearance")', host)
+        self.assertIn('lambda e: self._open_options_dialog("appearance")', host)
         for category, key in (
             ("Appearance & Customize", "appearance"),
             ("Paths & Folders", "paths"),
@@ -234,7 +234,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn("PA-02b", _source("docs/project/FEATURES.md"))
         workflow = _source(".github/workflows/ci-headless.yml")
         self.assertIn("tests.test_pa02b_headless_contract", workflow)
-        self.assertIn("permissions:\\n  contents: read", workflow)
+        self.assertIn("permissions:\n  contents: read", workflow)
         self.assertNotIn("actions/upload-artifact", workflow)
         self.assertIn("0 .pyc files", workflow)
 

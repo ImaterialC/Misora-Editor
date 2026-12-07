@@ -585,10 +585,21 @@ class TestPA02aStaticContracts(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom):
                     self.assertNotEqual((node.module or "").split(".")[0], "misora", path.name)
 
-    def test_pa02b_implementation_files_are_not_added_by_pa02a(self):
+    def test_pa02b_implementation_files_follow_the_separate_governance_gate(self):
         root = Path(__file__).resolve().parent.parent
-        self.assertFalse((root / "ui/dual_view.py").exists())
-        self.assertFalse((root / "ui/dialogs/options_modal.py").exists())
+        features = (root / "docs/project/FEATURES.md").read_text(encoding="utf-8")
+        go_recorded = (
+            "**PA-02b**" in features
+            and "`PROJECT-LEAD-GO` · Issue #31 comment 7471963528" in features
+        )
+        dual_view = root / "ui/dual_view.py"
+        options_modal = root / "ui/dialogs/options_modal.py"
+        if go_recorded:
+            self.assertTrue(dual_view.is_file())
+            self.assertTrue(options_modal.is_file())
+        else:
+            self.assertFalse(dual_view.exists())
+            self.assertFalse(options_modal.exists())
 
 
 if __name__ == "__main__":
