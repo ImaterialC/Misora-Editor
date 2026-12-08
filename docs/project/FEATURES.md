@@ -6,6 +6,8 @@
 ## Package A follow-ons (parked)
 `PA-03..PA-06` remain frozen and unauthorized. `PA-03` charter & pre-audit is the next planning candidate only; implementation requires a separate charter and explicit Project Lead GO.
 
+Historical governance pointer (not an active/deferred proposal): **PA-02b** was authorized by `PROJECT-LEAD-GO` · Issue #31 comment 7471963528 and is completed; see [MILESTONES.md](MILESTONES.md).
+
 
 ## Active proposals
 
