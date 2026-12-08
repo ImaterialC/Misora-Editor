@@ -1,26 +1,16 @@
 # Misora — Architecture & Module Ownership Map
 
-**Baseline:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal `1.4.15.38`.
+**Baseline:** `main@39cb2bbe1275cc198f7200b423af23127ced5e2c` · internal `1.4.15.38`.
 **Purpose:** answer "where does this behavior belong?" This is a routing map, not a replacement for reading source. Verify current definitions and callers before editing.
 
 ## Runtime composition
 
 - Entry point: `misora.py`. It owns the application host and constructs `MisoraApp`.
 - Exactly one `tk.Tk()` root exists: `MisoraApp`. Dialogs are parented `Toplevel` windows.
-- Current class order:
+- Current class declaration in `misora.py` (verbatim MRO order):
   ```python
-  class MisoraApp(
-      ChromeMixin,
-      PanelsMixin,
-      SideDrawerMixin,
-      SpeakerAutocompleteMixin,
-      AllScriptViewMixin,
-      ShellIntegrationMixin,
-      MtlDrawerMixin,
-      SearchReplaceMixin,
-      tk.Tk,
-  ):
-      ...
+class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, ShellIntegrationMixin, MtlDrawerMixin, SearchReplaceMixin, tk.Tk):
+    ...
   ```
 - Keep this order stable unless a scoped architecture change explicitly updates the MRO and its regression tests. Mixin order affects method resolution.
 
@@ -30,11 +20,18 @@
 |---|---|---|
 | Application host | `misora.py` | `MisoraApp`, root lifecycle, app wiring, command routing, remaining document/edit kernels, undo orchestration, save/inject flows, host-owned compatibility symbols |
 | Core engine | `core/` | Story AST and record identity, binary bundle IO, search engine, CSIF codec, workspace persistence, undo journal, XUAT synchronization/index/cleanup, MTL engine, encoding, security, logging, word wrap |
+| Tier-1 Raw Text snapshot | `core/raw_text_snapshot.py` | Immutable per-open-document Actor/segmented Dialogue snapshot and fail-closed structural remapping; in-memory only, never serialized |
+| Early boot guard | `core/boot_guard.py` | Pure-stdlib null-stream protection and pre-Tk crash logging for windowless Python launches |
 | UI foundations | `ui/geometry.py`, `ui/theme_utils.py` | Display/DPI geometry, monitor work areas, theme palettes and WCAG contrast helpers |
 | UI widgets | `ui/widgets.py` | ToolTip, color picker, progress-task objects/manager, tooltip factory |
 | Common dialogs | `ui/dialogs/common.py` | Shared modal-grab helper, project diff, support, script-paste preview, auto-word-wrap dialogs |
 | MTL dialogs | `ui/dialogs/mtl.py` | MTL settings, AI prompt settings, translator assistant, batch translation dialogs |
 | XUAT dialogs | `ui/dialogs/xuat.py` | Import-from-XUAT and XUAT cleanup dialogs plus their scan snapshots |
+| PA-01 layout helpers | `ui/pa01_layout.py` | Pure responsive ribbon/header/footer and snap-panel layout helpers |
+| Bottom Dock | `ui/mixins/bottom_dock.py` | Four-tab Raw Commands / Raw Text / Quick Edit / Log dock, restore action and dock lifecycle |
+| Dual View | `ui/dual_view.py` | Adaptive Dialogue and virtualized All Script source/translation split presentation; reuses the bounded card pool |
+| Debug Console / Log | `ui/dialogs/debug_console.py` | Single poller and detachable Log views |
+| Options & Settings | `ui/dialogs/options_modal.py` | Single four-category settings modal; Right-Drawer Customize is retired, with a thin legacy `"customize"` redirect shim retained until PA-03 |
 | UI compatibility seam | `ui/legacy_seam.py` | Call-time lookup of host symbols/callables so extracted modules can preserve old `misora.*` monkey-patch behavior without a module-scope import cycle |
 | Assets | `assets/` | Icons, splash, preview frames, visual assets |
 | Tests | `tests/` | Unit, serialization, lifecycle, UI integration, stabilization and MOD extraction regression suites |
@@ -58,7 +55,7 @@
 | 12 | `ui/mixins/mtl_drawer.py` | Docked MTL Drawer presentation, cache, scratchpad and UI-thread queue polling |
 | 13 | `ui/mixins/search_replace.py` | Find/Replace UI, scope resolution, search worker/queue, results/navigation and compiled replacement transform |
 
-The MOD sequence is complete and merged. PR and version references are in [MILESTONES.md](../project/MILESTONES.md). Detailed historical extraction notes are in the corresponding PRs / `CHANGELOG.md`; do not load all of them for ordinary coding.
+The MOD sequence is complete and merged; PA-01, PA-02a and PA-02b are also merged. The PA-02 Right-Drawer Customize surface is retired; only the thin legacy redirect shim remains through PA-03. PR and version references are in [MILESTONES.md](../project/MILESTONES.md). Detailed historical extraction notes are in the corresponding PRs / `CHANGELOG.md`; do not load all of them for ordinary coding.
 
 ## Compatibility and dependency rules
 

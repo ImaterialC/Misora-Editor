@@ -1,15 +1,33 @@
 # Misora — Technical Specification & Invariants
 
-**Applies to:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal code baseline `1.4.15.38`.
+**Applies to:** `main@39cb2bbe1275cc198f7200b423af23127ced5e2c` · internal code baseline `1.4.15.38`.
 **Purpose:** current runtime/data contracts only. No issue backlog, milestone log, or research transcript.
 **Authority:** verify implementation in working-tree source and tests before modifying; binding exceptions/waivers live in [DECISIONS.md](../project/DECISIONS.md). Module ownership lives in [ARCHITECTURE.md](../architecture/ARCHITECTURE.md).
 
 ## Runtime and UI process
 - Python 3.12; Windows desktop application; Tkinter.
 - Exactly one `tk.Tk()` root (`MisoraApp`). Dialogs and splash use `Toplevel(parent=...)`; no secondary root or process.
-- Current `MisoraApp` MRO composes the eight UI mixins before `tk.Tk`; preserve order. See the Architecture Map for the exact order and package ownership.
+- Current `MisoraApp` MRO composes nine UI mixins before `tk.Tk`, in the live order recorded verbatim in the Architecture Map; preserve that order.
 - Tk variables specify `master=`; check widget existence before operations. Runtime DPI awareness is not changed dynamically.
 - Canonical splash/icon modules: `assets/splash.py`, `assets/icon.py`.
+
+### Windowless launch and early boot (DEC-05)
+- The default Windows GUI launcher is `misora.bat` and prefers windowless `pyw -3.12` (with versioned `pyw` / `pythonw` fallbacks); the diagnostic `misora_console.bat` remains console-attached and passes `--console`.
+- Before importing Tk or application modules, `misora.py` loads `core/boot_guard.py` directly. The pure-stdlib guard replaces a missing stdout with `os.devnull`, a missing stderr with an append-only `misora_boot_crash.log` stream, and installs an early exception hook to preserve pre-Tk startup failures. Keep Python 3.12 as the preferred runtime.
+
+## Raw Text Tier 1 snapshot and restore
+- Each opened document may retain an immutable `RawTextLoadSnapshot` in memory (`core/raw_text_snapshot.py`) containing original Actor and segmented Dialogue values. It is ephemeral open-document state: **never serialize it to disk**.
+- Structural remapping is conservative and fail-closed: preserve direct index mapping only for unchanged ordered structure; otherwise resolve unique structural matches and mark unmatched, ambiguous, or colliding mappings non-restorable. Never guess by ordinal when structure has changed.
+- `transform_raw_text()` is a render-only transform hook (including the optional MeCab adapter); it must not mutate the captured snapshot, StoryDocument, or serialized text.
+- Restore is disabled for Box 0. For a uniquely resolved Dialogue Box, restore uses the canonical `_apply_delta` path with one undoable `BoxSnapshotReplaceDelta`; a modified/dirty box requires explicit confirmation before replacement.
+
+## Widget ownership and adaptive UI
+- `MisoraApp._widget_owners` structurally stamps the `dialogue`, `box0`, `quick_edit`, and `speaker` widgets with their owning document/box/file identity. Commit/flush paths require the current widget owner to match the active target; stale widget contents must not flush into another file or box during `refresh_ui=False` multi-open, startup `_deferred_restore`, or project/workspace restore.
+- Adaptive Dual View (`ui/dual_view.py`) reuses the bounded 1,000-card `_AllScriptPoolCard` / `_AllScriptBox0Card` pool instead of creating a parallel All Script card tree. Box 0 Dual wraps source text with `wrap="word"`; Box 0 Preview remains forced OFF/disabled under DEF-04.
+- Pixel-ruler alignment is coalesced through `_schedule_pixel_ruler_redraw()`. Dual automatically collapses and disables its toggle below 760px; it can be re-enabled when the window is wide enough.
+- One `OptionsSettingsModal` owns the four categories `Appearance & Customize`, `Paths & Folders`, `MTL & XUAT Settings`, and `Log`. The Right-Drawer Customize tab is retired; a thin legacy `"customize"` redirect shim remains until PA-03.
+- `ToolTip.on_destroy()` cancels its timer, unbinds registered widget callbacks, clears the widget's `_tooltip` backlink, and drops its widget reference to break the widget/tooltip cycle.
+
 
 ## Story model and identity
 - `StoryDocument.records` is authoritative; `Box` is a projection; `Seg.record` references its source `Record`.

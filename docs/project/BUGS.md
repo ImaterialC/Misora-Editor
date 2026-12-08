@@ -1,13 +1,13 @@
 # Active Bug Ledger
 
-**Snapshot:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal `1.4.15.38` · 2026-12-05.
+**Snapshot:** `main@39cb2bbe1275cc198f7200b423af23127ced5e2c` · internal `1.4.15.38` · 2026-12-08.
 **Scope:** defects/regressions only. Feature requests are in [FEATURES.md](FEATURES.md); manual-only validation is in [MANUAL_QA.md](MANUAL_QA.md).
 
 ## Active defects and reports
 
 | ID | Priority | Evidence | State | Defect / next evidence |
 |---|---|---|---|---|
-| **T-08b** | P2 | `CONFIRMED` + `PARTIAL-QA` (recorded during STAB-W2-03) | **ACTIVE** | Snapped half-screen layout can overflow at approximately 960px / 768px with 125% DPI. On the recorded Windows 11, two-monitor run, M-3/M-4/M-5 passed; M-1/M-2 did not pass because the top header/ribbon still overflowed. The proposed T-08 ribbon redesign is the documented dependency. Close only after the approved fix is implemented and M-1..M-2 pass on the target environment. See [FEATURES.md](FEATURES.md#active-proposals). |
+| **T-08b** | P2 | `CONFIRMED` + `PARTIAL-QA` (recorded during STAB-W2-03) | **ACTIVE** | PA-01 (PR #30) and PA-02b (PR #33) shipped responsive narrow/snap-half fixes for the 960px / 768px cases at 125% DPI, with a 620x560 minimum window. Keep ACTIVE: M-1/M-2 still await formal Project Lead sign-off; do not archive to `ISSUE_HISTORY.md` until that sign-off is recorded. See [MANUAL_QA.md](MANUAL_QA.md). |
 | **T-16** | P2 | `REPORTED` + `NEEDS-REPRO`; source audit was `NOT-FOUND` | **ACTIVE — REPRO NEEDED** | Intermittent low-character-count XUAT information popup reportedly appears during Save. Read-only audits of the recorded `v1.4.15.11` and `v1.4.15.17` baselines found no such popup in the inspected Save/sync paths. No fix was made because the report was not located in source. Request a screenshot, exact popup text, and matching `misora_debug.log` excerpt before changing code. |
 
 ## Closure policy
