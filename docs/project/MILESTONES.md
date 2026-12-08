@@ -1,6 +1,6 @@
 # Completed Milestones
 
-**Current baseline:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal code `1.4.15.38` · 2026-12-05.
+**Current baseline:** `main@39cb2bbe1275cc198f7200b423af23127ced5e2c` · internal code `1.4.15.38` · 2026-12-08.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
 
 ## DEF-10 — UI modular decomposition
@@ -26,6 +26,20 @@
 ### MOD-13 verification snapshot
 
 Windows 11 / Python 3.12.10 targeted verification recorded: **196/196 PASS** across 30 suites, 0 skip / 0 fail / 0 error. Test discovery reported 713 cases. This is a targeted gate, not a claim that a single full-suite run passed all 713 tests. See [PR #17](https://github.com/ImaterialC/Misora-Editor/pull/17) and the current [Project State](../../PROJECT_STATE.md).
+
+## Package A UI/UX slices (PA-01..PA-02b)
+
+All three sequential UI/UX slices are merged into `main`. Package A completion does not authorize PA-03..PA-06; Feature Freeze remains active.
+
+| Slice | Merged PR / commit | Completed scope |
+|---|---|---|
+| PA-01 | [PR #30](https://github.com/ImaterialC/Misora-Editor/pull/30) · `7381d12df0daa25cc6d9737675600c3921a655bb` | Six-item menu, four-row editor, adaptive ribbon and snap rails, Select Box fallback, and responsive layout helpers in `ui/pa01_layout.py`. |
+| PA-02a | [PR #32](https://github.com/ImaterialC/Misora-Editor/pull/32) · `6cb8cd38f1afafae237a0e64bdd58af804d01349` | Tier-1 in-memory Raw Text snapshot (`core/raw_text_snapshot.py`), render-only MeCab transform hook, `core/boot_guard.py` / windowless `pyw -3.12` launch and `misora_console.bat`, four-tab Bottom Dock (`ui/mixins/bottom_dock.py`) and Debug Console (`ui/dialogs/debug_console.py`), undoable restore. |
+| PA-02b | [PR #33](https://github.com/ImaterialC/Misora-Editor/pull/33) · `39cb2bbe1275cc198f7200b423af23127ced5e2c` | Adaptive Dual View (`ui/dual_view.py`), centralized Options & Settings (`ui/dialogs/options_modal.py`), Right-Drawer Customize retirement with a thin legacy redirect shim through PA-03, ToolTip teardown, and the P0 `_widget_owners` stale-flush/data-safety fix. Issue #31 closed as completed (closure comment #7514478350). |
+
+### Package A hosted CI verification
+GitHub Actions run [#48041403912](https://github.com/ImaterialC/Misora-Editor/actions/runs/48041403912): `ci-headless.yml` ran exactly **31 headless suites / 236 tests**. Both `ubuntu-latest` and `windows-latest` (Python 3.12) passed `236/236`; N-4 symbol-index parity was `CHECK PASS`; pre-/post-run hygiene found `0 .pyc` files.
+
 
 ## Post-modularization stabilization bugfixes (`BUGFIX-W1A..W3B`, `1.4.15.33..1.4.15.38`)
 
