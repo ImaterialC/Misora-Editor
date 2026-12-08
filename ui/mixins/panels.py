@@ -14,6 +14,8 @@ from ui.pa01_layout import (
     get_pa01_box_cluster_palette,
     load_pa01_icon,
     select_active_editor_text,
+    sync_dialogue_select_checkbox_icons,
+    sync_edit_ribbon_visibility,
     sync_pa01_box_select_toggle,
     sync_pa01_header_grid,
     sync_pa01_nav_capsule,
@@ -284,12 +286,12 @@ class PanelsMixin:
         self.btn_rail_ai.pack(fill="x", pady=1)
         self.btn_rail_glossary = ttk.Button(self.right_rail, text="文", style="Small.TButton", width=2, command=lambda: (self._set_left_panel_visible(False), self._toggle_side_drawer("glossary")))
         self.btn_rail_glossary.pack(fill="x", pady=1)
-        self.btn_rail_customize = ttk.Button(self.right_rail, text="⚙", style="Small.TButton", width=2, command=lambda: (self._set_left_panel_visible(False), self._toggle_side_drawer("customize")))
-        self.btn_rail_customize.pack(fill="x", pady=1)
+        self.btn_rail_options = ttk.Button(self.right_rail, text="⚙", style="Small.TButton", width=2, command=lambda: (self._set_left_panel_visible(False), self._open_options_dialog("appearance")))
+        self.btn_rail_options.pack(fill="x", pady=1)
         _legacy_create_tooltip(self.btn_rail_mtl, "MTL Drawer")
         _legacy_create_tooltip(self.btn_rail_ai, "AI Prompt Settings")
         _legacy_create_tooltip(self.btn_rail_glossary, "NGUI Glossary")
-        _legacy_create_tooltip(self.btn_rail_customize, "Appearance / Customize")
+        _legacy_create_tooltip(self.btn_rail_options, "Options & Settings — Appearance & Customize (Ctrl+,)", delay_ms=350)
         self.v_paned.pack(side="left", fill="both", expand=True)
 
         # TOP VIEW: Game Display View (Page-by-Page OR Continuous Dialog Stream)
@@ -406,6 +408,30 @@ class PanelsMixin:
         self.var_preview_compiled.trace_add("write", lambda *_: sync_pa01_preview_button(self))
         sync_pa01_preview_button(self)
         _legacy_create_tooltip(self.cb_compiled, "Toggle Compiled Attribute Preview (read-only)")
+
+        self.btn_dual_view = tk.Button(
+            header_left,
+            text="◫ Dual",
+            font=("Segoe UI", 9, "bold"),
+            bg=t["bg_panel"],
+            fg=t["fg_text"],
+            activebackground=t["highlight_bg"],
+            activeforeground=t["fg_text"],
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            padx=6,
+            pady=5,
+            cursor="hand2",
+            command=lambda: getattr(self, "_dual_view_controller", None) and self._dual_view_controller.toggle(),
+        )
+        self.btn_dual_view.pack(side="left", fill="y", padx=(2, 0))
+        self.btn_dual_view._pa01_pady = 5
+        _legacy_create_tooltip(
+            self.btn_dual_view,
+            "Dual View — Compare original source and translated Dialogue Box side by side",
+            delay_ms=350,
+        )
 
         self.nav_capsule = self._tag_role(
             tk.Frame(header_center, bg=t["bg_editor"], bd=1, relief="solid", highlightthickness=0),
@@ -1168,6 +1194,9 @@ class PanelsMixin:
         self.btn_ribbon_redo._pa01_compact_label = "↷"
         _legacy_create_tooltip(self.btn_ribbon_redo, "Redo (Ctrl+Y)")
 
+        # Hide Row 3 (Edit Ribbon) if View > Toggle Edit Ribbon is OFF in prefs.
+        if hasattr(self, "var_show_edit_ribbon") and not self.var_show_edit_ribbon.get():
+            sync_edit_ribbon_visibility(self, save_prefs=False)
         # Hide the entire Row 4 (including Player) when View -> NGUI Formatting Row is OFF.
         if hasattr(self, "var_show_ngui_ribbon") and not self.var_show_ngui_ribbon.get():
             self.ribbon_actions_row.pack_forget()
@@ -1265,10 +1294,32 @@ class PanelsMixin:
 
         text_container = self._tag_role(tk.Frame(self.gd_inner, bg=t["bg_panel"]), "panel")
         text_container.pack(fill="both", expand=True, padx=6, pady=(2, 10))
+        self.dual_split = tk.PanedWindow(
+            text_container, orient=tk.HORIZONTAL, bg=t["bg_panel"],
+            bd=0, relief="flat", sashwidth=4, sashrelief="flat",
+            showhandle=False, opaqueresize=True,
+        )
+        self.dual_split.pack(fill="both", expand=True)
+        self.dual_target_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
+        self.dual_source_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
+        self.dual_split.add(self.dual_target_frame, stretch="always")
+
+        self.lbl_dual_target = self._tag_role(
+            tk.Label(
+                self.dual_target_frame,
+                text="Target (Editable Translation)",
+                bg=t["bg_panel"],
+                fg=t["fg_text"],
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ),
+            "label",
+        )
+        # DualViewController packs this label only while Dual View is active.
 
         # Pixel-Calibrated Horizontal Ruler for Clean View (S17 / BUG-40, FEAT-09)
         self.ruler_clean = tk.Canvas(
-            text_container,
+            self.dual_target_frame,
             height=20,
             bg=gutter_bg,
             bd=0,
@@ -1277,16 +1328,22 @@ class PanelsMixin:
         )
         self.ruler_clean.bind("<Configure>", lambda e: (self._redraw_pixel_rulers(), sync_select_box_placement(self)))
         gutter_control_fg = _legacy_best_contrast_fg(gutter_bg, t["fg_text"], "#ffffff")
+        ico_gutter_sel = load_pa01_icon(self, "box_sel_none", bg_hex=gutter_bg, size=(14, 14))
         self.cb_sel_box_gutter = self._tag_role(
             tk.Checkbutton(
-                self.ruler_clean, text="", variable=self.var_dialogue_box_sel,
+                self.ruler_clean, text="", image=ico_gutter_sel if ico_gutter_sel is not None else "",
+                compound="none" if ico_gutter_sel is not None else "left",
+                indicatoron=False,
+                variable=self.var_dialogue_box_sel,
                 command=self._on_dialogue_box_sel_toggle, bg=gutter_bg, fg=gutter_control_fg,
                 activebackground=gutter_bg, activeforeground=gutter_control_fg,
-                disabledforeground=gutter_control_fg, selectcolor=gutter_bg, bd=0,
+                disabledforeground=gutter_control_fg, selectcolor=gutter_bg,
+                bd=0, relief="flat", overrelief="flat", offrelief="flat", highlightthickness=0,
                 padx=0, pady=0, cursor="hand2",
             ),
             "check_panel",
         )
+        self.cb_sel_box_gutter._pa01_icon_ref = ico_gutter_sel
         self._pa01_select_box_canvas_item = self.ruler_clean.create_window(
             (1, 0), window=self.cb_sel_box_gutter, anchor="nw", width=22, height=20,
         )
@@ -1299,19 +1356,27 @@ class PanelsMixin:
         self.cb_sel_box_toolbar = self.cb_sel_box_gutter
         self.cb_sel_box = self.cb_sel_box_gutter
 
-        self.selection_fallback_strip = self._tag_role(tk.Frame(text_container, bg=t["bg_panel"]), "panel")
+        self.selection_fallback_strip = self._tag_role(tk.Frame(self.dual_target_frame, bg=t["bg_panel"]), "panel")
         fallback_control_fg = _legacy_best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        ico_fallback_sel = load_pa01_icon(self, "box_sel_none", bg_hex=t["bg_panel"], size=(14, 14))
         self.cb_sel_box_fallback = self._tag_role(
             tk.Checkbutton(
                 self.selection_fallback_strip, text="",
+                image=ico_fallback_sel if ico_fallback_sel is not None else "",
+                compound="left",
+                indicatoron=False,
                 variable=self.var_dialogue_box_sel, command=self._on_dialogue_box_sel_toggle,
                 bg=t["bg_panel"], fg=fallback_control_fg, activebackground=t["bg_panel"],
                 activeforeground=fallback_control_fg, disabledforeground=fallback_control_fg,
-                selectcolor=t["bg_panel"], bd=0, padx=0, pady=0, cursor="hand2",
+                selectcolor=t["bg_panel"],
+                bd=0, relief="flat", overrelief="flat", offrelief="flat", highlightthickness=0,
+                padx=0, pady=0, cursor="hand2",
             ),
             "check_panel",
         )
+        self.cb_sel_box_fallback._pa01_icon_ref = ico_fallback_sel
         self.cb_sel_box_fallback.pack(side="left", padx=(2, 4))
+        sync_dialogue_select_checkbox_icons(self)
         _legacy_create_tooltip(
             self.cb_sel_box_fallback,
             "Select Dialogue Box — Open a story file to select the active dialogue box",
@@ -1321,7 +1386,7 @@ class PanelsMixin:
         if self.show_column_ruler:
             self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
 
-        self.clean_editor_row = tk.Frame(text_container, bg=t["bg_panel"])
+        self.clean_editor_row = tk.Frame(self.dual_target_frame, bg=t["bg_panel"])
         self.clean_editor_row.pack(fill="both", expand=True)
 
         # Horizontal Scrollbar for wrap="none" Dialogue Editor (packed bottom before side="left" children; Q-03)
@@ -1391,7 +1456,7 @@ class PanelsMixin:
 
         # Code-Drawn Game-Style Dialogue Preview (S18 / FEAT-10, NO-02, NO-12)
         self.dialogue_preview_canvas = self._tag_role(
-            tk.Canvas(text_container, bg=t["bg_panel"], highlightthickness=0, bd=0),
+            tk.Canvas(self.dual_target_frame, bg=t["bg_panel"], highlightthickness=0, bd=0),
             "panel",
         )
         self.txt_dialogue_preview = tk.Text(
@@ -1422,7 +1487,7 @@ class PanelsMixin:
         self._preview_saved_editor_state = None
 
         # Dedicated Box 0 Story Metadata Panel (Option 1)
-        self.panel_box0_metadata = self._tag_role(tk.Frame(text_container, bg=t["bg_panel"]), "panel")
+        self.panel_box0_metadata = self._tag_role(tk.Frame(self.dual_target_frame, bg=t["bg_panel"]), "panel")
 
         row_title = self._tag_role(tk.Frame(self.panel_box0_metadata, bg=t["bg_panel"]), "panel")
         row_title.pack(fill="x", padx=4, pady=3)
@@ -1561,7 +1626,7 @@ class PanelsMixin:
             highlightthickness=0,
             cursor="arrow",
         )
-        self.ruler_cont.bind("<Configure>", lambda e: self._redraw_pixel_rulers())
+        self.ruler_cont.bind("<Configure>", lambda e: self._schedule_pixel_ruler_redraw())
         if self.show_column_ruler:
             self.ruler_cont.pack(side="top", fill="x", padx=8, pady=(2, 2))
 
@@ -1724,6 +1789,19 @@ class PanelsMixin:
             _legacy_best_contrast_fg, _legacy_create_tooltip,
         )
 
+
+        # PA-02b controller is created after the Raw Text transform and Bottom Dock exist.
+        from ui.dual_view import DualViewController
+        self._dual_view_controller = DualViewController(self)
+        self.bind(
+            "<Configure>",
+            lambda event: self._dual_view_controller.on_width_changed(event.width)
+            if event.widget is self and getattr(self, "_dual_view_controller", None) is not None
+            else None,
+            add="+",
+        )
+        self.after_idle(lambda: self._dual_view_controller.on_width_changed(self.winfo_width()))
+
     def _set_ribbon_colors(self, primary_hex: str, secondary_hex: str) -> None:
         _legacy_hex_color_re = resolve_legacy_symbol("HEX_COLOR_RE", HEX_COLOR_RE)
         if _legacy_hex_color_re.match(primary_hex):
@@ -1762,11 +1840,13 @@ class PanelsMixin:
         )
 
     def _sync_preview_toggle_availability(self) -> None:
-        """Disable Preview toggle in All Script mode (U-05); keep enabled in Dialogue mode."""
+        """Disable Preview toggle in All Script mode (U-05) and on Box 0 Meta (DEF-04)."""
         is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-        if is_cont and getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+        preview_disabled = is_cont or is_box0
+        if preview_disabled and getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
-        target_state = "disabled" if is_cont else "normal"
+        target_state = "disabled" if preview_disabled else "normal"
         if hasattr(self, "cb_compiled") and self.cb_compiled.winfo_exists():
             try:
                 self.cb_compiled.config(state=target_state)
@@ -1798,6 +1878,8 @@ class PanelsMixin:
         if self.var_show_ngui_ribbon.get():
             if self.ribbon_actions_row.winfo_manager() != "pack":
                 anchor = getattr(self, "edit_toolbar_row", None)
+                if anchor is None or not anchor.winfo_exists() or anchor.winfo_manager() != "pack":
+                    anchor = getattr(self, "speaker_view_row", None)
                 if anchor is not None and anchor.winfo_exists() and anchor.winfo_manager() == "pack":
                     self.ribbon_actions_row.pack(fill="x", padx=6, pady=(0, 4), after=anchor)
                 else:

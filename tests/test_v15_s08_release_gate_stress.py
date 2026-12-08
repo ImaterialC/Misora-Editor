@@ -318,7 +318,8 @@ class TestV15S08ReleaseGateStress(unittest.TestCase):
         self.assertIsNotNone(c998)
         self.assertIsNotNone(c999)
         self.assertIn("box 999", c999.txt_body.get("1.0", "end-1c"))
-        self.assertIn("[x]", c999.lbl_sel.cget("text"))
+        self.assertTrue(bool(c999.var_selected.get()))
+        self.assertEqual(c999.lbl_sel.cget("text"), "")
         self.assertIn("🔒", c998.lbl_lock.cget("text"))
 
         self.app._on_as_scrollbar("moveto", "0.0")
@@ -329,7 +330,8 @@ class TestV15S08ReleaseGateStress(unittest.TestCase):
         self.assertIsNotNone(c0)
         self.assertIsNotNone(c1)
         self.assertIn("box 0", c0.txt_body.get("1.0", "end-1c"))
-        self.assertIn("[x]", c0.lbl_sel.cget("text"))
+        self.assertTrue(bool(c0.var_selected.get()))
+        self.assertEqual(c0.lbl_sel.cget("text"), "")
         self.assertIn("🔒", c1.lbl_lock.cget("text"))
 
         # Quick Edit single-card update timing

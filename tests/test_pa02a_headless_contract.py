@@ -476,7 +476,15 @@ class TestPA02aRestoreLifecycle(unittest.TestCase):
             app, delta, reverse=reverse, refresh_ui=refresh_ui,
         )
 
-        self.assertTrue(BottomDockMixin._restore_raw_text_dialogue_box(app))
+        with patch.object(misora.messagebox, "askyesno", return_value=False) as mock_decline:
+            self.assertFalse(BottomDockMixin._restore_raw_text_dialogue_box(app))
+            mock_decline.assert_called_once()
+            self.assertEqual(doc.boxes[0].text, "translated")
+            self.assertEqual(app.undo_journal.events, [])
+
+        with patch.object(misora.messagebox, "askyesno", return_value=True) as mock_confirm:
+            self.assertTrue(BottomDockMixin._restore_raw_text_dialogue_box(app))
+            mock_confirm.assert_called_once()
         self.assertEqual(doc.boxes[0].text, "Japanese")
         self.assertEqual(doc.boxes[0].speaker, "Actor")
         self.assertEqual(len(app.undo_journal.events), 1)
@@ -585,10 +593,21 @@ class TestPA02aStaticContracts(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom):
                     self.assertNotEqual((node.module or "").split(".")[0], "misora", path.name)
 
-    def test_pa02b_implementation_files_are_not_added_by_pa02a(self):
+    def test_pa02b_implementation_files_follow_the_separate_governance_gate(self):
         root = Path(__file__).resolve().parent.parent
-        self.assertFalse((root / "ui/dual_view.py").exists())
-        self.assertFalse((root / "ui/dialogs/options_modal.py").exists())
+        features = (root / "docs/project/FEATURES.md").read_text(encoding="utf-8")
+        go_recorded = (
+            "**PA-02b**" in features
+            and "`PROJECT-LEAD-GO` · Issue #31 comment 7471963528" in features
+        )
+        dual_view = root / "ui/dual_view.py"
+        options_modal = root / "ui/dialogs/options_modal.py"
+        if go_recorded:
+            self.assertTrue(dual_view.is_file())
+            self.assertTrue(options_modal.is_file())
+        else:
+            self.assertFalse(dual_view.exists())
+            self.assertFalse(options_modal.exists())
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@ from unittest import mock
 from core.script_codec import parse, sniff_format
 from ui.mixins import chrome, shell_integration
 from ui.mixins.chrome import ChromeMixin
-from ui.mixins.side_drawer import SideDrawerMixin
+from ui.dialogs.options_modal import OptionsSettingsModal
 from ui.mixins.shell_integration import ShellIntegrationMixin
 from ui.mixins.speaker_autocomplete import SpeakerAutocompleteMixin
 
@@ -208,28 +208,33 @@ class TestBugfixW3A(unittest.TestCase):
 
     def test_custom_font_survives_size_change_and_builtin_selection_is_explicit(self):
         app = SimpleNamespace(
-            var_font_family=FakeVar("Global — Nunito Bold"),
-            var_custom_font=FakeVar("Custom Display"),
-            var_dlg_font_sz=FakeVar("14"),
-            var_raw_font_sz=FakeVar("10"),
-            var_ui_font_sz=FakeVar("10"),
             prefs={
                 "dialogue_font_family": "Custom Display",
                 "dialogue_font_size": 12,
                 "raw_font_size": 10,
                 "ui_font_size": 10,
             },
+            theme={},
             _apply_theme_and_fonts_live=lambda **_kw: None,
         )
+        modal = object.__new__(OptionsSettingsModal)
+        modal.app = app
+        modal._appearance_vars = {
+            "font_family": FakeVar("Custom Display"),
+            "dialogue_font_size": FakeVar("14"),
+            "raw_font_size": FakeVar("10"),
+            "ui_font_size": FakeVar("10"),
+        }
+        modal._color_vars = {}
+        modal._update_preview_sample = lambda: None
 
-        SideDrawerMixin._on_font_pref_changed(app)
+        OptionsSettingsModal._apply_appearance(modal, save=False)
         self.assertEqual(app.prefs["dialogue_font_family"], "Custom Display")
         self.assertEqual(app.prefs["dialogue_font_size"], 14)
-        self.assertEqual(app.var_custom_font.get(), "Custom Display")
 
-        SideDrawerMixin._on_font_pref_changed(app, builtin_selected=True)
+        modal._appearance_vars["font_family"].set("Global (Nunito Bold)")
+        OptionsSettingsModal._apply_appearance(modal, save=False)
         self.assertEqual(app.prefs["dialogue_font_family"], "Global — Nunito Bold")
-        self.assertEqual(app.var_custom_font.get(), "")
 
     @staticmethod
     def _focus_widget():

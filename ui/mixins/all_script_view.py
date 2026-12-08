@@ -2,12 +2,121 @@ from __future__ import annotations
 
 import math
 import tkinter as tk
+import tkinter.font as tkfont
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.ngui_tags import NGUI_TAG_RE
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
-from ui.pa01_layout import set_tooltip_text, sync_pa01_box_select_toggle, sync_select_box_placement
-from ui.theme_utils import best_contrast_fg
+from ui.pa01_layout import (
+    load_pa01_icon,
+    set_tooltip_text,
+    sync_dialogue_select_checkbox_icons,
+    sync_pa01_box_select_toggle,
+    sync_select_box_placement,
+)
+from ui.theme_utils import _ensure_wcag_fg, _wcag_muted_fg, best_contrast_fg
+from ui.widgets import create_tooltip
+
+
+def _format_box0_meta_header(title: Any, subtitle: Any) -> str:
+    """Format Box 0 title and subtitle values without redundant label prefixes."""
+    t_str = str(title or "").strip()
+    s_str = str(subtitle or "").strip()
+    if t_str and s_str:
+        return f"{t_str}  |  {s_str}"
+    return t_str or s_str
+
+
+def _sync_box0_meta_widget_height(
+    widget: Any,
+    text_str: Optional[str] = None,
+    font_tuple: Any = None,
+    avail_w: Optional[int] = None,
+) -> None:
+    """Keep a read-only Box 0 meta header tk.Text sized to its wrapped display lines."""
+    if widget is None:
+        return
+    try:
+        if not widget.winfo_exists():
+            return
+        lines = 1
+        actual_w = int(widget.winfo_width() or 0)
+        if actual_w > 40:
+            disp = widget.count("1.0", "end", "displaylines")
+            if disp and disp[0]:
+                lines = max(1, int(disp[0]))
+        else:
+            content = widget.get("1.0", "end-1c") if text_str is None else text_str
+            if content and avail_w and avail_w > 40:
+                try:
+                    f_spec = font_tuple if font_tuple is not None else widget.cget("font")
+                    f = tkfont.Font(font=f_spec)
+                    px = int(f.measure(content))
+                    lines = max(1, math.ceil(max(1, px) / max(80, avail_w - 12)))
+                except Exception:
+                    lines = 1
+        if int(widget.cget("height") or 1) != lines:
+            widget.configure(height=lines)
+    except Exception:
+        pass
+
+
+def _set_box0_meta_header_widget(
+    widget: Any,
+    title: Any,
+    subtitle: Any,
+    theme: Dict[str, Any],
+    font_tuple: Any,
+    avail_w: Optional[int] = None,
+) -> None:
+    """Populate and style a read-only tk.Text Box 0 meta header with a theme-aware | separator."""
+    if widget is None:
+        return
+    try:
+        if not widget.winfo_exists():
+            return
+    except Exception:
+        return
+    t_str = str(title or "").strip()
+    s_str = str(subtitle or "").strip()
+    card_bg = theme.get("bg_panel", "#ffffff")
+    fg_title = _ensure_wcag_fg(theme.get("fg_text", "#221833"), card_bg, min_ratio=4.5)
+    fg_sep = theme.get("misora_pink", "#7b42bc")
+    fg_sub = _wcag_muted_fg(theme.get("fg_muted", fg_title), card_bg, fg_title, min_ratio=4.5)
+    base_fam = font_tuple[0] if isinstance(font_tuple, (tuple, list)) and len(font_tuple) >= 1 else "Segoe UI"
+    base_sz = int(font_tuple[1]) if isinstance(font_tuple, (tuple, list)) and len(font_tuple) >= 2 else 9
+    bold_font = (base_fam, base_sz, "bold")
+    normal_font = (base_fam, base_sz)
+    try:
+        widget.configure(
+            state="normal",
+            bg=card_bg,
+            fg=fg_title,
+            font=bold_font,
+            selectbackground=theme.get("highlight_bg", card_bg),
+            selectforeground=fg_title,
+        )
+        widget.tag_configure("meta_title", foreground=fg_title, font=bold_font)
+        widget.tag_configure("meta_sep", foreground=fg_sep, font=bold_font)
+        widget.tag_configure("meta_subtitle", foreground=fg_sub, font=normal_font)
+        widget.delete("1.0", tk.END)
+        if t_str and s_str:
+            widget.insert(tk.END, t_str, "meta_title")
+            widget.insert(tk.END, "  |  ", "meta_sep")
+            widget.insert(tk.END, s_str, "meta_subtitle")
+        elif t_str:
+            widget.insert(tk.END, t_str, "meta_title")
+        elif s_str:
+            widget.insert(tk.END, s_str, "meta_subtitle")
+        widget.configure(state="disabled")
+        _sync_box0_meta_widget_height(
+            widget,
+            text_str=_format_box0_meta_header(t_str, s_str),
+            font_tuple=bold_font,
+            avail_w=avail_w,
+        )
+    except Exception:
+        pass
 
 
 def _fallback_get_box_uid(box: Any) -> Optional[int]:
@@ -22,34 +131,65 @@ def _fallback_get_box_uid(box: Any) -> Optional[int]:
     return uid
 
 
+class _CardBoolState:
+    """Zero-Tcl-handle boolean state holder for virtualized pool cards (DEC-08 / MOD-10)."""
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: bool = False) -> None:
+        self._value = bool(value)
+
+    def get(self) -> bool:
+        return self._value
+
+    def set(self, value: bool) -> None:
+        self._value = bool(value)
+
+
 class _AllScriptPoolCard(tk.Frame):
-    """Reusable read-only virtualized All Script dialogue card widget (S10)."""
+    """Reusable read-only virtualized All Script dialogue card widget (S10 / PA-02b)."""
 
     def __init__(self, master: tk.Misc, app: "MisoraApp") -> None:
         super().__init__(master, bd=0, highlightthickness=1, takefocus=0)
-        self.app = app
+        self.app: Optional["MisoraApp"] = app
         self.bound_box_idx: Optional[int] = None
         self.bound_box_uid: Optional[int] = None
         self.win_id: Optional[int] = None
+        self.var_selected: Optional[_CardBoolState] = _CardBoolState(False)
+        self._tooltips: List[Any] = []
 
-        self.hdr = tk.Frame(self, padx=8, pady=4)
-        self.hdr.pack(fill="x")
+        # Compact vertical left rail (~24px) holding vector checkbox + lock, leaving lower room for future badges.
+        self.left_rail = tk.Frame(self, width=24, bd=0, highlightthickness=0)
+        self.left_rail.pack_propagate(False)
+        self.left_rail.pack(side="left", fill="y", padx=(2, 2), pady=2)
 
-        self.sel_slot = tk.Frame(self.hdr, width=30, height=20)
+        self.sel_slot = tk.Frame(self.left_rail, width=22, height=22, bd=0, highlightthickness=0)
         self.sel_slot.pack_propagate(False)
-        self.sel_slot.pack(side="left", padx=(0, 4))
+        self.sel_slot.pack(side="top", pady=(2, 2))
         self.lbl_sel = tk.Label(
-            self.sel_slot, text="    ", font=("Consolas", 9, "bold"), anchor="w", cursor="hand2"
+            self.sel_slot, text="", anchor="center", cursor="hand2", bd=0, highlightthickness=0,
         )
         self.lbl_sel.pack(fill="both", expand=True)
+        self.lbl_sel._pa01_icon_ref = None
 
+        self.lock_slot = tk.Frame(self.left_rail, width=22, height=22, bd=0, highlightthickness=0)
+        self.lock_slot.pack_propagate(False)
+        self.lock_slot.pack(side="top", pady=(1, 2))
         self.lbl_lock = tk.Label(
-            self.hdr, text="🔓", font=("Segoe UI", 9), width=3, anchor="center", cursor="hand2"
+            self.lock_slot, text="🔓", font=("Segoe UI", 9), anchor="center", cursor="hand2",
+            bd=0, highlightthickness=0,
         )
-        self.lbl_lock.pack(side="left", padx=(0, 4))
+        self.lbl_lock.pack(fill="both", expand=True)
+        self.lbl_lock._pa01_icon_ref = None
+
+        self.content_col = tk.Frame(self, bd=0, highlightthickness=0)
+        self.content_col.pack(side="left", fill="both", expand=True)
+
+        self.hdr = tk.Frame(self.content_col, padx=6, pady=3)
+        self.hdr.pack(fill="x")
 
         self.lbl_badge = tk.Label(
-            self.hdr, text="◆ [BOX #001]", font=("Consolas", 9, "bold"), anchor="w"
+            self.hdr, text="◆ #001", font=("Consolas", 9, "bold"), anchor="w"
         )
         self.lbl_badge.pack(side="left", padx=(0, 6))
 
@@ -58,13 +198,63 @@ class _AllScriptPoolCard(tk.Frame):
 
         self.lbl_voice = tk.Label(self.hdr, text="", anchor="w")
         self.lbl_voice.pack(side="left", padx=(0, 6))
+        self.lbl_voice._pa01_icon_ref = None
 
         self.lbl_segs = tk.Label(self.hdr, text="", anchor="w")
         self.lbl_segs.pack(side="left")
 
-        self.body_wrap = tk.Frame(self, padx=0, pady=0, bd=0, highlightthickness=0)
+        # Dual sub-header (packed only in All Script + Dual) showing Source & Target Actors directly above panes.
+        self.dual_hdr = tk.Frame(self.content_col, bd=0, highlightthickness=0)
+        self.dual_hdr.grid_columnconfigure(0, weight=1, uniform="as_dual_actor")
+        self.dual_hdr.grid_columnconfigure(1, weight=1, uniform="as_dual_actor")
+        self.lbl_dual_src_actor = tk.Label(
+            self.dual_hdr, text="", font=("Segoe UI", 8, "bold"), anchor="w",
+        )
+        self.lbl_dual_src_actor.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        self.lbl_dual_tgt_actor = tk.Label(
+            self.dual_hdr, text="", font=("Segoe UI", 8, "bold"), anchor="w",
+        )
+        self.lbl_dual_tgt_actor.grid(row=0, column=1, sticky="ew", padx=(6, 0))
+
+        self.body_wrap = tk.Frame(self.content_col, padx=0, pady=0, bd=0, highlightthickness=0)
         self.body_wrap.pack_propagate(False)
-        self.body_wrap.pack(anchor="w", padx=12, pady=(0, 6))
+        self.body_wrap.pack(anchor="w", padx=(4, 6), pady=(0, 5))
+
+        self.txt_source = tk.Text(
+            self.body_wrap,
+            width=1,
+            height=3,
+            wrap="none",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            padx=8,
+            pady=4,
+            takefocus=1,
+            exportselection=False,
+        )
+        self.txt_source.pack_forget()
+        self.txt_source._as_pool_card = self  # type: ignore[attr-defined]
+        self.txt_source.bind(
+            "<Button-1>",
+            lambda _e, c=self: (c.txt_source.focus_set(), self.app._on_as_card_click(c))[1] if self.app else None,
+        )
+        self.txt_source.bind(
+            "<Double-Button-1>",
+            lambda _e, c=self: (self.app._on_as_card_double_click(c), "break")[1] if self.app else "break",
+        )
+        self.txt_source.bind(
+            "<Shift-MouseWheel>",
+            lambda e, c=self: self.app._on_as_card_shift_mousewheel(e, c) if self.app else "break",
+        )
+        self.txt_source.bind("<Up>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "up") if self.app else "break")
+        self.txt_source.bind("<Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "down") if self.app else "break")
+        self.txt_source.bind("<Prior>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "prior") if self.app else "break")
+        self.txt_source.bind("<Next>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "next") if self.app else "break")
+        self.app._install_shortcuts_bindtag(self.txt_source)
 
         self.txt_body = tk.Text(
             self.body_wrap,
@@ -74,9 +264,9 @@ class _AllScriptPoolCard(tk.Frame):
             undo=False,
             state="disabled",
             cursor="arrow",
-            bd=1,
-            relief="solid",
-            highlightthickness=0,
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
             padx=8,
             pady=4,
             takefocus=1,
@@ -85,33 +275,78 @@ class _AllScriptPoolCard(tk.Frame):
         self.txt_body.pack(fill="both", expand=True)
         self.txt_body._as_pool_card = self  # type: ignore[attr-defined]
 
-        # Dynamic event bindings reading card.bound_box_idx at event time (zero stale closures)
-        self.lbl_sel.bind("<Button-1>", lambda _e, c=self: self.app._on_as_card_sel_click(c))
-        self.lbl_lock.bind("<Button-1>", lambda _e, c=self: self.app._on_as_card_lock_click(c))
+        # Single recycled 350 ms ToolTips (updated via set_text on rebind, zero pool allocation lag).
+        _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
+        for widget, tip_text in (
+            (self.lbl_badge, "Dialogue Box — Click to focus, double-click to edit in Dialogue view"),
+            (self.lbl_sel, "Select Dialogue Box"),
+            (self.lbl_lock, "Translation Lock — Click to lock or unlock this dialogue box"),
+        ):
+            try:
+                self._tooltips.append(_legacy_create_tooltip(widget, tip_text, delay_ms=350))
+            except Exception:
+                pass
 
-        for w in (self, self.hdr, self.sel_slot, self.lbl_badge, self.lbl_speaker, self.lbl_voice, self.lbl_segs, self.body_wrap):
-            w.bind("<Button-1>", lambda _e, c=self: self.app._on_as_card_click(c))
-            w.bind("<Double-Button-1>", lambda _e, c=self: self.app._on_as_card_double_click(c))
-            w.bind("<MouseWheel>", self.app._on_as_mousewheel)
-        for w in (self.lbl_sel, self.lbl_lock):
-            w.bind("<MouseWheel>", self.app._on_as_mousewheel)
+        # Dynamic event bindings reading card.bound_box_idx at event time (zero stale closures)
+        self.lbl_sel.bind("<Button-1>", lambda _e, c=self: self.app._on_as_card_sel_click(c) if self.app else "break")
+        self.lbl_lock.bind("<Button-1>", lambda _e, c=self: self.app._on_as_card_lock_click(c) if self.app else "break")
+
+        for w in (
+            self, self.left_rail, self.content_col, self.hdr, self.dual_hdr,
+            self.lbl_dual_src_actor, self.lbl_dual_tgt_actor,
+            self.lbl_badge, self.lbl_speaker, self.lbl_voice, self.lbl_segs, self.body_wrap,
+        ):
+            w.bind("<Button-1>", lambda _e, c=self: self.app._on_as_card_click(c) if self.app else None)
+            w.bind("<Double-Button-1>", lambda _e, c=self: self.app._on_as_card_double_click(c) if self.app else None)
+            w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
+        for w in (self.sel_slot, self.lock_slot, self.lbl_sel, self.lbl_lock):
+            w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
 
         self.txt_body.bind(
             "<Button-1>",
-            lambda _e, c=self: (c.txt_body.focus_set(), self.app._on_as_card_click(c))[1],
+            lambda _e, c=self: (c.txt_body.focus_set(), self.app._on_as_card_click(c))[1] if self.app else None,
         )
         self.txt_body.bind(
             "<Double-Button-1>",
-            lambda _e, c=self: (self.app._on_as_card_double_click(c), "break")[1],
+            lambda _e, c=self: (self.app._on_as_card_double_click(c), "break")[1] if self.app else "break",
         )
-        self.txt_body.bind("<Return>", lambda _e, c=self: (self.app._on_as_card_double_click(c), "break")[1])
-        self.txt_body.bind("<MouseWheel>", self.app._on_as_mousewheel)
-        self.txt_body.bind("<Shift-MouseWheel>", lambda e, c=self: self.app._on_as_card_shift_mousewheel(e, c))
-        self.txt_body.bind("<Up>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "up"))
-        self.txt_body.bind("<Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "down"))
-        self.txt_body.bind("<Prior>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "prior"))
-        self.txt_body.bind("<Next>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "next"))
+        self.txt_body.bind("<Return>", lambda _e, c=self: (self.app._on_as_card_double_click(c), "break")[1] if self.app else "break")
+        self.txt_body.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
+        self.txt_source.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
+        self.txt_body.bind("<Shift-MouseWheel>", lambda e, c=self: self.app._on_as_card_shift_mousewheel(e, c) if self.app else "break")
+        self.txt_body.bind("<Up>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "up") if self.app else "break")
+        self.txt_body.bind("<Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "down") if self.app else "break")
+        self.txt_body.bind("<Prior>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "prior") if self.app else "break")
+        self.txt_body.bind("<Next>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "next") if self.app else "break")
+        self.txt_body.bind(
+            "<Configure>",
+            lambda _e: self.app._schedule_pixel_ruler_redraw()
+            if self.app and hasattr(self.app, "_schedule_pixel_ruler_redraw") else None,
+        )
         self.app._install_shortcuts_bindtag(self.txt_body)
+        self.bind("<Destroy>", self._on_card_destroy, add="+")
+
+    def _on_card_destroy(self, event: Any = None) -> None:
+        if event is not None and getattr(event, "widget", None) is not self:
+            return
+        self._cleanup_card()
+
+    def _cleanup_card(self) -> None:
+        for tip in list(getattr(self, "_tooltips", ()) or ()):
+            try:
+                tip.on_destroy()
+            except Exception:
+                pass
+        if hasattr(self, "_tooltips"):
+            self._tooltips.clear()
+        for w in (getattr(self, "lbl_sel", None), getattr(self, "lbl_lock", None), getattr(self, "lbl_voice", None)):
+            if w is not None:
+                try:
+                    w._pa01_icon_ref = None
+                except Exception:
+                    pass
+        self.var_selected = None
+        self.app = None
 
 
 class _AllScriptBox0Card(tk.Frame):
@@ -119,26 +354,36 @@ class _AllScriptBox0Card(tk.Frame):
 
     def __init__(self, master: tk.Misc, app: "MisoraApp") -> None:
         super().__init__(master, bd=0, highlightthickness=1, takefocus=0)
-        self.app = app
+        self.app: Optional["MisoraApp"] = app
         self.bound_box_idx: int = -1
         self.win_id: Optional[int] = None
+        self.var_selected: Optional[_CardBoolState] = _CardBoolState(False)
+        self._tooltips: List[Any] = []
 
-        self.hdr = tk.Frame(self, padx=8, pady=4)
-        self.hdr.pack(fill="x")
+        self.left_rail = tk.Frame(self, width=24, bd=0, highlightthickness=0)
+        self.left_rail.pack_propagate(False)
+        self.left_rail.pack(side="left", fill="y", padx=(2, 2), pady=2)
 
-        self.sel_slot = tk.Frame(self.hdr, width=30, height=20)
+        self.sel_slot = tk.Frame(self.left_rail, width=22, height=22, bd=0, highlightthickness=0)
         self.sel_slot.pack_propagate(False)
-        self.sel_slot.pack(side="left", padx=(0, 4))
+        self.sel_slot.pack(side="top", pady=(2, 2))
         self.lbl_sel = tk.Label(
-            self.sel_slot, text="    ", font=("Consolas", 9, "bold"), anchor="w", cursor="hand2"
+            self.sel_slot, text="", anchor="center", cursor="hand2", bd=0, highlightthickness=0,
         )
         self.lbl_sel.pack(fill="both", expand=True)
+        self.lbl_sel._pa01_icon_ref = None
 
-        self.lbl_lock_pad = tk.Label(self.hdr, text="   ", width=3, anchor="center")
-        self.lbl_lock_pad.pack(side="left", padx=(0, 4))
+        self.lbl_lock_pad = tk.Label(self.left_rail, text="", width=2, anchor="center")
+        self.lbl_lock_pad.pack(side="top", pady=(1, 2))
+
+        self.content_col = tk.Frame(self, bd=0, highlightthickness=0)
+        self.content_col.pack(side="left", fill="both", expand=True)
+
+        self.hdr = tk.Frame(self.content_col, padx=6, pady=3)
+        self.hdr.pack(fill="x")
 
         self.lbl_badge = tk.Label(
-            self.hdr, text="◆ [BOX #000]", font=("Consolas", 9, "bold"), anchor="w"
+            self.hdr, text="◆ #000", font=("Consolas", 9, "bold"), anchor="w"
         )
         self.lbl_badge.pack(side="left", padx=(0, 6))
 
@@ -147,34 +392,134 @@ class _AllScriptBox0Card(tk.Frame):
         )
         self.lbl_title_tag.pack(side="left")
 
-        self.lbl_meta = tk.Label(self, text="", anchor="w", justify="left", padx=12, pady=2)
-        self.lbl_meta.pack(fill="x")
+        self.box0_split = tk.Frame(self.content_col, bd=0, highlightthickness=0)
+        self.box0_split.pack(fill="both", expand=True)
+        self.box0_split.grid_rowconfigure(0, weight=1)
+        self.box0_split.grid_columnconfigure(0, weight=0, uniform="")
+        self.box0_split.grid_columnconfigure(1, weight=1, uniform="")
 
-        self.txt_summary = tk.Text(
-            self,
+        self.src_col = tk.Frame(self.box0_split, bd=0, highlightthickness=0)
+        self.lbl_src_meta = tk.Text(
+            self.src_col,
+            width=1,
+            height=1,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            padx=6,
+            pady=2,
+            takefocus=0,
+            exportselection=False,
+        )
+        self.lbl_src_meta.pack(fill="x")
+        self.lbl_src_meta.bind("<Configure>", lambda e: _sync_box0_meta_widget_height(e.widget))
+        self.txt_source_summary = tk.Text(
+            self.src_col,
             width=1,
             height=3,
             wrap="word",
             undo=False,
             state="disabled",
             cursor="arrow",
-            bd=1,
-            relief="solid",
-            highlightthickness=0,
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
             padx=10,
             pady=6,
             takefocus=1,
             exportselection=False,
         )
-        self.txt_summary.pack(fill="both", expand=True, padx=12, pady=(2, 8))
+        self.txt_source_summary.pack(fill="both", expand=True)
 
-        self.lbl_sel.bind("<Button-1>", lambda _e: self.app._on_as_box0_sel_click())
-        for w in (self, self.hdr, self.sel_slot, self.lbl_lock_pad, self.lbl_badge, self.lbl_title_tag, self.lbl_meta, self.txt_summary):
-            w.bind("<Button-1>", lambda _e: self.app._on_as_box0_click())
-            w.bind("<Double-Button-1>", lambda _e: (self.app._on_as_box0_double_click(), "break")[1])
-            w.bind("<MouseWheel>", self.app._on_as_mousewheel)
-        self.lbl_sel.bind("<MouseWheel>", self.app._on_as_mousewheel)
+        self.tgt_col = tk.Frame(self.box0_split, bd=0, highlightthickness=0)
+        self.tgt_col.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=(4, 6), pady=(2, 6))
+        self.lbl_meta = tk.Text(
+            self.tgt_col,
+            width=1,
+            height=1,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            padx=6,
+            pady=2,
+            takefocus=0,
+            exportselection=False,
+        )
+        self.lbl_meta.pack(fill="x")
+        self.lbl_meta.bind("<Configure>", lambda e: _sync_box0_meta_widget_height(e.widget))
+
+        self.txt_summary = tk.Text(
+            self.tgt_col,
+            width=1,
+            height=3,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            padx=10,
+            pady=6,
+            takefocus=1,
+            exportselection=False,
+        )
+        self.txt_summary.pack(fill="both", expand=True)
+
+        _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
+        for widget, tip_text in (
+            (self.lbl_badge, "Meta (Dialogue Box #0) — Story metadata and synopsis"),
+            (self.lbl_sel, "Select Meta (Dialogue Box #0)"),
+        ):
+            try:
+                self._tooltips.append(_legacy_create_tooltip(widget, tip_text, delay_ms=350))
+            except Exception:
+                pass
+
+        self.lbl_sel.bind("<Button-1>", lambda _e: self.app._on_as_box0_sel_click() if self.app else "break")
+        for w in (
+            self, self.left_rail, self.content_col, self.hdr, self.lbl_lock_pad,
+            self.lbl_badge, self.lbl_title_tag, self.box0_split, self.src_col,
+            self.tgt_col, self.lbl_src_meta, self.lbl_meta,
+            self.txt_source_summary, self.txt_summary,
+        ):
+            w.bind("<Button-1>", lambda _e: self.app._on_as_box0_click() if self.app else None)
+            w.bind("<Double-Button-1>", lambda _e: (self.app._on_as_box0_double_click(), "break")[1] if self.app else "break")
+            w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
+        for w in (self.sel_slot, self.lbl_sel):
+            w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
+        self.app._install_shortcuts_bindtag(self.txt_source_summary)
         self.app._install_shortcuts_bindtag(self.txt_summary)
+        self.bind("<Destroy>", self._on_card_destroy, add="+")
+
+    def _on_card_destroy(self, event: Any = None) -> None:
+        if event is not None and getattr(event, "widget", None) is not self:
+            return
+        self._cleanup_card()
+
+    def _cleanup_card(self) -> None:
+        for tip in list(getattr(self, "_tooltips", ()) or ()):
+            try:
+                tip.on_destroy()
+            except Exception:
+                pass
+        if hasattr(self, "_tooltips"):
+            self._tooltips.clear()
+        if getattr(self, "lbl_sel", None) is not None:
+            try:
+                self.lbl_sel._pa01_icon_ref = None
+            except Exception:
+                pass
+        self.var_selected = None
+        self.app = None
 
 
 class AllScriptViewMixin:
@@ -365,6 +710,7 @@ class AllScriptViewMixin:
                 continue
             widget.configure(state=control_state)
             set_tooltip_text(widget, selection_tip)
+        sync_dialogue_select_checkbox_icons(self)
 
     def _on_dialogue_box_sel_toggle(self) -> None:
         """Select/deselect the active Dialogue box and confirm the exact resulting selection count."""
@@ -421,7 +767,9 @@ class AllScriptViewMixin:
         f = self._get_dialogue_measure_font()
         line_h = max(16, int(f.metrics("linespace") or 18))
         self._as_body_h = (line_h * 3) + (body_pady * 2) + (body_bd * 2) + 4
-        hdr_h = 30
+        dual = getattr(self, "_dual_view_controller", None)
+        dual_hdr_h = 20 if (dual is not None and bool(getattr(dual, "active", False))) else 0
+        hdr_h = 28 + dual_hdr_h
         pad_bottom = 8
         gap = 8
         self._as_card_slot_h = hdr_h + self._as_body_h + pad_bottom + gap
@@ -433,15 +781,15 @@ class AllScriptViewMixin:
             return
         slot_h = max(1, int(getattr(self, "_as_card_slot_h", 120) or 120))
         overscan = int(getattr(self, "_as_pool_overscan", 3) or 3)
-        needed = max(4, math.ceil(max(1, viewport_h) / slot_h) + overscan)
+        needed = min(1000, max(4, math.ceil(max(1, viewport_h) / slot_h) + overscan))
 
         while len(self._as_card_pool) < needed:
             card = _legacy_pool_card_cls(self.cont_canvas, self)
             card.win_id = self.cont_canvas.create_window(-2000, -2000, window=card, anchor="nw", state="hidden")
             self._as_card_pool.append(card)
 
-        if len(self._as_card_pool) > needed + 6:
-            keep = needed + 2
+        if len(self._as_card_pool) > min(1000, needed + 6):
+            keep = min(1000, needed + 2)
             while len(self._as_card_pool) > keep:
                 victim = None
                 for c in reversed(self._as_card_pool):
@@ -477,7 +825,8 @@ class AllScriptViewMixin:
             # Recompute Box 0 height if metadata exists so long synopses never clip/overlap Box 1
             if self._as_slots and self._as_slots[0].get("box_idx") == -1:
                 vw, _ = self._get_as_viewport_size()
-                card_w = max(self._as_body_w + 28, vw - 24)
+                card_w = max(self._as_body_w + 48, vw - 24)
+                self._as_current_card_w = card_w
                 box0_h = self._recompute_as_box0_height(card_w)
                 self._as_slot_heights[0] = box0_h
                 y_off = 8
@@ -486,31 +835,82 @@ class AllScriptViewMixin:
                     y_off += h + 8
                 self._as_total_height = max(0, y_off)
             self._layout_as_visible_cards(viewport_w_override=width if width > 1 else None, viewport_h_override=height)
-            self._redraw_pixel_rulers()
+            sched = getattr(self, "_schedule_pixel_ruler_redraw", None)
+            if callable(sched):
+                sched()
+            else:
+                self._redraw_pixel_rulers()
 
     def _recompute_as_box0_height(self, card_w: int) -> int:
-        """Measure Box 0 full-width wrapped metadata/synopsis block height dynamically (U-17, U-18)."""
+        """Measure Box 0 wrapped metadata/synopsis block height dynamically (single or Dual)."""
         if not self.current_doc or not self.current_doc.has_metadata():
             return 0
         meta = self.current_doc.get_metadata()
         summary = meta.get("summary", "") or ""
         f = self._get_dialogue_measure_font()
         line_h = max(16, int(f.metrics("linespace") or 18))
-        avail_w = max(160, card_w - 52)
-        est_lines = 0
-        for raw_ln in (summary.split("\n") if summary else [""]):
-            px = int(f.measure(raw_ln)) if raw_ln else 0
-            est_lines += max(1, math.ceil(max(1, px) / avail_w))
-        box0 = getattr(self, "_as_box0_card", None)
-        if box0 is not None and box0.winfo_exists() and box0.txt_summary.winfo_exists():
+        d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
+        meta_font_tuple = ("Segoe UI", max(8, d_sz - 2), "bold")
+        try:
+            meta_f = tkfont.Font(font=meta_font_tuple)
+            meta_line_h = max(14, int(meta_f.metrics("linespace") or 16))
+        except Exception:
+            meta_f = f
+            meta_line_h = line_h
+        dual = getattr(self, "_dual_view_controller", None)
+        dual_active = bool(dual is not None and bool(getattr(dual, "active", False)))
+        avail_w = max(140, ((card_w - 64) // 2) - 24) if dual_active else max(160, card_w - 52)
+        summaries = [summary]
+        extra_meta_h = 0
+        if dual_active and hasattr(dual, "_original_box0_metadata"):
             try:
-                disp = box0.txt_summary.count("1.0", "end-1c", "displaylines")
-                if disp and disp[0] and box0.txt_summary.winfo_width() > 40:
-                    est_lines = max(est_lines, int(disp[0]))
+                orig_meta = dual._original_box0_metadata()
+                summaries.append(orig_meta.get("summary", "") or "")
             except Exception:
-                pass
+                orig_meta = meta
+        else:
+            orig_meta = meta
+        est_lines = 0
+        for s_txt in summaries:
+            cur_lines = 0
+            for raw_ln in (s_txt.split("\n") if s_txt else [""]):
+                px = int(f.measure(raw_ln)) if raw_ln else 0
+                cur_lines += max(1, math.ceil(max(1, px) / avail_w))
+            est_lines = max(est_lines, cur_lines)
+        box0 = getattr(self, "_as_box0_card", None)
+        if box0 is not None and box0.winfo_exists():
+            for txt_w in (
+                getattr(box0, "txt_summary", None),
+                getattr(box0, "txt_source_summary", None) if dual_active else None,
+            ):
+                if txt_w is not None and txt_w.winfo_exists():
+                    try:
+                        disp = txt_w.count("1.0", "end-1c", "displaylines")
+                        if disp and disp[0] and txt_w.winfo_width() > 40:
+                            est_lines = max(est_lines, int(disp[0]))
+                    except Exception:
+                        pass
+            for lbl_w in (
+                getattr(box0, "lbl_meta", None),
+                getattr(box0, "lbl_src_meta", None) if dual_active else None,
+            ):
+                if lbl_w is not None and lbl_w.winfo_exists():
+                    _sync_box0_meta_widget_height(lbl_w, font_tuple=meta_font_tuple, avail_w=avail_w)
+                    try:
+                        req_h = int(lbl_w.winfo_reqheight() or 0)
+                        if req_h > 24:
+                            extra_meta_h = max(extra_meta_h, req_h - 22)
+                    except Exception:
+                        pass
+        for m_obj in ((meta, orig_meta) if dual_active else (meta,)):
+            hdr_str = _format_box0_meta_header(m_obj.get("title", ""), m_obj.get("subtitle", ""))
+            if hdr_str:
+                px = int(meta_f.measure(hdr_str))
+                est_meta_lines = max(1, math.ceil(max(1, px) / max(80, avail_w - 12)))
+                if est_meta_lines > 1:
+                    extra_meta_h = max(extra_meta_h, (est_meta_lines - 1) * meta_line_h)
         est_lines = max(2, est_lines)
-        return 74 + (est_lines * line_h) + 22
+        return 74 + (est_lines * line_h) + 22 + extra_meta_h
 
     def _rebuild_as_slots(self, card_w: int) -> None:
         """Build logical offsets and heights for Box 0 + N dialogue cards."""
@@ -554,30 +954,50 @@ class AllScriptViewMixin:
         d_font_tuple = self._get_dialogue_font_tuple(d_sz)
         editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
         is_active = bool(getattr(self, "is_box0_active", False))
-        sel_tok = "[x] " if -1 in self._selected_boxes else "[ ] "
+        is_selected = -1 in self._selected_boxes
+        if getattr(box0, "var_selected", None) is not None:
+            box0.var_selected.set(is_selected)
         hdr_bg = t["highlight_bg"] if is_active else ("#dfd1f5" if self._is_light_theme() else "#2d1d29")
         card_bg = t["bg_panel"]
         border_col = t["misora_pink"] if is_active else t["border"]
         border_w = 2 if is_active else 1
 
         box0.configure(bg=card_bg, highlightbackground=border_col, highlightcolor=border_col, highlightthickness=border_w)
+        box0.left_rail.configure(bg=card_bg)
+        box0.content_col.configure(bg=card_bg)
         box0.hdr.configure(bg=hdr_bg)
-        box0.sel_slot.configure(bg=hdr_bg)
-        box0.lbl_sel.configure(text=sel_tok, bg=hdr_bg, fg=t["misora_pink"])
-        box0.lbl_lock_pad.configure(bg=hdr_bg)
+        box0.sel_slot.configure(bg=card_bg)
+        ico_sel = load_pa01_icon(self, "box_sel_all" if is_selected else "box_sel_none", bg_hex=card_bg, size=(14, 14))
+        if ico_sel is not None:
+            box0.lbl_sel.configure(text="", image=ico_sel, compound="none", bg=card_bg)
+            box0.lbl_sel._pa01_icon_ref = ico_sel
+        else:
+            box0.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=card_bg, fg=t["misora_pink"])
+        set_tooltip_text(
+            box0.lbl_sel,
+            f"Select Meta (Dialogue Box #0) — {'Selected' if is_selected else 'Not selected'} ({len(self._selected_boxes)} selected)",
+        )
+        box0.lbl_lock_pad.configure(bg=card_bg)
         box0.lbl_badge.configure(
-            text="▶ [BOX #000]" if is_active else "◆ [BOX #000]",
+            text="▶ #000" if is_active else "◆ #000",
             bg=hdr_bg,
             fg=t["misora_pink"],
         )
+        set_tooltip_text(box0.lbl_badge, "Meta (Dialogue Box #0) — Story metadata & synopsis (double-click to open)")
         box0.lbl_title_tag.configure(bg=hdr_bg, fg=_legacy_best_contrast_fg(hdr_bg, t["fg_text"], "#ffffff"))
 
         meta = self.current_doc.get_metadata()
-        box0.lbl_meta.configure(
-            text=f"Title: {meta.get('title', '')}   |   Subtitle: {meta.get('subtitle', '')}",
-            bg=card_bg,
-            fg=t["fg_muted"],
-            font=("Segoe UI", max(8, d_sz - 2), "bold"),
+        if hasattr(box0, "box0_split"):
+            box0.box0_split.configure(bg=card_bg)
+        if hasattr(box0, "tgt_col"):
+            box0.tgt_col.configure(bg=card_bg)
+        meta_font = ("Segoe UI", max(8, d_sz - 2), "bold")
+        _set_box0_meta_header_widget(
+            box0.lbl_meta,
+            meta.get("title", ""),
+            meta.get("subtitle", ""),
+            t,
+            meta_font,
         )
         box0.txt_summary.configure(
             state="normal",
@@ -586,12 +1006,23 @@ class AllScriptViewMixin:
             fg=editor_fg,
             selectbackground=t["highlight_bg"],
             selectforeground=t["misora_pink"],
+            highlightbackground=t["border"],
+            highlightcolor=t["border"],
         )
         box0.txt_summary.delete("1.0", tk.END)
         box0.txt_summary.insert("1.0", meta.get("summary", ""))
         box0.txt_summary.tag_remove("line_overflow", "1.0", tk.END)
         box0.txt_summary.tag_remove("gutter_overflow", "1.0", tk.END)
         box0.txt_summary.config(state="disabled")
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and bool(getattr(dual, "active", False)) and hasattr(dual, "populate_box0_card_source"):
+            dual.populate_box0_card_source(box0)
+        elif dual is not None and hasattr(dual, "_apply_box0_card_dual_layout"):
+            dual._apply_box0_card_dual_layout(box0, False)
+        else:
+            card_w = int(getattr(self, "_as_current_card_w", 0) or 0)
+            wrap_w = max(240, card_w - 52) if card_w > 120 else 560
+            _sync_box0_meta_widget_height(box0.lbl_meta, font_tuple=meta_font, avail_w=wrap_w)
 
     def _apply_as_card_visual_state(self, card: _AllScriptPoolCard, is_active: bool) -> None:
         """Apply distinct active highlight vs inactive card styling in-place (U-04)."""
@@ -604,49 +1035,95 @@ class AllScriptViewMixin:
         hdr_fg = _legacy_best_contrast_fg(hdr_bg, t["fg_text"], "#ffffff")
 
         card.configure(bg=card_bg, highlightbackground=border_col, highlightcolor=border_col, highlightthickness=border_w)
+        card.left_rail.configure(bg=card_bg)
+        card.content_col.configure(bg=card_bg)
         card.hdr.configure(bg=hdr_bg)
-        card.sel_slot.configure(bg=hdr_bg)
-        card.lbl_sel.configure(bg=hdr_bg, fg=t["misora_pink"])
-        card.lbl_lock.configure(bg=hdr_bg, fg=t["accent_yellow"])
+        card.sel_slot.configure(bg=card_bg)
+        card.lock_slot.configure(bg=card_bg)
+        card.dual_hdr.configure(bg=card_bg)
+        card.lbl_dual_src_actor.configure(bg=card_bg, fg=hdr_fg)
+        card.lbl_dual_tgt_actor.configure(bg=card_bg, fg=hdr_fg)
+
         b_idx = card.bound_box_idx
         box_num = (b_idx + 1) if b_idx is not None else 0
+        is_selected = (b_idx is not None) and (b_idx in self._selected_boxes)
+        is_locked = (b_idx is not None) and self.is_box_locked(b_idx)
+        if getattr(card, "var_selected", None) is not None:
+            card.var_selected.set(is_selected)
+
+        ico_sel = load_pa01_icon(self, "box_sel_all" if is_selected else "box_sel_none", bg_hex=card_bg, size=(14, 14))
+        if ico_sel is not None:
+            card.lbl_sel.configure(text="", image=ico_sel, compound="none", bg=card_bg)
+            card.lbl_sel._pa01_icon_ref = ico_sel
+        else:
+            card.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=card_bg, fg=t["misora_pink"])
+
+        ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=card_bg, size=(14, 14))
+        lock_glyph = "🔒" if is_locked else "🔓"
+        if ico_lock is not None:
+            card.lbl_lock.configure(text=lock_glyph, image=ico_lock, compound="none", bg=card_bg)
+            card.lbl_lock._pa01_icon_ref = ico_lock
+        else:
+            card.lbl_lock.configure(text=lock_glyph, image="", compound="none", bg=card_bg, fg=t["accent_yellow"])
+
         card.lbl_badge.configure(
-            text=f"{'▶' if is_active else '◆'} [BOX #{box_num:03d}]",
+            text=f"{'▶' if is_active else '◆'} #{box_num:03d}",
             bg=hdr_bg,
             fg=t["misora_pink"],
         )
         is_spoken = False
+        voice_cue = ""
         if b_idx is not None and self.current_doc and 0 <= b_idx < len(self.current_doc.boxes):
-            is_spoken = bool(self.current_doc.boxes[b_idx].speaker)
+            box = self.current_doc.boxes[b_idx]
+            is_spoken = bool(box.speaker)
+            voice_cue = str(getattr(box, "voice_cue", "") or "")
         card.lbl_speaker.configure(bg=hdr_bg, fg=hdr_fg if is_spoken else t["fg_muted"])
-        card.lbl_voice.configure(bg=hdr_bg, fg=t["accent_blue"])
+        if voice_cue:
+            ico_voice = load_pa01_icon(self, "voice_cue", bg_hex=hdr_bg, size=(14, 14))
+            if ico_voice is not None:
+                card.lbl_voice.configure(text=f" {voice_cue}", image=ico_voice, compound="left", bg=hdr_bg, fg=t["accent_blue"])
+                card.lbl_voice._pa01_icon_ref = ico_voice
+            else:
+                card.lbl_voice.configure(text=f"🔊 {voice_cue}", image="", compound="none", bg=hdr_bg, fg=t["accent_blue"])
+        else:
+            card.lbl_voice.configure(text="", image="", compound="none", bg=hdr_bg, fg=t["accent_blue"])
+            card.lbl_voice._pa01_icon_ref = None
         card.lbl_segs.configure(bg=hdr_bg, fg=t["misora_pink"])
         card.body_wrap.configure(bg=card_bg)
 
     def _patch_as_card_header(self, card: _AllScriptPoolCard, box_idx: int) -> None:
-        """Update header badges (select, lock, speaker, voice, segs) of a bound card in-place."""
+        """Update header badges (select, lock, speaker, voice, segs) and recycled tooltips in-place."""
         if not self.current_doc or not (0 <= box_idx < len(self.current_doc.boxes)):
             return
         box = self.current_doc.boxes[box_idx]
         d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
         d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
-        sel_tok = "[x] " if box_idx in self._selected_boxes else "[ ] "
+        is_selected = box_idx in self._selected_boxes
         is_locked = self.is_box_locked(box_idx)
-        lk_tok = "🔒" if is_locked else "🔓"
+        box_num = box_idx + 1
 
-        card.lbl_sel.config(text=sel_tok)
-        card.lbl_lock.config(text=lk_tok)
+        if getattr(card, "var_selected", None) is not None:
+            card.var_selected.set(is_selected)
         card.lbl_speaker.config(
             text=box.speaker if box.speaker else "(Narration)",
             font=(d_fam, max(9, d_sz - 1), "bold") if box.speaker else (d_fam, max(8, d_sz - 2), "italic"),
         )
-        card.lbl_voice.config(
-            text=f"♪ {box.voice_cue}" if box.voice_cue else "",
-            font=("Segoe UI", max(7, d_sz - 3)),
-        )
+        card.lbl_voice.config(font=("Segoe UI", max(7, d_sz - 3)))
         card.lbl_segs.config(
             text=f"[{len(box.segs)} segs]" if len(box.segs) > 1 else "",
             font=("Segoe UI", max(7, d_sz - 3), "bold"),
+        )
+        set_tooltip_text(
+            card.lbl_badge,
+            f"Dialogue Box #{box_num} — Click to focus, double-click to edit in Dialogue view",
+        )
+        set_tooltip_text(
+            card.lbl_sel,
+            f"Select Dialogue Box #{box_num} — {'Selected' if is_selected else 'Not selected'} ({len(self._selected_boxes)} selected)",
+        )
+        set_tooltip_text(
+            card.lbl_lock,
+            f"Translation Lock — Dialogue Box #{box_num} is {'locked' if is_locked else 'unlocked'}",
         )
         is_active = (not getattr(self, "is_box0_active", False)) and (self.current_box_idx == box_idx)
         self._apply_as_card_visual_state(card, is_active)
@@ -675,6 +1152,8 @@ class AllScriptViewMixin:
             fg=editor_fg,
             selectbackground=t["highlight_bg"],
             selectforeground=t["misora_pink"],
+            highlightbackground=t["border"],
+            highlightcolor=t["border"],
         )
         self._configure_editor_rich_tags(txt, d_fam, d_sz)
         txt.delete("1.0", tk.END)
@@ -710,6 +1189,9 @@ class AllScriptViewMixin:
         card.bound_box_uid = new_uid
         self._patch_as_card_header(card, box_idx)
         self._populate_as_card_body(card, box_idx)
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and hasattr(card, "txt_source"):
+            dual.populate_pool_card_source(card, box_idx)
 
         if prev_idx != box_idx or prev_uid != new_uid:
             try:
@@ -736,8 +1218,7 @@ class AllScriptViewMixin:
     def _refresh_as_visible_selection_slots(self) -> None:
         """Update Select Box slots on all visible pooled cards and Box 0 in-place."""
         if self._as_box0_card is not None and self._as_box0_card.winfo_exists() and self.current_doc and self.current_doc.has_metadata():
-            sel_tok = "[x] " if -1 in self._selected_boxes else "[ ] "
-            self._as_box0_card.lbl_sel.config(text=sel_tok)
+            self._bind_as_box0_card()
         for b_idx, card in list(self._as_visible_cards.items()):
             if card.winfo_exists() and card.bound_box_idx == b_idx:
                 self._patch_as_card_header(card, b_idx)
@@ -809,7 +1290,8 @@ class AllScriptViewMixin:
         self._as_scroll_y = max(0.0, min(self._as_scroll_y, max_scroll))
         self._update_as_scrollbar_thumb(vh)
 
-        card_w = max(self._as_body_w + 28, vw - 24)
+        card_w = max(self._as_body_w + 48, vw - 24)
+        self._as_current_card_w = card_w
         pad_x = 12
         top_edge = self._as_scroll_y - 40
         bot_edge = self._as_scroll_y + vh + 40
@@ -825,6 +1307,10 @@ class AllScriptViewMixin:
             is_box0_now = bool(getattr(self, "is_box0_active", False))
             if force_rebind or (is_box0_now != was_box0) or self._as_highlighted_idx is None:
                 self._bind_as_box0_card()
+            else:
+                dual = getattr(self, "_dual_view_controller", None)
+                if dual is not None and hasattr(dual, "_apply_box0_card_dual_layout"):
+                    dual._apply_box0_card_dual_layout(box0, bool(getattr(dual, "active", False)))
             if b0_top + b0_h >= top_edge and b0_top <= bot_edge:
                 self.cont_canvas.coords(box0.win_id, pad_x, int(round(b0_top - self._as_scroll_y)))
                 self.cont_canvas.itemconfigure(box0.win_id, state="normal", width=card_w, height=b0_h)
@@ -882,6 +1368,9 @@ class AllScriptViewMixin:
                 is_active = (not getattr(self, "is_box0_active", False)) and (b_idx == self.current_box_idx)
                 self._apply_as_card_visual_state(card, is_active)
             new_visible[b_idx] = card
+            dual = getattr(self, "_dual_view_controller", None)
+            if dual is not None and getattr(dual, "active", False) and hasattr(dual, "_apply_pool_card_dual_layout"):
+                dual._apply_pool_card_dual_layout(card, True)
             self.cont_canvas.coords(card.win_id, pad_x, int(round(s_top - self._as_scroll_y)))
             self.cont_canvas.itemconfigure(card.win_id, state="normal", width=card_w, height=s_h)
 
@@ -893,6 +1382,9 @@ class AllScriptViewMixin:
 
         self._as_visible_cards = new_visible
         self._as_highlighted_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+        sched = getattr(self, "_schedule_pixel_ruler_redraw", None)
+        if callable(sched):
+            sched()
 
     def _on_as_scrollbar(self, *args: Any) -> None:
         """Scrollbar command driving virtualized All Script scroll offset."""
@@ -1130,10 +1622,15 @@ class AllScriptViewMixin:
             self._compute_as_card_metrics()
             vw, vh = self._get_as_viewport_size()
             self._ensure_as_pool_capacity(vh)
-            card_w = max(self._as_body_w + 28, vw - 24)
+            card_w = max(self._as_body_w + 48, vw - 24)
+            self._as_current_card_w = card_w
             self._rebuild_as_slots(card_w)
             self._layout_as_visible_cards(viewport_w_override=vw, viewport_h_override=vh, force_rebind=True)
-            self._redraw_pixel_rulers()
+            sched = getattr(self, "_schedule_pixel_ruler_redraw", None)
+            if callable(sched):
+                sched()
+            else:
+                self._redraw_pixel_rulers()
         finally:
             self._suppress_continuous_events = False
 
@@ -1185,6 +1682,9 @@ class AllScriptViewMixin:
             self._update_char_overflow_indicator()
         if hasattr(self, "_refresh_quick_edit_pane"):
             self._refresh_quick_edit_pane()
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            dual.refresh_source()
 
         if explicit_span is not None and target_idx >= 0:
             card = getattr(self, "_as_visible_cards", {}).get(target_idx)

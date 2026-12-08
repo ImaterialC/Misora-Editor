@@ -78,12 +78,21 @@ class ToolTip:
         self.tip_window: Optional[tk.Toplevel] = None
         self._label: Optional[tk.Label] = None
         self._after_id: Optional[str] = None
+        self._bindings: list[tuple[str, str]] = []
         setattr(self.widget, "_tooltip", self)
 
         if hasattr(self.widget, "bind"):
-            self.widget.bind("<Enter>", self.on_enter, add="+")
-            self.widget.bind("<Leave>", self.on_leave, add="+")
-            self.widget.bind("<Destroy>", self.on_destroy, add="+")
+            for sequence, callback in (
+                ("<Enter>", self.on_enter),
+                ("<Leave>", self.on_leave),
+                ("<Destroy>", self.on_destroy),
+            ):
+                try:
+                    func_id = self.widget.bind(sequence, callback, add="+")
+                    if func_id:
+                        self._bindings.append((sequence, str(func_id)))
+                except Exception:
+                    pass
 
     def set_text(self, text: str) -> None:
         """Update tooltip text dynamically, syncing any visible tooltip label."""
@@ -109,8 +118,23 @@ class ToolTip:
         self.hide_tip()
 
     def on_destroy(self, _event=None) -> None:
+        """Cancel the hover timer and detach both sides of the widget/tooltip cycle."""
         self.cancel_timer()
         self.hide_tip()
+        widget = self.widget
+        if widget is not None:
+            for sequence, func_id in self._bindings:
+                try:
+                    widget.unbind(sequence, func_id)
+                except Exception:
+                    pass
+            try:
+                if getattr(widget, "_tooltip", None) is self:
+                    widget._tooltip = None
+            except Exception:
+                pass
+        self._bindings.clear()
+        self.widget = None
 
     def cancel_timer(self) -> None:
         if self._after_id and self.widget_exists():

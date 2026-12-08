@@ -66,13 +66,14 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('label="Kyouka Connection"', source)
         self.assertIn('label="Clear Dialogue (Keep Skeleton Only)..."', source)
         self.assertIn('command=self.on_clear_dialogue_skeleton', source)
-        self.assertIn('label="Appearance / Customize"', source)
+        self.assertIn('label="Appearance & Customize"', source)
         self.assertIn('label="Paths & Folders"', source)
         self.assertIn('label="MTL & XUAT Settings"', source)
-        self.assertIn('label="Debug"', source)
-        self.assertIn('command=self.on_open_paths_dialog', source)
-        self.assertIn('command=self.on_open_mtl_settings', source)
-        self.assertIn('postcommand=self._sync_debug_menu_states', source)
+        self.assertIn('label="Log"', source)
+        self.assertIn('command=lambda: self._open_options_dialog("appearance")', source)
+        self.assertIn('command=lambda: self._open_options_dialog("paths")', source)
+        self.assertIn('command=lambda: self._open_options_dialog("mtl")', source)
+        self.assertIn('command=lambda: self._open_options_dialog("debug")', source)
         self.assertIn(
             'view_menu.add_command(label="Toggle MTL Panel", command=lambda: self._toggle_side_drawer("mtl"))',
             source,
@@ -124,7 +125,7 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
 
         self.assertIn('self.btn_player = self._tag_role(', source)
         self.assertIn('self.ribbon_actions_row, text="Player"', source)
-        self.assertNotIn('text="Dual"', source)
+        self.assertIn('text="◫ Dual"', source)
         self.assertNotIn('label="Dual"', source)
         self.assertIn('self.box_actions_cluster, text="Select"', source)
         self.assertIn('self.box_actions_cluster, text="Cut"', source)
@@ -230,7 +231,7 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('self.btn_rail_mtl', panels)
         self.assertIn('self.btn_rail_ai', panels)
         self.assertIn('self.btn_rail_glossary', panels)
-        self.assertIn('self.btn_rail_customize', panels)
+        self.assertIn('self.btn_rail_options', panels)
 
     def test_preview_and_speaker_pin_existing_behavior_are_preserved(self) -> None:
         panels = _read("ui/mixins/panels.py")
