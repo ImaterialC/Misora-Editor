@@ -222,6 +222,7 @@ from ui.pa01_layout import (
     load_pa01_icon,
     measure_box0_summary_metrics,
     refresh_pa01_theme_icons,
+    sync_edit_ribbon_visibility,
     sync_pa01_nav_capsule,
     sync_pa01_preview_button,
     sync_pa01_view_segments,
@@ -467,6 +468,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.external_editor_path: Optional[Path] = None
         self.notepadpp_path: Optional[Path] = None
         self._datamine_confirm_skip: bool = False
+        self._widget_owners: Dict[str, Optional[Tuple[Any, Any, str]]] = {
+            "dialogue": None,
+            "box0": None,
+            "quick_edit": None,
+            "speaker": None,
+        }
         self._left_dock_tab: str = "search"
         self._left_dock_width: int = 340
         self._dock_collapsed: bool = False
@@ -697,6 +704,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         try:
             _rpt(0.55, "Building UI layout…")
             # Build UI
+            self.var_show_edit_ribbon = tk.BooleanVar(
+                master=self,
+                value=getattr(self, "_saved_show_edit_ribbon", True),
+            )
             self._apply_styles()
             self._build_menu()
             self._build_search_bar()
@@ -1032,7 +1043,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     _TK_VAR_ATTRS = (
         "var_log_to_file", "var_xuat_safety_backup", "var_log_level",
         "var_console_autoscroll", "var_continuous_view", "var_preview_compiled",
-        "var_show_ngui_ribbon", "var_show_left_panel", "var_show_line_numbers",
+        "var_show_edit_ribbon", "var_show_ngui_ribbon", "var_show_left_panel", "var_show_line_numbers",
         "var_show_column_ruler", "var_case", "var_regex", "var_ignore_ws",
         "var_inc_bundles", "var_inc_text", "folder_path_var",
         "var_dialogue_box_sel",
@@ -1469,6 +1480,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self._saved_continuous_view = raw["continuous_view"]
                 if isinstance(raw.get("sync_xuat"), bool):
                     self._saved_sync_xuat = raw["sync_xuat"]
+                if isinstance(raw.get("show_edit_ribbon"), bool):
+                    self._saved_show_edit_ribbon = raw["show_edit_ribbon"]
                 if isinstance(raw.get("show_ngui_ribbon"), bool):
                     self._saved_show_ngui_ribbon = raw["show_ngui_ribbon"]
                 if isinstance(raw.get("mtl_drawer_enabled_engines"), dict):
@@ -1552,6 +1565,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "window_geometry": _resolve_persistable_window_geometry(self),
                 "continuous_view": bool(self.var_continuous_view.get()) if hasattr(self, "var_continuous_view") else False,
                 "sync_xuat": bool(self.var_sync_xuat.get()) if hasattr(self, "var_sync_xuat") else True,
+                "show_edit_ribbon": bool(self.var_show_edit_ribbon.get()) if hasattr(self, "var_show_edit_ribbon") else getattr(self, "_saved_show_edit_ribbon", True),
                 "show_ngui_ribbon": bool(self.var_show_ngui_ribbon.get()) if hasattr(self, "var_show_ngui_ribbon") else getattr(self, "_saved_show_ngui_ribbon", False),
                 "mtl_drawer_enabled_engines": dict(getattr(self, "_mtl_drawer_enabled_engines", {})),
                 "xuat_cleanup": {
@@ -2053,6 +2067,21 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         if save:
             self._save_user_prefs()
+
+    def _apply_theme_preset(self, preset_name: str) -> None:
+        """Apply a named theme preset (or current custom colors) live across the app."""
+        if preset_name == "Custom":
+            self._apply_theme_and_fonts_live(save=True)
+            self.lbl_status.config(text="Applied custom theme colors.")
+            self.logger.info("UI / Theme / Config", "Applied custom theme colors.")
+            return
+        preset = THEME_PRESETS.get(preset_name)
+        if not preset:
+            return
+        self.theme.update(preset)
+        self._apply_theme_and_fonts_live(save=True)
+        self.lbl_status.config(text=f"Applied theme preset: {preset_name}")
+        self.logger.info("UI / Theme / Config", f"Applied theme preset '{preset_name}'")
 
 
 
@@ -2614,6 +2643,21 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         )
 
         style.configure(
+            "TEntry",
+            fieldbackground=t["bg_editor"],
+            foreground=fg_on_editor,
+            insertcolor=t["misora_pink"],
+            bordercolor=t["border"],
+            lightcolor=t["border"],
+            darkcolor=t["border"],
+        )
+        style.map(
+            "TEntry",
+            fieldbackground=[("disabled", t["bg_panel"]), ("readonly", t["bg_panel"])],
+            foreground=[("disabled", t["fg_muted"]), ("readonly", fg_on_panel)],
+        )
+
+        style.configure(
             "TCombobox",
             fieldbackground=t["bg_editor"],
             background=btn_bg,
@@ -2777,6 +2821,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         except Exception:
             return False
 
+    def _on_toggle_edit_ribbon(self) -> None:
+        """Toggle Row 3 (Edit Ribbon) via View > Toggle Edit Ribbon without altering PanelsMixin callables."""
+        sync_edit_ribbon_visibility(self, save_prefs=True)
+
     def _on_toggle_line_numbers(self) -> None:
         """Toggle line number gutter visibility with safe layout anchoring."""
         visible = bool(self.var_show_line_numbers.get())
@@ -2861,6 +2909,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if visible:
             self._redraw_pixel_rulers()
         sync_select_box_placement(self)
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and hasattr(dual, "_sync_source_ruler_alignment"):
+            dual._sync_source_ruler_alignment()
         self.show_toast(f"Column ruler {'enabled' if visible else 'hidden'}")
         self._save_user_prefs(silent=True)
 
@@ -3076,13 +3127,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         canvas.configure(width=total_w, height=total_h, scrollregion=(0, 0, total_w, total_h))
 
     def _on_toggle_preview_compiled(self) -> None:
-        """Toggle between editable raw NGUI tags and compiled Dialogue Preview (U-05: disabled in All Script)."""
+        """Toggle between editable raw NGUI tags and compiled Dialogue Preview (disabled in All Script & Box 0)."""
         if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
             if getattr(self, "var_preview_compiled", None):
                 self.var_preview_compiled.set(False)
             self._sync_preview_toggle_availability()
             self._update_top_header_title()
             self.lbl_status.config(text="All Script presents one clean read-only view (Preview is for Dialogue mode).")
+            return
+        if getattr(self, "is_box0_active", False):
+            if getattr(self, "var_preview_compiled", None):
+                self.var_preview_compiled.set(False)
+            self._sync_preview_toggle_availability()
+            self._update_top_header_title()
+            self.lbl_status.config(text="Meta (Box 0) does not have a compiled game preview.")
             return
         self._flush_quick_edit_session()
         if self.var_preview_compiled.get():
@@ -3600,7 +3658,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         content = self.txt_dialogue.get("1.0", "end-1c")
         lines = content.split("\n")
         target_lines = max(7, min(32, len(lines) + 1))
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and getattr(dual, "active", False) and not getattr(self, "is_box0_active", False):
+            src_widget = getattr(dual, "source_text", None)
+            if src_widget is not None and src_widget.winfo_exists():
+                src_lines = src_widget.get("1.0", "end-1c").split("\n")
+                target_lines = max(target_lines, min(32, len(src_lines) + 1))
         self.txt_dialogue.configure(height=target_lines)
+        if dual is not None and hasattr(dual, "_sync_geometry_parity"):
+            dual._sync_geometry_parity()
         self.gd_inner.update_idletasks()
         self._sync_gd_scroll_bounds()
 
@@ -4032,6 +4098,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     # -------------------------------------------------------------------------
     def _clear_hidden_box0_widgets(self) -> None:
         """Clear stale Box 0 widgets and move focus off them when Box 0 is hidden/inactive (T-15)."""
+        self._clear_widget_owners("box0")
         if hasattr(self, "var_box0_title"):
             try:
                 self.var_box0_title.set("")
@@ -4083,6 +4150,69 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 except Exception:
                     pass
 
+    def _expected_widget_owner(self, kind: str) -> Optional[Tuple[Any, Any, str]]:
+        """Return canonical (doc_id, box_uid_or_marker, file_path) for the active target of `kind`."""
+        fp_key = str(getattr(self, "current_file_path", None) or "")
+        doc = getattr(self, "current_doc", None)
+        if kind == "box0":
+            if doc is not None and doc.has_metadata() and getattr(self, "is_box0_active", False):
+                return (id(doc), "BOX0", fp_key)
+            return None
+        if kind in ("dialogue", "quick_edit", "speaker"):
+            if getattr(self, "is_box0_active", False):
+                return None
+            if doc is not None:
+                boxes = getattr(doc, "boxes", None)
+                idx = getattr(self, "current_box_idx", -1)
+                if not boxes or not (0 <= idx < len(boxes)):
+                    return None
+                return (id(doc), _get_box_uid(boxes[idx]), fp_key)
+            if kind == "dialogue" and fp_key:
+                return (None, "PLAIN_TEXT", fp_key)
+            return None
+        return None
+
+    def _stamp_widget_owner(self, kind: str, owner: Optional[Tuple[Any, Any, str]]) -> None:
+        """Record which document/box currently owns an editor widget's contents."""
+        owners = getattr(self, "_widget_owners", None)
+        if not isinstance(owners, dict):
+            owners = {"dialogue": None, "box0": None, "quick_edit": None, "speaker": None}
+            self._widget_owners = owners
+        owners[kind] = owner
+
+    def _clear_widget_owners(self, *kinds: str) -> None:
+        """Invalidate ownership markers for the given widget kinds (or all if omitted)."""
+        owners = getattr(self, "_widget_owners", None)
+        if not isinstance(owners, dict):
+            owners = {"dialogue": None, "box0": None, "quick_edit": None, "speaker": None}
+            self._widget_owners = owners
+        for k in (kinds if kinds else ("dialogue", "box0", "quick_edit", "speaker")):
+            owners[k] = None
+
+    def _widget_owner_matches(self, kind: str) -> bool:
+        """Return True iff the widget's populated owner matches the active document/box."""
+        owners = getattr(self, "_widget_owners", None)
+        if not isinstance(owners, dict):
+            return False
+        expected = self._expected_widget_owner(kind)
+        actual = owners.get(kind)
+        if expected is None or actual is None:
+            return False
+        if actual == expected:
+            return True
+        # Same-document compatibility: if a caller updated current_box_idx directly and
+        # explicitly edited txt_dialogue or txt_quick_edit (edit_modified() == True) on the
+        # SAME document, permit the commit while still rejecting cross-file or unrendered widgets.
+        if kind in ("dialogue", "quick_edit") and actual[0] == expected[0] and actual[2] == expected[2]:
+            w = getattr(self, "txt_dialogue" if kind == "dialogue" else "txt_quick_edit", None)
+            if w is not None:
+                try:
+                    if w.winfo_exists() and bool(w.edit_modified()):
+                        return True
+                except Exception:
+                    pass
+        return False
+
     def _flush_active_widget(self) -> bool:
         """Explicitly resolve the active editor widget and commit any pending edits (S1/S3).
 
@@ -4105,11 +4235,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         else:
             if getattr(self, "is_box0_active", False):
                 candidate = getattr(self, "txt_box0_summary", None)
-                if candidate is not None and candidate.winfo_exists():
+                if candidate is not None and candidate.winfo_exists() and self._widget_owner_matches("box0"):
                     widget = candidate
             else:
                 candidate = getattr(self, "txt_dialogue", None)
-                if candidate is not None and candidate.winfo_exists():
+                if candidate is not None and candidate.winfo_exists() and self._widget_owner_matches("dialogue"):
                     widget = candidate
 
         if widget is not None:
@@ -4124,7 +4254,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             focused = self.focus_get() if hasattr(self, "focus_get") else None
             if focused == getattr(self, "entry_speaker", None) or self._is_widget_in_speaker_popup(focused):
                 self._close_speaker_autocomplete()
-                self._commit_speaker_edit(source="flush")
+                if self._widget_owner_matches("speaker"):
+                    self._commit_speaker_edit(source="flush")
         except Exception:
             pass
         return True
@@ -4313,6 +4444,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         plain_text = staged["plain_text"]
 
         self.current_file_path = file_path
+        self._clear_widget_owners()
+        self._qe_session = None
+        self._qe_stale = True
+        self._speaker_ac_user_typed = False
         if hasattr(self, "_reset_speaker_pin"):
             self._reset_speaker_pin(notify=False)
         if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
@@ -4452,6 +4587,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._record_saved_checkpoint(file_path, staged.get("doc"), staged.get("plain_text", ""))
 
         if refresh_ui:
+            self._sync_preview_toggle_availability()
             self._update_views()
             self._dirty_state_changed()
             self._sync_edit_menu_states()
@@ -4494,13 +4630,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
             self.txt_dialogue.config(state="normal")
             self.txt_dialogue.delete("1.0", tk.END)
+            self._clear_widget_owners("box0", "quick_edit", "speaker")
             if compiled:
                 self._insert_compiled_ngui_text(self.txt_dialogue, "1.0", self._plain_text_content)
                 self.txt_dialogue.config(state="disabled")
+                self._clear_widget_owners("dialogue")
             else:
                 self.txt_dialogue.insert("1.0", self._plain_text_content)
                 self._highlight_ngui_tags()
                 self._highlight_dialogue_matches()
+                self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
             self._auto_resize_dialogue_box()
 
             self.txt_continuous.config(state="normal")
@@ -4526,6 +4665,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
 
         if not self.current_doc.boxes:
+            self._clear_widget_owners()
             if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
                 self.panel_box0_metadata.pack_forget()
             self._clear_hidden_box0_widgets()
@@ -4551,7 +4691,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if self.is_box0_active:
             if not self.current_doc or not self.current_doc.has_metadata():
                 self.is_box0_active = False
+                self._sync_preview_toggle_availability()
+                compiled = self.var_preview_compiled.get()
             else:
+                self._update_top_header_title()
                 total_boxes = len(self.current_doc.boxes)
                 self.speaker_var.set("")
                 if hasattr(self, "entry_speaker"):
@@ -4576,9 +4719,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self.btn_next.config(state="normal" if total_boxes > 0 else "disabled")
 
                 if self.var_continuous_view.get():
+                    self._clear_widget_owners()
                     self._render_continuous_view()
                     self._focus_continuous_box(-1, move_cursor=True)
                 else:
+                    self._clear_widget_owners("dialogue", "speaker", "quick_edit")
                     if hasattr(self, "dialogue_preview_canvas") and self._is_widget_packed(self.dialogue_preview_canvas):
                         self.dialogue_preview_canvas.pack_forget()
                     if hasattr(self, "clean_editor_row") and self._is_widget_packed(self.clean_editor_row):
@@ -4594,8 +4739,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self.var_box0_subtitle.set(meta.get("subtitle", ""))
                     self.txt_box0_summary.delete("1.0", tk.END)
                     self.txt_box0_summary.insert("1.0", meta.get("summary", ""))
+                    self._stamp_widget_owner("box0", self._expected_widget_owner("box0"))
                     self._update_box0_char_counter()
                     self.gd_canvas.yview_moveto(0.0)
+                    dual = getattr(self, "_dual_view_controller", None)
+                    if dual is not None:
+                        dual.refresh_source()
 
                 self._update_raw_view()
                 self._update_char_overflow_indicator()
@@ -4627,6 +4776,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if hasattr(self, "btn_speaker_dropdown"):
             self.btn_speaker_dropdown.config(state="normal")
         self.speaker_var.set(box.speaker)
+        self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
         self._speaker_ac_user_typed = False
         sync_pa01_nav_capsule(self, self.current_box_idx, total_boxes, False)
         if hasattr(self, "lbl_voice_cue"):
@@ -4660,9 +4810,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.btn_next.config(state="normal" if self.current_box_idx < total_boxes - 1 else "disabled")
 
         if self.var_continuous_view.get():
+            self._clear_widget_owners("dialogue")
             self._render_continuous_view()
             self._focus_continuous_box(self.current_box_idx, move_cursor=True)
         elif compiled:
+            self._clear_widget_owners("dialogue")
             self._render_dialogue_preview_frame(box.speaker, box.clean_text)
             self.gd_canvas.yview_moveto(0.0)
             self.gd_inner.update_idletasks()
@@ -4672,12 +4824,19 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.txt_dialogue.delete("1.0", tk.END)
             self.txt_dialogue.insert("1.0", box.clean_text)
             self.txt_dialogue.edit_modified(False)
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
             self._highlight_ngui_tags()
             self._highlight_dialogue_matches()
             self._highlight_secret_whitespace(self.txt_dialogue)
             self._update_gutter_clean()
             self.gd_canvas.yview_moveto(0.0)
             self._auto_resize_dialogue_box()
+
+        if not self.var_continuous_view.get():
+            sync_select_box_placement(self)
+            dual = getattr(self, "_dual_view_controller", None)
+            if dual is not None:
+                dual.refresh_source()
 
         self._update_raw_view()
         self._update_char_overflow_indicator()
@@ -5235,6 +5394,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 refreshed_box = next((b for b in self.current_doc.boxes if b.segs and b.segs[0].record.uid == box_uid), None)
                 if refreshed_box:
                     new_segs = [s.text for s in refreshed_box.segs]
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
 
             delta = BoxEditDelta(
                 box_index=box_idx,
@@ -5802,6 +5963,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         if hasattr(self, "speaker_var"):
             self.speaker_var.set(box.speaker)
+            self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
         self._speaker_ac_user_typed = False
         if hasattr(self, "lbl_box_counter"):
             sync_pa01_nav_capsule(self, self.current_box_idx, total, False)
@@ -5817,8 +5979,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if self.var_preview_compiled.get():
                 self._insert_compiled_ngui_text(self.txt_dialogue, "1.0", box.clean_text)
                 self.txt_dialogue.config(state="disabled")
+                self._clear_widget_owners("dialogue")
             else:
                 self.txt_dialogue.insert("1.0", box.clean_text)
+                self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
                 self._highlight_ngui_tags()
                 self._highlight_dialogue_matches()
             self._auto_resize_dialogue_box()
@@ -6742,6 +6906,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._qe_seg_widgets = []
             self._qe_session = None
             self._qe_stale = False
+            self._clear_widget_owners("quick_edit")
             return
 
         if getattr(self, "is_box0_active", False) or box is None or box_idx is None:
@@ -6761,6 +6926,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._qe_seg_widgets = []
             self._qe_session = None
             self._qe_stale = False
+            self._clear_widget_owners("quick_edit")
             return
 
         if self._is_widget_packed(self.lbl_qe_placeholder):
@@ -6784,6 +6950,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.txt_quick_edit.config(state="normal")
             self.txt_quick_edit.delete("1.0", tk.END)
             self.txt_quick_edit.insert("1.0", box.clean_text)
+            self.txt_quick_edit.edit_modified(False)
             self._qe_session = {
                 "file_path": str(self.current_file_path or ""),
                 "doc": self.current_doc,
@@ -6792,6 +6959,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "old_snapshot": BoxSnapshot.from_box(box),
                 "dirty": False,
             }
+            self._stamp_widget_owner(
+                "quick_edit",
+                (id(self.current_doc), _get_box_uid(box), str(self.current_file_path or "")),
+            )
             self._qe_stale = False
         finally:
             self._suppress_qe_events = False
@@ -6800,6 +6971,31 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Populate Quick Edit when Quick Edit tab is active; skip redundant builds when Raw Commands is active."""
         if getattr(self, "_bottom_tab", "raw") != "quick_edit":
             self._qe_stale = True
+            # Keep an already-bound same-document Quick Edit text mirror fresh without rebuilding.
+            if (
+                self.current_doc
+                and self.current_doc.boxes
+                and not getattr(self, "is_box0_active", False)
+                and hasattr(self, "txt_quick_edit")
+                and self.txt_quick_edit.winfo_exists()
+                and self._qe_seg_widgets == [self.txt_quick_edit]
+                and self._widget_owner_matches("quick_edit")
+            ):
+                idx = max(0, min(self.current_box_idx, len(self.current_doc.boxes) - 1))
+                model_text = self.current_doc.boxes[idx].clean_text
+                if self.txt_quick_edit.get("1.0", "end-1c") != model_text:
+                    self._suppress_qe_events = True
+                    try:
+                        self.txt_quick_edit.delete("1.0", tk.END)
+                        self.txt_quick_edit.insert("1.0", model_text)
+                        self.txt_quick_edit.edit_modified(False)
+                        live_sess = getattr(self, "_qe_session", None)
+                        if isinstance(live_sess, dict) and live_sess.get("doc") is self.current_doc:
+                            live_sess["old_snapshot"] = BoxSnapshot.from_box(self.current_doc.boxes[idx])
+                            live_sess["box_index"] = idx
+                            live_sess["dirty"] = False
+                    finally:
+                        self._suppress_qe_events = False
             return
         if not self.current_doc or not self.current_doc.boxes or getattr(self, "is_box0_active", False):
             self._rebuild_quick_edit_widgets(None, None)
@@ -6830,6 +7026,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 try:
                     self.txt_quick_edit.delete("1.0", tk.END)
                     self.txt_quick_edit.insert("1.0", model_text)
+                    self.txt_quick_edit.edit_modified(False)
                     live_sess = getattr(self, "_qe_session", None)
                     snap = BoxSnapshot.from_box(box)
                     if (
@@ -6883,6 +7080,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return False
         if not hasattr(self, "txt_quick_edit") or not self.txt_quick_edit.winfo_exists() or not self._qe_seg_widgets:
             return False
+        if not self._widget_owner_matches("quick_edit"):
+            return False
 
         sess = getattr(self, "_qe_session", None)
         if not sess or sess.get("doc") is not self.current_doc:
@@ -6926,6 +7125,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return False
 
         updated_box = self.current_doc.boxes[box_idx]
+        updated_uid = _get_box_uid(updated_box)
+        self._stamp_widget_owner("quick_edit", (id(self.current_doc), updated_uid, str(self.current_file_path or "")))
         was_session_dirty = bool(sess.get("dirty"))
         sess["dirty"] = True
         sess["box_index"] = box_idx
@@ -6958,6 +7159,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self.txt_dialogue.delete("1.0", tk.END)
                     self.txt_dialogue.insert("1.0", updated_box.clean_text)
                     self.txt_dialogue.edit_modified(False)
+                    self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
                     self._highlight_ngui_tags()
                     self._highlight_dialogue_matches()
                     self._update_gutter_clean()
@@ -7053,6 +7255,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return False
         if not (0 <= self.current_box_idx < len(self.current_doc.boxes)):
             return False
+        if not self._widget_owner_matches("speaker"):
+            return False
 
         idx = self.current_box_idx
         box = self.current_doc.boxes[idx]
@@ -7068,7 +7272,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         else:
             if getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
                 cur_tx = box.clean_text
-            elif hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+            elif (
+                hasattr(self, "txt_dialogue")
+                and self.txt_dialogue.winfo_exists()
+                and self._widget_owner_matches("dialogue")
+            ):
                 cur_tx = self.txt_dialogue.get("1.0", "end-1c")
             else:
                 cur_tx = box.clean_text
@@ -7271,6 +7479,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     lbl_sp.config(text=updated_sp if updated_sp else "(Narration)")
 
         self._update_raw_view()
+        self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
+        if (
+            not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+            and not (getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
+            and hasattr(self, "txt_dialogue")
+            and self.txt_dialogue.winfo_exists()
+        ):
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            dual.refresh_source()
         self._dirty_state_changed()
         if pin_released:
             disp_sp = updated_sp or "(Narration)"
@@ -7439,6 +7658,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """
         if self.var_preview_compiled.get():
             return False
+        if getattr(self, "is_box0_active", False):
+            return False
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            return False
+        if not self._widget_owner_matches("dialogue"):
+            return False
 
         if self.current_doc and self.current_doc.boxes:
             self._flush_quick_edit_session()
@@ -7467,6 +7692,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 refreshed_box = next((b for b in self.current_doc.boxes if b.segs and b.segs[0].record.uid == box_uid), None)
                 if refreshed_box:
                     new_segs = [s.text for s in refreshed_box.segs]
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
 
             delta = BoxEditDelta(
                 box_index=idx,
@@ -7540,6 +7767,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
             return False
         if hasattr(self, "panel_box0_metadata") and not self._is_widget_packed(self.panel_box0_metadata):
+            return False
+        if not self._widget_owner_matches("box0"):
             return False
         self._flush_quick_edit_session()
         meta = self.current_doc.get_metadata()
@@ -9129,19 +9358,23 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         opened_any = False
         last_success: Optional[Path] = None
-        for f in files:
+        last_refreshed = False
+        last_idx = len(files) - 1
+        for idx_f, f in enumerate(files):
             try:
                 p = Path(f).resolve()
-                self.open_file(p, refresh_ui=False)
-                if p in self.open_documents:
+                is_last = idx_f == last_idx
+                if self.open_file(p, refresh_ui=is_last) and p in self.open_documents:
                     opened_any = True
                     last_success = p
+                    last_refreshed = is_last
             except Exception as e:
                 self.logger.exception(f"Failed to open '{f}':", e)
 
         if opened_any and last_success is not None:
             self.last_opened_dir = last_success.parent
-            self.open_file(last_success, refresh_ui=True)
+            if not last_refreshed:
+                self.open_file(last_success, refresh_ui=True)
             self._save_user_prefs(silent=True)
 
     def on_open_folder(self) -> None:
@@ -10970,6 +11203,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _reset_editor_to_empty_state(self) -> None:
         """Reset active editor state cleanly when no open tab can be activated (MAP-014/039)."""
         self._current_project_path = None
+        self._clear_widget_owners()
+        self._qe_session = None
+        self._qe_stale = True
         self.current_file_path = None
         self.current_doc = None
         self.current_unity_env = None
@@ -11141,6 +11377,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if self.current_unity_env is not None:
             dispose_unity_env(self.current_unity_env)
         self._current_project_path = None
+        self._clear_widget_owners()
+        self._qe_session = None
+        self._qe_stale = True
         self.current_file_path = None
         self.current_doc = None
         self.current_unity_env = None

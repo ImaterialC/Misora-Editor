@@ -6,8 +6,13 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from core.raw_text_snapshot import (
+    capture_raw_text_snapshot,
+    format_snapshot_clean_text,
+)
+from core.story_ast import Record, StoryDocument
 from ui.dialogs.options_modal import APPEARANCE_COLORS, CATEGORIES, OptionsSettingsModal
-from ui.dual_view import DualViewController
+from ui.dual_view import DualViewController, format_dual_actor_label
 from ui.widgets import ToolTip
 
 
@@ -119,8 +124,51 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         dual = _source("ui/dual_view.py")
         panels = _source("ui/mixins/panels.py")
         dock = _source("ui/mixins/bottom_dock.py")
+        chrome = _source("ui/mixins/chrome.py")
+        pa01 = _source("ui/pa01_layout.py")
+        all_script = _source("ui/mixins/all_script_view.py")
 
-        self.assertIn("Source (Original · Read-Only)", dual)
+        # Pure-Python snapshot formatting parity with Box.clean_text (no Shadow-Enter, DEC-07 spaces preserved)
+        doc_space = StoryDocument([
+            Record(cmd_id=12, cmd_name="touch", args=["vo_adv_0000011_000"]),
+            Record(cmd_id=6, cmd_name="print", args=["？？？", " "]),
+            Record(cmd_id=6, cmd_name="print", args=["？？？", " "]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+        ])
+        snap_space = capture_raw_text_snapshot(doc_space).boxes[0]
+        self.assertEqual(format_snapshot_clean_text(snap_space), doc_space.boxes[0].clean_text)
+        self.assertEqual(snap_space.clean_text, "  ")
+
+        doc_multi = StoryDocument([
+            Record(cmd_id=12, cmd_name="touch", args=["vo_adv_0000011_001"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "プリンセスナイト……"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "\\nまさかアナタたちがここまでやるなんて……"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "\\nでもこれが最後よ。"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "全て……"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "終わらせてあげる！"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+        ])
+        snap_multi = capture_raw_text_snapshot(doc_multi).boxes[0]
+        self.assertEqual(format_snapshot_clean_text(snap_multi), doc_multi.boxes[0].clean_text)
+        self.assertEqual(
+            snap_multi.clean_text,
+            "プリンセスナイト……\nまさかアナタたちがここまでやるなんて……\nでもこれが最後よ。全て……終わらせてあげる！",
+        )
+        self.assertEqual(format_dual_actor_label("Source", "覇瞳皇帝"), "覇瞳皇帝")
+        self.assertEqual(format_dual_actor_label("Target", ""), "(Narration)")
+        self.assertEqual(format_dual_actor_label("Source", "", is_box0=True), "Meta (Box 0)")
+        self.assertEqual(format_dual_actor_label("Source", "X", snapshot_available=False), "Snapshot Unavailable")
+        self.assertNotIn("Source — ", dual)
+        self.assertNotIn("Target — ", dual)
+        self.assertNotIn("Source — ", all_script)
+        self.assertNotIn("Target — ", all_script)
+
+        self.assertIn("format_snapshot_clean_text(original)", dual)
+        self.assertIn("format_snapshot_clean_text(original)", dock)
+        self.assertNotIn('"\n\n".join', dual)
+        self.assertNotIn('"\n\n".join', dock)
+        self.assertNotIn("ttk.Combobox(", dual, "Dual header must not duplicate MeCab combobox")
+        self.assertNotIn("ttk.Button(", dual, "Dual header must not duplicate Restore button")
         self.assertIn("Target (Editable Translation)", panels)
         self.assertIn('text="◫ Dual"', panels)
         self.assertNotIn('text="[ ◫ Dual ]"', panels)
@@ -129,16 +177,51 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn("target_header.pack_forget()", dual)
         self.assertIn("self.ruler_clean", panels)
         self.assertIn("self.cb_sel_box_gutter", panels)
+        self.assertIn("sync_dialogue_select_checkbox_icons", panels)
+        self.assertIn("sync_dialogue_select_checkbox_icons", pa01)
+        self.assertIn("sync_edit_ribbon_visibility", pa01)
+        self.assertIn('label="Edit Toolbar"', chrome)
+        self.assertIn('label="NGUI Formatting Toolbar"', chrome)
+        self.assertNotIn('label="Toggle Edit Ribbon"', chrome)
+        self.assertNotIn('label="NGUI Formatting Row"', chrome)
         self.assertIn("self.txt_dialogue", panels)
         self.assertIn("self.dual_split", panels)
         self.assertIn("str(self.source_frame) in pane_names", dual)
-        self.assertIn('values=("Original", "MeCab")', dual)
+        self.assertNotIn("ttk.Combobox(", dock, "Bottom Dock must use a compact MeCab toggle button, not a dropdown")
+        self.assertIn('text="MeCab"', dock)
+        self.assertIn("self.cmb_raw_text_transform = self.btn_raw_text_mecab", dock)
+        self.assertIn('active_tab in ("raw", "quick_edit")', dock)
+        self.assertIn('text="↺"', dock)
+        self.assertIn("_sync_bottom_dock_right_controls", dock)
+        self.assertIn('text="Log"', dock)
+        self.assertIn("mb.askyesno(", dock)
+        self.assertNotIn("Title: ", all_script)
+        self.assertNotIn("Subtitle: ", all_script)
+        self.assertNotIn("Title: ", dual)
+        self.assertNotIn("Subtitle: ", dual)
+        self.assertIn("is_box0 = bool(getattr(self, \"is_box0_active\", False))", panels)
+        self.assertIn("is_box0 = bool(getattr(app, \"is_box0_active\", False))", pa01)
+        from ui.mixins.all_script_view import _format_box0_meta_header
+        self.assertEqual(_format_box0_meta_header("Ch 1", "Intro"), "Ch 1  ·  Intro")
+        self.assertEqual(_format_box0_meta_header("Ch 1", ""), "Ch 1")
+        self.assertEqual(_format_box0_meta_header("", ""), "")
         self.assertIn("original_for_current_index", dual)
         self.assertIn("transform_raw_text", dual)
         self.assertIn("restore = getattr(app, \"_restore_raw_text_dialogue_box\", None)", dual)
         self.assertIn("self._restore_raw_text_dialogue_box", dock)
         self.assertIn("bool(getattr(app, \"is_box0_active\", False))", dual)
+        self.assertIn("_original_box0_metadata", dual)
+        self.assertIn("_original_metadata_by_path", dual)
+        self.assertIn("self.source_box0_title", dual)
+        self.assertIn("self.source_box0_subtitle", dual)
+        self.assertIn('wrap="word"', dual)
+        self.assertIn("_compute_readonly_tint", dual)
+        self.assertIn("highlightthickness=1", dual)
         self.assertIn("Restore is disabled (fail-closed)", dual)
+        self.assertNotIn("[BOX #", all_script)
+        self.assertNotIn('"[ ] "', all_script)
+        self.assertNotIn('"[x] "', all_script)
+        self.assertNotIn("♪ ", all_script)
 
     def test_all_script_dual_extends_the_bounded_recycled_pool_only(self) -> None:
         source = _source("ui/mixins/all_script_view.py")
@@ -164,6 +247,10 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertNotIn("_AllScriptPoolCard(", dual, "Dual must not create a second card tree")
         self.assertNotIn("_AllScriptBox0Card(", dual)
         self.assertIn("class _AllScriptBox0Card", source)
+        self.assertIn("self.box0_split", source)
+        self.assertIn("self.txt_source_summary", source)
+        self.assertIn("populate_box0_card_source", dual)
+        self.assertIn("_apply_box0_card_dual_layout", dual)
         self.assertIn("self._as_box0_card", source)
         self.assertIn("self._as_card_pool", source)
         self.assertNotIn("_dual_card_pool", source)
@@ -229,7 +316,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
                 ("appearance", "Appearance & Customize"),
                 ("paths", "Paths & Folders"),
                 ("mtl", "MTL & XUAT Settings"),
-                ("debug", "Debug & Console"),
+                ("debug", "Log"),
             ),
         )
         modal = _source("ui/dialogs/options_modal.py")
@@ -241,13 +328,14 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn('"Game Folder", game or "Not configured"', modal)
         self.assertIn('"Translation Root", translation', modal)
         self.assertIn('"Backups", backups', modal)
+        self.assertIn("font=self._resolve_preview_font_tuple()", modal)
+        self.assertIn("def _button_grid(", modal)
         for label in (
             "Project", "Game Folder", "Translation Root", "Backups",
             "Dialogue Font", "Live Preview (JP + EN)", "Reset Defaults",
             "Cancel", "Apply & Save", "Fonts Folder...",
-            "Project", "Game Folder", "Translation Root", "Backups",
             "MTL & XUAT Settings", "Log Level", "Log to File",
-            "↗ Pop-out Debug Console",
+            "↗ Pop-out Log",
         ):
             self.assertIn(label, modal)
         for command_label in (
@@ -255,9 +343,15 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             "Register .unity3d Association (Current User)...",
             "Configure AI / LLM Prompt Header...", "Apply Translation from Clipboard...",
             "Copy AI Translation Prompt", "Drag & Drop Safety Settings...",
-            "Set / Change Editor Program...", "Clear Editor Selection", "External Editor:",
+            "EXTERNAL EDITOR", "(System Default)", "Browse...", '"Clear"',
+            "self.window.lift()", 'text="SAFETY"',
         ):
             self.assertIn(command_label, modal)
+        for retired_label in (
+            "Set / Change Editor Program...", "Clear Editor Selection",
+            "SAFETY & EXTERNAL EDITOR", "External Editor:",
+        ):
+            self.assertNotIn(retired_label, modal)
         self.assertNotIn("Offline Plugins", modal)
         self.assertIn("controller.open_popout(master=app)", modal)
         self.assertIn('variable.trace_remove("write", trace_id)', modal)
@@ -292,7 +386,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             ("Appearance & Customize", "appearance"),
             ("Paths & Folders", "paths"),
             ("MTL & XUAT Settings", "mtl"),
-            ("Debug & Console", "debug"),
+            ("Log", "debug"),
         ):
             self.assertIn(f'label="{category}"', chrome)
             self.assertIn(f'self._open_options_dialog("{key}")', chrome)

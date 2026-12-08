@@ -476,7 +476,15 @@ class TestPA02aRestoreLifecycle(unittest.TestCase):
             app, delta, reverse=reverse, refresh_ui=refresh_ui,
         )
 
-        self.assertTrue(BottomDockMixin._restore_raw_text_dialogue_box(app))
+        with patch.object(misora.messagebox, "askyesno", return_value=False) as mock_decline:
+            self.assertFalse(BottomDockMixin._restore_raw_text_dialogue_box(app))
+            mock_decline.assert_called_once()
+            self.assertEqual(doc.boxes[0].text, "translated")
+            self.assertEqual(app.undo_journal.events, [])
+
+        with patch.object(misora.messagebox, "askyesno", return_value=True) as mock_confirm:
+            self.assertTrue(BottomDockMixin._restore_raw_text_dialogue_box(app))
+            mock_confirm.assert_called_once()
         self.assertEqual(doc.boxes[0].text, "Japanese")
         self.assertEqual(doc.boxes[0].speaker, "Actor")
         self.assertEqual(len(app.undo_journal.events), 1)

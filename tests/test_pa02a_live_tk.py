@@ -221,8 +221,9 @@ class TestPA02aLiveTk(unittest.TestCase):
         self.assertEqual(app.current_box_idx, 0)
         self.assertEqual(str(app.btn_restore_dialogue_box.cget("state")), "normal")
         raw_snapshot_text = app.txt_raw_text.get("1.0", "end")
-        self.assertIn("ActorA", raw_snapshot_text)
+        self.assertIn("ActorA", app.lbl_raw_text_title.cget("text"))
         self.assertIn("日本語セリフ1", raw_snapshot_text)
+        self.assertNotIn("ActorA\n\n", raw_snapshot_text)
 
         app.entry_speaker.delete(0, "end")
         app.entry_speaker.insert(0, "EditedActor")
@@ -234,8 +235,9 @@ class TestPA02aLiveTk(unittest.TestCase):
         self.assertEqual(app.current_doc.boxes[0].speaker, "EditedActor")
         self.assertEqual(app.current_doc.boxes[0].text, "Translated Line 1")
 
-        app.btn_restore_dialogue_box.invoke()
-        app.update()
+        with patch.object(misora_app.messagebox, "askyesno", return_value=True):
+            app.btn_restore_dialogue_box.invoke()
+            app.update()
         self.assertEqual(app.current_doc.boxes[0].speaker, "ActorA")
         self.assertEqual(app.current_doc.boxes[0].text, "日本語セリフ1")
         app._shortcut_undo()
@@ -254,8 +256,9 @@ class TestPA02aLiveTk(unittest.TestCase):
         app.update()
         self.assertIn(1, app._locked_boxes)
 
-        app.btn_restore_dialogue_box.invoke()
-        app.update()
+        with patch.object(misora_app.messagebox, "askyesno", return_value=True):
+            app.btn_restore_dialogue_box.invoke()
+            app.update()
         self.assertEqual(app.current_doc.boxes[1].speaker, "ActorB")
         self.assertEqual(app.current_doc.boxes[1].text, "日本語セリフ2")
         self.assertIn(1, app._locked_boxes)

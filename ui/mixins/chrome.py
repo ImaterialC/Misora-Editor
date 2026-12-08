@@ -321,7 +321,13 @@ class ChromeMixin:
         )
         self._idx_view_preview = view_menu.index("end")
         view_menu.add_checkbutton(
-            label="NGUI Formatting Row",
+            label="Edit Toolbar",
+            variable=getattr(self, "var_show_edit_ribbon", None),
+            command=self._on_toggle_edit_ribbon,
+            selectcolor=t["misora_pink"],
+        )
+        view_menu.add_checkbutton(
+            label="NGUI Formatting Toolbar",
             variable=self.var_show_ngui_ribbon,
             command=self._on_toggle_ngui_ribbon,
             selectcolor=t["misora_pink"],
@@ -393,7 +399,7 @@ class ChromeMixin:
             command=lambda: self._open_options_dialog("mtl"),
         )
         options_menu.add_command(
-            label="Debug & Console",
+            label="Log",
             command=lambda: self._open_options_dialog("debug"),
         )
 

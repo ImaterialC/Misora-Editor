@@ -2,13 +2,18 @@
 from __future__ import annotations
 
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 from pathlib import Path
 from typing import Any
 
-from core.raw_text_snapshot import build_restore_snapshot, original_for_current_index, transform_raw_text
+from core.raw_text_snapshot import (
+    build_restore_snapshot,
+    format_snapshot_clean_text,
+    original_for_current_index,
+    transform_raw_text,
+)
 from core.undo_journal import BoxSnapshotReplaceDelta
-from ui.legacy_seam import resolve_legacy_callable
+from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import HEX_COLOR_RE, best_contrast_fg, wcag_relative_luminance
 
 
@@ -72,13 +77,13 @@ class BottomDockMixin:
 
         self.btn_tab_quick_edit.pack(side="left", padx=(0, 4))
         self.btn_tab_debug_console = tk.Button(
-            self.bottom_tab_bar, text="Debug Console",
+            self.bottom_tab_bar, text="Log",
             font=("Segoe UI", max(8, u_sz - 1), "bold"),
             relief="flat", bd=0, padx=10, pady=3, cursor="hand2",
             command=lambda: self._switch_bottom_tab("debug_console"),
         )
         self.btn_tab_debug_console.pack(side="left", padx=(0, 4))
-        _legacy_create_tooltip(self.btn_tab_debug_console, "Debug Console — View application diagnostics")
+        _legacy_create_tooltip(self.btn_tab_debug_console, "Log — View application diagnostics")
 
         # Quick Edit Tab Body (Q-22 unified single-box surface parity with Dialogue Editor; zero ruler / red overflow)
         self.tab_quick_edit_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
@@ -250,28 +255,6 @@ class BottomDockMixin:
             "label_muted",
         )
         self.lbl_raw_text_title.pack(side="left")
-        self.var_raw_text_transform = tk.StringVar(self, value="Original")
-        self.cmb_raw_text_transform = ttk.Combobox(
-            raw_text_header, textvariable=self.var_raw_text_transform,
-            values=("Original", "MeCab"), state="readonly", width=10,
-        )
-        self.cmb_raw_text_transform.pack(side="right", padx=(4, 0))
-        _legacy_create_tooltip(
-            self.cmb_raw_text_transform,
-            "Raw Text transform — Choose Original or render-only MeCab display",
-            delay_ms=350,
-        )
-        self.cmb_raw_text_transform.bind("<<ComboboxSelected>>", lambda _e: self._refresh_raw_text_panel())
-        self.btn_restore_dialogue_box = ttk.Button(
-            raw_text_header, text="↺ Restore Dialogue Box",
-            command=self._restore_raw_text_dialogue_box, style="Small.TButton",
-        )
-        self.btn_restore_dialogue_box.pack(side="right", padx=(4, 0))
-        self._raw_text_restore_tooltip = _legacy_create_tooltip(
-            self.btn_restore_dialogue_box,
-            "Restore Dialogue Box — Restore the original actor and dialogue as one undoable edit",
-            delay_ms=350,
-        )
         readonly_bg = _compute_readonly_tint(t["bg_editor"])
         readonly_fg = _legacy_best_contrast_fg(readonly_bg, t["fg_text"], "#ffffff")
         self.raw_text_body = tk.Frame(self.tab_raw_text_frame, bg=readonly_bg, bd=1, relief="solid")
@@ -299,11 +282,44 @@ class BottomDockMixin:
         self.debug_console_view.pack(fill="both", expand=True)
         self._debug_console_controller.attach(self.debug_console_view)
 
+        # Unified contextual right control bar on bottom_tab_bar:
+        #   Log tab: [↗ Pop-out] [v/^] ONLY (never [MeCab] or [↺])
+        #   Raw Text (Dual OFF) or Raw Commands/Quick Edit (Dual ON): [v/^]  |  [MeCab] [↺]
+        self.btn_restore_dialogue_box = ttk.Button(
+            self.bottom_tab_bar, text="↺", width=3,
+            command=self._restore_raw_text_dialogue_box, style="Small.TButton",
+        )
+        self._raw_text_restore_tooltip = _legacy_create_tooltip(
+            self.btn_restore_dialogue_box,
+            "Restore Dialogue Box — Restore the original actor and dialogue as one undoable edit",
+            delay_ms=350,
+        )
+        self.var_raw_text_transform = tk.StringVar(self, value="Original")
+        self.btn_raw_text_mecab = tk.Button(
+            self.bottom_tab_bar,
+            text="MeCab",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=1,
+            highlightthickness=0,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            command=self._toggle_raw_text_mecab,
+        )
+        self.cmb_raw_text_transform = self.btn_raw_text_mecab
+        self._raw_text_mecab_tooltip = _legacy_create_tooltip(
+            self.btn_raw_text_mecab,
+            "MeCab — Toggle render-only Japanese word spacing (currently OFF)",
+            delay_ms=350,
+        )
+        self.bottom_dock_ctrl_sep = tk.Frame(
+            self.bottom_tab_bar, width=1, height=16, bg=t["border"], bd=0, highlightthickness=0,
+        )
         self.btn_bottom_collapse = ttk.Button(
             self.bottom_tab_bar, text="v", style="Small.TButton", width=2,
             command=self._toggle_bottom_dock,
         )
-        self.btn_bottom_collapse.pack(side="right", padx=(2, 2))
         self._bottom_collapse_tooltip = _legacy_create_tooltip(
             self.btn_bottom_collapse, "Collapse Bottom Dock", delay_ms=350,
         )
@@ -311,16 +327,105 @@ class BottomDockMixin:
             self.bottom_tab_bar, text="↗ Pop-out", style="Small.TButton",
             command=self._open_debug_console_popout,
         )
-        self.btn_debug_popout.pack(side="right", padx=(2, 2))
         _legacy_create_tooltip(
             self.btn_debug_popout,
-            "Pop out the Debug Console; activate it to open or focus the separate window",
+            "Pop out the Log; activate it to open or focus the separate window",
             delay_ms=350,
         )
 
         self._bottom_dock_collapsed = False
         self._switch_bottom_tab("raw", flush=False)
         self._update_quick_edit_tab_visibility()
+        self._sync_raw_text_mecab_button()
+        self._sync_bottom_dock_right_controls()
+
+    def _toggle_raw_text_mecab(self) -> None:
+        """Toggle render-only MeCab transform between OFF ('Original') and ON ('MeCab')."""
+        var = getattr(self, "var_raw_text_transform", None)
+        if var is not None:
+            current = str(var.get() or "Original").strip().lower()
+            var.set("Original" if current == "mecab" else "MeCab")
+        self._sync_raw_text_mecab_button()
+        self._refresh_raw_text_panel()
+
+    def _sync_raw_text_mecab_button(self) -> None:
+        """Sync MeCab toggle button styling and tooltip with var_raw_text_transform."""
+        btn = getattr(self, "btn_raw_text_mecab", None) or getattr(self, "cmb_raw_text_transform", None)
+        if btn is None:
+            return
+        try:
+            if not btn.winfo_exists():
+                return
+        except Exception:
+            return
+        var = getattr(self, "var_raw_text_transform", None)
+        is_on = str(var.get() if var is not None else "Original").strip().lower() == "mecab"
+        legacy_best = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        theme = getattr(self, "theme", {}) or {}
+        active_bg = theme.get("misora_pink", "#c45ca8")
+        panel_bg = theme.get("bg_panel", "#ffffff")
+        bg = active_bg if is_on else panel_bg
+        fg = legacy_best(active_bg) if is_on else legacy_best(panel_bg, theme.get("fg_text", "#221833"), "#ffffff")
+        try:
+            btn.configure(
+                text="MeCab",
+                relief="sunken" if is_on else "flat",
+                bg=bg,
+                fg=fg,
+                activebackground=active_bg if is_on else theme.get("highlight_bg", panel_bg),
+                activeforeground=fg,
+            )
+        except Exception:
+            pass
+        tooltip = getattr(btn, "_tooltip", None) or getattr(self, "_raw_text_mecab_tooltip", None)
+        if tooltip is not None and hasattr(tooltip, "set_text"):
+            tooltip.set_text(
+                "MeCab — Render-only Japanese word spacing is ON (click to disable)"
+                if is_on else
+                "MeCab — Toggle render-only Japanese word spacing (currently OFF)"
+            )
+
+    def _sync_bottom_dock_right_controls(self) -> None:
+        """Keep Pop-out (Log only) and [MeCab] [↺] (Raw Text when Dual OFF, or Raw Commands/Quick Edit when Dual ON)."""
+        active_tab = getattr(self, "_bottom_tab", "raw")
+        dual = getattr(self, "_dual_view_controller", None)
+        dual_active = bool(dual is not None and getattr(dual, "active", False))
+        show_popout = active_tab == "debug_console"
+        show_source_ctrls = (
+            (active_tab == "raw_text" and not dual_active)
+            or (dual_active and active_tab in ("raw", "quick_edit"))
+        )
+
+        btn_restore = getattr(self, "btn_restore_dialogue_box", None)
+        btn_mecab = getattr(self, "btn_raw_text_mecab", None) or getattr(self, "cmb_raw_text_transform", None)
+        sep = getattr(self, "bottom_dock_ctrl_sep", None)
+        btn_collapse = getattr(self, "btn_bottom_collapse", None)
+        btn_popout = getattr(self, "btn_debug_popout", None)
+
+        for widget in (btn_restore, btn_mecab, sep, btn_collapse, btn_popout):
+            if widget is None:
+                continue
+            try:
+                if widget.winfo_exists() and widget.winfo_manager() == "pack":
+                    widget.pack_forget()
+            except Exception:
+                pass
+
+        # Pack right-to-left: ↺ always stays at the far-most right corner with clear separation from v/^.
+        try:
+            if show_source_ctrls:
+                if btn_restore is not None and btn_restore.winfo_exists():
+                    btn_restore.pack(side="right", padx=(2, 0))
+                if btn_mecab is not None and btn_mecab.winfo_exists():
+                    btn_mecab.pack(side="right", padx=(0, 4))
+                if sep is not None and sep.winfo_exists():
+                    sep.pack(side="right", fill="y", padx=(10, 8), pady=3)
+            if btn_collapse is not None and btn_collapse.winfo_exists():
+                btn_collapse.pack(side="right", padx=(2, 2))
+            if show_popout and btn_popout is not None and btn_popout.winfo_exists():
+                btn_popout.pack(side="right", padx=(2, 6))
+        except Exception:
+            pass
     def _update_bottom_tab_styles(self) -> None:
         if not hasattr(self, "btn_tab_raw_commands"):
             return
@@ -344,6 +449,14 @@ class BottomDockMixin:
                                      fg=active_fg if key == active_tab else normal_fg)
                 except Exception:
                     pass
+        sep = getattr(self, "bottom_dock_ctrl_sep", None)
+        if sep is not None:
+            try:
+                if sep.winfo_exists():
+                    sep.configure(bg=theme["border"])
+            except Exception:
+                pass
+        self._sync_raw_text_mecab_button()
         for name in ("qe_body_wrap", "lbl_qe_placeholder", "lbl_qe_segs_badge"):
             widget = getattr(self, name, None)
             if widget is not None:
@@ -448,14 +561,22 @@ class BottomDockMixin:
             if controller is not None:
                 controller._broadcast()
         self._update_bottom_tab_styles()
-        self._update_quick_edit_tab_visibility()
+        self._suppress_qe_mode_sync = True
+        try:
+            self._update_quick_edit_tab_visibility()
+        finally:
+            self._suppress_qe_mode_sync = False
+        sync_right = getattr(self, "_sync_bottom_dock_right_controls", None)
+        if callable(sync_right):
+            sync_right()
 
     def _update_quick_edit_tab_visibility(self) -> None:
-        """Hide only the user-facing tab in Dialogue mode; retain widget and API."""
+        """Hide Quick Edit tab in Dialogue mode; when leaving All Script, switch away from orphaned Quick Edit."""
         button = getattr(self, "btn_tab_quick_edit", None)
         if button is None:
             return
         continuous = bool(getattr(getattr(self, "var_continuous_view", None), "get", lambda: False)())
+        hid_visible_tab = False
         try:
             manager = button.winfo_manager()
             if continuous and not manager:
@@ -466,8 +587,17 @@ class BottomDockMixin:
                     button.pack(side="left", padx=(0, 4))
             elif not continuous and manager:
                 button.pack_forget()
+                hid_visible_tab = True
         except Exception:
             pass
+        if (
+            hid_visible_tab
+            and not getattr(self, "_suppress_qe_mode_sync", False)
+            and getattr(self, "_bottom_tab", "raw") == "quick_edit"
+        ):
+            switch = getattr(self, "_switch_bottom_tab", None)
+            if callable(switch):
+                switch("raw", flush=True)
 
     def _toggle_bottom_dock(self) -> None:
         """Collapse/reopen dock content while keeping its tab bar and toggle reachable."""
@@ -548,10 +678,14 @@ class BottomDockMixin:
         original = self._current_raw_text_original()
         self._raw_text_current_original = original
         if getattr(self, "is_box0_active", False):
+            title_text = "Raw Text — Meta (Box 0)"
             text = "Meta (Box 0) is metadata, not a dialogue box. Restore is disabled."
         elif original is None:
+            title_text = "Raw Text — Original Dialogue Box Snapshot"
             text = "No unambiguous original snapshot is available for this Dialogue Box.\nRestore is disabled (fail-closed)."
         else:
+            actor_name = str(getattr(original, "speaker", "") or "").strip() or "(Narration)"
+            title_text = f"Raw Text — Original · Actor: {actor_name}"
             context = {
                 "file_path": str(getattr(self, "current_file_path", "") or ""),
                 "box_index": int(getattr(self, "current_box_idx", -1)),
@@ -560,10 +694,17 @@ class BottomDockMixin:
             }
             transform = str(getattr(self, "var_raw_text_transform", None).get()
                             if getattr(self, "var_raw_text_transform", None) is not None else "Original")
-            display = "\n\n".join([original.speaker, "\n".join(original.seg_texts)])
+            display = format_snapshot_clean_text(original)
             if transform.strip().lower() != "original":
                 display = transform_raw_text(display, context=context, transform=transform)
             text = display
+        lbl_title = getattr(self, "lbl_raw_text_title", None)
+        if lbl_title is not None:
+            try:
+                if lbl_title.winfo_exists():
+                    lbl_title.configure(text=title_text)
+            except Exception:
+                pass
         try:
             widget.configure(state="normal")
             widget.delete("1.0", "end")
@@ -587,6 +728,7 @@ class BottomDockMixin:
             if tooltip is not None and hasattr(tooltip, "set_text"):
                 tooltip.set_text(tip)
 
+        self._sync_raw_text_mecab_button()
         dual = getattr(self, "_dual_view_controller", None)
         if dual is not None:
             dual.refresh_source()
@@ -616,7 +758,27 @@ class BottomDockMixin:
             return False
 
         from core.story_ast import BoxSnapshot
-        current = BoxSnapshot.from_box(self.current_doc.boxes[index])
+        box = self.current_doc.boxes[index]
+        current = BoxSnapshot.from_box(box)
+        box_uid = getattr(box, "uid", None)
+        modified_uids = getattr(self, "_modified_box_uids", set()) or set()
+        is_dirty_box = (
+            (box_uid is not None and box_uid in modified_uids)
+            or current.speaker != original.speaker
+            or tuple(current.seg_texts) != tuple(original.seg_texts)
+        )
+        if is_dirty_box:
+            mb = resolve_legacy_symbol("messagebox", messagebox)
+            ask_kwargs: dict[str, Any] = {}
+            if isinstance(self, tk.Misc):
+                ask_kwargs["parent"] = self
+            confirmed = mb.askyesno(
+                "Restore Dialogue Box",
+                f"Dialogue Box #{index + 1} has been modified.\n\nRestore its original Actor and Dialogue?",
+                **ask_kwargs,
+            )
+            if not confirmed:
+                return False
         try:
             replacement = build_restore_snapshot(current, original)
         except Exception as exc:
@@ -625,7 +787,6 @@ class BottomDockMixin:
             return False
 
         file_path = str(getattr(self, "current_file_path", "") or "")
-        box_uid = getattr(self.current_doc.boxes[index], "uid", None)
         delta = BoxSnapshotReplaceDelta(
             box_index=index,
             old_snapshot=current,

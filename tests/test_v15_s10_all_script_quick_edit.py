@@ -162,7 +162,9 @@ class TestV15S10AllScriptQuickEdit(unittest.TestCase):
         self.assertIsNotNone(card_999)
         self.assertEqual(card_998.bound_box_uid, self.app.current_doc.boxes[998].uid)
         self.assertIn("Box 999 line text.", card_998.txt_body.get("1.0", "end-1c"))
-        self.assertIn("[x]", card_998.lbl_sel.cget("text"))
+        self.assertTrue(bool(card_998.var_selected.get()))
+        self.assertEqual(card_998.lbl_sel.cget("text"), "")
+        self.assertTrue(bool(card_998.lbl_sel.cget("image")))
         self.assertIn("🔒", card_999.lbl_lock.cget("text"))
 
         # Click recycled card 998 -> dynamic callback must select 998 (never stale index)
@@ -177,7 +179,8 @@ class TestV15S10AllScriptQuickEdit(unittest.TestCase):
         self.assertIsNotNone(card_0)
         self.assertIsNotNone(card_1)
         self.assertIn("Box 1 line text.", card_0.txt_body.get("1.0", "end-1c"))
-        self.assertIn("[x]", card_0.lbl_sel.cget("text"))
+        self.assertTrue(bool(card_0.var_selected.get()))
+        self.assertEqual(card_0.lbl_sel.cget("text"), "")
         self.assertIn("🔒", card_1.lbl_lock.cget("text"))
         self.assertNotIn("🔒", card_0.lbl_lock.cget("text"))
 
@@ -221,7 +224,9 @@ class TestV15S10AllScriptQuickEdit(unittest.TestCase):
         hdr_text = " ".join(
             str(w.cget("text")) for w in _collect_descendants(card0.hdr) if isinstance(w, tk.Label)
         )
-        self.assertIn("♪ vo_adv_1001001_001", hdr_text)
+        self.assertIn("vo_adv_1001001_001", hdr_text)
+        self.assertNotIn("♪", hdr_text)
+        self.assertTrue(bool(card0.lbl_voice.cget("image")) or "🔊" in str(card0.lbl_voice.cget("text")))
         self.assertIn("[2 segs]", hdr_text)
         self.assertNotIn("----", hdr_text)
         self.assertEqual(doc.boxes[0].voice_cue, "vo_adv_1001001_001")

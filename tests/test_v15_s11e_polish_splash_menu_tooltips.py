@@ -658,7 +658,7 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         self.assertIn("All Script View", view_labels)
         self.assertIn("Preview Compiled NGUI Attributes", view_labels)
         self.assertIn("Show Left Panel", view_labels)
-        self.assertIn("Toggle Customization Panel", view_labels)
+        self.assertIn("Appearance & Customize...", view_labels)
         self.assertIn("Toggle NGUI Glossary Panel", view_labels)
         self.assertIn("Toggle MTL Panel", view_labels)
 
@@ -680,7 +680,7 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         options_labels = [lbl for _, lbl in _menu_items(self.app.options_menu) if lbl]
         expected_categories = [
             "Appearance & Customize", "Paths & Folders",
-            "MTL & XUAT Settings", "Debug & Console",
+            "MTL & XUAT Settings", "Log",
         ]
         self.assertEqual(options_labels, expected_categories)
         for index, category in enumerate(expected_categories):
@@ -691,7 +691,7 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
             ("appearance", "Appearance & Customize"),
             ("paths", "Paths & Folders"),
             ("mtl", "MTL & XUAT Settings"),
-            ("debug", "Debug & Console"),
+            ("debug", "Log"),
         ):
             modal = self.app._open_options_dialog(key)
             self.assertEqual([text for _key, text in __import__("ui.dialogs.options_modal", fromlist=["CATEGORIES"]).CATEGORIES], expected_categories)

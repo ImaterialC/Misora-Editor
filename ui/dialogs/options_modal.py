@@ -1,6 +1,7 @@
 """Single-window Options & Settings surface for PA-02b."""
 from __future__ import annotations
 
+import copy
 import os
 import sys
 from pathlib import Path
@@ -8,10 +9,11 @@ import tkinter as tk
 from tkinter import colorchooser, ttk
 from typing import Any, Optional
 
+from assets.icon import apply_window_icon
 from core.font_manager import PRESET_GLOBAL, PRESET_JP
 from core.logger import ALWAYS_ON_CATEGORY, LOG_LEVELS
-from ui.legacy_seam import resolve_legacy_symbol
-from ui.theme_utils import HEX_COLOR_RE, THEME_PRESETS
+from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.theme_utils import HEX_COLOR_RE, THEME_PRESETS, best_contrast_fg
 from ui.widgets import create_tooltip
 
 
@@ -26,7 +28,7 @@ CATEGORIES = (
     ("appearance", "Appearance & Customize"),
     ("paths", "Paths & Folders"),
     ("mtl", "MTL & XUAT Settings"),
-    ("debug", "Debug & Console"),
+    ("debug", "Log"),
 )
 
 
@@ -56,6 +58,10 @@ class OptionsSettingsModal:
         )
         self.window: Optional[tk.Toplevel] = tk.Toplevel(app)
         self.window.title("Options & Settings")
+        try:
+            resolve_legacy_callable("apply_window_icon", apply_window_icon)(self.window)
+        except Exception:
+            pass
         self.window.transient(app)
         self.window.minsize(760, 520)
         self.window.geometry("900x650")
@@ -68,22 +74,30 @@ class OptionsSettingsModal:
         self._color_buttons: dict[str, tk.Button] = {}
         self._color_vars: dict[str, tk.StringVar] = {}
         self._appearance_vars: dict[str, Any] = {}
+        self._ext_editor_var: Optional[tk.StringVar] = None
+        self._ext_editor_entry: Optional[ttk.Entry] = None
+        self._ext_editor_browse_btn: Optional[ttk.Button] = None
+        self._ext_editor_clear_btn: Optional[ttk.Button] = None
+        self._ext_editor_tooltip: Optional[Any] = None
         self._live_preview_started = False
-        self._original_prefs = dict(app.prefs)
+        self._original_prefs = copy.deepcopy(app.prefs)
         self._original_theme = dict(app.theme)
         self._pending_base_theme: Optional[dict[str, Any]] = None
         self._default = resolve_legacy_symbol("DEFAULT_PREFS", _default_prefs())
 
         root = self.window
         root.configure(bg=app.theme["bg_panel"])
-        shell = tk.Frame(root, bg=app.theme["bg_panel"])
-        shell.pack(fill="both", expand=True)
-        self.sidebar = tk.Frame(shell, bg=app.theme["bg_panel"], width=210)
+        self.shell = self._role(tk.Frame(root, bg=app.theme["bg_panel"]), "panel")
+        self.shell.pack(fill="both", expand=True)
+        self.sidebar = self._role(tk.Frame(self.shell, bg=app.theme["bg_panel"], width=210), "panel")
         self.sidebar.pack(side="left", fill="y", padx=(12, 8), pady=12)
         self.sidebar.pack_propagate(False)
-        tk.Label(
-            self.sidebar, text="OPTIONS & SETTINGS", bg=app.theme["bg_panel"],
-            fg=app.theme["fg_text"], font=("Segoe UI", 10, "bold"), anchor="w",
+        self._role(
+            tk.Label(
+                self.sidebar, text="OPTIONS & SETTINGS", bg=app.theme["bg_panel"],
+                fg=app.theme["fg_text"], font=("Segoe UI", 10, "bold"), anchor="w",
+            ),
+            "fg_text",
         ).pack(fill="x", padx=8, pady=(4, 12))
         for key, label in CATEGORIES:
             button = ttk.Button(
@@ -94,7 +108,7 @@ class OptionsSettingsModal:
             )
             button.pack(fill="x", pady=2)
             self._category_buttons[key] = button
-        self.content_wrap = tk.Frame(shell, bg=app.theme["bg_panel"])
+        self.content_wrap = self._role(tk.Frame(self.shell, bg=app.theme["bg_panel"]), "panel")
         self.content_wrap.pack(side="left", fill="both", expand=True, padx=(4, 12), pady=12)
         self.show_category(category if category in dict(CATEGORIES) else "appearance")
         try:
@@ -104,6 +118,60 @@ class OptionsSettingsModal:
             pass
         # MisoraApp.destroy() also calls close() before its general Toplevel sweep.
         setattr(self.window, "close", self.close)
+
+    @staticmethod
+    def _role(widget: Any, role: str) -> Any:
+        setattr(widget, "_modal_role", role)
+        return widget
+
+    def _refresh_modal_theme(self) -> None:
+        app = getattr(self, "app", None)
+        window = getattr(self, "window", None)
+        if getattr(self, "_closing", False) or app is None or window is None:
+            return
+        try:
+            if not window.winfo_exists():
+                return
+        except Exception:
+            return
+        theme = app.theme
+        panel_bg = theme["bg_panel"]
+        editor_bg = theme["bg_editor"]
+        panel_fg = best_contrast_fg(panel_bg, theme["fg_text"], "#ffffff")
+        editor_fg = best_contrast_fg(editor_bg, theme["fg_text"], "#ffffff")
+        muted_fg = theme["fg_muted"]
+        accent_fg = theme["misora_pink"]
+        try:
+            window.configure(bg=panel_bg)
+        except Exception:
+            pass
+
+        def _walk(widget: tk.Misc) -> None:
+            role = getattr(widget, "_modal_role", None)
+            try:
+                if role == "panel":
+                    widget.configure(bg=panel_bg)
+                elif role == "fg_text":
+                    widget.configure(bg=panel_bg, fg=panel_fg)
+                elif role == "fg_muted":
+                    widget.configure(bg=panel_bg, fg=muted_fg)
+                elif role == "accent":
+                    widget.configure(bg=panel_bg, fg=accent_fg)
+                elif role == "preview":
+                    widget.configure(bg=editor_bg, fg=editor_fg)
+                elif role == "spinbox":
+                    widget.configure(
+                        bg=editor_bg,
+                        fg=editor_fg,
+                        insertbackground=accent_fg,
+                        buttonbackground=panel_bg,
+                    )
+            except Exception:
+                pass
+            for child in widget.winfo_children():
+                _walk(child)
+
+        _walk(window)
 
     def _track_tooltip(self, widget: tk.Widget, text: str) -> None:
         try:
@@ -152,6 +220,11 @@ class OptionsSettingsModal:
         self._appearance_vars.clear()
         self._color_vars.clear()
         self._color_buttons.clear()
+        self._ext_editor_var = None
+        self._ext_editor_entry = None
+        self._ext_editor_browse_btn = None
+        self._ext_editor_clear_btn = None
+        self._ext_editor_tooltip = None
 
     def show_category(self, category: str) -> None:
         if self._closing or self.window is None or self.app is None:
@@ -163,7 +236,7 @@ class OptionsSettingsModal:
         theme = app.theme
         for key, button in self._category_buttons.items():
             button.configure(style="Pink.TButton" if key == category else "TButton")
-        self._page = tk.Frame(self.content_wrap, bg=theme["bg_panel"])
+        self._page = self._role(tk.Frame(self.content_wrap, bg=theme["bg_panel"]), "panel")
         self._page.pack(fill="both", expand=True)
         if category == "appearance":
             self._build_appearance(self._page)
@@ -173,20 +246,27 @@ class OptionsSettingsModal:
             self._build_mtl_xuat(self._page)
         else:
             self._build_debug(self._page)
+        self._refresh_modal_theme()
 
     def _section_title(self, parent: tk.Widget, title: str, description: str = "") -> None:
         app = self.app
         if app is None:
             return
         theme = app.theme
-        tk.Label(
-            parent, text=title, bg=theme["bg_panel"], fg=theme["fg_text"],
-            font=("Segoe UI", 13, "bold"), anchor="w",
+        self._role(
+            tk.Label(
+                parent, text=title, bg=theme["bg_panel"], fg=theme["fg_text"],
+                font=("Segoe UI", 13, "bold"), anchor="w",
+            ),
+            "fg_text",
         ).pack(fill="x", pady=(4, 2))
         if description:
-            tk.Label(
-                parent, text=description, bg=theme["bg_panel"], fg=theme["fg_muted"],
-                font=("Segoe UI", 9), anchor="w", justify="left", wraplength=610,
+            self._role(
+                tk.Label(
+                    parent, text=description, bg=theme["bg_panel"], fg=theme["fg_muted"],
+                    font=("Segoe UI", 9), anchor="w", justify="left", wraplength=610,
+                ),
+                "fg_muted",
             ).pack(fill="x", pady=(0, 10))
 
     def _build_appearance(self, parent: tk.Frame) -> None:
@@ -195,11 +275,14 @@ class OptionsSettingsModal:
             return
         theme = app.theme
         self._section_title(parent, "Appearance & Customize", "Theme, Dialogue Box typography, and editor sizing.")
-        body = tk.Frame(parent, bg=theme["bg_panel"])
+        body = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
         body.pack(fill="both", expand=True)
-        preset_row = tk.Frame(body, bg=theme["bg_panel"])
+        preset_row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
         preset_row.pack(fill="x", pady=3)
-        tk.Label(preset_row, text="Theme Preset", width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]).pack(side="left")
+        self._role(
+            tk.Label(preset_row, text="Theme Preset", width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            "fg_text",
+        ).pack(side="left")
         preset = self._active_preset()
         self._appearance_vars["preset"] = tk.StringVar(master=self.window, value=preset)
         preset_combo = ttk.Combobox(
@@ -213,15 +296,21 @@ class OptionsSettingsModal:
         preset_combo.bind("<<ComboboxSelected>>", lambda _e: self._apply_preset_to_vars())
         self._track_tooltip(preset_combo, "Theme Preset — Choose a built-in Misora color palette")
 
-        colors_label = tk.Label(
-            body, text="CUSTOM COLOR SWATCHES", bg=theme["bg_panel"],
-            fg=theme["misora_pink"], font=("Segoe UI", 9, "bold"),
+        colors_label = self._role(
+            tk.Label(
+                body, text="CUSTOM COLOR SWATCHES", bg=theme["bg_panel"],
+                fg=theme["misora_pink"], font=("Segoe UI", 9, "bold"),
+            ),
+            "accent",
         )
         colors_label.pack(anchor="w", pady=(12, 4))
         for key in APPEARANCE_COLORS:
-            row = tk.Frame(body, bg=theme["bg_panel"])
+            row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
             row.pack(fill="x", pady=3)
-            tk.Label(row, text=APPEARANCE_COLOR_LABELS[key], width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]).pack(side="left")
+            self._role(
+                tk.Label(row, text=APPEARANCE_COLOR_LABELS[key], width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+                "fg_text",
+            ).pack(side="left")
             value = tk.StringVar(master=self.window, value=str(theme.get(key, "#ffffff")))
             self._color_vars[key] = value
             entry = ttk.Entry(row, textvariable=value, width=12)
@@ -235,9 +324,12 @@ class OptionsSettingsModal:
             swatch.pack(side="left")
             self._color_buttons[key] = swatch
 
-        font_row = tk.Frame(body, bg=theme["bg_panel"])
+        font_row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
         font_row.pack(fill="x", pady=(12, 3))
-        tk.Label(font_row, text="Dialogue Font", width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]).pack(side="left")
+        self._role(
+            tk.Label(font_row, text="Dialogue Font", width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            "fg_text",
+        ).pack(side="left")
         families = list(getattr(getattr(app, "font_manager", None), "custom_families", ()) or ())
         font_values = ("Global (Nunito Bold)", "JP") + tuple(families)
         family = self._display_font_name(app.prefs.get("dialogue_font_family", PRESET_GLOBAL))
@@ -257,16 +349,19 @@ class OptionsSettingsModal:
             ("UI", "ui_font_size", 8, 16),
         )
         for label, key, low, high in sizes:
-            row = tk.Frame(body, bg=theme["bg_panel"])
+            row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
             row.pack(fill="x", pady=3)
-            tk.Label(row, text=f"{label} Font Size", width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]).pack(side="left")
+            self._role(
+                tk.Label(row, text=f"{label} Font Size", width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+                "fg_text",
+            ).pack(side="left")
             variable = tk.StringVar(master=self.window, value=str(app.prefs.get(key, low)))
             self._appearance_vars[key] = variable
-            spin = tk.Spinbox(row, from_=low, to=high, textvariable=variable, width=6)
+            spin = self._role(tk.Spinbox(row, from_=low, to=high, textvariable=variable, width=6), "spinbox")
             spin.pack(side="left")
             self._track_tooltip(spin, f"{label} Dialogue Box font size" if label == "Dialogue" else f"{label} font size")
 
-        live_row = tk.Frame(body, bg=theme["bg_panel"])
+        live_row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
         live_row.pack(fill="x", pady=(12, 2))
         self._appearance_vars["live_preview"] = tk.BooleanVar(master=self.window, value=False)
         live = ttk.Checkbutton(
@@ -276,15 +371,19 @@ class OptionsSettingsModal:
         )
         live.pack(side="left")
         self._track_tooltip(live, "Preview Japanese and English Dialogue Box typography before saving")
-        self.preview_label = tk.Label(
-            body,
-            text="JP: こんにちは、Dialogue Box。\nEN: The translation preview updates with the selected font and size.",
-            bg=theme["bg_editor"], fg=theme["fg_text"], anchor="w", justify="left",
-            padx=8, pady=8, relief="solid", bd=1,
+        self.preview_label = self._role(
+            tk.Label(
+                body,
+                text="JP: こんにちは、Dialogue Box。\nEN: The translation preview updates with the selected font and size.",
+                font=self._resolve_preview_font_tuple(),
+                bg=theme["bg_editor"], fg=theme["fg_text"], anchor="w", justify="left",
+                padx=8, pady=8, relief="solid", bd=1,
+            ),
+            "preview",
         )
         self.preview_label.pack(fill="x", pady=(2, 10))
 
-        buttons = tk.Frame(body, bg=theme["bg_panel"])
+        buttons = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
         buttons.pack(fill="x", side="bottom", pady=(8, 2))
         ttk.Button(buttons, text="Reset Defaults", command=self.reset_defaults).pack(side="left")
         ttk.Button(buttons, text="Cancel", command=self.close).pack(side="right", padx=(6, 0))
@@ -391,13 +490,41 @@ class OptionsSettingsModal:
             self._live_preview_started = True
         self._update_preview_sample()
 
+    def _resolve_preview_font_tuple(self) -> tuple[Any, ...]:
+        """Resolve preview label font identically to MisoraApp._get_dialogue_font_tuple (no size jump)."""
+        app = self.app
+        if app is None:
+            return ("Segoe UI", 11, "bold")
+        size_var = self._appearance_vars.get("dialogue_font_size")
+        try:
+            size = max(8, min(28, int(size_var.get()))) if size_var is not None else int(getattr(app, "dialogue_font_size", 11) or 11)
+        except Exception:
+            size = int(getattr(app, "dialogue_font_size", 11) or 11)
+        selected = self._normalized_font_name() if "font_family" in self._appearance_vars else str(
+            app.prefs.get("dialogue_font_family", PRESET_GLOBAL)
+        )
+        font_mgr = getattr(app, "font_manager", None)
+        if font_mgr is not None and callable(getattr(font_mgr, "resolve_font_parts", None)):
+            try:
+                avail_getter = getattr(app, "_get_available_font_families", None)
+                avail = avail_getter() if callable(avail_getter) else None
+                fam, weight = font_mgr.resolve_font_parts(selected, available_families=avail)
+                return (fam, size, weight) if weight else (fam, size)
+            except Exception:
+                pass
+        getter = getattr(app, "_get_dialogue_font_tuple", None)
+        if callable(getter):
+            try:
+                return tuple(getter(size))
+            except Exception:
+                pass
+        return (selected, size, "bold")
+
     def _update_preview_sample(self) -> None:
-        if self.app is None or not hasattr(self, "preview_label"):
+        if self.app is None or not hasattr(self, "preview_label") or self.preview_label is None:
             return
         try:
-            family = self._normalized_font_name()
-            size = max(8, min(28, int(self._appearance_vars["dialogue_font_size"].get())))
-            self.preview_label.configure(font=(family, size, "bold"))
+            self.preview_label.configure(font=self._resolve_preview_font_tuple())
         except Exception:
             pass
 
@@ -442,16 +569,18 @@ class OptionsSettingsModal:
             app.theme["misora_pink_hover"] = app._shift_hex(colors["misora_pink"], 22)
             app.theme["misora_pink_active"] = app._shift_hex(colors["misora_pink"], -26)
         app._apply_theme_and_fonts_live(save=save)
+        self._refresh_modal_theme()
         self._update_preview_sample()
 
     def _restore_original_appearance(self) -> None:
         app = self.app
         if app is None:
             return
-        app.prefs.update(self._original_prefs)
+        app.prefs.update(copy.deepcopy(self._original_prefs))
         app.theme.clear()
         app.theme.update(self._original_theme)
         app._apply_theme_and_fonts_live(save=False)
+        self._refresh_modal_theme()
 
     def reset_defaults(self) -> None:
         defaults = dict(self._default)
@@ -489,6 +618,49 @@ class OptionsSettingsModal:
         except Exception as exc:
             app.set_status(f"Could not open fonts folder: {exc}", is_error=True)
 
+    def _button_grid(
+        self,
+        parent: tk.Widget,
+        heading: str,
+        specs: tuple[tuple[str, Any], ...],
+        *,
+        columns: int = 2,
+        pady_top: int = 10,
+    ) -> tk.Frame:
+        """Render a categorized uniform-width grid of ttk.Buttons (eliminating vertical button staircases)."""
+        app = self.app
+        panel_bg = app.theme["bg_panel"] if app is not None else "#ffffff"
+        accent_fg = app.theme["misora_pink"] if app is not None else "#7b42bc"
+        if heading:
+            self._role(
+                tk.Label(
+                    parent,
+                    text=heading,
+                    bg=panel_bg,
+                    fg=accent_fg,
+                    font=("Segoe UI", 9, "bold"),
+                    anchor="w",
+                ),
+                "accent",
+            ).pack(fill="x", pady=(pady_top, 4))
+        grid_frame = self._role(tk.Frame(parent, bg=panel_bg), "panel")
+        grid_frame.pack(fill="x", pady=(0, 4))
+        cols = max(1, int(columns))
+        uniform_key = f"opt_grid_{cols}"
+        for col in range(cols):
+            grid_frame.grid_columnconfigure(col, weight=1, uniform=uniform_key)
+        for idx, (label, command) in enumerate(specs):
+            row_i, col_i = divmod(idx, cols)
+            btn = ttk.Button(grid_frame, text=label, command=command)
+            btn.grid(
+                row=row_i,
+                column=col_i,
+                sticky="ew",
+                padx=3,
+                pady=3,
+            )
+        return grid_frame
+
     def _build_paths(self, parent: tk.Frame) -> None:
         app = self.app
         if app is None:
@@ -525,130 +697,244 @@ class OptionsSettingsModal:
         self._path_row(parent, "Translation Root", translation)
         self._path_row(parent, "Backups", backups)
 
-        ttk.Button(
-            parent, text="Open Project (.misora)...",
-            command=lambda: app.on_open_project(),
-        ).pack(anchor="w", pady=(14, 4))
-        ttk.Button(
-            parent, text="Save Project (.misora)",
-            command=lambda: app.on_save_project(),
-        ).pack(anchor="w", pady=2)
-        ttk.Button(
-            parent, text="Configure Paths & Backups...",
-            command=lambda: app.on_open_paths_dialog(),
-        ).pack(anchor="w", pady=(8, 2))
-        ttk.Button(
-            parent, text="Open Game Folder",
-            command=lambda: app.on_open_project_folder(),
-        ).pack(anchor="w", pady=2)
-        ttk.Button(
-            parent, text="Open Translation Root",
-            command=lambda: app.on_open_xuat_text_folder(),
-        ).pack(anchor="w", pady=2)
-        ttk.Button(
-            parent, text="Open Backups Folder",
-            command=lambda: app.on_open_backups_folder(),
-        ).pack(anchor="w", pady=2)
-        ttk.Button(
-            parent, text="Open Redirected Resources Folder",
-            command=app.on_open_redirected_resources_folder,
-        ).pack(anchor="w", pady=2)
-        ttk.Button(
-            parent, text="Open Misora Program Folder",
-            command=app.on_open_program_folder,
-        ).pack(anchor="w", pady=2)
-        ttk.Button(
-            parent, text="Register .unity3d Association (Current User)...",
-            command=app.on_register_unity3d_association,
-        ).pack(anchor="w", pady=2)
+        ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=(10, 4))
+        self._button_grid(
+            parent,
+            "WORKSPACE & CONFIGURATION",
+            (
+                ("Open Project (.misora)...", lambda: app.on_open_project()),
+                ("Save Project (.misora)", lambda: app.on_save_project()),
+                ("Configure Paths & Backups...", lambda: app.on_open_paths_dialog()),
+                ("Register .unity3d Association (Current User)...", app.on_register_unity3d_association),
+            ),
+            columns=2,
+            pady_top=6,
+        )
+        self._button_grid(
+            parent,
+            "OPEN FOLDERS",
+            (
+                ("Open Game Folder", lambda: app.on_open_project_folder()),
+                ("Open Translation Root", lambda: app.on_open_xuat_text_folder()),
+                ("Open Backups Folder", lambda: app.on_open_backups_folder()),
+                ("Open Redirected Resources Folder", app.on_open_redirected_resources_folder),
+                ("Open Misora Program Folder", app.on_open_program_folder),
+            ),
+            columns=2,
+            pady_top=10,
+        )
+
+        theme = app.theme
+        self._role(
+            tk.Label(
+                parent,
+                text="EXTERNAL EDITOR",
+                bg=theme["bg_panel"],
+                fg=theme["misora_pink"],
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ),
+            "accent",
+        ).pack(fill="x", pady=(10, 4))
+        ext_row = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        ext_row.pack(fill="x", pady=(0, 4))
+        self._ext_editor_var = tk.StringVar(master=self.window, value="")
+        self._ext_editor_entry = ttk.Entry(
+            ext_row,
+            textvariable=self._ext_editor_var,
+            state="readonly",
+        )
+        self._ext_editor_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self._ext_editor_browse_btn = ttk.Button(
+            ext_row,
+            text="Browse...",
+            style="Small.TButton",
+            command=self._on_browse_external_editor,
+        )
+        self._ext_editor_browse_btn.pack(side="left", padx=(0, 4))
+        self._ext_editor_clear_btn = ttk.Button(
+            ext_row,
+            text="Clear",
+            style="Small.TButton",
+            command=self._on_clear_external_editor,
+        )
+        self._ext_editor_clear_btn.pack(side="left")
+        self._ext_editor_tooltip = create_tooltip(
+            self._ext_editor_entry,
+            "External Editor — (System Default)",
+            delay_ms=350,
+        )
+        self._tooltips.append(self._ext_editor_tooltip)
+        self._sync_external_editor_row()
+
+    def _sync_external_editor_row(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        editor_path = getattr(app, "external_editor_path", None)
+        has_custom = bool(editor_path)
+        display_val = str(editor_path) if has_custom else "(System Default)"
+        tip_val = f"External Editor — {editor_path}" if has_custom else "External Editor — (System Default)"
+        if self._ext_editor_var is not None:
+            try:
+                self._ext_editor_var.set(display_val)
+            except Exception:
+                pass
+        if self._ext_editor_clear_btn is not None:
+            try:
+                if self._ext_editor_clear_btn.winfo_exists():
+                    self._ext_editor_clear_btn.configure(state="normal" if has_custom else "disabled")
+            except Exception:
+                pass
+        if self._ext_editor_tooltip is not None and hasattr(self._ext_editor_tooltip, "set_text"):
+            try:
+                self._ext_editor_tooltip.set_text(tip_val)
+            except Exception:
+                pass
+
+    def _on_browse_external_editor(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        app.on_set_external_editor()
+        self._sync_external_editor_row()
+        if self.window is not None:
+            try:
+                if self.window.winfo_exists():
+                    self.window.lift()
+            except Exception:
+                pass
+
+    def _on_clear_external_editor(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        app.on_clear_external_editor()
+        self._sync_external_editor_row()
 
     def _path_row(self, parent: tk.Widget, label: str, value: Any) -> None:
         app = self.app
         if app is None:
             return
         theme = app.theme
-        row = tk.Frame(parent, bg=theme["bg_panel"])
+        row = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
         row.pack(fill="x", pady=5)
-        tk.Label(row, text=label, width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"], font=("Segoe UI", 9, "bold")).pack(side="left")
+        self._role(
+            tk.Label(row, text=label, width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"], font=("Segoe UI", 9, "bold")),
+            "fg_text",
+        ).pack(side="left")
         text = str(value or "Not configured")
-        tk.Label(row, text=text, anchor="w", justify="left", wraplength=520, bg=theme["bg_panel"], fg=theme["fg_muted"]).pack(side="left", fill="x", expand=True)
+        self._role(
+            tk.Label(row, text=text, anchor="w", justify="left", wraplength=520, bg=theme["bg_panel"], fg=theme["fg_muted"]),
+            "fg_muted",
+        ).pack(side="left", fill="x", expand=True)
 
     def _build_mtl_xuat(self, parent: tk.Frame) -> None:
         app = self.app
         if app is None:
             return
+        theme = app.theme
         self._section_title(parent, "MTL & XUAT Settings", "Existing translation engines, source/key configuration, and XUAT cleanup safety.")
-        ttk.Button(parent, text="Open MTL Drawer", command=lambda: app._open_side_drawer("mtl")).pack(anchor="w", pady=4)
-        ttk.Button(parent, text="Configure MTL Sources & Keys...", command=app.on_open_mtl_settings).pack(anchor="w", pady=4)
-        ttk.Button(parent, text="XUAT Cleanup & Archive Settings...", command=app._on_xuat_cleanup_settings_dialog).pack(anchor="w", pady=4)
-        ttk.Button(parent, text="Configure AI / LLM Prompt Header...", command=app.on_open_ai_prompt_settings).pack(anchor="w", pady=4)
-        ttk.Button(parent, text="Apply Translation from Clipboard...", command=app.on_apply_translation_clipboard).pack(anchor="w", pady=4)
-        ttk.Button(parent, text="Copy AI Translation Prompt", command=app.on_copy_ai_prompt).pack(anchor="w", pady=4)
+        self._button_grid(
+            parent,
+            "TRANSLATION & XUAT TOOLS",
+            (
+                ("Open MTL Drawer", lambda: app._open_side_drawer("mtl")),
+                ("Configure MTL Sources & Keys...", app.on_open_mtl_settings),
+                ("XUAT Cleanup & Archive Settings...", app._on_xuat_cleanup_settings_dialog),
+                ("Configure AI / LLM Prompt Header...", app.on_open_ai_prompt_settings),
+                ("Apply Translation from Clipboard...", app.on_apply_translation_clipboard),
+                ("Copy AI Translation Prompt", app.on_copy_ai_prompt),
+            ),
+            columns=2,
+            pady_top=4,
+        )
         ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
-        tk.Label(parent, text="Enabled MTL Engines", bg=app.theme["bg_panel"], fg=app.theme["fg_text"], font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        for name, variable in getattr(app, "_mtl_drawer_engine_vars", {}).items():
+        self._role(
+            tk.Label(parent, text="ENABLED MTL ENGINES", bg=theme["bg_panel"], fg=theme["misora_pink"], font=("Segoe UI", 9, "bold")),
+            "accent",
+        ).pack(anchor="w", pady=(0, 4))
+        eng_grid = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        eng_grid.pack(fill="x", pady=(0, 6))
+        for col in range(2):
+            eng_grid.grid_columnconfigure(col, weight=1, uniform="mtl_eng")
+        for idx, (name, variable) in enumerate(getattr(app, "_mtl_drawer_engine_vars", {}).items()):
+            r, c = divmod(idx, 2)
             ttk.Checkbutton(
-                parent, text=name, variable=variable,
+                eng_grid, text=name, variable=variable,
                 command=lambda key=name: app._on_mtl_drawer_engine_toggled(key),
-            ).pack(anchor="w", pady=2)
+            ).grid(row=r, column=c, sticky="w", padx=(0 if c == 0 else 8, 4), pady=2)
         safety = getattr(app, "var_xuat_safety_backup", None)
         if safety is not None:
             ttk.Checkbutton(
                 parent, text="Automatically back up XUAT files before cleanup edits",
                 variable=safety, command=app._on_toggle_xuat_safety_backup,
-            ).pack(anchor="w", pady=(12, 2))
+            ).pack(anchor="w", pady=(10, 2))
 
     def _build_debug(self, parent: tk.Frame) -> None:
         app = self.app
         if app is None:
             return
-        self._section_title(parent, "Debug & Console", "Diagnostic log level, category filters, file logging, and the existing Debug Console controller.")
-        row = tk.Frame(parent, bg=app.theme["bg_panel"])
+        theme = app.theme
+        self._section_title(parent, "Log", "Diagnostic log level, category filters, file logging, and detachable Log window.")
+        row = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
         row.pack(fill="x", pady=4)
-        tk.Label(row, text="Log Level", width=18, anchor="w", bg=app.theme["bg_panel"], fg=app.theme["fg_text"]).pack(side="left")
+        self._role(
+            tk.Label(row, text="Log Level", width=14, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            "fg_text",
+        ).pack(side="left")
         level_combo = ttk.Combobox(row, textvariable=app.var_log_level, values=tuple(LOG_LEVELS), state="readonly", width=16)
         level_combo.pack(side="left")
         level_combo.bind("<<ComboboxSelected>>", lambda _e: app._on_debug_settings_changed())
         ttk.Checkbutton(
-            parent, text="Log to File", variable=app.var_log_to_file,
+            row, text="Log to File", variable=app.var_log_to_file,
             command=app._on_debug_settings_changed,
-        ).pack(anchor="w", pady=4)
-        tk.Label(parent, text="Log Categories", bg=app.theme["bg_panel"], fg=app.theme["fg_text"], font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(8, 2))
-        for name, variable in app.var_log_categories.items():
+        ).pack(side="left", padx=(18, 0))
+
+        self._role(
+            tk.Label(parent, text="LOG CATEGORIES", bg=theme["bg_panel"], fg=theme["misora_pink"], font=("Segoe UI", 9, "bold")),
+            "accent",
+        ).pack(anchor="w", pady=(10, 4))
+        cat_grid = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        cat_grid.pack(fill="x", pady=(0, 6))
+        for col in range(2):
+            cat_grid.grid_columnconfigure(col, weight=1, uniform="log_cat")
+        for idx, (name, variable) in enumerate(app.var_log_categories.items()):
+            r, c = divmod(idx, 2)
             ttk.Checkbutton(
-                parent,
+                cat_grid,
                 text=f"{name} (Always On)" if name == ALWAYS_ON_CATEGORY else name,
                 variable=variable,
                 state="disabled" if name == ALWAYS_ON_CATEGORY else "normal",
                 command=app._on_debug_settings_changed,
-            ).pack(anchor="w", pady=1)
-        controls = tk.Frame(parent, bg=app.theme["bg_panel"])
-        controls.pack(fill="x", pady=(14, 4))
-        ttk.Button(controls, text="Open Log File", command=app._on_open_debug_log_file).pack(side="left")
-        ttk.Button(controls, text="Clear Log File", command=app._on_clear_debug_log_file).pack(side="left", padx=6)
-        ttk.Button(
-            controls, text="↗ Pop-out Debug Console",
-            command=self._popout_debug_console,
-        ).pack(side="right")
+            ).grid(row=r, column=c, sticky="w", padx=(0 if c == 0 else 8, 4), pady=2)
+
+        self._button_grid(
+            parent,
+            "LOG ACTIONS",
+            (
+                ("Open Log File", app._on_open_debug_log_file),
+                ("Clear Log File", app._on_clear_debug_log_file),
+                ("↗ Pop-out Log", self._popout_debug_console),
+            ),
+            columns=3,
+            pady_top=8,
+        )
         ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
+        self._role(
+            tk.Label(
+                parent, text="SAFETY",
+                bg=theme["bg_panel"], fg=theme["misora_pink"], font=("Segoe UI", 9, "bold"), anchor="w",
+            ),
+            "accent",
+        ).pack(fill="x", pady=(0, 4))
+        safety_row = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        safety_row.pack(fill="x", pady=(0, 4))
         ttk.Button(
-            parent, text="Drag & Drop Safety Settings...",
+            safety_row,
+            text="Drag & Drop Safety Settings...",
             command=app._on_dnd_settings_dialog,
-        ).pack(anchor="w", pady=3)
-        editor_path = getattr(app, "external_editor_path", None)
-        editor_label = Path(editor_path).name if editor_path else "(None - default)"
-        tk.Label(
-            parent, text=f"External Editor: {editor_label}",
-            bg=app.theme["bg_panel"], fg=app.theme["fg_muted"], anchor="w",
-        ).pack(anchor="w", pady=(6, 2))
-        ttk.Button(
-            parent, text="Set / Change Editor Program...",
-            command=app.on_set_external_editor,
-        ).pack(anchor="w", pady=2)
-        ttk.Button(
-            parent, text="Clear Editor Selection",
-            command=app.on_clear_external_editor,
-        ).pack(anchor="w", pady=2)
+        ).pack(side="left")
 
     def _popout_debug_console(self) -> Any:
         app = self.app
@@ -681,6 +967,7 @@ class OptionsSettingsModal:
         self._tooltips.clear()
         window = self.window
         self.window = None
+        self.shell = None
         self.sidebar = None
         self.content_wrap = None
         self._category_buttons.clear()

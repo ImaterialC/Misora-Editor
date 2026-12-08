@@ -69,7 +69,7 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('label="Appearance & Customize"', source)
         self.assertIn('label="Paths & Folders"', source)
         self.assertIn('label="MTL & XUAT Settings"', source)
-        self.assertIn('label="Debug & Console"', source)
+        self.assertIn('label="Log"', source)
         self.assertIn('command=lambda: self._open_options_dialog("appearance")', source)
         self.assertIn('command=lambda: self._open_options_dialog("paths")', source)
         self.assertIn('command=lambda: self._open_options_dialog("mtl")', source)

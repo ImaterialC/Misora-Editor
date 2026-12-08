@@ -38,6 +38,26 @@ class RawTextBoxSnapshot:
     extra_args: ArgsTuple
     identity: DialogueBoxIdentity
 
+    @property
+    def clean_text(self) -> str:
+        """Display text matching Box.clean_text / BoxSnapshot.clean_text."""
+        return format_snapshot_clean_text(self)
+
+
+def format_snapshot_clean_text(original: Optional[RawTextBoxSnapshot]) -> str:
+    """Format snapshot seg_texts identically to Box.clean_text / BoxSnapshot.clean_text.
+
+    Concatenates non-empty segments with "" (never inserting artificial "\\n"
+    between inline pause segments) and normalizes line breaks and placeholders
+    via game_to_xuat(). Single-space DEC-07 empty-argument sentinels stay intact.
+    """
+    if original is None:
+        return ""
+    from core.story_ast import game_to_xuat
+
+    parts = [str(s) for s in (getattr(original, "seg_texts", ()) or ()) if s]
+    return game_to_xuat("".join(parts))
+
 
 @dataclass(frozen=True)
 class RawTextLoadSnapshot:
@@ -293,5 +313,6 @@ __all__ = [
     "DialogueBoxIdentity", "RawTextBoxSnapshot", "RawTextLoadSnapshot",
     "SnapshotResolution", "capture_raw_text_snapshot", "resolve_raw_text_snapshot",
     "original_for_current_index", "build_restore_snapshot",
+    "format_snapshot_clean_text",
     "register_raw_text_transform", "unregister_raw_text_transform", "transform_raw_text",
 ]

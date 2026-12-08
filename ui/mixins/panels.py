@@ -14,6 +14,8 @@ from ui.pa01_layout import (
     get_pa01_box_cluster_palette,
     load_pa01_icon,
     select_active_editor_text,
+    sync_dialogue_select_checkbox_icons,
+    sync_edit_ribbon_visibility,
     sync_pa01_box_select_toggle,
     sync_pa01_header_grid,
     sync_pa01_nav_capsule,
@@ -1192,6 +1194,9 @@ class PanelsMixin:
         self.btn_ribbon_redo._pa01_compact_label = "↷"
         _legacy_create_tooltip(self.btn_ribbon_redo, "Redo (Ctrl+Y)")
 
+        # Hide Row 3 (Edit Ribbon) if View > Toggle Edit Ribbon is OFF in prefs.
+        if hasattr(self, "var_show_edit_ribbon") and not self.var_show_edit_ribbon.get():
+            sync_edit_ribbon_visibility(self, save_prefs=False)
         # Hide the entire Row 4 (including Player) when View -> NGUI Formatting Row is OFF.
         if hasattr(self, "var_show_ngui_ribbon") and not self.var_show_ngui_ribbon.get():
             self.ribbon_actions_row.pack_forget()
@@ -1323,16 +1328,22 @@ class PanelsMixin:
         )
         self.ruler_clean.bind("<Configure>", lambda e: (self._redraw_pixel_rulers(), sync_select_box_placement(self)))
         gutter_control_fg = _legacy_best_contrast_fg(gutter_bg, t["fg_text"], "#ffffff")
+        ico_gutter_sel = load_pa01_icon(self, "box_sel_none", bg_hex=gutter_bg, size=(14, 14))
         self.cb_sel_box_gutter = self._tag_role(
             tk.Checkbutton(
-                self.ruler_clean, text="", variable=self.var_dialogue_box_sel,
+                self.ruler_clean, text="", image=ico_gutter_sel if ico_gutter_sel is not None else "",
+                compound="none" if ico_gutter_sel is not None else "left",
+                indicatoron=False,
+                variable=self.var_dialogue_box_sel,
                 command=self._on_dialogue_box_sel_toggle, bg=gutter_bg, fg=gutter_control_fg,
                 activebackground=gutter_bg, activeforeground=gutter_control_fg,
-                disabledforeground=gutter_control_fg, selectcolor=gutter_bg, bd=0,
+                disabledforeground=gutter_control_fg, selectcolor=gutter_bg,
+                bd=0, relief="flat", overrelief="flat", offrelief="flat", highlightthickness=0,
                 padx=0, pady=0, cursor="hand2",
             ),
             "check_panel",
         )
+        self.cb_sel_box_gutter._pa01_icon_ref = ico_gutter_sel
         self._pa01_select_box_canvas_item = self.ruler_clean.create_window(
             (1, 0), window=self.cb_sel_box_gutter, anchor="nw", width=22, height=20,
         )
@@ -1347,17 +1358,25 @@ class PanelsMixin:
 
         self.selection_fallback_strip = self._tag_role(tk.Frame(self.dual_target_frame, bg=t["bg_panel"]), "panel")
         fallback_control_fg = _legacy_best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        ico_fallback_sel = load_pa01_icon(self, "box_sel_none", bg_hex=t["bg_panel"], size=(14, 14))
         self.cb_sel_box_fallback = self._tag_role(
             tk.Checkbutton(
                 self.selection_fallback_strip, text="",
+                image=ico_fallback_sel if ico_fallback_sel is not None else "",
+                compound="left",
+                indicatoron=False,
                 variable=self.var_dialogue_box_sel, command=self._on_dialogue_box_sel_toggle,
                 bg=t["bg_panel"], fg=fallback_control_fg, activebackground=t["bg_panel"],
                 activeforeground=fallback_control_fg, disabledforeground=fallback_control_fg,
-                selectcolor=t["bg_panel"], bd=0, padx=0, pady=0, cursor="hand2",
+                selectcolor=t["bg_panel"],
+                bd=0, relief="flat", overrelief="flat", offrelief="flat", highlightthickness=0,
+                padx=0, pady=0, cursor="hand2",
             ),
             "check_panel",
         )
+        self.cb_sel_box_fallback._pa01_icon_ref = ico_fallback_sel
         self.cb_sel_box_fallback.pack(side="left", padx=(2, 4))
+        sync_dialogue_select_checkbox_icons(self)
         _legacy_create_tooltip(
             self.cb_sel_box_fallback,
             "Select Dialogue Box — Open a story file to select the active dialogue box",
@@ -1821,11 +1840,13 @@ class PanelsMixin:
         )
 
     def _sync_preview_toggle_availability(self) -> None:
-        """Disable Preview toggle in All Script mode (U-05); keep enabled in Dialogue mode."""
+        """Disable Preview toggle in All Script mode (U-05) and on Box 0 Meta (DEF-04)."""
         is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-        if is_cont and getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+        preview_disabled = is_cont or is_box0
+        if preview_disabled and getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
-        target_state = "disabled" if is_cont else "normal"
+        target_state = "disabled" if preview_disabled else "normal"
         if hasattr(self, "cb_compiled") and self.cb_compiled.winfo_exists():
             try:
                 self.cb_compiled.config(state=target_state)
@@ -1857,6 +1878,8 @@ class PanelsMixin:
         if self.var_show_ngui_ribbon.get():
             if self.ribbon_actions_row.winfo_manager() != "pack":
                 anchor = getattr(self, "edit_toolbar_row", None)
+                if anchor is None or not anchor.winfo_exists() or anchor.winfo_manager() != "pack":
+                    anchor = getattr(self, "speaker_view_row", None)
                 if anchor is not None and anchor.winfo_exists() and anchor.winfo_manager() == "pack":
                     self.ribbon_actions_row.pack(fill="x", padx=6, pady=(0, 4), after=anchor)
                 else:
