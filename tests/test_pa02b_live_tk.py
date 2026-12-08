@@ -122,22 +122,30 @@ class TestPA02bLiveTk(unittest.TestCase):
         self.assertEqual(app.btn_tab_debug_console.cget("text"), "Log")
         self.assertEqual(app.btn_tab_raw_text.winfo_manager(), "pack")
         self.assertEqual(app.lbl_dual_target.winfo_manager(), "")
-        # Contextual Bottom Dock right controls: hidden on Raw Commands when Dual OFF
+        # Contextual Bottom Dock right controls on Raw Commands (Dual OFF): [↺]  |  [v]
         self.assertEqual(app.btn_debug_popout.winfo_manager(), "")
         self.assertEqual(app.cmb_raw_text_transform.winfo_manager(), "")
-        self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "")
+        self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "pack")
+        self.assertEqual(app.bottom_dock_ctrl_sep.winfo_manager(), "pack")
+        self.assertEqual(app.btn_bottom_collapse.winfo_manager(), "pack")
+        self.assertGreater(app.btn_bottom_collapse.winfo_rootx(), app.bottom_dock_ctrl_sep.winfo_rootx())
+        self.assertGreater(app.bottom_dock_ctrl_sep.winfo_rootx(), app.btn_restore_dialogue_box.winfo_rootx())
         # Uniform PA-01 vector checkbox on Dialogue gutter & fallback
         self.assertTrue(bool(app.cb_sel_box_gutter.cget("image")))
         self.assertTrue(bool(app.cb_sel_box_fallback.cget("image")))
 
-        # Switching to Log tab reveals Pop-out ONLY on Log tab
+        # Switching to Log tab reveals [↗ Pop-out]  |  [v] ONLY on Log tab
         app._switch_bottom_tab("debug_console")
         app.update()
         self.assertEqual(app.btn_debug_popout.winfo_manager(), "pack")
+        self.assertEqual(app.bottom_dock_ctrl_sep.winfo_manager(), "pack")
+        self.assertEqual(app.btn_bottom_collapse.winfo_manager(), "pack")
         self.assertEqual(app.cmb_raw_text_transform.winfo_manager(), "")
         self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "")
+        self.assertGreater(app.btn_bottom_collapse.winfo_rootx(), app.bottom_dock_ctrl_sep.winfo_rootx())
+        self.assertGreater(app.bottom_dock_ctrl_sep.winfo_rootx(), app.btn_debug_popout.winfo_rootx())
 
-        # Switching to Raw Text tab hides Pop-out and shows [MeCab] toggle button + [↺]
+        # Switching to Raw Text tab hides Pop-out and shows [MeCab]  [↺]  |  [v]
         app._switch_bottom_tab("raw_text")
         app.update()
         self.assertEqual(app.btn_debug_popout.winfo_manager(), "")
@@ -159,12 +167,14 @@ class TestPA02bLiveTk(unittest.TestCase):
         self.assertEqual(str(app.btn_raw_text_mecab.cget("relief")), "flat")
         self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "pack")
         self.assertEqual(app.btn_restore_dialogue_box.cget("text"), "↺")
-        # ↺ sits at the far-most right corner (right of MeCab toggle and collapse button)
+        self.assertEqual(app.bottom_dock_ctrl_sep.winfo_manager(), "pack")
+        # [v] sits at far-most right corner, with | immediately to its left: [MeCab] [↺] | [v]
+        self.assertGreater(app.btn_bottom_collapse.winfo_rootx(), app.bottom_dock_ctrl_sep.winfo_rootx())
+        self.assertGreater(app.bottom_dock_ctrl_sep.winfo_rootx(), app.btn_restore_dialogue_box.winfo_rootx())
         self.assertGreater(app.btn_restore_dialogue_box.winfo_rootx(), app.btn_raw_text_mecab.winfo_rootx())
-        self.assertGreater(app.btn_raw_text_mecab.winfo_rootx(), app.btn_bottom_collapse.winfo_rootx())
 
         # Enable Dual View -> Raw Text tab hides, Bottom Dock switches to Raw Commands,
-        # and [MeCab] + [↺] remain visible in the exact same Bottom Dock right bar!
+        # and [MeCab]  [↺]  |  [v] appear in the exact Bottom Dock right bar!
         app.btn_dual_view.invoke()
         app.update_idletasks()
         app.update()
@@ -174,15 +184,22 @@ class TestPA02bLiveTk(unittest.TestCase):
         self.assertEqual(app._bottom_tab, "raw")
         self.assertEqual(app.btn_raw_text_mecab.winfo_manager(), "pack")
         self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "pack")
+        self.assertEqual(app.bottom_dock_ctrl_sep.winfo_manager(), "pack")
         self.assertEqual(app.btn_debug_popout.winfo_manager(), "")
+        self.assertGreater(app.btn_bottom_collapse.winfo_rootx(), app.bottom_dock_ctrl_sep.winfo_rootx())
+        self.assertGreater(app.bottom_dock_ctrl_sep.winfo_rootx(), app.btn_restore_dialogue_box.winfo_rootx())
+        self.assertGreater(app.btn_restore_dialogue_box.winfo_rootx(), app.btn_raw_text_mecab.winfo_rootx())
 
-        # On Log tab while Dual View is ON: NEVER show [MeCab] or [↺]; show ONLY [↗ Pop-out] + [v]
+        # On Log tab while Dual View is ON: NEVER show [MeCab] or [↺]; show ONLY [↗ Pop-out]  |  [v]
         app._switch_bottom_tab("debug_console")
         app.update()
         self.assertEqual(app.btn_debug_popout.winfo_manager(), "pack")
+        self.assertEqual(app.bottom_dock_ctrl_sep.winfo_manager(), "pack")
         self.assertEqual(app.btn_bottom_collapse.winfo_manager(), "pack")
         self.assertEqual(app.btn_raw_text_mecab.winfo_manager(), "")
         self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "")
+        self.assertGreater(app.btn_bottom_collapse.winfo_rootx(), app.bottom_dock_ctrl_sep.winfo_rootx())
+        self.assertGreater(app.bottom_dock_ctrl_sep.winfo_rootx(), app.btn_debug_popout.winfo_rootx())
         app._switch_bottom_tab("raw")
         app.update()
         self.assertEqual(app.btn_raw_text_mecab.winfo_manager(), "pack")
@@ -268,7 +285,7 @@ class TestPA02bLiveTk(unittest.TestCase):
         self.assertEqual(app.current_doc.boxes[1].clean_text, "Edited Dialogue Line")
         self.assertIn(1, app._locked_boxes)
 
-        # Toggle Dual OFF restores Raw Text tab, hides lbl_dual_target and source controls on Raw Commands
+        # Toggle Dual OFF restores Raw Text tab, hides lbl_dual_target and MeCab on Raw Commands, keeping [↺]  |  [v]
         app.btn_dual_view.invoke()
         app.update_idletasks()
         app.update()
@@ -276,7 +293,10 @@ class TestPA02bLiveTk(unittest.TestCase):
         self.assertEqual(app.lbl_dual_target.winfo_manager(), "")
         self.assertEqual(app.btn_tab_raw_text.winfo_manager(), "pack")
         self.assertEqual(app.cmb_raw_text_transform.winfo_manager(), "")
-        self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "")
+        self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "pack")
+        self.assertEqual(app.bottom_dock_ctrl_sep.winfo_manager(), "pack")
+        self.assertGreater(app.btn_bottom_collapse.winfo_rootx(), app.bottom_dock_ctrl_sep.winfo_rootx())
+        self.assertGreater(app.bottom_dock_ctrl_sep.winfo_rootx(), app.btn_restore_dialogue_box.winfo_rootx())
 
     def test_02_all_script_left_rail_dual_actor_headers_and_dock_mode_sync(self):
         app = self._make_app()
@@ -287,15 +307,27 @@ class TestPA02bLiveTk(unittest.TestCase):
         app.update_idletasks()
         app.update()
 
-        # Quick Edit is active in All Script
+        # Quick Edit is active in All Script (Dual OFF): [↺]  |  [v]
         self.assertEqual(app._bottom_tab, "quick_edit")
         self.assertEqual(app.tab_quick_edit_frame.winfo_manager(), "pack")
+        self.assertEqual(app.btn_raw_text_mecab.winfo_manager(), "")
+        self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "pack")
+        self.assertEqual(app.bottom_dock_ctrl_sep.winfo_manager(), "pack")
+        self.assertGreater(app.btn_bottom_collapse.winfo_rootx(), app.bottom_dock_ctrl_sep.winfo_rootx())
+        self.assertGreater(app.bottom_dock_ctrl_sep.winfo_rootx(), app.btn_restore_dialogue_box.winfo_rootx())
 
         dual = app._dual_view_controller
         app.btn_dual_view.invoke()
         app.update_idletasks()
         app.update()
         self.assertTrue(dual.active)
+        # Quick Edit (Dual ON): [MeCab]  [↺]  |  [v]
+        self.assertEqual(app.btn_raw_text_mecab.winfo_manager(), "pack")
+        self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "pack")
+        self.assertEqual(app.bottom_dock_ctrl_sep.winfo_manager(), "pack")
+        self.assertGreater(app.btn_bottom_collapse.winfo_rootx(), app.bottom_dock_ctrl_sep.winfo_rootx())
+        self.assertGreater(app.bottom_dock_ctrl_sep.winfo_rootx(), app.btn_restore_dialogue_box.winfo_rootx())
+        self.assertGreater(app.btn_restore_dialogue_box.winfo_rootx(), app.btn_raw_text_mecab.winfo_rootx())
         self.assertLessEqual(len(app._as_card_pool), 1000)
         self.assertLess(len(app._as_card_pool), 30)
 
@@ -584,10 +616,35 @@ class TestPA02bLiveTk(unittest.TestCase):
         self.assertIsNotNone(box0)
         self.assertEqual(box0.src_col.winfo_manager(), "grid")
         self.assertEqual(box0.tgt_col.winfo_manager(), "grid")
-        self.assertEqual(box0.lbl_src_meta.cget("text"), "Chapter 1  ·  Opening")
-        self.assertEqual(box0.lbl_meta.cget("text"), "Translated Episode Title  ·  Translated Subtitle")
-        self.assertNotIn("Title:", box0.lbl_src_meta.cget("text"))
-        self.assertNotIn("Subtitle:", box0.lbl_meta.cget("text"))
+        self.assertIsInstance(box0.lbl_src_meta, tk.Text)
+        self.assertIsInstance(box0.lbl_meta, tk.Text)
+        self.assertEqual(box0.lbl_src_meta.get("1.0", "end-1c"), "Chapter 1  |  Opening")
+        self.assertEqual(box0.lbl_meta.get("1.0", "end-1c"), "Translated Episode Title  |  Translated Subtitle")
+        self.assertNotIn("·", box0.lbl_src_meta.get("1.0", "end-1c"))
+        self.assertNotIn("·", box0.lbl_meta.get("1.0", "end-1c"))
+        self.assertNotIn("Title:", box0.lbl_src_meta.get("1.0", "end-1c"))
+        self.assertNotIn("Subtitle:", box0.lbl_meta.get("1.0", "end-1c"))
+        self.assertEqual(box0.lbl_src_meta.tag_cget("meta_sep", "foreground"), app.theme["misora_pink"])
+        self.assertEqual(box0.lbl_meta.tag_cget("meta_sep", "foreground"), app.theme["misora_pink"])
+        self.assertNotEqual(box0.lbl_meta.tag_cget("meta_sep", "foreground"), box0.lbl_meta.tag_cget("meta_title", "foreground"))
+        self.assertNotEqual(box0.lbl_meta.tag_cget("meta_sep", "foreground"), box0.lbl_meta.tag_cget("meta_subtitle", "foreground"))
+        sep_ranges = box0.lbl_meta.tag_ranges("meta_sep")
+        self.assertTrue(bool(sep_ranges))
+        self.assertIn("|", box0.lbl_meta.get(sep_ranges[0], sep_ranges[1]))
+
+        # Live Light -> Dark -> Light re-theming updates meta_sep accent & background cleanly
+        app._apply_theme_preset("Misora Classic (Dark)")
+        app.update_idletasks()
+        app.update()
+        self.assertEqual(box0.lbl_meta.cget("bg"), app.theme["bg_panel"])
+        self.assertEqual(box0.lbl_src_meta.cget("bg"), app.theme["bg_panel"])
+        self.assertEqual(box0.lbl_meta.tag_cget("meta_sep", "foreground"), app.theme["misora_pink"])
+        self.assertEqual(box0.lbl_src_meta.tag_cget("meta_sep", "foreground"), app.theme["misora_pink"])
+        app._apply_theme_preset("Misora Purple & White")
+        app.update_idletasks()
+        app.update()
+        self.assertEqual(box0.lbl_meta.tag_cget("meta_sep", "foreground"), app.theme["misora_pink"])
+
         self.assertEqual(
             box0.txt_source_summary.get("1.0", "end-1c"),
             "Summary synopsis line for Box 0 Dual View wrapping verification.",
@@ -613,6 +670,22 @@ class TestPA02bLiveTk(unittest.TestCase):
         app.update()
         self.assertEqual(dual.source_box0_title.get(), "Translated Episode Title")
         self.assertEqual(dual.source_text.get("1.0", "end-1c"), "Translated synopsis paragraph.")
+
+        # Long wrapped Title & Subtitle in Dual half-width Box 0 card must expand >=2 lines without clipping
+        app.var_box0_title.set("Very Long Translated Episode Title For Dual Half Width Wrapping Verification")
+        app.var_box0_subtitle.set("Extended Translated Chapter Subtitle Line That Wraps Cleanly")
+        self.assertTrue(app._on_box0_metadata_edited())
+        app.var_continuous_view.set(True)
+        app._on_toggle_continuous_view()
+        app.update_idletasks()
+        app.update()
+        box0 = app._as_box0_card
+        self.assertGreaterEqual(int(box0.lbl_meta.cget("height") or 1), 2)
+        self.assertGreaterEqual(box0.winfo_height(), box0.lbl_meta.winfo_reqheight() + box0.txt_summary.winfo_reqheight())
+        app.var_continuous_view.set(False)
+        app._on_toggle_continuous_view()
+        app.update_idletasks()
+        app.update()
 
         # Leaving Box 0 back to Box 1 re-enables Preview toggle in Dialogue mode
         app.on_next_box()

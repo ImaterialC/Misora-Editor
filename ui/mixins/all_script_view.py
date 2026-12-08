@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import tkinter as tk
+import tkinter.font as tkfont
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.ngui_tags import NGUI_TAG_RE
@@ -13,7 +14,7 @@ from ui.pa01_layout import (
     sync_pa01_box_select_toggle,
     sync_select_box_placement,
 )
-from ui.theme_utils import best_contrast_fg
+from ui.theme_utils import _ensure_wcag_fg, _wcag_muted_fg, best_contrast_fg
 from ui.widgets import create_tooltip
 
 
@@ -22,8 +23,100 @@ def _format_box0_meta_header(title: Any, subtitle: Any) -> str:
     t_str = str(title or "").strip()
     s_str = str(subtitle or "").strip()
     if t_str and s_str:
-        return f"{t_str}  ·  {s_str}"
+        return f"{t_str}  |  {s_str}"
     return t_str or s_str
+
+
+def _sync_box0_meta_widget_height(
+    widget: Any,
+    text_str: Optional[str] = None,
+    font_tuple: Any = None,
+    avail_w: Optional[int] = None,
+) -> None:
+    """Keep a read-only Box 0 meta header tk.Text sized to its wrapped display lines."""
+    if widget is None:
+        return
+    try:
+        if not widget.winfo_exists():
+            return
+        lines = 1
+        actual_w = int(widget.winfo_width() or 0)
+        if actual_w > 40:
+            disp = widget.count("1.0", "end", "displaylines")
+            if disp and disp[0]:
+                lines = max(1, int(disp[0]))
+        else:
+            content = widget.get("1.0", "end-1c") if text_str is None else text_str
+            if content and avail_w and avail_w > 40:
+                try:
+                    f_spec = font_tuple if font_tuple is not None else widget.cget("font")
+                    f = tkfont.Font(font=f_spec)
+                    px = int(f.measure(content))
+                    lines = max(1, math.ceil(max(1, px) / max(80, avail_w - 12)))
+                except Exception:
+                    lines = 1
+        if int(widget.cget("height") or 1) != lines:
+            widget.configure(height=lines)
+    except Exception:
+        pass
+
+
+def _set_box0_meta_header_widget(
+    widget: Any,
+    title: Any,
+    subtitle: Any,
+    theme: Dict[str, Any],
+    font_tuple: Any,
+    avail_w: Optional[int] = None,
+) -> None:
+    """Populate and style a read-only tk.Text Box 0 meta header with a theme-aware | separator."""
+    if widget is None:
+        return
+    try:
+        if not widget.winfo_exists():
+            return
+    except Exception:
+        return
+    t_str = str(title or "").strip()
+    s_str = str(subtitle or "").strip()
+    card_bg = theme.get("bg_panel", "#ffffff")
+    fg_title = _ensure_wcag_fg(theme.get("fg_text", "#221833"), card_bg, min_ratio=4.5)
+    fg_sep = theme.get("misora_pink", "#7b42bc")
+    fg_sub = _wcag_muted_fg(theme.get("fg_muted", fg_title), card_bg, fg_title, min_ratio=4.5)
+    base_fam = font_tuple[0] if isinstance(font_tuple, (tuple, list)) and len(font_tuple) >= 1 else "Segoe UI"
+    base_sz = int(font_tuple[1]) if isinstance(font_tuple, (tuple, list)) and len(font_tuple) >= 2 else 9
+    bold_font = (base_fam, base_sz, "bold")
+    normal_font = (base_fam, base_sz)
+    try:
+        widget.configure(
+            state="normal",
+            bg=card_bg,
+            fg=fg_title,
+            font=bold_font,
+            selectbackground=theme.get("highlight_bg", card_bg),
+            selectforeground=fg_title,
+        )
+        widget.tag_configure("meta_title", foreground=fg_title, font=bold_font)
+        widget.tag_configure("meta_sep", foreground=fg_sep, font=bold_font)
+        widget.tag_configure("meta_subtitle", foreground=fg_sub, font=normal_font)
+        widget.delete("1.0", tk.END)
+        if t_str and s_str:
+            widget.insert(tk.END, t_str, "meta_title")
+            widget.insert(tk.END, "  |  ", "meta_sep")
+            widget.insert(tk.END, s_str, "meta_subtitle")
+        elif t_str:
+            widget.insert(tk.END, t_str, "meta_title")
+        elif s_str:
+            widget.insert(tk.END, s_str, "meta_subtitle")
+        widget.configure(state="disabled")
+        _sync_box0_meta_widget_height(
+            widget,
+            text_str=_format_box0_meta_header(t_str, s_str),
+            font_tuple=bold_font,
+            avail_w=avail_w,
+        )
+    except Exception:
+        pass
 
 
 def _fallback_get_box_uid(box: Any) -> Optional[int]:
@@ -301,8 +394,24 @@ class _AllScriptBox0Card(tk.Frame):
         self.box0_split.grid_columnconfigure(1, weight=1, uniform="")
 
         self.src_col = tk.Frame(self.box0_split, bd=0, highlightthickness=0)
-        self.lbl_src_meta = tk.Label(self.src_col, text="", anchor="w", justify="left", padx=6, pady=2)
+        self.lbl_src_meta = tk.Text(
+            self.src_col,
+            width=1,
+            height=1,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            padx=6,
+            pady=2,
+            takefocus=0,
+            exportselection=False,
+        )
         self.lbl_src_meta.pack(fill="x")
+        self.lbl_src_meta.bind("<Configure>", lambda e: _sync_box0_meta_widget_height(e.widget))
         self.txt_source_summary = tk.Text(
             self.src_col,
             width=1,
@@ -323,8 +432,24 @@ class _AllScriptBox0Card(tk.Frame):
 
         self.tgt_col = tk.Frame(self.box0_split, bd=0, highlightthickness=0)
         self.tgt_col.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=(4, 6), pady=(2, 6))
-        self.lbl_meta = tk.Label(self.tgt_col, text="", anchor="w", justify="left", padx=6, pady=2)
+        self.lbl_meta = tk.Text(
+            self.tgt_col,
+            width=1,
+            height=1,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            padx=6,
+            pady=2,
+            takefocus=0,
+            exportselection=False,
+        )
         self.lbl_meta.pack(fill="x")
+        self.lbl_meta.bind("<Configure>", lambda e: _sync_box0_meta_widget_height(e.widget))
 
         self.txt_summary = tk.Text(
             self.tgt_col,
@@ -715,6 +840,14 @@ class AllScriptViewMixin:
         summary = meta.get("summary", "") or ""
         f = self._get_dialogue_measure_font()
         line_h = max(16, int(f.metrics("linespace") or 18))
+        d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
+        meta_font_tuple = ("Segoe UI", max(8, d_sz - 2), "bold")
+        try:
+            meta_f = tkfont.Font(font=meta_font_tuple)
+            meta_line_h = max(14, int(meta_f.metrics("linespace") or 16))
+        except Exception:
+            meta_f = f
+            meta_line_h = line_h
         dual = getattr(self, "_dual_view_controller", None)
         dual_active = bool(dual is not None and bool(getattr(dual, "active", False)))
         avail_w = max(140, ((card_w - 64) // 2) - 24) if dual_active else max(160, card_w - 52)
@@ -753,18 +886,20 @@ class AllScriptViewMixin:
                 getattr(box0, "lbl_src_meta", None) if dual_active else None,
             ):
                 if lbl_w is not None and lbl_w.winfo_exists():
+                    _sync_box0_meta_widget_height(lbl_w, font_tuple=meta_font_tuple, avail_w=avail_w)
                     try:
                         req_h = int(lbl_w.winfo_reqheight() or 0)
                         if req_h > 24:
                             extra_meta_h = max(extra_meta_h, req_h - 22)
                     except Exception:
                         pass
-        if dual_active and extra_meta_h == 0:
-            # Reserve extra line when long Title/Subtitle wraps in half-width column before geometry settles.
-            for m_obj in (meta, orig_meta):
-                hdr_str = _format_box0_meta_header(m_obj.get("title", ""), m_obj.get("subtitle", ""))
-                if int(f.measure(hdr_str)) > avail_w:
-                    extra_meta_h = max(extra_meta_h, 18)
+        for m_obj in ((meta, orig_meta) if dual_active else (meta,)):
+            hdr_str = _format_box0_meta_header(m_obj.get("title", ""), m_obj.get("subtitle", ""))
+            if hdr_str:
+                px = int(meta_f.measure(hdr_str))
+                est_meta_lines = max(1, math.ceil(max(1, px) / max(80, avail_w - 12)))
+                if est_meta_lines > 1:
+                    extra_meta_h = max(extra_meta_h, (est_meta_lines - 1) * meta_line_h)
         est_lines = max(2, est_lines)
         return 74 + (est_lines * line_h) + 22 + extra_meta_h
 
@@ -847,11 +982,13 @@ class AllScriptViewMixin:
             box0.box0_split.configure(bg=card_bg)
         if hasattr(box0, "tgt_col"):
             box0.tgt_col.configure(bg=card_bg)
-        box0.lbl_meta.configure(
-            text=_format_box0_meta_header(meta.get("title", ""), meta.get("subtitle", "")),
-            bg=card_bg,
-            fg=t["fg_muted"],
-            font=("Segoe UI", max(8, d_sz - 2), "bold"),
+        meta_font = ("Segoe UI", max(8, d_sz - 2), "bold")
+        _set_box0_meta_header_widget(
+            box0.lbl_meta,
+            meta.get("title", ""),
+            meta.get("subtitle", ""),
+            t,
+            meta_font,
         )
         box0.txt_summary.configure(
             state="normal",
@@ -873,6 +1010,10 @@ class AllScriptViewMixin:
             dual.populate_box0_card_source(box0)
         elif dual is not None and hasattr(dual, "_apply_box0_card_dual_layout"):
             dual._apply_box0_card_dual_layout(box0, False)
+        else:
+            card_w = int(getattr(self, "_as_current_card_w", 0) or 0)
+            wrap_w = max(240, card_w - 52) if card_w > 120 else 560
+            _sync_box0_meta_widget_height(box0.lbl_meta, font_tuple=meta_font, avail_w=wrap_w)
 
     def _apply_as_card_visual_state(self, card: _AllScriptPoolCard, is_active: bool) -> None:
         """Apply distinct active highlight vs inactive card styling in-place (U-04)."""

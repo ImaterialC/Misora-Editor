@@ -9,7 +9,10 @@ from core.raw_text_snapshot import (
     original_for_current_index,
     transform_raw_text,
 )
-from ui.mixins.all_script_view import _format_box0_meta_header
+from ui.mixins.all_script_view import (
+    _set_box0_meta_header_widget,
+    _sync_box0_meta_widget_height,
+)
 from ui.mixins.bottom_dock import _compute_readonly_tint
 from ui.theme_utils import best_contrast_fg
 from ui.pa01_layout import PA01_COMPACT_TOOLBAR_WIDTH
@@ -896,9 +899,9 @@ class DualViewController:
             tgt_col.grid(row=0, column=1, columnspan=1, sticky="nsew", padx=(6, 6), pady=(2, 6))
             wrap_w = max(140, ((card_w - 64) // 2) - 12) if card_w > 120 else 280
             if lbl_src_meta is not None:
-                lbl_src_meta.configure(wraplength=wrap_w)
+                _sync_box0_meta_widget_height(lbl_src_meta, avail_w=wrap_w)
             if lbl_meta is not None:
-                lbl_meta.configure(wraplength=wrap_w)
+                _sync_box0_meta_widget_height(lbl_meta, avail_w=wrap_w)
         else:
             src_col.grid_remove()
             split.grid_columnconfigure(0, weight=0, uniform="")
@@ -906,7 +909,7 @@ class DualViewController:
             tgt_col.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=(4, 6), pady=(2, 6))
             wrap_w = max(240, card_w - 52) if card_w > 120 else 560
             if lbl_meta is not None:
-                lbl_meta.configure(wraplength=wrap_w)
+                _sync_box0_meta_widget_height(lbl_meta, avail_w=wrap_w)
 
     def populate_box0_card_source(self, box0: Any) -> None:
         """Populate and lay out Box 0 overview card left/right split for All Script + Dual."""
@@ -933,11 +936,12 @@ class DualViewController:
                 src_col.configure(bg=card_bg)
             if tgt_col is not None:
                 tgt_col.configure(bg=card_bg)
-            src_meta_lbl.configure(
-                text=_format_box0_meta_header(orig_meta.get("title", ""), orig_meta.get("subtitle", "")),
-                bg=card_bg,
-                fg=theme["fg_muted"],
-                font=("Segoe UI", max(8, d_sz - 2), "bold"),
+            _set_box0_meta_header_widget(
+                src_meta_lbl,
+                orig_meta.get("title", ""),
+                orig_meta.get("subtitle", ""),
+                theme,
+                ("Segoe UI", max(8, d_sz - 2), "bold"),
             )
             src_txt.configure(
                 state="normal",

@@ -282,9 +282,11 @@ class BottomDockMixin:
         self.debug_console_view.pack(fill="both", expand=True)
         self._debug_console_controller.attach(self.debug_console_view)
 
-        # Unified contextual right control bar on bottom_tab_bar:
-        #   Log tab: [↗ Pop-out] [v/^] ONLY (never [MeCab] or [↺])
-        #   Raw Text (Dual OFF) or Raw Commands/Quick Edit (Dual ON): [v/^]  |  [MeCab] [↺]
+        # Unified contextual right control bar on bottom_tab_bar (left-to-right):
+        #   Raw Text (Dual OFF):               [MeCab]  [↺]  |  [v/^]
+        #   Raw Commands & Quick Edit (OFF):            [↺]  |  [v/^]
+        #   Raw Commands & Quick Edit (ON):    [MeCab]  [↺]  |  [v/^]
+        #   Log (Dual OFF or ON):              [↗ Pop-out]   |  [v/^]
         self.btn_restore_dialogue_box = ttk.Button(
             self.bottom_tab_bar, text="↺", width=3,
             command=self._restore_raw_text_dialogue_box, style="Small.TButton",
@@ -386,15 +388,17 @@ class BottomDockMixin:
             )
 
     def _sync_bottom_dock_right_controls(self) -> None:
-        """Keep Pop-out (Log only) and [MeCab] [↺] (Raw Text when Dual OFF, or Raw Commands/Quick Edit when Dual ON)."""
+        """Keep [v/^] far-most right, | divider left of it, and contextual [Pop-out] / [MeCab] [↺] left of |."""
         active_tab = getattr(self, "_bottom_tab", "raw")
         dual = getattr(self, "_dual_view_controller", None)
         dual_active = bool(dual is not None and getattr(dual, "active", False))
         show_popout = active_tab == "debug_console"
-        show_source_ctrls = (
+        show_restore = active_tab in ("raw", "quick_edit", "raw_text")
+        show_mecab = (
             (active_tab == "raw_text" and not dual_active)
             or (dual_active and active_tab in ("raw", "quick_edit"))
         )
+        show_sep = show_popout or show_restore or show_mecab
 
         btn_restore = getattr(self, "btn_restore_dialogue_box", None)
         btn_mecab = getattr(self, "btn_raw_text_mecab", None) or getattr(self, "cmb_raw_text_transform", None)
@@ -411,19 +415,18 @@ class BottomDockMixin:
             except Exception:
                 pass
 
-        # Pack right-to-left: ↺ always stays at the far-most right corner with clear separation from v/^.
+        # Pack right-to-left: [v/^] always stays at the far-most right corner, with | immediately to its left.
         try:
-            if show_source_ctrls:
-                if btn_restore is not None and btn_restore.winfo_exists():
-                    btn_restore.pack(side="right", padx=(2, 0))
-                if btn_mecab is not None and btn_mecab.winfo_exists():
-                    btn_mecab.pack(side="right", padx=(0, 4))
-                if sep is not None and sep.winfo_exists():
-                    sep.pack(side="right", fill="y", padx=(10, 8), pady=3)
             if btn_collapse is not None and btn_collapse.winfo_exists():
                 btn_collapse.pack(side="right", padx=(2, 2))
+            if show_sep and sep is not None and sep.winfo_exists():
+                sep.pack(side="right", fill="y", padx=(8, 8), pady=3)
             if show_popout and btn_popout is not None and btn_popout.winfo_exists():
-                btn_popout.pack(side="right", padx=(2, 6))
+                btn_popout.pack(side="right", padx=(2, 2))
+            if show_restore and btn_restore is not None and btn_restore.winfo_exists():
+                btn_restore.pack(side="right", padx=(2, 0))
+            if show_mecab and btn_mecab is not None and btn_mecab.winfo_exists():
+                btn_mecab.pack(side="right", padx=(0, 4))
         except Exception:
             pass
     def _update_bottom_tab_styles(self) -> None:

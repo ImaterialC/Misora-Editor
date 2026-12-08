@@ -201,10 +201,19 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertNotIn("Subtitle: ", dual)
         self.assertIn("is_box0 = bool(getattr(self, \"is_box0_active\", False))", panels)
         self.assertIn("is_box0 = bool(getattr(app, \"is_box0_active\", False))", pa01)
-        from ui.mixins.all_script_view import _format_box0_meta_header
-        self.assertEqual(_format_box0_meta_header("Ch 1", "Intro"), "Ch 1  ·  Intro")
+        from ui.mixins.all_script_view import _format_box0_meta_header, _set_box0_meta_header_widget
+        self.assertEqual(_format_box0_meta_header("Ch 1", "Intro"), "Ch 1  |  Intro")
         self.assertEqual(_format_box0_meta_header("Ch 1", ""), "Ch 1")
+        self.assertEqual(_format_box0_meta_header("", "Intro"), "Intro")
         self.assertEqual(_format_box0_meta_header("", ""), "")
+        self.assertNotIn("  ·  ", _format_box0_meta_header("Ch 1", "Intro"))
+        self.assertNotIn("  ·  ", all_script)
+        self.assertNotIn("  ·  ", dual)
+        self.assertIn("_set_box0_meta_header_widget(", all_script)
+        self.assertIn("_set_box0_meta_header_widget(", dual)
+        self.assertIn('widget.tag_configure("meta_sep", foreground=fg_sep', all_script)
+        self.assertIn('self.lbl_src_meta = tk.Text(', all_script)
+        self.assertIn('self.lbl_meta = tk.Text(', all_script)
         self.assertIn("original_for_current_index", dual)
         self.assertIn("transform_raw_text", dual)
         self.assertIn("restore = getattr(app, \"_restore_raw_text_dialogue_box\", None)", dual)
@@ -439,6 +448,121 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertIn("permissions:\n  contents: read", workflow)
         self.assertNotIn("actions/upload-artifact", workflow)
         self.assertIn("0 .pyc files", workflow)
+
+    def test_bottom_dock_right_bar_visibility_and_packing_order_matrix(self) -> None:
+        from ui.mixins.bottom_dock import BottomDockMixin
+
+        packed_order: list[str] = []
+
+        class FakeBarWidget:
+            def __init__(self, name: str) -> None:
+                self.name = name
+                self.manager = ""
+
+            def winfo_exists(self) -> bool:
+                return True
+
+            def winfo_manager(self) -> str:
+                return self.manager
+
+            def pack_forget(self) -> None:
+                self.manager = ""
+
+            def pack(self, **kwargs) -> None:
+                if kwargs.get("side") != "right":
+                    raise AssertionError(f"Expected side='right', got {kwargs}")
+                self.manager = "pack"
+                packed_order.append(self.name)
+
+        app = SimpleNamespace(
+            _bottom_tab="raw",
+            _dual_view_controller=SimpleNamespace(active=False),
+            btn_restore_dialogue_box=FakeBarWidget("restore"),
+            btn_raw_text_mecab=FakeBarWidget("mecab"),
+            cmb_raw_text_transform=None,
+            bottom_dock_ctrl_sep=FakeBarWidget("sep"),
+            btn_bottom_collapse=FakeBarWidget("collapse"),
+            btn_debug_popout=FakeBarWidget("popout"),
+        )
+        app.cmb_raw_text_transform = app.btn_raw_text_mecab
+
+        expected_right_to_left = {
+            ("raw_text", False): ["collapse", "sep", "restore", "mecab"],
+            ("raw", False): ["collapse", "sep", "restore"],
+            ("quick_edit", False): ["collapse", "sep", "restore"],
+            ("raw", True): ["collapse", "sep", "restore", "mecab"],
+            ("quick_edit", True): ["collapse", "sep", "restore", "mecab"],
+            ("debug_console", False): ["collapse", "sep", "popout"],
+            ("debug_console", True): ["collapse", "sep", "popout"],
+        }
+        for (tab, dual_active), expected in expected_right_to_left.items():
+            with self.subTest(tab=tab, dual_active=dual_active):
+                packed_order.clear()
+                app._bottom_tab = tab
+                app._dual_view_controller.active = dual_active
+                BottomDockMixin._sync_bottom_dock_right_controls(app)
+                self.assertEqual(packed_order, expected)
+
+    def test_box0_meta_header_widget_tags_and_theme_wcag_colors(self) -> None:
+        from ui.mixins.all_script_view import _set_box0_meta_header_widget
+        from ui.theme_utils import THEME_PRESETS, wcag_contrast_ratio
+
+        class FakeMetaText:
+            def __init__(self) -> None:
+                self.opts = {"height": 1}
+                self.tags: dict[str, dict] = {}
+                self.segments: list[tuple[str, str]] = []
+
+            def winfo_exists(self) -> bool:
+                return True
+
+            def winfo_width(self) -> int:
+                return 0
+
+            def cget(self, key: str):
+                return self.opts.get(key)
+
+            def configure(self, **kwargs) -> None:
+                self.opts.update(kwargs)
+
+            def tag_configure(self, tag: str, **kwargs) -> None:
+                self.tags[tag] = dict(kwargs)
+
+            def delete(self, *_args) -> None:
+                self.segments.clear()
+
+            def insert(self, _index, text: str, tag: str = "") -> None:
+                self.segments.append((text, tag))
+
+            def get(self, *_args) -> str:
+                return "".join(seg for seg, _tag in self.segments)
+
+        for preset_name in ("Misora Purple & White", "Misora Classic (Dark)"):
+            theme = THEME_PRESETS[preset_name]
+            widget = FakeMetaText()
+            _set_box0_meta_header_widget(widget, "Ch 1", "Opening", theme, ("Segoe UI", 9, "bold"))
+            self.assertEqual(widget.get("1.0", "end-1c"), "Ch 1  |  Opening")
+            self.assertEqual(
+                widget.segments,
+                [("Ch 1", "meta_title"), ("  |  ", "meta_sep"), ("Opening", "meta_subtitle")],
+            )
+            self.assertEqual(widget.opts["bg"], theme["bg_panel"])
+            self.assertEqual(widget.opts["state"], "disabled")
+            self.assertEqual(widget.tags["meta_title"]["foreground"], theme["fg_text"])
+            self.assertEqual(widget.tags["meta_sep"]["foreground"], theme["misora_pink"])
+            self.assertNotEqual(widget.tags["meta_sep"]["foreground"], widget.tags["meta_title"]["foreground"])
+            self.assertNotEqual(widget.tags["meta_sep"]["foreground"], widget.tags["meta_subtitle"]["foreground"])
+            self.assertGreaterEqual(
+                wcag_contrast_ratio(widget.tags["meta_subtitle"]["foreground"], theme["bg_panel"]),
+                4.5,
+            )
+
+        single_title = FakeMetaText()
+        _set_box0_meta_header_widget(single_title, "Only Title", "", THEME_PRESETS["Misora Purple & White"], ("Segoe UI", 9, "bold"))
+        self.assertEqual(single_title.segments, [("Only Title", "meta_title")])
+        empty = FakeMetaText()
+        _set_box0_meta_header_widget(empty, "", "", THEME_PRESETS["Misora Purple & White"], ("Segoe UI", 9, "bold"))
+        self.assertEqual(empty.segments, [])
 
 
 if __name__ == "__main__":
