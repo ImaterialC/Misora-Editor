@@ -1,12 +1,12 @@
 # Manual QA & Revalidation Queue
 
-**Snapshot:** `main@eb9cd92e383bda521cfb3c04cdb10493898cea21` · internal `1.4.15.38` · 2026-12-05 — records carried forward from the current issue ledger. Several checks originate in earlier S11 / Wave 2 sessions; revalidate against the build under test before treating them as current defects.
+**Snapshot:** `main@39cb2bbe1275cc198f7200b423af23127ced5e2c` · internal `1.4.15.38` · 2026-12-08 — records carried forward from the current issue ledger. Several checks originate in earlier S11 / Wave 2 sessions; revalidate against the build under test before treating them as current defects.
 
 ## Targeted manual checks awaiting confirmation
 
 | Ref | Check | Required evidence |
 |---|---|---|
-| **T-08b / M-1..M-2** | Windows 11 snap-half layout at 100% and 125% DPI. M-1/M-2 did not pass on the recorded v1.4.15.17 run; M-3..M-5 passed. | Current build/version, display and monitor geometry, exact snap steps, screenshots, expected/actual. See [BUGS.md](BUGS.md) and [T-08](FEATURES.md#active-proposals). |
+| **T-08b / M-1..M-2** | PA-01 (PR #30) and PA-02b (PR #33) shipped responsive narrow/snap-half fixes for the 960px / 768px cases at 125% DPI, with a 620x560 minimum window. M-1/M-2 remain pending; keep T-08b ACTIVE until formal Project Lead sign-off, then archive to `ISSUE_HISTORY.md`. | Current build/version, Windows 11 display and monitor geometry, 100% / 125% DPI, exact snap steps, 620x560 minimum-size check, screenshots, expected/actual, and formal M-1/M-2 sign-off. See [BUGS.md](BUGS.md) and [T-08](FEATURES.md#active-proposals). |
 | **T-16** | Reproduce the reported intermittent XUAT low-character-count popup during Save. | Screenshot, verbatim popup text, exact path/fixture, current version, matching debug-log excerpt. See [BUGS.md](BUGS.md). |
 | Legacy Ribbon Cut | Verify whether Ribbon Cut reverts after navigation (report originated on v1.4.0). | Current build, view, selection, steps, expected/actual and operator confirmation. |
 | Legacy Paste Box | Verify Paste Box in Dialogue and All Script views, including Insert/Replace semantics (report originated on v1.4.0). | Current build, view, clipboard payload type, steps, expected/actual. |
