@@ -173,7 +173,7 @@ class DebugConsoleController:
             window = tk.Toplevel(master or self.app)
         self._window = window
         try:
-            window.title("Misora Debug Console")
+            window.title("Misora Log")
             window.geometry("900x520")
         except Exception:
             pass

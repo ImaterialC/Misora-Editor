@@ -148,8 +148,12 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         box0 = self.app._as_box0_card
 
         self.assertFalse(self.app.var_select_box_mode.get())
-        self.assertEqual(card0.lbl_sel.cget("text"), "[ ] ")
-        self.assertEqual(box0.lbl_sel.cget("text"), "[ ] ")
+        self.assertFalse(bool(card0.var_selected.get()))
+        self.assertFalse(bool(box0.var_selected.get()))
+        self.assertEqual(card0.lbl_sel.cget("text"), "")
+        self.assertEqual(box0.lbl_sel.cget("text"), "")
+        self.assertTrue(bool(card0.lbl_sel.cget("image")))
+        self.assertTrue(bool(box0.lbl_sel.cget("image")))
 
         # Click Box 1 from idle -> selected -> last item deselected -> selected again.
         with mock.patch.object(self.app, "show_toast") as toast:
@@ -158,7 +162,7 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
             toast.assert_called_once_with("Dialogue Box #1 selected (1 selected)")
         self.assertEqual(self.app._selected_boxes, {0})
         self.assertTrue(self.app.var_select_box_mode.get())
-        self.assertEqual(card0.lbl_sel.cget("text"), "[x] ")
+        self.assertTrue(bool(card0.var_selected.get()))
 
         with mock.patch.object(self.app, "show_toast") as toast:
             card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
@@ -166,7 +170,7 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
             toast.assert_called_once_with("Dialogue Box #1 deselected (0 selected)")
         self.assertEqual(self.app._selected_boxes, set())
         self.assertFalse(self.app.var_select_box_mode.get())
-        self.assertEqual(card0.lbl_sel.cget("text"), "[ ] ")
+        self.assertFalse(bool(card0.var_selected.get()))
 
         with mock.patch.object(self.app, "show_toast") as toast:
             card0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
@@ -181,7 +185,7 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
             self.app.update()
             toast.assert_called_once_with("Meta (Dialogue Box #0) selected (2 selected)")
         self.assertEqual(self.app._selected_boxes, {0, -1})
-        self.assertEqual(box0.lbl_sel.cget("text"), "[x] ")
+        self.assertTrue(bool(box0.var_selected.get()))
 
         with mock.patch.object(self.app, "show_toast") as toast:
             box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
@@ -195,7 +199,7 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
             self.app.update()
             toast.assert_called_once_with("Dialogue Box #1 deselected (0 selected)")
         self.assertFalse(self.app.var_select_box_mode.get())
-        self.assertEqual(card0.lbl_sel.cget("text"), "[ ] ")
+        self.assertFalse(bool(card0.var_selected.get()))
 
         with mock.patch.object(self.app, "show_toast") as toast:
             box0.lbl_sel.event_generate("<Button-1>", x=2, y=2)
@@ -240,17 +244,18 @@ class TestP3S15SelectionDrawerOpen(unittest.TestCase):
         self.app.update()
 
         lock_x_off = card0.lbl_lock.winfo_rootx()
-        sel_x_off = card0.lbl_sel.winfo_rootx()
+        lock_y_off = card0.lbl_lock.winfo_rooty()
+        sel_y_off = card0.lbl_sel.winfo_rooty()
 
         # Both x coordinates must be strictly equal (zero horizontal shifting)
         self.assertEqual(
             lock_x_on, lock_x_off,
             f"Lock icon horizontal position must not shift when Select Box mode toggles! (ON: {lock_x_on}, OFF: {lock_x_off})"
         )
-        # Verify lock icon sits to the right of checkbox slot
+        # Verify lock icon stacks vertically beneath checkbox inside the compact left rail
         self.assertGreater(
-            lock_x_off, sel_x_off,
-            f"Lock icon (x={lock_x_off}) must sit right of checkbox slot (x={sel_x_off})"
+            lock_y_off, sel_y_off,
+            f"Lock icon (y={lock_y_off}) must stack below checkbox slot (y={sel_y_off}) in the left rail"
         )
 
     # -------------------------------------------------------------------------

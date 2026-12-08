@@ -58,6 +58,82 @@ def load_pa01_icon(
     return get_pa01_icon(name, is_light=is_light, size=size, master=app, dpi_aware=True)
 
 
+def sync_dialogue_select_checkbox_icons(app: Any) -> None:
+    """Apply uniform PA-01 vector checkbox icons to Dialogue ruler-gutter and fallback selectors."""
+    selected = bool(getattr(getattr(app, "var_dialogue_box_sel", None), "get", lambda: False)())
+    icon_name = "box_sel_all" if selected else "box_sel_none"
+    theme = getattr(app, "theme", {}) or {}
+    is_light = _is_light_color_or_app(app)
+    gutter_bg = "#e8e8e8" if is_light else "#2d2d30"
+    panel_bg = str(theme.get("bg_panel", "#ffffff"))
+    specs = (
+        ("cb_sel_box_gutter", gutter_bg, "none"),
+        ("cb_sel_box_fallback", panel_bg, "left"),
+    )
+    for attr_name, bg_hex, compound_mode in specs:
+        widget = getattr(app, attr_name, None)
+        if widget is None:
+            continue
+        try:
+            if not widget.winfo_exists():
+                continue
+            fg = best_contrast_fg(bg_hex, str(theme.get("fg_text", "#221833")), "#ffffff")
+            ico = load_pa01_icon(app, icon_name, bg_hex=bg_hex, size=(14, 14))
+            cfg: Dict[str, Any] = {
+                "bg": bg_hex,
+                "fg": fg,
+                "activebackground": bg_hex,
+                "activeforeground": fg,
+                "disabledforeground": fg,
+                "selectcolor": bg_hex,
+                "indicatoron": False,
+                "bd": 0,
+                "relief": "flat",
+                "overrelief": "flat",
+                "offrelief": "flat",
+                "highlightthickness": 0,
+            }
+            if ico is not None:
+                cfg["image"] = ico
+                cfg["compound"] = compound_mode
+                widget._pa01_icon_ref = ico
+            widget.configure(**cfg)
+        except Exception:
+            continue
+
+
+def sync_edit_ribbon_visibility(app: Any, *, save_prefs: bool = False) -> None:
+    """Show/hide Row 3 (edit_toolbar_row) based on var_show_edit_ribbon without adding PanelsMixin methods."""
+    row = getattr(app, "edit_toolbar_row", None)
+    if row is None:
+        return
+    try:
+        if not row.winfo_exists():
+            return
+        show = bool(getattr(getattr(app, "var_show_edit_ribbon", None), "get", lambda: True)())
+        if show:
+            if row.winfo_manager() != "pack":
+                speaker_row = getattr(app, "speaker_view_row", None)
+                ngui_row = getattr(app, "ribbon_actions_row", None)
+                if speaker_row is not None and speaker_row.winfo_exists() and speaker_row.winfo_manager() == "pack":
+                    row.pack(fill="x", padx=6, pady=(0, 3), after=speaker_row)
+                elif ngui_row is not None and ngui_row.winfo_exists() and ngui_row.winfo_manager() == "pack":
+                    row.pack(fill="x", padx=6, pady=(0, 3), before=ngui_row)
+                else:
+                    row.pack(fill="x", padx=6, pady=(0, 3))
+        elif row.winfo_manager() == "pack":
+            row.pack_forget()
+    except Exception:
+        return
+    if save_prefs:
+        saver = getattr(app, "_save_user_prefs", None)
+        if callable(saver):
+            try:
+                saver(silent=True)
+            except Exception:
+                pass
+
+
 def sync_select_box_placement(app: Any) -> None:
     """Place the always-active current-box selector in the ruler gutter or fallback strip."""
     canvas = getattr(app, "ruler_clean", None)
@@ -90,6 +166,9 @@ def sync_select_box_placement(app: Any) -> None:
                 fallback.pack(fill="x", before=anchor, padx=(0, 2), pady=(0, 2))
             else:
                 fallback.pack(fill="x", padx=(0, 2), pady=(0, 2))
+        dual = getattr(app, "_dual_view_controller", None)
+        if dual is not None and hasattr(dual, "_sync_geometry_parity"):
+            dual._sync_geometry_parity()
     except Exception:
         # Layout refresh is best-effort during widget construction/teardown.
         return
@@ -256,6 +335,7 @@ def sync_pa01_header_grid(app: Any, width: Optional[int] = None) -> bool:
     if measured <= 1:
         return False
     uniform = "hdr_side" if measured >= PA01_NARROW_WIDTH else ""
+    compact = measured < PA01_COMPACT_TOOLBAR_WIDTH
     try:
         if not header.winfo_exists():
             return False
@@ -264,6 +344,31 @@ def sync_pa01_header_grid(app: Any, width: Optional[int] = None) -> bool:
         header.grid_columnconfigure(2, weight=1, uniform=uniform)
     except Exception:
         return False
+    try:
+        if hasattr(header, "pack_configure") and header.winfo_manager() == "pack":
+            header.pack_configure(padx=4 if compact else 6)
+    except Exception:
+        pass
+    for attr_name, cfg_opts, pack_opts in (
+        ("btn_lock_box", {"padx": 1 if compact else 3}, {"padx": (0, 2 if compact else 4)}),
+        ("view_group", {}, {"padx": (0, 2 if compact else 4)}),
+        ("btn_prev", {"padx": 3 if compact else 6}, {}),
+        ("lbl_box_counter", {"padx": 2 if compact else 4}, {}),
+        ("btn_next", {"padx": 3 if compact else 6}, {}),
+        ("lbl_char_overflow", {"padx": 3 if compact else 6}, {"padx": (2 if compact else 4, 0 if compact else 2)}),
+    ):
+        widget = getattr(app, attr_name, None)
+        if widget is None:
+            continue
+        try:
+            if not widget.winfo_exists():
+                continue
+            if cfg_opts:
+                widget.configure(**cfg_opts)
+            if pack_opts and hasattr(widget, "pack_configure") and widget.winfo_manager() == "pack":
+                widget.pack_configure(**pack_opts)
+        except Exception:
+            pass
     app._pa01_header_uniform = bool(uniform)
     return bool(uniform)
 
@@ -423,6 +528,7 @@ def sync_pa01_view_segments(app: Any) -> None:
     label = "All Script" if selected else "Dialogue"
     icon_name = "mode_all_script" if selected else "mode_dialogue"
 
+    compact = bool(getattr(app, "_pa01_compact_mode", False))
     seen: set[int] = set()
     for name in ("cb_cont", "cb_dialogue_mode"):
         widget = getattr(app, name, None)
@@ -444,7 +550,7 @@ def sync_pa01_view_segments(app: Any) -> None:
                 "bd": 0,
                 "text": label,
                 "width": 0,
-                "padx": 6,
+                "padx": 4 if compact else 6,
                 "pady": 5,
             }
             if ico is not None:
@@ -472,13 +578,15 @@ def sync_pa01_preview_button(app: Any) -> None:
         return
     theme = getattr(app, "theme", {}) or {}
     is_cont = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
-    is_on = bool(getattr(getattr(app, "var_preview_compiled", None), "get", lambda: False)()) and not is_cont
+    is_box0 = bool(getattr(app, "is_box0_active", False))
+    is_on = bool(getattr(getattr(app, "var_preview_compiled", None), "get", lambda: False)()) and not is_cont and not is_box0
 
     bg = str(theme.get("highlight_bg", "#e8dbfa")) if is_on else str(theme.get("bg_panel", "#ffffff"))
     fg = best_contrast_fg(bg, str(theme.get("fg_text", "#221833")), "#ffffff")
     dis_fg = str(theme.get("fg_muted", "#6b5a88"))
     ico = load_pa01_icon(app, "preview_on" if is_on else "preview_off", bg_hex=bg, size=(18, 18))
 
+    compact = bool(getattr(app, "_pa01_compact_mode", False))
     kwargs: Dict[str, Any] = {
         "bg": bg,
         "fg": fg,
@@ -491,7 +599,7 @@ def sync_pa01_preview_button(app: Any) -> None:
         "highlightthickness": 0,
         "text": "Preview",
         "width": 0,
-        "padx": 6,
+        "padx": 4 if compact else 6,
         "pady": 5,
     }
     if ico is not None:
@@ -501,6 +609,8 @@ def sync_pa01_preview_button(app: Any) -> None:
         app.ico_preview = ico
     try:
         widget.configure(**kwargs)
+        if hasattr(widget, "pack_configure") and widget.winfo_manager() == "pack":
+            widget.pack_configure(padx=(1 if compact else 2, 0))
     except Exception:
         pass
 
@@ -718,6 +828,7 @@ def refresh_pa01_theme_icons(app: Any) -> None:
     sync_pa01_view_segments(app)
     sync_pa01_preview_button(app)
     sync_pa01_box_select_toggle(app)
+    sync_dialogue_select_checkbox_icons(app)
 
 
 def measure_box0_summary_metrics(

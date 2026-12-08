@@ -339,7 +339,7 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
         self.assertEqual(self.app.scope_var.get(), "folder", "Active search scope must be preserved")
 
     def test_probe_4_mtl_enabled_engines_moved_to_translator_menu(self) -> None:
-        """Probe 4 (U-2): Enabled Engines removed from MTL drawer and placed in Translator > Enabled Engines menu."""
+        """Probe 4 (U-2 / PA-02b): Enabled Engines removed from MTL drawer and placed in Options > MTL & XUAT Settings."""
         self.app._open_side_drawer("mtl")
         self.app.update_idletasks()
 
@@ -347,23 +347,30 @@ class TestV15S04LayoutDrawerControls(unittest.TestCase):
             hasattr(self.app, "_mtl_dialogue_eng_bar"),
             "_mtl_dialogue_eng_bar must be removed from inside the MTL drawer",
         )
-        self.assertTrue(hasattr(self.app, "translator_menu"), "translator_menu must be exposed on MisoraApp")
-        self.assertTrue(hasattr(self.app, "mtl_engines_menu"), "mtl_engines_menu cascade must exist")
-        self.assertIn(self.app.mtl_engines_menu, self.app._all_menus, "mtl_engines_menu must be registered in _all_menus")
+        self.assertTrue(hasattr(self.app, "options_menu"), "options_menu must be exposed on MisoraApp")
+        end_idx = self.app.options_menu.index("end")
+        labels = [
+            self.app.options_menu.entrycget(i, "label")
+            for i in range(end_idx + 1)
+            if self.app.options_menu.type(i) != "separator"
+        ]
+        self.assertIn("MTL & XUAT Settings", labels)
 
-        # Verify cascade label exists inside translator_menu
-        end_idx = self.app.translator_menu.index("end")
-        labels = [self.app.translator_menu.entrycget(i, "label") for i in range(end_idx + 1) if self.app.translator_menu.type(i) != "separator"]
-        self.assertIn("Enabled MTL Engines", labels)
-
-        # Toggle DeepL via menu variable + callback
-        self.assertFalse(self.app._mtl_drawer_enabled_engines.get("DeepL", False))
-        self.app._mtl_drawer_engine_vars["DeepL"].set(True)
-        self.app._on_mtl_drawer_engine_toggled("DeepL")
-        self.app.update_idletasks()
+        modal = self.app._open_options_dialog("mtl")
+        try:
+            self.app.update_idletasks()
+            checkbuttons = [w for w in _collect_descendants(modal.window) if isinstance(w, ttk.Checkbutton)]
+            deepl_cbs = [w for w in checkbuttons if str(w.cget("text")) == "DeepL"]
+            self.assertTrue(deepl_cbs, "Enabled MTL Engines must expose DeepL inside Options > MTL & XUAT Settings")
+            self.assertFalse(self.app._mtl_drawer_enabled_engines.get("DeepL", False))
+            self.app._mtl_drawer_engine_vars["DeepL"].set(True)
+            self.app._on_mtl_drawer_engine_toggled("DeepL")
+            self.app.update_idletasks()
+        finally:
+            modal.close()
 
         self.assertTrue(self.app._mtl_drawer_enabled_engines["DeepL"])
-        self.assertIn("DeepL", self.app._mtl_drawer_cards, "Enabling DeepL from menu must rebuild drawer cards")
+        self.assertIn("DeepL", self.app._mtl_drawer_cards, "Enabling DeepL from Options must rebuild drawer cards")
         saved = json.loads(self.config_path.read_text(encoding="utf-8"))
         self.assertIs(saved.get("mtl_drawer_enabled_engines", {}).get("DeepL"), True)
 

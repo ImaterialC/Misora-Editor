@@ -213,13 +213,19 @@ class TestMisoraUIIntegration(unittest.TestCase):
         res_redo = self.app._shortcut_redo()
         self.assertEqual(res_redo, "break")
 
-    def test_10_theme_swatches_and_commit_hex(self):
-        """Theme swatches and hex entries reflect updated color on commit."""
+    def test_10_options_modal_theme_swatches_and_apply(self):
+        """The four centralized Options swatches reflect valid colors on Apply."""
         test_color = "#334455"
-        self.app._theme_hex_vars["bg_dark"].set(test_color)
-        self.app._commit_theme_hex("bg_dark")
-        self.assertEqual(self.app.theme["bg_dark"], test_color)
-        self.assertEqual(self.app._theme_swatch_buttons["bg_dark"].cget("bg"), test_color)
+        modal = self.app._open_options_dialog("appearance")
+        try:
+            modal._color_vars["bg_panel"].set(test_color)
+            modal._normalize_color("bg_panel")
+            modal._apply_appearance(save=False)
+            self.assertEqual(self.app.theme["bg_panel"], test_color)
+            self.assertEqual(modal._color_buttons["bg_panel"].cget("bg"), test_color)
+            self.assertEqual(set(modal._color_vars), {"bg_panel", "bg_editor", "misora_pink", "fg_text"})
+        finally:
+            modal.close(commit=True)
 
     def test_11_ribbon_compact_buttons_and_undo_redo(self):
         """Ribbon buttons are compact (<= 500px total) and explicit Undo/Redo buttons exist."""
@@ -340,7 +346,7 @@ class TestMisoraUIIntegration(unittest.TestCase):
         # In Box Card Stream, Box 0 is rendered in its dedicated metadata card (-1)
         self.assertIn(-1, self.app._card_widgets)
         card0 = self.app._card_widgets[-1]
-        self.assertEqual(card0["lbl_badge"].cget("text"), "◆ [BOX #000]")
+        self.assertEqual(card0["lbl_badge"].cget("text"), "◆ #000")
         self.assertEqual(card0["lbl_title"].cget("text"), "[STORY METADATA & SYNOPSIS]")
         self.assertIn("sparring partner", card0["txt"].get("1.0", "end-1c"))
 
@@ -377,8 +383,17 @@ class TestMisoraUIIntegration(unittest.TestCase):
         self.assertEqual(self.app.lbl_box_counter.cget("text"), "Meta")
 
     def test_18_custom_theme_apply(self):
-        """Setting preset to Custom and clicking apply commits custom colors properly."""
-        self.app.var_preset.set("Custom")
+        """Setting custom swatch colors and applying commits custom colors properly."""
+        modal = self.app._open_options_dialog("appearance")
+        try:
+            modal._color_vars["bg_editor"].set("#122334")
+            modal._normalize_color("bg_editor")
+            self.assertEqual(modal._appearance_vars["preset"].get(), "Custom")
+            modal.apply_and_save()
+            self.assertEqual(self.app.theme["bg_editor"], "#122334")
+        finally:
+            if getattr(self.app, "_options_modal", None) is not None:
+                modal.close()
         self.app._apply_theme_preset("Custom")
         self.assertIn("Applied custom theme colors", self.app.lbl_status.cget("text"))
 
