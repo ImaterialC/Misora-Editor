@@ -1626,7 +1626,7 @@ class PanelsMixin:
             highlightthickness=0,
             cursor="arrow",
         )
-        self.ruler_cont.bind("<Configure>", lambda e: self._redraw_pixel_rulers())
+        self.ruler_cont.bind("<Configure>", lambda e: self._schedule_pixel_ruler_redraw())
         if self.show_column_ruler:
             self.ruler_cont.pack(side="top", fill="x", padx=8, pady=(2, 2))
 

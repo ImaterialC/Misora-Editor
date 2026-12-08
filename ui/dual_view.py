@@ -256,6 +256,9 @@ class DualViewController:
                 app._as_current_card_w = card_w
                 app._rebuild_as_slots(card_w)
                 app._layout_as_visible_cards(viewport_w_override=vw, viewport_h_override=vh, force_rebind=True)
+                sched = getattr(app, "_schedule_pixel_ruler_redraw", None)
+                if callable(sched):
+                    sched()
                 return
             except Exception:
                 pass
@@ -466,6 +469,9 @@ class DualViewController:
                     pass
         self._update_button_state()
         self._sync_bottom_dock_controls()
+        sched = getattr(app, "_schedule_pixel_ruler_redraw", None)
+        if callable(sched):
+            sched()
 
     def _update_button_state(self) -> None:
         app = self.app
@@ -992,6 +998,9 @@ class DualViewController:
                     self._apply_pool_card_dual_layout(card, False)
             except Exception:
                 pass
+        sched = getattr(app, "_schedule_pixel_ruler_redraw", None)
+        if callable(sched):
+            sched()
 
     def destroy(self) -> None:
         if self.destroyed:

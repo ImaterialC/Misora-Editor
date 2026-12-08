@@ -641,6 +641,9 @@ class BottomDockMixin:
             )
             if tooltip is not None and hasattr(tooltip, "set_text"):
                 tooltip.set_text("Expand Bottom Dock" if collapsed else "Collapse Bottom Dock")
+            sync_right = getattr(self, "_sync_bottom_dock_right_controls", None)
+            if callable(sync_right):
+                sync_right()
         except Exception:
             self._bottom_dock_collapsed = not collapsed
 

@@ -318,6 +318,11 @@ class _AllScriptPoolCard(tk.Frame):
         self.txt_body.bind("<Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "down") if self.app else "break")
         self.txt_body.bind("<Prior>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "prior") if self.app else "break")
         self.txt_body.bind("<Next>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "next") if self.app else "break")
+        self.txt_body.bind(
+            "<Configure>",
+            lambda _e: self.app._schedule_pixel_ruler_redraw()
+            if self.app and hasattr(self.app, "_schedule_pixel_ruler_redraw") else None,
+        )
         self.app._install_shortcuts_bindtag(self.txt_body)
         self.bind("<Destroy>", self._on_card_destroy, add="+")
 
@@ -830,7 +835,11 @@ class AllScriptViewMixin:
                     y_off += h + 8
                 self._as_total_height = max(0, y_off)
             self._layout_as_visible_cards(viewport_w_override=width if width > 1 else None, viewport_h_override=height)
-            self._redraw_pixel_rulers()
+            sched = getattr(self, "_schedule_pixel_ruler_redraw", None)
+            if callable(sched):
+                sched()
+            else:
+                self._redraw_pixel_rulers()
 
     def _recompute_as_box0_height(self, card_w: int) -> int:
         """Measure Box 0 wrapped metadata/synopsis block height dynamically (single or Dual)."""
@@ -1373,6 +1382,9 @@ class AllScriptViewMixin:
 
         self._as_visible_cards = new_visible
         self._as_highlighted_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+        sched = getattr(self, "_schedule_pixel_ruler_redraw", None)
+        if callable(sched):
+            sched()
 
     def _on_as_scrollbar(self, *args: Any) -> None:
         """Scrollbar command driving virtualized All Script scroll offset."""
@@ -1614,7 +1626,11 @@ class AllScriptViewMixin:
             self._as_current_card_w = card_w
             self._rebuild_as_slots(card_w)
             self._layout_as_visible_cards(viewport_w_override=vw, viewport_h_override=vh, force_rebind=True)
-            self._redraw_pixel_rulers()
+            sched = getattr(self, "_schedule_pixel_ruler_redraw", None)
+            if callable(sched):
+                sched()
+            else:
+                self._redraw_pixel_rulers()
         finally:
             self._suppress_continuous_events = False
 

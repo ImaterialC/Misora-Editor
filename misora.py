@@ -597,6 +597,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._pinned_speaker_name: Optional[str] = None
         self._icon_cache: dict = {}
         self._cont_resize_job: Optional[str] = None
+        self._pixel_ruler_redraw_job: Optional[str] = None
 
         # S8b-1: Toast & Status Notification Manager state
         self._toast_queue: collections.deque = collections.deque()
@@ -1123,6 +1124,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             "_status_after_id",
             "_speaker_focus_out_after_id",
             "_cont_resize_job",
+            "_pixel_ruler_redraw_job",
             "_eyedropper_after_id",
         ):
             if hasattr(self, job_attr):
@@ -1921,6 +1923,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._configure_editor_rich_tags(self.txt_dialogue, d_fam, d_sz)
         self._apply_overflow_highlights(self.txt_dialogue)
         self._redraw_pixel_rulers()
+        self._schedule_pixel_ruler_redraw()
         self._update_char_overflow_indicator()
 
         self.txt_continuous.configure(
@@ -2875,6 +2878,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.gd_inner.update_idletasks()
             self._sync_gd_scroll_bounds()
         self._redraw_pixel_rulers()
+        self._schedule_pixel_ruler_redraw()
         sync_select_box_placement(self)
         self.show_toast(f"Line numbers {'enabled' if visible else 'hidden'}")
         self._save_user_prefs(silent=True)
@@ -2908,6 +2912,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._sync_gd_scroll_bounds()
         if visible:
             self._redraw_pixel_rulers()
+            self._schedule_pixel_ruler_redraw()
         sync_select_box_placement(self)
         dual = getattr(self, "_dual_view_controller", None)
         if dual is not None and hasattr(dual, "_sync_source_ruler_alignment"):
@@ -8251,6 +8256,39 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             except Exception:
                 pass
 
+    def _schedule_pixel_ruler_redraw(self) -> None:
+        """Coalesce and defer pixel ruler redraw until after Tk geometry layout settles."""
+        if getattr(self, "_is_closing", False):
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        prev = getattr(self, "_pixel_ruler_redraw_job", None)
+        if prev is not None:
+            try:
+                self.after_cancel(prev)
+            except Exception:
+                pass
+            self._pixel_ruler_redraw_job = None
+
+        def _run() -> None:
+            self._pixel_ruler_redraw_job = None
+            if getattr(self, "_is_closing", False):
+                return
+            try:
+                if not self.winfo_exists():
+                    return
+            except Exception:
+                return
+            self._redraw_pixel_rulers()
+
+        try:
+            self._pixel_ruler_redraw_job = self.after_idle(_run)
+        except Exception:
+            self._pixel_ruler_redraw_job = None
+
     def _redraw_pixel_rulers(self) -> None:
         """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""
         if hasattr(self, "ruler_clean") and self.ruler_clean.winfo_exists():
@@ -8267,13 +8305,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             try:
                 vis_cards = getattr(self, "_as_visible_cards", {})
                 first_txt = next(
-                    (c.txt_body for c in vis_cards.values() if c and c.winfo_exists() and c.txt_body.winfo_ismapped()),
+                    (c.txt_body for _, c in sorted(vis_cards.items()) if c and c.winfo_exists() and getattr(c, "bound_box_idx", None) is not None and c.txt_body.winfo_exists() and c.txt_body.winfo_width() > 1 and c.txt_body.winfo_ismapped() and c.txt_body.winfo_rootx() >= self.ruler_cont.winfo_rootx()),
                     None,
                 )
                 if first_txt is not None and self.ruler_cont.winfo_ismapped():
                     x0_cont = (
                         (first_txt.winfo_rootx() - self.ruler_cont.winfo_rootx())
-                        + int(first_txt.cget("bd") or 1)
+                        + int(first_txt.cget("bd") or 0)
+                        + int(first_txt.cget("highlightthickness") or 0)
                         + int(first_txt.cget("padx") or 8)
                     )
             except Exception:

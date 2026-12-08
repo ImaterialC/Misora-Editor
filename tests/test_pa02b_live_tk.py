@@ -6,6 +6,7 @@ import json
 import shutil
 import sys
 import tempfile
+import time
 import tkinter as tk
 import unittest
 import weakref
@@ -802,6 +803,152 @@ class TestPA02bLiveTk(unittest.TestCase):
         self.assertFalse(app2.open_documents[path_a.resolve()]["dirty"])
         self.assertFalse(app2.open_documents[path_b.resolve()]["dirty"])
         self.assertFalse(app2.is_dirty)
+
+    def test_07_all_script_dual_ruler_alignment_and_bottom_dock_order_on_resize(self):
+        """All Script + Dual ruler_cont 0 aligns <= 2px with Target txt_body across resize/toggle, and [v] stays far-right."""
+        app = self._make_app("1280x800+40+40")
+        ref = weakref.ref(app)
+        v2_path = _make_v2_script(self.tmp_dir / "ruler_dock_resize.v2.txt", box_count=4)
+        app.open_file(v2_path)
+        app.update_idletasks()
+        app.update()
+
+        def _pump_layout(timeout_s: float = 0.4) -> None:
+            deadline = time.monotonic() + timeout_s
+            app.update_idletasks()
+            app.update()
+            while time.monotonic() < deadline:
+                if (
+                    getattr(app, "_cont_resize_job", None) is None
+                    and getattr(app, "_pixel_ruler_redraw_job", None) is None
+                ):
+                    break
+                time.sleep(0.01)
+                app.update_idletasks()
+                app.update()
+            app.update_idletasks()
+            app.update()
+
+        def _assert_ruler_zero_aligned(label: str) -> None:
+            vis = getattr(app, "_as_visible_cards", {})
+            self.assertTrue(vis, f"{label}: expected visible All Script cards")
+            card = next(
+                (
+                    c
+                    for _, c in sorted(vis.items())
+                    if c and c.winfo_exists() and c.txt_body.winfo_ismapped() and c.txt_body.winfo_width() > 1
+                ),
+                None,
+            )
+            self.assertIsNotNone(card, f"{label}: expected mapped visible card")
+            zero_items = [
+                item
+                for item in app.ruler_cont.find_all()
+                if app.ruler_cont.type(item) == "text" and app.ruler_cont.itemcget(item, "text") == "0"
+            ]
+            self.assertEqual(len(zero_items), 1, f"{label}: expected single '0' label on ruler_cont")
+            zero_tick_x = float(app.ruler_cont.coords(zero_items[0])[0]) - 2.0
+            ruler_zero_rootx = app.ruler_cont.winfo_rootx() + zero_tick_x
+            target_origin_rootx = (
+                card.txt_body.winfo_rootx()
+                + int(card.txt_body.cget("bd") or 0)
+                + int(card.txt_body.cget("highlightthickness") or 0)
+                + int(card.txt_body.cget("padx") or 8)
+            )
+            self.assertLessEqual(
+                abs(ruler_zero_rootx - target_origin_rootx),
+                2.0,
+                msg=(
+                    f"{label}: ruler_zero_rootx={ruler_zero_rootx}, "
+                    f"target_origin_rootx={target_origin_rootx}"
+                ),
+            )
+
+        def _assert_right_bar_order(label: str, *, dual_active: bool, tab: str) -> None:
+            self.assertEqual(app.btn_bottom_collapse.winfo_manager(), "pack", label)
+            self.assertEqual(app.bottom_dock_ctrl_sep.winfo_manager(), "pack", label)
+            self.assertGreater(
+                app.btn_bottom_collapse.winfo_rootx(),
+                app.bottom_dock_ctrl_sep.winfo_rootx(),
+                label,
+            )
+            if tab == "debug_console":
+                self.assertEqual(app.btn_debug_popout.winfo_manager(), "pack", label)
+                self.assertGreater(
+                    app.bottom_dock_ctrl_sep.winfo_rootx(),
+                    app.btn_debug_popout.winfo_rootx(),
+                    label,
+                )
+            else:
+                self.assertEqual(app.btn_restore_dialogue_box.winfo_manager(), "pack", label)
+                self.assertGreater(
+                    app.bottom_dock_ctrl_sep.winfo_rootx(),
+                    app.btn_restore_dialogue_box.winfo_rootx(),
+                    label,
+                )
+                if dual_active:
+                    self.assertEqual(app.btn_raw_text_mecab.winfo_manager(), "pack", label)
+                    self.assertGreater(
+                        app.btn_restore_dialogue_box.winfo_rootx(),
+                        app.btn_raw_text_mecab.winfo_rootx(),
+                        label,
+                    )
+
+        # Enable Column Ruler, enter All Script, and enable Dual at 1280x800
+        app.var_show_column_ruler.set(True)
+        app._on_toggle_column_ruler()
+        app.var_continuous_view.set(True)
+        app._on_toggle_continuous_view()
+        _pump_layout()
+        self.assertEqual(app.ruler_cont.winfo_ismapped(), 1)
+        _assert_ruler_zero_aligned("all_script_single_1280")
+
+        app.btn_dual_view.invoke()
+        _pump_layout()
+        self.assertTrue(app._dual_view_controller.active)
+        _assert_ruler_zero_aligned("all_script_dual_1280")
+        _assert_right_bar_order("dual_quick_edit_1280", dual_active=True, tab="quick_edit")
+
+        # Simulate maximize/resize 1280x800 -> 1600x900
+        app.geometry("1600x900+40+40")
+        _pump_layout()
+        _assert_ruler_zero_aligned("all_script_dual_1600")
+        _assert_right_bar_order("dual_quick_edit_1600", dual_active=True, tab="quick_edit")
+
+        # Exercise Bottom Dock collapse -> expand while in Dual + 1600x900
+        app._toggle_bottom_dock()
+        _pump_layout()
+        self.assertEqual(app.btn_bottom_collapse.cget("text"), "^")
+        _assert_right_bar_order("dual_collapsed_1600", dual_active=True, tab="quick_edit")
+        app._toggle_bottom_dock()
+        _pump_layout()
+        self.assertEqual(app.btn_bottom_collapse.cget("text"), "v")
+        _assert_right_bar_order("dual_expanded_1600", dual_active=True, tab="quick_edit")
+
+        # Switch Bottom Dock tabs repeatedly and toggle Dual OFF -> ON
+        for tab in ("raw", "debug_console", "quick_edit"):
+            app._switch_bottom_tab(tab)
+            _pump_layout()
+            _assert_right_bar_order(f"dual_tab_{tab}", dual_active=True, tab=tab)
+
+        app.btn_dual_view.invoke()
+        _pump_layout()
+        self.assertFalse(app._dual_view_controller.active)
+        _assert_ruler_zero_aligned("all_script_single_after_dual_off_1600")
+        _assert_right_bar_order("single_quick_edit_1600", dual_active=False, tab="quick_edit")
+
+        app.btn_dual_view.invoke()
+        _pump_layout()
+        self.assertTrue(app._dual_view_controller.active)
+        _assert_ruler_zero_aligned("all_script_dual_re_enabled_1600")
+        _assert_right_bar_order("dual_quick_edit_re_enabled_1600", dual_active=True, tab="quick_edit")
+
+        app.destroy()
+        self.app = None
+        del _pump_layout, _assert_ruler_zero_aligned, _assert_right_bar_order, app
+        gc.collect()
+        gc.collect()
+        self.assertIsNone(ref())
 
 
 if __name__ == "__main__":
