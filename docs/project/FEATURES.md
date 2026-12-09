@@ -3,10 +3,9 @@
 **Snapshot:** `main@39cb2bbe1275cc198f7200b423af23127ced5e2c` · internal `1.4.15.38` · 2026-12-08.
 **Scope:** proposed capabilities and UX changes. These records are not blanket implementation authorization. Per-slice authorization is recorded in the owning issue/decision; all other proposals remain frozen.
 
-## Package A follow-ons (parked)
-`PA-03..PA-06` remain frozen and unauthorized. `PA-03` charter & pre-audit is the next planning candidate only; implementation requires a separate charter and explicit Project Lead GO.
-
-Historical governance pointer (not an active/deferred proposal): **PA-02b** was authorized by `PROJECT-LEAD-GO` · Issue #31 comment 7471963528 and is completed; see [MILESTONES.md](MILESTONES.md).
+## Package A follow-ons
+- **PA-03** (`PROJECT-LEAD-GO` · Issue #35 comment 7526835784, per DEC-24): Authorized for implementation — translation-focused Right Drawer (`MTL | AI Prompt | NGUI Glossary`), docked 6-slot AI Prompt presets (`★ 0` / `1..5`), fail-closed Quick Launch + 5th Options category (`AI Quick Launch`), and retirement of PA-02b's temporary `"customize"` redirect shim.
+- `PA-04..PA-06` remain frozen and unauthorized. Each future slice requires a separate charter and explicit Project Lead GO.
 
 
 ## Active proposals

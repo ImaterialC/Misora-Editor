@@ -318,13 +318,14 @@ class TestPA02BHeadlessContract(unittest.TestCase):
                 self.assertEqual(app.theme[key], dark[key])
         self.assertEqual(app.theme["bg_panel"], dark["bg_panel"])
 
-    def test_options_modal_has_four_categories_and_tears_down_traces(self) -> None:
+    def test_options_modal_has_five_categories_and_tears_down_traces(self) -> None:
         self.assertEqual(
             CATEGORIES,
             (
                 ("appearance", "Appearance & Customize"),
                 ("paths", "Paths & Folders"),
                 ("mtl", "MTL & XUAT Settings"),
+                ("ai_quick_launch", "AI Quick Launch"),
                 ("debug", "Log"),
             ),
         )
@@ -350,7 +351,8 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         for command_label in (
             "Open Redirected Resources Folder", "Open Misora Program Folder",
             "Register .unity3d Association (Current User)...",
-            "Configure AI / LLM Prompt Header...", "Apply Translation from Clipboard...",
+            "Open AI Prompt Drawer", "Configure LLM System Prompt...",
+            "Apply Translation from Clipboard...",
             "Copy AI Translation Prompt", "Drag & Drop Safety Settings...",
             "EXTERNAL EDITOR", "(System Default)", "Browse...", '"Clear"',
             "self.window.lift()", 'text="SAFETY"',
@@ -380,12 +382,12 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         ):
             self.assertNotIn(retired, drawer)
             self.assertNotIn(retired, host)
-        self.assertIn('def _open_side_drawer(self, tab: str = "glossary")', drawer)
-        self.assertIn('def _toggle_side_drawer(self, tab: str = "glossary")', drawer)
-        self.assertIn('if tab == "customize":', drawer)
-        self.assertIn('self._open_options_dialog("appearance")', drawer)
-        self.assertIn('self._switch_side_drawer_tab("glossary")', drawer)
+        self.assertIn('def _open_side_drawer(self, tab: str = "mtl")', drawer)
+        self.assertIn('def _toggle_side_drawer(self, tab: str = "mtl")', drawer)
+        self.assertNotIn('if tab == "customize":', drawer)
+        self.assertIn('self._switch_side_drawer_tab("mtl")', drawer)
         self.assertIn('self._build_mtl_tab(self.tab_mtl_frame)', drawer)
+        self.assertIn("AIPromptPanel(self.tab_ai_prompt_frame, self)", drawer)
 
         self.assertIn("self.btn_rail_options", panels)
         self.assertIn('self._open_options_dialog("appearance")', panels)
@@ -395,6 +397,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             ("Appearance & Customize", "appearance"),
             ("Paths & Folders", "paths"),
             ("MTL & XUAT Settings", "mtl"),
+            ("AI Quick Launch", "ai_quick_launch"),
             ("Log", "debug"),
         ):
             self.assertIn(f'label="{category}"', chrome)
@@ -442,7 +445,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(_has_module_scope_misora_import(_source(path), path))
         self.assertIn("resolve_legacy_symbol", _source("ui/legacy_seam.py"))
-        self.assertIn("PA-02b", _source("docs/project/FEATURES.md"))
+        self.assertIn("PA-02b", _source("docs/project/MILESTONES.md"))
         workflow = _source(".github/workflows/ci-headless.yml")
         self.assertIn("tests.test_pa02b_headless_contract", workflow)
         self.assertIn("permissions:\n  contents: read", workflow)

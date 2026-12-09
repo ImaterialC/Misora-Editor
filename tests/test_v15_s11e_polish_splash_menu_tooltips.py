@@ -659,8 +659,9 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         self.assertIn("Preview Compiled NGUI Attributes", view_labels)
         self.assertIn("Show Left Panel", view_labels)
         self.assertIn("Appearance & Customize...", view_labels)
-        self.assertIn("Toggle NGUI Glossary Panel", view_labels)
         self.assertIn("Toggle MTL Panel", view_labels)
+        self.assertIn("Toggle AI Prompt Panel", view_labels)
+        self.assertIn("Toggle NGUI Glossary Panel", view_labels)
 
         tools_labels = [lbl for _, lbl in _menu_items(self.app.tools_menu) if lbl]
         self.assertIn("Auto Word Wrap...", tools_labels)
@@ -680,22 +681,23 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         options_labels = [lbl for _, lbl in _menu_items(self.app.options_menu) if lbl]
         expected_categories = [
             "Appearance & Customize", "Paths & Folders",
-            "MTL & XUAT Settings", "Log",
+            "MTL & XUAT Settings", "AI Quick Launch", "Log",
         ]
         self.assertEqual(options_labels, expected_categories)
         for index, category in enumerate(expected_categories):
             self.assertTrue(self.app.options_menu.entrycget(index, "command"), category)
 
-        # All four entry points resolve inside one modal with exactly four active categories.
+        # All five entry points resolve inside one modal with exactly five active categories.
         for key, label in (
             ("appearance", "Appearance & Customize"),
             ("paths", "Paths & Folders"),
             ("mtl", "MTL & XUAT Settings"),
+            ("ai_quick_launch", "AI Quick Launch"),
             ("debug", "Log"),
         ):
             modal = self.app._open_options_dialog(key)
             self.assertEqual([text for _key, text in __import__("ui.dialogs.options_modal", fromlist=["CATEGORIES"]).CATEGORIES], expected_categories)
-            self.assertEqual(len(modal._category_buttons), 4)
+            self.assertEqual(len(modal._category_buttons), 5)
             self.assertEqual(modal.window.title(), "Options & Settings")
             modal.close()
 
@@ -739,7 +741,7 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         # Layer 2: Central Options modal + the retained Glossary drawer.
         modal = self.app._open_options_dialog("appearance")
         try:
-            self.assertEqual(len(modal._category_buttons), 4)
+            self.assertEqual(len(modal._category_buttons), 5)
             self.assertTrue(modal._tooltips)
             for tip in modal._tooltips:
                 self.assertTrue(getattr(tip, "text", "").strip())

@@ -211,8 +211,9 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
             "_pick_theme_color", "_commit_theme_hex", "_apply_theme_preset",
         ):
             self.assertNotIn(retired, side_source)
-        self.assertIn('if tab == "customize":', side_source)
-        self.assertIn('self._open_options_dialog("appearance")', side_source)
+        self.assertNotIn('if tab == "customize":', side_source)
+        self.assertIn('AIPromptPanel(self.tab_ai_prompt_frame, self)', side_source)
+        self.assertIn('self._switch_side_drawer_tab("mtl")', side_source)
 
         class FakeVar:
             def __init__(self, value: str) -> None:

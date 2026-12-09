@@ -239,19 +239,20 @@ class TestS8b4UIPolishing(unittest.TestCase):
 
         self.assertFalse(self.app._side_drawer_visible)
 
-        # Legacy Customize callers redirect to the single Options & Settings modal.
-        modal = self.app._open_side_drawer("customize")
+        # Centralized Options & Settings modal hosts 5 categories (customize shim retired in PA-03).
+        modal = self.app._open_options_dialog("appearance")
         self.app.update()
         self.assertIs(modal, self.app._options_modal)
         self.assertTrue(modal.window.winfo_exists())
         self.assertFalse(self.app._side_drawer_visible)
-        self.assertEqual(len(modal._category_buttons), 4)
+        self.assertEqual(len(modal._category_buttons), 5)
         modal.close()
 
-        # Glossary and MTL remain in the dockable right drawer.
-        self.app._open_side_drawer("glossary")
+        # MTL, AI Prompt, and NGUI Glossary remain in the dockable right drawer.
+        self.app._open_side_drawer("ai_prompt")
         self.app.update()
         self.assertTrue(self.app._side_drawer_visible)
+        self.assertEqual(self.app._side_drawer_tab, "ai_prompt")
         drawer_minsize = int(self.app.h_paned.panecget(self.app.side_drawer, "minsize"))
         self.assertGreaterEqual(drawer_minsize, 260, "Side drawer minsize must be >= 260")
 
