@@ -340,8 +340,9 @@ class ChromeMixin:
             selectcolor=t["misora_pink"],
         )
         view_menu.add_command(label="Appearance & Customize...", command=lambda: self._open_options_dialog("appearance"), accelerator="Ctrl+,")
-        view_menu.add_command(label="Toggle NGUI Glossary Panel", command=lambda: self._toggle_side_drawer("glossary"), accelerator="F1")
         view_menu.add_command(label="Toggle MTL Panel", command=lambda: self._toggle_side_drawer("mtl"))
+        view_menu.add_command(label="Toggle AI Prompt Panel", command=lambda: self._toggle_side_drawer("ai_prompt"))
+        view_menu.add_command(label="Toggle NGUI Glossary Panel", command=lambda: self._toggle_side_drawer("glossary"), accelerator="F1")
         view_menu.add_separator()
         self.var_show_line_numbers = tk.BooleanVar(master=self, value=self.show_line_numbers)
         view_menu.add_checkbutton(
@@ -397,6 +398,10 @@ class ChromeMixin:
         options_menu.add_command(
             label="MTL & XUAT Settings",
             command=lambda: self._open_options_dialog("mtl"),
+        )
+        options_menu.add_command(
+            label="AI Quick Launch",
+            command=lambda: self._open_options_dialog("ai_quick_launch"),
         )
         options_menu.add_command(
             label="Log",

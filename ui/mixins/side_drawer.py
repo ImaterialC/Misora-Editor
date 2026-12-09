@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Any, Dict, List
 
+from ui.ai_prompt_panel import AIPromptPanel
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.widgets import create_tooltip
 
@@ -160,40 +161,49 @@ class SideDrawerMixin:
     # Embedded Side Drawer: Customization & NGUI Glossary Help
     # -------------------------------------------------------------------------
     def _build_side_drawer(self) -> None:
-        """Build the persistent Glossary and MTL utility drawer; appearance lives in Options."""
+        """Build the translation-focused Right Drawer: MTL | AI Prompt | NGUI Glossary."""
         _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
         t = self.theme
         self.side_drawer = self._tag_role(tk.Frame(self.h_paned, bg=t["bg_panel"]), "panel")
         drawer_top = self._tag_role(tk.Frame(self.side_drawer, bg=t["bg_panel"]), "panel")
         drawer_top.pack(fill="x", padx=6, pady=(6, 4))
-        self.btn_tab_glossary = ttk.Button(
-            drawer_top, text="NGUI Glossary", style="Pink.TButton",
-            command=lambda: self._switch_side_drawer_tab("glossary"),
-        )
-        self.btn_tab_glossary.pack(side="left")
-        self.btn_tab_mtl = ttk.Button(
-            drawer_top, text="MTL", style="TButton",
-            command=lambda: self._switch_side_drawer_tab("mtl"),
-        )
-        self.btn_tab_mtl.pack(side="left", padx=(4, 0))
-        _legacy_create_tooltip(self.btn_tab_mtl, "Machine Translation Drawer (Ctrl+T)", delay_ms=350)
         self.btn_close_drawer = ttk.Button(
             drawer_top, text="✕", style="Small.TButton",
-            command=self._close_side_drawer, width=2,
+            command=self._close_side_drawer, width=0,
         )
         self.btn_close_drawer.pack(side="right", padx=(2, 0))
         _legacy_create_tooltip(self.btn_close_drawer, "Close Side Panel", delay_ms=350)
         self.btn_drawer_pin = ttk.Button(
             drawer_top, text="📌", style="Small.TButton",
-            command=self._toggle_side_drawer_pin, width=3,
+            command=self._toggle_side_drawer_pin, width=0,
         )
         self.btn_drawer_pin.pack(side="right", padx=(2, 2))
         _legacy_create_tooltip(self.btn_drawer_pin, "Pin / Unpin Side Panel", delay_ms=350)
-        self.tab_glossary_frame = self._tag_role(tk.Frame(self.side_drawer, bg=t["bg_panel"]), "panel")
-        self._build_glossary_tab(self.tab_glossary_frame)
+        self.btn_tab_mtl = ttk.Button(
+            drawer_top, text="MTL", style="DrawerTabActive.TButton", width=0,
+            command=lambda: self._switch_side_drawer_tab("mtl"),
+        )
+        self.btn_tab_mtl.pack(side="left")
+        _legacy_create_tooltip(self.btn_tab_mtl, "Machine Translation Drawer (Ctrl+T)", delay_ms=350)
+        self.btn_tab_ai_prompt = ttk.Button(
+            drawer_top, text="AI Prompt", style="DrawerTab.TButton", width=0,
+            command=lambda: self._switch_side_drawer_tab("ai_prompt"),
+        )
+        self.btn_tab_ai_prompt.pack(side="left", padx=(3, 0))
+        _legacy_create_tooltip(self.btn_tab_ai_prompt, "AI Prompt Presets & Quick Launch", delay_ms=350)
+        self.btn_tab_glossary = ttk.Button(
+            drawer_top, text="NGUI Glossary", style="DrawerTab.TButton", width=0,
+            command=lambda: self._switch_side_drawer_tab("glossary"),
+        )
+        self.btn_tab_glossary.pack(side="left", padx=(3, 0))
+        _legacy_create_tooltip(self.btn_tab_glossary, "NGUI & Ruby Syntax Glossary (F1)", delay_ms=350)
         self.tab_mtl_frame = self._tag_role(tk.Frame(self.side_drawer, bg=t["bg_panel"]), "panel")
         self._build_mtl_tab(self.tab_mtl_frame)
-        self._switch_side_drawer_tab("glossary")
+        self.tab_ai_prompt_frame = self._tag_role(tk.Frame(self.side_drawer, bg=t["bg_panel"]), "panel")
+        self._ai_prompt_panel = AIPromptPanel(self.tab_ai_prompt_frame, self)
+        self.tab_glossary_frame = self._tag_role(tk.Frame(self.side_drawer, bg=t["bg_panel"]), "panel")
+        self._build_glossary_tab(self.tab_glossary_frame)
+        self._switch_side_drawer_tab("mtl")
 
     def _build_glossary_tab(self, parent: tk.Frame) -> None:
         """Populate interactive NGUI Glossary & Syntax Reference panel."""
@@ -271,10 +281,8 @@ class SideDrawerMixin:
 
         self._render_glossary_list()
 
-    def _open_side_drawer(self, tab: str = "glossary") -> Any:
-        """Open Glossary/MTL; legacy Customize callers redirect to the Options modal."""
-        if tab == "customize":
-            return self._open_options_dialog("appearance")
+    def _open_side_drawer(self, tab: str = "mtl") -> Any:
+        """Open the translation-focused Right Drawer (MTL, AI Prompt, or NGUI Glossary)."""
         if not hasattr(self, "h_paned") or not self.h_paned.winfo_exists():
             return
         if not hasattr(self, "side_drawer") or not self.side_drawer.winfo_exists():
@@ -297,34 +305,41 @@ class SideDrawerMixin:
                     self.h_paned.forget(self.side_drawer)
             self._side_drawer_visible = False
 
-    def _toggle_side_drawer(self, tab: str = "glossary") -> Any:
-        """Compatibility redirect for Customize; Glossary and MTL retain toggle semantics."""
-        if tab == "customize":
-            return self._open_options_dialog("appearance")
+    def _toggle_side_drawer(self, tab: str = "mtl") -> Any:
+        """Toggle the Right Drawer tab (MTL, AI Prompt, or NGUI Glossary)."""
         if self._side_drawer_visible and self._side_drawer_tab == tab:
             self._close_side_drawer()
         else:
             self._open_side_drawer(tab)
 
     def _switch_side_drawer_tab(self, tab: str) -> Any:
-        if tab == "customize":
-            return self._open_options_dialog("appearance")
-        if tab not in ("glossary", "mtl"):
-            tab = "glossary"
+        if tab not in ("mtl", "ai_prompt", "glossary"):
+            tab = "mtl"
         self._side_drawer_tab = tab
-        for frame in (getattr(self, "tab_glossary_frame", None), getattr(self, "tab_mtl_frame", None)):
+        for frame in (
+            getattr(self, "tab_mtl_frame", None),
+            getattr(self, "tab_ai_prompt_frame", None),
+            getattr(self, "tab_glossary_frame", None),
+        ):
             if frame is not None:
                 frame.pack_forget()
-        for button in (getattr(self, "btn_tab_glossary", None), getattr(self, "btn_tab_mtl", None)):
+        for button in (
+            getattr(self, "btn_tab_mtl", None),
+            getattr(self, "btn_tab_ai_prompt", None),
+            getattr(self, "btn_tab_glossary", None),
+        ):
             if button is not None:
-                button.configure(style="TButton")
-        if tab == "mtl":
-            self.tab_mtl_frame.pack(fill="both", expand=True)
-            self.btn_tab_mtl.configure(style="Pink.TButton")
-            self._refresh_mtl_drawer_box()
-        else:
+                button.configure(style="DrawerTab.TButton")
+        if tab == "ai_prompt":
+            self.tab_ai_prompt_frame.pack(fill="both", expand=True)
+            self.btn_tab_ai_prompt.configure(style="DrawerTabActive.TButton")
+        elif tab == "glossary":
             self.tab_glossary_frame.pack(fill="both", expand=True)
-            self.btn_tab_glossary.configure(style="Pink.TButton")
+            self.btn_tab_glossary.configure(style="DrawerTabActive.TButton")
+        else:
+            self.tab_mtl_frame.pack(fill="both", expand=True)
+            self.btn_tab_mtl.configure(style="DrawerTabActive.TButton")
+            self._refresh_mtl_drawer_box()
 
     def _open_options_dialog(self, category: str = "appearance") -> Any:
         """Open/focus the single PA-02b Options & Settings Toplevel."""

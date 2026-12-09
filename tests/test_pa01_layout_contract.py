@@ -69,13 +69,19 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('label="Appearance & Customize"', source)
         self.assertIn('label="Paths & Folders"', source)
         self.assertIn('label="MTL & XUAT Settings"', source)
+        self.assertIn('label="AI Quick Launch"', source)
         self.assertIn('label="Log"', source)
         self.assertIn('command=lambda: self._open_options_dialog("appearance")', source)
         self.assertIn('command=lambda: self._open_options_dialog("paths")', source)
         self.assertIn('command=lambda: self._open_options_dialog("mtl")', source)
+        self.assertIn('command=lambda: self._open_options_dialog("ai_quick_launch")', source)
         self.assertIn('command=lambda: self._open_options_dialog("debug")', source)
         self.assertIn(
             'view_menu.add_command(label="Toggle MTL Panel", command=lambda: self._toggle_side_drawer("mtl"))',
+            source,
+        )
+        self.assertIn(
+            'view_menu.add_command(label="Toggle AI Prompt Panel", command=lambda: self._toggle_side_drawer("ai_prompt"))',
             source,
         )
         self.assertIn(

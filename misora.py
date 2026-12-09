@@ -127,6 +127,14 @@ try:
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
         game_to_xuat, WrapResult, wrap_text,
     )
+    from misora.core.ai_prompt_presets import (
+        DEFAULT_QUICK_LAUNCH_TARGETS,
+        compose_ai_prompt_payload,
+        default_preset_store,
+        get_active_preset_text,
+        load_ai_prompt_presets,
+        load_quick_launch_urls,
+    )
     from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from misora.core.xuat_index import _is_excluded_xuat_file
     from misora.core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
@@ -166,6 +174,14 @@ except ImportError:
         classify_cleanup_candidates, execute_cleanup, delete_empty_xuat_files,
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
         game_to_xuat, WrapResult, wrap_text,
+    )
+    from core.ai_prompt_presets import (
+        DEFAULT_QUICK_LAUNCH_TARGETS,
+        compose_ai_prompt_payload,
+        default_preset_store,
+        get_active_preset_text,
+        load_ai_prompt_presets,
+        load_quick_launch_urls,
     )
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.xuat_index import _is_excluded_xuat_file
@@ -480,6 +496,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.show_line_numbers: bool = True
         self.show_column_ruler: bool = False
         self.mtl_config: MTLConfig = MTLConfig()
+        self._ai_prompt_presets: Dict[str, Any] = default_preset_store()
+        self._ai_quick_launch_urls: Dict[str, str] = dict(DEFAULT_QUICK_LAUNCH_TARGETS)
+        self._ai_prompt_panel: Optional[Any] = None
         self._translator_dialog: Optional[Any] = None
         self._side_drawer_pinned: bool = False
         self.dnd_batch_threshold: int = 10
@@ -607,9 +626,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._default_status_text: str = "Ready. Drag & Drop or open a .unity3d bundle or folder to begin."
         self._toast_widget: Optional[tk.Label] = None
 
-        # Side Drawer (Customization, NGUI Glossary, & MTL) state
+        # Side Drawer (MTL, AI Prompt, & NGUI Glossary) state
         self._side_drawer_visible: bool = False
-        self._side_drawer_tab: str = "glossary"
+        self._side_drawer_tab: str = "mtl"
         self._options_modal = None
         self._dual_view_controller = None
         self._glossary_line_map: Dict[int, int] = {}
@@ -1019,6 +1038,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             except Exception:
                 pass
 
+            ai_panel = getattr(self, "_ai_prompt_panel", None)
+            if ai_panel is not None:
+                try:
+                    ai_panel.flush_edits(save=False)
+                except Exception:
+                    pass
+
             self.logger.info("UI / Theme / Config", "Saving configuration on exit...")
             if not self._save_user_prefs(silent=True):
                 if getattr(self, "logger", None):
@@ -1073,6 +1099,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             except Exception:
                 pass
             self._dual_view_controller = None
+        ai_panel = getattr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None:
+            try:
+                ai_panel.destroy()
+            except Exception:
+                pass
+            self._ai_prompt_panel = None
 
         if hasattr(self, "_shutdown_debug_console"):
             try:
@@ -1326,7 +1359,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             for attr, val in list(self.__dict__.items()):
                 if val is not self and (
                     isinstance(val, tk.Misc)
-                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy", "ToolTip", "DebugConsoleController")
+                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy", "ToolTip", "DebugConsoleController", "AIPromptPanel")
                 ):
                     setattr(self, attr, None)
             gc.collect()
@@ -1470,6 +1503,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self.show_column_ruler = raw["show_column_ruler"]
                 if isinstance(raw.get("mtl"), dict):
                     self.mtl_config = MTLConfig.from_dict(raw["mtl"])
+                self._ai_prompt_presets = load_ai_prompt_presets(
+                    raw,
+                    legacy_mtl=raw.get("mtl") if isinstance(raw.get("mtl"), dict) else None,
+                    default_llm_prompt=DEFAULT_LLM_PROMPT,
+                )
+                self._ai_quick_launch_urls = load_quick_launch_urls(raw)
                 if isinstance(raw.get("dnd_batch_threshold"), int):
                     self.dnd_batch_threshold = max(0, raw["dnd_batch_threshold"])
                 if isinstance(raw.get("dnd_size_threshold_mb"), (int, float)):
@@ -1559,6 +1598,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "show_column_ruler": bool(self.var_show_column_ruler.get()) if hasattr(self, "var_show_column_ruler") else self.show_column_ruler,
                 # MTL translation configuration (Rule 17: DPAPI encrypted secrets on disk)
                 "mtl": self.mtl_config.to_dict(secure=True) if hasattr(self, "mtl_config") else {},
+                # PA-03 AI Prompt presets & Quick Launch URLs (strictly separate from MTLConfig.llm_system_prompt)
+                "ai_prompt_presets": copy.deepcopy(getattr(self, "_ai_prompt_presets", default_preset_store())),
+                "ai_quick_launch_urls": dict(getattr(self, "_ai_quick_launch_urls", DEFAULT_QUICK_LAUNCH_TARGETS)),
                 # Drag & Drop safety configuration
                 "dnd_batch_threshold": getattr(self, "dnd_batch_threshold", 10),
                 "dnd_size_threshold_mb": getattr(self, "dnd_size_threshold_mb", 25.0),
@@ -2058,6 +2100,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         dual = getattr(self, "_dual_view_controller", None)
         if dual is not None:
             dual.apply_theme()
+
+        ai_panel = getattr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None:
+            ai_panel.apply_theme()
 
         refresh_pa01_theme_icons(self)
         sync_pa01_nav_capsule(self)
@@ -3689,6 +3735,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             and (not hasattr(self, "panel_box0_metadata") or self._is_widget_packed(self.panel_box0_metadata))
         )
         focused = self.focus_get()
+        ai_panel = getattr(self, "_ai_prompt_panel", None)
+        if focused is not None and ai_panel is not None:
+            is_desc = getattr(ai_panel, "is_descendant_widget", None)
+            if (callable(is_desc) and is_desc(focused)) or focused is getattr(ai_panel, "txt_ai_prompt", None):
+                return None
         if isinstance(focused, tk.Text):
             if focused == box0_summary and not box0_visible:
                 focused = None
@@ -12344,39 +12395,55 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         BatchTranslateDialog(self)
 
     def on_copy_ai_prompt(self) -> None:
-        """Export active story in CSIF format with AI system rules and delimiters (Part C.5)."""
-        if not self.current_doc or not self.current_doc.boxes:
+        """Export active story in CSIF format with active AI Prompt preset header (PA-03)."""
+        if not self.current_doc:
             self.show_toast("No story document loaded")
             return
 
-        self._commit_widget_edit()
-        lines: List[str] = []
-        if getattr(self.mtl_config, "ai_prompt_include_header", True):
-            hdr = getattr(self.mtl_config, "llm_system_prompt", "").strip()
-            if hdr:
-                lines.append(hdr)
-                lines.append("")
-            lines.append("=" * 60)
-            lines.append("TRANSLATION INSTRUCTIONS & RULES:")
-            lines.append("1. Maintain character personalities, tone, and visual novel style.")
-            lines.append("2. Strictly preserve all CSIF headers: @@Speaker and @@_ (narration).")
-            lines.append("3. Strictly preserve NGUI tags: [b], [i], [u], [s], [sub], [sup], [c]...[/c], [rub:ruby]base[/rub], [-]")
-            lines.append("4. Strictly preserve tokens: {playername}, {0}, and line breaks.")
-            lines.append("5. Output ONLY the translated story blocks in CSIF format.")
-            lines.append("=" * 60)
-            lines.append("")
+        if callable(getattr(self, "_flush_quick_edit_session", None)):
+            self._flush_quick_edit_session()
+        if callable(getattr(self, "_commit_widget_edit", None)):
+            self._commit_widget_edit()
+
+        ai_panel = getattr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None and callable(getattr(ai_panel, "flush_edits", None)):
+            ai_panel.flush_edits(save=True)
+
+        has_boxes = bool(getattr(self.current_doc, "boxes", None))
+        has_meta = bool(
+            callable(getattr(self.current_doc, "has_metadata", None))
+            and self.current_doc.has_metadata()
+        )
+        if not has_boxes and not has_meta:
+            self.show_toast("No story document loaded")
+            return
 
         csif_body = serialize(self.current_doc, scope="all", include_metadata="auto")
-        lines.append(csif_body)
+        if not csif_body:
+            self.show_toast("No story document loaded")
+            return
 
-        full_prompt = "\n".join(lines)
+        if ai_panel is not None and callable(getattr(ai_panel, "get_current_prompt_text", None)):
+            header_text = ai_panel.get_current_prompt_text()
+        else:
+            header_text = get_active_preset_text(getattr(self, "_ai_prompt_presets", None))
+
+        full_prompt = compose_ai_prompt_payload(header_text, csif_body)
         if self.safe_clipboard_set(full_prompt) is False:
             self.show_toast("Failed to copy AI prompt to clipboard", is_error=True)
-            self.set_status("Failed to copy AI prompt to clipboard (OS clipboard busy).", is_error=True)
+            if callable(getattr(self, "set_status", None)):
+                self.set_status("Failed to copy AI prompt to clipboard (OS clipboard busy).", is_error=True)
             return
-        box_count = len(self.current_doc.boxes)
-        self.show_toast(f"📋 Copied AI prompt for {box_count} boxes (CSIF)")
-        self.lbl_status.config(text=f"Copied AI prompt ({box_count} boxes in CSIF) to clipboard")
+
+        box_count = len(getattr(self.current_doc, "boxes", ()))
+        if box_count > 0:
+            self.show_toast(f"📋 Copied AI prompt for {box_count} boxes (CSIF)")
+            status_msg = f"Copied AI prompt ({box_count} boxes in CSIF) to clipboard"
+        else:
+            self.show_toast("📋 Copied AI prompt for story metadata (CSIF)")
+            status_msg = "Copied AI prompt (Box 0 metadata in CSIF) to clipboard"
+        if hasattr(self, "lbl_status") and self.lbl_status is not None:
+            self.lbl_status.config(text=status_msg)
 
     def _show_paste_preview_and_apply(
         self,

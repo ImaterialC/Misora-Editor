@@ -459,14 +459,14 @@ class TestPA02bLiveTk(unittest.TestCase):
         app = self._make_app()
         ref = weakref.ref(app)
 
-        modal = app._open_side_drawer("customize")
+        modal = app._open_options_dialog("appearance")
         app.update_idletasks()
         app.update()
         self.assertIsNotNone(modal)
         self.assertEqual(modal.window.title(), "Options & Settings")
         self.assertEqual(len(modal._category_buttons), len(CATEGORIES))
         self.assertEqual([lbl for _k, lbl in CATEGORIES], [
-            "Appearance & Customize", "Paths & Folders", "MTL & XUAT Settings", "Log",
+            "Appearance & Customize", "Paths & Folders", "MTL & XUAT Settings", "AI Quick Launch", "Log",
         ])
 
         # Live Preview font-size stability: initial font matches resolved dialogue font tuple -> zero jump on toggle!
