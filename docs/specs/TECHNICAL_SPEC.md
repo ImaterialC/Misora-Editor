@@ -76,6 +76,6 @@
 - Preserve a parse-failed config before applying defaults.
 
 ## UI behavior
-- Shortcuts are whitelist-only; preserve Text/Entry Ctrl+C/V/X/A, Shift, Caps Lock, AltGr, IME, and modal-grab behavior. Advertised accelerators must work.
+- Shortcuts are whitelist-only; preserve Text/Entry Ctrl+C/V/X/A, Shift, Caps Lock, AltGr, IME and modal-grab behavior. Advertised accelerators must work.
 - Icon-only controls need tooltips, text fallback and adequate theme contrast.
 - Overflow measurement/display thresholds are decision-controlled; do not conflate the native layout boundary with the UI indicator. Consult DEC-08 and current source before changing either.

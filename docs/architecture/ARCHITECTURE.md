@@ -33,7 +33,7 @@
 | Dual View | `ui/dual_view.py` | Adaptive Dialogue and virtualized All Script source/translation split presentation; reuses the bounded card pool |
 | AI Prompt panel | `ui/ai_prompt_panel.py` | Standalone docked `AIPromptPanel` for the Right Drawer (preset switching, local shortcut isolation, debounced autosave, validated Quick Launch buttons with additive PA-03 icons, and zero-disk-write teardown) |
 | Debug Console / Log | `ui/dialogs/debug_console.py` | Single poller and detachable Log views |
-| Options & Settings | `ui/dialogs/options_modal.py` | Single five-category settings modal (`Appearance & Customize`, `Paths & Folders`, `MTL & XUAT Settings`, `AI Quick Launch`, `Log`); Right-Drawer Customize and PA-02b's temporary `"customize"` redirect shim are completely retired in `PA-03` (Right Drawer is now translation-only: `MTL | AI Prompt | NGUI Glossary`, default `"mtl"`) |
+| Options & Settings | `ui/dialogs/options_modal.py` | Single five-category settings modal (`Appearance & Customize`, `Paths & Folders`, `MTL & XUAT Settings`, `AI Quick Launch`, `Log`); Right-Drawer Customize and PA-02b's temporary `"customize"` redirect shim are completely retired in `PA-03` (Right Drawer is now translation-only: `MTL \| AI Prompt \| NGUI Glossary`, default `"mtl"`) |
 | UI compatibility seam | `ui/legacy_seam.py` | Call-time lookup of host symbols/callables so extracted modules can preserve old `misora.*` monkey-patch behavior without a module-scope import cycle |
 | Assets | `assets/` | Icons (including additive `assets/icons/pa03/{light,dark}/`), splash, preview frames, visual assets |
 | Tests | `tests/` | Unit, serialization, lifecycle, UI integration, stabilization and MOD extraction regression suites |
