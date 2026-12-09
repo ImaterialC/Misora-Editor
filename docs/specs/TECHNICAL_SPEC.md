@@ -1,6 +1,6 @@
 # Misora — Technical Specification & Invariants
 
-**Applies to:** `main@39cb2bbe1275cc198f7200b423af23127ced5e2c` · internal code baseline `1.4.15.38`.
+**Applies to:** `main@f20d33c990336e48aa94e98847d5c0705aa8f997` · internal code baseline `1.4.15.38`.
 **Purpose:** current runtime/data contracts only. No issue backlog, milestone log, or research transcript.
 **Authority:** verify implementation in working-tree source and tests before modifying; binding exceptions/waivers live in [DECISIONS.md](../project/DECISIONS.md). Module ownership lives in [ARCHITECTURE.md](../architecture/ARCHITECTURE.md).
 
@@ -25,9 +25,14 @@
 - `MisoraApp._widget_owners` structurally stamps the `dialogue`, `box0`, `quick_edit`, and `speaker` widgets with their owning document/box/file identity. Commit/flush paths require the current widget owner to match the active target; stale widget contents must not flush into another file or box during `refresh_ui=False` multi-open, startup `_deferred_restore`, or project/workspace restore.
 - Adaptive Dual View (`ui/dual_view.py`) reuses the bounded 1,000-card `_AllScriptPoolCard` / `_AllScriptBox0Card` pool instead of creating a parallel All Script card tree. Box 0 Dual wraps source text with `wrap="word"`; Box 0 Preview remains forced OFF/disabled under DEF-04.
 - Pixel-ruler alignment is coalesced through `_schedule_pixel_ruler_redraw()`. Dual automatically collapses and disables its toggle below 760px; it can be re-enabled when the window is wide enough.
-- One `OptionsSettingsModal` owns the four categories `Appearance & Customize`, `Paths & Folders`, `MTL & XUAT Settings`, and `Log`. The Right-Drawer Customize tab is retired; a thin legacy `"customize"` redirect shim remains until PA-03.
+- One `OptionsSettingsModal` owns the five categories `Appearance & Customize`, `Paths & Folders`, `MTL & XUAT Settings`, `AI Quick Launch`, and `Log`. The Right-Drawer Customize tab and PA-02b's temporary `"customize"` redirect shim are completely retired in PA-03; the Right Drawer is translation-only (`MTL | AI Prompt | NGUI Glossary`, default `"mtl"`).
 - `ToolTip.on_destroy()` cancels its timer, unbinds registered widget callbacks, clears the widget's `_tooltip` backlink, and drops its widget reference to break the widget/tooltip cycle.
 
+## AI Prompt presets and Quick Launch (PA-03)
+- 6-slot preset store (`core/ai_prompt_presets.py`, pure Python / stdlib-only): slot `"0"` (`★ 0`) holds the built-in whole-story CSIF template containing the `=========================` separator and slots `"1".."5"` are user-editable slots (64 KB cap per slot). Presets and Quick Launch URLs persist in dedicated `misora_config.json` keys `"ai_prompt_presets"` and `"ai_quick_launch_urls"`, strictly separated from `MTLConfig.llm_system_prompt`. Lossless CRLF-normalized legacy migration runs when `"ai_prompt_presets"` is absent; `reset_default_preset()` restores `"0"` only. `compose_ai_prompt_payload()` preserves empty-header copy parity by returning the serialized CSIF body verbatim when the active header is empty/whitespace-only.
+- Fail-closed `validate_quick_launch_url()` validates raw string input before `urllib.parse.urlsplit()`, blocking Python 3.12 silent whitespace stripping, control/whitespace/quote/backtick/angle-bracket/backslash characters, userinfo, malformed/zero/out-of-range ports, IPv6 zone IDs, unspecified IPs, non-canonical IPv4/DNS host forms, non-HTTP schemes, and non-loopback `http://` hosts (loopback `localhost`/`*.localhost`/`127.0.0.0/8`/`::1` only, per `AUDIT-002`). Launch re-validates at call time and invokes `webbrowser.open(url, new=2)` resolved via `ui/legacy_seam.py`.
+- Docked `AIPromptPanel` (`ui/ai_prompt_panel.py`, zero module-scope `import misora`) isolates `txt_ai_prompt` shortcuts locally: no `MisoraShortcuts` bindtag, Alt/AltGr and Shift bitmask checks, `TclError`-safe local undo/redo/select-all, blocked root story shortcuts, and a `MisoraApp._get_active_text_widget() -> None` guard for `AIPromptPanel` descendants. Edits autosave via `<<Modified>>` 400 ms debounce and focus-out flush; `destroy()` performs zero disk writes (in-memory sync only), while `_on_app_exit()` flushes edits before saving preferences.
+- Additive `DEC-04` brand icons live under `assets/icons/pa03/{light,dark}/` without modifying legacy PNGs. Legacy `AIPromptSettingsDialog` (`ui/dialogs/mtl.py`) remains intact for API LLM prompt editing and compatibility (Option 2a).
 
 ## Story model and identity
 - `StoryDocument.records` is authoritative; `Box` is a projection; `Seg.record` references its source `Record`.
@@ -71,6 +76,6 @@
 - Preserve a parse-failed config before applying defaults.
 
 ## UI behavior
-- Shortcuts are whitelist-only; preserve Text/Entry Ctrl+C/V/X/A, Shift, Caps Lock, AltGr, IME and modal-grab behavior. Advertised accelerators must work.
+- Shortcuts are whitelist-only; preserve Text/Entry Ctrl+C/V/X/A, Shift, Caps Lock, AltGr, IME, and modal-grab behavior. Advertised accelerators must work.
 - Icon-only controls need tooltips, text fallback and adequate theme contrast.
 - Overflow measurement/display thresholds are decision-controlled; do not conflate the native layout boundary with the UI indicator. Consult DEC-08 and current source before changing either.
