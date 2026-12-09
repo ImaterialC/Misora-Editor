@@ -3,10 +3,9 @@
 **Snapshot:** `main@f20d33c990336e48aa94e98847d5c0705aa8f997` · internal `1.4.15.38` · 2026-12-09.
 **Scope:** proposed capabilities and UX changes. These records are not blanket implementation authorization. Per-slice authorization is recorded in the owning issue/decision; all other proposals remain frozen.
 
-## Package A follow-ons (parked)
-`PA-04..PA-06` remain frozen and unauthorized. `PA-04` charter & pre-audit (experimental `Insert Box` & `T-09` reconciliation) is the next planning candidate only; implementation requires a separate charter and explicit Project Lead GO.
-
-Historical governance pointer (not an active/deferred proposal): **PA-03** was authorized by `PROJECT-LEAD-GO` · Issue #35 comment 7526835784 and is completed; see [MILESTONES.md](MILESTONES.md).
+## Package A follow-ons
+- **PA-04 (`EXPERIMENTAL`)** — `PROJECT-LEAD-GO` · `Issue #38 comment 7556953059`: Menu-only `Edit -> Insert Continuation Box (Experimental)...` with pure-Python continuation insertion (`core/continuation_box.py`), nearby ADV control-flow hazard scanning, synchronous warning modal (`ui/dialogs/continuation_warning.py`) with session-only skip, atomic `DocumentRecordsDelta` Undo/Redo, and fail-closed Tier-1 snapshot / `DEC-19` provenance handling. Cross-linked to **T-09**; preserves legacy `on_box_new()` / `Ctrl+N` / `btn_box_new` and defers ribbon/toolbar reconciliation.
+- `PA-05..PA-06` remain frozen and unauthorized; each future slice requires a separate charter and explicit Project Lead GO.
 
 ## Active proposals
 
@@ -22,7 +21,7 @@ Historical governance pointer (not an active/deferred proposal): **PA-03** was a
 | **T-20** | P3 | `PROPOSAL` | Add batch Inject All for opened files. Before execution, list dirty files to inject and clean files to skip. |
 | **T-06** | P3 | `PROPOSAL` | Remember separate default directories for saving `.misora` workspace state and saving/injecting source files. Confirm persistence semantics. |
 | **T-06b** | P3 | `REPORTED` + `NEEDS-REPRO` / `PROPOSAL` | Verify close-button behavior and decide whether closing the final file/window should offer a Save Project prompt. Reproduce current behavior and approve dirty-state UX before implementation. |
-| **T-09** | P3 | `PROPOSAL` | Review explicit Insert Box / Replace Box / tri-state Select All Box controls. First reconcile overlap with shipped controls and T-19. |
+| **T-09** | P3 | `PROPOSAL` | Review explicit Insert Box / Replace Box / tri-state Select All Box controls. First reconcile overlap with shipped controls and T-19. Cross-link: **PA-04** (`EXPERIMENTAL`, `Issue #38 comment 7556953059`) delivers menu-only continuation box insertion without altering ribbon controls or legacy `on_box_new()`. |
 | **T-10** | P3 | `PROPOSAL` | Add selected-box card-level visual highlighting in All Script alongside the active-box highlight; measure the virtualized card-pool impact. |
 | **T-07** | P4 | `PROPOSAL` | Extend lazy 350 ms tooltips selectively to useful labels/panels. Avoid blanket coverage and timer/lifecycle risk. |
 

@@ -61,6 +61,8 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('label="Find..."', source)
         self.assertIn('label="Find in Files..."', source)
         self.assertIn('label="Replace..."', source)
+        self.assertIn('label="Insert Continuation Box (Experimental)..."', source)
+        self.assertIn('command=self.on_insert_continuation_box', source)
         self.assertIn('label="Preview Compiled NGUI Attributes"', source)
         self.assertIn('label="Show Left Panel"', source)
         self.assertIn('label="Kyouka Connection"', source)

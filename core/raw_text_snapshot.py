@@ -151,9 +151,24 @@ def capture_raw_text_snapshot(document: Any) -> RawTextLoadSnapshot:
     return RawTextLoadSnapshot(tuple(boxes))
 
 
-def _current_candidates(saved: RawTextBoxSnapshot, current_boxes: Iterable[Any]) -> list[tuple[int, tuple]]:
+def _is_synthetic_continuation_box(box: Any) -> bool:
+    """Return True when every segment record of *box* is a PA-04 synthetic continuation."""
+    segs = tuple(getattr(box, "segs", ()) or ())
+    return bool(segs) and all(
+        bool(getattr(getattr(seg, "record", None), "_pa04_continuation", False))
+        for seg in segs
+    )
+
+
+def _current_candidates(
+    saved: RawTextBoxSnapshot,
+    current_boxes: Iterable[Any],
+    synthetic_flags: Optional[Tuple[bool, ...]] = None,
+) -> list[tuple[int, tuple]]:
     candidates = []
     for idx, box in enumerate(current_boxes):
+        if synthetic_flags is not None and idx < len(synthetic_flags) and synthetic_flags[idx]:
+            continue
         values = _box_values(box)
         speaker, voice, kind, texts, _raw, extras = values
         identity = DialogueBoxIdentity(voice, kind, len(texts), extras)
@@ -175,17 +190,23 @@ def resolve_raw_text_snapshot(snapshot: RawTextLoadSnapshot,
     current_boxes = tuple(current_boxes or ())
 
     current_values = [_box_values(box) for box in current_boxes]
+    synthetic_flags = tuple(_is_synthetic_continuation_box(box) for box in current_boxes)
     current_identities = [
         DialogueBoxIdentity(voice, kind, len(texts), extras)
         for _speaker, voice, kind, texts, _raw, extras in current_values
     ]
 
     # Text and actor edits do not alter structural identity.  If the complete
-    # ordered structure still matches, the original index is authoritative,
-    # even when several boxes share an identical DialogueBoxIdentity.
-    if len(current_boxes) == len(snapshot.boxes) and all(
-        current_identities[index] == saved.identity
-        for index, saved in enumerate(snapshot.boxes)
+    # ordered structure still matches (and no synthetic continuation boxes are
+    # present), the original index is authoritative, even when several boxes
+    # share an identical DialogueBoxIdentity.
+    if (
+        not any(synthetic_flags)
+        and len(current_boxes) == len(snapshot.boxes)
+        and all(
+            current_identities[index] == saved.identity
+            for index, saved in enumerate(snapshot.boxes)
+        )
     ):
         return tuple(
             SnapshotResolution(index, index, True, "unchanged structure")
@@ -193,7 +214,8 @@ def resolve_raw_text_snapshot(snapshot: RawTextLoadSnapshot,
         )
 
     candidate_sets = [
-        _current_candidates(saved, current_boxes) for saved in snapshot.boxes
+        _current_candidates(saved, current_boxes, synthetic_flags=synthetic_flags)
+        for saved in snapshot.boxes
     ]
 
     # Pass 1: lock only one-to-one exact matches.  A current index claimed by

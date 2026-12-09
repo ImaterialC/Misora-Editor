@@ -151,7 +151,8 @@ jobs:
             tests.test_pa01_layout_contract \
             tests.test_pa02a_headless_contract \
             tests.test_pa02b_headless_contract \
-            tests.test_pa03_headless_contract
+            tests.test_pa03_headless_contract \
+            tests.test_pa04_headless_contract
 
       - name: Step E — post-run zero-bytecode assertion
         shell: bash

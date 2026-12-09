@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Headless PA-04 contract tests: pure-Python continuation box, hazards, undo/redo, snapshot, and governance."""
+from __future__ import annotations
+
+import ast
+import copy
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import misora
+from core.continuation_box import (
+    CONTINUATION_HAZARD_CMDS,
+    insert_continuation_box,
+    is_continuation_record,
+    scan_continuation_hazards,
+)
+from core.raw_text_snapshot import (
+    capture_raw_text_snapshot,
+    original_for_current_index,
+    resolve_raw_text_snapshot,
+)
+from core.story_ast import Record, StoryDocument
+from core.undo_journal import DocumentRecordsDelta, MasterUndoJournal
+from ui.dialogs.continuation_warning import _compute_dialog_palette
+from ui.theme_utils import THEME_PRESETS, wcag_contrast_ratio
+
+
+def _read(rel: str) -> str:
+    return (REPO_ROOT / rel).read_text(encoding="utf-8-sig")
+
+
+class TestPA04ContinuationBoxCore(unittest.TestCase):
+    def test_01_strict_source_anchoring_before_staging_control_flow_and_next_voice(self) -> None:
+        r_title = Record(cmd_id=0, cmd_name="fade", args=["Episode Title"])
+        r_sub = Record(cmd_id=32, cmd_name="cmd_32", args=["Episode Subtitle"])
+        r_sum = Record(cmd_id=1, cmd_name="log", args=["Episode Summary"])
+        r_vo1 = Record(cmd_id=12, cmd_name="touch", args=["vo_adv_001"])
+        r_p1 = Record(cmd_id=6, cmd_name="print", args=["Pecorine", "First line", "extra_p1"])
+        r_touch1 = Record(cmd_id=10, cmd_name="touch", args=[])
+        r_face = Record(cmd_id=5, cmd_name="face", args=["face_happy"])
+        r_bgm = Record(cmd_id=7, cmd_name="bgm", args=["bgm_town"])
+        r_choice = Record(cmd_id=91, cmd_name="choice", args=["Yes", "No"])
+        r_vo2 = Record(cmd_id=12, cmd_name="touch", args=["vo_adv_002"])
+        r_p2 = Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Second line"])
+        r_touch2 = Record(cmd_id=10, cmd_name="touch", args=[])
+
+        doc = StoryDocument([
+            r_title, r_sub, r_sum,
+            r_vo1, r_p1, r_touch1, r_face, r_bgm, r_choice, r_vo2, r_p2, r_touch2,
+        ])
+        orig_uids = [r.uid for r in doc.records]
+        self.assertEqual(len(doc.boxes), 2)
+
+        ins_idx = insert_continuation_box(doc, 0)
+        self.assertEqual(ins_idx, 1)
+        self.assertEqual(len(doc.boxes), 3)
+
+        # Anchor strictly at end_idx + 1 (immediately after r_p1, BEFORE r_touch1, r_face, r_bgm, r_choice, r_vo2)
+        p1_pos = next(i for i, r in enumerate(doc.records) if r.uid == r_p1.uid)
+        touch1_pos = next(i for i, r in enumerate(doc.records) if r.uid == r_touch1.uid)
+        face_pos = next(i for i, r in enumerate(doc.records) if r.uid == r_face.uid)
+        choice_pos = next(i for i, r in enumerate(doc.records) if r.uid == r_choice.uid)
+        vo2_pos = next(i for i, r in enumerate(doc.records) if r.uid == r_vo2.uid)
+
+        inserted_box = doc.boxes[1]
+        new_rec = inserted_box.segs[0].record
+        new_pos = next(i for i, r in enumerate(doc.records) if r.uid == new_rec.uid)
+
+        self.assertEqual(doc.records[p1_pos + 1].cmd_id, 10)
+        self.assertEqual(doc.records[p1_pos + 1].args, [])
+        self.assertEqual(new_pos, p1_pos + 2)
+        self.assertEqual(touch1_pos, new_pos + 1)
+        self.assertLess(new_pos, face_pos)
+        self.assertLess(face_pos, choice_pos)
+        self.assertLess(choice_pos, vo2_pos)
+
+        # Spoken args preserved, blank initial text, voice stripped, Box 0 & all untouched UIDs intact
+        self.assertEqual(inserted_box.kind, "print")
+        self.assertEqual(inserted_box.speaker, "Pecorine")
+        self.assertEqual(inserted_box.text, "")
+        self.assertEqual(inserted_box.voice_cue, "")
+        self.assertIsNone(inserted_box.voice_record)
+        self.assertEqual(len(inserted_box.segs), 1)
+        self.assertEqual(new_rec.cmd_id, 6)
+        self.assertEqual(new_rec.args, ["Pecorine", "", "extra_p1"])
+        self.assertTrue(is_continuation_record(new_rec))
+        self.assertEqual(doc.get_metadata(), {
+            "title": "Episode Title",
+            "subtitle": "Episode Subtitle",
+            "summary": "Episode Summary",
+        })
+        self.assertTrue(set(orig_uids).issubset({r.uid for r in doc.records}))
+        self.assertEqual(doc.boxes[0].voice_cue, "vo_adv_001")
+        self.assertEqual(doc.boxes[2].voice_cue, "vo_adv_002")
+
+    def test_02_narration_multiseg_voice_firewall_and_blank_speaker_print_extra_args(self) -> None:
+        # 1. Narration (tag #35) + Box 0 cmd_32 preservation (DEF-02)
+        r_sub = Record(cmd_id=32, cmd_name="cmd_32", args=["Sub DEF-02"])
+        r_vo_n = Record(cmd_id=9, cmd_name="voice", args=["voice_clip_9"])
+        r_tag = Record(cmd_id=35, cmd_name="tag", args=["Narration line", "tag_extra"])
+        doc_tag = StoryDocument([r_sub, r_vo_n, r_tag])
+        ins = insert_continuation_box(doc_tag, 0)
+        self.assertEqual(ins, 1)
+        self.assertEqual(doc_tag.boxes[1].kind, "tag")
+        self.assertEqual(doc_tag.boxes[1].speaker, "")
+        self.assertEqual(doc_tag.boxes[1].voice_cue, "")
+        self.assertEqual(doc_tag.boxes[1].segs[0].record.cmd_id, 35)
+        self.assertEqual(doc_tag.boxes[1].segs[0].record.args, ["", "tag_extra"])
+        self.assertEqual(doc_tag.get_metadata()["subtitle"], "Sub DEF-02")
+
+        # 2. Multi-segment source with interleaved vo_* cue collapses to 1 clean unvoiced segment
+        s0 = Record(cmd_id=6, cmd_name="print", args=["Karyl", "Part 1 ", "extA"])
+        vo_mid = Record(cmd_id=12, cmd_name="touch", args=["vo_interleaved"])
+        se_mid = Record(cmd_id=8, cmd_name="se", args=["se_pop"])
+        s1 = Record(cmd_id=6, cmd_name="print", args=["Karyl", "Part 2", "extB"])
+        doc_multi = StoryDocument([s0, vo_mid, se_mid, s1])
+        self.assertEqual(len(doc_multi.boxes), 1)
+        self.assertEqual(len(doc_multi.boxes[0].segs), 2)
+
+        ins_m = insert_continuation_box(doc_multi, 0)
+        self.assertEqual(ins_m, 1)
+        self.assertEqual(len(doc_multi.boxes), 2)
+        self.assertEqual(len(doc_multi.boxes[1].segs), 1)
+        self.assertEqual(doc_multi.boxes[1].voice_cue, "")
+        self.assertIsNone(doc_multi.boxes[1].voice_record)
+        self.assertEqual(doc_multi.boxes[1].segs[0].record.args, ["Karyl", "", "extA"])
+
+        # 3. Tempered #2: blank-speaker `print` routed to `tag#35` must NOT slice dialogue text into extra args!
+        r_blank_sp = Record(cmd_id=6, cmd_name="print", args=["", "Source dialogue text", "real_extra"])
+        r_next_tag = Record(cmd_id=35, cmd_name="tag", args=["Following narration"])
+        doc_blank = StoryDocument([r_blank_sp, r_next_tag])
+        self.assertEqual(len(doc_blank.boxes), 2)
+        ins_b = insert_continuation_box(doc_blank, 0)
+        self.assertEqual(ins_b, 1)
+        self.assertEqual(len(doc_blank.boxes), 3)
+        cont_rec = doc_blank.boxes[1].segs[0].record
+        self.assertEqual(cont_rec.cmd_id, 35)
+        self.assertEqual(cont_rec.cmd_name, "tag")
+        self.assertEqual(cont_rec.args, ["", "real_extra"])
+        self.assertNotIn("Source dialogue text", cont_rec.args)
+        # Also verify continuation tag did not merge with unseparated r_next_tag
+        self.assertEqual(doc_blank.boxes[2].text, "Following narration")
+
+    def test_03_def01_roundtrip_tombstones_unrelated_breakers_and_trailing_end125(self) -> None:
+        # 1. Unrelated consecutive touch#10 elsewhere in script + tombstoned records stay untouched (Tempered #1)
+        u_tap_a = Record(cmd_id=10, cmd_name="touch", args=[])
+        u_tap_b = Record(cmd_id=10, cmd_name="touch", args=[])
+        r_p0 = Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Line 0"])
+        r_tomb = Record(cmd_id=10, cmd_name="touch", args=[])
+        r_end = Record(cmd_id=125, cmd_name="end", args=[])
+        doc = StoryDocument([u_tap_a, u_tap_b, r_p0, r_tomb, r_end])
+        doc.removed_records.add(r_tomb.uid)
+        doc._rebuild_boxes()
+
+        ins = insert_continuation_box(doc, 0)
+        self.assertEqual(ins, 1)
+        uids = {r.uid for r in doc.records}
+        # Unrelated touch#10 pair and tombstoned touch#10 UIDs were NEVER dropped
+        self.assertTrue({u_tap_a.uid, u_tap_b.uid, r_tomb.uid, r_end.uid}.issubset(uids))
+        self.assertIn(r_tomb.uid, doc.removed_records)
+
+        # Because only a tombstoned touch#10 sat before end#125, a live trailing touch#10 was emitted before end#125
+        active_after_p0 = [r for r in doc.records if r.uid not in doc.removed_records]
+        p0_i = next(i for i, r in enumerate(active_after_p0) if r.uid == r_p0.uid)
+        self.assertEqual(
+            [(r.cmd_id, r.args) for r in active_after_p0[p0_i:]],
+            [
+                (6, ["Pecorine", "Line 0"]),
+                (10, []),
+                (6, ["Pecorine", ""]),
+                (10, []),
+                (125, []),
+            ],
+        )
+
+        # 2. When an active touch#10 already precedes end#125, do NOT stack a second touch#10
+        r_p = Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Final line"])
+        r_existing_tap = Record(cmd_id=10, cmd_name="touch", args=[])
+        r_end2 = Record(cmd_id=125, cmd_name="end", args=[])
+        doc2 = StoryDocument([r_p, r_existing_tap, r_end2])
+        insert_continuation_box(doc2, 0)
+        self.assertIn(r_existing_tap.uid, {r.uid for r in doc2.records})
+        self.assertEqual(
+            [(r.cmd_id, r.args) for r in doc2.records],
+            [
+                (6, ["Pecorine", "Final line"]),
+                (10, []),
+                (6, ["Pecorine", ""]),
+                (10, []),
+                (125, []),
+            ],
+        )
+
+        # 3. Direct tombstone fix in StoryDocument._collapse_duplicate_breakers()
+        t_dead = Record(cmd_id=10, cmd_name="touch", args=[])
+        t_live = Record(cmd_id=10, cmd_name="touch", args=[])
+        doc_col = StoryDocument([t_dead, t_live])
+        doc_col.removed_records.add(t_dead.uid)
+        doc_col._collapse_duplicate_breakers()
+        self.assertIn(t_live.uid, {r.uid for r in doc_col.records})
+        self.assertIn(t_dead.uid, {r.uid for r in doc_col.records})
+
+        # 4. DEF-01 binary (" ") and v2 (\e) round-trip
+        v2_str = doc2.to_v2_text()
+        self.assertIn("\\e", v2_str)
+        doc2_v2 = StoryDocument.from_v2_text(v2_str)
+        self.assertEqual(len(doc2_v2.boxes), 2)
+        self.assertEqual(doc2_v2.boxes[1].text, "")
+
+        bin_bytes = doc2.to_binary()
+        doc2_bin = StoryDocument.from_binary(bin_bytes)
+        self.assertEqual(len(doc2_bin.boxes), 2)
+        self.assertEqual(doc2_bin.boxes[1].speaker, "Pecorine")
+        self.assertEqual(doc2_bin.boxes[1].text, " ")
+
+    def test_04_guard_rejections_and_hazard_scanner(self) -> None:
+        empty_doc = StoryDocument([])
+        meta_only = StoryDocument([Record(cmd_id=0, cmd_name="fade", args=["Title"])])
+        one_box = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Hi"])])
+
+        for bad_doc, idx, kw in [
+            (None, 0, {}),
+            ("not_a_doc", 0, {}),
+            (empty_doc, 0, {}),
+            (meta_only, 0, {}),
+            (one_box, -1, {}),
+            (one_box, -5, {}),
+            (one_box, 0, {"is_box0": True}),
+            (one_box, True, {}),
+            (one_box, False, {}),
+            (one_box, "0", {}),
+        ]:
+            with self.subTest(bad_doc=type(bad_doc).__name__, idx=idx, kw=kw):
+                with self.assertRaises(ValueError):
+                    insert_continuation_box(bad_doc, idx, **kw)  # type: ignore[arg-type]
+
+        with self.assertRaises(IndexError):
+            insert_continuation_box(one_box, 1)
+
+        # Hazard scanner detects all 6 nearby ADV control-flow commands, skips tombstones & distant boxes
+        self.assertEqual(set(CONTINUATION_HAZARD_CMDS.keys()), {91, 92, 122, 14, 80, 125})
+        r_movie = Record(cmd_id=14, cmd_name="movie", args=["mv_01"])
+        r_win = Record(cmd_id=80, cmd_name="window_visible", args=["0"])
+        r_b0 = Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Box 0"])
+        r_choice = Record(cmd_id=91, cmd_name="choice", args=["A"])
+        r_cjump = Record(cmd_id=92, cmd_name="choice_jump", args=["1"])
+        r_fjump = Record(cmd_id=122, cmd_name="flag_jump", args=["flag_x"])
+        r_dead_end = Record(cmd_id=125, cmd_name="end", args=[])
+        r_b1 = Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Box 1"])
+        r_b2 = Record(cmd_id=6, cmd_name="print", args=["Karyl", "Box 2"])
+        r_end = Record(cmd_id=125, cmd_name="end", args=[])
+
+        hdoc = StoryDocument([r_movie, r_win, r_b0, r_choice, r_cjump, r_fjump, r_dead_end, r_b1, r_b2, r_end])
+        hdoc.removed_records.add(r_dead_end.uid)
+        hdoc._rebuild_boxes()
+
+        h0 = scan_continuation_hazards(hdoc, 0)
+        joined0 = "\n".join(h0)
+        for token in ("#14", "#80", "#91", "#92", "#122"):
+            self.assertIn(token, joined0)
+        self.assertNotIn("#125", joined0, "Tombstoned and distant end#125 must not trigger on Box 0")
+
+        h2 = scan_continuation_hazards(hdoc, 2)
+        self.assertEqual(len(h2), 1)
+        self.assertIn("#125", h2[0])
+
+        # Invalid inputs return empty tuple safely
+        self.assertEqual(scan_continuation_hazards(None, 0), ())
+        self.assertEqual(scan_continuation_hazards(empty_doc, 0), ())
+        self.assertEqual(scan_continuation_hazards(hdoc, -1), ())
+        self.assertEqual(scan_continuation_hazards(hdoc, 99), ())
+        self.assertEqual(scan_continuation_hazards(hdoc, True), ())
+
+    def test_05_byte_exact_insert_undo_redo_and_raw_text_snapshot_fail_closed(self) -> None:
+        r_dead = Record(cmd_id=5, cmd_name="face", args=["dead_face"])
+        doc = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["Ep"]),
+            r_dead,
+            Record(cmd_id=12, cmd_name="touch", args=["vo_001"]),
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Hello"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "World"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+        ])
+        doc.removed_records.add(r_dead.uid)
+        doc._rebuild_boxes()
+
+        snapshot = capture_raw_text_snapshot(doc)
+        orig_bin = doc.to_binary()
+        orig_uids = [r.uid for r in doc.records]
+        old_records = copy.deepcopy(doc.records)
+        old_removed = set(doc.removed_records)
+
+        ins = insert_continuation_box(doc, 0)
+        self.assertEqual(ins, 1)
+        inserted_bin = doc.to_binary()
+        inserted_uids = [r.uid for r in doc.records]
+        new_records = copy.deepcopy(doc.records)
+        new_removed = set(doc.removed_records)
+
+        delta = DocumentRecordsDelta(
+            file_path="story.v2.txt",
+            old_records=old_records,
+            new_records=new_records,
+            old_removed_records=old_removed,
+            new_removed_records=new_removed,
+            old_box_idx=0,
+            new_box_idx=1,
+            old_modified_uids=set(),
+            new_modified_uids={doc.boxes[1].uid},
+        )
+        journal = MasterUndoJournal()
+        journal.record(delta, label="Insert Continuation Box #2")
+
+        # Shifted original resolves; new continuation box fails closed
+        self.assertEqual(original_for_current_index(snapshot, doc, 0).speaker, "Pecorine")
+        self.assertIsNone(original_for_current_index(snapshot, doc, 1))
+        self.assertEqual(original_for_current_index(snapshot, doc, 2).speaker, "Kokkoro")
+
+        # Tempered #6: Even if original Box 0 is converted to `tag` OR deleted (making total len == snapshot len),
+        # the synthetic continuation box MUST STILL fail closed!
+        doc_mut = StoryDocument(copy.deepcopy(new_records))
+        doc_mut.removed_records = set(new_removed)
+        doc_mut._rebuild_boxes()
+        doc_mut.delete_boxes([2])  # Now len(doc_mut.boxes) == 2 == len(snapshot.boxes)
+        self.assertIsNone(original_for_current_index(snapshot, doc_mut, 1))
+        doc_mut.set_box_kind(0, "tag")
+        self.assertIsNone(original_for_current_index(snapshot, doc_mut, 1))
+
+        # Byte-exact Undo -> Redo round-trip preserving untouched UIDs & removed_records tombstones
+        op_u = journal.pop_undo()
+        d_u = op_u.deltas[0]
+        doc.records = copy.deepcopy(d_u.old_records)
+        doc.removed_records = set(d_u.old_removed_records)
+        doc._rebuild_boxes()
+        self.assertEqual(doc.to_binary(), orig_bin)
+        self.assertEqual([r.uid for r in doc.records], orig_uids)
+        self.assertIn(r_dead.uid, doc.removed_records)
+
+        op_r = journal.pop_redo()
+        d_r = op_r.deltas[0]
+        doc.records = copy.deepcopy(d_r.new_records)
+        doc.removed_records = set(d_r.new_removed_records)
+        doc._rebuild_boxes()
+        self.assertEqual(doc.to_binary(), inserted_bin)
+        self.assertEqual([r.uid for r in doc.records], inserted_uids)
+        self.assertIn(r_dead.uid, doc.removed_records)
+        self.assertIsNone(original_for_current_index(snapshot, doc, 1))
+
+
+class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
+    def test_06_headless_host_guards_batch_hazards_drift_and_flush(self) -> None:
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Line 1"]),
+            Record(cmd_id=91, cmd_name="choice", args=["A"]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Line 2"]),
+        ])
+        events: list[str] = []
+        journal = MasterUndoJournal()
+
+        def _make_stub():
+            return SimpleNamespace(
+                current_doc=doc,
+                current_file_path=Path("story.v2.txt"),
+                current_box_idx=0,
+                is_box0_active=False,
+                undo_journal=journal,
+                _pa04_skip_warning_session=True,  # Even when True, hazards must still prompt!
+                var_continuous_view=SimpleNamespace(get=lambda: True),
+                var_preview_compiled=SimpleNamespace(get=lambda: False),
+                _flush_quick_edit_session=lambda: events.append("flush_qe"),
+                _flush_continuous_card_edits=lambda: events.append("flush_cards"),
+                _flush_active_widget=lambda: (events.append("flush_widget"), True)[1],
+                _sync_modified_uids_from_indices=lambda: None,
+                _clear_widget_owners=lambda *a: None,
+                _resync_box_indices_from_uids=lambda: None,
+                _mark_document_dirty=lambda *a: None,
+                _update_views=lambda: None,
+                _sync_clean_view_to_current_box=lambda: None,
+                _dirty_state_changed=lambda: None,
+                _sync_edit_menu_states=lambda: None,
+                show_toast=lambda msg, **kw: events.append(f"toast:{msg}"),
+                logger=SimpleNamespace(info=lambda *a: None, error=lambda *a: None),
+                _modified_box_uids=set(),
+                _locked_box_uids=set(),
+                _original_jp_by_uid={},
+                _selected_boxes=set(),
+            )
+
+        # 1. Active undo batch fails closed immediately
+        app = _make_stub()
+        with journal.batch("outer"):
+            self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(doc.boxes), 2)
+
+        # 2. Session-skip NEVER bypasses detected hazards; All Script pending edits flush before modal
+        events.clear()
+        modal_called = []
+        def _fake_modal_cancel(*a, **kw):
+            modal_called.append(kw.get("hazards"))
+            return (False, False)
+
+        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=_fake_modal_cancel):
+            self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(modal_called), 1)
+        self.assertTrue(modal_called[0])
+        self.assertEqual(events[:3], ["flush_qe", "flush_cards", "flush_widget"])
+        self.assertEqual(len(doc.boxes), 2)
+
+        # 3. Mid-modal state drift aborts fail-closed
+        events.clear()
+        def _fake_modal_with_drift(*a, **kw):
+            app.current_box_idx = 1  # Simulate mid-modal navigation drift
+            return (True, False)
+
+        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=_fake_modal_with_drift):
+            self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(doc.boxes), 2)
+        self.assertTrue(any("aborted" in e for e in events))
+
+    def test_07_wcag_palette_imports_version_ci_governance_and_legacy_assets(self) -> None:
+        # 1. WCAG >= 4.5 contrast in both Light and canonical Dark ("Misora Classic (Dark)") presets
+        for preset_name in ("Misora Purple & White", "Misora Classic (Dark)"):
+            pal = _compute_dialog_palette(THEME_PRESETS[preset_name])
+            pairs = [
+                ("fg_main/bg_main", pal["fg_main"], pal["bg_main"]),
+                ("fg_panel/bg_panel", pal["fg_panel"], pal["bg_panel"]),
+                ("fg_muted/bg_panel", pal["fg_muted"], pal["bg_panel"]),
+                ("badge", pal["badge_fg"], pal["accent"]),
+                ("hazard_title", pal["hazard_title_fg"], pal["hazard_bg"]),
+                ("hazard_body", pal["hazard_body_fg"], pal["hazard_bg"]),
+                ("safe_fg", pal["safe_fg"], pal["safe_bg"]),
+                ("cancel_btn", pal["cancel_fg"], pal["cancel_bg"]),
+                ("confirm_btn", pal["confirm_fg"], pal["confirm_bg"]),
+            ]
+            for label, fg, bg in pairs:
+                with self.subTest(preset=preset_name, pair=label):
+                    ratio = wcag_contrast_ratio(fg, bg)
+                    self.assertGreaterEqual(ratio, 4.5, f"{preset_name} {label}: {fg} on {bg} = {ratio:.2f}")
+
+        # 2. core/continuation_box.py: stdlib + core.story_ast only
+        core_tree = ast.parse(_read("core/continuation_box.py"), filename="core/continuation_box.py")
+        imported = set()
+        for node in ast.walk(core_tree):
+            if isinstance(node, ast.Import):
+                imported.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module)
+                imported.add(node.module.split(".")[0])
+        self.assertNotIn("tkinter", imported)
+        self.assertNotIn("misora", imported)
+        self.assertNotIn("ui", imported)
+
+        # 3. ui/dialogs/continuation_warning.py: zero module-scope import misora, uses legacy_seam, master=, grab/wait
+        dlg_src = _read("ui/dialogs/continuation_warning.py")
+        dlg_tree = ast.parse(dlg_src, filename="ui/dialogs/continuation_warning.py")
+        for node in dlg_tree.body:
+            if isinstance(node, ast.Import):
+                self.assertFalse(any(a.name.split(".")[0] == "misora" for a in node.names))
+            elif isinstance(node, ast.ImportFrom):
+                self.assertNotEqual((node.module or "").split(".")[0], "misora")
+        self.assertIn("from ui.legacy_seam import", dlg_src)
+        self.assertIn("master=self", dlg_src)
+        self.assertIn("safe_grab_release", dlg_src)
+        self.assertIn("apply_window_icon", dlg_src)
+        self.assertIn("grab_set()", dlg_src)
+        self.assertIn("wait_window(", dlg_src)
+        self.assertIn("<Escape>", dlg_src)
+        self.assertIn("WM_DELETE_WINDOW", dlg_src)
+
+        # 4. Version lock & legacy on_box_new() untouched
+        self.assertIn('__version__ = "1.4.15.38"', _read("__init__.py"))
+        host_src = _read("misora.py")
+        self.assertIn("def on_box_new(self) -> None:", host_src)
+        self.assertIn("def on_insert_continuation_box(self) -> bool:", host_src)
+
+        # 5. CI registration (33 suites) & permissions lock
+        ci_src = _read(".github/workflows/ci-headless.yml")
+        self.assertIn("tests.test_pa04_headless_contract", ci_src)
+        self.assertIn("permissions:\n  contents: read", ci_src)
+        registered = [ln.strip().rstrip("\\").strip() for ln in ci_src.splitlines() if ln.strip().startswith("tests.test_")]
+        self.assertEqual(len(registered), 33)
+
+        # 6. Governance lock in FEATURES.md
+        feat_src = _read("docs/project/FEATURES.md")
+        self.assertIn("PA-04", feat_src)
+        self.assertIn("PROJECT-LEAD-GO", feat_src)
+        self.assertIn("Issue #38 comment 7556953059", feat_src)
+        self.assertIn("EXPERIMENTAL", feat_src)
+        self.assertIn("T-09", feat_src)
+        self.assertNotIn("Issue #35 comment 7526835784", feat_src)
+
+        # 7. DEC-04: zero legacy PNGs modified
+        if (REPO_ROOT / ".git").exists():
+            proc = subprocess.run(
+                ["git", "diff", "--name-only", "HEAD", "--", "assets/icons"],
+                cwd=str(REPO_ROOT),
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.assertEqual(proc.stdout.strip(), "", "Legacy icon PNGs must never be modified (DEC-04)")
+
+
+if __name__ == "__main__":
+    unittest.main()

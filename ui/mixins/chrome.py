@@ -299,6 +299,13 @@ class ChromeMixin:
         self.edit_menu.add_command(label="Lock / Unlock Active Box", command=self.on_toggle_lock_current_box, accelerator="Ctrl+L")
         self.edit_menu.add_command(label="Select Whole Story Dialogue", command=self.on_select_whole_story, accelerator="Ctrl+Alt+A")
         self.edit_menu.add_separator()
+        self.edit_menu.add_command(
+            label="Insert Continuation Box (Experimental)...",
+            command=self.on_insert_continuation_box,
+            state="disabled",
+        )
+        self._idx_edit_insert_continuation = self.edit_menu.index("end")
+        self.edit_menu.add_separator()
         self.edit_menu.add_command(label="Copy Script Across Boxes (Triple Enter)...", command=self.on_copy_script_triple_enter, accelerator="Ctrl+Shift+C")
         self.edit_menu.add_command(label="Paste Script Across Boxes...", command=self.on_paste_cross_box, accelerator="Ctrl+Shift+V")
         menubar.add_cascade(label="Edit", menu=self.edit_menu)
@@ -758,6 +765,29 @@ class ChromeMixin:
             can_r = self.undo_journal.can_redo(cur_fp)
             r_lbl = self.undo_journal.redo_label(cur_fp)
             self.edit_menu.entryconfigure(1, label=f"Redo {r_lbl}" if r_lbl else "Redo", state="normal" if can_r else "disabled")
+        except Exception:
+            pass
+        try:
+            idx_cont = getattr(self, "_idx_edit_insert_continuation", None)
+            if idx_cont is not None:
+                doc = getattr(self, "current_doc", None)
+                boxes = getattr(doc, "boxes", None) if doc is not None else None
+                cur_idx = getattr(self, "current_box_idx", -1)
+                valid_idx = (
+                    isinstance(cur_idx, int)
+                    and not isinstance(cur_idx, bool)
+                    and bool(boxes)
+                    and 0 <= cur_idx < len(boxes)
+                )
+                can_insert = bool(
+                    doc is not None
+                    and valid_idx
+                    and not getattr(self, "is_box0_active", False)
+                )
+                self.edit_menu.entryconfigure(
+                    idx_cont,
+                    state="normal" if can_insert else "disabled",
+                )
         except Exception:
             pass
 
