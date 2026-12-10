@@ -1,11 +1,12 @@
 # Manual QA & Revalidation Queue
 
-**Snapshot:** `main@39cb2bbe1275cc198f7200b423af23127ced5e2c` · internal `1.4.15.38` · 2026-12-08 — records carried forward from the current issue ledger. Several checks originate in earlier S11 / Wave 2 sessions; revalidate against the build under test before treating them as current defects.
+**Snapshot:** `main@a689827e1d9c7740590b6d412b057cebff86ac95` · internal `1.4.15.38` · 2026-12-10 — tracks the pending `PA-04` live game-client gate alongside records carried forward from earlier sessions. Revalidate legacy checks against the build under test before treating them as current defects.
 
 ## Targeted manual checks awaiting confirmation
 
 | Ref | Check | Required evidence |
 |---|---|---|
+| **PA-04 (Live Client Gate — EXPERIMENTAL)** | Live *Princess Connect! Re:Dive* client verification on a real patched `.unity3d` story bundle (deferred from PR #39 / Issue #38 `#7575659695` due to game server maintenance). Verify continuation insertion across all 5 cases: (1) spoken `print#6`, (2) narration `tag#35`, (3) voiced multi-segment source box, (4) pre-choice / scene-staging transition, and (5) last box before `end#125`. Keep `PA-04` tagged `EXPERIMENTAL` until passed; roll back cleanly if runtime issues surface. | Current build/commit (`1.4.15.38` @ `a689827e` or newer), redacted `.unity3d` bundle context, exact in-game results across all 5 cases (dialogue advance, voice/lip-sync isolation, backlog/log, auto-play, zero freeze/soft-lock), screenshots or logs for any anomaly, and explicit operator pass/abort sign-off. See [MILESTONES.md](MILESTONES.md). |
 | **T-08b / M-1..M-2** | PA-01 (PR #30) and PA-02b (PR #33) shipped responsive narrow/snap-half fixes for the 960px / 768px cases at 125% DPI, with a 620x560 minimum window. M-1/M-2 remain pending; keep T-08b ACTIVE until formal Project Lead sign-off, then archive to `ISSUE_HISTORY.md`. | Current build/version, Windows 11 display and monitor geometry, 100% / 125% DPI, exact snap steps, 620x560 minimum-size check, screenshots, expected/actual, and formal M-1/M-2 sign-off. See [BUGS.md](BUGS.md) and [T-08](FEATURES.md#active-proposals). |
 | **T-16** | Reproduce the reported intermittent XUAT low-character-count popup during Save. | Screenshot, verbatim popup text, exact path/fixture, current version, matching debug-log excerpt. See [BUGS.md](BUGS.md). |
 | Legacy Ribbon Cut | Verify whether Ribbon Cut reverts after navigation (report originated on v1.4.0). | Current build, view, selection, steps, expected/actual and operator confirmation. |
