@@ -20,19 +20,19 @@
 |---|---|---|
 | Application host | `misora.py` | `MisoraApp`, root lifecycle, app wiring, command routing, remaining document/edit kernels, undo orchestration, save/inject flows, host-owned compatibility symbols |
 | Core engine | `core/` | Story AST and record identity, binary bundle IO, search engine, CSIF codec, workspace persistence, undo journal, XUAT synchronization/index/cleanup, MTL engine, encoding, security, logging, word wrap |
-| Tier-1 Raw Text snapshot | `core/raw_text_snapshot.py` | Immutable per-open-document Actor/segmented Dialogue snapshot and fail-closed structural remapping (excluding ephemeral `PA-04` synthetic continuation boxes); in-memory only, never serialized |
+| Tier-1 Raw Text snapshot | `core/raw_text_snapshot.py` | Immutable per-open-document Actor/segmented Dialogue snapshot and fail-closed structural remapping (excluding ephemeral `_pa04_continuation` synthetic boxes); in-memory only, never serialized |
 | Early boot guard | `core/boot_guard.py` | Pure-stdlib null-stream protection and pre-Tk crash logging for windowless Python launches |
 | AI Prompt presets & Quick Launch | `core/ai_prompt_presets.py` | Pure-Python 6-slot preset store (`★ 0` / `1..5`), CRLF-normalized legacy migration, empty-header CSIF composition, and fail-closed Quick Launch URL validation |
-| Continuation box engine (`EXPERIMENTAL`) | `core/continuation_box.py` | Pure-Python `PA-04` source-anchored continuation box insertion (`insert_continuation_box`), 6-command ADV control-flow hazard scanner (`scan_continuation_hazards`), and ephemeral synthetic-record helper (`is_continuation_record`); stdlib + `core.story_ast` only |
+| Continuation box (`EXPERIMENTAL`) | `core/continuation_box.py` | Pure-Python PA-04 source-anchored continuation insertion (`insert_continuation_box`), 6-command ADV control-flow hazard scanner (`scan_continuation_hazards`), and ephemeral `_pa04_continuation` predicate (`is_continuation_record`); stdlib + `core.story_ast` only |
 | UI foundations | `ui/geometry.py`, `ui/theme_utils.py` | Display/DPI geometry, monitor work areas, theme palettes and WCAG contrast helpers |
 | UI widgets | `ui/widgets.py` | ToolTip, color picker, progress-task objects/manager, tooltip factory |
 | Common dialogs | `ui/dialogs/common.py` | Shared modal-grab helper, project diff, support, script-paste preview, auto-word-wrap dialogs |
-| Continuation warning dialog (`EXPERIMENTAL`) | `ui/dialogs/continuation_warning.py` | Synchronous `PA-04` hazard/risk confirmation modal (`ContinuationWarningDialog`, `ask_continuation_box_confirmation`) with WCAG >= 4.5 Light/Dark contrast and session-only skip; zero module-scope `import misora` |
+| Continuation warning modal (`EXPERIMENTAL`) | `ui/dialogs/continuation_warning.py` | Synchronous PA-04 hazard confirmation dialog (`ContinuationWarningDialog`, `ask_continuation_box_confirmation`) with WCAG >= 4.5 Light/Dark palettes, safe `Cancel` default, and in-memory session-only skip (never bypasses detected hazards) |
 | MTL dialogs | `ui/dialogs/mtl.py` | MTL settings, AI prompt settings, translator assistant, batch translation dialogs |
 | XUAT dialogs | `ui/dialogs/xuat.py` | Import-from-XUAT and XUAT cleanup dialogs plus their scan snapshots |
-| PA-01 layout helpers | `ui/pa01_layout.py` | Pure responsive ribbon/header/footer and snap-panel layout helpers, including `right_rail` wide/narrow visibility symmetry (`sync_right_rail_visibility`) and narrow-only left-dock auto-collapse (`collapse_left_panel_if_narrow`) |
+| PA-01 layout helpers | `ui/pa01_layout.py` | Pure responsive ribbon/header/footer and snap-panel layout helpers, including `right_rail` wide/narrow visibility symmetry (`sync_right_rail_visibility`) and narrow-only left-dock auto-collapse (`is_pa01_narrow_mode`, `collapse_left_panel_if_narrow`) |
 | Bottom Dock | `ui/mixins/bottom_dock.py` | Four-tab Raw Commands / Raw Text / Quick Edit / Log dock, restore action and dock lifecycle |
-| Dual View | `ui/dual_view.py` | Adaptive Dialogue and virtualized All Script source/translation split presentation; reuses the bounded card pool and caches per-document resolved snapshot maps |
+| Dual View | `ui/dual_view.py` | Adaptive Dialogue and virtualized All Script source/translation split presentation with per-document resolved snapshot caching (`L-03` lag fix, cleared on `destroy()`); reuses the bounded card pool |
 | AI Prompt panel | `ui/ai_prompt_panel.py` | Standalone docked `AIPromptPanel` for the Right Drawer (preset switching, local shortcut isolation, debounced autosave, validated Quick Launch buttons with additive PA-03 icons, and zero-disk-write teardown) |
 | Debug Console / Log | `ui/dialogs/debug_console.py` | Single poller and detachable Log views |
 | Options & Settings | `ui/dialogs/options_modal.py` | Single five-category settings modal (`Appearance & Customize`, `Paths & Folders`, `MTL & XUAT Settings`, `AI Quick Launch`, `Log`); Right-Drawer Customize and PA-02b's temporary `"customize"` redirect shim are completely retired in `PA-03` (Right Drawer is now translation-only: `MTL \| AI Prompt \| NGUI Glossary`, default `"mtl"`) |
@@ -59,7 +59,7 @@
 | 12 | `ui/mixins/mtl_drawer.py` | Docked MTL Drawer presentation, cache, scratchpad and UI-thread queue polling |
 | 13 | `ui/mixins/search_replace.py` | Find/Replace UI, scope resolution, search worker/queue, results/navigation and compiled replacement transform |
 
-The MOD sequence is complete and merged; PA-01, PA-02a, PA-02b, PA-03 and PA-04 (`EXPERIMENTAL`, pending live-client QA in [MANUAL_QA.md](../project/MANUAL_QA.md)) are also merged. The PA-02 Right-Drawer Customize surface and its temporary `"customize"` redirect shim are completely retired; the Right Drawer is now translation-only (`MTL | AI Prompt | NGUI Glossary`, default `"mtl"`). PR and version references are in [MILESTONES.md](../project/MILESTONES.md). Detailed historical extraction notes are in the corresponding PRs / `CHANGELOG.md`; do not load all of them for ordinary coding.
+The MOD sequence is complete and merged; PA-01, PA-02a, PA-02b, PA-03 and PA-04 (`EXPERIMENTAL`) are also merged. The PA-02 Right-Drawer Customize surface and its temporary `"customize"` redirect shim are completely retired; the Right Drawer is now translation-only (`MTL | AI Prompt | NGUI Glossary`, default `"mtl"`). PR and version references are in [MILESTONES.md](../project/MILESTONES.md). Detailed historical extraction notes are in the corresponding PRs / `CHANGELOG.md`; do not load all of them for ordinary coding.
 
 ## Compatibility and dependency rules
 
