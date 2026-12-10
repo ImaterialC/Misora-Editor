@@ -396,6 +396,51 @@ def select_active_editor_text(app: Any) -> None:
         return
 
 
+def is_pa01_narrow_mode(app: Any) -> bool:
+    """Return True when the window is currently below PA01_NARROW_WIDTH."""
+    try:
+        measured = int(app.winfo_width())
+    except Exception:
+        measured = 0
+    if measured > 1:
+        return measured < PA01_NARROW_WIDTH
+    return bool(getattr(app, "_pa01_narrow_mode", False))
+
+
+def collapse_left_panel_if_narrow(app: Any) -> bool:
+    """Auto-collapse the left dock only when operating below PA01_NARROW_WIDTH."""
+    if is_pa01_narrow_mode(app) and not bool(getattr(app, "_dock_collapsed", False)):
+        setter = getattr(app, "_set_left_panel_visible", None)
+        if callable(setter):
+            setter(False)
+            return True
+    return False
+
+
+def sync_right_rail_visibility(app: Any) -> None:
+    """Show right_rail whenever the Right Drawer is closed, and hide it when open."""
+    right_rail = getattr(app, "right_rail", None)
+    if right_rail is None:
+        return
+    try:
+        if hasattr(right_rail, "winfo_exists") and not right_rail.winfo_exists():
+            return
+    except Exception:
+        return
+    if bool(getattr(app, "_side_drawer_visible", False)):
+        if right_rail.winfo_manager() == "pack":
+            try:
+                right_rail.pack_forget()
+            except Exception:
+                pass
+    elif right_rail.winfo_manager() != "pack":
+        v_paned = getattr(app, "v_paned", None)
+        if v_paned is not None and getattr(v_paned, "winfo_exists", lambda: False)() and v_paned.winfo_manager() == "pack":
+            right_rail.pack(side="right", fill="y", padx=(0, 2), pady=(2, 2), before=v_paned)
+        else:
+            right_rail.pack(side="right", fill="y", padx=(0, 2), pady=(2, 2))
+
+
 def apply_pa01_responsive_panels(app: Any, width: Optional[int] = None) -> bool:
     """Collapse docked navigation into side rails below the PA-01 snap threshold."""
     try:
@@ -407,8 +452,10 @@ def apply_pa01_responsive_panels(app: Any, width: Optional[int] = None) -> bool:
     narrow = measured < PA01_NARROW_WIDTH
     previous = getattr(app, "_pa01_narrow_mode", None)
     if previous is narrow:
+        sync_right_rail_visibility(app)
         return narrow
 
+    app._pa01_narrow_mode = narrow
     if narrow:
         app._pa01_restore_left_on_wide = not bool(getattr(app, "_dock_collapsed", False))
         app._pa01_restore_right_on_wide = bool(getattr(app, "_side_drawer_visible", False))
@@ -417,20 +464,7 @@ def apply_pa01_responsive_panels(app: Any, width: Optional[int] = None) -> bool:
             app._set_left_panel_visible(False)
         if app._pa01_restore_right_on_wide and hasattr(app, "_close_side_drawer"):
             app._close_side_drawer()
-        right_rail = getattr(app, "right_rail", None)
-        if right_rail is not None and right_rail.winfo_exists() and right_rail.winfo_manager() != "pack":
-            v_paned = getattr(app, "v_paned", None)
-            if v_paned is not None and getattr(v_paned, "winfo_exists", lambda: False)() and v_paned.winfo_manager() == "pack":
-                right_rail.pack(side="right", fill="y", padx=(0, 2), pady=(2, 2), before=v_paned)
-            else:
-                right_rail.pack(side="right", fill="y", padx=(0, 2), pady=(2, 2))
     else:
-        right_rail = getattr(app, "right_rail", None)
-        if right_rail is not None:
-            try:
-                right_rail.pack_forget()
-            except Exception:
-                pass
         if getattr(app, "_pa01_restore_left_on_wide", False) and bool(getattr(app, "_dock_collapsed", False)):
             if hasattr(app, "_set_left_panel_visible"):
                 app._set_left_panel_visible(True)
@@ -442,7 +476,7 @@ def apply_pa01_responsive_panels(app: Any, width: Optional[int] = None) -> bool:
         app._pa01_restore_left_on_wide = False
         app._pa01_restore_right_on_wide = False
 
-    app._pa01_narrow_mode = narrow
+    sync_right_rail_visibility(app)
     return narrow
 
 

@@ -6,6 +6,7 @@ from typing import Any, Dict, List
 
 from ui.ai_prompt_panel import AIPromptPanel
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.pa01_layout import collapse_left_panel_if_narrow, sync_right_rail_visibility
 from ui.widgets import create_tooltip
 
 NGUI_GLOSSARY_ITEMS: List[Dict[str, str]] = [
@@ -287,16 +288,19 @@ class SideDrawerMixin:
             return
         if not hasattr(self, "side_drawer") or not self.side_drawer.winfo_exists():
             return
+        collapse_left_panel_if_narrow(self)
         panes = [str(p) for p in self.h_paned.panes()]
         if not self._side_drawer_visible:
             if str(self.side_drawer) not in panes:
                 self.h_paned.add(self.side_drawer, minsize=260, width=330, stretch="never")
             self._side_drawer_visible = True
+        sync_right_rail_visibility(self)
         self._switch_side_drawer_tab(tab)
 
     def _close_side_drawer(self) -> None:
         if not hasattr(self, "h_paned") or not self.h_paned.winfo_exists():
             self._side_drawer_visible = False
+            sync_right_rail_visibility(self)
             return
         if self._side_drawer_visible:
             if hasattr(self, "side_drawer") and self.side_drawer.winfo_exists():
@@ -304,6 +308,7 @@ class SideDrawerMixin:
                 if str(self.side_drawer) in panes:
                     self.h_paned.forget(self.side_drawer)
             self._side_drawer_visible = False
+        sync_right_rail_visibility(self)
 
     def _toggle_side_drawer(self, tab: str = "mtl") -> Any:
         """Toggle the Right Drawer tab (MTL, AI Prompt, or NGUI Glossary)."""
