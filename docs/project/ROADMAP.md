@@ -1,16 +1,16 @@
 # Roadmap, Authorization & Watch List
 
-**Snapshot:** `main@f20d33c990336e48aa94e98847d5c0705aa8f997` · internal `1.4.15.38` · 2026-12-09.
+**Snapshot:** `main@a689827e1d9c7740590b6d412b057cebff86ac95` · internal `1.4.15.38` · 2026-12-10.
 **Rule:** planning order is not authorization. Backlog presence, consensus, or a past roadmap never grants permission to implement.
 
 ## Current gate
 - Feature Freeze and explicit Project Lead authorization rules remain active.
-- `DEF-10` UI modular decomposition (`MOD-01..13`, PR #5..#17), stabilization bugfixes (`BUGFIX-W1A..W3B`, PR #19..#23, #27), `TD-04` headless CI (PR #26), and Package A UI/UX slices through `PA-03` are COMPLETE on `main`.
-- Package A: `PA-01` merged in PR #30 at `7381d12d`; `PA-02a` merged in PR #32 at `6cb8cd38`; `PA-02b` merged in PR #33 at `39cb2bbe` (Issue #31 closed, including the P0 `_widget_owners` stale-widget/data-safety fix); `PA-03` merged in PR #36 at `f20d33c9` (Issue #35 closed). See [MILESTONES.md](MILESTONES.md).
+- `DEF-10` UI modular decomposition (`MOD-01..13`, PR #5..#17), stabilization bugfixes (`BUGFIX-W1A..W3B`, PR #19..#23, #27), `TD-04` headless CI (PR #26), and Package A UI/UX slices through `PA-04` (`EXPERIMENTAL`) are COMPLETE on `main`.
+- Package A: `PA-01` merged in PR #30 at `7381d12d`; `PA-02a` merged in PR #32 at `6cb8cd38`; `PA-02b` merged in PR #33 at `39cb2bbe` (Issue #31 closed, including the P0 `_widget_owners` stale-widget/data-safety fix); `PA-03` merged in PR #36 at `f20d33c9` (Issue #35 closed); `PA-04` (`EXPERIMENTAL`) + companion `right_rail` wide-visibility symmetry fix merged in PR #39 at `a689827e` (Issue #38 closed `#7575659695`; live *Princess Connect! Re:Dive* client verification deferred to [MANUAL_QA.md](MANUAL_QA.md)). See [MILESTONES.md](MILESTONES.md).
 - Active defects remain limited to [BUGS.md](BUGS.md): T-08b (ACTIVE; M-1/M-2 sign-off pending) and T-16 (ACTIVE — REPRO NEEDED).
 - Requested capabilities remain in [FEATURES.md](FEATURES.md). T-08 is the proposal linked to T-08b; T-17..T-22 and other proposals remain backlog only.
-- Pending manual revalidation remains in [MANUAL_QA.md](MANUAL_QA.md).
-- **Next planned candidate:** `PA-04` charter & pre-audit only (experimental `Insert Box` & `T-09` reconciliation). This is planning, not implementation authorization; Feature Freeze remains active for `PA-04..PA-06`, each requiring a separate charter and explicit Project Lead GO.
+- Pending manual revalidation remains in [MANUAL_QA.md](MANUAL_QA.md), including the open `PA-04` (`EXPERIMENTAL`) live game client verification gate.
+- **Next planned candidate:** `PA-05` charter & pre-audit only (Issue #40: 3-category `XUAT Cache` provenance, Tier-2 `BackUp Translation` data contract covering `T-11`/`T-13`, and offline translator plugins). This is planning, not implementation authorization; Feature Freeze remains active for `PA-05..PA-06`, each requiring a separate charter and explicit Project Lead GO.
 - Wave 3 dead-code work (MAP-050..056, STAB-EXTRA-03) remains verification-only under DEC-20. No deletion without a separate Project Lead charter.
 
 ## Watch items

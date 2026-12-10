@@ -1,6 +1,6 @@
 # Completed Milestones
 
-**Current baseline:** `main@f20d33c990336e48aa94e98847d5c0705aa8f997` · internal code `1.4.15.38` · 2026-12-09.
+**Current baseline:** `main@a689827e1d9c7740590b6d412b057cebff86ac95` · internal code `1.4.15.38` · 2026-12-10.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
 
 ## DEF-10 — UI modular decomposition
@@ -27,9 +27,9 @@
 
 Windows 11 / Python 3.12.10 targeted verification recorded: **196/196 PASS** across 30 suites, 0 skip / 0 fail / 0 error. Test discovery reported 713 cases. This is a targeted gate, not a claim that a single full-suite run passed all 713 tests. See [PR #17](https://github.com/ImaterialC/Misora-Editor/pull/17) and the current [Project State](../../PROJECT_STATE.md).
 
-## Package A UI/UX slices (PA-01..PA-03)
+## Package A UI/UX slices (PA-01..PA-04)
 
-All four sequential UI/UX slices (`PA-01`, `PA-02a`, `PA-02b`, `PA-03`) are merged into `main`. Completion through `PA-03` does not authorize `PA-04..PA-06`; Feature Freeze remains active.
+All five sequential UI/UX slices (`PA-01`, `PA-02a`, `PA-02b`, `PA-03`, and `PA-04` [`EXPERIMENTAL`]) are merged into `main`. Completion through `PA-04` does not authorize `PA-05..PA-06`; Feature Freeze remains active.
 
 | Slice | Merged PR / commit | Completed scope |
 |---|---|---|
@@ -37,9 +37,10 @@ All four sequential UI/UX slices (`PA-01`, `PA-02a`, `PA-02b`, `PA-03`) are merg
 | PA-02a | [PR #32](https://github.com/ImaterialC/Misora-Editor/pull/32) · `6cb8cd38f1afafae237a0e64bdd58af804d01349` | Tier-1 in-memory Raw Text snapshot (`core/raw_text_snapshot.py`), render-only MeCab transform hook, `core/boot_guard.py` / windowless `pyw -3.12` launch and `misora_console.bat`, four-tab Bottom Dock (`ui/mixins/bottom_dock.py`) and Debug Console (`ui/dialogs/debug_console.py`), undoable restore. |
 | PA-02b | [PR #33](https://github.com/ImaterialC/Misora-Editor/pull/33) · `39cb2bbe1275cc198f7200b423af23127ced5e2c` | Adaptive Dual View (`ui/dual_view.py`), centralized Options & Settings (`ui/dialogs/options_modal.py`), Right-Drawer Customize retirement with a thin legacy redirect shim through PA-03, ToolTip teardown, and the P0 `_widget_owners` stale-flush/data-safety fix. Issue #31 closed as completed (closure comment #7514478350). |
 | PA-03 | [PR #36](https://github.com/ImaterialC/Misora-Editor/pull/36) · `f20d33c990336e48aa94e98847d5c0705aa8f997` | Translation-focused Right Drawer (`MTL \| AI Prompt \| NGUI Glossary`, default `"mtl"`), pure-Python 6-slot AI Prompt preset store & fail-closed Quick Launch URL validator (`core/ai_prompt_presets.py`), docked `AIPromptPanel` (`ui/ai_prompt_panel.py`) with local shortcut isolation and 10 additive brand icons under `assets/icons/pa03/{light,dark}/`, 5th `OptionsSettingsModal` category (`AI Quick Launch`), and complete retirement of PA-02b's temporary `"customize"` redirect shim. Issue #35 closed as completed (closure comment #7539533133). |
+| PA-04 (`EXPERIMENTAL`) | [PR #39](https://github.com/ImaterialC/Misora-Editor/pull/39) · `a689827e1d9c7740590b6d412b057cebff86ac95` | Menu-only `Edit -> Insert Continuation Box (Experimental)...` (`core/continuation_box.py` pure-Python source-anchored engine & 6-command ADV hazard scanner; `ui/dialogs/continuation_warning.py` synchronous WCAG >= 4.5 warning modal with session-only skip; atomic `DocumentRecordsDelta` Undo/Redo; legacy `on_box_new()` untouched), companion `right_rail` wide-visibility symmetry fix (`ui/pa01_layout.py`, `ui/mixins/panels.py`, `ui/mixins/side_drawer.py`), and root-cause tempering fixes in `core/story_ast.py` (tombstone-safe `_collapse_duplicate_breakers()`), `core/undo_journal.py` (optional `old_modified_uids` / `new_modified_uids` on `DocumentRecordsDelta`), `core/raw_text_snapshot.py` (`_pa04_continuation` synthetic box exclusion), and `ui/dual_view.py` (per-document resolved snapshot cache, `L-03`). Issue #38 closed (`#issuecomment-7575659695`); remains tagged `EXPERIMENTAL` pending deferred live *Princess Connect! Re:Dive* client QA in [MANUAL_QA.md](MANUAL_QA.md). |
 
 ### Package A hosted CI verification
-GitHub Actions run [#48216111364](https://github.com/ImaterialC/Misora-Editor/actions/runs/48216111364): `ci-headless.yml` ran exactly **32 headless suites / 247 tests**. Both `ubuntu-latest` and `windows-latest` (Python 3.12) passed `247/247`; N-4 symbol-index parity was `CHECK PASS`; pre-/post-run hygiene found `0 .pyc` files.
+GitHub Actions run [#48475012933](https://github.com/ImaterialC/Misora-Editor/actions/runs/48475012933): `ci-headless.yml` ran exactly **33 headless suites / 256 tests**. Both `ubuntu-latest` and `windows-latest` (Python 3.12) passed `256/256`; N-4 symbol-index parity was `CHECK PASS`; pre-/post-run hygiene found `0 .pyc` files.
 
 ## Post-modularization stabilization bugfixes (`BUGFIX-W1A..W3B`, `1.4.15.33..1.4.15.38`)
 

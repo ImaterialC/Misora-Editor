@@ -1,11 +1,12 @@
 # Feature & UX Backlog
 
-**Snapshot:** `main@f20d33c990336e48aa94e98847d5c0705aa8f997` · internal `1.4.15.38` · 2026-12-09.
+**Snapshot:** `main@a689827e1d9c7740590b6d412b057cebff86ac95` · internal `1.4.15.38` · 2026-12-10.
 **Scope:** proposed capabilities and UX changes. These records are not blanket implementation authorization. Per-slice authorization is recorded in the owning issue/decision; all other proposals remain frozen.
 
-## Package A follow-ons
-- **PA-04 (`EXPERIMENTAL`)** — `PROJECT-LEAD-GO` · `Issue #38 comment 7556953059`: Menu-only `Edit -> Insert Continuation Box (Experimental)...` with pure-Python continuation insertion (`core/continuation_box.py`), nearby ADV control-flow hazard scanning, synchronous warning modal (`ui/dialogs/continuation_warning.py`) with session-only skip, atomic `DocumentRecordsDelta` Undo/Redo, and fail-closed Tier-1 snapshot / `DEC-19` provenance handling. Cross-linked to **T-09**; preserves legacy `on_box_new()` / `Ctrl+N` / `btn_box_new` and defers ribbon/toolbar reconciliation.
-- `PA-05..PA-06` remain frozen and unauthorized; each future slice requires a separate charter and explicit Project Lead GO.
+## Package A follow-ons (parked)
+`PA-05..PA-06` remain frozen and unauthorized. `PA-05` charter & pre-audit (Issue #40: 3-category `XUAT Cache` provenance, Tier-2 `BackUp Translation` data contract covering `T-11`/`T-13`, and offline translator plugins) is the next planning candidate only; implementation requires a separate charter and explicit Project Lead GO.
+
+Historical governance pointer (not an active/deferred proposal): **PA-04** (`EXPERIMENTAL`) was authorized by `PROJECT-LEAD-GO` · `Issue #38 comment 7556953059` (cross-linked to **T-09**) and is shipped in [MILESTONES.md](MILESTONES.md) with live game client verification tracked in [MANUAL_QA.md](MANUAL_QA.md).
 
 ## Active proposals
 
@@ -21,7 +22,7 @@
 | **T-20** | P3 | `PROPOSAL` | Add batch Inject All for opened files. Before execution, list dirty files to inject and clean files to skip. |
 | **T-06** | P3 | `PROPOSAL` | Remember separate default directories for saving `.misora` workspace state and saving/injecting source files. Confirm persistence semantics. |
 | **T-06b** | P3 | `REPORTED` + `NEEDS-REPRO` / `PROPOSAL` | Verify close-button behavior and decide whether closing the final file/window should offer a Save Project prompt. Reproduce current behavior and approve dirty-state UX before implementation. |
-| **T-09** | P3 | `PROPOSAL` | Review explicit Insert Box / Replace Box / tri-state Select All Box controls. First reconcile overlap with shipped controls and T-19. Cross-link: **PA-04** (`EXPERIMENTAL`, `Issue #38 comment 7556953059`) delivers menu-only continuation box insertion without altering ribbon controls or legacy `on_box_new()`. |
+| **T-09** | P3 | `PROPOSAL` | Review explicit Insert Box / Replace Box / tri-state Select All Box controls. First reconcile overlap with shipped controls and T-19. Cross-link: **PA-04** (`EXPERIMENTAL`, merged in PR #39 / [MILESTONES.md](MILESTONES.md), live-client gate in [MANUAL_QA.md](MANUAL_QA.md)) delivered menu-only continuation box insertion without altering ribbon controls or legacy `on_box_new()`. |
 | **T-10** | P3 | `PROPOSAL` | Add selected-box card-level visual highlighting in All Script alongside the active-box highlight; measure the virtualized card-pool impact. |
 | **T-07** | P4 | `PROPOSAL` | Extend lazy 350 ms tooltips selectively to useful labels/panels. Avoid blanket coverage and timer/lifecycle risk. |
 
@@ -29,9 +30,9 @@
 
 | ID | Evidence / state | Proposal / constraint |
 |---|---|---|
-| **T-11** | `PROPOSAL` · `DEFERRED` | Read-only Original Data panel. Requires identity, provenance, snapshot persistence and restore semantics; not an approved Master Undo design. |
+| **T-11** | `PROPOSAL` · `DEFERRED` | Read-only Original Data panel. Requires identity, provenance, snapshot persistence and restore semantics; not an approved Master Undo design. Under Stage 1 Tier-2 pre-audit in Issue #40 (`PA-05`, unauthorized). |
 | **T-12** | `SOURCE-OBSERVED` · `DEFERRED` | Async XUAT disk scan/write. Historical measurement: about 2.899 s over 1,814 files / 243k lines, accepted under a recorded waiver. Any worker must use immutable snapshots and obey the Tk main-thread boundary. Do not promise zero-latency without measurement. |
-| **T-13** | `PROPOSAL` · `DEFERRED` | Human-readable XUAT backup/revert with provenance, encoding/fingerprint, path mapping, preview and selective re-import. Depends on T-11. |
+| **T-13** | `PROPOSAL` · `DEFERRED` | Human-readable XUAT backup/revert with provenance, encoding/fingerprint, path mapping, preview and selective re-import. Depends on T-11; under Stage 1 Tier-2 pre-audit in Issue #40 (`PA-05`, unauthorized). |
 | **T-14** | `PROPOSAL` · `DEFERRED` | GitHub Actions release ZIP/EXE pipeline. The cancelled v1.5.0 campaign does not authorize this; reconsider only with a new release/build/signing/licensing/AV/reproducibility/rollback charter. |
 
 ## Triage rules
