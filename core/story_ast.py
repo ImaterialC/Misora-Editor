@@ -519,6 +519,9 @@ class StoryDocument:
         collapsed: List[Record] = []
         last_was_empty_tap = False
         for r in self.records:
+            if r.uid in self.removed_records:
+                collapsed.append(r)
+                continue
             is_empty_tap = (r.cmd_id == 10 and not r.args)
             if is_empty_tap and last_was_empty_tap:
                 continue

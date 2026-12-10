@@ -7,6 +7,7 @@ from typing import Any, Optional
 from core.raw_text_snapshot import (
     format_snapshot_clean_text,
     original_for_current_index,
+    resolve_raw_text_snapshot,
     transform_raw_text,
 )
 from ui.mixins.all_script_view import (
@@ -52,6 +53,8 @@ class DualViewController:
         self._tooltip_refs: list[Any] = []
         self._widget_bindings: list[tuple[Any, str, str]] = []
         self._syncing_geometry = False
+        self._snapshot_cache_key: Optional[Any] = None
+        self._snapshot_cache_map: dict[int, Any] = {}
 
         self.split = app.dual_split
         self.source_frame = app.dual_source_frame
@@ -541,9 +544,49 @@ class DualViewController:
             snapshot = entry.get("raw_text_snapshot") if isinstance(entry, dict) else None
             if snapshot is None:
                 return None
-            return original_for_current_index(snapshot, app.current_doc, int(box_index))
+            doc = app.current_doc
+            boxes = tuple(getattr(doc, "boxes", ()) or ())
+            cache_key = (
+                id(snapshot),
+                id(doc),
+                len(boxes),
+                tuple(
+                    (
+                        getattr(b, "uid", None),
+                        getattr(b, "speaker", ""),
+                        getattr(b, "kind", ""),
+                        getattr(b, "voice_cue", ""),
+                        tuple(
+                            (
+                                getattr(s, "text", ""),
+                                tuple(str(v) for v in (getattr(getattr(s, "record", None), "args", ()) or ())),
+                                bool(getattr(getattr(s, "record", None), "_pa04_continuation", False)),
+                            )
+                            for s in (getattr(b, "segs", ()) or ())
+                        ),
+                    )
+                    for b in boxes
+                ),
+            )
+            if cache_key != getattr(self, "_snapshot_cache_key", None):
+                resolved = resolve_raw_text_snapshot(snapshot, doc)
+                resolved_map: dict[int, Any] = {}
+                for item in resolved:
+                    if item.restorable and item.current_index is not None:
+                        resolved_map[item.current_index] = snapshot.boxes[item.original_index]
+                self._snapshot_cache_key = cache_key
+                self._snapshot_cache_map = resolved_map
+            return self._snapshot_cache_map.get(int(box_index))
         except Exception:
-            return None
+            try:
+                key = app._find_open_doc_key(path) if hasattr(app, "_find_open_doc_key") else path
+                entry = getattr(app, "open_documents", {}).get(key)
+                snapshot = entry.get("raw_text_snapshot") if isinstance(entry, dict) else None
+                if snapshot is None:
+                    return None
+                return original_for_current_index(snapshot, app.current_doc, int(box_index))
+            except Exception:
+                return None
 
     def _format_original(self, original: Any, box_index: int) -> str:
         """Format snapshot dialogue body identically to Box.clean_text (no speaker prefix)."""
@@ -1030,6 +1073,8 @@ class DualViewController:
             self._restore_raw_tab_visibility()
             if getattr(app, "_dual_view_controller", None) is self:
                 app._dual_view_controller = None
+        self._snapshot_cache_key = None
+        self._snapshot_cache_map = {}
         self.app = None
         self.split = None
         self.source_frame = None

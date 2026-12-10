@@ -389,8 +389,9 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         app.update()
         self.assertFalse(app._pa01_narrow_mode)
         self.assertFalse(app._dock_collapsed)
+        self.assertFalse(app._side_drawer_visible)
         self.assertEqual(app.left_rail.winfo_manager(), "")
-        self.assertEqual(app.right_rail.winfo_manager(), "")
+        self.assertEqual(app.right_rail.winfo_manager(), "pack")
 
     def test_05_wide_1280x820_visual_order_preserved(self) -> None:
         """At 1280x820, action_bar maintains lbl_status < cb_sync_xuat < btn_revert < btn_save."""
@@ -460,6 +461,95 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
                     sample,
                 )
         self.assertLessEqual(self.app.minsize()[0], 768)
+
+    def test_08_right_rail_wide_close_reopen_symmetry_and_narrow_auto_collapse(self) -> None:
+        """Right rail stays visible when drawer is closed at all widths and keeps left panel open on wide screens."""
+        app = self.app
+
+        app.geometry("1280x820+40+40")
+        app.update_idletasks()
+        app.update()
+        self.assertFalse(app._pa01_narrow_mode)
+        self.assertFalse(app._dock_collapsed)
+        self.assertFalse(app._side_drawer_visible)
+        self.assertEqual(app.right_rail.winfo_manager(), "pack")
+        self._assert_widget_reachable(app.right_rail, "right_rail@1280", min_width=24)
+        self._assert_widget_reachable(app.btn_rail_mtl, "btn_rail_mtl@1280", min_width=20)
+        self._assert_widget_reachable(app.btn_rail_options, "btn_rail_options@1280", min_width=16)
+
+        # Wide screen: opening drawer via right_rail hides right_rail and keeps left panel open
+        app.btn_rail_mtl.invoke()
+        app.update_idletasks()
+        app.update()
+        self.assertTrue(app._side_drawer_visible)
+        self.assertEqual(app._side_drawer_tab, "mtl")
+        self.assertFalse(app._dock_collapsed, "wide right_rail must NOT auto-close left panel")
+        self.assertEqual(app.right_rail.winfo_manager(), "")
+
+        # Wide screen: closing drawer via X button restores right_rail so user can reopen it
+        app.btn_close_drawer.invoke()
+        app.update_idletasks()
+        app.update()
+        self.assertFalse(app._side_drawer_visible)
+        self.assertEqual(app.right_rail.winfo_manager(), "pack")
+        self._assert_widget_reachable(app.btn_rail_ai, "btn_rail_ai@1280-after-close", min_width=16)
+
+        # Reopen via right_rail again while wide
+        app.btn_rail_ai.invoke()
+        app.update_idletasks()
+        app.update()
+        self.assertTrue(app._side_drawer_visible)
+        self.assertEqual(app._side_drawer_tab, "ai_prompt")
+        self.assertFalse(app._dock_collapsed)
+        self.assertEqual(app.right_rail.winfo_manager(), "")
+
+        # Close drawer, verify right_rail Options button does not close left panel on wide screen
+        app.btn_close_drawer.invoke()
+        app.update_idletasks()
+        app.update()
+        self.assertEqual(app.right_rail.winfo_manager(), "pack")
+        app.btn_rail_options.invoke()
+        app.update_idletasks()
+        app.update()
+        self.assertFalse(app._dock_collapsed)
+        self.assertIsNotNone(app._options_modal)
+        app._options_modal.close()
+        app.update_idletasks()
+        app.update()
+
+        # Narrow screen: right_rail buttons auto-close left panel if open, then hide right_rail while drawer is open
+        app.geometry("946x720+40+40")
+        app.update_idletasks()
+        app.update()
+        self.assertTrue(app._pa01_narrow_mode)
+        self.assertTrue(app._dock_collapsed)
+        self.assertEqual(app.right_rail.winfo_manager(), "pack")
+
+        # Temporarily expand left panel in narrow mode, then click right_rail MTL -> auto-closes left panel
+        app._set_left_panel_visible(True)
+        app.update_idletasks()
+        app.update()
+        self.assertFalse(app._dock_collapsed)
+        app.btn_rail_mtl.invoke()
+        app.update_idletasks()
+        app.update()
+        self.assertTrue(app._dock_collapsed, "narrow right_rail must auto-close left panel")
+        self.assertTrue(app._side_drawer_visible)
+        self.assertEqual(app.right_rail.winfo_manager(), "")
+
+        # Closing drawer in narrow mode brings right_rail back
+        app.btn_close_drawer.invoke()
+        app.update_idletasks()
+        app.update()
+        self.assertFalse(app._side_drawer_visible)
+        self.assertEqual(app.right_rail.winfo_manager(), "pack")
+
+        # Restore wide geometry for clean teardown
+        app.geometry("1280x820+40+40")
+        app.update_idletasks()
+        app.update()
+        self.assertFalse(app._pa01_narrow_mode)
+        self.assertEqual(app.right_rail.winfo_manager(), "pack")
 
 
 if __name__ == "__main__":

@@ -11,9 +11,11 @@ from ui.pa01_layout import (
     PA01_NARROW_WIDTH,
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
+    collapse_left_panel_if_narrow,
     format_box_counter_text,
     get_pa01_box_cluster_palette,
     get_pa01_select_state,
+    is_pa01_narrow_mode,
     measure_box0_summary_metrics,
     select_active_editor_text,
     set_tooltip_text,
@@ -22,6 +24,7 @@ from ui.pa01_layout import (
     sync_pa01_nav_capsule,
     sync_pa01_preview_button,
     sync_pa01_view_segments,
+    sync_right_rail_visibility,
     sync_select_box_placement,
     toggle_pa01_box_selection,
     update_voice_cue_badge,
@@ -206,6 +209,81 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         self.assertEqual(right.winfo_manager(), "")
         self.assertFalse(app._pa01_restore_left_on_wide)
         self.assertFalse(app._pa01_restore_right_on_wide)
+
+    def test_right_rail_stays_visible_when_drawer_closed_across_wide_and_narrow(self):
+        left = FakeWidget()
+        right = FakeWidget()
+        v_paned = FakeWidget(manager="pack")
+        transitions = []
+        app = SimpleNamespace(
+            _dock_collapsed=False,
+            _side_drawer_visible=False,
+            _side_drawer_tab="mtl",
+            left_rail=left,
+            right_rail=right,
+            v_paned=v_paned,
+            winfo_width=lambda: 1280,
+            _set_left_panel_visible=lambda visible: (transitions.append(("left", visible)), setattr(app, "_dock_collapsed", not visible)),
+            _close_side_drawer=lambda: (transitions.append(("right-close",)), setattr(app, "_side_drawer_visible", False), sync_right_rail_visibility(app)),
+            _open_side_drawer=lambda tab: (transitions.append(("right-open", tab)), setattr(app, "_side_drawer_visible", True), sync_right_rail_visibility(app)),
+        )
+
+        # Wide startup with drawer closed: right_rail must be packed before v_paned
+        self.assertFalse(apply_pa01_responsive_panels(app, 1280))
+        self.assertEqual(right.winfo_manager(), "pack")
+        self.assertIs(right.pack_calls[-1]["before"], v_paned)
+
+        # Wide -> narrow -> wide with drawer closed keeps right_rail visible throughout
+        self.assertTrue(apply_pa01_responsive_panels(app, 946))
+        self.assertEqual(right.winfo_manager(), "pack")
+        self.assertFalse(app._pa01_restore_right_on_wide)
+
+        self.assertFalse(apply_pa01_responsive_panels(app, 1280))
+        self.assertEqual(right.winfo_manager(), "pack")
+        self.assertFalse(app._side_drawer_visible)
+        self.assertEqual([t for t in transitions if t[0] == "right-open"], [])
+
+        # Wide open -> hides right_rail; wide close -> restores right_rail
+        app._open_side_drawer("mtl")
+        self.assertEqual(right.winfo_manager(), "")
+        app._close_side_drawer()
+        self.assertEqual(right.winfo_manager(), "pack")
+
+    def test_collapse_left_panel_if_narrow_only_collapses_below_threshold(self):
+        calls = []
+        wide_app = SimpleNamespace(
+            _dock_collapsed=False,
+            _pa01_narrow_mode=False,
+            winfo_width=lambda: 1280,
+            _set_left_panel_visible=lambda visible: (calls.append(visible), setattr(wide_app, "_dock_collapsed", not visible)),
+        )
+        self.assertFalse(is_pa01_narrow_mode(wide_app))
+        self.assertFalse(collapse_left_panel_if_narrow(wide_app))
+        self.assertEqual(calls, [])
+        self.assertFalse(wide_app._dock_collapsed)
+
+        narrow_app = SimpleNamespace(
+            _dock_collapsed=False,
+            _pa01_narrow_mode=True,
+            winfo_width=lambda: 946,
+            _set_left_panel_visible=lambda visible: (calls.append(visible), setattr(narrow_app, "_dock_collapsed", not visible)),
+        )
+        self.assertTrue(is_pa01_narrow_mode(narrow_app))
+        self.assertTrue(collapse_left_panel_if_narrow(narrow_app))
+        self.assertEqual(calls, [False])
+        self.assertTrue(narrow_app._dock_collapsed)
+        self.assertFalse(collapse_left_panel_if_narrow(narrow_app))
+        self.assertEqual(calls, [False])
+
+        unrealized_narrow = SimpleNamespace(
+            _dock_collapsed=False,
+            _pa01_narrow_mode=True,
+            winfo_width=lambda: 1,
+            _set_left_panel_visible=lambda visible: (calls.append(("unrealized", visible)), setattr(unrealized_narrow, "_dock_collapsed", not visible)),
+        )
+        self.assertTrue(is_pa01_narrow_mode(unrealized_narrow))
+        self.assertTrue(collapse_left_panel_if_narrow(unrealized_narrow))
+        self.assertEqual(calls[-1], ("unrealized", False))
 
     def test_text_select_all_targets_active_editor_and_preserves_widget_api(self):
         class TextWidget:

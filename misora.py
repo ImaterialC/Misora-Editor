@@ -135,6 +135,10 @@ try:
         load_ai_prompt_presets,
         load_quick_launch_urls,
     )
+    from misora.core.continuation_box import (
+        insert_continuation_box,
+        scan_continuation_hazards,
+    )
     from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from misora.core.xuat_index import _is_excluded_xuat_file
     from misora.core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
@@ -183,6 +187,10 @@ except ImportError:
         load_ai_prompt_presets,
         load_quick_launch_urls,
     )
+    from core.continuation_box import (
+        insert_continuation_box,
+        scan_continuation_hazards,
+    )
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.xuat_index import _is_excluded_xuat_file
     from core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
@@ -220,6 +228,11 @@ from ui.dialogs.xuat import (
     XuatCleanupDialog,
     _XuatBoxSnapshot,
     _XuatDocSnapshot,
+)
+
+from ui.dialogs.continuation_warning import (
+    ContinuationWarningDialog,
+    ask_continuation_box_confirmation,
 )
 
 from ui.mixins.chrome import ChromeMixin, _ReplaceRowProxy
@@ -484,6 +497,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.external_editor_path: Optional[Path] = None
         self.notepadpp_path: Optional[Path] = None
         self._datamine_confirm_skip: bool = False
+        self._pa04_skip_warning_session: bool = False
         self._widget_owners: Dict[str, Optional[Tuple[Any, Any, str]]] = {
             "dialogue": None,
             "box0": None,
@@ -4718,6 +4732,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._refresh_mtl_drawer_box()
             if hasattr(self, "_refresh_quick_edit_pane"):
                 self._refresh_quick_edit_pane()
+            self._sync_edit_menu_states()
             return
 
         if not self.current_doc.boxes:
@@ -4742,6 +4757,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._refresh_mtl_drawer_box()
             if hasattr(self, "_refresh_quick_edit_pane"):
                 self._refresh_quick_edit_pane()
+            self._sync_edit_menu_states()
             return
 
         if self.is_box0_active:
@@ -4808,6 +4824,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self._refresh_quick_edit_pane()
                 if hasattr(self, "_translator_dialog") and self._translator_dialog and self._translator_dialog.winfo_exists():
                     self._translator_dialog.refresh_box()
+                if hasattr(self, "_refresh_raw_text_panel"):
+                    self._refresh_raw_text_panel()
+                self._sync_edit_menu_states()
                 return
 
         if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
@@ -4869,6 +4888,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._clear_widget_owners("dialogue")
             self._render_continuous_view()
             self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+            dual = getattr(self, "_dual_view_controller", None)
+            if dual is not None and getattr(dual, "active", False):
+                dual._sync_pool_cards()
         elif compiled:
             self._clear_widget_owners("dialogue")
             self._render_dialogue_preview_frame(box.speaker, box.clean_text)
@@ -4901,6 +4923,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._refresh_quick_edit_pane()
         if hasattr(self, "_translator_dialog") and self._translator_dialog and self._translator_dialog.winfo_exists():
             self._translator_dialog.refresh_box()
+        if hasattr(self, "_refresh_raw_text_panel"):
+            self._refresh_raw_text_panel()
+        self._sync_edit_menu_states()
 
     def _update_raw_view(self) -> None:
         """Render Raw AST View and highlight records associated with current_box_idx or Box 0."""
@@ -6126,6 +6151,227 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._sync_clean_view_to_current_box()
         self._dirty_state_changed()
         self.show_toast(f"➕ Created new Dialogue Box #{ins_idx + 1}")
+
+    def on_insert_continuation_box(self) -> bool:
+        """Insert an experimental 1-segment continuation box after the active dialogue box (PA-04)."""
+        if not getattr(self, "current_doc", None) or not getattr(self.current_doc, "boxes", None):
+            self.show_toast("No dialogue box available to insert a continuation box")
+            return False
+        if getattr(self, "is_box0_active", False):
+            self.show_toast("Cannot insert a continuation box from Meta (Dialogue Box #0)")
+            return False
+
+        raw_idx = getattr(self, "current_box_idx", -1)
+        if isinstance(raw_idx, bool) or not isinstance(raw_idx, int) or not (0 <= raw_idx < len(self.current_doc.boxes)):
+            self.show_toast("Invalid active dialogue box for continuation insertion")
+            return False
+
+        # Guard against active undo batches before opening any modal or mutating.
+        journal = getattr(self, "undo_journal", None)
+        if journal is not None:
+            j_lock = getattr(journal, "_lock", None)
+            if j_lock is not None:
+                with j_lock:
+                    in_batch = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+            else:
+                in_batch = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+            if in_batch:
+                self.show_toast("Cannot insert continuation box while an undo batch is active", is_error=True)
+                return False
+
+        # Flush all pending editor surfaces (Quick Edit, All Script cards, Dialogue/Speaker).
+        if hasattr(self, "_flush_quick_edit_session"):
+            self._flush_quick_edit_session()
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            if hasattr(self, "_flush_continuous_card_edits"):
+                self._flush_continuous_card_edits()
+        if hasattr(self, "_flush_active_widget"):
+            if self._flush_active_widget() is False:
+                return False
+
+        # Re-verify preconditions after flush.
+        doc = getattr(self, "current_doc", None)
+        if doc is None or not getattr(doc, "boxes", None) or getattr(self, "is_box0_active", False):
+            self.show_toast("No active dialogue box available after flushing edits")
+            return False
+        source_idx = getattr(self, "current_box_idx", -1)
+        if isinstance(source_idx, bool) or not isinstance(source_idx, int) or not (0 <= source_idx < len(doc.boxes)):
+            self.show_toast("Invalid active dialogue box after flushing edits")
+            return False
+
+        source_box = doc.boxes[source_idx]
+        source_uid = _get_box_uid(source_box)
+        hazards = scan_continuation_hazards(doc, source_idx)
+
+        # Capture pre-modal state token to detect mid-modal drift while wait_window() pumps events.
+        pre_modal_fp = str(getattr(self, "current_file_path", "") or "")
+        pre_modal_box_count = len(doc.boxes)
+        pre_modal_rec_count = len(doc.records)
+        pre_modal_removed = frozenset(doc.removed_records)
+
+        # Session-skip never bypasses detected ADV control-flow hazards.
+        must_warn = bool(hazards) or not bool(getattr(self, "_pa04_skip_warning_session", False))
+        if must_warn:
+            confirmed, skip_session = ask_continuation_box_confirmation(
+                self,
+                source_box_idx=source_idx,
+                total_boxes=pre_modal_box_count,
+                hazards=hazards,
+                speaker=source_box.speaker,
+                kind=source_box.kind,
+            )
+            if not confirmed:
+                return False
+
+            # Re-validate state after synchronous modal returns (fail closed on any drift).
+            post_doc = getattr(self, "current_doc", None)
+            post_fp = str(getattr(self, "current_file_path", "") or "")
+            post_idx = getattr(self, "current_box_idx", -1)
+            drifted = (
+                post_doc is not doc
+                or post_fp != pre_modal_fp
+                or bool(getattr(self, "is_box0_active", False))
+                or post_idx != source_idx
+                or not (0 <= source_idx < len(post_doc.boxes))
+                or _get_box_uid(post_doc.boxes[source_idx]) != source_uid
+                or len(post_doc.boxes) != pre_modal_box_count
+                or len(post_doc.records) != pre_modal_rec_count
+                or frozenset(post_doc.removed_records) != pre_modal_removed
+            )
+            if not drifted and journal is not None:
+                j_lock = getattr(journal, "_lock", None)
+                if j_lock is not None:
+                    with j_lock:
+                        drifted = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+                else:
+                    drifted = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+            if drifted:
+                self.show_toast("Continuation box insertion aborted: document state changed while dialog was open", is_error=True)
+                return False
+
+            if skip_session:
+                self._pa04_skip_warning_session = True
+
+        # Lift valid modified indices into stable UIDs before structural mutation.
+        self._sync_modified_uids_from_indices()
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        if not hasattr(self, "_selected_boxes") or not isinstance(self._selected_boxes, set):
+            self._selected_boxes = set()
+
+        old_records = copy.deepcopy(doc.records)
+        old_removed = set(doc.removed_records)
+        old_locked_uids = set(getattr(self, "_locked_box_uids", set()) or ())
+        old_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}) or ())
+        old_modified_uids = set(self._modified_box_uids)
+        old_selected_boxes = set(self._selected_boxes)
+        box0_selected = (-1 in old_selected_boxes)
+        selected_uids = {
+            _get_box_uid(doc.boxes[i])
+            for i in old_selected_boxes
+            if isinstance(i, int) and 0 <= i < len(doc.boxes) and _get_box_uid(doc.boxes[i]) is not None
+        }
+
+        self._clear_widget_owners()
+        try:
+            ins_idx = insert_continuation_box(doc, source_idx)
+        except Exception as exc:
+            doc.records = old_records
+            doc.removed_records = old_removed
+            doc._rebuild_boxes()
+            self.logger.error("AST", f"Failed to insert continuation box after #{source_idx + 1}: {exc}")
+            self.show_toast(f"Failed to insert continuation box: {exc}", is_error=True)
+            return False
+
+        inserted_box = doc.boxes[ins_idx]
+        new_uid = _get_box_uid(inserted_box)
+        if new_uid is not None:
+            self._modified_box_uids.add(new_uid)
+        new_modified_uids = set(self._modified_box_uids)
+        new_records = copy.deepcopy(doc.records)
+        new_removed = set(doc.removed_records)
+
+        # Record one atomic DocumentRecordsDelta (zero JP-key registration per MAP-025 / DEC-19).
+        delta = DocumentRecordsDelta(
+            file_path=str(self.current_file_path or ""),
+            old_records=old_records,
+            new_records=new_records,
+            old_removed_records=old_removed,
+            new_removed_records=new_removed,
+            old_box_idx=source_idx,
+            new_box_idx=ins_idx,
+            old_is_box0=False,
+            new_is_box0=False,
+            old_locked_uids=old_locked_uids,
+            new_locked_uids=set(old_locked_uids),
+            old_jp_by_uid=old_jp_by_uid,
+            new_jp_by_uid=dict(old_jp_by_uid),
+            old_modified_uids=old_modified_uids,
+            new_modified_uids=new_modified_uids,
+        )
+        try:
+            self.undo_journal.record(delta, label=f"Insert Continuation Box #{ins_idx + 1}")
+        except Exception as exc:
+            doc.records = old_records
+            doc.removed_records = old_removed
+            doc._rebuild_boxes()
+            self._modified_box_uids = old_modified_uids
+            self._selected_boxes = old_selected_boxes
+            self._resync_box_indices_from_uids()
+            self.logger.error("AST", f"Failed to record continuation box undo delta: {exc}")
+            self.show_toast(f"Failed to record continuation box undo state: {exc}", is_error=True)
+            return False
+
+        # Remap selected boxes safely by surviving UID so shifted indices never point to wrong boxes.
+        remapped_sel = {
+            i for i, b in enumerate(doc.boxes)
+            if _get_box_uid(b) in selected_uids
+        }
+        if box0_selected and doc.has_metadata():
+            remapped_sel.add(-1)
+        self._selected_boxes = remapped_sel
+
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+                self.open_documents[open_k]["selected_boxes"] = set(self._selected_boxes)
+
+        self._resync_box_indices_from_uids()
+        self.is_box0_active = False
+        self.current_box_idx = ins_idx
+        self._mark_document_dirty(self.current_file_path)
+
+        self._update_views()
+        self._sync_clean_view_to_current_box()
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            dual.refresh_source()
+            if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+                sync_cards = getattr(dual, "_sync_pool_cards", None)
+                if callable(sync_cards):
+                    sync_cards()
+        self._dirty_state_changed()
+        self._sync_edit_menu_states()
+
+        if (
+            not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+            and not (getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
+            and hasattr(self, "txt_dialogue")
+        ):
+            try:
+                if self.txt_dialogue.winfo_exists():
+                    self.txt_dialogue.focus_set()
+            except Exception:
+                pass
+
+        self.show_toast(f"Inserted continuation Dialogue Box #{ins_idx + 1} (Experimental)")
+        if getattr(self, "logger", None):
+            self.logger.info(
+                "Edit",
+                f"Inserted experimental continuation box #{ins_idx + 1} after #{source_idx + 1} (hazards={len(hazards)})",
+            )
+        return True
 
     def on_box_copy(self) -> None:
         """Copy selected box(es) or current box to box clipboard using CSIF format (Part C.1)."""
@@ -10854,8 +11100,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._exit_raw_edit_mode(refresh=False)
             if not self.current_doc:
                 return False
+            self._clear_widget_owners()
             prev_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
             prev_jp_uids = set(getattr(self, "_original_jp_by_uid", {}) or ())
+            prev_sel = set(getattr(self, "_selected_boxes", set()) or ())
+            prev_box0_sel = (-1 in prev_sel)
+            prev_sel_uids = {
+                _get_box_uid(self.current_doc.boxes[i])
+                for i in prev_sel
+                if isinstance(i, int) and 0 <= i < len(self.current_doc.boxes) and _get_box_uid(self.current_doc.boxes[i]) is not None
+            }
             target_recs = delta.old_records if reverse else delta.new_records
             target_removed = delta.old_removed_records if reverse else delta.new_removed_records
             self.current_doc.records = copy.deepcopy(target_recs)
@@ -10864,6 +11118,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
             self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
             self._original_jp_by_uid = dict(delta.old_jp_by_uid if reverse else delta.new_jp_by_uid)
+            target_mod_uids = (
+                getattr(delta, "old_modified_uids", None)
+                if reverse
+                else getattr(delta, "new_modified_uids", None)
+            )
+            if target_mod_uids is not None:
+                self._modified_box_uids = set(target_mod_uids)
+            remapped_sel = {
+                i for i, b in enumerate(self.current_doc.boxes or ())
+                if _get_box_uid(b) in prev_sel_uids
+            }
+            if prev_box0_sel and self.current_doc.has_metadata():
+                remapped_sel.add(-1)
+            self._selected_boxes = remapped_sel
             new_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
             outgoing_uids = (prev_box_uids | prev_jp_uids) - (new_box_uids | set(self._original_jp_by_uid.keys()))
             if hasattr(self, "sync_manager") and self.sync_manager is not None:
@@ -10878,6 +11146,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if open_k and open_k in self.open_documents:
                     self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
                     self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                    self.open_documents[open_k]["selected_boxes"] = set(self._selected_boxes)
+                    if target_mod_uids is not None:
+                        self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
             self._resync_box_indices_from_uids()
 
             target_box_idx = delta.old_box_idx if reverse else delta.new_box_idx

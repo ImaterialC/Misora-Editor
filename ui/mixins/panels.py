@@ -11,7 +11,9 @@ from ui.widgets import NguiColorPickerPopup, create_tooltip
 from ui.pa01_layout import (
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
+    collapse_left_panel_if_narrow,
     get_pa01_box_cluster_palette,
+    is_pa01_narrow_mode,
     load_pa01_icon,
     select_active_editor_text,
     sync_dialogue_select_checkbox_icons,
@@ -21,6 +23,7 @@ from ui.pa01_layout import (
     sync_pa01_nav_capsule,
     sync_pa01_preview_button,
     sync_pa01_view_segments,
+    sync_right_rail_visibility,
     sync_select_box_placement,
     toggle_pa01_box_selection,
 )
@@ -255,12 +258,12 @@ class PanelsMixin:
         self.btn_reopen_left = ttk.Button(self.left_rail, text="›", style="Small.TButton", width=2, command=self._toggle_dock_collapse)
         self.btn_rail_search = ttk.Button(
             self.left_rail, text="⌕", style="Small.TButton", width=2,
-            command=lambda: (self._close_side_drawer(), self._switch_dock_tab("search"), self._set_left_panel_visible(True)),
+            command=lambda: (self._switch_dock_tab("search"), self._set_left_panel_visible(True)),
         )
         self.btn_rail_search.pack(fill="x", pady=1)
         self.btn_rail_files = ttk.Button(
             self.left_rail, text="▣", style="Small.TButton", width=2,
-            command=lambda: (self._close_side_drawer(), self._switch_dock_tab("files"), self._set_left_panel_visible(True)),
+            command=lambda: (self._switch_dock_tab("files"), self._set_left_panel_visible(True)),
         )
         self.btn_rail_files.pack(fill="x", pady=1)
         _legacy_create_tooltip(self.btn_reopen_left, "Show Files / Search Panel")
@@ -280,19 +283,20 @@ class PanelsMixin:
         )
         self.right_rail = self._tag_role(tk.Frame(right_frame, bg=t["bg_panel"], width=36), "panel")
         self.right_rail.pack_propagate(False)
-        self.btn_rail_mtl = ttk.Button(self.right_rail, text="MTL", style="Small.TButton", width=3, command=lambda: (self._set_left_panel_visible(False), self._toggle_side_drawer("mtl")))
+        self.btn_rail_mtl = ttk.Button(self.right_rail, text="MTL", style="Small.TButton", width=3, command=lambda: (collapse_left_panel_if_narrow(self), self._toggle_side_drawer("mtl")))
         self.btn_rail_mtl.pack(fill="x", pady=(2, 4))
-        self.btn_rail_ai = ttk.Button(self.right_rail, text="AI", style="Small.TButton", width=2, command=lambda: (self._set_left_panel_visible(False), self._toggle_side_drawer("ai_prompt")))
+        self.btn_rail_ai = ttk.Button(self.right_rail, text="AI", style="Small.TButton", width=2, command=lambda: (collapse_left_panel_if_narrow(self), self._toggle_side_drawer("ai_prompt")))
         self.btn_rail_ai.pack(fill="x", pady=1)
-        self.btn_rail_glossary = ttk.Button(self.right_rail, text="文", style="Small.TButton", width=2, command=lambda: (self._set_left_panel_visible(False), self._toggle_side_drawer("glossary")))
+        self.btn_rail_glossary = ttk.Button(self.right_rail, text="文", style="Small.TButton", width=2, command=lambda: (collapse_left_panel_if_narrow(self), self._toggle_side_drawer("glossary")))
         self.btn_rail_glossary.pack(fill="x", pady=1)
-        self.btn_rail_options = ttk.Button(self.right_rail, text="⚙", style="Small.TButton", width=2, command=lambda: (self._set_left_panel_visible(False), self._open_options_dialog("appearance")))
+        self.btn_rail_options = ttk.Button(self.right_rail, text="⚙", style="Small.TButton", width=2, command=lambda: (collapse_left_panel_if_narrow(self), self._open_options_dialog("appearance")))
         self.btn_rail_options.pack(fill="x", pady=1)
         _legacy_create_tooltip(self.btn_rail_mtl, "MTL Drawer")
         _legacy_create_tooltip(self.btn_rail_ai, "AI Prompt Drawer")
         _legacy_create_tooltip(self.btn_rail_glossary, "NGUI Glossary")
         _legacy_create_tooltip(self.btn_rail_options, "Options & Settings — Appearance & Customize (Ctrl+,)", delay_ms=350)
         self.v_paned.pack(side="left", fill="both", expand=True)
+        sync_right_rail_visibility(self)
 
         # TOP VIEW: Game Display View (Page-by-Page OR Continuous Dialog Stream)
         top_view = self._tag_role(tk.Frame(self.v_paned, bg=t["bg_panel"]), "panel")
@@ -1932,7 +1936,7 @@ class PanelsMixin:
             return
         panes = [str(p) for p in self.h_paned.panes()]
         if visible:
-            if bool(getattr(self, "_pa01_narrow_mode", False)) and bool(getattr(self, "_side_drawer_visible", False)):
+            if is_pa01_narrow_mode(self) and bool(getattr(self, "_side_drawer_visible", False)):
                 self._close_side_drawer()
             self._dock_collapsed = False
             if hasattr(self, "var_show_left_panel"):

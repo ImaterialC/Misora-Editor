@@ -114,6 +114,8 @@ class DocumentRecordsDelta:
     new_locked_uids: Set[int] = field(default_factory=set)
     old_jp_by_uid: Dict[int, str] = field(default_factory=dict)
     new_jp_by_uid: Dict[int, str] = field(default_factory=dict)
+    old_modified_uids: Optional[Set[int]] = None
+    new_modified_uids: Optional[Set[int]] = None
 
 
 @dataclass

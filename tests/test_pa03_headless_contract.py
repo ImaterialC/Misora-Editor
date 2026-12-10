@@ -399,11 +399,14 @@ class TestPA03StaticAndGovernanceContracts(unittest.TestCase):
         self.assertIn("tests.test_pa03_headless_contract", ci_src)
         self.assertIn("permissions:\n  contents: read", ci_src)
 
-        # Governance lock in FEATURES.md
+        # Governance lock migrated to MILESTONES.md (temporary PA-03 pointer retired from FEATURES.md in PA-04)
+        milestones_src = _read("docs/project/MILESTONES.md")
+        self.assertIn("PA-03", milestones_src)
+        self.assertIn("PR #36", milestones_src)
+        self.assertIn("Issue #35", milestones_src)
+        self.assertIn("7539533133", milestones_src)
         feat_src = _read("docs/project/FEATURES.md")
-        self.assertIn("PA-03", feat_src)
-        self.assertIn("PROJECT-LEAD-GO", feat_src)
-        self.assertIn("Issue #35 comment 7526835784", feat_src)
+        self.assertNotIn("Issue #35 comment 7526835784", feat_src)
         self.assertNotIn("Issue #31 comment 7471963528", feat_src)
 
     def test_pa03_additive_icons_exist_and_legacy_pngs_untouched(self) -> None:
