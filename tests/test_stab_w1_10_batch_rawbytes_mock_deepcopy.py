@@ -96,7 +96,8 @@ class TestStabW110BatchRawbytesMockDeepcopy(unittest.TestCase):
                 "dirty": False,
                 "modified_box_uids": set(),
             }
-        app.mtl_config = MTLConfig(active_engine="Google")
+        # This isolated provider/undo harness has no cache discovery service.
+        app.mtl_config = MTLConfig(active_engine="Google", use_xuat_cache=False)
         app.xuat_entries = None
         app.undo_journal = MasterUndoJournal()
         app.logger = _FakeLogger()

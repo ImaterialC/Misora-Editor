@@ -184,19 +184,23 @@ class MTLEngine:
         if not raw:
             return ""
 
-        # 1. Check local XUAT translation cache first if enabled (O(1) via XuatIndex - QW-E03)
-        if cfg.use_xuat_cache and xuat_cache:
-            if hasattr(xuat_cache, "lookup_translation"):
-                hit = xuat_cache.lookup_translation(raw)
-                if hit is not None:
-                    return hit
+        if cfg.use_xuat_cache or cfg.active_engine == "XUAT Cache":
+            if xuat_cache is None or not getattr(xuat_cache, "complete", True):
+                raise ValueError("XUAT discovery incomplete. Refresh before translating.")
+            if hasattr(xuat_cache, "lookup_provenance"):
+                values = {entry.value for entry in xuat_cache.lookup_provenance(text)}
+            elif hasattr(xuat_cache, "lookup_candidates"):
+                values = {entry.value for entry in xuat_cache.lookup_candidates(raw).candidates}
+            elif hasattr(xuat_cache, "lookup_translation"):
+                values = {xuat_cache.lookup_translation(raw)}
             else:
-                if raw in xuat_cache:
-                    return xuat_cache[raw]
-                norm_k = re.sub(r"[\s\u3000]+", "", raw)
-                for k, v in xuat_cache.items():
-                    if re.sub(r"[\s\u3000]+", "", k) == norm_k:
-                        return v
+                norm = re.sub(r"[\s\u3000]+", "", raw)
+                values = {v for k, v in xuat_cache.items() if re.sub(r"[\s\u3000]+", "", k) == norm}
+            values.discard(None)
+            if len(values) > 1:
+                raise ValueError("Conflicting XUAT translations. Review the sources in the MTL drawer.")
+            if values:
+                return values.pop()
 
         # 2. Tag protection
         tag_map: Dict[str, str] = {}
@@ -215,13 +219,6 @@ class MTLEngine:
         elif engine_name == "LLM / OpenAI":
             translated = self._translate_llm(to_translate, cfg)
         elif engine_name == "XUAT Cache":
-            if xuat_cache:
-                if hasattr(xuat_cache, "lookup_translation"):
-                    hit = xuat_cache.lookup_translation(raw)
-                    if hit is not None:
-                        return hit
-                elif raw in xuat_cache:
-                    return xuat_cache[raw]
             raise ValueError("No matching translation found in loaded XUAT dictionary.")
         else:
             # Fallback to Google
@@ -405,9 +402,11 @@ class MTLEngine:
                 return False, f"DeepL Connection Failed: {exc}"
 
         if cfg.active_engine == "XUAT Cache":
+            if not getattr(xuat_cache, "complete", True):
+                return False, "XUAT discovery incomplete. Refresh before translating."
             if xuat_cache is None or not xuat_cache:
                 return False, "XUAT Cache is empty or not loaded. Load a XUAT dictionary first."
-            if hasattr(xuat_cache, "lookup_translation"):
+            if hasattr(xuat_cache, "lookup_provenance") or hasattr(xuat_cache, "lookup_translation"):
                 entry_count = getattr(xuat_cache, "entry_count", None)
                 suffix = f" ({entry_count} entries)" if entry_count is not None else ""
                 return True, f"XUAT Cache is ready{suffix}."
@@ -419,6 +418,9 @@ class MTLEngine:
                 return False, "XUAT Cache has no usable translations."
             return True, f"XUAT Cache ready: '{sample_source}' -> '{sample_translation}'"
 
+        # A connection test must exercise the selected provider.
+        cfg = MTLConfig.from_dict(cfg.to_dict())
+        cfg.use_xuat_cache = False
         test_phrase = "こんにちは、騎士君！"
         try:
             res = self.translate(test_phrase, config=cfg, xuat_cache=xuat_cache)

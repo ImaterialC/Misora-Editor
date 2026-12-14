@@ -58,6 +58,11 @@
 - XUAT: one `key=value` per line. Decode strictly; preserve BOM, line endings, key whitespace and unchanged lines; escape newlines; Japanese keys remain identity-bound and immutable.
 - XUAT cleanup (`core/xuat_cleanup.py`): preparation read and pre-commit/in-flight replacement bind directly to the preview SHA-256 fingerprint, and failure rollback is ownership-aware (preserving independent concurrent external edits with an explicit rollback-conflict error).
 
+## XUAT cache provenance (PA-05a)
+
+- Search every enabled category and normalization tier. Preserve physical source rows. Prefer Active Game, managed BackUp Translation text exports, then XUAT Cleanup Archive only when every match agrees. Resolve differing values explicitly. Group decisions are limited to the same registered key and identical candidates in one batch.
+- The cache may use current text with a drift cue. This never establishes a registered key or recovery authority. The [Tier-2 backup contract](TIER2_BACKUP_CONTRACT.md) governs future durable recovery.
+
 ## Editing, undo, and dirty state
 - Widget edits enter through the central commit path; virtual `<<Cut>>`/`<<Paste>>` explicitly commit.
 - Flush pending edits before undo/redo/save/close/navigation/rebuild.

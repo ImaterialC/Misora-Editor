@@ -55,6 +55,8 @@ class S20TestBase(unittest.TestCase):
         self.app._test_bypass_dialogs = True
         self.app.withdraw()
         self.app.backup_folder = str(self.tmp_dir / "backups")
+        self.app.xuat_search_roots = [self.tmp_dir]
+        self.app.xuat_archive_dir = self.tmp_dir / "archive"
 
     def tearDown(self):
         try:
@@ -131,6 +133,11 @@ class TestP3S20MTLDrawerDialogue(S20TestBase):
         with patch.object(misora.messagebox, "askyesno", return_value=False) as mock_ask, \
              patch("misora.translate_async", side_effect=fake_translate_async):
             self.app._on_mtl_drawer_refresh_all()
+            deadline = time.monotonic() + 5
+            while self.app._xuat_loading and time.monotonic() < deadline:
+                self.app.update()
+                time.sleep(.01)
+            self.assertFalse(self.app._xuat_loading)
             mock_ask.assert_called_once()
             self.assertNotIn(
                 "DeepL",
@@ -200,6 +207,11 @@ class TestP3S20MTLDrawerDialogue(S20TestBase):
 
         with patch("misora.translate_async", side_effect=fake_translate_async):
             self.app._on_mtl_drawer_refresh_engine("Google")
+            deadline = time.monotonic() + 5
+            while self.app._xuat_loading and time.monotonic() < deadline:
+                self.app.update()
+                time.sleep(.01)
+            self.assertFalse(self.app._xuat_loading)
             self.assertEqual(len(intercepted), 1, "Per-card Refresh must dispatch translate_async")
 
             # Switch to doc2 while request is in flight

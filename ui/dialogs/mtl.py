@@ -8,11 +8,11 @@ import queue
 import re
 import sys
 import threading
-import time
 import tkinter as tk
+from dataclasses import dataclass
 from pathlib import Path
 from tkinter import messagebox, ttk
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
 
 from assets.icon import apply_window_icon
 from core.mtl_engine import (
@@ -24,8 +24,13 @@ from core.mtl_engine import (
 )
 from core.story_ast import game_to_xuat
 from core.undo_journal import BoxEditDelta
+from core.xuat_index import CacheMatch, XuatEntry
+from ui import xuat_cache
 from ui.dialogs.common import safe_grab_release
 from ui.theme_utils import best_contrast_fg
+
+if TYPE_CHECKING:
+    from misora import MisoraApp
 
 
 def _resolve_legacy_callable(name: str, fallback: Callable[..., Any]) -> Callable[..., Any]:
@@ -334,11 +339,12 @@ class MTLSettingsDialog(tk.Toplevel):
         self._test_seq += 1
         seq = self._test_seq
         q = self.worker_queue
+        loaded_cache = self.app.xuat_entries if cfg.active_engine == xuat_cache.ENGINE else None
 
         def worker():
             try:
                 engine = _resolve_mtl_engine()(cfg)
-                ok, msg = engine.test_connection(cfg)
+                ok, msg = engine.test_connection(cfg, xuat_cache=loaded_cache)
                 q.put(("test_result", seq, ok, msg))
             except Exception as exc:
                 q.put(("test_result", seq, False, f"Error: {exc}"))
@@ -382,7 +388,18 @@ class MTLSettingsDialog(tk.Toplevel):
 
     def _on_save(self):
         prev_engine = getattr(self.app.mtl_config, "active_engine", None)
+        prev_use_xuat = bool(getattr(self.app.mtl_config, "use_xuat_cache", False))
         self.app.mtl_config = self._get_draft_config()
+        if not prev_use_xuat and self.app.mtl_config.use_xuat_cache:
+            cur_seq = (
+                vars(self.app).get("_mtl_request_seq")
+                if hasattr(self.app, "__dict__")
+                else getattr(self.app, "_mtl_request_seq", None)
+            )
+            if isinstance(cur_seq, int) and not isinstance(cur_seq, bool):
+                self.app._mtl_request_seq = cur_seq + 1
+                self.app._mtl_min_request_seq = self.app._mtl_request_seq
+            xuat_cache.invalidate_external(self.app)
         if prev_engine != self.app.mtl_config.active_engine and hasattr(self.app, "_cancel_mtl_all_batch"):
             self.app._cancel_mtl_all_batch()
         if self.app.mtl_config.use_xuat_cache and getattr(self.app, "xuat_index", None) is None:
@@ -534,6 +551,88 @@ class AIPromptSettingsDialog(tk.Toplevel):
 
 
 
+@dataclass(frozen=True)
+class _DialogSource:
+    """A reviewed cache decision. A miss can fall through only to an explicit online engine."""
+    doc_id: int
+    path: str
+    sequence: int
+    revision: int
+    match: CacheMatch
+    row: Optional[XuatEntry]
+
+    def current(self, app, box):
+        cache = app.xuat_entries
+        return (id(app.current_doc) == self.doc_id and str(app.current_file_path or "") == self.path
+                and not app._xuat_loading and self.sequence == app._xuat_index_seq
+                and self.revision == app._xuat_revision
+                and cache is not None and xuat_cache.usable(app)
+                and self.match == xuat_cache.lookup(app, box))
+
+    @property
+    def cue(self):
+        return "" if self.match.registered else " · using current text"
+
+
+def _prepare_sources(dialog, indices, *, enabled, proceed):
+    """Finish discovery and Review on Tk before starting providers or an undo batch."""
+    app = dialog.app
+    buttons = [vars(dialog)[name] for name in ("btn_start", "btn_translate", "btn_fetch")
+               if name in vars(dialog)]
+    if not enabled:
+        dialog._refresh_owner = None
+        for button in buttons:
+            button.config(state="normal")
+        proceed({})
+        return
+    owner = dialog._refresh_owner = object()
+    for button in buttons:
+        button.config(state="disabled")
+    for _, use in vars(dialog).get("_comp_widgets", {}).values():
+        if use.winfo_exists():
+            use.config(state="disabled")
+    dialog.lbl_status.config(text="Checking XUAT sources…")
+    targets = [(i, app.current_doc.boxes[i]) for i in indices]
+
+    def complete(status, message, decisions):
+        if owner is not dialog._refresh_owner or getattr(app, "_destroyed", False):
+            return
+        dialog._refresh_owner = None
+        try:
+            if not dialog.winfo_exists():
+                return
+            for button in buttons:
+                button.config(state="normal")
+        except tk.TclError:
+            return
+        if status != "success":
+            dialog.lbl_status.config(text=message)
+            for lbl_val, btn_use in vars(dialog).get("_comp_widgets", {}).values():
+                try:
+                    if btn_use.winfo_exists():
+                        btn_use.config(state="disabled")
+                    if lbl_val.winfo_exists() and lbl_val.cget("text") == "Fetching...":
+                        lbl_val.config(
+                            text=(
+                                "Cancelled — refresh required"
+                                if status in ("cancelled", "superseded")
+                                else "Refresh required"
+                            ),
+                            fg=app.theme.get("accent_yellow", "#f57c00"),
+                        )
+                except tk.TclError:
+                    pass
+            return
+        stamp = (id(app.current_doc), str(app.current_file_path or ""), app._xuat_index_seq, app._xuat_revision)
+        sources = {i: _DialogSource(*stamp, match, row) for i, (match, row) in decisions.items()}
+        if len(sources) != len(indices):
+            dialog.lbl_status.config(text="XUAT source changed. Try again.")
+            return
+        proceed(sources)
+
+    xuat_cache.refresh(app, targets, parent=dialog, on_terminal=complete)
+
+
 class TranslatorAssistantDialog(tk.Toplevel):
     """
     Dedicated floating Translation Assistant workspace.
@@ -556,6 +655,8 @@ class TranslatorAssistantDialog(tk.Toplevel):
 
         self.worker_queue: queue.Queue = queue.Queue()
         self._req_seq: int = 0
+        self._comp_seq: Optional[int] = None
+        self._preview_source = None
         self._poll_job: Optional[str] = None
         self._comp_widgets: Dict[str, Tuple[tk.Label, ttk.Button]] = {}
 
@@ -601,8 +702,10 @@ class TranslatorAssistantDialog(tk.Toplevel):
         cb.pack(side="right", padx=(4, 0))
         cb.bind("<<ComboboxSelected>>", self._on_engine_change)
 
-        ttk.Button(top_bar, text="Fetch All", style="Small.TButton", command=self._on_fetch_all).pack(side="right", padx=2)
-        ttk.Button(top_bar, text="Translate (F8)", style="Pink.TButton", command=self._on_translate).pack(side="right", padx=2)
+        self.btn_fetch = ttk.Button(top_bar, text="Fetch All", style="Small.TButton", command=self._on_fetch_all)
+        self.btn_fetch.pack(side="right", padx=2)
+        self.btn_translate = ttk.Button(top_bar, text="Translate (F8)", style="Pink.TButton", command=self._on_translate)
+        self.btn_translate.pack(side="right", padx=2)
 
         # Original Japanese Box
         orig_frame = tk.LabelFrame(self, text="Original Dialogue (Japanese)", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=fg_panel, padx=10, pady=6)
@@ -696,62 +799,57 @@ class TranslatorAssistantDialog(tk.Toplevel):
             while True:
                 msg = self.worker_queue.get_nowait()
                 kind = msg[0]
+                meta = msg[1]
+                if kind in ("fetch_all_result", "fetch_all_cancelled"):
+                    eng = msg[2]
+                    comp_widgets = vars(self).get("_comp_widgets", {})
+                    if eng not in comp_widgets:
+                        continue
+                    lbl_val, btn_use = comp_widgets[eng]
+                    if not lbl_val.winfo_exists() or not btn_use.winfo_exists():
+                        continue
+                    comp_seq = vars(self).get("_comp_seq")
+                    meta_seq = meta[4] if isinstance(meta, tuple) and len(meta) > 4 else None
+                    if comp_seq is not None and meta_seq != comp_seq:
+                        continue
+                    if kind == "fetch_all_cancelled":
+                        reason = msg[3] or "Cancelled — refresh required"
+                        lbl_val.config(text=reason, fg=self.app.theme.get("accent_yellow", "#f57c00"))
+                        btn_use.config(state="disabled")
+                        if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
+                            self.lbl_status.config(text="Fetch All cancelled. Refresh to try again.")
+                        continue
+                    if not self._request_current(meta):
+                        source = meta[6] if isinstance(meta, tuple) and len(meta) > 6 else None
+                        stale_txt = (
+                            "Refresh required (XUAT changed)"
+                            if source is not None
+                            else "Cancelled — refresh required"
+                        )
+                        lbl_val.config(text=stale_txt, fg=self.app.theme.get("accent_yellow", "#f57c00"))
+                        btn_use.config(state="disabled")
+                        continue
+                    _, _, eng, ok, val = msg
+                    source = meta[6]
+                    cue = source.cue if source else ""
+                    if ok:
+                        origin = f"[{source.row.category}] " if source and source.row else ""
+                        lbl_val.config(text=origin + val + cue, fg=best_contrast_fg(self.app.theme["bg_panel"]))
+                        btn_use.config(state="normal", command=lambda r=val, m=meta: self._use_comp_text(r, m))
+                    else:
+                        lbl_val.config(text=f"Failed ({val}){cue}", fg=self.app.theme.get("accent_yellow", "#f57c00"))
+                        btn_use.config(state="disabled")
+                    continue
+                if not self._request_current(meta):
+                    continue
+                source = meta[6]
+                cue = source.cue if source else ""
                 if kind == "translate_success":
-                    _, meta, res = msg
-                    file_p, doc_id, b_uid, src_hash, req_seq, eng = meta
-                    if (
-                        self.winfo_exists()
-                        and self.app.current_doc
-                        and id(self.app.current_doc) == doc_id
-                        and str(self.app.current_file_path or "") == file_p
-                        and req_seq == self._req_seq
-                    ):
-                        b_idx = self.app.current_box_idx
-                        if 0 <= b_idx < len(self.app.current_doc.boxes):
-                            curr_box = self.app.current_doc.boxes[b_idx]
-                            if (
-                                _resolve_get_box_uid()(curr_box) == b_uid
-                                and _resolve_hash_mtl_source()(curr_box.clean_text) == src_hash
-                            ):
-                                self.txt_trans.delete("1.0", tk.END)
-                                self.txt_trans.insert("1.0", res)
-                                self.lbl_status.config(text=f"✓ Translated via {eng}")
+                    self._use_comp_text(msg[2], meta)
+                    origin = source.row.category if source and source.row else meta[5]
+                    self.lbl_status.config(text=f"✓ Translated via {origin}{cue}")
                 elif kind == "translate_error":
-                    _, meta, err = msg
-                    file_p, doc_id, b_uid, src_hash, req_seq, eng = meta
-                    if (
-                        self.winfo_exists()
-                        and self.app.current_doc
-                        and id(self.app.current_doc) == doc_id
-                        and req_seq == self._req_seq
-                    ):
-                        self.lbl_status.config(text=f"❌ Translation failed: {err}")
-                elif kind == "fetch_all_result":
-                    _, meta, eng, ok, val = msg
-                    file_p, doc_id, b_uid, src_hash, req_seq = meta[:5]
-                    if (
-                        self.winfo_exists()
-                        and self.app.current_doc
-                        and id(self.app.current_doc) == doc_id
-                        and str(self.app.current_file_path or "") == file_p
-                        and req_seq == self._req_seq
-                    ):
-                        b_idx = self.app.current_box_idx
-                        if 0 <= b_idx < len(self.app.current_doc.boxes):
-                            curr_box = self.app.current_doc.boxes[b_idx]
-                            if (
-                                _resolve_get_box_uid()(curr_box) == b_uid
-                                and _resolve_hash_mtl_source()(curr_box.clean_text) == src_hash
-                            ):
-                                if eng in self._comp_widgets:
-                                    lbl_val, btn_use = self._comp_widgets[eng]
-                                    if lbl_val.winfo_exists() and btn_use.winfo_exists():
-                                        if ok:
-                                            fg_panel = best_contrast_fg(self.app.theme["bg_panel"])
-                                            lbl_val.config(text=val, fg=fg_panel)
-                                            btn_use.config(state="normal", command=lambda r=val: self._use_comp_text(r))
-                                        else:
-                                            lbl_val.config(text=f"Failed ({val})", fg=self.app.theme.get("accent_yellow", "#f57c00"))
+                    self.lbl_status.config(text=f"❌ Translation failed: {msg[2]}{cue}")
         except queue.Empty:
             pass
 
@@ -770,11 +868,35 @@ class TranslatorAssistantDialog(tk.Toplevel):
         if self.winfo_exists():
             self.destroy()
 
+    def _request_current(self, meta):
+        path, doc_id, uid, src_hash, seq, _, source = meta
+        doc = self.app.current_doc
+        i = self.app.current_box_idx
+        if (not doc or id(doc) != doc_id or path != str(self.app.current_file_path or "")
+                or seq != self._req_seq or not 0 <= i < len(doc.boxes)):
+            return False
+        box = doc.boxes[i]
+        if source and not source.current(self.app, box):
+            self.lbl_status.config(text="XUAT source changed. Translate again.")
+            return False
+        return _resolve_get_box_uid()(box) == uid and _resolve_hash_mtl_source()(box.clean_text) == src_hash
+
     def _on_engine_change(self, _event=None):
+        self._req_seq += 1
         self.app.mtl_config.active_engine = self.var_engine.get()
         self.lbl_status.config(text=f"Active engine set to: {self.var_engine.get()}")
 
     def refresh_box(self):
+        self._req_seq += 1
+        self._preview_source = None
+        for lbl_val, btn_use in vars(self).get("_comp_widgets", {}).values():
+            try:
+                if btn_use.winfo_exists():
+                    btn_use.config(state="disabled")
+                if lbl_val.winfo_exists() and lbl_val.cget("text") == "Fetching...":
+                    lbl_val.config(text="Cancelled — refresh required")
+            except tk.TclError:
+                pass
         if not self.winfo_exists():
             return
         doc = self.app.current_doc
@@ -819,39 +941,46 @@ class TranslatorAssistantDialog(tk.Toplevel):
             return
         box = doc.boxes[b_idx]
         text_to_tr = box.clean_text.strip()
-        if not text_to_tr:
-            return
-
         eng = self.var_engine.get()
         self.lbl_status.config(text=f"Translating via {eng}...")
 
         b_uid = _resolve_get_box_uid()(box)
         doc_id = id(doc)
         file_p = str(self.app.current_file_path or "")
-        src_hash = _resolve_hash_mtl_source()(text_to_tr)
+        src_hash = _resolve_hash_mtl_source()(box.clean_text)
         self._req_seq += 1
         req_seq = self._req_seq
-        meta = (file_p, doc_id, b_uid, src_hash, req_seq, eng)
-
-        q = self.worker_queue
-
-        def on_success(res: str):
-            q.put(("translate_success", meta, res))
-
-        def on_error(err: str):
-            q.put(("translate_error", meta, str(err)))
-
         cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
         cfg.active_engine = eng
 
-        _resolve_translate_async()(
-            text_to_tr,
-            cfg,
-            on_success=on_success,
-            on_error=on_error,
-            xuat_cache=getattr(self.app, "xuat_entries", None),
-        )
-        self._schedule_poll()
+        def proceed(sources):
+            if self.app.current_box_idx != b_idx or req_seq != self._req_seq:
+                return
+            source = sources.get(b_idx)
+            meta = (file_p, doc_id, b_uid, src_hash, req_seq, eng, source)
+            q = self.worker_queue
+
+            def on_success(res: str):
+                q.put(("translate_success", meta, res))
+
+            def on_error(err: str):
+                q.put(("translate_error", meta, str(err)))
+
+            if source and source.row and source.row.value:
+                on_success(source.row.value)
+            elif source and source.match.rows:
+                on_error("No resolved XUAT translation")
+            elif eng == xuat_cache.ENGINE:
+                on_error("No match in XUAT Cache")
+            elif not text_to_tr:
+                on_error("Empty dialogue")
+            else:
+                cfg.use_xuat_cache = False
+                _resolve_translate_async()(text_to_tr, cfg, on_success=on_success, on_error=on_error,
+                                           xuat_cache=None)
+            self._schedule_poll()
+
+        _prepare_sources(self, [b_idx], enabled=cfg.use_xuat_cache or eng == xuat_cache.ENGINE, proceed=proceed)
 
     def _on_fetch_all(self):
         doc = self.app.current_doc
@@ -861,66 +990,91 @@ class TranslatorAssistantDialog(tk.Toplevel):
         if b_idx < 0 or b_idx >= len(doc.boxes):
             return
         box = doc.boxes[b_idx]
-        text_to_tr = doc.boxes[b_idx].clean_text.strip()
-        if not text_to_tr:
-            return
-
-        if self.comp_frame.winfo_manager() != "pack":
-            if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists() and self.lbl_status.winfo_manager() == "pack":
-                self.comp_frame.pack(fill="x", padx=14, pady=4, before=self.lbl_status)
-            else:
-                self.comp_frame.pack(fill="x", padx=14, pady=4)
-
-        for w in self.comp_frame.winfo_children():
-            w.destroy()
-
-        t = self.app.theme
-        b_uid = _resolve_get_box_uid()(box)
-        doc_id = id(doc)
-        file_p = str(self.app.current_file_path or "")
-        src_hash = _resolve_hash_mtl_source()(text_to_tr)
+        text_to_tr = box.clean_text.strip()
         self._req_seq += 1
         req_seq = self._req_seq
 
-        self._comp_widgets.clear()
-        q = self.worker_queue
+        def proceed(sources):
+            if self.app.current_box_idx != b_idx or req_seq != self._req_seq:
+                return
+            source = sources.get(b_idx)
+            self.lbl_status.config(text="Comparing translations…")
+            if self.comp_frame.winfo_manager() != "pack":
+                if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists() and self.lbl_status.winfo_manager() == "pack":
+                    self.comp_frame.pack(fill="x", padx=14, pady=4, before=self.lbl_status)
+                else:
+                    self.comp_frame.pack(fill="x", padx=14, pady=4)
 
-        engines_to_query = ["Google", "DeepL", "Local / Sugoi", "LLM / OpenAI", "XUAT Cache"]
-        for eng in engines_to_query:
-            row = tk.Frame(self.comp_frame, bg=t["bg_panel"])
-            row.pack(fill="x", pady=1)
+            for w in self.comp_frame.winfo_children():
+                w.destroy()
 
-            lbl_name = tk.Label(row, text=f"[{eng}]:", font=("Segoe UI", 8, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], width=14, anchor="w")
-            lbl_name.pack(side="left")
+            t = self.app.theme
+            b_uid = _resolve_get_box_uid()(box)
+            doc_id = id(doc)
+            file_p = str(self.app.current_file_path or "")
+            src_hash = _resolve_hash_mtl_source()(box.clean_text)
+            self._comp_widgets.clear()
+            self._comp_seq = req_seq
+            q = self.worker_queue
 
-            lbl_val = tk.Label(row, text="Fetching...", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"], anchor="w")
-            lbl_val.pack(side="left", fill="x", expand=True)
+            engines_to_query = ["Google", "DeepL", "Local / Sugoi", "LLM / OpenAI", "XUAT Cache"]
+            for eng in engines_to_query:
+                row = tk.Frame(self.comp_frame, bg=t["bg_panel"])
+                row.pack(fill="x", pady=1)
 
-            btn_use = ttk.Button(row, text="Use", style="Small.TButton", width=4)
-            btn_use.pack(side="right")
-            btn_use.config(state="disabled")
+                lbl_name = tk.Label(row, text=f"[{eng}]:", font=("Segoe UI", 8, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], width=14, anchor="w")
+                lbl_name.pack(side="left")
 
-            self._comp_widgets[eng] = (lbl_val, btn_use)
+                lbl_val = tk.Label(row, text="Fetching...", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"], anchor="w")
+                lbl_val.pack(side="left", fill="x", expand=True)
 
-            meta = (file_p, doc_id, b_uid, src_hash, req_seq, eng)
+                btn_use = ttk.Button(row, text="Use", style="Small.TButton", width=4)
+                btn_use.pack(side="right")
+                btn_use.config(state="disabled")
 
-            def make_worker(engine_name=eng, request_meta=meta):
-                def worker():
-                    cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
-                    cfg.active_engine = engine_name
-                    engine = _resolve_mtl_engine()(cfg)
+                self._comp_widgets[eng] = (lbl_val, btn_use)
+
+                cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
+                cfg.active_engine = eng
+                decision = source if cfg.use_xuat_cache or eng == xuat_cache.ENGINE else None
+                meta = (file_p, doc_id, b_uid, src_hash, req_seq, eng, decision)
+                if decision and decision.match.rows:
+                    value = decision.row.value if decision.row else ""
+                    q.put(("fetch_all_result", meta, eng, bool(value), value or "Unresolved XUAT match"))
+                    continue
+                if eng == xuat_cache.ENGINE or not text_to_tr:
+                    q.put(("fetch_all_result", meta, eng, False, "No match" if eng == xuat_cache.ENGINE else "Empty dialogue"))
+                    continue
+
+                cfg.use_xuat_cache = False
+                token = vars(self.app).get("_xuat_index_cancel") if decision else None
+
+                def worker(config=cfg, request_meta=meta, cancelled=token):
+                    if cancelled and cancelled.is_set():
+                        q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
+                        return
                     try:
-                        res = engine.translate(text_to_tr, config=cfg, xuat_cache=getattr(self.app, "xuat_entries", None))
-                        q.put(("fetch_all_result", request_meta, engine_name, True, res))
+                        engine = _resolve_mtl_engine()(config)
+                        res = engine.translate(text_to_tr, config=config, xuat_cache=None)
+                        if cancelled and cancelled.is_set():
+                            q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
+                        else:
+                            q.put(("fetch_all_result", request_meta, config.active_engine, True, res))
                     except Exception as exc:
-                        q.put(("fetch_all_result", request_meta, engine_name, False, str(exc)))
+                        if cancelled and cancelled.is_set():
+                            q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
+                        else:
+                            q.put(("fetch_all_result", request_meta, config.active_engine, False, str(exc)))
 
                 threading.Thread(target=worker, daemon=True).start()
+            self._schedule_poll()
 
-            make_worker()
-        self._schedule_poll()
+        _prepare_sources(self, [b_idx], enabled=True, proceed=proceed)
 
-    def _use_comp_text(self, text: str):
+    def _use_comp_text(self, text: str, meta):
+        if not self._request_current(meta):
+            return
+        self._preview_source = meta[6]
         self.txt_trans.delete("1.0", tk.END)
         self.txt_trans.insert("1.0", text)
 
@@ -935,14 +1089,19 @@ class TranslatorAssistantDialog(tk.Toplevel):
             self.app.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
             return False
 
-        new_text = self.txt_trans.get("1.0", "end-1c")
+        self.app._flush_quick_edit_session(sync_from_widget=False)
+        if self.app.current_doc is not doc or self.app.current_box_idx != b_idx:
+            return False
         old_box = doc.boxes[b_idx]
+        if self._preview_source and not self._preview_source.current(self.app, old_box):
+            self.lbl_status.config(text="XUAT source changed. Translate again before applying.")
+            return False
+        new_text = self.txt_trans.get("1.0", "end-1c")
         old_sp = old_box.speaker
         old_tx = old_box.clean_text
         box_uid = old_box.uid
 
         try:
-            self.app._flush_quick_edit_session(sync_from_widget=False)
             doc.inject_box(b_idx, old_sp, new_text)
         except Exception as e:
             self.app.logger.exception(f"Failed to apply translation to box {b_idx}:", e)
@@ -999,6 +1158,7 @@ class BatchTranslateDialog(tk.Toplevel):
 
         fg_panel = best_contrast_fg(t["bg_panel"])
 
+        self._cache_skipped = self._cache_stale = self._cache_fallbacks = 0
         self._cancelled = False
         self._is_running = False
         self._batch_open: bool = False
@@ -1101,6 +1261,7 @@ class BatchTranslateDialog(tk.Toplevel):
     def _on_close(self):
         if self._is_running:
             self._cancelled = True
+            self._worker_cancel.set()
             self._close_requested = True
             try:
                 self.withdraw()
@@ -1121,6 +1282,8 @@ class BatchTranslateDialog(tk.Toplevel):
             self.destroy()
 
     def destroy(self) -> None:
+        if "_worker_cancel" in vars(self):
+            self._worker_cancel.set()
         self._cancelled = True
         self._is_running = False
         self._end_undo_batch()
@@ -1140,6 +1303,8 @@ class BatchTranslateDialog(tk.Toplevel):
             pass
 
     def _start_batch(self):
+        if self._is_running or vars(self).get("_refresh_owner"):
+            return
         doc = self.app.current_doc
         if not doc or not doc.boxes:
             messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
@@ -1170,6 +1335,37 @@ class BatchTranslateDialog(tk.Toplevel):
             messagebox.showinfo("Batch Complete", msg)
             return
 
+        cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
+        cfg.active_engine = self.var_engine.get()
+        cache_only = cfg.active_engine == xuat_cache.ENGINE
+        _prepare_sources(self, targets, enabled=cfg.use_xuat_cache or cache_only,
+                         proceed=lambda sources: self._begin_batch(doc, targets, skipped_locked, cfg, sources))
+
+    def _begin_batch(self, doc, targets, skipped_locked, cfg, sources):
+        if self._is_running or cfg.active_engine != self.var_engine.get():
+            self.lbl_status.config(text="Engine changed. Start the batch again.")
+            return
+        cache_only = cfg.active_engine == xuat_cache.ENGINE
+        cfg.use_xuat_cache = False
+        generation = vars(self.app).get("_xuat_index_cancel") if sources else None
+        # Unresolved rows must never fall through to an external service.
+        eligible = []
+        for i in targets:
+            if self.app.is_box_locked(i):
+                skipped_locked += 1
+                continue
+            source = sources.get(i)
+            if source and source.row and source.row.value:
+                eligible.append(i)
+            elif not cache_only and not (source and source.match.rows):
+                eligible.append(i)
+        self._cache_skipped = len(targets) - len(eligible)
+        self._cache_fallbacks = sum(not src.match.registered for src in sources.values())
+        self._cache_stale = 0
+        if not eligible:
+            self.lbl_status.config(text="No resolved XUAT translations. Nothing applied.")
+            return
+        targets = eligible
         self._cancelled = False
         self._is_running = True
         self._close_requested = False
@@ -1183,11 +1379,8 @@ class BatchTranslateDialog(tk.Toplevel):
             except queue.Empty:
                 break
 
-        cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
-        cfg.active_engine = self.var_engine.get()
         delay = float(self.var_delay.get())
         engine = _resolve_mtl_engine()(cfg)
-        xuat_cache = getattr(self.app, "xuat_entries", None)
 
         # Snapshot target document identity & box provenance on UI thread (Rule 15 / MAP-017)
         target_doc = doc
@@ -1208,6 +1401,7 @@ class BatchTranslateDialog(tk.Toplevel):
                 doc.boxes[b_idx].speaker,
                 doc.boxes[b_idx].clean_text,
                 _resolve_hash_mtl_source()(doc.boxes[b_idx].clean_text),
+                sources.get(b_idx),
             )
             for b_idx in targets
         ]
@@ -1218,20 +1412,23 @@ class BatchTranslateDialog(tk.Toplevel):
             file_path=str(target_file_path or ""),
         )
         self._batch_open = True
+        cancel = self._worker_cancel = threading.Event()
+        out_queue = self.worker_queue
 
         def worker():
             translated_count = 0
             try:
-                for step, (b_idx, box_uid, spk, raw_text, pre_src_hash) in enumerate(target_inputs):
-                    if self._cancelled:
+                for step, (b_idx, box_uid, spk, raw_text, pre_src_hash, source) in enumerate(target_inputs):
+                    if cancel.is_set() or (generation and generation.is_set()):
                         break
                     raw_clean = raw_text.strip()
-                    if not raw_clean:
+                    cached = source.row if source else None
+                    if not raw_clean and not cached:
                         continue
                     try:
-                        res = engine.translate(raw_clean, config=cfg, xuat_cache=xuat_cache)
+                        res = cached.value if cached else engine.translate(raw_clean, config=cfg, xuat_cache=None)
                         translated_count += 1
-                        self.worker_queue.put((
+                        out_queue.put((
                             "progress",
                             step + 1,
                             b_idx,
@@ -1242,14 +1439,15 @@ class BatchTranslateDialog(tk.Toplevel):
                             doc_obj_id,
                             box_uid,
                             pre_src_hash,
+                            source,
                         ))
                     except Exception as exc:
-                        self.worker_queue.put(("error", step + 1, b_idx, str(exc)))
+                        out_queue.put(("error", step + 1, b_idx, str(exc)))
 
-                    if delay > 0 and step < len(target_inputs) - 1:
-                        time.sleep(delay)
+                    if not cached and delay > 0 and step < len(target_inputs) - 1:
+                        cancel.wait(delay)
             finally:
-                self.worker_queue.put(("done", translated_count, skipped_locked))
+                out_queue.put(("done", translated_count, skipped_locked))
 
         threading.Thread(target=worker, daemon=True).start()
         self._schedule_poll()
@@ -1280,6 +1478,7 @@ class BatchTranslateDialog(tk.Toplevel):
                         if not self._aborted_doc_mismatch:
                             self._aborted_doc_mismatch = True
                             self._cancelled = True
+                            self._worker_cancel.set()
                             if logger is not None:
                                 logger.warning(
                                     "MTL",
@@ -1317,7 +1516,19 @@ class BatchTranslateDialog(tk.Toplevel):
                     if self.app.is_box_locked(resolved_idx):
                         continue
 
+                    source = msg[10] if len(msg) > 10 else None
+                    if self._cancelled:
+                        continue
+                    if hasattr(self.app, "_flush_quick_edit_session"):
+                        self.app._flush_quick_edit_session(sync_from_widget=False)
+                    if not self._is_target_doc_active(msg_norm_path, msg_doc_id) or resolved_idx >= len(doc.boxes):
+                        continue
                     target_box = doc.boxes[resolved_idx]
+                    if box_uid is not None and _resolve_get_box_uid()(target_box) != box_uid:
+                        continue
+                    if source and not source.current(self.app, target_box):
+                        self._cache_stale += 1
+                        continue
                     if _resolve_hash_mtl_source()(target_box.clean_text) != pre_src_hash:
                         if logger is not None:
                             logger.warning(
@@ -1335,8 +1546,6 @@ class BatchTranslateDialog(tk.Toplevel):
                         else None
                     )
                     try:
-                        if hasattr(self.app, "_flush_quick_edit_session"):
-                            self.app._flush_quick_edit_session(sync_from_widget=False)
                         doc.inject_box(resolved_idx, live_spk, new_tx)
                         post_idx = resolved_idx
                         if box_uid is not None:
@@ -1439,6 +1648,10 @@ class BatchTranslateDialog(tk.Toplevel):
                     if final_skipped > 0:
                         stat_txt += f" ({final_skipped} locked boxes preserved)"
                         toast_txt += f" ({final_skipped} locked boxes preserved)"
+                    if self._cache_skipped or self._cache_stale:
+                        stat_txt += f" XUAT skipped {self._cache_skipped} unresolved, {self._cache_stale} stale."
+                    if self._cache_fallbacks:
+                        stat_txt += f" Current text used for {self._cache_fallbacks}."
                     self.lbl_status.config(text=stat_txt)
                     self.app.show_toast(toast_txt)
         elif self._is_running or self._close_requested:
