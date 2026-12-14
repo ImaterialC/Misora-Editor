@@ -733,6 +733,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         # Background MTL worker queue and request sequencing (Rule 15 / BUG-27)
         self._mtl_queue: queue.Queue = queue.Queue()
         self._mtl_request_seq: int = 0
+        self._mtl_min_request_seq: int = 0
         self._mtl_pending: int = 0
         self._latest_applied_mtl_seq: Dict[Any, int] = {}
         self._mtl_poll_job: Optional[str] = None
@@ -12729,14 +12730,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
                     # Identity guard 3: Re-verify source text has not changed in flight
                     target_box = self.current_doc.boxes[found_idx]
-                    from ui.xuat_cache import external_gated, external_miss_decision, lookup, usable
+                    from ui.xuat_cache import external_gated, lookup, usable
                     if len(req_meta) > 5:
                         if (not usable(self) or req_seq != self._mtl_request_seq
                                 or req_meta[5:] != (self._xuat_index_seq, lookup(self, target_box))):
                             continue
-                    elif external_gated(self) and engine_name != "XUAT Cache":
-                        if external_miss_decision(self, target_box) is None:
-                            continue
+                    elif external_gated(self):
+                        continue
                     curr_hash = _hash_mtl_source(target_box.clean_text)
                     if curr_hash != src_hash:
                         self.logger.info("MTL", f"Discarded stale MTL result: source text for box {found_idx + 1} changed in flight")
@@ -12748,7 +12748,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         continue
 
                     # Identity guard 5: Re-verify monotonic request sequence
-                    latest_seq = self._latest_applied_mtl_seq.get(b_uid, 0)
+                    min_seq = vars(self).get("_mtl_min_request_seq", 0) if hasattr(self, "__dict__") else 0
+                    latest_seq = max(self._latest_applied_mtl_seq.get(b_uid, 0), min_seq)
                     if req_seq < latest_seq:
                         self.logger.info("MTL", f"Discarded superseded MTL seq {req_seq} < {latest_seq} for box {b_uid}")
                         continue
@@ -12802,8 +12803,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         _, req_meta, err_str = msg
                         engine_name = self.mtl_config.active_engine
                     file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
+                    from ui.xuat_cache import external_gated
+                    min_seq = vars(self).get("_mtl_min_request_seq", 0) if hasattr(self, "__dict__") else 0
                     if (req_seq != self._mtl_request_seq
-                            or (len(req_meta) > 5 and req_meta[5] != self._xuat_index_seq)):
+                            or req_seq < min_seq
+                            or (len(req_meta) > 5 and req_meta[5] != self._xuat_index_seq)
+                            or (len(req_meta) <= 5 and external_gated(self))):
                         continue
                     if self.current_doc and id(self.current_doc) == doc_id:
                         self.logger.error("MTL", f"Translation failed via {engine_name}: {err_str}")

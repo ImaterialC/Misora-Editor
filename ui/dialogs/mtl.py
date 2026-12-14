@@ -391,6 +391,14 @@ class MTLSettingsDialog(tk.Toplevel):
         prev_use_xuat = bool(getattr(self.app.mtl_config, "use_xuat_cache", False))
         self.app.mtl_config = self._get_draft_config()
         if not prev_use_xuat and self.app.mtl_config.use_xuat_cache:
+            cur_seq = (
+                vars(self.app).get("_mtl_request_seq")
+                if hasattr(self.app, "__dict__")
+                else getattr(self.app, "_mtl_request_seq", None)
+            )
+            if isinstance(cur_seq, int) and not isinstance(cur_seq, bool):
+                self.app._mtl_request_seq = cur_seq + 1
+                self.app._mtl_min_request_seq = self.app._mtl_request_seq
             xuat_cache.invalidate_external(self.app)
         if prev_engine != self.app.mtl_config.active_engine and hasattr(self.app, "_cancel_mtl_all_batch"):
             self.app._cancel_mtl_all_batch()

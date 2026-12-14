@@ -1147,6 +1147,85 @@ class TestProvenance(unittest.TestCase):
         self.assertEqual(dead_lbl.configs, [])
         self.assertEqual(dead_btn.state, "normal")
 
+    def test_f8_pre_toggle_response_rejected_after_xuat_enable_and_settings_save(self):
+        from ui.dialogs.mtl import MTLSettingsDialog
+
+        app = self._host()
+        app.logger = Mock()
+        app._latest_applied_mtl_seq = {}
+        app._track_modified_box_uid = Mock()
+        app._save_user_prefs = Mock()
+        app.mtl_config = MTLConfig(active_engine="Google", use_xuat_cache=False)
+        self.file.write_text("別=Other\n", encoding="utf8")
+
+        app._refresh_xuat_index_async()
+        self._drain(app)
+        self.assertTrue(xuat_cache.usable(app))
+        self.assertIsNotNone(xuat_cache.external_miss_decision(app, app.current_doc.boxes[0]))
+
+        dispatched = []
+
+        def capture_async(_text, cfg, on_success=None, on_error=None, **_kwargs):
+            dispatched.append((cfg, on_success, on_error))
+
+        with patch.object(misora, "translate_async", side_effect=capture_async):
+            # 1. Delayed F8 response dispatched under use_xuat_cache=False carries no XUAT provenance.
+            app.on_translate_current_box()
+            self.assertEqual(len(dispatched), 1)
+            self.assertFalse(dispatched[0][0].use_xuat_cache)
+            app.mtl_config.use_xuat_cache = True
+            dispatched[0][1]("PreToggleDirect")
+            app._poll_mtl_queue()
+            self.assertEqual(app.current_doc.boxes[0].clean_text, "Edited")
+            self.assertEqual(app._mtl_pending, 0)
+            self.assertEqual(app._latest_applied_mtl_seq, {})
+            self.assertFalse(app.undo_journal.can_undo())
+
+            # 2. MTLSettingsDialog._on_save() on False -> True invalidates outstanding F8 sequences.
+            app.mtl_config.use_xuat_cache = False
+            app.on_translate_current_box()
+            self.assertEqual(len(dispatched), 2)
+            seq_before = app._mtl_request_seq
+
+            dlg = MTLSettingsDialog.__new__(MTLSettingsDialog)
+            dlg.app = app
+            dlg._get_draft_config = lambda: MTLConfig(active_engine="Google", use_xuat_cache=True)
+            dlg._cleanup_and_close = Mock()
+            with patch("ui.dialogs.mtl.messagebox.showinfo"):
+                dlg._on_save()
+
+            self.assertGreater(app._mtl_request_seq, seq_before)
+            dispatched[1][1]("PreToggleSaved")
+            app._poll_mtl_queue()
+            self.assertEqual(app.current_doc.boxes[0].clean_text, "Edited")
+            self.assertEqual(app._latest_applied_mtl_seq, {})
+            self.assertFalse(app.undo_journal.can_undo())
+
+            # Even if toggled back False after _on_save(), the invalidated sequence stays rejected.
+            app.mtl_config.use_xuat_cache = False
+            dispatched[1][1]("PreToggleSavedReverted")
+            dispatched[1][2]("PreToggleErr")
+            app._poll_mtl_queue()
+            self.assertEqual(app.current_doc.boxes[0].clean_text, "Edited")
+            self.assertFalse(app.undo_journal.can_undo())
+            self.assertFalse(any("PreToggleErr" in t for t in app.toasts))
+
+            # 3. Post-toggle F8 requests (both gated with provenance and ungated) still apply cleanly.
+            app.mtl_config.use_xuat_cache = True
+            app.on_translate_current_box()
+            self._drain(app)
+            self.assertEqual(len(dispatched), 3)
+            dispatched[2][1]("PostToggleGated")
+            app._poll_mtl_queue()
+            self.assertEqual(app.current_doc.boxes[0].clean_text, "PostToggleGated")
+
+            app.mtl_config.use_xuat_cache = False
+            app.on_translate_current_box()
+            self.assertEqual(len(dispatched), 4)
+            dispatched[3][1]("PostToggleUngated")
+            app._poll_mtl_queue()
+            self.assertEqual(app.current_doc.boxes[0].clean_text, "PostToggleUngated")
+
 
 if __name__ == "__main__":
     unittest.main()
