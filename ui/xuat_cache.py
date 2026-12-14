@@ -1,11 +1,14 @@
 """UI-thread XUAT cache presentation and conflict review. No document mutations."""
 from __future__ import annotations
 
+import queue
+import threading
 import tkinter as tk
 from tkinter import ttk
 
-from core.xuat_index import ACTIVE, ARCHIVE, BACKUP, ConflictChoices, match_box
-from core.text_encoding import detect_encoding_and_decode, split_lines_preserve_eol
+from assets.icon import apply_window_icon
+from core.xuat_index import ACTIVE, ARCHIVE, BACKUP, CacheState, ConflictChoices, match_box, read_indexed_source
+from core.text_encoding import split_lines_preserve_eol
 from ui.legacy_seam import resolve_legacy_callable
 from ui.widgets import create_tooltip
 
@@ -45,12 +48,18 @@ def _selection(app, match):
     return None
 
 
+def usable(app):
+    snapshot = app.xuat_entries
+    return (snapshot is not None and not app._xuat_loading and snapshot.complete
+            and vars(app).get("_xuat_state", snapshot.state) in
+            (CacheState.READY_EMPTY, CacheState.READY_WITH_DATA)
+            and snapshot.sources == app._cache_sources()
+            and ("_xuat_build_candidates" not in vars(app)
+                 or app._xuat_build_candidates == app._xuat_candidates()))
+
+
 def valid(app, box):
-    if app._xuat_loading or app.xuat_entries is None:
-        return False
-    if app._cache_sources() != app.xuat_entries.sources:
-        return False
-    return _selection(app, lookup(app, box)) is not None
+    return usable(app) and _selection(app, lookup(app, box)) is not None
 
 
 def sync_card(app):
@@ -60,13 +69,20 @@ def sync_card(app):
     active = app._get_mtl_drawer_active_box()
     match = lookup(app, active[1]) if active else None
     row = None
-    if match:
+    if match and usable(app):
         row = _selection(app, match) or match.preferred
     conflict = bool(match and match.conflict and not row)
     text, bg, fg = PILLS[row.category if row else None]
     text = text or row.file_path.name
     hint = _describe(row) if row else "No matching translation"
-    if conflict:
+    if app._xuat_loading:
+        text, hint = "Checking sources", "Waiting for the current XUAT scan."
+    elif app.xuat_entries is not None and app.xuat_entries.problem:
+        text = "Scan incomplete"
+        hint = f"{app.xuat_entries.problem}. Inspect available rows or fix the source and refresh."
+    elif not usable(app):
+        text, hint = "Refresh required", "Check enabled XUAT sources before applying."
+    elif conflict:
         text = "Review conflicts"
         hint = "Click to review all conflicting translations and their sources."
     if match and not match.registered:
@@ -89,7 +105,7 @@ def sync_card(app):
 
 
 def card_valid(app, box, card):
-    if not card.get("source") or app._xuat_loading or app.xuat_entries is None:
+    if not card.get("source") or not usable(app):
         return False
     match = lookup(app, box)
     return (app._cache_sources() == app.xuat_entries.sources
@@ -104,25 +120,53 @@ def _open_file(app):
         app.show_toast("Refresh XUAT Cache to check this source.")
         return
     row = card["source"]
-    try:
-        path = row.file_path
-        if path.resolve(strict=True) != path.absolute():
-            raise ValueError("Source path changed")
-        raw = path.read_bytes()
-        import hashlib
-        snapshot = app.xuat_entries
-        index = {ACTIVE: snapshot.game, BACKUP: snapshot.backup, ARCHIVE: snapshot.archive}[row.category]
-        if hashlib.sha256(raw).hexdigest() != index.file_fingerprints[path]:
-            raise ValueError("Source changed")
-        lines = split_lines_preserve_eol(detect_encoding_and_decode(raw).text)
-    except (OSError, ValueError, RuntimeError) as exc:
-        app.show_toast(f"{exc}. Refresh XUAT Cache.")
-        return
+    snapshot = app.xuat_entries
+    seq = app._xuat_index_seq
+    index = snapshot.enabled[row.category]
+    result = queue.SimpleQueue()
+
+    def read():
+        try:
+            result.put((split_lines_preserve_eol(read_indexed_source(index, row)), None))
+        except Exception as exc:
+            result.put((None, str(exc)))
+
+    def display():
+        app._xuat_view_poll = None
+        if getattr(app, "_destroyed", False) or seq != app._xuat_index_seq:
+            return
+        try:
+            lines, error = result.get_nowait()
+        except queue.Empty:
+            app._xuat_view_poll = app.after(30, display)
+            return
+        current = app._get_mtl_drawer_active_box()
+        if error:
+            app.show_toast(f"{error}. Refresh XUAT Cache.")
+        elif current and card.get("source") == row and card_valid(app, current[1], card):
+            _viewer(app, row, lines)
+
+    if vars(app).get("_xuat_view_poll"):
+        app.after_cancel(app._xuat_view_poll)
+    threading.Thread(target=read, daemon=True).start()
+    display()
+
+
+def _style_window(win, app):
+    win.configure(bg=app.theme["bg_panel"])
+    apply_window_icon(win)
+    return dict(background=app.theme["bg_editor"], foreground=app.theme["fg_text"],
+                insertbackground=app.theme["fg_text"])
+
+
+def _viewer(app, row, lines):
+    path = row.file_path
     win = tk.Toplevel(app)
+    colors = _style_window(win, app)
     win.title(f"{path.name} · Read only")
     win.transient(app)
     ttk.Label(win, text=_describe(row), padding=10).pack(anchor="w")
-    view = tk.Text(win, width=92, height=24, wrap="none")
+    view = tk.Text(win, width=92, height=24, wrap="none", **colors)
     for axis in ("x", "y"):
         bar = ttk.Scrollbar(win, orient="horizontal" if axis == "x" else "vertical",
                             command=getattr(view, axis + "view"))
@@ -164,10 +208,12 @@ class Review(tk.Toplevel):
     def __init__(self, parent, items):
         super().__init__(parent)
         self.transient(parent)
+        colors = _style_window(self, getattr(parent, "app", parent))
         self.title("Review XUAT translations")
         self.geometry("780x520")
         self.minsize(620, 450)
         self.items = items
+        self.read_only = any(match.problem for _, match in items)
         self.choices = ConflictChoices()
         self.accepted = False
         self.pos = self.start = 0
@@ -179,8 +225,11 @@ class Review(tk.Toplevel):
         nav.pack(side="bottom", fill="x")
         for name, delta in (("Previous box", -1), ("Next box", 1)):
             ttk.Button(nav, text=name, command=lambda d=delta: self.move(d)).pack(side="left", padx=2)
-        ttk.Button(nav, text="Done", command=self.finish).pack(side="right", padx=3)
-        ttk.Button(nav, text="Cancel", command=self.destroy).pack(side="right")
+        if self.read_only:
+            ttk.Button(nav, text="Close", command=self.destroy).pack(side="right")
+        else:
+            ttk.Button(nav, text="Done", command=self.finish).pack(side="right", padx=3)
+            ttk.Button(nav, text="Cancel", command=self.destroy).pack(side="right")
         tools = ttk.Frame(self, padding=(14, 6))
         tools.pack(side="bottom", fill="x")
         self.one = ttk.Button(tools, text="Choose for this box", command=lambda: self.pick(False))
@@ -190,7 +239,7 @@ class Review(tk.Toplevel):
         for label, delta in (("Next rows", 1), ("Prev rows", -1)):
             ttk.Button(tools, text=label, command=lambda d=delta: self.move(0, d)).pack(side="right")
         self.detail = tk.Text(self, height=5, wrap="word", padx=8, pady=6, relief="flat",
-                              background="#F1F5F9", foreground="#243447", font=("Segoe UI", 9))
+                              **colors, font=("Segoe UI", 9))
         self.detail.pack(side="bottom", fill="x", padx=14)
         self.grid_rows = ttk.Treeview(self, columns=("value", "category", "location"),
                                       show="headings", selectmode="browse", height=self.PAGE)
@@ -214,6 +263,8 @@ class Review(tk.Toplevel):
         self.header.configure(text=f"Box {number}    ·    {self.pos+1} of {len(self.items)}    ·    "
                               f"Rows {self.start+1}–{min(len(rows), self.start+self.PAGE)} of {len(rows)}"
                               + ("    ✓ Chosen" if chosen else "    ·    Unresolved"))
+        if self.match.problem:
+            self.header.configure(text=f"Read only · {self.match.problem} · Box {number}", wraplength=710)
         self.key.configure(text=("Registered JP" if self.match.registered else "Current text *") +
                            "   " + self.match.key.replace("\n", " ")[:80])
         self.grid_rows.delete(*self.grid_rows.get_children())
@@ -224,14 +275,18 @@ class Review(tk.Toplevel):
 
     def preview(self, _event=None):
         selected = self.grid_rows.selection()
-        self.one.configure(state="normal" if selected else "disabled")
-        self.group.configure(state="normal" if selected and self.match.registered and len(self.items)>1
+        can_choose = selected and not self.read_only
+        self.one.configure(state="normal" if can_choose else "disabled")
+        self.group.configure(state="normal" if can_choose and self.match.registered and len(self.items)>1
                              else "disabled")
         self.detail.configure(state="normal")
         self.detail.delete("1.0", "end")
         if selected:
             row = self.match.rows[int(selected[0])]
             self.detail.insert("1.0", _describe(row) + "\n" + row.value)
+        elif self.read_only:
+            self.detail.insert("1.0", "Incomplete scan. Inspect available sources only. "
+                               "Fix or disable the failed source, then refresh before applying.")
         else:
             self.detail.insert("1.0", "Select a source to see its full path and translation. "
                                "Done skips unresolved boxes. Individual choices override group choices.")
@@ -239,7 +294,7 @@ class Review(tk.Toplevel):
 
     def pick(self, group):
         selected = self.grid_rows.selection()
-        if selected:
+        if selected and not self.read_only:
             self.choices.choose(self.match, self.match.rows[int(selected[0])], group)
             self.move(0)
 
@@ -257,10 +312,41 @@ def review_matches(parent, items, *, inspect=False):
     review = Review(parent, conflicts)
     try:
         parent.wait_window(review)
+    except tk.TclError:
+        return None
     finally:
-        if previous is not None and previous.winfo_exists() and not parent.grab_current():
-            previous.grab_set()
+        try:
+            if previous is not None and previous.winfo_exists() and not parent.grab_current():
+                previous.grab_set()
+        except tk.TclError:
+            # A nested event loop can destroy the dialog, its owner or Tcl itself.
+            pass
     return review.choices if review.accepted else None
+
+
+def refresh_engines(app, engines, bypass_cache):
+    active = app._get_mtl_drawer_active_box()
+    if not active or not engines:
+        return
+    if not app.mtl_config.use_xuat_cache:
+        for eng in engines:
+            app._dispatch_mtl_drawer_engine(eng, bypass_cache=bypass_cache)
+        return
+
+    def ready(status, message, decisions):
+        if getattr(app, "_destroyed", False) or app._get_mtl_drawer_active_box() != active:
+            return
+        if status != "success":
+            app.show_toast(message)
+            return
+        if decisions[active[0]][0].rows:
+            app.show_toast("XUAT matched. Review the source in the XUAT Cache card.")
+            return
+        for eng in engines:
+            if eng != ENGINE:
+                app._dispatch_mtl_drawer_engine(eng, bypass_cache=bypass_cache)
+
+    refresh(app, [active], on_terminal=ready)
 
 
 def refresh_dialogue(app, inspect=False):
@@ -268,55 +354,108 @@ def refresh_dialogue(app, inspect=False):
     refresh(app, [active] if active else [], inspect=inspect)
 
 
-def refresh(app, targets, *, batch=None, inspect=False, callback=None):
-    """Bind requests before starting the worker and recheck after modal event loops."""
-    doc = app.current_doc
-    path = app.current_file_path
+def refresh(app, targets, *, batch=None, inspect=False, parent=None, on_terminal=None):
+    """One generation, one terminal notification. Legacy dialogs own their own results."""
+    doc, path = app.current_doc, app.current_file_path
     pending = [(i, _uid(box), box.clean_text) for i, box in targets]
+    finished = False
+    generation = None
 
-    def ready(_index, error):
-        if error or not doc or doc is not app.current_doc or path != app.current_file_path:
+    def finish(status, message, decisions=None):
+        nonlocal finished
+        if finished:
+            return
+        finished = True
+        if on_terminal:
+            on_terminal(status, message, decisions or {})
+        elif status != "success" and not getattr(app, "_destroyed", False):
+            app.show_toast(message)
+
+    def superseded():
+        finish("superseded", "XUAT request superseded. Refresh to retry.")
+
+    def resolve(error):
+        if finished:
+            return
+        if generation is not None and generation != app._xuat_index_seq:
+            superseded()
+            return
+        if error:
+            finish("cancelled" if error == "Refresh cancelled" else "failed", f"XUAT: {error}")
             return
         seq = app._xuat_index_seq
+        snapshot = app.xuat_entries
 
         def current():
-            return (not getattr(app, '_destroyed', False) and doc is app.current_doc and path == app.current_file_path
-                    and seq == app._xuat_index_seq and (batch is None or batch == app._mtl_all_batch_gen))
+            return (not finished and not getattr(app, "_destroyed", False)
+                    and (parent is None or parent.winfo_exists())
+                    and doc is app.current_doc and path == app.current_file_path
+                    and seq == app._xuat_index_seq and snapshot is app.xuat_entries
+                    and (batch is None or batch == app._mtl_all_batch_gen)
+                    and all(doc and 0 <= i < len(doc.boxes) and uid is not None
+                            and uid == _uid(doc.boxes[i]) and text == doc.boxes[i].clean_text
+                            for i, uid, text in pending))
 
-        items = []
-        for i, uid, text in pending:
-            if i >= len(doc.boxes) or uid is None:
-                continue
-            box = doc.boxes[i]
-            if uid == _uid(box) and text == box.clean_text:
-                items.append((i+1, lookup(app, box)))
         if not current():
+            superseded()
             return
-        choices = review_matches(app, items, inspect=inspect)
-        if not current():
+        if snapshot is None:
+            finish("failed", "XUAT discovery did not return a snapshot.")
+            return
+        items = [(i + 1, lookup(app, doc.boxes[i])) for i, _, _ in pending]
+        if not usable(app):
+            if snapshot.problem and (inspect or parent is not None):
+                review_matches(parent or app, items, inspect=True)
+            if not current():
+                superseded()
+                return
+            finish("failed", f"XUAT incomplete: {snapshot.problem or 'settings changed'}. Refresh to retry.")
+            return
+        if inspect:
+            choices = review_matches(parent or app, items, inspect=True)
+        else:
+            choices = review_matches(parent or app, items)
+        if (not current() or not usable(app)
+                or any(lookup(app, doc.boxes[n-1]) != match for n, match in items)):
+            superseded()
             return
         if choices is None:
-            if callback and len(items) == 1:
-                callback(items[0][1], None)
+            finish("cancelled", "XUAT review cancelled.")
             return
-        for number, match in items:
-            idx = number - 1
-            if idx >= len(doc.boxes) or lookup(app, doc.boxes[idx]) != match:
-                continue
-            ctx = app._mtl_all_ctx_key(match.uid, ENGINE)
-            row = choices.selected(match)
-            app._xuat_choices.pop(ctx, None)
-            app._mtl_all_results.pop(ctx, None)
-            if row:
-                app._xuat_choices[ctx] = (app._xuat_revision, batch, match, row)
-                app._mtl_all_results[ctx] = row.value
-            app._mtl_all_statuses[ctx] = "ready" if row else "error" if match.conflict else "empty"
-            if match.conflict and not row:
-                app._mtl_all_errors[ctx] = "Unresolved XUAT conflict"
-            if callback:
-                callback(match, row)
-        sync_card(app)
-        if app._mtl_drawer_mode == "all_script" and app.var_mtl_all_engine.get() == ENGINE:
-            app._refresh_mtl_all_script_view(preserve_scroll=True)
 
-    app._refresh_xuat_index_async(on_ready=ready)
+        decisions = {n-1: (match, choices.selected(match)) for n, match in items}
+        if parent is None:
+            _publish_choices(app, decisions, batch)
+        finish("success", "", decisions)
+
+    def ready(_index, error):
+        try:
+            resolve(error)
+        except Exception as exc:
+            if finished:
+                raise
+            finish("failed", f"XUAT refresh failed: {exc}")
+
+    try:
+        generation = app._refresh_xuat_index_async(on_ready=ready, on_superseded=superseded)
+    except Exception as exc:
+        if finished:
+            raise
+        finish("failed", f"XUAT discovery failed: {exc}")
+
+
+def _publish_choices(app, decisions, batch):
+    for match, row in decisions.values():
+        ctx = app._mtl_all_ctx_key(match.uid, ENGINE)
+        app._xuat_choices.pop(ctx, None)
+        app._mtl_all_results.pop(ctx, None)
+        app._mtl_all_errors.pop(ctx, None)
+        if row:
+            app._xuat_choices[ctx] = (app._xuat_revision, batch, match, row)
+            app._mtl_all_results[ctx] = row.value
+        app._mtl_all_statuses[ctx] = "ready" if row else "error" if match.conflict else "empty"
+        if match.conflict and not row:
+            app._mtl_all_errors[ctx] = "Unresolved XUAT conflict"
+    sync_card(app)
+    if app._mtl_drawer_mode == "all_script" and app.var_mtl_all_engine.get() == ENGINE:
+        app._refresh_mtl_all_script_view(preserve_scroll=True)

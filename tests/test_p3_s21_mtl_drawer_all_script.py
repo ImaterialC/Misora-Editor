@@ -69,6 +69,8 @@ class S21TestBase(unittest.TestCase):
         self.app._test_bypass_dialogs = True
         self.app.withdraw()
         self.app.backup_folder = str(self.tmp_dir / "backups")
+        self.app.xuat_search_roots = [self.tmp_dir]
+        self.app.xuat_archive_dir = self.tmp_dir / "archive"
 
     def tearDown(self):
         try:

@@ -15,7 +15,8 @@ import misora
 from core.story_ast import Record, StoryDocument
 from core.xuat_cleanup import _build_archive_header
 from core.text_encoding import detect_encoding_and_decode
-from ui.xuat_cache import Review, ENGINE
+from core.xuat_index import CacheSnapshot, CacheSources, ScanHealth, build_xuat_index, read_indexed_source
+from ui.xuat_cache import Review, ENGINE, review_matches, lookup, card_valid
 
 
 def capture(top, name, widget=None):
@@ -67,13 +68,97 @@ def capture(top, name, widget=None):
 
 @unittest.skipUnless(sys.platform == "win32", "Windows live Tk")
 class TestCacheTk(unittest.TestCase):
-    def test_cache(self):
+    def wait_for(self, app, predicate):
+        deadline = time.monotonic() + 10
+        while not predicate() and time.monotonic() < deadline:
+            app.update()
+            time.sleep(.02)
+        self.assertTrue(predicate())
+
+    def test_ntfs_junction(self):
+        import _winapi
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            backup = base / "BackUp Translation"
+            nested = backup / "story"
+            other = base / "outside"
+            nested.mkdir(parents=True)
+            other.mkdir()
+            for path in (nested, other):
+                (path / "jp.txt").write_text("A=B")
+            sources = CacheSources(False, backup)
+            first = CacheSnapshot.build(sources, build_xuat_index([]))
+            row, = first.lookup_provenance("A")
+            nested.rename(backup / "original")
+            try:
+                _winapi.CreateJunction(str(other), str(nested))
+            except OSError as exc:
+                if exc.winerror in (5, 1314):
+                    self.skipTest(f"NTFS junction denied: {exc!s}")
+                raise
+            try:
+                self.assertTrue(os.path.isjunction(nested))
+                with self.assertRaises(ValueError):
+                    read_indexed_source(first.backup, row)
+                scan = CacheSnapshot.build(sources, first.game, first)
+                self.assertEqual(scan.backup.health, ScanHealth.EXCLUDED)
+                self.assertEqual(len(scan.lookup_provenance("A")), 1)
+                self.assertNotIn(row.file_path, scan.backup.file_rows)
+            finally:
+                nested.rmdir()
+
+    def test_review_shutdown(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(misora, "CONFIG_PATH", Path(folder)/"prefs.json"):
-            ref = self.exercise(Path(folder))
+            ref = self.shutdown(Path(folder))
             gc.collect()
             self.assertIsNone(ref())
 
-    def exercise(self, folder):
+    def shutdown(self, folder):
+        app = misora.MisoraApp(restore_session=False, show_splash=False)
+        errors = []
+        app.report_callback_exception = lambda *exc: errors.append(str(exc[1]))
+        try:
+            game = folder / "Translation" / "en" / "Text"
+            game.mkdir(parents=True)
+            (game / "test.txt").write_text("A=B\nA=C")
+            app.xuat_search_roots = [game]
+            app.backup_folder, app.xuat_archive_dir = folder, folder / "archive"
+            app._refresh_xuat_index_async()
+            self.wait_for(app, lambda: not app._xuat_loading)
+            app.current_doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Yui", "A"])])
+            items = [(1, lookup(app, app.current_doc.boxes[0]))]
+            for mode in ("dialog", "parent", "app"):
+                parent = tk.Toplevel(app)
+                parent.app = app
+                parent.grab_set()
+
+                def close():
+                    review = next(w for w in parent.winfo_children() if isinstance(w, Review))
+                    {"dialog": review, "parent": parent, "app": app}[mode].destroy()
+
+                parent.after(60, close)
+                self.assertIsNone(review_matches(parent, items))
+                if mode == "dialog":
+                    self.assertIs(parent.grab_current(), parent)
+                    parent.destroy()
+            self.assertFalse(errors, errors)
+            return weakref.ref(app)
+        finally:
+            if not getattr(app, "_destroyed", False):
+                app.destroy()
+
+    def test_cache(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(misora, "CONFIG_PATH", Path(folder)/"prefs.json"):
+            for theme, preset in (("light", "Misora Purple & White"), ("dark", "Misora Classic (Dark)")):
+                with self.subTest(theme=theme):
+                    ref = self.exercise(Path(folder) / theme, theme, preset)
+                    gc.collect()
+                    self.assertIsNone(ref())
+
+    def exercise(self, folder, theme, preset):
+        def shot(top, name, widget=None):
+            capture(top, f"r1-{theme}-{name}", widget)
+
         original = tk.Tk.__init__
 
         def start(root, *args, **kwargs):
@@ -83,6 +168,8 @@ class TestCacheTk(unittest.TestCase):
         with patch.object(tk.Tk, "__init__", start):
             app = misora.MisoraApp(restore_session=False, show_splash=False)
         try:
+            app.theme.update(misora.THEME_PRESETS[preset])
+            app._apply_theme_and_fonts_live(save=False)
             app.geometry("1480x920+20+20")
             app._test_bypass_dialogs = True
             app.backup_folder = folder
@@ -111,7 +198,8 @@ class TestCacheTk(unittest.TestCase):
             print("Native DPI", ctypes.windll.user32.GetDpiForWindow(app.winfo_id()),
                   "Tk DPI", app.winfo_fpixels("1i"))
             self.assertAlmostEqual(app.winfo_fpixels("1i"), 120, delta=1)
-            app._get_or_build_xuat_index()
+            app._refresh_xuat_index_async()
+            self.wait_for(app, lambda: not app._xuat_loading)
             card = app._mtl_drawer_cards[ENGINE]
             for i, (title, value) in enumerate((("story_0000011.txt", "Sky"), ("Misora Backup", "Snow"),
                                                 ("XUAT Archive", "Sea"), ("No match", ""))):
@@ -121,7 +209,7 @@ class TestCacheTk(unittest.TestCase):
                 self.assertEqual(card["pill"].cget("text"), title)
                 self.assertEqual(card["scratchpad"].get("1.0", "end-1c"), value)
                 self.assertEqual(card["btn_open"].instate(["disabled"]), i==3)
-                capture(app, f"pill-{i}", card["frame"])
+                shot(app, f"pill-{i}", card["frame"])
                 if i == 2:
                     tips = [card[k]._tooltip for k in ("pill", "btn_open")]
                     self.assertIsNot(*tips)
@@ -136,20 +224,64 @@ class TestCacheTk(unittest.TestCase):
                         time.sleep(.14)
                         app.update()
                         self.assertIsNotNone(tip.tip_window)
-                        capture(tip.tip_window, f"tooltip-{j}")
+                        shot(tip.tip_window, f"tooltip-{j}")
                         tip.on_leave()
                     card["btn_open"].invoke()
-                    app.update()
+                    self.wait_for(app, lambda: any(isinstance(w, tk.Toplevel) and "Read only" in w.title()
+                                                   for w in app.winfo_children()))
                     viewer = next(w for w in app.winfo_children() if isinstance(w, tk.Toplevel)
                                   and "Read only" in w.title())
+                    view = next(w for w in viewer.winfo_children() if isinstance(w, tk.Text))
+                    self.assertEqual(view.cget("state"), "disabled")
+                    self.assertEqual(view.cget("background"), app.theme["bg_editor"])
+                    self.assertEqual(viewer.cget("background"), app.theme["bg_panel"])
+                    shot(viewer, "viewer")
                     viewer.destroy()
+            # Deny sharing on an already indexed auxiliary file. Even an
+            # unchanged stat stamp must not make the active match selectable.
+            from ctypes import wintypes
+            kernel = ctypes.windll.kernel32
+            kernel.CreateFileW.restype = wintypes.HANDLE
+            handle = kernel.CreateFileW(str(backup/"export.txt"), 0x80000000, 0, None, 3, 0, None)
+            self.assertNotEqual(handle, ctypes.c_void_p(-1).value)
+            app.current_box_idx = 0
+            app._refresh_mtl_drawer_box()
+            try:
+                card["btn_refresh"].invoke()
+                self.wait_for(app, lambda: not app._xuat_loading)
+                self.assertEqual(app.xuat_entries.backup.health, ScanHealth.ERROR)
+                self.assertIn("BackUp Translation", card["pill"]._tooltip.text)
+                self.assertTrue(card["btn_apply"].instate(["disabled"]))
+                self.assertTrue(card["btn_open"].instate(["disabled"]))
+                for key in ("btn_config", "btn_refresh"):
+                    self.assertTrue(card[key].instate(["!disabled"]))
+                self.assertFalse(card_valid(app, app.current_doc.boxes[0], card))
+                match = lookup(app, app.current_doc.boxes[0])
+                self.assertIsNone(match.preferred)
+                diagnostic = Review(app, [(1, match)])
+                try:
+                    diagnostic.grid_rows.selection_set("0")
+                    diagnostic.preview()
+                    diagnostic.pick(False)
+                    self.assertTrue(diagnostic.one.instate(["disabled"]))
+                    self.assertTrue(diagnostic.group.instate(["disabled"]))
+                    self.assertIsNone(diagnostic.choices.selected(match))
+                    self.assertIn("Sky", diagnostic.detail.get("1.0", "end"))
+                    shot(diagnostic, "incomplete")
+                finally:
+                    diagnostic.destroy()
+            finally:
+                kernel.CloseHandle(wintypes.HANDLE(handle))
+            card["btn_refresh"].invoke()
+            self.wait_for(app, lambda: not app._xuat_loading)
+            self.assertTrue(card["btn_apply"].instate(["!disabled"]))
             card["btn_config"].invoke()
             app.update()
             modal = app._options_modal
             self.assertEqual(modal._category_buttons["mtl"].cget("style"), "Pink.TButton")
             self.assertEqual(len(modal._category_buttons), 5)
             self.assertGreaterEqual(len(modal._trace_ids), 3)
-            capture(modal.window, "settings")
+            shot(modal.window, "settings")
             modal.show_category("debug")
             self.assertFalse(modal._trace_ids)
             modal.close()
@@ -170,7 +302,10 @@ class TestCacheTk(unittest.TestCase):
                     reviewed.append(len(dialog.items))
                     dialog.grid_rows.selection_set("0")
                     dialog.preview()
-                    capture(dialog, "conflict")
+                    self.assertEqual(dialog.cget("background"), app.theme["bg_panel"])
+                    self.assertEqual(dialog.detail.cget("background"), app.theme["bg_editor"])
+                    self.assertEqual(dialog.detail.cget("foreground"), app.theme["fg_text"])
+                    shot(dialog, "conflict")
                     dialog.pick(True)
                     dialog.move(6)
                     dialog.grid_rows.selection_set("1")
@@ -201,8 +336,8 @@ class TestCacheTk(unittest.TestCase):
             assistant.var_engine.set(ENGINE)
             with patch.object(misora.MTLEngine, "translate") as network:
                 assistant._on_fetch_all()
-                time.sleep(.08)
-                app.update()
+                self.wait_for(app, lambda: ENGINE in assistant._comp_widgets
+                              and assistant._comp_widgets[ENGINE][1].instate(["!disabled"]))
                 button = assistant._comp_widgets[ENGINE][1]
                 self.assertTrue(button.instate(["!disabled"]))
                 button.invoke()
@@ -216,20 +351,26 @@ class TestCacheTk(unittest.TestCase):
             assistant._on_close()
 
             batch = misora.BatchTranslateDialog(app)
+            self.assertEqual((batch._cache_skipped, batch._cache_stale, batch._cache_fallbacks), (0, 0, 0))
             batch.var_engine.set(ENGINE)
             batch.var_scope.set("all")
             batch.var_delay.set(0.0)
 
             def review_batch():
                 review = next((w for w in batch.winfo_children() if isinstance(w, Review)), None)
+                if not review and time.monotonic() < deadline:
+                    batch.after(30, review_batch)
                 if review:
                     reviewed.append(len(review.items))
                     review.grid_rows.selection_set("1")
                     review.pick(True)
                     review.finish()
 
+            deadline = time.monotonic() + 10
             batch.after(80, review_batch)
             batch._start_batch()
+            self.assertTrue(batch.btn_start.instate(["disabled"]))
+            self.wait_for(app, lambda: len(reviewed) == 2)
             self.assertEqual(reviewed, [20, 20])
             self.assertIs(batch.grab_current(), batch)
             deadline = time.monotonic() + 5

@@ -371,7 +371,7 @@ class ImportFromXUATDialog(tk.Toplevel):
             self.lbl_summary.config(text="Reloading XUAT index in background...")
 
         def _on_done(new_idx: Optional[XuatIndex], err: Optional[str]) -> None:
-            if not self.winfo_exists():
+            if getattr(self.app, "_destroyed", False) or not self.winfo_exists():
                 return
             self._reload_in_progress = False
             if self.btn_reload_xuat.winfo_exists():

@@ -140,7 +140,7 @@ try:
         scan_continuation_hazards,
     )
     from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
-    from misora.core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources
+    from misora.core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
     from misora.core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
 except ImportError:
     from assets.icon import THEME, apply_window_icon, get_icon, prune_icon_cache
@@ -192,7 +192,7 @@ except ImportError:
         scan_continuation_hazards,
     )
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
-    from core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources
+    from core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
     from core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
 
 try:
@@ -559,6 +559,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.xuat_search_roots: List[Path] = []
         self.xuat_index: Optional[XuatIndex] = None
         self.xuat_entries: Optional[CacheSnapshot] = None
+        self._xuat_state = CacheState.UNINITIALIZED
         self._xuat_revision = 0
         self._xuat_choices = {}
         self._xuat_loading = False
@@ -1171,6 +1172,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             "_mtl_poll_job",
             "_mtl_drawer_poll_id",
             "_xuat_index_poll_id",
+            "_xuat_view_poll",
             "_toast_after_id",
             "_status_after_id",
             "_speaker_focus_out_after_id",
@@ -1190,7 +1192,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         # Cancel & bounded-join XUAT index worker (queue-only, deadlock-free)
         if hasattr(self, "_xuat_index_callbacks"):
             self._xuat_index_callbacks.clear()
-            self._xuat_on_superseded = None
+            cancelled = vars(self).pop("_xuat_on_superseded", None)
+            if cancelled:
+                cancelled()
         if hasattr(self, "_xuat_index_cancel") and self._xuat_index_cancel is not None:
             try:
                 self._xuat_index_cancel.set()
@@ -12231,7 +12235,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.show_toast(f"✓ Applied translation to Box {b_idx + 1}")
         return True
 
-    def _on_mtl_all_script_translate_all(self) -> None:
+    def _on_mtl_all_script_translate_all(self, *, verified_misses=None) -> None:
         """Batch-translate all unlocked, non-empty boxes using bounded workers + finite pending backpressure (BUG-02)."""
         doc = getattr(self, "current_doc", None)
         if not doc or not doc.boxes:
@@ -12239,16 +12243,37 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
         eng = self.var_mtl_all_engine.get()
 
-        if eng == "XUAT Cache":
+        if verified_misses is None and (eng == "XUAT Cache" or self.mtl_config.use_xuat_cache):
             from ui.xuat_cache import refresh
             self._cancel_mtl_all_batch()
             targets = [(i, box) for i, box in enumerate(doc.boxes) if not self.is_box_locked(i)]
-            refresh(self, targets, batch=self._mtl_all_batch_gen)
+
+            if eng == "XUAT Cache":
+                refresh(self, targets, batch=self._mtl_all_batch_gen)
+                return
+
+            def ready(status, message, decisions):
+                if getattr(self, "_destroyed", False) or eng != self.var_mtl_all_engine.get():
+                    return
+                if status != "success":
+                    self.show_toast(message)
+                    return
+                misses = {i: match for i, (match, _) in decisions.items() if not match.rows}
+                if len(misses) != len(decisions):
+                    self.show_toast("Matched boxes are available under XUAT Cache.")
+                if misses:
+                    self._on_mtl_all_script_translate_all(verified_misses=misses)
+
+            refresh(self, targets, batch=self._mtl_all_batch_gen, on_terminal=ready)
             return
 
+        generation = vars(self).get("_xuat_index_cancel") if verified_misses is not None else None
+        request_path, request_batch = self.current_file_path, self._mtl_all_batch_gen
         if eng in self._MTL_DRAWER_PAID_ENGINES:
             uncached_count = 0
             for idx, box in enumerate(doc.boxes):
+                if verified_misses is not None and idx not in verified_misses:
+                    continue
                 if self.is_box_locked(idx) or self._is_mtl_empty_or_punct(box.clean_text):
                     continue
                 if (eng, _hash_mtl_source(box.clean_text)) not in self._mtl_drawer_cache:
@@ -12262,7 +12287,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if not ok:
                     return
 
-        self._cancel_mtl_all_batch()
+        if verified_misses is not None:
+            from ui.xuat_cache import lookup, usable
+            if (self.current_doc is not doc or self.current_file_path != request_path
+                    or request_batch != self._mtl_all_batch_gen or not usable(self)
+                    or (generation and generation.is_set())
+                    or eng != self.var_mtl_all_engine.get()
+                    or any(match.rows or i >= len(doc.boxes) or lookup(self, doc.boxes[i]) != match
+                           for i, match in verified_misses.items())):
+                return
+        else:
+            self._cancel_mtl_all_batch()
         batch_cancel = threading.Event()
         self._mtl_all_batch_cancel = batch_cancel
         batch_gen = self._mtl_all_batch_gen
@@ -12277,6 +12312,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         tasks: List[Tuple[str, Tuple[Any, ...]]] = []
         for idx, box in enumerate(doc.boxes):
+            if verified_misses is not None and idx not in verified_misses:
+                continue
             b_uid = _get_box_uid(box)
             ctx = self._mtl_all_ctx_key(b_uid, eng)
             orig_text = box.clean_text
@@ -12298,6 +12335,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             req_seq = self._mtl_drawer_req_seq
             self._mtl_all_req_seqs[(b_uid, eng)] = req_seq
             req_meta = (file_p_str, doc_id, b_uid, src_hash, req_seq, eng, "all_script", batch_gen)
+            if generation is not None:
+                req_meta += (self._xuat_index_seq,)
             tasks.append((orig_text, req_meta))
 
         if tasks:
@@ -12317,6 +12356,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         if batch_cancel.wait(delay):
                             return
                     worker_local.count = count + 1
+                    if generation and generation.is_set():
+                        out_q.put(("error", req_meta, "XUAT request superseded"))
+                        return
                     if use_monkeypatched_async:
                         t = translate_async(
                             orig_text,
@@ -12543,7 +12585,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.show_toast("Current box has no text to translate")
             return
 
-        engine_name = self.mtl_config.active_engine
+        cfg = MTLConfig.from_dict(self.mtl_config.to_dict())
+        engine_name = cfg.active_engine
         self.show_toast(f"Translating Box {b_idx + 1} with {engine_name}...")
         self.lbl_status.config(text=f"Translating Box {b_idx + 1} with {engine_name}...")
 
@@ -12564,34 +12607,46 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             mtl_q.put(("box_error", req_meta, str(err), engine_name))
 
         def dispatch():
+            # The UI already checked the registered key. Do not look up edited text again.
+            cfg.use_xuat_cache = False
             self._mtl_pending = getattr(self, "_mtl_pending", 0) + 1
-            translate_async(orig_text, self.mtl_config, on_success=on_success, on_error=on_error,
+            translate_async(orig_text, cfg, on_success=on_success, on_error=on_error,
                             xuat_cache=None)
             if getattr(self, "_mtl_poll_job", None) is None and self.winfo_exists():
                 self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
 
-        if (engine_name == "XUAT Cache" or (self.mtl_config.use_xuat_cache and self.xuat_entries is not None)
-                ) and hasattr(self, "_cache_sources"):
-            from ui.xuat_cache import refresh
-
-            def resolved(match, row):
-                if req_seq != self._mtl_request_seq or engine_name != self.mtl_config.active_engine:
-                    return
-                if row is None and not match.conflict and engine_name != "XUAT Cache":
-                    dispatch()
-                    return
-                if row is None or not row.value:
-                    self.show_toast("No resolved XUAT translation.")
-                    self.lbl_status.config(text="No resolved XUAT translation.")
-                    return
-                self._mtl_pending += 1
-                mtl_q.put(("box_success", req_meta + (self._xuat_index_seq, match), row.value, "XUAT Cache"))
-                if self._mtl_poll_job is None:
-                    self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
-
-            refresh(self, [(b_idx, box)], callback=resolved)
-        else:
+        if engine_name != "XUAT Cache" and not cfg.use_xuat_cache:
             dispatch()
+            return
+
+        from ui.xuat_cache import refresh
+
+        def resolved(status, message, decisions):
+            nonlocal req_meta
+            if getattr(self, "_destroyed", False) or req_seq != self._mtl_request_seq:
+                return
+            if status != "success":
+                self.lbl_status.config(text=message)
+                return
+            if (engine_name != self.mtl_config.active_engine or b_idx != self.current_box_idx
+                    or self.is_box_locked(b_idx) or self.is_box0_active):
+                self.lbl_status.config(text="Translation target changed. Retry F8.")
+                return
+            match, row = decisions[b_idx]
+            req_meta += (self._xuat_index_seq, match)
+            if not match.rows and engine_name != "XUAT Cache":
+                dispatch()
+                return
+            if row is None or not row.value:
+                self.show_toast("No resolved XUAT translation.")
+                self.lbl_status.config(text="No resolved XUAT translation.")
+                return
+            self._mtl_pending += 1
+            mtl_q.put(("box_success", req_meta, row.value, "XUAT Cache"))
+            if self._mtl_poll_job is None:
+                self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
+
+        refresh(self, [(b_idx, box)], on_terminal=resolved)
 
     def _poll_mtl_queue(self) -> None:
         """Poll queued machine translation results on the main UI thread (Rule 15 / BUG-27 / BONUS-03)."""
@@ -12634,8 +12689,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     # Identity guard 3: Re-verify source text has not changed in flight
                     target_box = self.current_doc.boxes[found_idx]
                     if len(req_meta) > 5:
-                        from ui.xuat_cache import lookup
-                        if req_meta[5:] != (self._xuat_index_seq, lookup(self, target_box)):
+                        from ui.xuat_cache import lookup, usable
+                        if (not usable(self) or req_seq != self._mtl_request_seq
+                                or req_meta[5:] != (self._xuat_index_seq, lookup(self, target_box))):
                             continue
                     curr_hash = _hash_mtl_source(target_box.clean_text)
                     if curr_hash != src_hash:
@@ -12701,7 +12757,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     else:
                         _, req_meta, err_str = msg
                         engine_name = self.mtl_config.active_engine
-                    file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta
+                    file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
+                    if (req_seq != self._mtl_request_seq
+                            or (len(req_meta) > 5 and req_meta[5] != self._xuat_index_seq)):
+                        continue
                     if self.current_doc and id(self.current_doc) == doc_id:
                         self.logger.error("MTL", f"Translation failed via {engine_name}: {err_str}")
                         self.show_toast(f"❌ Translation failed: {err_str}")
@@ -13181,14 +13240,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         self._show_paste_preview_and_apply(content, source_label=f"Import ({target_file.name})", confirm=confirm)
 
+    def _xuat_candidates(self):
+        """Capture settings only. Resolve paths inside the scanner."""
+        return tuple(vars(self).get("xuat_search_roots") or
+                     ([self.project_folder] if vars(self).get("project_folder") else []))
+
     def _get_xuat_index_roots(self) -> List[Path]:
-        """Collect candidate roots for strict BepInEx\\Translation\\en\\Text XUAT indexing."""
-        roots: List[Path] = []
-        if getattr(self, "xuat_search_roots", None):
-            roots.extend(self.xuat_search_roots)
-        elif getattr(self, "project_folder", None):
-            roots.append(self.project_folder)
-        return resolve_xuat_text_roots(roots)
+        return resolve_xuat_text_roots(self._xuat_candidates())
 
     def _cache_sources(self, include_disabled=False) -> CacheSources:
         # _get_backup_dir creates directories and must never be called by a reader.
@@ -13207,16 +13265,19 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._xuat_index_cancel = None
         self._xuat_index_callbacks.clear()
         cancelled = vars(self).pop("_xuat_on_superseded", None)
-        if cancelled:
-            cancelled()
         self._xuat_loading = False
+        self._xuat_state = CacheState.UNINITIALIZED
         if self._xuat_index_poll_id is not None:
             self.after_cancel(self._xuat_index_poll_id)
             self._xuat_index_poll_id = None
-        return self._xuat_index_seq
+        seq = self._xuat_index_seq
+        if cancelled:
+            cancelled()
+        return seq
 
-    def _publish_xuat(self, snapshot):
+    def _publish_xuat(self, snapshot, *, unavailable=CacheState.FAILED):
         self._xuat_loading = False
+        self._xuat_state = snapshot.state if snapshot is not None else unavailable
         if snapshot != self.xuat_entries:
             self._xuat_revision += 1
             self._xuat_choices.clear()
@@ -13240,20 +13301,29 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     ) -> int:
         """Start background XUAT dictionary indexing and report via unified progress controller (Rule 15 / U-13)."""
         seq = self._supersede_xuat_build()
-        strict_roots = self._get_xuat_index_roots()
+        if seq != self._xuat_index_seq:
+            if on_superseded:
+                on_superseded()
+            return seq
+        candidates = self._xuat_candidates()
+        self._xuat_build_candidates = candidates
         sources = self._cache_sources()
         previous = self.xuat_entries
         old_game = self.xuat_index
-        if not strict_roots and not any(p and p.is_dir() for p in (sources.backup, sources.archive)):
-            self._publish_xuat(None)
+        cancel_ev = self._xuat_index_cancel = threading.Event()
+        if not candidates and not sources.backup and not sources.archive:
+            # No configured paths to probe. Preserve the empty Import callback.
+            self._publish_xuat(CacheSnapshot(sources, XuatIndex(), XuatIndex(), XuatIndex()))
             if on_ready is not None:
                 on_ready(None, None)
             return seq
 
         self._xuat_loading = True
+        self._xuat_state = CacheState.LOADING
+        if self._mtl_drawer_cards:
+            from ui.xuat_cache import sync_card
+            sync_card(self)
         self._xuat_on_superseded = on_superseded
-        cancel_ev = threading.Event()
-        self._xuat_index_cancel = cancel_ev
         if on_ready is not None:
             self._xuat_index_callbacks.append((seq, on_ready))
 
@@ -13274,7 +13344,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         def _worker() -> None:
             try:
-                idx = build_xuat_index(strict_roots, cancel_event=cancel_ev, progress_cb=_on_idx_progress,
+                idx = build_xuat_index(candidates, cancel_event=cancel_ev, progress_cb=_on_idx_progress,
                                        previous=old_game)
                 snapshot = CacheSnapshot.build(sources, idx, previous, cancel_ev)
                 if cancel_ev.is_set():
@@ -13285,7 +13355,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 out_q.put(("xuat_index_error", seq, str(exc)))
 
         t = threading.Thread(target=_worker, daemon=True)
-        t.start()
+        try:
+            t.start()
+        except RuntimeError as exc:
+            out_q.put(("xuat_index_error", seq, str(exc)))
         self._xuat_index_thread = t
         if self._xuat_index_poll_id is None and self.winfo_exists():
             self._xuat_index_poll_id = self.after(50, self._poll_xuat_index_queue)
@@ -13307,19 +13380,32 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 kind, seq, payload = self._xuat_index_queue.get_nowait()
                 if seq != self._xuat_index_seq:
                     continue
+                token = vars(self).get("_xuat_index_cancel")
+                if token is not None and token.is_set():
+                    kind, payload = "xuat_index_error", "Refresh cancelled"
                 if kind == "xuat_index_ready":
-                    if isinstance(payload, CacheSnapshot):
-                        if payload.sources != self._cache_sources() or payload.game.roots != self._get_xuat_index_roots():
+                    snapshot = payload if isinstance(payload, CacheSnapshot) else None
+                    if snapshot is not None:
+                        if (snapshot.sources != self._cache_sources()
+                                or vars(self).get("_xuat_build_candidates", ()) != self._xuat_candidates()):
                             self._refresh_xuat_index_async()
                             return
                         self._publish_xuat(payload)
                         payload = payload.game
                     else:
                         # Legacy queue producers supply a bare active-game index.
-                        self.xuat_index = self.xuat_entries = payload
+                        self.xuat_index = payload
+                        self.xuat_entries = None
+                        self._xuat_state = CacheState.UNINITIALIZED
+                        self._xuat_loading = False
                     latest_idx = payload
                     latest_applied = True
-                    if mgr is not None:
+                    # Report all enabled categories before legacy Import receives game only.
+                    if snapshot is not None:
+                        if mgr is not None:
+                            report = mgr.complete if snapshot.complete else mgr.fail
+                            report("reload_xuat", seq, snapshot.summary())
+                    elif mgr is not None:
                         n_indexed = len(getattr(payload, "files_indexed", ())) if payload is not None else 0
                         n_scanned = getattr(payload, "files_scanned", n_indexed) if payload is not None else 0
                         n_skipped = len(getattr(payload, "skipped_files", ())) if payload is not None else 0
@@ -13342,7 +13428,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     latest_err = str(payload)
                     latest_applied = True
                     if mgr is not None:
-                        mgr.fail("reload_xuat", seq, f"XUAT index reload failed: {payload}")
+                        if payload == "Refresh cancelled":
+                            mgr.cancel("reload_xuat", seq, payload)
+                        else:
+                            mgr.fail("reload_xuat", seq, f"XUAT index reload failed: {payload}")
         except queue.Empty:
             pass
 
@@ -13364,9 +13453,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Return unified XuatIndex (D11), building synchronously if not yet cached."""
         strict_roots = self._get_xuat_index_roots()
         self._supersede_xuat_build()
-        previous = None if force_rebuild else self.xuat_entries
-        idx = build_xuat_index(strict_roots, previous=None if force_rebuild else self.xuat_index)
-        self._publish_xuat(CacheSnapshot.build(self._cache_sources(), idx, previous))
+        # The synchronous Import API never discovers auxiliary sources or
+        # authorizes a cache-enabled request. Those require a fresh worker scan.
+        previous = None if force_rebuild else self.xuat_index
+        self._publish_xuat(None, unavailable=CacheState.UNINITIALIZED)
+        idx = self.xuat_index = build_xuat_index(strict_roots, previous=previous)
         return idx
 
     def on_import_from_xuat(self, xuat_index: Optional[XuatIndex] = None) -> Optional["ImportFromXUATDialog"]:

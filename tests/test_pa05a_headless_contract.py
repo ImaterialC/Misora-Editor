@@ -1,5 +1,8 @@
 """PA-05a behavioral contract, no display or game assets required."""
 import hashlib
+import inspect
+import json
+import re
 import os
 from pathlib import Path
 import queue
@@ -16,9 +19,11 @@ from core.text_encoding import detect_encoding_and_decode
 from core.xuat_cleanup import _write_combined_archive, _write_per_source_archive
 from core.xuat_index import (
     ACTIVE, ARCHIVE, BACKUP, CacheSnapshot, CacheSources, ConflictChoices,
+    CacheState, ScanHealth, read_indexed_source,
     build_xuat_index, match_box, resolve_xuat_text_roots,
 )
 from ui.theme_utils import wcag_contrast_ratio
+from ui import xuat_cache
 from ui.xuat_cache import ENGINE, PILLS, lookup, valid
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -247,6 +252,13 @@ class TestProvenance(unittest.TestCase):
         app._xuat_loading = False
         app._cache_sources = lambda: self.sources
         app.xuat_entries = self.build()
+
+        def discover(on_ready, on_superseded):
+            app._xuat_index_seq += 1
+            app.xuat_entries = self.build(app.xuat_entries)
+            on_ready(app.xuat_entries.game, None)
+
+        app._refresh_xuat_index_async = discover
         app._original_jp_by_uid = {b.uid: "空" for b in doc.boxes}
         app._original_jp_by_uid[doc.boxes[-1].uid] = "雪"
         app.mtl_config.use_xuat_cache = True
@@ -329,6 +341,402 @@ class TestProvenance(unittest.TestCase):
             self.assertEqual(batch._applied_count, 2)
             self.assertFalse(batch._batch_open)
             self.assertTrue(app.undo_journal.can_undo())
+
+    def _host(self):
+        harness, _, _ = self._legacy_dialogs()
+        app = misora.MisoraApp.__new__(misora.MisoraApp)
+        vars(app).update(vars(harness))
+        app._xuat_state = CacheState.UNINITIALIZED
+        app.xuat_search_roots = [self.game]
+        app._mtl_request_seq = app._mtl_pending = 0
+        app._mtl_poll_job = app._xuat_index_poll_id = app._xuat_index_cancel = None
+        app._xuat_index_queue, app._mtl_queue = queue.Queue(), queue.Queue()
+        app._xuat_index_callbacks = []
+        app._mtl_all_results, app._mtl_all_statuses, app._mtl_all_errors = {}, {}, {}
+        app._mtl_drawer_cards, app._xuat_choices = {}, {}
+        app._mtl_drawer_mode = "dialogue"
+        app._destroyed = app.is_box0_active = False
+        app._progress_mgr = app.xuat_entries = app.xuat_index = app.sync_manager = None
+        app.lbl_status = Mock()
+        app.winfo_exists = lambda: True
+        app.after, app.after_cancel = Mock(return_value="id"), Mock()
+        del app._refresh_xuat_index_async
+        return app
+
+    def _drain(self, app):
+        app._xuat_index_thread.join(5)
+        self.assertFalse(app._xuat_index_thread.is_alive())
+        app._poll_xuat_index_queue()
+        self.assertFalse(app._xuat_loading)
+
+    def test_f8_cold_start_conflict_failure_retry_and_verified_miss(self):
+        app = self._host()
+        app.mtl_config.active_engine = "Google"
+        thread_ids = []
+        original = Path.stat
+
+        def checked(path, *args, **kwargs):
+            thread_ids.append(threading.get_ident())
+            return original(path, *args, **kwargs)
+
+        with patch.object(misora, "translate_async") as provider:
+            with patch.object(Path, "stat", checked):
+                app.on_translate_current_box()
+                self.assertEqual(app._xuat_state, CacheState.LOADING)
+                provider.assert_not_called()
+                self._drain(app)
+            self.assertTrue(thread_ids)
+            self.assertNotIn(threading.get_ident(), thread_ids)
+            self.assertEqual(app._xuat_state, CacheState.READY_WITH_DATA)
+            self.assertEqual(app._mtl_queue.get_nowait()[2], "Sky")
+            provider.assert_not_called()
+            (self.backup/"alt.txt").write_text("空=Air", encoding="utf8")
+            with patch.object(xuat_cache, "review_matches", return_value=None):
+                app.on_translate_current_box()
+                self._drain(app)
+            provider.assert_not_called()
+            self.assertIn("cancelled", app.lbl_status.config.call_args.kwargs["text"])
+            with patch.object(misora, "build_xuat_index", side_effect=PermissionError("sharing")):
+                app.on_translate_current_box()
+                self._drain(app)
+            self.assertEqual(app._xuat_state, CacheState.FAILED)
+            self.assertIn("sharing", app.lbl_status.config.call_args.kwargs["text"])
+            provider.assert_not_called()
+            (self.backup/"alt.txt").unlink()
+            self.file.unlink()
+            app.on_translate_current_box()
+            provider.assert_not_called()
+            self._drain(app)
+            self.assertEqual(app._xuat_state, CacheState.READY_EMPTY)
+            provider.assert_called_once()
+
+    def test_category_totals_before_legacy_import(self):
+        app = self._host()
+        self.file.unlink()
+        (self.backup/"saved.txt").write_text("A=B")
+        mgr = app._progress_mgr = Mock()
+        mgr._progress_lock = threading.Lock()
+        mgr._latest_progress = {}
+        order = []
+        mgr.complete.side_effect = lambda *args: order.append(args[-1])
+        app._refresh_xuat_index_async(lambda idx, err: order.append((idx, err)))
+        self._drain(app)
+        self.assertIn(f"{BACKUP}: 1 entry", order[0])
+        self.assertEqual(order[1], (app.xuat_entries.game, None))
+        self.assertEqual(app.xuat_index.entries_read, 0)
+
+    def test_incomplete_read_and_traversal_block_selection_apply_and_dispatch(self):
+        app = self._host()
+        export = self.backup/"locked.txt"
+        export.write_text("空=Air", encoding="utf8")
+        app.mtl_config.active_engine = "Google"
+        app._refresh_xuat_index_async()
+        self._drain(app)
+        old = lookup(app, app.current_doc.boxes[0])
+        picks = ConflictChoices()
+        picks.choose(old, old.rows[0])
+        original_open = Path.open
+        original_scan = os.scandir
+
+        def locked(path, *args, **kwargs):
+            if path == export:
+                raise PermissionError(13, "sharing violation", str(path), 32)
+            return original_open(path, *args, **kwargs)
+
+        def denied(path):
+            if Path(path) == self.backup:
+                raise PermissionError("traversal refused")
+            return original_scan(path)
+
+        for fault in (patch.object(Path, "open", locked), patch.object(os, "scandir", denied)):
+            with fault, patch.object(misora, "translate_async") as dispatch:
+                app.on_translate_current_box()
+                self._drain(app)
+                dispatch.assert_not_called()
+                snapshot = app.xuat_entries
+                self.assertEqual(snapshot.backup.health, ScanHealth.ERROR)
+                self.assertIn(BACKUP, app.lbl_status.config.call_args.kwargs["text"])
+                self.assertEqual(snapshot.state, CacheState.FAILED)
+                self.assertEqual(snapshot.game.lookup_translation("空"), "Sky")
+                match = lookup(app, app.current_doc.boxes[0])
+                self.assertTrue(match.rows)
+                self.assertIsNone(match.preferred)
+                self.assertIsNone(picks.selected(match))
+                with self.assertRaises(ValueError):
+                    picks.choose(match, match.rows[0])
+                self.assertFalse(valid(app, app.current_doc.boxes[0]))
+                self.assertFalse(xuat_cache.card_valid(app, app.current_doc.boxes[0], {"source": old.rows[0]}))
+                engine = MTLEngine(app.mtl_config)
+                with patch.object(engine, "_translate_google") as provider:
+                    for cache in (None, snapshot, CacheSnapshot(CacheSources(False, self.backup),
+                                                               snapshot.game, snapshot.backup, snapshot.archive)):
+                        with self.assertRaisesRegex(ValueError, "incomplete"):
+                            engine.translate("missing", xuat_cache=cache)
+                    provider.assert_not_called()
+        self.sources = CacheSources(True, None, self.archive)
+        app._refresh_xuat_index_async()
+        self._drain(app)
+        self.assertTrue(xuat_cache.usable(app))
+
+    def test_optional_missing_cancelled_and_alias_policy(self):
+        self.backup.rmdir()
+        self.assertEqual(self.build().backup.health, ScanHealth.MISSING)
+        cancel = threading.Event()
+        cancel.set()
+        self.assertEqual(build_xuat_index([self.game], cancel_event=cancel).health, ScanHealth.CANCELLED)
+        aliases = [self.game, self.file]
+        if os.name == "nt":
+            aliases += [Path(str(self.game).upper()), Path("\\\\?\\" + str(self.game))]
+        index = build_xuat_index(aliases)
+        self.assertEqual(index.files_indexed, [self.file])
+        self.assertEqual(list(index.file_fingerprints), [self.file])
+        self.assertEqual(len(index.lookup_provenance("空")), 2)
+        alias = self.game / "hard.txt"
+        os.link(self.file, alias)
+        self.assertEqual(build_xuat_index([self.game]).health, ScanHealth.EXCLUDED)
+        self.assertFalse(build_xuat_index([self.game]).entries)
+
+    def test_actual_open_swap_rejected_for_scan_and_viewer(self):
+        outside = self.root / "outside.txt"
+        outside.write_bytes(self.file.read_bytes())
+        snapshot = self.build()
+        row = snapshot.game.entries[0]
+        original = Path.open
+
+        def redirect(path, *args, **kwargs):
+            return original(outside if path == self.file else path, *args, **kwargs)
+
+        with patch.object(Path, "open", redirect):
+            changed = self.build(snapshot)
+            self.assertFalse(changed.complete)
+            self.assertFalse(changed.game.files_indexed)
+            with self.assertRaisesRegex(ValueError, "replaced"):
+                read_indexed_source(snapshot.game, row)
+
+    def test_legacy_disk_refresh_and_added_conflict_each_request(self):
+        class Inline:
+            def __init__(self, target, daemon):
+                self.start = target
+
+        for action in ("translate", "fetch", "batch"):
+            for conflict in (False, True):
+                with self.subTest(action=action, conflict=conflict):
+                    self.file.write_text("空=Sky", encoding="utf8")
+                    other = self.backup/"new.txt"
+                    other.unlink(missing_ok=True)
+                    app, dlg, batch = self._legacy_dialogs()
+                    app._original_jp_by_uid = {b.uid: "空" for b in app.current_doc.boxes}
+                    dlg.var_engine = batch.var_engine = SimpleNamespace(get=lambda: "Google")
+                    dlg.comp_frame = Mock()
+                    dlg.comp_frame.winfo_children.return_value = []
+                    dlg._comp_widgets = {}
+                    app.theme = misora.THEME_PRESETS["Misora Classic (Dark)"]
+                    (other if conflict else self.file).write_text("空=Changed", encoding="utf8")
+                    with (patch("ui.dialogs.mtl.tk.Frame"), patch("ui.dialogs.mtl.tk.Label"),
+                          patch("ui.dialogs.mtl.ttk.Button"), patch("ui.dialogs.mtl.threading.Thread", Inline),
+                          patch.object(misora, "translate_async") as provider,
+                          patch.object(misora.MTLEngine, "translate") as engine,
+                          patch.object(xuat_cache, "review_matches", return_value=ConflictChoices()) as review):
+                        if action == "translate":
+                            dlg._on_translate()
+                            dlg._poll_worker_queue()
+                            if conflict:
+                                dlg.txt_trans.insert.assert_not_called()
+                            else:
+                                dlg.txt_trans.insert.assert_called_once_with("1.0", "Changed")
+                        elif action == "fetch":
+                            dlg._on_fetch_all()
+                            results = list(dlg.worker_queue.queue)
+                            self.assertEqual(len(results), 5)
+                            self.assertTrue(all(r[3] == (not conflict) for r in results))
+                            if not conflict:
+                                self.assertTrue(all(r[4] == "Changed" for r in results))
+                        else:
+                            batch._start_batch()
+                            if conflict:
+                                self.assertFalse(batch._batch_open)
+                            else:
+                                batch._poll_worker_queue()
+                                self.assertEqual([b.clean_text for b in app.current_doc.boxes], ["Changed"]*3)
+                        self.assertEqual(review.call_args.args[1][0][1].conflict, conflict)
+                        provider.assert_not_called()
+                        engine.assert_not_called()
+
+    def test_legacy_cold_discovery_terminal_ownership_and_destroyed_widgets(self):
+        app, dlg, batch = self._legacy_dialogs()
+        app.xuat_entries = None
+        pending = []
+        app._refresh_xuat_index_async = lambda **kw: pending.append(kw)
+        dlg.btn_translate = Mock()
+        dlg.var_engine = SimpleNamespace(get=lambda: "Google")
+        with patch.object(misora, "translate_async") as provider:
+            dlg._on_translate()
+            dlg._on_translate()
+            pending[0]["on_superseded"]()
+            dlg.btn_translate.config.assert_called_with(state="disabled")
+            pending[1]["on_ready"](None, "access error")
+            dlg.btn_translate.config.assert_called_with(state="normal")
+            dlg.lbl_status.config.assert_called_with(text="XUAT: access error")
+            provider.assert_not_called()
+            dlg._on_translate()
+            provider.assert_not_called()
+            self.file.unlink()
+            app.xuat_entries = self.build()
+            pending[2]["on_ready"](app.xuat_entries.game, None)
+            provider.assert_called_once()
+        batch.btn_start = Mock()
+        batch._start_batch()
+        batch.btn_start.config.assert_called_with(state="disabled")
+        pending[-1]["on_superseded"]()
+        batch.btn_start.config.assert_called_with(state="normal")
+        self.assertFalse(batch._batch_open)
+        self.assertIn("self._cache_skipped = self._cache_stale = self._cache_fallbacks = 0",
+                      inspect.getsource(misora.BatchTranslateDialog.__init__))
+        label, button = Mock(), Mock()
+        label.winfo_exists.return_value = False
+        dlg._comp_widgets = {"Google": (label, button)}
+        for eng in ("unknown", "Google"):
+            dlg.worker_queue.put(("fetch_all_result", (None,)*7, eng, True, "ignored"))
+        with patch.object(dlg, "_request_current", return_value=True):
+            dlg._poll_worker_queue()
+        label.config.assert_not_called()
+        button.config.assert_not_called()
+
+    def test_terminal_once_on_cancel_error_or_supersession(self):
+        app = self._host()
+        for reason, status in [("Refresh cancelled", "cancelled"), ("failed", "failed"), (None, "superseded")]:
+            pending, terminal = Mock(return_value=app._xuat_index_seq), Mock()
+            app._refresh_xuat_index_async = pending
+            xuat_cache.refresh(app, [(0, app.current_doc.boxes[0])], on_terminal=terminal)
+            callbacks = pending.call_args.kwargs
+            if reason:
+                callbacks["on_ready"](None, reason)
+            callbacks["on_superseded"]()
+            callbacks["on_ready"](None, "late failure")
+            terminal.assert_called_once()
+            self.assertEqual(terminal.call_args.args[0], status)
+
+    def test_symlink_exclusion_preserves_real_root_and_surviving_rows(self):
+        from core.xuat_index import _canonical
+        import stat
+        fake = self.backup / "linked.txt"
+        fake.write_text("A=B")
+        lstat = Path.lstat
+
+        def linked(path):
+            if path == fake:
+                return SimpleNamespace(st_mode=stat.S_IFLNK)
+            return lstat(path)
+
+        with patch.object(Path, "lstat", linked):
+            with self.assertRaises(ValueError):
+                _canonical(fake, BACKUP)
+            snapshot = self.build()
+            self.assertEqual(snapshot.backup.health, ScanHealth.EXCLUDED)
+            self.assertFalse(snapshot.lookup_provenance("A"))
+            self.assertTrue(snapshot.lookup_provenance("空"))
+
+    def test_identical_clock_tick_does_not_reuse_different_bytes(self):
+        from core.xuat_index import _verify_open
+        with patch("core.xuat_index.time.time_ns", return_value=0):
+            first = self.build()
+        original = first.game.file_stats[self.file]
+
+        def same_tick(stream, path, category, roots):
+            _verify_open(stream, path, category, roots)
+            return original
+
+        self.file.write_text("空=Air\n空=Air\n", encoding="utf8")
+        with patch("core.xuat_index._verify_open", same_tick):
+            self.assertEqual(self.build(first).lookup_provenance("空")[0].value, "Air")
+
+    def test_same_size_same_write_time_change_and_deleted_optional_directory(self):
+        export = self.backup / "one.txt"
+        export.write_text("A=B")
+        old = export.stat()
+        first = self.build()
+        export.write_text("A=C")
+        os.utime(export, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertEqual(self.build(first).lookup_provenance("A")[0].value, "C")
+        original = os.scandir
+
+        def vanished(path):
+            if Path(path) == self.backup:
+                raise FileNotFoundError("removed after discovery")
+            return original(path)
+
+        with patch.object(os, "scandir", vanished):
+            self.assertEqual(self.build().backup.health, ScanHealth.ERROR)
+
+    def test_no_external_drawer_dispatch_with_hit_failed_or_superseded_discovery(self):
+        app = self._host()
+        app._dispatch_mtl_drawer_engine = Mock()
+        app._mtl_all_batch_gen = 1
+        app.var_mtl_all_engine = SimpleNamespace(get=lambda: "Google")
+        app._cancel_mtl_all_batch = Mock()
+        engines = ["Google", "DeepL", ENGINE]
+        with patch.object(misora, "translate_async") as spy:
+            xuat_cache.refresh_engines(app, engines, True)
+            app._dispatch_mtl_drawer_engine.assert_not_called()
+            self._drain(app)
+            app._dispatch_mtl_drawer_engine.assert_not_called()
+            app._original_jp_by_uid = {b.uid: "空" for b in app.current_doc.boxes}
+            app._on_mtl_all_script_translate_all()
+            self._drain(app)
+            spy.assert_not_called()
+            self.file.unlink()
+            xuat_cache.refresh_engines(app, engines, True)
+            with patch.object(misora, "build_xuat_index", side_effect=PermissionError("denied")):
+                xuat_cache.refresh_engines(app, engines, True)
+                self._drain(app)
+            app._dispatch_mtl_drawer_engine.assert_not_called()
+            xuat_cache.refresh_engines(app, engines, True)
+            self._drain(app)
+            self.assertEqual([c.args[0] for c in app._dispatch_mtl_drawer_engine.call_args_list], engines[:2])
+
+    def test_legacy_fetch_and_batch_wait_for_first_scan(self):
+        for action in ("fetch", "batch"):
+            app, dlg, batch = self._legacy_dialogs()
+            app.xuat_entries = None
+            pending = []
+            app._refresh_xuat_index_async = lambda **kw: pending.append(kw)
+            batch.var_engine = SimpleNamespace(get=lambda: "Google")
+            app.theme = misora.THEME_PRESETS["Misora Classic (Dark)"]
+            dlg.comp_frame = Mock()
+            dlg.comp_frame.winfo_children.return_value = []
+            dlg._comp_widgets = {}
+            with (patch("ui.dialogs.mtl.tk.Frame"), patch("ui.dialogs.mtl.tk.Label"),
+                  patch("ui.dialogs.mtl.ttk.Button"),
+                  patch("ui.dialogs.mtl.threading.Thread", side_effect=lambda target, daemon:
+                        SimpleNamespace(start=target)),
+                  patch.object(misora.MTLEngine, "translate", return_value="online") as spy):
+                request = dlg._on_fetch_all if action == "fetch" else batch._start_batch
+                request()
+                pending.pop()["on_ready"](None, "sharing violation")
+                request()
+                self.assertFalse(batch._batch_open)
+                spy.assert_not_called()
+                app.xuat_entries = CacheSnapshot.build(CacheSources(), build_xuat_index([]))
+                self.sources = app.xuat_entries.sources
+                pending.pop()["on_ready"](app.xuat_entries.game, None)
+                self.assertEqual(spy.call_count, 4 if action == "fetch" else 3)
+                if action == "batch":
+                    batch._poll_worker_queue()
+                    self.assertFalse(batch._batch_open)
+
+    def test_tier2_golden_vectors(self):
+        spec = (ROOT/"docs/specs/TIER2_BACKUP_CONTRACT.md").read_text(encoding="utf8")
+        vectors = re.findall(r"\x60(\w+_sha256)\x60 = \x60([0-9a-f]{64})\x60\n\n\x60{3}json\n([^\n]+)", spec)
+        self.assertEqual(len(vectors), 3)
+        for field, expected, line in vectors:
+            value = json.loads(line)
+            self.assertEqual(json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":")), line)
+            domain = b"original" if field.startswith("original") else b"group"
+            self.assertEqual(hashlib.sha256(b"misora.tier2.v1/" + domain + b"\0" + line.encode()).hexdigest(), expected)
+            if domain == b"original":
+                self.assertEqual([s["raw_break"] for s in value["segments"]], ["A\nB", r"C\nD", ""])
+        for token in ("manifest_sha256", "asset.path_id", "BoxSnapshotReplaceDelta", "_apply_delta"):
+            self.assertIn(token, spec)
 
     def test_governance_and_palette(self):
         for _,bg,fg in PILLS.values():

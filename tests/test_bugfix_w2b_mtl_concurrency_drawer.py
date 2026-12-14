@@ -15,7 +15,25 @@ from unittest.mock import Mock, patch
 import misora
 from core.mtl_engine import MTLConfig, MTLEngine
 from core.story_ast import Record, StoryDocument
+from core.xuat_index import CacheSnapshot, CacheSources, XuatIndex
 from ui.mixins.mtl_drawer import MtlDrawerMixin
+
+
+def _install_empty_discovery(app):
+    """Drive the real cache gate before exercising the explicit provider worker."""
+    app._xuat_index_seq = app._xuat_revision = 0
+    app._xuat_loading = False
+    app._cache_sources = CacheSources
+    app._xuat_choices, app._mtl_all_errors, app._mtl_drawer_cards = {}, {}, {}
+    app._on_mtl_all_script_translate_all = misora.MisoraApp._on_mtl_all_script_translate_all.__get__(app)
+
+    def scan(on_ready, on_superseded):
+        app._xuat_index_seq += 1
+        app.xuat_entries = CacheSnapshot.build(CacheSources(), XuatIndex())
+        on_ready(app.xuat_entries.game, None)
+        return app._xuat_index_seq
+
+    app._refresh_xuat_index_async = scan
 
 
 class _FakeText:
@@ -282,6 +300,7 @@ class TestBugfixW2BMTLConcurrencyDrawer(unittest.TestCase):
             return None
 
         with patch.object(misora, "translate_async", side_effect=fake_async):
+            _install_empty_discovery(app)
             misora.MisoraApp._on_mtl_all_script_translate_all(app)
             self.assertTrue(dispatched.wait(3.0), "batch worker did not dispatch the translation")
 
@@ -463,6 +482,7 @@ class TestBugfixW2BMTLConcurrencyDrawer(unittest.TestCase):
         )
 
         with patch.object(misora, "translate_async", side_effect=RuntimeError("patched async crash")):
+            _install_empty_discovery(app)
             misora.MisoraApp._on_mtl_all_script_translate_all(app)
             deadline = time.monotonic() + 3.0
             message = None

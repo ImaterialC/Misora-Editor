@@ -184,7 +184,9 @@ class MTLEngine:
         if not raw:
             return ""
 
-        if (cfg.use_xuat_cache or cfg.active_engine == "XUAT Cache") and xuat_cache:
+        if cfg.use_xuat_cache or cfg.active_engine == "XUAT Cache":
+            if xuat_cache is None or not getattr(xuat_cache, "complete", True):
+                raise ValueError("XUAT discovery incomplete. Refresh before translating.")
             if hasattr(xuat_cache, "lookup_provenance"):
                 values = {entry.value for entry in xuat_cache.lookup_provenance(text)}
             elif hasattr(xuat_cache, "lookup_candidates"):
@@ -400,6 +402,8 @@ class MTLEngine:
                 return False, f"DeepL Connection Failed: {exc}"
 
         if cfg.active_engine == "XUAT Cache":
+            if not getattr(xuat_cache, "complete", True):
+                return False, "XUAT discovery incomplete. Refresh before translating."
             if xuat_cache is None or not xuat_cache:
                 return False, "XUAT Cache is empty or not loaded. Load a XUAT dictionary first."
             if hasattr(xuat_cache, "lookup_provenance") or hasattr(xuat_cache, "lookup_translation"):
@@ -414,6 +418,9 @@ class MTLEngine:
                 return False, "XUAT Cache has no usable translations."
             return True, f"XUAT Cache ready: '{sample_source}' -> '{sample_translation}'"
 
+        # A connection test must exercise the selected provider.
+        cfg = MTLConfig.from_dict(cfg.to_dict())
+        cfg.use_xuat_cache = False
         test_phrase = "こんにちは、騎士君！"
         try:
             res = self.translate(test_phrase, config=cfg, xuat_cache=xuat_cache)

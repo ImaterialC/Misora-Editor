@@ -64,6 +64,15 @@ class S11TestBase(unittest.TestCase):
             cls.app._test_bypass_dialogs = True
             cls.app.withdraw()
             cls.app.backup_folder = str(cls.tmp_dir / "backups")
+            cls.app.xuat_search_roots = [cls.tmp_dir]
+            cls.app.xuat_archive_dir = cls.tmp_dir / "archive"
+
+    def _wait_for_discovery(self):
+        deadline = time.monotonic() + 5
+        while self.app._xuat_loading and time.monotonic() < deadline:
+            self.app.update()
+            time.sleep(.01)
+        self.assertFalse(self.app._xuat_loading)
 
     @classmethod
     def tearDownClass(cls):
@@ -181,6 +190,7 @@ class TestP3S11MTLThreading(S11TestBase):
 
         with patch("misora.translate_async", side_effect=fake_translate_async):
             self.app.on_translate_current_box()
+            self._wait_for_discovery()
 
             # Verify that translation request was dispatched
             self.assertEqual(len(intercepted_workers), 1, "translate_async must be called on F8")
@@ -236,6 +246,7 @@ class TestP3S11MTLThreading(S11TestBase):
 
         with patch("misora.translate_async", side_effect=fake_translate_async):
             self.app.on_translate_current_box()
+            self._wait_for_discovery()
             self.assertEqual(len(intercepted_workers), 1)
 
             # User edits Box 0 while in flight
@@ -290,6 +301,7 @@ class TestP3S11MTLThreading(S11TestBase):
 
         with patch("misora.translate_async", side_effect=fake_translate_async):
             self.app.on_translate_current_box()
+            self._wait_for_discovery()
             self.assertEqual(len(intercepted_workers), 1)
 
             # Insert a new box at index 0 (shifts original Box 1 to index 2!)
@@ -346,6 +358,7 @@ class TestP3S11MTLThreading(S11TestBase):
 
         with patch("misora.translate_async", side_effect=fake_translate_async):
             dlg._on_translate()
+            self._wait_for_discovery()
             self.assertEqual(len(intercepted_workers), 1)
 
             # User navigates to Box 2 while translation is in flight
@@ -425,6 +438,7 @@ class TestP3S11MTLThreading(S11TestBase):
         with patch("misora.MTLEngine.translate", side_effect=slow_translate), \
              patch.object(self.app.undo_journal, "end_batch", side_effect=spy_end_batch):
             dlg._start_batch()
+            self._wait_for_discovery()
             self.assertTrue(dlg._is_running, "Batch must be marked running")
             self.assertTrue(dlg._batch_open, "_batch_open must be True while batch runs")
 
@@ -479,6 +493,7 @@ class TestP3S11MTLThreading(S11TestBase):
 
         with patch("misora.MTLEngine.translate", return_value="English"):
             dlg._start_batch()
+            self._wait_for_discovery()
             for _ in range(50):
                 self.app.update()
                 if not dlg._is_running:

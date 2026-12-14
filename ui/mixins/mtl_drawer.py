@@ -692,17 +692,20 @@ class MtlDrawerMixin:
                 )
             )
 
+        requested = []
         for eng in enabled:
             if eng in self._MTL_DRAWER_PAID_ENGINES and (eng, src_hash) not in self._mtl_drawer_cache and not allow_paid:
                 card = self._mtl_drawer_cards.get(eng)
                 if card and card["lbl_status"].winfo_exists():
                     card["lbl_status"].config(text="Skipped (paid)")
                 continue
-            self._dispatch_mtl_drawer_engine(eng, bypass_cache=False)
+            requested.append(eng)
+        if active == self._get_mtl_drawer_active_box() and box.clean_text == orig_text:
+            xuat_cache.refresh_engines(self, requested, bypass_cache=False)
 
     def _on_mtl_drawer_refresh_engine(self, engine_name: str) -> None:
         """Per-card Refresh: bypasses session cache for the specified engine."""
-        self._dispatch_mtl_drawer_engine(engine_name, bypass_cache=True)
+        xuat_cache.refresh_engines(self, [engine_name], bypass_cache=True)
 
     def _dispatch_mtl_drawer_engine(self, engine_name: str, bypass_cache: bool = False) -> None:
         _legacy_mtl_config = resolve_legacy_symbol("MTLConfig", MTLConfig)
@@ -758,6 +761,8 @@ class MtlDrawerMixin:
             engine_name,
         )
 
+        if getattr(self.mtl_config, "use_xuat_cache", False) and "_xuat_index_seq" in vars(self):
+            req_meta += ("dialogue", None, self._xuat_index_seq)
         self._mtl_single_pending += 1
         _legacy_translate_async(
             orig_text,
@@ -782,7 +787,7 @@ class MtlDrawerMixin:
                 msg = self._mtl_drawer_queue.get_nowait()
                 _meta = msg[1] if isinstance(msg, tuple) and len(msg) >= 2 and isinstance(msg[1], tuple) else None
                 _msg_mode = _meta[6] if _meta is not None and len(_meta) >= 7 else "dialogue"
-                is_batch = (_msg_mode == "all_script" and _meta is not None and len(_meta) >= 8)
+                is_batch = (_msg_mode == "all_script" and _meta is not None and len(_meta) >= 8 and _meta[7] is not None)
                 if is_batch:
                     _msg_bgen = _meta[7]
                     if _msg_bgen in self._mtl_batch_pending:
@@ -808,6 +813,15 @@ class MtlDrawerMixin:
                     resolved_fp = Path(file_p).resolve()
                     if resolved_fp not in self.open_documents:
                         continue
+
+                if len(req_meta) >= 9 and (req_meta[8] != self._xuat_index_seq or not xuat_cache.usable(self)):
+                    if mode_tag == "all_script" and self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
+                        self._mtl_all_statuses[(file_p, doc_id, b_uid, eng)] = "empty"
+                    elif mode_tag == "dialogue" and self._mtl_drawer_latest_seq.get(eng) == req_seq:
+                        card = self._mtl_drawer_cards.get(eng)
+                        if card and card["lbl_status"].winfo_exists():
+                            card["lbl_status"].config(text="Refresh required")
+                    continue
 
                 if mode_tag == "all_script":
                     batch_gen = req_meta[7] if len(req_meta) >= 8 else None
@@ -1138,6 +1152,8 @@ class MtlDrawerMixin:
             eng,
             "all_script",
         )
+        if getattr(self.mtl_config, "use_xuat_cache", False) and "_xuat_index_seq" in vars(self):
+            req_meta += (None, self._xuat_index_seq)
         self._mtl_single_pending += 1
         _legacy_translate_async(
             orig_text,
@@ -1165,5 +1181,22 @@ class MtlDrawerMixin:
             self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
             return
         eng = self.var_mtl_all_engine.get()
-        self._dispatch_mtl_all_box(b_idx, box, eng, bypass_cache=True)
-        self._refresh_mtl_all_script_view(preserve_scroll=True)
+        def dispatch():
+            self._dispatch_mtl_all_box(b_idx, box, eng, bypass_cache=True)
+            self._refresh_mtl_all_script_view(preserve_scroll=True)
+
+        if eng == xuat_cache.ENGINE or not self.mtl_config.use_xuat_cache:
+            dispatch()
+            return
+
+        def ready(status, message, decisions):
+            if getattr(self, "_destroyed", False) or eng != self.var_mtl_all_engine.get():
+                return
+            if status != "success":
+                self.show_toast(message)
+            elif decisions[b_idx][0].rows:
+                self.show_toast("XUAT matched. Select XUAT Cache to inspect it.")
+            elif self._mtl_all_selected_uid == _fallback_get_box_uid(box):
+                dispatch()
+
+        xuat_cache.refresh(self, [(b_idx, box)], batch=self._mtl_all_batch_gen, on_terminal=ready)
