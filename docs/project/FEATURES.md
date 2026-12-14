@@ -1,11 +1,13 @@
 # Feature & UX Backlog
 
-**Snapshot:** `main@a689827e1d9c7740590b6d412b057cebff86ac95` · internal `1.4.15.38` · 2026-12-10.
+**Snapshot:** `main@cef77f22837a9980364f2dc624ebdd00f72ebe13` · internal `1.4.15.38` · 2026-12-15.
 **Scope:** proposed capabilities and UX changes. These records are not blanket implementation authorization. Per-slice authorization is recorded in the owning issue/decision; all other proposals remain frozen.
 
-## Package A follow-ons
+## Package A follow-ons (parked)
 
-**PA-05a · PROJECT-LEAD-GO** · [Issue #40 comment 7582739626](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7582739626) · 2026-12-14 review against `04e46c8b`. Authorized for read-only XUAT cache provenance and the [Tier-2 data contract](../specs/TIER2_BACKUP_CONTRACT.md). PA-05b (offline plugins), PA-05c (persistence and Restore) and PA-06 remain parked. PA-05c needs separate approval and live PA-04 client verification.
+`PA-05b` (offline translator plugins `core/mtl_plugins/`, Sugoi loopback refactor, ATLAS V14 32-bit supervised subprocess bridge, Custom Offline adapter — requires `DEC-24` triage, scoped `DEC-25` subprocess amendment, and explicit Project Lead GO), `PA-05c` (Tier-2 `BackUp Translation` sidecar persistence & `Restore Original Source` implementing the [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md) for `T-11`/`T-13` — requires separate Project Lead GO and live *Princess Connect! Re:Dive* client verification of `PA-04`), and `PA-06` (4-scope Find & Replace / `T-17..T-19`) remain frozen and unauthorized under open [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40).
+
+Historical governance pointer (not an active/deferred proposal): **PA-05a** was authorized by `PROJECT-LEAD-GO` · [Issue #40 comment 7582739626](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7582739626) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #42 · Issue #40 `#issuecomment-7709850692`) alongside the specification-only [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md).
 
 ## Active proposals
 
@@ -29,9 +31,9 @@
 
 | ID | Evidence / state | Proposal / constraint |
 |---|---|---|
-| **T-11** | `PROPOSAL` · `DEFERRED` | Read-only Original Data panel. Requires identity, provenance, snapshot persistence and restore semantics; not an approved Master Undo design. See the PA-05c gate above. |
+| **T-11** | `PROPOSAL` · `DEFERRED` | Read-only Original Data panel. Requires identity, provenance, snapshot persistence and restore semantics; not an approved Master Undo design. Governed by the parked/unauthorized `PA-05c` gate above and specification-only [TIER2_BACKUP_CONTRACT.md](../specs/TIER2_BACKUP_CONTRACT.md). |
 | **T-12** | `SOURCE-OBSERVED` · `DEFERRED` | Async XUAT disk scan/write. Historical measurement: about 2.899 s over 1,814 files / 243k lines, accepted under a recorded waiver. Any worker must use immutable snapshots and obey the Tk main-thread boundary. Do not promise zero-latency without measurement. |
-| **T-13** | `PROPOSAL` · `DEFERRED` | Human-readable XUAT backup/revert with provenance, encoding/fingerprint, path mapping, preview and selective re-import. Depends on T-11 and the PA-05c gate above. |
+| **T-13** | `PROPOSAL` · `DEFERRED` | Human-readable XUAT backup/revert with provenance, encoding/fingerprint, path mapping, preview and selective re-import. Depends on T-11 and the parked/unauthorized `PA-05c` gate above ([TIER2_BACKUP_CONTRACT.md](../specs/TIER2_BACKUP_CONTRACT.md)). |
 | **T-14** | `PROPOSAL` · `DEFERRED` | GitHub Actions release ZIP/EXE pipeline. The cancelled v1.5.0 campaign does not authorize this; reconsider only with a new release/build/signing/licensing/AV/reproducibility/rollback charter. |
 
 ## Triage rules
