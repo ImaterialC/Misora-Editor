@@ -62,6 +62,181 @@ def valid(app, box):
     return usable(app) and _selection(app, lookup(app, box)) is not None
 
 
+def external_gated(app) -> bool:
+    """True when external MTL engines must be gated by XUAT provenance on this host."""
+    if not hasattr(app, "__dict__"):
+        return False
+    app_vars = vars(app)
+    cfg = app_vars.get("mtl_config")
+    return bool(getattr(cfg, "use_xuat_cache", False)) and "_xuat_index_seq" in app_vars
+
+
+def external_miss_decision(app, box):
+    """Return (revision, match) iff XUAT is usable and box has a verified miss."""
+    if box is None or not usable(app):
+        return None
+    match = lookup(app, box)
+    if match.problem or match.rows:
+        return None
+    app_vars = vars(app) if hasattr(app, "__dict__") else {}
+    return (app_vars.get("_xuat_revision", 0), match)
+
+
+def record_external_cache(app, engine_name: str, src_hash: str, provenance) -> None:
+    """Record originating XUAT provenance for a drawer-cache entry."""
+    if not hasattr(app, "__dict__") or engine_name == ENGINE:
+        return
+    prov_map = vars(app).get("_mtl_drawer_cache_provenance")
+    if not isinstance(prov_map, dict):
+        prov_map = {}
+        app._mtl_drawer_cache_provenance = prov_map
+    prov_map[(engine_name, src_hash)] = provenance
+    cache = vars(app).get("_mtl_drawer_cache")
+    if isinstance(cache, dict):
+        for stale_key in list(prov_map):
+            if stale_key not in cache:
+                prov_map.pop(stale_key, None)
+
+
+def cached_external(app, engine_name: str, src_hash: str, box):
+    """Return cached external translation only when valid under current XUAT provenance."""
+    if engine_name == ENGINE:
+        return None
+    app_vars = vars(app) if hasattr(app, "__dict__") else {}
+    cache = app_vars.get("_mtl_drawer_cache")
+    if not cache or (engine_name, src_hash) not in cache:
+        return None
+    if external_gated(app):
+        expected = external_miss_decision(app, box)
+        prov_map = app_vars.get("_mtl_drawer_cache_provenance")
+        recorded = prov_map.get((engine_name, src_hash)) if isinstance(prov_map, dict) else None
+        cur_rev = app_vars.get("_xuat_revision", 0)
+        if not usable(app) or not isinstance(recorded, tuple) or len(recorded) != 2 or recorded[0] != cur_rev:
+            cache.pop((engine_name, src_hash), None)
+            if isinstance(prov_map, dict):
+                prov_map.pop((engine_name, src_hash), None)
+            return None
+        if expected is None or recorded != expected:
+            return None
+    if hasattr(cache, "move_to_end"):
+        cache.move_to_end((engine_name, src_hash))
+    return cache[(engine_name, src_hash)]
+
+
+def record_all_result(app, ctx, provenance) -> None:
+    """Record originating XUAT provenance for an All Script result entry."""
+    if not hasattr(app, "__dict__"):
+        return
+    prov_map = vars(app).get("_mtl_all_provenance")
+    if not isinstance(prov_map, dict):
+        prov_map = {}
+        app._mtl_all_provenance = prov_map
+    prov_map[ctx] = provenance
+
+
+def all_result_valid(app, box, ctx, *, allow_untracked: bool = False) -> bool:
+    """Validate whether an All Script result/scratchpad entry is current for box."""
+    if isinstance(ctx, tuple) and ctx and ctx[-1] == ENGINE:
+        return valid(app, box)
+    if not external_gated(app):
+        return True
+    expected = external_miss_decision(app, box)
+    if expected is None:
+        return False
+    app_vars = vars(app) if hasattr(app, "__dict__") else {}
+    results = app_vars.get("_mtl_all_results", {})
+    prov_map = app_vars.get("_mtl_all_provenance")
+    recorded = prov_map.get(ctx) if isinstance(prov_map, dict) else None
+    if isinstance(results, dict) and ctx in results:
+        return recorded == expected
+    if recorded is not None and recorded != expected:
+        return False
+    return allow_untracked
+
+
+def external_card_valid(app, box, card) -> bool:
+    """Validate whether a Dialogue external engine card may be applied under XUAT gating."""
+    if not external_gated(app):
+        return True
+    expected = external_miss_decision(app, box)
+    if expected is None:
+        return False
+    prov = card.get("provenance")
+    if prov is not None:
+        return prov == expected
+    if card.get("stale"):
+        return False
+    return True
+
+
+def invalidate_external(app, *, force: bool = False) -> None:
+    """Purge stale cache-gated external results from caches, All Script maps, and cards."""
+    if not hasattr(app, "__dict__"):
+        return
+    app_vars = vars(app)
+    gated = external_gated(app) or force
+    cache = app_vars.get("_mtl_drawer_cache")
+    cache_prov = app_vars.get("_mtl_drawer_cache_provenance")
+    if isinstance(cache, dict):
+        if gated:
+            cache.clear()
+            if isinstance(cache_prov, dict):
+                cache_prov.clear()
+        elif isinstance(cache_prov, dict):
+            for key in [k for k, prov in cache_prov.items() if prov not in (None, ("ungated",))]:
+                cache.pop(key, None)
+                cache_prov.pop(key, None)
+
+    all_prov = app_vars.get("_mtl_all_provenance")
+    mappings = tuple(
+        m for m in (
+            app_vars.get("_mtl_all_results"),
+            app_vars.get("_mtl_all_statuses"),
+            app_vars.get("_mtl_all_errors"),
+        )
+        if isinstance(m, dict)
+    )
+    if gated:
+        for mapping in mappings:
+            for ctx in [k for k in mapping if not (isinstance(k, tuple) and k and k[-1] == ENGINE)]:
+                mapping.pop(ctx, None)
+        if isinstance(all_prov, dict):
+            all_prov.clear()
+    elif isinstance(all_prov, dict):
+        for ctx in [k for k, prov in all_prov.items() if prov not in (None, ("ungated",))]:
+            for mapping in mappings:
+                mapping.pop(ctx, None)
+            all_prov.pop(ctx, None)
+
+    all_eng_var = app_vars.get("var_mtl_all_engine")
+    all_eng = all_eng_var.get() if all_eng_var is not None else None
+    all_scratch = app_vars.get("txt_mtl_all_scratchpad")
+    if all_scratch is not None and all_scratch.winfo_exists() and all_eng != ENGINE and gated:
+        all_scratch.delete("1.0", "end")
+        if hasattr(all_scratch, "edit_reset"):
+            all_scratch.edit_reset()
+
+    cards = app_vars.get("_mtl_drawer_cards")
+    if isinstance(cards, dict):
+        for eng, card in cards.items():
+            if eng == ENGINE or not isinstance(card, dict):
+                continue
+            prov = card.get("provenance")
+            if not gated and prov in (None, ("ungated",)):
+                continue
+            scratch = card.get("scratchpad")
+            has_text = bool(scratch is not None and scratch.winfo_exists() and scratch.get("1.0", "end-1c"))
+            had_content = bool(prov not in (None, ("stale",)) or has_text)
+            if scratch is not None and scratch.winfo_exists():
+                scratch.delete("1.0", "end")
+                scratch.edit_reset()
+            card["provenance"] = ("stale",) if had_content else None
+            card["stale"] = had_content
+            lbl = card.get("lbl_status")
+            if had_content and lbl is not None and lbl.winfo_exists():
+                lbl.config(text="Refresh required")
+
+
 def sync_card(app):
     card = app._mtl_drawer_cards.get(ENGINE)
     if not card or "pill" not in card:

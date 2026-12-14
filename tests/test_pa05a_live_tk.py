@@ -107,6 +107,49 @@ class TestCacheTk(unittest.TestCase):
             finally:
                 nested.rmdir()
 
+    def test_ntfs_symlink(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            backup = base / "BackUp Translation"
+            real_file = backup / "real.txt"
+            linked_file = backup / "linked.txt"
+            outside_file = base / "outside.txt"
+            linked_dir = backup / "linked_dir"
+            outside_dir = base / "outside_dir"
+            backup.mkdir(parents=True)
+            outside_dir.mkdir()
+            real_file.write_text("Real=Survives", encoding="utf8")
+            linked_file.write_text("Link=Original", encoding="utf8")
+            outside_file.write_text("Link=Outside", encoding="utf8")
+            (outside_dir / "nested.txt").write_text("Dir=Outside", encoding="utf8")
+
+            sources = CacheSources(False, backup)
+            first = CacheSnapshot.build(sources, build_xuat_index([]))
+            row = next(r for r in first.lookup_provenance("Link") if r.file_path == linked_file)
+            linked_file.unlink()
+            try:
+                os.symlink(str(outside_file), str(linked_file))
+                os.symlink(str(outside_dir), str(linked_dir), target_is_directory=True)
+            except OSError as exc:
+                if exc.winerror in (5, 1314):
+                    self.skipTest(f"NTFS symlink denied (winerror={exc.winerror}): {exc!s}")
+                raise
+            try:
+                self.assertTrue(os.path.islink(linked_file))
+                self.assertTrue(os.path.islink(linked_dir))
+                with self.assertRaises(ValueError):
+                    read_indexed_source(first.backup, row)
+                scan = CacheSnapshot.build(sources, first.game, first)
+                self.assertEqual(scan.backup.health, ScanHealth.EXCLUDED)
+                self.assertFalse(scan.lookup_provenance("Link"))
+                self.assertFalse(scan.lookup_provenance("Dir"))
+                self.assertEqual(scan.lookup_provenance("Real")[0].value, "Survives")
+            finally:
+                if linked_dir.is_symlink():
+                    linked_dir.rmdir()
+                if linked_file.is_symlink():
+                    linked_file.unlink()
+
     def test_review_shutdown(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(misora, "CONFIG_PATH", Path(folder)/"prefs.json"):
             ref = self.shutdown(Path(folder))

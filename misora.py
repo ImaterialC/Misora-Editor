@@ -660,6 +660,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._mtl_drawer_req_seq: int = 0
         self._mtl_drawer_latest_seq: Dict[str, int] = {}
         self._mtl_drawer_cache: "collections.OrderedDict[Tuple[str, str], str]" = collections.OrderedDict()
+        self._mtl_drawer_cache_provenance: Dict[Tuple[str, str], Any] = {}
         self._mtl_drawer_mode: str = "dialogue"
         self._mtl_drawer_cards: Dict[str, Dict[str, Any]] = {}
         if not hasattr(self, "_mtl_drawer_enabled_engines") or not isinstance(self._mtl_drawer_enabled_engines, dict):
@@ -675,6 +676,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._mtl_drawer_active_context: Optional[Tuple[str, int, Any, str]] = None
         self._mtl_all_req_seqs: Dict[Tuple[Any, str], int] = {}
         self._mtl_all_results: Dict[Tuple[str, int, Any, str], str] = {}
+        self._mtl_all_provenance: Dict[Tuple[str, int, Any, str], Any] = {}
         self._mtl_all_statuses: Dict[Tuple[str, int, Any, str], str] = {}
         self._mtl_all_errors: Dict[Tuple[str, int, Any, str], str] = {}
         self._mtl_all_selected_uid: Any = None
@@ -11542,7 +11544,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 return True
             return False
 
-        for attr in ("_mtl_all_results", "_mtl_all_statuses", "_mtl_all_errors", "_xuat_choices"):
+        for attr in ("_mtl_all_results", "_mtl_all_statuses", "_mtl_all_errors", "_mtl_all_provenance", "_xuat_choices"):
             mapping = getattr(self, attr, None)
             if isinstance(mapping, dict):
                 for k in [key for key in mapping if _matches_ctx(key)]:
@@ -12071,6 +12073,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if not card_valid(self, old_box, card):
                 self.show_toast("Refresh and resolve the XUAT source first.")
                 return False
+        else:
+            from ui.xuat_cache import external_card_valid, external_gated, lookup, usable
+            if external_gated(self) and not external_card_valid(self, old_box, card):
+                if not usable(self):
+                    self.show_toast("Refresh XUAT Cache before applying external translation.")
+                elif lookup(self, old_box).rows:
+                    self.show_toast("XUAT matched. Refresh and apply from XUAT Cache.")
+                else:
+                    self.show_toast("XUAT changed. Refresh and re-translate first.")
+                return False
 
         new_text = card["scratchpad"].get("1.0", "end-1c")
         old_sp = old_box.speaker
@@ -12193,11 +12205,23 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
             return False
 
-        if vars(self).get("var_mtl_all_engine") is not None and self.var_mtl_all_engine.get() == "XUAT Cache":
+        all_eng = self.var_mtl_all_engine.get() if vars(self).get("var_mtl_all_engine") is not None else None
+        if all_eng == "XUAT Cache":
             from ui.xuat_cache import valid
             if (self._mtl_all_last_ctx != self._mtl_all_ctx_key(_get_box_uid(old_box), "XUAT Cache")
                     or not valid(self, old_box)):
                 self.show_toast("Refresh and resolve the selected XUAT source first.")
+                return False
+        elif all_eng is not None:
+            from ui.xuat_cache import all_result_valid, external_gated, lookup, usable
+            ctx_key = self._mtl_all_ctx_key(_get_box_uid(old_box), all_eng)
+            if external_gated(self) and not all_result_valid(self, old_box, ctx_key, allow_untracked=True):
+                if not usable(self):
+                    self.show_toast("Refresh XUAT Cache before applying external translation.")
+                elif lookup(self, old_box).rows:
+                    self.show_toast("XUAT matched. Refresh and apply from XUAT Cache.")
+                else:
+                    self.show_toast("XUAT changed. Refresh and re-translate first.")
                 return False
         new_text = self.txt_mtl_all_scratchpad.get("1.0", "end-1c")
         old_sp = old_box.speaker
@@ -12270,13 +12294,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         generation = vars(self).get("_xuat_index_cancel") if verified_misses is not None else None
         request_path, request_batch = self.current_file_path, self._mtl_all_batch_gen
         if eng in self._MTL_DRAWER_PAID_ENGINES:
+            from ui.xuat_cache import cached_external
             uncached_count = 0
             for idx, box in enumerate(doc.boxes):
                 if verified_misses is not None and idx not in verified_misses:
                     continue
                 if self.is_box_locked(idx) or self._is_mtl_empty_or_punct(box.clean_text):
                     continue
-                if (eng, _hash_mtl_source(box.clean_text)) not in self._mtl_drawer_cache:
+                if cached_external(self, eng, _hash_mtl_source(box.clean_text), box) is None:
                     uncached_count += 1
             if uncached_count > 0:
                 ok = messagebox.askyesno(
@@ -12310,6 +12335,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         base_cfg.use_xuat_cache = eng == "XUAT Cache"
         base_cfg.protect_tags = True
 
+        from ui.xuat_cache import cached_external, external_gated, external_miss_decision, record_all_result
+        gated = external_gated(self)
         tasks: List[Tuple[str, Tuple[Any, ...]]] = []
         for idx, box in enumerate(doc.boxes):
             if verified_misses is not None and idx not in verified_misses:
@@ -12324,19 +12351,31 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self._mtl_all_statuses[ctx] = "empty"
                 continue
             src_hash = _hash_mtl_source(orig_text)
-            if (eng, src_hash) in self._mtl_drawer_cache:
-                self._mtl_drawer_cache.move_to_end((eng, src_hash))
-                self._mtl_all_results[ctx] = self._mtl_drawer_cache[(eng, src_hash)]
+            cached_val = cached_external(self, eng, src_hash, box)
+            if cached_val is not None:
+                self._mtl_all_results[ctx] = cached_val
+                record_all_result(
+                    self,
+                    ctx,
+                    external_miss_decision(self, box) if gated else ("ungated",),
+                )
                 self._mtl_all_statuses[ctx] = "ready"
                 continue
+
+            miss_decision = None
+            if gated:
+                miss_decision = external_miss_decision(self, box)
+                if miss_decision is None:
+                    self._mtl_all_statuses[ctx] = "empty"
+                    continue
 
             self._mtl_all_statuses[ctx] = "translating"
             self._mtl_drawer_req_seq += 1
             req_seq = self._mtl_drawer_req_seq
             self._mtl_all_req_seqs[(b_uid, eng)] = req_seq
             req_meta = (file_p_str, doc_id, b_uid, src_hash, req_seq, eng, "all_script", batch_gen)
-            if generation is not None:
-                req_meta += (self._xuat_index_seq,)
+            if gated:
+                req_meta += (self._xuat_index_seq, miss_decision)
             tasks.append((orig_text, req_meta))
 
         if tasks:
@@ -12489,6 +12528,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return 0
         eng = self.var_mtl_all_engine.get()
 
+        from ui.xuat_cache import all_result_valid, cached_external, valid
         candidates: List[Tuple[Any, str]] = []
         for idx, box in enumerate(doc.boxes):
             if self.is_box_locked(idx):
@@ -12500,13 +12540,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 continue
             tr_text = self._mtl_all_results.get(ctx)
             if eng == "XUAT Cache":
-                from ui.xuat_cache import valid
                 if not valid(self, box):
                     continue
-            elif tr_text is None:
+            elif tr_text is not None:
+                if not all_result_valid(self, box, ctx):
+                    continue
+            else:
                 src_hash = _hash_mtl_source(box.clean_text)
-                if (eng, src_hash) in self._mtl_drawer_cache:
-                    tr_text = self._mtl_drawer_cache[(eng, src_hash)]
+                tr_text = cached_external(self, eng, src_hash, box)
             if tr_text is None or tr_text == "":
                 continue
             candidates.append((b_uid, tr_text))
@@ -12688,10 +12729,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
                     # Identity guard 3: Re-verify source text has not changed in flight
                     target_box = self.current_doc.boxes[found_idx]
+                    from ui.xuat_cache import external_gated, external_miss_decision, lookup, usable
                     if len(req_meta) > 5:
-                        from ui.xuat_cache import lookup, usable
                         if (not usable(self) or req_seq != self._mtl_request_seq
                                 or req_meta[5:] != (self._xuat_index_seq, lookup(self, target_box))):
+                            continue
+                    elif external_gated(self) and engine_name != "XUAT Cache":
+                        if external_miss_decision(self, target_box) is None:
                             continue
                     curr_hash = _hash_mtl_source(target_box.clean_text)
                     if curr_hash != src_hash:
@@ -13278,7 +13322,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _publish_xuat(self, snapshot, *, unavailable=CacheState.FAILED):
         self._xuat_loading = False
         self._xuat_state = snapshot.state if snapshot is not None else unavailable
-        if snapshot != self.xuat_entries:
+        snapshot_changed = snapshot != self.xuat_entries
+        if snapshot_changed:
             self._xuat_revision += 1
             self._xuat_choices.clear()
             for mapping in (self._mtl_all_results, self._mtl_all_statuses, self._mtl_all_errors):
@@ -13287,11 +13332,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         del mapping[ctx]
         self.xuat_index = snapshot.game if snapshot is not None else None
         self.xuat_entries = snapshot
+        from ui.xuat_cache import external_gated, invalidate_external, sync_card, usable
+        if snapshot_changed or not usable(self):
+            invalidate_external(self)
         if self._mtl_drawer_cards:
-            from ui.xuat_cache import sync_card
             sync_card(self)
-            if self._mtl_drawer_mode == "all_script" and self.var_mtl_all_engine.get() == "XUAT Cache":
-                self._refresh_mtl_all_script_view(preserve_scroll=True)
+        if vars(self).get("_mtl_drawer_mode", "dialogue") == "all_script" and (
+            (vars(self).get("var_mtl_all_engine") is not None and self.var_mtl_all_engine.get() == "XUAT Cache")
+            or external_gated(self)
+        ) and hasattr(self, "_refresh_mtl_all_script_view"):
+            self._refresh_mtl_all_script_view(preserve_scroll=True)
 
     def _refresh_xuat_index_async(
         self,

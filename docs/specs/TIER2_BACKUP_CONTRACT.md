@@ -1,6 +1,6 @@
 # Tier-2 backup contract
 
-**PA-05a-R1 · Specification only** · Reviewed 2026-12-14 against `df32d46e`, internal version `1.4.15.38`. [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7582739626) reserves persistence and Restore for PA-05c, subject to separate approval and live PA-04 client verification.
+**PA-05a-R2 · Specification only** · Reviewed 2026-12-14 against `cac296b9` (PA-05a-R2 surgical correction scope: external-result provenance binding, Fetch All cancellation state, and NTFS/handle coverage), internal version `1.4.15.38`. [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7582739626) reserves persistence and Restore for PA-05c, subject to separate approval and live PA-04 client verification.
 
 An editor may reopen a translated bundle after a repack or after inserting a continuation. Restore must recover the original speaker and dialogue only when it can prove which current box owns them. Missing or conflicting evidence disables recovery. Ordinary editing and primary saves remain available under the existing save guards.
 

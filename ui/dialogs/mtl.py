@@ -388,7 +388,10 @@ class MTLSettingsDialog(tk.Toplevel):
 
     def _on_save(self):
         prev_engine = getattr(self.app.mtl_config, "active_engine", None)
+        prev_use_xuat = bool(getattr(self.app.mtl_config, "use_xuat_cache", False))
         self.app.mtl_config = self._get_draft_config()
+        if not prev_use_xuat and self.app.mtl_config.use_xuat_cache:
+            xuat_cache.invalidate_external(self.app)
         if prev_engine != self.app.mtl_config.active_engine and hasattr(self.app, "_cancel_mtl_all_batch"):
             self.app._cancel_mtl_all_batch()
         if self.app.mtl_config.use_xuat_cache and getattr(self.app, "xuat_index", None) is None:
@@ -596,6 +599,21 @@ def _prepare_sources(dialog, indices, *, enabled, proceed):
             return
         if status != "success":
             dialog.lbl_status.config(text=message)
+            for lbl_val, btn_use in vars(dialog).get("_comp_widgets", {}).values():
+                try:
+                    if btn_use.winfo_exists():
+                        btn_use.config(state="disabled")
+                    if lbl_val.winfo_exists() and lbl_val.cget("text") == "Fetching...":
+                        lbl_val.config(
+                            text=(
+                                "Cancelled — refresh required"
+                                if status in ("cancelled", "superseded")
+                                else "Refresh required"
+                            ),
+                            fg=app.theme.get("accent_yellow", "#f57c00"),
+                        )
+                except tk.TclError:
+                    pass
             return
         stamp = (id(app.current_doc), str(app.current_file_path or ""), app._xuat_index_seq, app._xuat_revision)
         sources = {i: _DialogSource(*stamp, match, row) for i, (match, row) in decisions.items()}
@@ -629,6 +647,7 @@ class TranslatorAssistantDialog(tk.Toplevel):
 
         self.worker_queue: queue.Queue = queue.Queue()
         self._req_seq: int = 0
+        self._comp_seq: Optional[int] = None
         self._preview_source = None
         self._poll_job: Optional[str] = None
         self._comp_widgets: Dict[str, Tuple[tk.Label, ttk.Button]] = {}
@@ -773,6 +792,46 @@ class TranslatorAssistantDialog(tk.Toplevel):
                 msg = self.worker_queue.get_nowait()
                 kind = msg[0]
                 meta = msg[1]
+                if kind in ("fetch_all_result", "fetch_all_cancelled"):
+                    eng = msg[2]
+                    comp_widgets = vars(self).get("_comp_widgets", {})
+                    if eng not in comp_widgets:
+                        continue
+                    lbl_val, btn_use = comp_widgets[eng]
+                    if not lbl_val.winfo_exists() or not btn_use.winfo_exists():
+                        continue
+                    comp_seq = vars(self).get("_comp_seq")
+                    meta_seq = meta[4] if isinstance(meta, tuple) and len(meta) > 4 else None
+                    if comp_seq is not None and meta_seq != comp_seq:
+                        continue
+                    if kind == "fetch_all_cancelled":
+                        reason = msg[3] or "Cancelled — refresh required"
+                        lbl_val.config(text=reason, fg=self.app.theme.get("accent_yellow", "#f57c00"))
+                        btn_use.config(state="disabled")
+                        if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
+                            self.lbl_status.config(text="Fetch All cancelled. Refresh to try again.")
+                        continue
+                    if not self._request_current(meta):
+                        source = meta[6] if isinstance(meta, tuple) and len(meta) > 6 else None
+                        stale_txt = (
+                            "Refresh required (XUAT changed)"
+                            if source is not None
+                            else "Cancelled — refresh required"
+                        )
+                        lbl_val.config(text=stale_txt, fg=self.app.theme.get("accent_yellow", "#f57c00"))
+                        btn_use.config(state="disabled")
+                        continue
+                    _, _, eng, ok, val = msg
+                    source = meta[6]
+                    cue = source.cue if source else ""
+                    if ok:
+                        origin = f"[{source.row.category}] " if source and source.row else ""
+                        lbl_val.config(text=origin + val + cue, fg=best_contrast_fg(self.app.theme["bg_panel"]))
+                        btn_use.config(state="normal", command=lambda r=val, m=meta: self._use_comp_text(r, m))
+                    else:
+                        lbl_val.config(text=f"Failed ({val}){cue}", fg=self.app.theme.get("accent_yellow", "#f57c00"))
+                        btn_use.config(state="disabled")
+                    continue
                 if not self._request_current(meta):
                     continue
                 source = meta[6]
@@ -783,19 +842,6 @@ class TranslatorAssistantDialog(tk.Toplevel):
                     self.lbl_status.config(text=f"✓ Translated via {origin}{cue}")
                 elif kind == "translate_error":
                     self.lbl_status.config(text=f"❌ Translation failed: {msg[2]}{cue}")
-                elif kind == "fetch_all_result":
-                    _, _, eng, ok, val = msg
-                    if eng not in self._comp_widgets:
-                        continue
-                    lbl_val, btn_use = self._comp_widgets[eng]
-                    if not lbl_val.winfo_exists() or not btn_use.winfo_exists():
-                        continue
-                    if ok:
-                        origin = f"[{source.row.category}] " if source and source.row else ""
-                        lbl_val.config(text=origin + val + cue, fg=best_contrast_fg(self.app.theme["bg_panel"]))
-                        btn_use.config(state="normal", command=lambda r=val, m=meta: self._use_comp_text(r, m))
-                    else:
-                        lbl_val.config(text=f"Failed ({val}){cue}", fg=self.app.theme.get("accent_yellow", "#f57c00"))
         except queue.Empty:
             pass
 
@@ -835,6 +881,14 @@ class TranslatorAssistantDialog(tk.Toplevel):
     def refresh_box(self):
         self._req_seq += 1
         self._preview_source = None
+        for lbl_val, btn_use in vars(self).get("_comp_widgets", {}).values():
+            try:
+                if btn_use.winfo_exists():
+                    btn_use.config(state="disabled")
+                if lbl_val.winfo_exists() and lbl_val.cget("text") == "Fetching...":
+                    lbl_val.config(text="Cancelled — refresh required")
+            except tk.TclError:
+                pass
         if not self.winfo_exists():
             return
         doc = self.app.current_doc
@@ -952,6 +1006,7 @@ class TranslatorAssistantDialog(tk.Toplevel):
             file_p = str(self.app.current_file_path or "")
             src_hash = _resolve_hash_mtl_source()(box.clean_text)
             self._comp_widgets.clear()
+            self._comp_seq = req_seq
             q = self.worker_queue
 
             engines_to_query = ["Google", "DeepL", "Local / Sugoi", "LLM / OpenAI", "XUAT Cache"]
@@ -988,13 +1043,20 @@ class TranslatorAssistantDialog(tk.Toplevel):
 
                 def worker(config=cfg, request_meta=meta, cancelled=token):
                     if cancelled and cancelled.is_set():
+                        q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
                         return
                     try:
                         engine = _resolve_mtl_engine()(config)
                         res = engine.translate(text_to_tr, config=config, xuat_cache=None)
-                        q.put(("fetch_all_result", request_meta, config.active_engine, True, res))
+                        if cancelled and cancelled.is_set():
+                            q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
+                        else:
+                            q.put(("fetch_all_result", request_meta, config.active_engine, True, res))
                     except Exception as exc:
-                        q.put(("fetch_all_result", request_meta, config.active_engine, False, str(exc)))
+                        if cancelled and cancelled.is_set():
+                            q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
+                        else:
+                            q.put(("fetch_all_result", request_meta, config.active_engine, False, str(exc)))
 
                 threading.Thread(target=worker, daemon=True).start()
             self._schedule_poll()
