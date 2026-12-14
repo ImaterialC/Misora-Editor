@@ -918,7 +918,32 @@ class OptionsSettingsModal:
         if app is None:
             return
         theme = app.theme
-        self._section_title(parent, "MTL & XUAT Settings", "Existing translation engines, source/key configuration, and XUAT cleanup safety.")
+        self._section_title(parent, "MTL & XUAT Settings")
+        sources = ttk.LabelFrame(parent, text="XUAT Cache Source", padding=(8, 5))
+        sources.pack(fill="x", pady=(4, 8))
+        paths = app._cache_sources(include_disabled=True)
+        active = ", ".join(map(str, app._get_xuat_index_roots())) or "Set the game folder in Paths & Folders"
+        for i, (key, title, path) in enumerate((
+            ("active", "Active Game", active),
+            ("backup", "BackUp Translation", str(paths.backup)),
+            ("archive", "XUAT Cleanup Archive", str(paths.archive)),
+        )):
+            var = tk.BooleanVar(master=sources, value=app.xuat_cache_enabled[key])
+            check = ttk.Checkbutton(sources, text=title, variable=var)
+            check.grid(row=i, column=0, sticky="w", pady=2)
+            short_path = "…" + path[-48:] if len(path) > 49 else path
+            location = ttk.Label(sources, text=short_path, width=1, anchor="w")
+            location.grid(row=i, column=1, sticky="ew", padx=(10, 0))
+            self._track_tooltip(location, path)
+            self._track_tooltip(check, "Include this read-only source in XUAT Cache lookup")
+
+            def changed(*_args, option=key, enabled=var):
+                app.xuat_cache_enabled[option] = enabled.get()
+                app._save_user_prefs(silent=True)
+                app._refresh_xuat_index_async()
+
+            self._track_trace(var, changed)
+        sources.columnconfigure(1, weight=1)
         self._button_grid(
             parent,
             "TRANSLATION & XUAT TOOLS",

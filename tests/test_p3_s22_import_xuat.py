@@ -167,8 +167,13 @@ class TestP3S22ImportXUAT(S22TestBase):
 
         # O(1) MTLEngine integration eliminates QW-E03 linear scan
         engine = MTLEngine(MTLConfig(active_engine="XUAT Cache", use_xuat_cache=True))
+        with self.assertRaisesRegex(ValueError, "Conflicting XUAT"):
+            engine.translate("[FF0000]おはよう！[-]", xuat_cache=idx)
+        self.assertEqual(engine.translate("漢字", xuat_cache=idx), "KanjiBase")
+        # The original tagged, escaped result still round-trips for a unique source.
+        main_only = build_xuat_index([dup_res.candidates[0].file_path])
         self.assertEqual(
-            engine.translate("[FF0000]おはよう！[-]", xuat_cache=idx),
+            engine.translate("[FF0000]おはよう！[-]", xuat_cache=main_only),
             "Good morning!\nNice day.\\\\nKeepSlash",
         )
 

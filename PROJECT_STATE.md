@@ -16,7 +16,7 @@
 - Hosted headless CI is not a Windows Tk/DPI GUI suite and does not include proprietary `storydata_1001005.unity3d` fixture-dependent tests. Issue #38 closure (`#7575659695`) records PA-04 + `right_rail` Windows 11 live-Tk/DPI QA separately; live *Princess Connect! Re:Dive* client testing is deferred to [MANUAL_QA.md](docs/project/MANUAL_QA.md) due to game server maintenance (`PA-04` remains `EXPERIMENTAL`).
 
 ## Active work state
-- **Feature Freeze remains active** for `PA-05..PA-06`. The next planned candidate is `PA-05` charter & pre-audit only (Issue #40: 3-category `XUAT Cache` provenance, Tier-2 `BackUp Translation` data contract, and offline translator plugins); it is not yet authorized for implementation. Each future slice requires a separate charter and explicit Project Lead GO.
+- **PA-05a** has Project Lead GO under [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7582739626). See [FEATURES.md](docs/project/FEATURES.md) for scope and remaining freeze gates.
 - `PA-04` remains tagged **`EXPERIMENTAL`** pending live *Princess Connect! Re:Dive* client verification on a patched `.unity3d` bundle; see [MANUAL_QA.md](docs/project/MANUAL_QA.md).
 - T-08b remains **ACTIVE** pending formal M-1/M-2 sign-off despite the shipped PA-01/PA-02b responsive fixes; T-16 remains **ACTIVE — REPRO NEEDED**. See [BUGS.md](docs/project/BUGS.md) and [MANUAL_QA.md](docs/project/MANUAL_QA.md).
 - Active defects: [BUGS.md](docs/project/BUGS.md). Feature proposals and deferred requests: [FEATURES.md](docs/project/FEATURES.md).

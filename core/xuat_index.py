@@ -222,6 +222,8 @@ class XuatEntry:
     raw_key: str
     raw_value: str
     value: str
+    category: str = "Active Game"
+    source_label: str = ""
 
     @property
     def provenance(self) -> str:
@@ -260,6 +262,8 @@ class XuatIndex:
         self.files_indexed: List[Path] = []
         self.files_scanned: int = 0
         self.file_fingerprints: Dict[Path, str] = {}
+        self.file_stats: Dict[Path, Tuple[int, int]] = {}
+        self.file_rows: Dict[Path, Tuple[XuatEntry, ...]] = {}
         self.skipped_files: List[Tuple[Path, str]] = []
         self.entry_count: int = 0
         self.entries: List[XuatEntry] = []
@@ -356,6 +360,20 @@ class XuatIndex:
         status = "duplicate" if len(deduped) > 1 else "matched"
         return XuatLookupResult(status=status, candidates=deduped, match_tier=tier)
 
+    def lookup_provenance(self, key_text: str) -> Tuple[XuatEntry, ...]:
+        """Union of matching tiers. A physical row reached twice is still one row."""
+        if not key_text:
+            return ()
+        rows = {}
+        for mapping, key in (
+            (self._exact_map, unescape_xuat_key(key_text)),
+            (self._norm_exact_map, normalize_xuat_key(key_text, strip_ngui=False)),
+            (self._norm_stripped_map, normalize_xuat_key(key_text, strip_ngui=True)),
+        ):
+            for row in mapping.get(key, ()):
+                rows[(row.file_path, row.line_number)] = row
+        return tuple(rows.values())
+
     def lookup_translation(self, key_text: str) -> Optional[str]:
         """Return first deterministic O(1) matched translation or None."""
         res = self.lookup_candidates(key_text)
@@ -386,102 +404,209 @@ class XuatIndex:
         return val if val is not None else default
 
 
+ACTIVE = "Active Game"
+BACKUP = "BackUp Translation"
+ARCHIVE = "XUAT Cleanup Archive"
+_ARCHIVE_HEADER = re.compile(
+    r"# \[[^\]]+\] op=.+? \| source=(.+?) \| encoding=.+? \| "
+    r"bom=(?:true|false) \| newline=.+? \| story=.*? \| reason=.*"
+)
+
+
+def _parse_rows(path: Path, relative: str, text: str, category: str):
+    """Read both combined and per-source blocks. Header labels are never paths to open."""
+    label = ""
+    for number, (line, _) in enumerate(split_lines_preserve_eol(text), 1):
+        if line.startswith("# ["):
+            header = _ARCHIVE_HEADER.fullmatch(line)
+            if category != ARCHIVE and header:
+                raise ValueError("Cleanup archive disguised as dictionary")
+            label = header[1] if header and category == ARCHIVE else ""
+            continue
+        if category == ARCHIVE and not label:
+            continue
+        pair = split_xuat_line(line)
+        if pair and pair[0].strip():
+            key, value = pair
+            yield XuatEntry(path, relative, number, key, value, unescape_xuat_value(value), category, label)
+
+
+def _allowed_path(path: Path, category: str) -> bool:
+    # Reject links, junctions and redirected ancestors, even on direct file inputs.
+    try:
+        real = path.resolve(strict=True)
+        if real != path.absolute():
+            return False
+        in_game = _is_inside_canonical_en_text(real)
+        if category == ACTIVE:
+            return in_game and all(part.casefold() != BACKUP.casefold() for part in real.parts)
+        return not in_game
+    except (OSError, RuntimeError):
+        return False
+
+
+def _files(roots, category, cancel_event):
+    suffix = ".xuat.old" if category == ARCHIVE else ".txt"
+    seen = set()
+    for root in roots:
+        if not _allowed_path(root, category):
+            continue
+        if root.is_file():
+            walk = [(root.parent, [], [root.name])]
+        else:
+            walk = os.walk(_to_long_path(root))
+        for directory, dirs, names in walk:
+            if cancel_event and cancel_event.is_set():
+                return
+            parent = _strip_long_path_prefix(Path(directory))
+            dirs[:] = sorted((d for d in dirs if _allowed_path(parent / d, category)), key=str.casefold)
+            for name in sorted(names, key=str.casefold):
+                if cancel_event and cancel_event.is_set():
+                    return
+                path = parent / name
+                if not name.lower().endswith(suffix) or _is_excluded_xuat_file(path):
+                    continue
+                if path in seen or not _allowed_path(path, category):
+                    continue
+                seen.add(path)
+                yield path, str(path.relative_to(root)) if root != path else name
+
+
+def _stamp(path):
+    stat = _to_long_path(path).stat()
+    return stat.st_mtime_ns, stat.st_size
+
+
+def _scan(roots, category, previous, cancel_event, progress_cb=None):
+    """Reuse immutable parsed rows. Reuse the lookup maps too if the manifest agrees."""
+    idx = XuatIndex(roots)
+    if previous is None or previous.roots != list(roots):
+        previous = XuatIndex()
+    for path, rel in _files(roots, category, cancel_event):
+        idx.files_scanned += 1
+        if progress_cb:
+            try:
+                progress_cb(idx.files_scanned, path.name)
+            except Exception:
+                pass
+        try:
+            stamp = _stamp(path)
+            digest = previous.file_fingerprints.get(path)
+            rows = previous.file_rows.get(path)
+            if rows is None or previous.file_stats.get(path) != stamp:
+                raw = _to_long_path(path).read_bytes()
+                if stamp != _stamp(path):
+                    raise ValueError("File changed while indexing")
+                digest = hashlib.sha256(raw).hexdigest()
+                if rows is None or digest != previous.file_fingerprints.get(path):
+                    decoded = detect_encoding_and_decode(raw)
+                    rows = tuple(_parse_rows(path, rel, decoded.text, category))
+            idx.file_rows[path] = rows
+            idx.files_indexed.append(path)
+            idx.file_stats[path] = stamp
+            idx.file_fingerprints[path] = digest
+        except Exception as exc:
+            idx.skipped_files.append((path, str(exc)))
+
+    if (previous.roots == idx.roots and previous.files_indexed == idx.files_indexed
+            and previous.file_stats == idx.file_stats and previous.skipped_files == idx.skipped_files):
+        return previous
+    for rows in idx.file_rows.values():
+        for row in rows:
+            if cancel_event and cancel_event.is_set():
+                return idx
+            idx.add_entry(row)
+    return idx
+
+
 def build_xuat_index(
     roots: Iterable[Union[str, Path]],
     cancel_event: Optional[threading.Event] = None,
     progress_cb: Optional[Callable[[int, str], None]] = None,
+    previous: Optional[XuatIndex] = None,
 ) -> XuatIndex:
-    """Synchronously scan strict Text roots and build an in-memory XuatIndex.
+    """Active game only. Import, cleanup and sync never see the auxiliary sources."""
+    return _scan(resolve_xuat_text_roots(roots), ACTIVE, previous, cancel_event, progress_cb)
 
-    Uses iterative os.walk() so cancel_event is honored during directory discovery
-    as well as file parsing, while stripping \\\\?\\ prefixes from stored Paths.
-    """
-    strict_roots = resolve_xuat_text_roots(roots)
-    idx = XuatIndex(roots=strict_roots)
-    seen_files: Set[str] = set()
-    processed_count = 0
 
-    def _process_file(tf: Path, base_root: Path) -> None:
-        nonlocal processed_count
-        clean_tf = _strip_long_path_prefix(tf)
-        clean_base = _strip_long_path_prefix(base_root)
-        if _is_excluded_xuat_file(clean_tf):
-            return
-        try:
-            fkey = os.path.normcase(os.path.normpath(str(clean_tf.resolve())))
-        except Exception:
-            fkey = os.path.normcase(os.path.normpath(str(clean_tf)))
-        if fkey in seen_files:
-            return
-        seen_files.add(fkey)
+@dataclass(frozen=True)
+class CacheSources:
+    active: bool = True
+    backup: Optional[Path] = None
+    archive: Optional[Path] = None
 
-        idx.files_scanned += 1
-        processed_count += 1
-        if progress_cb is not None:
-            try:
-                progress_cb(processed_count, clean_tf.name)
-            except Exception:
-                pass
 
-        try:
-            raw_bytes = _to_long_path(clean_tf).read_bytes()
-            sha256_hex = hashlib.sha256(raw_bytes).hexdigest()
-            decoded = detect_encoding_and_decode(raw_bytes)
-        except Exception as exc:
-            idx.skipped_files.append((clean_tf, str(exc)))
-            return
+@dataclass(frozen=True)
+class CacheSnapshot:
+    sources: CacheSources
+    game: XuatIndex
+    backup: XuatIndex
+    archive: XuatIndex
 
-        try:
-            rel_p = str(clean_tf.relative_to(clean_base))
-        except Exception:
-            rel_p = clean_tf.name
+    def __bool__(self):
+        return bool((self.sources.active and self.game) or self.backup or self.archive)
 
-        idx.files_indexed.append(clean_tf)
-        idx.file_fingerprints[clean_tf] = sha256_hex
-        for line_no, (raw_line, _eol) in enumerate(split_lines_preserve_eol(decoded.text), start=1):
-            pair = split_xuat_line(raw_line)
-            if not pair:
-                continue
-            k_part, v_part = pair
-            if not k_part.strip():
-                continue
-            val_unescaped = unescape_xuat_value(v_part)
-            idx.add_entry(
-                XuatEntry(
-                    file_path=clean_tf,
-                    rel_path=rel_p,
-                    line_number=line_no,
-                    raw_key=k_part,
-                    raw_value=v_part,
-                    value=val_unescaped,
-                )
-            )
+    def lookup_provenance(self, key: str) -> Tuple[XuatEntry, ...]:
+        indexes = (self.game, self.backup, self.archive) if self.sources.active else (self.backup, self.archive)
+        return tuple(row for index in indexes for row in index.lookup_provenance(key))
 
-    for root in strict_roots:
-        if cancel_event is not None and cancel_event.is_set():
-            break
-        lroot = _to_long_path(root)
-        if lroot.is_file():
-            _process_file(root, root.parent)
-            continue
+    @classmethod
+    def build(cls, sources, game, previous=None, cancel_event=None):
+        backup = sources.backup
+        if backup and backup.name.casefold() != BACKUP.casefold():
+            raise ValueError("Expected the managed BackUp Translation directory")
+        return cls(
+            sources, game,
+            _scan([backup] if backup and backup.is_dir() else [], BACKUP,
+                  previous.backup if previous is not None else None, cancel_event),
+            _scan([sources.archive] if sources.archive and sources.archive.is_dir() else [], ARCHIVE,
+                  previous.archive if previous is not None else None, cancel_event),
+        )
 
-        base_root = _strip_long_path_prefix(root)
-        for dirpath, dirnames, filenames in os.walk(str(lroot)):
-            if cancel_event is not None and cancel_event.is_set():
-                break
-            dirnames.sort(key=str.casefold)
-            filenames.sort(key=str.casefold)
-            clean_dir = _strip_long_path_prefix(Path(dirpath))
-            for fname in filenames:
-                if cancel_event is not None and cancel_event.is_set():
-                    break
-                if not fname.lower().endswith(".txt"):
-                    continue
-                _process_file(clean_dir / fname, base_root)
-            if cancel_event is not None and cancel_event.is_set():
-                break
 
-    return idx
+@dataclass(frozen=True)
+class CacheMatch:
+    uid: int
+    current: str
+    key: str
+    registered: bool
+    rows: Tuple[XuatEntry, ...]
+
+    @property
+    def conflict(self):
+        return len({row.value for row in self.rows}) > 1
+
+    @property
+    def preferred(self):
+        return self.rows[0] if self.rows and not self.conflict else None
+
+    @property
+    def group(self):
+        return (self.key, self.rows) if self.registered else None
+
+
+def match_box(cache, uid, current, originals, sync_manager=None):
+    key = originals.get(uid) or (sync_manager.get_jp_key(uid) if sync_manager else "")
+    rows = cache.lookup_provenance(key or current) if cache is not None else ()
+    return CacheMatch(uid, current, key or current, bool(key), rows)
+
+
+class ConflictChoices:
+    """Short-lived review state. Explicit individual choices take priority over group choices."""
+    def __init__(self):
+        self.individual = {}
+        self.groups = {}
+
+    def choose(self, match, row, group=False):
+        if row not in match.rows or (group and not match.registered):
+            raise ValueError("Invalid XUAT choice")
+        if group:
+            self.groups[match.group] = row
+        else:
+            self.individual[match.uid] = row
+
+    def selected(self, match):
+        return self.individual.get(match.uid) or self.groups.get(match.group) or match.preferred
 
 
 def build_xuat_index_async(

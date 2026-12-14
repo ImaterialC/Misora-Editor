@@ -14,6 +14,7 @@ from core.mtl_engine import MTLConfig, translate_async
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import best_contrast_fg
 from ui.widgets import create_tooltip
+from ui import xuat_cache
 
 if TYPE_CHECKING:
     from core.story_ast import Box
@@ -462,24 +463,29 @@ class MtlDrawerMixin:
             )
             lbl_engine.pack(side="left")
 
-            lbl_status = self._tag_role(
-                tk.Label(card_hdr, text="Ready", bg=t["bg_panel"], fg=t["fg_muted"], anchor="w"),
-                "label_muted",
-            )
-            lbl_status.pack(side="left", padx=(6, 4), fill="x", expand=True)
+            if eng == xuat_cache.ENGINE:
+                controls = xuat_cache.build_header(self, card, card_hdr)
+            else:
+                lbl_status = self._tag_role(
+                    tk.Label(card_hdr, text="Ready", bg=t["bg_panel"], fg=t["fg_muted"], anchor="w"),
+                    "label_muted",
+                )
+                lbl_status.pack(side="left", padx=(6, 4), fill="x", expand=True)
 
-            ico_ref = getattr(self, "ico_refresh", None)
-            btn_refresh = ttk.Button(
-                card_hdr,
-                text="↻",
-                image=ico_ref,
-                compound="none" if ico_ref else "left",
-                style="Small.TButton",
-                width=3,
-                command=lambda e=eng: self._on_mtl_drawer_refresh_engine(e),
-            )
-            btn_refresh.pack(side="right", padx=(2, 0))
-            _legacy_create_tooltip(btn_refresh, f"Refresh {eng} (bypass session cache)")
+                ico_ref = getattr(self, "ico_refresh", None)
+                btn_refresh = ttk.Button(
+                    card_hdr,
+                    text="↻",
+                    image=ico_ref,
+                    compound="none" if ico_ref else "left",
+                    style="Small.TButton",
+                    width=3,
+                    command=lambda e=eng: self._on_mtl_drawer_refresh_engine(e),
+                )
+                btn_refresh.pack(side="right", padx=(2, 0))
+                _legacy_create_tooltip(btn_refresh, f"Refresh {eng} (bypass session cache)")
+
+                controls = {"lbl_status": lbl_status, "btn_refresh": btn_refresh}
 
             btn_globe = None
             if eng in self._MTL_GLOBE_URLS:
@@ -537,8 +543,7 @@ class MtlDrawerMixin:
             card_entry: Dict[str, Any] = {
                 "frame": card,
                 "lbl_engine": lbl_engine,
-                "lbl_status": lbl_status,
-                "btn_refresh": btn_refresh,
+                **controls,
                 "btn_apply": btn_apply,
                 "scratchpad": scratch,
             }
@@ -605,7 +610,9 @@ class MtlDrawerMixin:
                 if w.winfo_exists():
                     w.delete("1.0", tk.END)
                     w.edit_reset()
-                if card["lbl_status"].winfo_exists():
+                if "pill" in card:
+                    xuat_cache.sync_card(self)
+                elif card["lbl_status"].winfo_exists():
                     card["lbl_status"].config(text="Ready")
             return
 
@@ -626,6 +633,9 @@ class MtlDrawerMixin:
 
         for eng, card in self._mtl_drawer_cards.items():
             w = card["scratchpad"]
+            if eng == xuat_cache.ENGINE:
+                xuat_cache.sync_card(self)
+                continue
             lbl = card["lbl_status"]
             if not w.winfo_exists():
                 continue
@@ -704,6 +714,9 @@ class MtlDrawerMixin:
             self.show_toast("Select a dialogue box to translate.")
             return
         _b_idx, box = active
+        if engine_name == xuat_cache.ENGINE and hasattr(self, "_refresh_xuat_index_async"):
+            xuat_cache.refresh_dialogue(self)
+            return
         orig_text = box.clean_text
         if not orig_text.strip():
             self.show_toast("Current box has no text to translate.")
@@ -898,6 +911,10 @@ class MtlDrawerMixin:
         _fp, doc_id, b_uid, eng = last_ctx
         if not self.current_doc or id(self.current_doc) != doc_id or b_uid is None:
             return
+        if eng == xuat_cache.ENGINE:
+            found = self._find_box_index_by_uid(b_uid)
+            if not found or not xuat_cache.valid(self, found[1]):
+                return
         text = self.txt_mtl_all_scratchpad.get("1.0", "end-1c")
         if last_ctx in self._mtl_all_results or text != "":
             self._mtl_all_results[last_ctx] = text
@@ -936,13 +953,15 @@ class MtlDrawerMixin:
             sp = box.speaker or "(Narration)"
             self.lbl_mtl_all_scratch_hdr.config(text=f"Scratchpad — Box #{b_idx + 1} ({sp}) [{eng}]")
 
-        if force_text is not None:
+        if eng == xuat_cache.ENGINE and not xuat_cache.valid(self, box):
+            val = ""
+        elif force_text is not None:
             val = force_text
         elif ctx in self._mtl_all_results:
             val = self._mtl_all_results[ctx]
         else:
             src_hash = _legacy_hash_mtl_source(box.clean_text)
-            val = self._mtl_drawer_cache.get((eng, src_hash), "")
+            val = "" if eng == xuat_cache.ENGINE else self._mtl_drawer_cache.get((eng, src_hash), "")
 
         self.txt_mtl_all_scratchpad.delete("1.0", tk.END)
         if val:
@@ -1030,6 +1049,8 @@ class MtlDrawerMixin:
 
                 if self.is_box_locked(idx):
                     st_key = "locked"
+                elif eng == xuat_cache.ENGINE and not xuat_cache.valid(self, box):
+                    st_key = "error" if self._mtl_all_statuses.get(ctx) == "error" else "empty"
                 elif ctx in self._mtl_all_statuses:
                     st_key = self._mtl_all_statuses[ctx]
                 elif ctx in self._mtl_all_results or (eng, src_hash) in self._mtl_drawer_cache:
@@ -1049,7 +1070,9 @@ class MtlDrawerMixin:
                 self.txt_mtl_all_list.insert(tk.END, (src_text if src_text else "(Empty)") + "\n", ("mtl_block_src",))
 
                 tr_val = self._mtl_all_results.get(ctx)
-                if tr_val is None and st_key == "ready":
+                if eng == xuat_cache.ENGINE and st_key != "ready":
+                    tr_val = None
+                if eng != xuat_cache.ENGINE and tr_val is None and st_key == "ready":
                     tr_val = self._mtl_drawer_cache.get((eng, src_hash))
                 if tr_val:
                     self.txt_mtl_all_list.insert(tk.END, f"→ {tr_val}\n", ("mtl_block_tr",))
@@ -1082,6 +1105,9 @@ class MtlDrawerMixin:
         if self.is_box_locked(box_idx):
             self._mtl_all_statuses[ctx] = "locked"
             return False
+        if eng == xuat_cache.ENGINE:
+            xuat_cache.refresh(self, [(box_idx, box)], batch=self._mtl_all_batch_gen)
+            return True
         if self._is_mtl_empty_or_punct(orig_text):
             self._mtl_all_statuses[ctx] = "empty"
             return False

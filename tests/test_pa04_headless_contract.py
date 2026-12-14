@@ -483,21 +483,20 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
         self.assertIn("def on_box_new(self) -> None:", host_src)
         self.assertIn("def on_insert_continuation_box(self) -> bool:", host_src)
 
-        # 5. CI registration (33 suites) & permissions lock
+        # 5. CI registration (34 suites) & permissions lock
         ci_src = _read(".github/workflows/ci-headless.yml")
         self.assertIn("tests.test_pa04_headless_contract", ci_src)
         self.assertIn("permissions:\n  contents: read", ci_src)
         registered = [ln.strip().rstrip("\\").strip() for ln in ci_src.splitlines() if ln.strip().startswith("tests.test_")]
-        self.assertEqual(len(registered), 33)
+        self.assertEqual(len(registered), 34)
 
-        # 6. Governance lock in FEATURES.md
-        feat_src = _read("docs/project/FEATURES.md")
-        self.assertIn("PA-04", feat_src)
-        self.assertIn("PROJECT-LEAD-GO", feat_src)
-        self.assertIn("Issue #38 comment 7556953059", feat_src)
-        self.assertIn("EXPERIMENTAL", feat_src)
-        self.assertIn("T-09", feat_src)
-        self.assertNotIn("Issue #35 comment 7526835784", feat_src)
+        # 6. Shipped authorization and outstanding live-client gate have separate owners.
+        milestone = next(line for line in _read("docs/project/MILESTONES.md").splitlines()
+                         if line.startswith("| PA-04 ("))
+        for marker in ("PROJECT-LEAD-GO", "Issue #38 comment 7556953059", "T-09", "PR #39"):
+            self.assertIn(marker, milestone)
+        qa = _read("docs/project/MANUAL_QA.md")
+        self.assertIn("PA-04 (`EXPERIMENTAL`) — Live Game Client", qa)
 
         # 7. DEC-04: zero legacy PNGs modified
         if (REPO_ROOT / ".git").exists():

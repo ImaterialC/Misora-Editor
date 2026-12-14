@@ -385,7 +385,10 @@ class ImportFromXUATDialog(tk.Toplevel):
                 self.xuat_index = new_idx
             self._populate_rows()
 
-        self.app._refresh_xuat_index_async(on_ready=_on_done)
+        self.app._refresh_xuat_index_async(
+            on_ready=_on_done,
+            on_superseded=lambda: _on_done(None, "Superseded by another refresh. Reload to retry."),
+        )
 
     def _get_immutable_jp_key(self, box_idx: int, box: Box) -> str:
         """Resolve immutable JP source key by box_uid (BUG-25 / DEP-7)."""
@@ -2193,9 +2196,8 @@ class XuatCleanupDialog(tk.Toplevel):
             if kind == "scan_done":
                 local_idx, built_new_idx, analysis = payload
                 self.xuat_index = local_idx
-                if built_new_idx and local_idx is not None:
-                    self.app.xuat_index = local_idx
-                    self.app.xuat_entries = local_idx
+                # This scan belongs to the cleanup preview. It must never replace
+                # a newer host snapshot or publish an active-only translation cache.
                 self._analysis = analysis
                 self._apply_analysis_to_ui()
             elif kind == "scan_error":
