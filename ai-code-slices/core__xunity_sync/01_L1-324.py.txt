@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+misora.core.xunity_sync - Bi-directional synchronization between Unity3D story corrections
+and plain-text XUnity Auto Translator (XUAT) dictionary files.
+Strictly preserves BOM, line endings, key whitespace, and escapes newlines in values.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+import shutil
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
+
+from .text_encoding import detect_encoding_and_decode, encode_with_metadata, split_lines_preserve_eol, write_atomic_encoded
+
+_logger = logging.getLogger(__name__)
+_ESCAPE_NL_PARITY_RE = re.compile(r"(\\*)(\r\n|\r|\n|n)")
+
+
+@dataclass
+class SyncMatch:
+    file_path: Path
+    line_number: int
+    raw_key: str
+    old_translation: str
+    new_translation: str
+    success: bool = False
+    is_conflict: bool = False
+
+
+@dataclass
+class BatchSyncTarget:
+    """A single modified box's batched XUAT sync request."""
+    target_token: str
+    box_uid: Optional[int]
+    jp_key: str
+    norm_key: str
+    new_english: str
+    box_index: int
+    norm_key_stripped: Optional[str] = None
+
+
+@dataclass
+class BatchConflictItem:
+    """Summary of one C1 (differing old_value) conflict passed in a single batched callback."""
+    norm_key: str
+    jp_key: str
+    new_english: str
+    old_values: List[str]
+    matched_files: List[str]
+
+
+@dataclass
+class BatchMatchRecord:
+    """A matched dictionary line inside an eligible XUAT file."""
+    file_path: Path
+    line_index: int
+    raw_key: str
+    old_value: str
+    norm_key: str
+
+
+@dataclass
+class FileSnapshot:
+    """Captured file decode state & metadata at scan time — retained ONLY for matched files."""
+    decoded_text: str
+    encoding: str
+    has_bom: bool
+    newline: Optional[str]
+    mtime_ns: int
+    size: int
+    ino: int
+    dev: int
+
+
+@dataclass
+class BatchSyncResult:
+    """Granular per-target outcome reporting across 5 distinct categories."""
+    succeeded_tokens: Set[str] = field(default_factory=set)
+    unmatched_tokens: Set[str] = field(default_factory=set)
+    conflict_skipped_tokens: Set[str] = field(default_factory=set)
+    freshness_failed_tokens: Set[str] = field(default_factory=set)
+    io_failed_tokens: Set[str] = field(default_factory=set)
+    synced_files: Set[str] = field(default_factory=set)
+    c3_conflict_keys: List[str] = field(default_factory=list)
+    c1_declined_keys: List[str] = field(default_factory=list)
+    freshness_aborted_files: List[str] = field(default_factory=list)
+    io_failed_files: List[str] = field(default_factory=list)
+    scan_error_files: List[Tuple[str, str]] = field(default_factory=list)
+    total_lines_scanned: int = 0
+    files_scanned: int = 0
+    elapsed_seconds: float = 0.0
+
+
+def _default_backup_path(
+    source_path: Union[str, Path],
+    backup_dir: Union[str, Path],
+    tag: str = "bak",
+) -> Path:
+    """Pure-Python collision-resistant fallback matching misora.make_collision_resistant_backup_path."""
+    src_p = Path(source_path)
+    bd = Path(backup_dir)
+    bd.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    candidate = bd / f"{src_p.stem}.{tag}_{ts}{src_p.suffix}"
+    counter = 1
+    while candidate.exists():
+        candidate = bd / f"{src_p.stem}.{tag}_{ts}_{counter}{src_p.suffix}"
+        counter += 1
+    return candidate
+
+
+def _normcase_path(path: Path) -> str:
+    try:
+        return os.path.normcase(os.path.normpath(str(path.resolve())))
+    except Exception:
+        return os.path.normcase(os.path.normpath(str(path)))
+
+
+def _select_write_newline(pairs: List[Tuple[str, str]], default_nl: Optional[str]) -> Optional[str]:
+    """Return None to preserve mixed EOLs, or a single EOL when uniform (including Windows write_text \\r\\r\\n)."""
+    unique_eols = {eol for _, eol in pairs if eol}
+    if len(unique_eols) <= 1:
+        return next(iter(unique_eols)) if unique_eols else default_nl
+    if unique_eols == {"\r", "\r\n"} and all(
+        eol != "\r" or (i + 1 < len(pairs) and pairs[i + 1] == ("", "\r\n"))
+        for i, (_line, eol) in enumerate(pairs)
+    ):
+        return "\r\n"
+    return None
+
+
+def split_xuat_line(line: str) -> Optional[Tuple[str, str]]:
+    """
+    Split an XUAT dictionary line into (key, value) on the first unescaped '='.
+    Respects comments starting with #, //, ;, r:, sr:.
+    Preserves key whitespace exactly as written.
+    """
+    trimmed = line.lstrip()
+    if not trimmed or trimmed.startswith(("#", "//", ";", "r:", "sr:")):
+        return None
+
+    # Search for first '=' not preceded by an unescaped backslash
+    i = 0
+    n = len(line)
+    while i < n:
+        if line[i] == "=":
+            # Check how many backslashes precede '='
+            bs_count = 0
+            k = i - 1
+            while k >= 0 and line[k] == "\\":
+                bs_count += 1
+                k -= 1
+            if bs_count % 2 == 0:
+                return line[:i], line[i + 1:]
+        i += 1
+
+    return None
+
+
+def escape_xuat_value(val: str) -> str:
+    """
+    Escape real newlines in translated values so each translation remains
+    strictly on a single physical dictionary line, preserving odd/even backslash
+    parity compatible with unescape_xuat_value().
+    """
+    if not val:
+        return val
+
+    def _repl(m: re.Match) -> str:
+        bs, tok = m.group(1), m.group(2)
+        if tok == "n":
+            if len(bs) % 2 == 1:
+                return bs + "\\n"
+            return m.group(0)
+        if len(bs) % 2 == 1:
+            return bs + "\\\\n"
+        return bs + "\\n"
+
+    return _ESCAPE_NL_PARITY_RE.sub(_repl, val)
+
+
+class XUnitySyncManager:
+    """
+    Locates and updates corresponding translation lines inside XUAT text files
+    with strict encoding, newline escaping, BOM preservation, and immutable JP source keys.
+    """
+
+    def __init__(self, project_root: Optional[Path] = None):
+        self.project_root = Path(project_root) if project_root else None
+        # Cache of immutable Japanese source keys per box uid / identity
+        self.jp_source_cache: Dict[int, str] = {}
+        self.last_scan_errors: List[Tuple[str, str]] = []
+
+    def register_jp_key(self, box_uid: Optional[int], jp_text: str) -> None:
+        """Register an immutable Japanese source key for a box to prevent English overwrite."""
+        if box_uid is not None and box_uid not in self.jp_source_cache and jp_text:
+            self.jp_source_cache[box_uid] = jp_text
+
+    def register_jp_keys(self, keys: Dict[int, str]) -> None:
+        """Bulk register immutable Japanese source keys by box UID."""
+        for uid, text in keys.items():
+            self.register_jp_key(uid, text)
+
+    def get_jp_key(self, box_uid: Optional[int], fallback: str = "") -> str:
+        """Retrieve original Japanese source key, falling back to current text if untracked."""
+        if box_uid is None:
+            return fallback
+        return self.jp_source_cache.get(box_uid, fallback)
+
+    def has_jp_key(self, box_uid: Optional[int]) -> bool:
+        """Check if an immutable Japanese source key is registered for box_uid."""
+        return box_uid is not None and box_uid in self.jp_source_cache
+
+    def clear_jp_keys(self) -> None:
+        """Clear cached Japanese source keys."""
+        self.jp_source_cache.clear()
+
+    def unregister_jp_keys(self, box_uids: Iterable[Optional[int]]) -> int:
+        """Remove only the specified box UIDs from jp_source_cache without affecting other documents."""
+        removed = 0
+        for uid in box_uids:
+            if uid is not None and uid in self.jp_source_cache:
+                self.jp_source_cache.pop(uid, None)
+                removed += 1
+        return removed
+
+    def preview_matches(
+        self,
+        japanese_key: str,
+        search_roots: List[Path]
+    ) -> List[SyncMatch]:
+        """
+        Preview matching lines across search_roots without writing any changes to disk.
+        Uses Tier-1 (strip_ngui=False) matching first, falling back to Tier-2 (strip_ngui=True)
+        only when Tier-1 has zero matches. Flags duplicate or conflicting translations.
+        """
+        self.last_scan_errors = []
+        if not japanese_key:
+            return []
+
+        from .xuat_index import _is_excluded_xuat_file, normalize_xuat_key
+
+        t1_target = normalize_xuat_key(japanese_key, strip_ngui=False)
+        t2_target = normalize_xuat_key(japanese_key, strip_ngui=True)
+        if not t1_target and not t2_target:
+            return []
+
+        tier1_matches: List[SyncMatch] = []
+        tier2_matches: List[SyncMatch] = []
+        seen_paths: Set[str] = set()
+
+        for root in search_roots:
+            root = Path(root)
+            if not root.exists():
+                continue
+
+            txt_files = sorted(root.rglob("*.txt")) if root.is_dir() else [root]
+            for tf in txt_files:
+                if tf.suffix.lower() != ".txt" or _is_excluded_xuat_file(tf):
+                    continue
+                tf_norm = _normcase_path(tf)
+                if tf_norm in seen_paths:
+                    continue
+                seen_paths.add(tf_norm)
+
+                try:
+                    raw_bytes = tf.read_bytes()
+                    decoded = detect_encoding_and_decode(raw_bytes)
+                    text = decoded.text
+                except Exception as exc:
+                    _logger.warning("Skipping unreadable/undecodable XUAT file %s: %s", tf, exc)
+                    self.last_scan_errors.append((str(tf), str(exc)))
+                    continue
+
+                for idx, (line, _eol) in enumerate(split_lines_preserve_eol(text), 1):
+                    pair = split_xuat_line(line)
+                    if not pair:
+                        continue
+                    k_part, v_part = pair
+                    if t1_target and normalize_xuat_key(k_part, strip_ngui=False) == t1_target:
+                        tier1_matches.append(
+                            SyncMatch(
+                                file_path=tf,
+                                line_number=idx,
+                                raw_key=k_part,
+                                old_translation=v_part,
+                                new_translation="",
+                                success=False,
+                                is_conflict=False,
+                            )
+                        )
+                    elif t2_target and normalize_xuat_key(k_part, strip_ngui=True) == t2_target:
+                        tier2_matches.append(
+                            SyncMatch(
+                                file_path=tf,
+                                line_number=idx,
+                                raw_key=k_part,
+                                old_translation=v_part,
+                                new_translation="",
+                                success=False,
+                                is_conflict=False,
+                            )
+                        )
+
+        matches = tier1_matches if tier1_matches else tier2_matches
+        seen_translations: Set[str] = set()
+        for m in matches:
+            if seen_translations and m.old_translation not in seen_translations:
+                m.is_conflict = True
+            seen_translations.add(m.old_translation)
+
+        if len(seen_translations) > 1:
+            for m in matches:
+                m.is_conflict = True
+
+        return matches
+

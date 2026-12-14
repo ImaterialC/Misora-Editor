@@ -1,0 +1,533 @@
+"""Adaptive Dual source/target presentation over the existing editor surfaces (PA-02b)."""
+from __future__ import annotations
+
+import tkinter as tk
+from typing import Any, Optional
+
+from core.raw_text_snapshot import (
+    format_snapshot_clean_text,
+    original_for_current_index,
+    resolve_raw_text_snapshot,
+    transform_raw_text,
+)
+from ui.mixins.all_script_view import (
+    _set_box0_meta_header_widget,
+    _sync_box0_meta_widget_height,
+)
+from ui.mixins.bottom_dock import _compute_readonly_tint
+from ui.theme_utils import best_contrast_fg
+from ui.pa01_layout import PA01_COMPACT_TOOLBAR_WIDTH
+from ui.widgets import create_tooltip
+
+
+def format_dual_actor_label(
+    role: str,
+    speaker: Any,
+    *,
+    has_doc: bool = True,
+    is_box0: bool = False,
+    snapshot_available: bool = True,
+) -> str:
+    """Build compact actor header aligned above Dual panes without Source/Target prefixes."""
+    if not has_doc:
+        return "Source (Read-Only)" if role == "Source" else "Target (Editable Translation)"
+    if is_box0:
+        return "Meta (Box 0)"
+    if role == "Source" and not snapshot_available:
+        return "Snapshot Unavailable"
+    return str(speaker or "").strip() or "(Narration)"
+
+
+class DualViewController:
+    """Coordinates Dual visibility without creating a parallel document/card tree."""
+
+    MIN_WIDTH = PA01_COMPACT_TOOLBAR_WIDTH
+    POOL_LIMIT = 1000
+
+    def __init__(self, app: Any) -> None:
+        self.app: Optional[Any] = app
+        self.requested = False
+        self.active = False
+        self.destroyed = False
+        self._trace_ids: list[tuple[Any, str]] = []
+        self._tooltip_refs: list[Any] = []
+        self._widget_bindings: list[tuple[Any, str, str]] = []
+        self._syncing_geometry = False
+        self._snapshot_cache_key: Optional[Any] = None
+        self._snapshot_cache_map: dict[int, Any] = {}
+
+        self.split = app.dual_split
+        self.source_frame = app.dual_source_frame
+        self.target_frame = app.dual_target_frame
+        self.button_tooltip = create_tooltip(
+            app.btn_dual_view,
+            "Dual View — Compare original source and translated Dialogue Box side by side",
+            delay_ms=350,
+        )
+        self._tooltip_refs.append(self.button_tooltip)
+
+        # Alias the single unified Bottom Dock controls (no duplicate widgets in top Source header).
+        self.restore_button = getattr(app, "btn_restore_dialogue_box", None)
+        self.restore_tooltip = getattr(app, "_raw_text_restore_tooltip", None)
+        self.transform = getattr(app, "btn_raw_text_mecab", None) or getattr(app, "cmb_raw_text_transform", None)
+
+        theme = app.theme
+        panel_bg = theme["bg_panel"]
+        u_sz = int(getattr(app, "prefs", {}).get("ui_font_size", 9) or 9)
+        self.header = tk.Frame(self.source_frame, bg=panel_bg)
+        self.header.pack(fill="x", padx=8, pady=(4, 2))
+        self.source_title = tk.Label(
+            self.header,
+            text="Source (Read-Only)",
+            bg=panel_bg,
+            fg=theme["fg_text"],
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        )
+        self.source_title.pack(side="left", fill="x", expand=True)
+
+        # Spacer aligned with Target's ruler_clean / selection_fallback_strip so top borders match.
+        self.source_ruler_spacer = tk.Frame(self.source_frame, bg=panel_bg, height=16)
+        self.source_ruler_spacer.pack_propagate(False)
+        self.source_ruler_spacer.pack(fill="x", padx=8, pady=(0, 2))
+
+        # Read-only Box 0 metadata header (packed above source_body_row strictly when Box 0 is active).
+        self.source_box0_meta = tk.Frame(self.source_frame, bg=panel_bg)
+        self._src_box0_row_title = tk.Frame(self.source_box0_meta, bg=panel_bg)
+        self._src_box0_row_title.pack(fill="x", pady=3)
+        self._src_box0_lbl_title = tk.Label(
+            self._src_box0_row_title,
+            text="Episode Title:",
+            width=16,
+            anchor="w",
+            font=("Segoe UI", u_sz, "bold"),
+            bg=panel_bg,
+            fg=theme["fg_text"],
+        )
+        self._src_box0_lbl_title.pack(side="left")
+        self.source_box0_title = tk.Entry(
+            self._src_box0_row_title,
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=theme["border"],
+            highlightcolor=theme["border"],
+            state="readonly",
+        )
+        self.source_box0_title.pack(side="left", fill="x", expand=True)
+
+        self._src_box0_row_sub = tk.Frame(self.source_box0_meta, bg=panel_bg)
+        self._src_box0_row_sub.pack(fill="x", pady=3)
+        self._src_box0_lbl_sub = tk.Label(
+            self._src_box0_row_sub,
+            text="Chapter Subtitle:",
+            width=16,
+            anchor="w",
+            font=("Segoe UI", u_sz, "bold"),
+            bg=panel_bg,
+            fg=theme["fg_text"],
+        )
+        self._src_box0_lbl_sub.pack(side="left")
+        self.source_box0_subtitle = tk.Entry(
+            self._src_box0_row_sub,
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=theme["border"],
+            highlightcolor=theme["border"],
+            state="readonly",
+        )
+        self.source_box0_subtitle.pack(side="left", fill="x", expand=True)
+
+        self._src_box0_row_sum_hdr = tk.Frame(self.source_box0_meta, bg=panel_bg)
+        self._src_box0_row_sum_hdr.pack(fill="x", pady=(6, 2))
+        self._src_box0_lbl_sum = tk.Label(
+            self._src_box0_row_sum_hdr,
+            text="Synopsis / Summary:",
+            font=("Segoe UI", u_sz, "bold"),
+            bg=panel_bg,
+            fg=theme["fg_text"],
+        )
+        self._src_box0_lbl_sum.pack(side="left")
+        self._src_box0_lbl_ro = tk.Label(
+            self._src_box0_row_sum_hdr,
+            text="Original (Read-Only)",
+            font=("Segoe UI", max(8, u_sz - 1)),
+            bg=panel_bg,
+            fg=theme["fg_muted"],
+        )
+        self._src_box0_lbl_ro.pack(side="right")
+
+        self.source_body_row = tk.Frame(self.source_frame, bg=panel_bg)
+        self.source_body_row.pack(fill="both", expand=True, padx=(8, 4), pady=0)
+
+        self.source_scroll_x = tk.Scrollbar(self.source_body_row, orient="horizontal")
+        self.source_scroll_x.pack(side="bottom", fill="x")
+
+        self.source_text = tk.Text(
+            self.source_body_row,
+            height=7,
+            wrap="none",
+            state="disabled",
+            exportselection=False,
+            padx=10,
+            pady=8,
+            spacing1=3,
+            spacing3=3,
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=theme["border"],
+            highlightcolor=theme["border"],
+            takefocus=1,
+            xscrollcommand=self.source_scroll_x.set,
+        )
+        self.source_text.pack(side="left", fill="both", expand=True)
+        self.source_scroll_x.config(command=self.source_text.xview)
+
+        for target_w in (
+            getattr(app, "ruler_clean", None),
+            getattr(app, "selection_fallback_strip", None),
+            getattr(app, "txt_dialogue", None),
+            getattr(app, "panel_box0_metadata", None),
+        ):
+            if target_w is not None and hasattr(target_w, "bind"):
+                try:
+                    fid = target_w.bind("<Configure>", lambda _e=None: self._sync_geometry_parity(), add="+")
+                    self._widget_bindings.append((target_w, "<Configure>", fid))
+                except Exception:
+                    pass
+
+        transform_var = getattr(app, "var_raw_text_transform", None)
+        if transform_var is not None:
+            trace_id = transform_var.trace_add("write", self._on_transform_changed)
+            self._trace_ids.append((transform_var, trace_id))
+        mode_var = getattr(app, "var_continuous_view", None)
+        if mode_var is not None:
+            trace_id = mode_var.trace_add("write", self._on_mode_changed)
+            self._trace_ids.append((mode_var, trace_id))
+
+        self.apply_theme()
+        self.refresh_source()
+        self._restore_raw_tab_visibility()
+        self._sync_bottom_dock_controls()
+
+    def toggle(self) -> None:
+        """Toggle user intent; narrow layouts remain fail-closed and non-interactive."""
+        app = self.app
+        if app is None or self.destroyed:
+            return
+        try:
+            width = int(app.winfo_width())
+        except Exception:
+            width = self.MIN_WIDTH
+        if width < self.MIN_WIDTH:
+            return
+        self.requested = not self.requested
+        self._set_active(self.requested)
+        self._sync_all_script_after_dual_toggle()
+        toast = getattr(app, "show_toast", None)
+        if callable(toast):
+            toast(
+                "Dual View enabled for Dialogue Box and All Script."
+                if self.active else "Dual View for Dialogue Box disabled."
+            )
+
+    def _sync_bottom_dock_controls(self) -> None:
+        app = self.app
+        if app is None or self.destroyed:
+            return
+        sync = getattr(app, "_sync_bottom_dock_right_controls", None)
+        if callable(sync):
+            try:
+                sync()
+            except Exception:
+                pass
+
+    def _sync_all_script_after_dual_toggle(self) -> None:
+        app = self.app
+        if app is None or self.destroyed:
+            return
+        all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+        if all_script and getattr(app, "current_doc", None) is not None:
+            # Recompute card slot heights to budget/reclaim the Dual actor sub-header cleanly.
+            try:
+                app._compute_as_card_metrics()
+                vw, vh = app._get_as_viewport_size()
+                app._ensure_as_pool_capacity(vh)
+                card_w = max(app._as_body_w + 48, vw - 24)
+                app._as_current_card_w = card_w
+                app._rebuild_as_slots(card_w)
+                app._layout_as_visible_cards(viewport_w_override=vw, viewport_h_override=vh, force_rebind=True)
+                sched = getattr(app, "_schedule_pixel_ruler_redraw", None)
+                if callable(sched):
+                    sched()
+                return
+            except Exception:
+                pass
+        self._sync_pool_cards()
+
+    def _sync_source_ruler_alignment(self) -> None:
+        """Keep Source top spacer height pixel-identical to Target's ruler or fallback strip."""
+        app = self.app
+        spacer = getattr(self, "source_ruler_spacer", None)
+        if app is None or spacer is None or self.destroyed:
+            return
+        try:
+            if not spacer.winfo_exists():
+                return
+            ruler = getattr(app, "ruler_clean", None)
+            fallback = getattr(app, "selection_fallback_strip", None)
+            is_box0 = bool(getattr(app, "is_box0_active", False))
+            strip = None
+            if not is_box0 and ruler is not None and ruler.winfo_exists() and ruler.winfo_manager() == "pack":
+                strip = ruler
+            elif fallback is not None and fallback.winfo_exists() and fallback.winfo_manager() == "pack":
+                strip = fallback
+
+            target_h = 0
+            if strip is not None:
+                h = int(strip.winfo_height() or 0)
+                if h <= 1:
+                    h = int(strip.winfo_reqheight() or 0)
+                target_h = max(0, h)
+
+            spacer_bg = strip.cget("bg") if (strip is ruler and ruler is not None) else app.theme["bg_panel"]
+            if spacer.cget("bg") != spacer_bg:
+                spacer.configure(bg=spacer_bg)
+
+            if target_h > 0:
+                if int(spacer.cget("height") or 0) != target_h:
+                    spacer.configure(height=target_h)
+                if spacer.winfo_manager() != "pack":
+                    anchor = (
+                        self.source_box0_meta
+                        if getattr(self, "source_box0_meta", None) is not None and self.source_box0_meta.winfo_manager() == "pack"
+                        else self.source_body_row
+                    )
+                    spacer.pack(fill="x", padx=8, pady=(0, 2), before=anchor)
+            elif spacer.winfo_manager() == "pack":
+                spacer.pack_forget()
+        except Exception:
+            pass
+
+    def _sync_box_heights(self) -> None:
+        """Keep Source and Target text box line heights identical when Dual View is active."""
+        app = self.app
+        if app is None or self.destroyed or not self.active:
+            return
+        try:
+            if not self.source_text.winfo_exists():
+                return
+            is_box0 = bool(getattr(app, "is_box0_active", False))
+            if is_box0:
+                box0_sum = getattr(app, "txt_box0_summary", None)
+                tgt_h = int(box0_sum.cget("height") or 6) if (box0_sum is not None and box0_sum.winfo_exists()) else 6
+                if int(self.source_text.cget("height") or 0) != tgt_h:
+                    self.source_text.configure(height=tgt_h)
+                return
+
+            if bool(getattr(getattr(app, "var_preview_compiled", None), "get", lambda: False)()):
+                return
+            txt_dlg = getattr(app, "txt_dialogue", None)
+            if txt_dlg is None or not txt_dlg.winfo_exists():
+                return
+            tgt_lines = len(txt_dlg.get("1.0", "end-1c").split("\n"))
+            src_lines = len(self.source_text.get("1.0", "end-1c").split("\n"))
+            target_h = max(7, min(32, max(tgt_lines, src_lines) + 1))
+            if int(txt_dlg.cget("height") or 0) != target_h:
+                txt_dlg.configure(height=target_h)
+            if int(self.source_text.cget("height") or 0) != target_h:
+                self.source_text.configure(height=target_h)
+        except Exception:
+            pass
+
+    def _sync_geometry_parity(self) -> None:
+        """Synchronize top spacer and box heights without re-entrant <Configure> loops."""
+        if self._syncing_geometry or self.destroyed:
+            return
+        self._syncing_geometry = True
+        try:
+            self._sync_source_ruler_alignment()
+            self._sync_box_heights()
+        finally:
+            self._syncing_geometry = False
+
+    def on_width_changed(self, width: int) -> None:
+        """Collapse below PA01_COMPACT_TOOLBAR_WIDTH and stay off until user toggles back."""
+        app = self.app
+        if app is None or self.destroyed:
+            return
+        if int(width or 0) <= 1:
+            return
+        narrow = int(width or 0) < self.MIN_WIDTH
+        button = getattr(app, "btn_dual_view", None)
+        if button is not None:
+            try:
+                button.configure(state="disabled" if narrow else "normal")
+            except Exception:
+                pass
+            try:
+                button.configure(padx=3 if narrow else 6)
+                if hasattr(button, "pack_configure") and button.winfo_manager() == "pack":
+                    button.pack_configure(padx=(1 if narrow else 2, 0))
+            except Exception:
+                pass
+        tip = self.button_tooltip
+        if narrow:
+            was_active = self.active
+            self.requested = False
+            self._set_active(False)
+            if was_active:
+                self._sync_all_script_after_dual_toggle()
+            else:
+                self._sync_pool_cards()
+            if tip is not None and hasattr(tip, "set_text"):
+                tip.set_text("Dual View — Unavailable below 760px; expand to compare original source and translated Dialogue Box")
+        elif tip is not None and hasattr(tip, "set_text"):
+            tip.set_text("Dual View — Compare original source and translated Dialogue Box side by side")
+
+    def on_mode_changed(self) -> None:
+        if self.app is None or self.destroyed:
+            return
+        self.refresh_source()
+        self._sync_pool_cards()
+        self._sync_bottom_dock_controls()
+
+    def _on_transform_changed(self, *_args: Any) -> None:
+        app = self.app
+        if app is not None:
+            sync_mecab = getattr(app, "_sync_raw_text_mecab_button", None)
+            if callable(sync_mecab):
+                try:
+                    sync_mecab()
+                except Exception:
+                    pass
+        self.refresh_source()
+        self._sync_pool_cards()
+
+    def _on_mode_changed(self, *_args: Any) -> None:
+        self.on_mode_changed()
+
+    def _set_active(self, enabled: bool) -> None:
+        app = self.app
+        if app is None or self.destroyed:
+            return
+        enabled = bool(enabled)
+        if enabled == self.active:
+            self._update_button_state()
+            self._sync_bottom_dock_controls()
+            return
+        if enabled:
+            try:
+                self.split.add(
+                    self.source_frame,
+                    before=self.target_frame,
+                    minsize=240,
+                    stretch="always",
+                )
+                self.split.paneconfigure(self.target_frame, minsize=320, stretch="always")
+                self.split.paneconfigure(self.source_frame, minsize=240, stretch="always")
+            except Exception:
+                enabled = False
+        else:
+            try:
+                pane_names = {str(pane) for pane in self.split.panes()}
+                if str(self.source_frame) in pane_names:
+                    self.split.forget(self.source_frame)
+            except Exception:
+                try:
+                    self.split.forget(self.source_frame)
+                except Exception:
+                    pass
+        self.active = enabled
+        target_header = getattr(app, "lbl_dual_target", None)
+        if target_header is not None:
+            try:
+                if enabled:
+                    target_frame = getattr(app, "dual_target_frame", self.target_frame)
+                    first_packed = next(
+                        (child for child in target_frame.winfo_children()
+                         if child is not target_header and child.winfo_manager() == "pack"),
+                        None,
+                    )
+                    pack_options = {"fill": "x", "padx": 8, "pady": (4, 2)}
+                    if first_packed is not None:
+                        pack_options["before"] = first_packed
+                    target_header.pack(**pack_options)
+                else:
+                    target_header.pack_forget()
+            except Exception:
+                pass
+        if enabled:
+            self._hide_raw_tab()
+            self.refresh_source()
+        else:
+            self._restore_raw_tab_visibility()
+            resize = getattr(app, "_auto_resize_dialogue_box", None)
+            if callable(resize):
+                try:
+                    resize()
+                except Exception:
+                    pass
+        self._update_button_state()
+        self._sync_bottom_dock_controls()
+        sched = getattr(app, "_schedule_pixel_ruler_redraw", None)
+        if callable(sched):
+            sched()
+
+    def _update_button_state(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        button = getattr(app, "btn_dual_view", None)
+        if button is None:
+            return
+        try:
+            button.configure(
+                relief="sunken" if self.active else "flat",
+                bg=app.theme["misora_pink"] if self.active else app.theme["bg_panel"],
+                fg=best_contrast_fg(app.theme["misora_pink"] if self.active else app.theme["bg_panel"]),
+            )
+        except Exception:
+            pass
+
+    def _hide_raw_tab(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        if getattr(app, "_bottom_tab", "raw") == "raw_text":
+            switch = getattr(app, "_switch_bottom_tab", None)
+            if callable(switch):
+                switch("raw", flush=False)
+        button = getattr(app, "btn_tab_raw_text", None)
+        if button is not None:
+            try:
+                if button.winfo_exists() and button.winfo_manager():
+                    button.pack_forget()
+            except Exception:
+                pass
+
+    def _restore_raw_tab_visibility(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        button = getattr(app, "btn_tab_raw_text", None)
+        quick_edit = getattr(app, "btn_tab_quick_edit", None)
+        debug_console = getattr(app, "btn_tab_debug_console", None)
+        if button is None:
+            return
+        try:
+            if button.winfo_exists() and not button.winfo_manager():
+                # Preserve the dock's canonical Raw Commands → Raw Text → Quick Edit → Log order.
+                anchor = (
+                    quick_edit if quick_edit is not None and quick_edit.winfo_manager()
+                    else debug_console
+                )
+                if anchor is not None and anchor.winfo_manager():
+                    button.pack(side="left", padx=(0, 4), before=anchor)
+                else:
+                    button.pack(side="left", padx=(0, 4))
+        except Exception:
+            pass
+

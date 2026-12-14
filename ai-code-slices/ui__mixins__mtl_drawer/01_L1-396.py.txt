@@ -1,0 +1,396 @@
+"""Docked MTL Drawer presentation, cache, scratchpad, and queue polling."""
+
+from __future__ import annotations
+
+import hashlib
+import queue
+import webbrowser
+from pathlib import Path
+import tkinter as tk
+from tkinter import messagebox, ttk
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+
+from core.mtl_engine import MTLConfig, translate_async
+from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.theme_utils import best_contrast_fg
+from ui.widgets import create_tooltip
+from ui import xuat_cache
+
+if TYPE_CHECKING:
+    from core.story_ast import Box
+
+
+def _fallback_get_box_uid(box: Any) -> Optional[int]:
+    """Get runtime UID from a Box, falling back to its primary segment record UID (S06 / BUG-12)."""
+    if box is None:
+        return None
+    uid = getattr(box, "uid", None)
+    if uid is not None and uid != 0:
+        return uid
+    if hasattr(box, "segs") and box.segs and getattr(box.segs[0], "record", None):
+        return getattr(box.segs[0].record, "uid", None)
+    return uid
+
+
+def _fallback_hash_mtl_source(text: str) -> str:
+    """Mirror the legacy canonical SHA-256 source identity helper."""
+    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
+
+
+def _destroy_mtl_drawer_child(widget: tk.Widget) -> None:
+    """Destroy a Tk child widget while keeping Tkinter's parent-child registry in sync."""
+    parent = getattr(widget, "master", None)
+    children = getattr(parent, "children", None)
+    widget_name = getattr(widget, "_name", None)
+    if isinstance(children, dict) and widget_name in children:
+        del children[widget_name]
+    tk.BaseWidget.destroy(widget)
+
+
+class MtlDrawerMixin:
+    """Docked MTL Drawer presentation and UI-thread queue behavior."""
+
+    _MTL_DRAWER_ENGINE_ORDER: Tuple[str, ...] = (
+        "XUAT Cache",
+        "Google",
+        "DeepL",
+        "Local / Sugoi",
+        "LLM / OpenAI",
+    )
+
+    _MTL_DRAWER_PAID_ENGINES: Tuple[str, ...] = ("DeepL", "LLM / OpenAI")
+
+    _MTL_DRAWER_CACHE_MAX: int = 256
+
+    _MTL_GLOBE_URLS: Dict[str, str] = {
+        "Google": "https://translate.google.com/",
+        "DeepL": "https://www.deepl.com/translator",
+    }
+
+    def on_open_translator_assistant(self) -> None:
+        """Toggle the docked right-side MTL Drawer tab (FEAT-12)."""
+        self._toggle_side_drawer("mtl")
+
+    def _build_mtl_tab(self, parent: tk.Frame) -> None:
+        """Build the docked MTL Drawer tab (Dialogue 1-box multi-engine stack)."""
+        _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
+        t = self.theme
+
+        # Top controls: Mode selector + Refresh All
+        hdr = self._tag_role(tk.Frame(parent, bg=t["bg_panel"]), "panel")
+        hdr.pack(fill="x", padx=6, pady=(2, 4))
+
+        self.btn_mtl_mode_dialogue = ttk.Button(
+            hdr,
+            text="Dialogue",
+            style="Pink.TButton",
+            command=lambda: self._set_mtl_drawer_mode("dialogue"),
+        )
+        self.btn_mtl_mode_dialogue.pack(side="left", padx=(0, 3))
+        _legacy_create_tooltip(self.btn_mtl_mode_dialogue, "Dialogue (1-Box) multi-engine stack")
+
+        self.btn_mtl_mode_all_script = ttk.Button(
+            hdr,
+            text="All Script",
+            style="TButton",
+            command=lambda: self._set_mtl_drawer_mode("all_script"),
+        )
+        self.btn_mtl_mode_all_script.pack(side="left", padx=(0, 4))
+        _legacy_create_tooltip(self.btn_mtl_mode_all_script, "All Script batch MTL (2-widget list + scratchpad)")
+
+        self.ico_refresh = self.get_icon("refresh", (14, 14))
+        self.btn_mtl_refresh_all = ttk.Button(
+            hdr,
+            text="Refresh All" if self.ico_refresh else "↻ Refresh All",
+            image=self.ico_refresh,
+            compound="left" if self.ico_refresh else "none",
+            style="Pink.TButton",
+            command=self._on_mtl_drawer_refresh_all,
+        )
+        self.btn_mtl_refresh_all.pack(side="right")
+        _legacy_create_tooltip(self.btn_mtl_refresh_all, "Refresh all enabled engines for current box")
+
+        # Active box context bar
+        ctx_bar = self._tag_role(tk.Frame(parent, bg=t["bg_panel"]), "panel")
+        ctx_bar.pack(fill="x", padx=6, pady=(0, 4))
+        self._mtl_dialogue_ctx_bar = ctx_bar
+
+        self.lbl_mtl_box_info = self._tag_role(
+            tk.Label(ctx_bar, text="Box 0 / 0", bg=t["bg_panel"], fg=t["misora_pink"], anchor="w"),
+            "label_accent",
+        )
+        self.lbl_mtl_box_info.pack(fill="x")
+
+        self.lbl_mtl_source_preview = self._tag_role(
+            tk.Label(
+                ctx_bar,
+                text="Open a story document to translate.",
+                bg=t["bg_panel"],
+                fg=t["fg_muted"],
+                anchor="w",
+                justify="left",
+                wraplength=280,
+            ),
+            "label_muted",
+        )
+        self.lbl_mtl_source_preview.pack(fill="x", pady=(2, 0))
+
+        # Scrollable vertical stack of enabled engine cards (engine toggles live in Translator > Enabled Engines)
+        wrap = self._tag_role(tk.Frame(parent, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
+        wrap.pack(fill="both", expand=True, padx=4, pady=(0, 6))
+        self._mtl_dialogue_wrap = wrap
+
+        self._mtl_drawer_canvas = self._tag_role(
+            tk.Canvas(wrap, bg=t["bg_panel"], highlightthickness=0, bd=0),
+            "panel",
+        )
+        vscroll = tk.Scrollbar(wrap, orient="vertical", command=self._mtl_drawer_canvas.yview)
+        vscroll.pack(side="right", fill="y")
+        self._mtl_drawer_canvas.pack(side="left", fill="both", expand=True)
+        self._mtl_drawer_canvas.configure(yscrollcommand=vscroll.set)
+
+        self.mtl_cards_body = self._tag_role(tk.Frame(self._mtl_drawer_canvas, bg=t["bg_panel"]), "panel")
+        win_id = self._mtl_drawer_canvas.create_window((0, 0), window=self.mtl_cards_body, anchor="nw")
+
+        self.mtl_cards_body.bind(
+            "<Configure>",
+            lambda _e: self._mtl_drawer_canvas.configure(scrollregion=self._mtl_drawer_canvas.bbox("all")),
+        )
+        self._mtl_drawer_canvas.bind(
+            "<Configure>",
+            lambda e: self._mtl_drawer_canvas.itemconfigure(win_id, width=max(220, e.width)),
+        )
+
+        self._build_mtl_all_script_pane(parent)
+        self._rebuild_mtl_drawer_cards()
+
+    def _build_mtl_all_script_pane(self, parent: tk.Frame) -> None:
+        """Build the All Script MTL mode pane: 1 single-engine selector + exact 2 tk.Text widgets (FEAT-13, NO-03)."""
+        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
+        t = self.theme
+        editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+
+        pane = self._tag_role(tk.Frame(parent, bg=t["bg_panel"]), "panel")
+        self.mtl_all_script_frame = pane
+
+        # Top single-engine selector
+        top_bar = self._tag_role(tk.Frame(pane, bg=t["bg_panel"]), "panel")
+        top_bar.pack(fill="x", padx=2, pady=(0, 4))
+
+        self._tag_role(
+            tk.Label(top_bar, text="Engine:", bg=t["bg_panel"], fg=t["fg_muted"], anchor="w"),
+            "label_muted",
+        ).pack(side="left", padx=(0, 4))
+
+        default_eng = getattr(self.mtl_config, "active_engine", "Google") or "Google"
+        if default_eng not in self._MTL_DRAWER_ENGINE_ORDER:
+            default_eng = "Google"
+        self.var_mtl_all_engine = tk.StringVar(master=self, value=default_eng)
+        self.cmb_mtl_all_engine = ttk.Combobox(
+            top_bar,
+            textvariable=self.var_mtl_all_engine,
+            values=list(self._MTL_DRAWER_ENGINE_ORDER),
+            state="readonly",
+            width=16,
+        )
+        self.cmb_mtl_all_engine.pack(side="left", fill="x", expand=True)
+        self.cmb_mtl_all_engine.bind("<<ComboboxSelected>>", self._on_mtl_all_engine_changed)
+        _legacy_create_tooltip(self.cmb_mtl_all_engine, "Select single MTL engine for All Script batch mode")
+
+        # Action bar: Refresh Selected, Apply Selected, Translate All, Apply All
+        act_bar = self._tag_role(tk.Frame(pane, bg=t["bg_panel"]), "panel")
+        act_bar.pack(fill="x", padx=2, pady=(0, 4))
+
+        self.btn_mtl_all_refresh_sel = ttk.Button(
+            act_bar,
+            text="Refresh Selected" if getattr(self, "ico_refresh", None) else "↻ Refresh Selected",
+            image=getattr(self, "ico_refresh", None),
+            compound="left" if getattr(self, "ico_refresh", None) else "none",
+            style="Small.TButton",
+            command=self._on_mtl_all_script_refresh_selected,
+        )
+        self.btn_mtl_all_refresh_sel.pack(side="left", padx=(0, 3))
+        _legacy_create_tooltip(self.btn_mtl_all_refresh_sel, "Refresh selected box (bypass session cache)")
+
+        self.btn_mtl_all_apply_sel = ttk.Button(
+            act_bar,
+            text="← Apply Selected",
+            style="TButton",
+            command=self._on_mtl_all_script_apply_selected,
+        )
+        self.btn_mtl_all_apply_sel.pack(side="left", padx=(0, 3))
+        _legacy_create_tooltip(self.btn_mtl_all_apply_sel, "Apply scratchpad to selected box (enforces lock)")
+
+        act_bar2 = self._tag_role(tk.Frame(pane, bg=t["bg_panel"]), "panel")
+        act_bar2.pack(fill="x", padx=2, pady=(0, 4))
+
+        self.btn_mtl_all_translate = ttk.Button(
+            act_bar2,
+            text="Translate All",
+            style="Pink.TButton",
+            command=self._on_mtl_all_script_translate_all,
+        )
+        self.btn_mtl_all_translate.pack(side="left", padx=(0, 3))
+        _legacy_create_tooltip(self.btn_mtl_all_translate, "Batch-translate all unlocked boxes (uses session cache)")
+
+        self.btn_mtl_all_apply_all = ttk.Button(
+            act_bar2,
+            text="Apply All",
+            style="Pink.TButton",
+            command=self._on_mtl_all_script_apply_all,
+        )
+        self.btn_mtl_all_apply_all.pack(side="left")
+        _legacy_create_tooltip(self.btn_mtl_all_apply_all, "Apply all ready translations to unlocked boxes in one Undo batch")
+
+        # Widget 1: ONE read-only multi-line tk.Text list of clickable per-box tagged blocks
+        list_wrap = self._tag_role(tk.Frame(pane, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
+        list_wrap.pack(fill="both", expand=True, padx=2, pady=(0, 4))
+
+        self.txt_mtl_all_list = self._tag_role(
+            tk.Text(
+                list_wrap,
+                wrap="word",
+                state="disabled",
+                font=("Segoe UI", 9),
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                bd=0,
+                padx=6,
+                pady=4,
+                cursor="hand2",
+            ),
+            "entry_editor",
+        )
+        list_scroll = tk.Scrollbar(list_wrap, orient="vertical", command=self.txt_mtl_all_list.yview)
+        list_scroll.pack(side="right", fill="y")
+        self.txt_mtl_all_list.pack(side="left", fill="both", expand=True)
+        self.txt_mtl_all_list.configure(yscrollcommand=list_scroll.set)
+        self.txt_mtl_all_list.bind("<Button-1>", self._on_mtl_all_list_click)
+
+        # Widget 2: ONE shared bottom editable tk.Text scratchpad synced to clicked box
+        self.lbl_mtl_all_scratch_hdr = self._tag_role(
+            tk.Label(pane, text="Scratchpad (No box selected)", bg=t["bg_panel"], fg=t["misora_pink"], anchor="w"),
+            "label_accent",
+        )
+        self.lbl_mtl_all_scratch_hdr.pack(fill="x", padx=2, pady=(0, 2))
+
+        self.txt_mtl_all_scratchpad = self._tag_role(
+            tk.Text(
+                pane,
+                wrap="word",
+                height=4,
+                undo=True,
+                font=("Segoe UI", 9),
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                insertbackground=t["misora_pink"],
+                bd=1,
+                relief="solid",
+                padx=5,
+                pady=4,
+            ),
+            "entry_editor",
+        )
+        self.txt_mtl_all_scratchpad.pack(fill="x", padx=2, pady=(0, 2))
+
+        def _local_all_undo(_event=None):
+            try:
+                self.txt_mtl_all_scratchpad.edit_undo()
+            except tk.TclError:
+                pass
+            return "break"
+
+        def _local_all_redo(_event=None):
+            try:
+                self.txt_mtl_all_scratchpad.edit_redo()
+            except tk.TclError:
+                pass
+            return "break"
+
+        self.txt_mtl_all_scratchpad.bind("<Control-z>", _local_all_undo)
+        self.txt_mtl_all_scratchpad.bind("<Control-Z>", _local_all_undo)
+        self.txt_mtl_all_scratchpad.bind("<Control-y>", _local_all_redo)
+        self.txt_mtl_all_scratchpad.bind("<Control-Y>", _local_all_redo)
+        self.txt_mtl_all_scratchpad.bind("<Control-Shift-z>", _local_all_redo)
+        self.txt_mtl_all_scratchpad.bind("<Control-Shift-Z>", _local_all_redo)
+
+        self._apply_mtl_all_script_theme_tags()
+
+    def _apply_mtl_all_script_theme_tags(self) -> None:
+        """Configure the 5 static theme-aware status tags and block tags on All Script widgets."""
+        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        if not hasattr(self, "txt_mtl_all_list") or not self.txt_mtl_all_list.winfo_exists():
+            return
+        t = self.theme
+        editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+        hl_fg = _legacy_best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
+
+        self.txt_mtl_all_list.configure(bg=t["bg_editor"], fg=editor_fg)
+        self.txt_mtl_all_list.tag_configure("mtl_status_ready", foreground=t.get("accent_green", t["misora_pink"]), font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_status_translating", foreground=t.get("accent_blue", t["misora_pink"]), font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_status_error", foreground=t.get("accent_red", t["accent_yellow"]), font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_status_locked", foreground=t["fg_muted"], font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_status_empty", foreground=t["fg_muted"], font=("Segoe UI", 9))
+
+        self.txt_mtl_all_list.tag_configure("mtl_block_header", foreground=t["misora_pink"], font=("Segoe UI", 9, "bold"))
+        self.txt_mtl_all_list.tag_configure("mtl_block_src", foreground=t["fg_muted"], font=("Segoe UI", 8))
+        self.txt_mtl_all_list.tag_configure("mtl_block_tr", foreground=editor_fg, font=("Segoe UI", 9))
+        self.txt_mtl_all_list.tag_configure("mtl_block_selected", background=t["highlight_bg"], foreground=hl_fg)
+
+        if hasattr(self, "txt_mtl_all_scratchpad") and self.txt_mtl_all_scratchpad.winfo_exists():
+            self.txt_mtl_all_scratchpad.configure(bg=t["bg_editor"], fg=editor_fg, insertbackground=t["misora_pink"])
+
+    def _set_mtl_drawer_mode(self, mode: str) -> None:
+        if mode == "all_script":
+            self._mtl_drawer_mode = "all_script"
+            if hasattr(self, "btn_mtl_mode_dialogue"):
+                self.btn_mtl_mode_dialogue.configure(style="TButton")
+            if hasattr(self, "btn_mtl_mode_all_script"):
+                self.btn_mtl_mode_all_script.configure(style="Pink.TButton")
+            if hasattr(self, "btn_mtl_refresh_all") and self._is_widget_packed(self.btn_mtl_refresh_all):
+                self.btn_mtl_refresh_all.pack_forget()
+            for w_name in ("_mtl_dialogue_ctx_bar", "_mtl_dialogue_wrap"):
+                w = getattr(self, w_name, None)
+                if w is not None and w.winfo_exists() and self._is_widget_packed(w):
+                    w.pack_forget()
+            body = getattr(self, "mtl_cards_body", None)
+            if body is not None and body.winfo_exists():
+                for child in list(body.winfo_children()):
+                    _destroy_mtl_drawer_child(child)
+            if hasattr(self, "_mtl_drawer_cards") and isinstance(self._mtl_drawer_cards, dict):
+                self._mtl_drawer_cards.clear()
+            if hasattr(self, "mtl_all_script_frame") and self.mtl_all_script_frame.winfo_exists():
+                if not self._is_widget_packed(self.mtl_all_script_frame):
+                    self.mtl_all_script_frame.pack(fill="both", expand=True, padx=4, pady=(0, 6))
+            self._refresh_mtl_drawer_box()
+            return
+
+        self._flush_mtl_all_scratchpad()
+        if hasattr(self, "_cancel_mtl_all_batch"):
+            self._cancel_mtl_all_batch()
+        self._mtl_drawer_mode = "dialogue"
+        if hasattr(self, "btn_mtl_mode_dialogue"):
+            self.btn_mtl_mode_dialogue.configure(style="Pink.TButton")
+        if hasattr(self, "btn_mtl_mode_all_script"):
+            self.btn_mtl_mode_all_script.configure(style="TButton")
+        if hasattr(self, "mtl_all_script_frame") and self.mtl_all_script_frame.winfo_exists():
+            if self._is_widget_packed(self.mtl_all_script_frame):
+                self.mtl_all_script_frame.pack_forget()
+        if hasattr(self, "btn_mtl_refresh_all") and not self._is_widget_packed(self.btn_mtl_refresh_all):
+            self.btn_mtl_refresh_all.pack(side="right")
+        if hasattr(self, "_mtl_dialogue_ctx_bar") and not self._is_widget_packed(self._mtl_dialogue_ctx_bar):
+            self._mtl_dialogue_ctx_bar.pack(fill="x", padx=6, pady=(0, 4))
+        if hasattr(self, "_mtl_dialogue_wrap") and not self._is_widget_packed(self._mtl_dialogue_wrap):
+            self._mtl_dialogue_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 6))
+        self._rebuild_mtl_drawer_cards()
+
+    def _set_mtl_drawer_engine_enabled(self, engine_name: str, enabled: bool) -> None:
+        if engine_name not in self._MTL_DRAWER_ENGINE_ORDER:
+            return
+        self._mtl_drawer_enabled_engines[engine_name] = bool(enabled)
+        if engine_name in self._mtl_drawer_engine_vars:
+            self._mtl_drawer_engine_vars[engine_name].set(bool(enabled))
+        self._rebuild_mtl_drawer_cards()
+        self._save_user_prefs(silent=True)
+

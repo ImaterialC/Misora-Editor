@@ -1,0 +1,412 @@
+    def _display_font_name(self, family: str) -> str:
+        if family == PRESET_GLOBAL:
+            return "Global (Nunito Bold)"
+        if family == PRESET_JP:
+            return "JP"
+        return family or "Global (Nunito Bold)"
+
+    def _normalized_font_name(self) -> str:
+        value = str(self._appearance_vars.get("font_family").get() or "").strip()
+        if value == "Global (Nunito Bold)":
+            return PRESET_GLOBAL
+        if value == "JP":
+            return PRESET_JP
+        return value or PRESET_GLOBAL
+
+    def _active_preset(self) -> str:
+        app = self.app
+        if app is None:
+            return "Custom"
+        current = {key: app.theme.get(key) for key in APPEARANCE_COLORS}
+        for name, preset in self.theme_presets.items():
+            if all(preset.get(key) == value for key, value in current.items()):
+                return name
+        return "Custom"
+
+    def _apply_preset_to_vars(self) -> None:
+        name = self._appearance_vars["preset"].get()
+        preset = self.theme_presets.get(name)
+        self._pending_base_theme = dict(preset) if preset else None
+        if preset:
+            for key, variable in self._color_vars.items():
+                if key in preset:
+                    variable.set(preset[key])
+                    self._sync_swatch(key)
+        self._on_appearance_changed()
+
+    def _normalize_color(self, key: str) -> None:
+        variable = self._color_vars.get(key)
+        if variable is None:
+            return
+        value = str(variable.get()).strip()
+        if not value.startswith("#"):
+            value = "#" + value
+        if HEX_COLOR_RE.match(value):
+            variable.set(value.lower())
+            self._sync_swatch(key)
+            self._appearance_vars["preset"].set(self._active_preset_for_values())
+            self._on_appearance_changed()
+        else:
+            app = self.app
+            variable.set(str(app.theme.get(key, "#ffffff")) if app is not None else "#ffffff")
+            self._sync_swatch(key)
+
+    def _active_preset_for_values(self) -> str:
+        values = {key: var.get().lower() for key, var in self._color_vars.items()}
+        for name, preset in self.theme_presets.items():
+            if all(str(preset.get(key, "")).lower() == value for key, value in values.items()):
+                return name
+        return "Custom"
+
+    def _choose_color(self, key: str) -> None:
+        variable = self._color_vars.get(key)
+        if variable is None or self.app is None:
+            return
+        chosen = colorchooser.askcolor(color=variable.get(), title=f"Select Color ({key})", parent=self.window)
+        if chosen and chosen[1]:
+            variable.set(chosen[1].lower())
+            self._sync_swatch(key)
+            self._appearance_vars["preset"].set(self._active_preset_for_values())
+            self._on_appearance_changed()
+
+    def _sync_swatch(self, key: str) -> None:
+        variable = self._color_vars.get(key)
+        button = self._color_buttons.get(key)
+        if variable is None or button is None:
+            return
+        try:
+            button.configure(bg=variable.get(), activebackground=variable.get())
+        except Exception:
+            pass
+
+    def _on_live_preview_toggled(self) -> None:
+        if self._appearance_vars.get("live_preview").get():
+            self._apply_appearance(save=False)
+            self._live_preview_started = True
+        elif self._live_preview_started:
+            self._restore_original_appearance()
+
+    def _on_appearance_changed(self, *_args: Any) -> None:
+        if self._closing or self.app is None:
+            return
+        live = self._appearance_vars.get("live_preview")
+        if live is not None and live.get():
+            self._apply_appearance(save=False)
+            self._live_preview_started = True
+        self._update_preview_sample()
+
+    def _resolve_preview_font_tuple(self) -> tuple[Any, ...]:
+        """Resolve preview label font identically to MisoraApp._get_dialogue_font_tuple (no size jump)."""
+        app = self.app
+        if app is None:
+            return ("Segoe UI", 11, "bold")
+        size_var = self._appearance_vars.get("dialogue_font_size")
+        try:
+            size = max(8, min(28, int(size_var.get()))) if size_var is not None else int(getattr(app, "dialogue_font_size", 11) or 11)
+        except Exception:
+            size = int(getattr(app, "dialogue_font_size", 11) or 11)
+        selected = self._normalized_font_name() if "font_family" in self._appearance_vars else str(
+            app.prefs.get("dialogue_font_family", PRESET_GLOBAL)
+        )
+        font_mgr = getattr(app, "font_manager", None)
+        if font_mgr is not None and callable(getattr(font_mgr, "resolve_font_parts", None)):
+            try:
+                avail_getter = getattr(app, "_get_available_font_families", None)
+                avail = avail_getter() if callable(avail_getter) else None
+                fam, weight = font_mgr.resolve_font_parts(selected, available_families=avail)
+                return (fam, size, weight) if weight else (fam, size)
+            except Exception:
+                pass
+        getter = getattr(app, "_get_dialogue_font_tuple", None)
+        if callable(getter):
+            try:
+                return tuple(getter(size))
+            except Exception:
+                pass
+        return (selected, size, "bold")
+
+    def _update_preview_sample(self) -> None:
+        if self.app is None or not hasattr(self, "preview_label") or self.preview_label is None:
+            return
+        try:
+            self.preview_label.configure(font=self._resolve_preview_font_tuple())
+        except Exception:
+            pass
+
+    def _collect_appearance(self) -> tuple[dict[str, Any], dict[str, str]]:
+        app = self.app
+        if app is None:
+            return {}, {}
+        prefs = dict(app.prefs)
+        prefs["dialogue_font_family"] = self._normalized_font_name()
+        for key, low, high in (
+            ("dialogue_font_size", 8, 28),
+            ("raw_font_size", 7, 22),
+            ("ui_font_size", 8, 16),
+        ):
+            try:
+                prefs[key] = max(low, min(high, int(self._appearance_vars[key].get())))
+            except Exception:
+                prefs[key] = int(app.prefs.get(key, low))
+        colors = {}
+        for key, variable in self._color_vars.items():
+            value = str(variable.get()).strip()
+            if not value.startswith("#"):
+                value = "#" + value
+            if HEX_COLOR_RE.match(value):
+                colors[key] = value.lower()
+        return prefs, colors
+
+    def _apply_appearance(self, *, save: bool) -> None:
+        app = self.app
+        if app is None:
+            return
+        prefs, colors = self._collect_appearance()
+        app.prefs.update(prefs)
+        base_theme = getattr(self, "_pending_base_theme", None)
+        if base_theme:
+            app.theme.update(base_theme)
+        for key, value in colors.items():
+            app.theme[key] = value
+        if "misora_pink" in colors and (
+            not base_theme or colors["misora_pink"] != base_theme.get("misora_pink")
+        ):
+            app.theme["misora_pink_hover"] = app._shift_hex(colors["misora_pink"], 22)
+            app.theme["misora_pink_active"] = app._shift_hex(colors["misora_pink"], -26)
+        app._apply_theme_and_fonts_live(save=save)
+        self._refresh_modal_theme()
+        self._update_preview_sample()
+
+    def _restore_original_appearance(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        app.prefs.update(copy.deepcopy(self._original_prefs))
+        app.theme.clear()
+        app.theme.update(self._original_theme)
+        app._apply_theme_and_fonts_live(save=False)
+        self._refresh_modal_theme()
+
+    def reset_defaults(self) -> None:
+        defaults = dict(self._default)
+        theme = dict(defaults.get("theme", self.theme_presets.get("Misora Purple & White", {})))
+        self._pending_base_theme = dict(theme)
+        self._appearance_vars["preset"].set("Misora Purple & White")
+        self._appearance_vars["font_family"].set(self._display_font_name(str(defaults.get("dialogue_font_family", PRESET_GLOBAL))))
+        for key in ("dialogue_font_size", "raw_font_size", "ui_font_size"):
+            self._appearance_vars[key].set(str(defaults.get(key, 11)))
+        for key, variable in self._color_vars.items():
+            variable.set(str(theme.get(key, "#ffffff")))
+            self._sync_swatch(key)
+        self._on_appearance_changed()
+
+    def apply_and_save(self) -> None:
+        self._apply_appearance(save=True)
+        app = self.app
+        if app is not None and hasattr(app, "show_toast"):
+            app.show_toast("Dialogue Box appearance settings saved.")
+        self._live_preview_started = False
+        self.close(commit=True)
+
+    def open_fonts_folder(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        script_dir = resolve_legacy_symbol("SCRIPT_DIR", Path(__file__).resolve().parents[2])
+        fonts_dir = Path(script_dir) / "assets" / "fonts"
+        try:
+            fonts_dir.mkdir(parents=True, exist_ok=True)
+            if sys.platform == "win32":
+                os.startfile(str(fonts_dir))
+            else:
+                app.set_status(f"Fonts folder: {fonts_dir}")
+        except Exception as exc:
+            app.set_status(f"Could not open fonts folder: {exc}", is_error=True)
+
+    def _button_grid(
+        self,
+        parent: tk.Widget,
+        heading: str,
+        specs: tuple[tuple[str, Any], ...],
+        *,
+        columns: int = 2,
+        pady_top: int = 10,
+    ) -> tk.Frame:
+        """Render a categorized uniform-width grid of ttk.Buttons (eliminating vertical button staircases)."""
+        app = self.app
+        panel_bg = app.theme["bg_panel"] if app is not None else "#ffffff"
+        accent_fg = app.theme["misora_pink"] if app is not None else "#7b42bc"
+        if heading:
+            self._role(
+                tk.Label(
+                    parent,
+                    text=heading,
+                    bg=panel_bg,
+                    fg=accent_fg,
+                    font=("Segoe UI", 9, "bold"),
+                    anchor="w",
+                ),
+                "accent",
+            ).pack(fill="x", pady=(pady_top, 4))
+        grid_frame = self._role(tk.Frame(parent, bg=panel_bg), "panel")
+        grid_frame.pack(fill="x", pady=(0, 4))
+        cols = max(1, int(columns))
+        uniform_key = f"opt_grid_{cols}"
+        for col in range(cols):
+            grid_frame.grid_columnconfigure(col, weight=1, uniform=uniform_key)
+        for idx, (label, command) in enumerate(specs):
+            row_i, col_i = divmod(idx, cols)
+            btn = ttk.Button(grid_frame, text=label, command=command)
+            btn.grid(
+                row=row_i,
+                column=col_i,
+                sticky="ew",
+                padx=3,
+                pady=3,
+            )
+        return grid_frame
+
+    def _build_paths(self, parent: tk.Frame) -> None:
+        app = self.app
+        if app is None:
+            return
+        self._section_title(parent, "Paths & Folders", "Project, Game Folder, Translation Root, and Backups remain distinct path roles.")
+        workspace = getattr(app, "_current_project_path", None)
+        opened = getattr(app, "open_documents", {}) or {}
+        current_file = getattr(app, "current_file_path", None)
+        active_state = "dirty" if bool(getattr(app, "is_dirty", False)) else "clean"
+        if workspace:
+            project = f"{workspace} · {len(opened)} opened file(s)"
+        else:
+            project = f"No saved .misora workspace · {len(opened)} opened file(s)"
+        if current_file:
+            project += f" · active {Path(current_file).name} ({active_state})"
+
+        # project_folder is the configured Game / Mod root; do not relabel it Project.
+        game = getattr(app, "project_folder", None) or getattr(app, "bepinex_project_folder", None)
+        roots = getattr(app, "xuat_search_roots", None) or []
+        translation = roots[0] if roots else "Not resolved"
+        backups = getattr(app, "backup_folder", None)
+        if not backups:
+            get_backup_dir = getattr(app, "_get_backup_dir", None)
+            if callable(get_backup_dir):
+                try:
+                    backups = get_backup_dir()
+                except Exception:
+                    backups = None
+        if not backups:
+            backups = Path(resolve_legacy_symbol("SCRIPT_DIR", Path(__file__).resolve().parents[2])) / "backups"
+
+        self._path_row(parent, "Project", project)
+        self._path_row(parent, "Game Folder", game or "Not configured")
+        self._path_row(parent, "Translation Root", translation)
+        self._path_row(parent, "Backups", backups)
+
+        ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=(10, 4))
+        self._button_grid(
+            parent,
+            "WORKSPACE & CONFIGURATION",
+            (
+                ("Open Project (.misora)...", lambda: app.on_open_project()),
+                ("Save Project (.misora)", lambda: app.on_save_project()),
+                ("Configure Paths & Backups...", lambda: app.on_open_paths_dialog()),
+                ("Register .unity3d Association (Current User)...", app.on_register_unity3d_association),
+            ),
+            columns=2,
+            pady_top=6,
+        )
+        self._button_grid(
+            parent,
+            "OPEN FOLDERS",
+            (
+                ("Open Game Folder", lambda: app.on_open_project_folder()),
+                ("Open Translation Root", lambda: app.on_open_xuat_text_folder()),
+                ("Open Backups Folder", lambda: app.on_open_backups_folder()),
+                ("Open Redirected Resources Folder", app.on_open_redirected_resources_folder),
+                ("Open Misora Program Folder", app.on_open_program_folder),
+            ),
+            columns=2,
+            pady_top=10,
+        )
+
+        theme = app.theme
+        self._role(
+            tk.Label(
+                parent,
+                text="EXTERNAL EDITOR",
+                bg=theme["bg_panel"],
+                fg=theme["misora_pink"],
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ),
+            "accent",
+        ).pack(fill="x", pady=(10, 4))
+        ext_row = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        ext_row.pack(fill="x", pady=(0, 4))
+        self._ext_editor_var = tk.StringVar(master=self.window, value="")
+        self._ext_editor_entry = ttk.Entry(
+            ext_row,
+            textvariable=self._ext_editor_var,
+            state="readonly",
+        )
+        self._ext_editor_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self._ext_editor_browse_btn = ttk.Button(
+            ext_row,
+            text="Browse...",
+            style="Small.TButton",
+            command=self._on_browse_external_editor,
+        )
+        self._ext_editor_browse_btn.pack(side="left", padx=(0, 4))
+        self._ext_editor_clear_btn = ttk.Button(
+            ext_row,
+            text="Clear",
+            style="Small.TButton",
+            command=self._on_clear_external_editor,
+        )
+        self._ext_editor_clear_btn.pack(side="left")
+        self._ext_editor_tooltip = create_tooltip(
+            self._ext_editor_entry,
+            "External Editor — (System Default)",
+            delay_ms=350,
+        )
+        self._tooltips.append(self._ext_editor_tooltip)
+        self._sync_external_editor_row()
+
+    def _sync_external_editor_row(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        editor_path = getattr(app, "external_editor_path", None)
+        has_custom = bool(editor_path)
+        display_val = str(editor_path) if has_custom else "(System Default)"
+        tip_val = f"External Editor — {editor_path}" if has_custom else "External Editor — (System Default)"
+        if self._ext_editor_var is not None:
+            try:
+                self._ext_editor_var.set(display_val)
+            except Exception:
+                pass
+        if self._ext_editor_clear_btn is not None:
+            try:
+                if self._ext_editor_clear_btn.winfo_exists():
+                    self._ext_editor_clear_btn.configure(state="normal" if has_custom else "disabled")
+            except Exception:
+                pass
+        if self._ext_editor_tooltip is not None and hasattr(self._ext_editor_tooltip, "set_text"):
+            try:
+                self._ext_editor_tooltip.set_text(tip_val)
+            except Exception:
+                pass
+
+    def _on_browse_external_editor(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        app.on_set_external_editor()
+        self._sync_external_editor_row()
+        if self.window is not None:
+            try:
+                if self.window.winfo_exists():
+                    self.window.lift()
+            except Exception:
+                pass
+
