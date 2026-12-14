@@ -1,0 +1,279 @@
+    def test_probe_4_s09b_lock_parity_and_view_aware_sync_preserved(self) -> None:
+        """Probe 4: Locked-box manual typing ALLOWED in QE & Dialogue, Pin_|_Lock, View-Aware sync, single-fire Ctrl+Z/Y."""
+        self.assertTrue(hasattr(self.app, "txt_quick_edit"), "Unified txt_quick_edit widget must exist")
+
+        doc = self._open_records(self._make_4seg_records(with_meta=False))
+        self.app.var_continuous_view.set(True)
+        self.app._on_toggle_continuous_view()
+        self.app.update_idletasks()
+
+        # Lock Box 0 -> both txt_quick_edit and txt_dialogue remain state="normal" (S09b Row 1 ALLOWED)
+        self.app.on_toggle_lock_current_box()
+        self.assertTrue(self.app.is_box_locked(0))
+        self.assertEqual(str(self.app.txt_quick_edit.cget("state")), "normal")
+        self.assertEqual(str(self.app.txt_dialogue.cget("state")), "normal")
+
+        # Actively type into locked box via Quick Edit (with View-Aware 0 rebuilds check)
+        with patch.object(self.app, "_render_continuous_view", wraps=self.app._render_continuous_view) as spy_render:
+            self.app.txt_quick_edit.delete("1.0", "end")
+            self.app.txt_quick_edit.insert("1.0", "Locked Quick Edit Allowed")
+            self.assertTrue(self.app._on_quick_edit_changed())
+            self.assertTrue(self.app._flush_quick_edit_session())
+            self.assertEqual(spy_render.call_count, 0)
+        card0 = self._find_visible_card(0)
+        self.assertIsNotNone(card0)
+        self.assertIn("Locked Quick Edit Allowed", card0.txt_body.get("1.0", "end-1c"))
+        self.assertEqual(doc.boxes[0].clean_text, "Locked Quick Edit Allowed")
+        self.assertTrue(self.app.is_box_locked(0))
+
+        # Switch to Dialogue View (Preview OFF), actively type into same locked box via txt_dialogue
+        self.app.var_continuous_view.set(False)
+        self.app._on_toggle_continuous_view()
+        self.app.update_idletasks()
+        self.app.txt_dialogue.delete("1.0", "end")
+        self.app.txt_dialogue.insert("1.0", "Locked Dialogue Allowed")
+        self.assertTrue(self.app._on_dialogue_edited())
+        self.assertEqual(doc.boxes[0].clean_text, "Locked Dialogue Allowed")
+        self.assertEqual(self.app.txt_quick_edit.get("1.0", "end-1c"), "Locked Dialogue Allowed")
+        self.assertTrue(self.app.is_box_locked(0))
+
+        # Single-fire Ctrl+Z and Ctrl+Y with dirty Quick Edit session active
+        self.app.txt_quick_edit.delete("1.0", "end")
+        self.app.txt_quick_edit.insert("1.0", "Dirty Before CtrlZ")
+        self.assertTrue(self.app._on_quick_edit_changed())
+        self.app.deiconify()
+        self.app.update()
+        try:
+            self.app.txt_quick_edit.focus_force()
+            self.app.update()
+            with patch.object(self.app, "on_undo", wraps=self.app.on_undo) as spy_undo:
+                self.app.txt_quick_edit.event_generate("<Control-z>")
+                self.app.update()
+                self.assertEqual(spy_undo.call_count, 1, "Ctrl+Z must fire on_undo() exactly ONCE")
+            self.assertEqual(doc.boxes[0].clean_text, "Locked Dialogue Allowed")
+
+            with patch.object(self.app, "on_redo", wraps=self.app.on_redo) as spy_redo:
+                self.app.txt_quick_edit.event_generate("<Control-y>")
+                self.app.update()
+                self.assertEqual(spy_redo.call_count, 1, "Ctrl+Y must fire on_redo() exactly ONCE")
+            self.assertEqual(doc.boxes[0].clean_text, "Dirty Before CtrlZ")
+        finally:
+            self.app.withdraw()
+
+        # Undo preserves Translation Lock; Speaker rename remains blocked & Pin_|_Lock independent
+        self.app.on_undo()
+        self.assertTrue(self.app.is_box_locked(0))
+        self.assertFalse(self.app._is_speaker_pinned)
+        self.app._on_toggle_pin_speaker()
+        self.assertTrue(self.app._is_speaker_pinned)
+        self.app.speaker_var.set("Kyaru")
+        self.assertFalse(self.app._commit_speaker_edit())
+        self.assertTrue(self.app._is_speaker_pinned)
+        self.assertTrue(self.app.is_box_locked(0))
+        self.app.on_toggle_lock_current_box()
+        self.assertFalse(self.app.is_box_locked(0))
+        self.assertTrue(self.app._is_speaker_pinned)
+
+        # Dialogue Preview ON live sync from Quick Edit without rebuilding All Script
+        self.app.var_preview_compiled.set(True)
+        self.app._on_toggle_preview_compiled()
+        self.app.update_idletasks()
+        with patch.object(self.app, "_render_continuous_view") as spy_render_prev:
+            self.app.txt_quick_edit.delete("1.0", "end")
+            self.app.txt_quick_edit.insert("1.0", "[FF0000]Live Preview Sync[-]")
+            self.app._on_quick_edit_changed()
+            self.assertEqual(spy_render_prev.call_count, 0)
+            self.assertEqual(str(self.app.txt_dialogue_preview.cget("state")), "disabled")
+            self.assertIn("Live Preview Sync", self.app.txt_dialogue_preview.get("1.0", "end-1c"))
+
+    def test_probe_5_external_mutation_flushes_without_sync_from_widget_overwrite(self) -> None:
+        """Probe 5: External model mutation while QE dirty flushes with sync_from_widget=False without overwriting model."""
+        self.assertTrue(hasattr(self.app, "txt_quick_edit"), "Unified txt_quick_edit widget must exist")
+
+        doc = self._open_records(self._make_4seg_records(with_meta=False))
+        self.app.var_continuous_view.set(True)
+        self.app._on_toggle_continuous_view()
+        self.app.update_idletasks()
+
+        # Make Quick Edit session dirty
+        self.app.txt_quick_edit.delete("1.0", "end")
+        self.app.txt_quick_edit.insert("1.0", "QE Pending Edit")
+        self.assertTrue(self.app._on_quick_edit_changed())
+        self.assertTrue(self.app._qe_session["dirty"])
+
+        # Simulate external model change + unsaved stale widget divergence
+        doc.inject_box(0, None, "External Winner")
+        self.app.txt_quick_edit.delete("1.0", "end")
+        self.app.txt_quick_edit.insert("1.0", "Stale Uncommitted Widget Text")
+
+        with patch.object(self.app, "_on_quick_edit_changed", wraps=self.app._on_quick_edit_changed) as spy_qe:
+            self.app._refresh_quick_edit_pane()
+            self.assertEqual(
+                spy_qe.call_count,
+                0,
+                "_refresh_quick_edit_pane() external sync must pass sync_from_widget=False (never call _on_quick_edit_changed)",
+            )
+
+        # Authoritative external winner preserved in both model and txt_quick_edit
+        self.assertEqual(doc.boxes[0].clean_text, "External Winner")
+        self.assertEqual(self.app.txt_quick_edit.get("1.0", "end-1c"), "External Winner")
+        self.assertEqual(self.app.undo_journal.undo_depth, 1, "Defensive fallback flush must record delta")
+        self.assertIsNotNone(self.app._qe_session)
+        self.assertFalse(self.app._qe_session["dirty"])
+        self.assertEqual(self.app._qe_session["old_snapshot"], BoxSnapshot.from_box(doc.boxes[0]))
+
+    def test_probe_6_dialogue_edit_while_quick_edit_dirty_flushes_cleanly(self) -> None:
+        """Probe 6: Dirty QE without FocusOut flushes cleanly before _on_dialogue_edited() (Part A) and _on_card_text_edited() (Part B)."""
+        self.assertTrue(hasattr(self.app, "txt_quick_edit"), "Unified txt_quick_edit widget must exist")
+
+        # Part A: _on_dialogue_edited while Quick Edit is dirty (no FocusOut)
+        doc_a = self._open_records(self._make_4seg_records(with_meta=False), name="p6_dialogue.v2.txt")
+        self.app.var_continuous_view.set(False)
+        self.app._on_toggle_continuous_view()
+        self.app._switch_bottom_tab("quick_edit")
+        self.app.update_idletasks()
+        orig_bin_a = doc_a.to_binary()
+
+        self.app.txt_quick_edit.delete("1.0", "end")
+        self.app.txt_quick_edit.insert("1.0", "QE Unflushed Part A")
+        self.assertTrue(self.app._on_quick_edit_changed())
+        self.assertEqual(self.app.undo_journal.undo_depth, 0)
+
+        self.app.txt_dialogue.delete("1.0", "end")
+        self.app.txt_dialogue.insert("1.0", "Dialogue Edit After QE")
+        self.assertTrue(self.app._on_dialogue_edited())
+
+        self.assertEqual(self.app.undo_journal.undo_depth, 2, "Must record QE flush then Dialogue delta in order")
+        self.assertEqual(doc_a.boxes[0].clean_text, "Dialogue Edit After QE")
+        self.app.on_undo()
+        self.assertEqual(doc_a.boxes[0].clean_text, "QE Unflushed Part A")
+        self.app.on_undo()
+        self.assertEqual(len(doc_a.boxes[0].segs), 4)
+        self.assertEqual(doc_a.to_binary(), orig_bin_a)
+
+        # Part B: _on_card_text_edited while Quick Edit is dirty (no FocusOut)
+        doc_b = self._open_records(self._make_4seg_records(with_meta=False), name="p6_card.v2.txt")
+        self.app.var_continuous_view.set(True)
+        self.app._on_toggle_continuous_view()
+        self.app._switch_bottom_tab("quick_edit")
+        self.app.update_idletasks()
+        orig_bin_b = doc_b.to_binary()
+
+        self.app.txt_quick_edit.delete("1.0", "end")
+        self.app.txt_quick_edit.insert("1.0", "QE Unflushed Part B")
+        self.assertTrue(self.app._on_quick_edit_changed())
+        self.assertEqual(self.app.undo_journal.undo_depth, 0)
+
+        compat_card_txt = tk.Text(self.app)
+        try:
+            compat_card_txt.insert("1.0", "Card Text Edit After QE")
+            self.assertTrue(self.app._on_card_text_edited(0, compat_card_txt))
+        finally:
+            compat_card_txt.destroy()
+
+        self.assertEqual(self.app.undo_journal.undo_depth, 2, "Must record QE flush then CardEdit delta in order")
+        self.assertEqual(doc_b.boxes[0].clean_text, "Card Text Edit After QE")
+        self.app.on_undo()
+        self.assertEqual(doc_b.boxes[0].clean_text, "QE Unflushed Part B")
+        self.app.on_undo()
+        self.assertEqual(len(doc_b.boxes[0].segs), 4)
+        self.assertEqual(doc_b.to_binary(), orig_bin_b)
+
+    # ------------------------------------------------------------------
+    # Regression Guards (MUST PASS pre-patch AND post-patch)
+    # ------------------------------------------------------------------
+    def test_guard_1_raw_commands_tab_name_and_box0_quick_edit_safety(self) -> None:
+        """Guard 1: Raw Commands title preserved; Box 0 disables/hides editable Quick Edit; binary round-trip intact."""
+        doc = self._open_records(self._make_4seg_records(with_meta=True))
+        self.assertEqual(self.app.btn_tab_raw_commands.cget("text"), "Raw Commands")
+        self.assertEqual(self.app.lbl_raw_title.cget("text"), "Raw Commands")
+
+        self.app.var_continuous_view.set(True)
+        self.app._on_toggle_continuous_view()
+        self.app._on_as_box0_click()
+        self.app.update_idletasks()
+
+        self.assertTrue(self.app.is_box0_active)
+        self.assertEqual(len(getattr(self.app, "_qe_seg_widgets", [])), 0)
+        if hasattr(self.app, "txt_quick_edit"):
+            self.assertFalse(bool(self.app._is_widget_packed(self.app.txt_quick_edit)))
+            self.assertTrue(bool(self.app._is_widget_packed(self.app.lbl_qe_placeholder)))
+            self.assertEqual(self.app.lbl_qe_segs_badge.cget("text"), "")
+
+        reloaded = StoryDocument.from_binary(doc.to_binary())
+        self.assertEqual(reloaded.get_metadata()["title"], "Episode Title")
+        self.assertEqual(reloaded.get_metadata()["subtitle"], "Chapter Subtitle")
+
+    def test_guard_2_s08_stress_quick_edit_benchmark_compatibility(self) -> None:
+        """Guard 2: `_qe_seg_widgets[0]` compatibility alias supports S08 stress edit/sync/flush flow."""
+        doc = self._open_records(self._make_4seg_records(with_meta=False))
+        self.app.var_continuous_view.set(True)
+        self.app._on_toggle_continuous_view()
+        self.app.update_idletasks()
+
+        seg_widgets = getattr(self.app, "_qe_seg_widgets", [])
+        self.assertGreaterEqual(len(seg_widgets), 1)
+        self.assertIsInstance(seg_widgets[0], tk.Text)
+        if hasattr(self.app, "txt_quick_edit"):
+            self.assertIs(seg_widgets[0], self.app.txt_quick_edit)
+
+        seg_widgets[0].delete("1.0", "end")
+        seg_widgets[0].insert("1.0", "S08 Stress Compat Edit")
+        self.app._on_quick_edit_changed()
+        card0 = self._find_visible_card(0)
+        self.assertIsNotNone(card0)
+        self.assertIn("S08 Stress Compat Edit", card0.txt_body.get("1.0", "end-1c"))
+        self.app._flush_quick_edit_session()
+        if hasattr(self.app, "txt_quick_edit"):
+            self.assertEqual(doc.boxes[0].clean_text, "S08 Stress Compat Edit")
+        else:
+            self.assertIn("S08 Stress Compat Edit", doc.boxes[0].clean_text)
+            self.assertEqual(doc.boxes[0].segs[0].text, "S08 Stress Compat Edit")
+
+    def test_guard_3_quick_edit_pack_geometry_idempotent_across_box_switches(self) -> None:
+        """Guard 3: Repeated editable -> Box 0 -> editable -> editable switches keep pack geometry & theme styling intact."""
+        self._open_records(self._make_4seg_records(with_meta=True))
+        self.app.var_continuous_view.set(True)
+        self.app._on_toggle_continuous_view()
+        self.app.update_idletasks()
+
+        # Cycle: editable (box 0) -> Box 0 metadata -> editable (box 1) -> editable (box 0)
+        self.app._on_as_box0_click()
+        self.app.update_idletasks()
+        self.assertEqual(len(getattr(self.app, "_qe_seg_widgets", [])), 0)
+
+        card1 = self._find_visible_card(1)
+        self.assertIsNotNone(card1)
+        self.app._on_as_card_click(card1)
+        self.app.update_idletasks()
+        self.assertGreaterEqual(len(getattr(self.app, "_qe_seg_widgets", [])), 1)
+
+        card0 = self._find_visible_card(0)
+        self.assertIsNotNone(card0)
+        self.app._on_as_card_click(card0)
+        self.app.update_idletasks()
+        self.assertGreaterEqual(len(getattr(self.app, "_qe_seg_widgets", [])), 1)
+
+        if hasattr(self.app, "txt_quick_edit"):
+            slaves = self.app.qe_body_wrap.pack_slaves()
+            self.assertEqual(
+                slaves,
+                [self.app.qe_scroll_y, self.app.qe_scroll_x, self.app.txt_quick_edit],
+                f"Unexpected pack slave order/duplicates: {slaves}",
+            )
+            self.assertFalse(self.app._is_widget_packed(self.app.lbl_qe_placeholder))
+
+            # Verify live theme/font update keeps txt_quick_edit synchronized
+            self.app.dialogue_font_family = misora.PRESET_JP
+            self.app._apply_theme_and_fonts_live(save=False)
+            self.app.update_idletasks()
+            expected_font = self.app._get_dialogue_font_tuple(self.app.dialogue_font_size)
+            self.assertEqual(
+                str(self.app.txt_quick_edit.cget("bg")),
+                str(self.app.theme["bg_editor"]),
+            )
+            self.assertIn(expected_font[0], str(self.app.txt_quick_edit.cget("font")))
+
+
+if __name__ == "__main__":
+    unittest.main()

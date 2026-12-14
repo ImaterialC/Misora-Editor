@@ -1,0 +1,376 @@
+def _write_per_source_archive(
+    archive_path: Path,
+    rel_lbl: str,
+    dec: DecodedText,
+    raw_lines: Sequence[str],
+    op_id: str,
+    ts_str: str,
+    story_name: str,
+    reason: str,
+) -> Path:
+    """Write/append per-source archive preserving original encoding, BOM, and newline byte-for-byte."""
+    src_nl = dec.newline or "\n"
+    src_enc = dec.encoding or "utf-8"
+    src_bom = bool(dec.has_bom)
+    bom_bytes = _bom_prefix_for_encoding(src_enc, src_bom)
+
+    hdr = _build_archive_header(ts_str, op_id, rel_lbl, dec, story_name, reason)
+    block_text = src_nl.join([hdr] + list(raw_lines)) + src_nl
+
+    lp_arch = _to_long_path(archive_path)
+    expected_archive_text = block_text
+    if lp_arch.is_file() and lp_arch.stat().st_size > 0:
+        existing_bytes = lp_arch.read_bytes()
+        # Verify existing archive compatibility; never emit a duplicate BOM mid-file (Guardrail 3)
+        existing_dec = detect_encoding_and_decode(existing_bytes)
+        src_enc_norm = src_enc.lower().replace("_", "-")
+        existing_enc_norm = existing_dec.encoding.lower().replace("_", "-")
+        ascii_cp932_existing_ok = (
+            src_enc_norm == "cp932"
+            and existing_enc_norm == "utf-8"
+            and existing_bytes.isascii()
+            and not existing_dec.has_bom
+            and existing_bytes.decode("cp932") == existing_dec.text
+        )
+        if (
+            (existing_enc_norm != src_enc_norm and not ascii_cp932_existing_ok)
+            or bool(existing_dec.has_bom) != src_bom
+        ):
+            raise ArchiveTargetError(
+                f"Existing per-file archive '{archive_path}' encoding ({existing_dec.encoding}, bom={existing_dec.has_bom}) "
+                f"does not match source ({src_enc}, bom={src_bom})."
+            )
+        nl_bytes = src_nl.encode(src_enc)
+        sep_bytes = b""
+        sep_text = ""
+        if not existing_dec.text.endswith(("\n", "\r")):
+            sep_bytes = nl_bytes
+            sep_text = src_nl
+        chunk_bytes = encode_with_metadata(block_text, encoding=src_enc, has_bom=False, newline=src_nl)
+        data = existing_bytes + sep_bytes + chunk_bytes
+        expected_archive_text = existing_dec.text + sep_text + block_text
+    else:
+        data = encode_with_metadata(block_text, encoding=src_enc, has_bom=src_bom, newline=src_nl)
+
+    def _verify(raw: bytes) -> None:
+        check_dec = detect_encoding_and_decode(raw)
+        src_enc_norm = src_enc.lower().replace("_", "-")
+        check_enc_norm = check_dec.encoding.lower().replace("_", "-")
+        if check_enc_norm != src_enc_norm:
+            ascii_cp932_ok = (
+                src_enc_norm == "cp932"
+                and check_enc_norm == "utf-8"
+                and raw.isascii()
+                and not check_dec.has_bom
+                and raw.decode("cp932") == expected_archive_text
+            )
+            if not ascii_cp932_ok:
+                raise ValueError(f"Archive encoding mismatch: expected {src_enc}, got {check_dec.encoding}")
+        if bool(check_dec.has_bom) != src_bom:
+            raise ValueError(f"Archive BOM mismatch: expected {src_bom}, got {check_dec.has_bom}")
+        if bom_bytes and raw.count(bom_bytes) > 1 and src_enc.lower().replace("_", "-") == "utf-8":
+            raise ValueError("Duplicate UTF-8 BOM detected inside per-file archive")
+        if bom_bytes and raw.startswith(bom_bytes) and src_enc.lower().startswith("utf-16"):
+            # Ensure no UTF-16 BOM U+FEFF inside decoded text body
+            if "\ufeff" in check_dec.text:
+                raise ValueError("Duplicate UTF-16 BOM detected inside per-file archive")
+
+    _atomic_write_verified_bytes(archive_path, data, verify_fn=_verify)
+    return archive_path
+
+
+def execute_cleanup(
+    candidates: Sequence[CleanupCandidate],
+    source_fingerprints: Dict[Path, str],
+    archive_dir: Union[str, Path],
+    archive_ext: str = DEFAULT_ARCHIVE_EXT,
+    archive_strategy: str = "combined",
+    linebreak_policy: str = "remove_line_break",
+    safety_backup_enabled: bool = True,
+    safety_backup_dir: Optional[Union[str, Path]] = None,
+    backup_path_fn: Optional[Callable[[Path, Path, str], Path]] = None,
+    allow_unarchived_deletion: bool = False,
+    story_name: str = "",
+    reason: str = "xuat_cleanup",
+    xuat_roots: Optional[Sequence[Union[str, Path]]] = None,
+    per_file_validator: Optional[Callable[[Path, str], None]] = None,
+) -> CleanupReport:
+    """Execute archive-first, per-file transactional XUAT cleanup.
+
+    Order:
+      1. Validate archive destination (unless allow_unarchived_deletion=True).
+      2. Re-verify SHA-256 fingerprints of ALL targeted source files (raises StaleSourceError on mismatch).
+      3. Strictly read & prepare per-file edits and extract exact raw physical lines for archival.
+      4. Write & verify Archive Backup(s) FIRST before modifying any source file.
+      5. Modify each source file transactionally (safety backup -> .tmp -> strict verify -> os.replace).
+      6. Check modified files with is_xuat_file_meaningfully_empty() without auto-deleting.
+    """
+    if linebreak_policy not in VALID_LINEBREAK_POLICIES:
+        raise ValueError(f"Invalid linebreak_policy: {linebreak_policy!r}")
+    if archive_strategy not in VALID_ARCHIVE_STRATEGIES:
+        raise ValueError(f"Invalid archive_strategy: {archive_strategy!r}")
+
+    op_id = uuid.uuid4().hex[:10]
+    ts_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    selected = [c for c in candidates if c.selected]
+    report = CleanupReport(operation_id=op_id, unarchived=bool(allow_unarchived_deletion))
+    if not selected:
+        return report
+
+    # Group selected candidates deterministically by normalized source file
+    grouped: Dict[str, Tuple[Path, List[CleanupCandidate]]] = {}
+    ordered_keys: List[str] = []
+    for c in selected:
+        k = _norm_path_key(c.file_path)
+        if k not in grouped:
+            grouped[k] = (c.file_path, [])
+            ordered_keys.append(k)
+        grouped[k][1].append(c)
+
+    target_files = [grouped[k][0] for k in ordered_keys]
+
+    # Step 1: Archive target validation (unless explicitly unarchived)
+    arch_dir_path = Path(archive_dir)
+    if not allow_unarchived_deletion:
+        validation = validate_archive_target(
+            arch_dir_path,
+            archive_ext,
+            archive_strategy,
+            target_files,
+            xuat_roots=xuat_roots,
+        )
+        report.warnings.extend(validation.warnings)
+        if not validation.is_valid:
+            raise ArchiveTargetError("; ".join(validation.errors))
+
+    # Step 2: Re-verify SHA-256 fingerprints of ALL targeted source files BEFORE any disk write
+    verify_source_fingerprints(target_files, source_fingerprints)
+    expected_fingerprints_by_key = {
+        _norm_path_key(path): digest
+        for path, digest in (source_fingerprints or {}).items()
+    }
+
+    # Step 3: Strictly read & prepare edits + extract exact raw physical lines (Guardrails 3 & 4)
+    prepared: List[Tuple[Path, str, bytes, DecodedText, List[str], str, Optional[str], int]] = []
+    for k in ordered_keys:
+        src_path, file_cands = grouped[k]
+        expected_fp = expected_fingerprints_by_key.get(_norm_path_key(src_path))
+        try:
+            raw_bytes = _to_long_path(src_path).read_bytes()
+        except OSError:
+            raise StaleSourceError(
+                [(src_path, expected_fp or "<missing-fingerprint>", None)]
+            ) from None
+        actual_fp = hashlib.sha256(raw_bytes).hexdigest()
+        if not expected_fp or actual_fp != expected_fp:
+            raise StaleSourceError(
+                [(src_path, expected_fp or "<missing-fingerprint>", actual_fp)]
+            )
+        decoded = detect_encoding_and_decode(raw_bytes)
+        line_pairs = split_lines_preserve_eol(decoded.text)
+
+        line_nums = sorted(
+            {int(c.line_number) for c in file_cands if 1 <= int(c.line_number) <= len(line_pairs)}
+        )
+        if not line_nums:
+            report.untouched_files.append(src_path)
+            continue
+
+        archived_raw_lines = [line_pairs[ln - 1][0] for ln in line_nums]
+        remove_set = set(line_nums)
+        had_trailing_nl = bool(line_pairs and line_pairs[-1][1])
+
+        if linebreak_policy == "keep_blank_line":
+            new_pairs = [
+                ("", eol) if idx in remove_set else (line, eol)
+                for idx, (line, eol) in enumerate(line_pairs, start=1)
+            ]
+        else:
+            new_pairs = [
+                (line, eol)
+                for idx, (line, eol) in enumerate(line_pairs, start=1)
+                if idx not in remove_set
+            ]
+            if new_pairs and not had_trailing_nl and new_pairs[-1][1] != "":
+                new_pairs[-1] = (new_pairs[-1][0], "")
+
+        updated_text = "".join(f"{line}{eol}" for line, eol in new_pairs) if new_pairs else ""
+        unique_eols = {eol for _, eol in new_pairs if eol}
+        target_nl: Optional[str] = None if len(unique_eols) > 1 else (next(iter(unique_eols)) if unique_eols else None)
+        rel_lbl = file_cands[0].rel_path or src_path.name
+        prepared.append((src_path, rel_lbl, raw_bytes, decoded, archived_raw_lines, updated_text, target_nl, len(line_nums)))
+
+    if not prepared:
+        return report
+
+    # Step 4: Write & verify Archive Backup(s) FIRST (when mandatory archiving is active)
+    if not allow_unarchived_deletion:
+        if archive_strategy == "combined":
+            comb_target = arch_dir_path / f"xuat_removed_archive{_normalize_ext(archive_ext)}"
+            sections = [(sp, rel_lbl, dec, raw_lines) for sp, rel_lbl, _, dec, raw_lines, _, _, _ in prepared]
+            _write_combined_archive(comb_target, sections, op_id, ts_str, story_name, reason)
+            report.archived_files.append(comb_target)
+        else:
+            per_map = _resolve_per_file_archive_targets(
+                arch_dir_path, _normalize_ext(archive_ext), [p[0] for p in prepared]
+            )
+            for sp, rel_lbl, _, dec, raw_lines, _, _, _ in prepared:
+                tgt = per_map[sp]
+                _write_per_source_archive(tgt, rel_lbl, dec, raw_lines, op_id, ts_str, story_name, reason)
+                report.archived_files.append(tgt)
+
+    # Step 5: Per-file transactional edit (safety backup -> .tmp -> strict verify -> os.replace)
+    bak_gen = backup_path_fn or _default_backup_path
+    resolved_safety_dir = (
+        Path(safety_backup_dir)
+        if safety_backup_dir is not None
+        else arch_dir_path.parent / "xuat_safety_backups"
+    )
+
+    for idx, (src_path, _rel_lbl, orig_bytes, dec, _raw_lines, updated_text, target_nl, removed_n) in enumerate(prepared):
+        bak_path: Optional[Path] = None
+        encoded_bytes: Optional[bytes] = None
+        source_write_started = False
+        expected_fp = expected_fingerprints_by_key.get(_norm_path_key(src_path))
+        lp_src = _to_long_path(src_path)
+        try:
+            if safety_backup_enabled:
+                bak_path = bak_gen(src_path, resolved_safety_dir, "xuat_cleanup")
+                _to_long_path(bak_path).parent.mkdir(parents=True, exist_ok=True)
+                _to_long_path(bak_path).write_bytes(orig_bytes)
+            report.safety_backups[src_path] = bak_path
+
+            encoded_bytes = encode_with_metadata(
+                updated_text,
+                encoding=dec.encoding,
+                has_bom=dec.has_bom,
+                newline=target_nl,
+            )
+
+            def _verify_source_tmp(raw_tmp: bytes) -> None:
+                check_dec = detect_encoding_and_decode(raw_tmp)
+                orig_enc_norm = dec.encoding.lower().replace("_", "-")
+                check_enc_norm = check_dec.encoding.lower().replace("_", "-")
+                if check_enc_norm != orig_enc_norm:
+                    ascii_cp932_ok = (
+                        orig_enc_norm == "cp932"
+                        and check_enc_norm == "utf-8"
+                        and raw_tmp.isascii()
+                        and not check_dec.has_bom
+                        and raw_tmp.decode("cp932") == updated_text
+                    )
+                    if not ascii_cp932_ok:
+                        raise ValueError(f"Encoding verification failed for {src_path.name}")
+                if bool(check_dec.has_bom) != bool(dec.has_bom):
+                    raise ValueError(f"BOM verification failed for {src_path.name}")
+                # The temporary-file verification runs inside the atomic writer, immediately
+                # before os.replace; close the gap between the outer pre-commit check and replace.
+                try:
+                    current_source = lp_src.read_bytes() if lp_src.is_file() else None
+                except OSError:
+                    current_source = None
+                current_source_fp = (
+                    hashlib.sha256(current_source).hexdigest()
+                    if current_source is not None else None
+                )
+                if not expected_fp or current_source_fp != expected_fp:
+                    raise StaleSourceError(
+                        [(src_path, expected_fp or "<missing-fingerprint>", current_source_fp)]
+                    )
+                if per_file_validator is not None:
+                    per_file_validator(src_path, updated_text)
+
+            # Re-check the exact source snapshot immediately before the atomic replace.
+            try:
+                current_before_commit = lp_src.read_bytes() if lp_src.is_file() else None
+            except OSError:
+                current_before_commit = None
+            current_before_commit_fp = (
+                hashlib.sha256(current_before_commit).hexdigest()
+                if current_before_commit is not None else None
+            )
+            if not expected_fp or current_before_commit_fp != expected_fp:
+                raise StaleSourceError(
+                    [(src_path, expected_fp or "<missing-fingerprint>", current_before_commit_fp)]
+                )
+
+            source_write_started = True
+            _atomic_write_verified_bytes(src_path, encoded_bytes, verify_fn=_verify_source_tmp)
+            report.modified_files.append(src_path)
+            report.removed_count += removed_n
+        except Exception as exc:
+            report.errors.append((src_path, str(exc)))
+            try:
+                current_bytes = lp_src.read_bytes() if lp_src.is_file() else None
+            except OSError as inspect_exc:
+                current_bytes = None
+                report.errors.append((
+                    src_path,
+                    f"Rollback conflict: could not inspect the current source; preserving it untouched ({inspect_exc}).",
+                ))
+
+            if current_bytes == orig_bytes:
+                # The source was never replaced; there is nothing to roll back.
+                if src_path not in report.untouched_files:
+                    report.untouched_files.append(src_path)
+            elif encoded_bytes is not None and current_bytes == encoded_bytes:
+                # The on-disk bytes exactly match this operation's replacement; restore its snapshot.
+                try:
+                    _atomic_write_verified_bytes(src_path, orig_bytes)
+                    report.rolled_back_files.append(src_path)
+                except Exception as rb_exc:
+                    report.errors.append((src_path, f"Rollback restore failed: {rb_exc}"))
+            elif source_write_started and not isinstance(exc, StaleSourceError):
+                # The atomic source-write attempt itself failed after it began. The atomic
+                # writer's in-flight verifier distinguishes this from an independent stale edit.
+                try:
+                    _atomic_write_verified_bytes(src_path, orig_bytes)
+                    report.rolled_back_files.append(src_path)
+                except Exception as rb_exc:
+                    report.errors.append((src_path, f"Rollback restore failed: {rb_exc}"))
+            else:
+                # Any third state (including a missing file) may be an independent edit/deletion.
+                # Never overwrite it with this operation's stale pre-commit snapshot.
+                report.errors.append((
+                    src_path,
+                    "Rollback conflict: source no longer matches either the original snapshot or this "
+                    "operation's replacement; preserving the independent on-disk state.",
+                ))
+                if src_path not in report.untouched_files:
+                    report.untouched_files.append(src_path)
+            for rem_item in prepared[idx + 1 :]:
+                report.untouched_files.append(rem_item[0])
+            break
+
+    # Step 6: Meaningfully-empty check on modified files ONLY (never auto-delete)
+    for mod_path in report.modified_files:
+        try:
+            if is_xuat_file_meaningfully_empty(mod_path):
+                report.empty_files.append(
+                    EmptyFileInfo(
+                        file_path=mod_path,
+                        safety_backup_path=report.safety_backups.get(mod_path),
+                    )
+                )
+        except Exception as exc:
+            report.errors.append((mod_path, f"Empty check failed: {exc}"))
+
+    return report
+
+
+def delete_empty_xuat_files(
+    file_paths: Iterable[Union[str, Path]],
+) -> Tuple[List[Path], List[Tuple[Path, str]]]:
+    """Delete ONLY user-confirmed empty XUAT files cleanly."""
+    deleted: List[Path] = []
+    errors: List[Tuple[Path, str]] = []
+    for raw_p in file_paths:
+        p = Path(raw_p)
+        try:
+            lp = _to_long_path(p)
+            if lp.is_file():
+                lp.unlink()
+            deleted.append(p)
+        except Exception as exc:
+            errors.append((p, str(exc)))
+    return deleted, errors

@@ -1,0 +1,456 @@
+    # ------------------------------------------------------------------
+    # Preset synchronization, persistence & actions
+    # ------------------------------------------------------------------
+    def _load_active_slot_into_widget(self) -> None:
+        w = self.txt_ai_prompt
+        if self._destroyed or w is None:
+            return
+        store = self._get_store()
+        active_slot = store.get("active_slot", DEFAULT_SLOT_ID)
+        if active_slot not in SLOT_IDS:
+            active_slot = DEFAULT_SLOT_ID
+            store["active_slot"] = active_slot
+        text = get_active_preset_text(store)
+        self._suppress_modified = True
+        try:
+            if w.winfo_exists():
+                w.delete("1.0", "end")
+                if text:
+                    w.insert("1.0", text)
+                w.edit_reset()
+                w.edit_modified(False)
+        except Exception:
+            pass
+        finally:
+            self._suppress_modified = False
+        self._sync_preset_button_styles()
+
+    def _sync_preset_button_styles(self) -> None:
+        store = self._get_store()
+        active = store.get("active_slot", DEFAULT_SLOT_ID)
+        for slot_id, btn in self.preset_buttons.items():
+            try:
+                if btn.winfo_exists():
+                    btn.configure(style="AIPresetActive.TButton" if slot_id == active else "AIPreset.TButton")
+            except Exception:
+                pass
+
+    def sync_edits_to_memory(self) -> bool:
+        """Sync widget text to the active preset slot in memory (zero disk I/O)."""
+        w = self.txt_ai_prompt
+        if w is None:
+            return False
+        try:
+            if not w.winfo_exists():
+                return False
+            current_text = w.get("1.0", "end-1c")
+        except Exception:
+            return False
+        store = self._get_store()
+        active = store.get("active_slot", DEFAULT_SLOT_ID)
+        if active not in SLOT_IDS:
+            active = DEFAULT_SLOT_ID
+            store["active_slot"] = active
+        return set_preset_slot_text(store, active, current_text)
+
+    def flush_edits(self, *, save: bool = True) -> bool:
+        """Cancel pending debounce, sync in-memory edits, and optionally persist if changed."""
+        self._cancel_autosave_job()
+        changed = self.sync_edits_to_memory()
+        if save and changed and not self._is_app_tearing_down():
+            app = self.app
+            if app is not None and callable(getattr(app, "_save_user_prefs", None)):
+                app._save_user_prefs(silent=True)
+        return changed
+
+    def get_current_prompt_text(self) -> str:
+        """Return live prompt text from the editor (or active preset fallback)."""
+        w = self.txt_ai_prompt
+        if w is not None:
+            try:
+                if w.winfo_exists():
+                    return w.get("1.0", "end-1c")
+            except Exception:
+                pass
+        return get_active_preset_text(self._get_store())
+
+    def select_preset(self, slot_id: str) -> None:
+        """Switch active AI Prompt preset slot, preserving current edits."""
+        if self._is_app_tearing_down() or slot_id not in SLOT_IDS:
+            return
+        self._cancel_autosave_job()
+        text_changed = self.sync_edits_to_memory()
+        store = self._get_store()
+        slot_changed = store.get("active_slot") != slot_id
+        store["active_slot"] = slot_id
+        self._load_active_slot_into_widget()
+        if (text_changed or slot_changed) and not self._is_app_tearing_down():
+            app = self.app
+            if app is not None and callable(getattr(app, "_save_user_prefs", None)):
+                app._save_user_prefs(silent=True)
+
+    def on_reset_default(self) -> None:
+        """Restore preset ★ 0 to the built-in CSIF template without touching presets 1..5."""
+        if self._is_app_tearing_down():
+            return
+        self._cancel_autosave_job()
+        self.sync_edits_to_memory()
+        store = self._get_store()
+        reset_default_preset(store)
+        if store.get("active_slot") == DEFAULT_SLOT_ID:
+            self._load_active_slot_into_widget()
+        app = self.app
+        if app is not None:
+            if callable(getattr(app, "_save_user_prefs", None)):
+                app._save_user_prefs(silent=True)
+            if callable(getattr(app, "show_toast", None)):
+                app.show_toast("Default AI Prompt (★ 0) restored.")
+
+    def _on_copy_clicked(self) -> None:
+        if self._is_app_tearing_down():
+            return
+        self.flush_edits(save=True)
+        app = self.app
+        if app is not None and callable(getattr(app, "on_copy_ai_prompt", None)):
+            app.on_copy_ai_prompt()
+
+    def _open_quick_launch_options(self) -> None:
+        if self._is_app_tearing_down():
+            return
+        app = self.app
+        if app is not None and callable(getattr(app, "_open_options_dialog", None)):
+            app._open_options_dialog("ai_quick_launch")
+
+    def refresh_quick_launch_tooltips(self) -> None:
+        """Sync Quick Launch button tooltips with current configured URLs."""
+        if self._destroyed:
+            return
+        urls = self._get_quick_launch_urls()
+        for target, tip in self._quick_launch_tooltips.items():
+            url = urls.get(target, DEFAULT_QUICK_LAUNCH_TARGETS[target])
+            if tip is not None and callable(getattr(tip, "set_text", None)):
+                try:
+                    tip.set_text(f"Open {target} ({url})")
+                except Exception:
+                    pass
+
+    def launch_target(self, target_name: str) -> bool:
+        """Re-validate configured URL fail-closed and open in default browser."""
+        if self._is_app_tearing_down():
+            return False
+        app = self.app
+        urls = self._get_quick_launch_urls()
+        raw_url = urls.get(target_name, DEFAULT_QUICK_LAUNCH_TARGETS.get(target_name, ""))
+        ok, norm_url, err = validate_quick_launch_url(raw_url)
+        if not ok:
+            msg = f"Blocked invalid URL for {target_name}: {err}"
+            if app is not None:
+                if callable(getattr(app, "show_toast", None)):
+                    app.show_toast(msg, is_error=True)
+                if callable(getattr(app, "set_status", None)):
+                    app.set_status(msg, is_error=True)
+            return False
+
+        _legacy_wb = resolve_legacy_symbol("webbrowser", webbrowser)
+        try:
+            opened = _legacy_wb.open(norm_url, new=2)
+        except Exception as exc:
+            msg = f"Failed to open {target_name} in browser: {exc}"
+            if app is not None:
+                if callable(getattr(app, "show_toast", None)):
+                    app.show_toast(msg, is_error=True)
+                if callable(getattr(app, "set_status", None)):
+                    app.set_status(msg, is_error=True)
+            return False
+
+        if opened is False:
+            msg = f"Browser refused to open {target_name}."
+            if app is not None:
+                if callable(getattr(app, "show_toast", None)):
+                    app.show_toast(msg, is_error=True)
+                if callable(getattr(app, "set_status", None)):
+                    app.set_status(msg, is_error=True)
+            return False
+
+        if app is not None and callable(getattr(app, "set_status", None)):
+            app.set_status(f"Opened {target_name} ({norm_url})")
+        return True
+
+    def _load_pa03_icon(self, target: str, *, is_dark: bool) -> Any:
+        """Load a theme-aware PA-03 AI brand icon via app.get_icon with graceful fallback."""
+        icon_key = _QUICK_LAUNCH_ICON_KEYS.get(target)
+        if not icon_key:
+            return None
+        variant = "dark" if is_dark else "light"
+        icon_name = f"pa03/{variant}/{icon_key}"
+        app = self.app
+        getter = getattr(app, "get_icon", None) if app is not None else None
+        if callable(getter):
+            try:
+                ico = getter(icon_name, (14, 14), dpi_aware=True)
+                if ico is not None:
+                    return ico
+            except Exception:
+                pass
+        try:
+            return get_icon(icon_name, size=(14, 14), master=app, dpi_aware=True)
+        except Exception:
+            return None
+
+    def _refresh_quick_launch_icons(self, *, is_dark: bool) -> None:
+        """Apply light/dark PA-03 brand icons to the 5 Quick Launch buttons."""
+        if self._destroyed:
+            return
+        self._pa03_icon_refs.clear()
+        for target, btn in self.quick_launch_buttons.items():
+            try:
+                if not btn.winfo_exists():
+                    continue
+                ico = self._load_pa03_icon(target, is_dark=is_dark)
+                if ico is not None:
+                    self._pa03_icon_refs[target] = ico
+                    btn.configure(text=f" {target}", image=ico, compound="left")
+                else:
+                    btn.configure(text=target, image="", compound="none")
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # Live theming & idempotent teardown
+    # ------------------------------------------------------------------
+    def apply_theme(self) -> None:
+        """Apply WCAG >= 4.5 contrast styling across Light and Dark themes."""
+        if self._destroyed or self.app is None:
+            return
+        app = self.app
+        t = app.theme
+        u_sz = int(app.prefs.get("ui_font_size", 9))
+        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+
+        panel_bg = t["bg_panel"]
+        editor_bg = t["bg_editor"]
+        accent_bg = t["misora_pink"]
+        accent_hover = t.get("misora_pink_hover", accent_bg)
+        accent_press = t.get("misora_pink_active", accent_bg)
+
+        panel_fg = _legacy_best_contrast_fg(panel_bg, t["fg_text"], "#ffffff")
+        editor_fg = _legacy_best_contrast_fg(editor_bg, t["fg_text"], "#ffffff")
+        hl_fg = _legacy_best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
+        accent_fg = _legacy_best_contrast_fg(accent_bg)
+        accent_hover_fg = _legacy_best_contrast_fg(accent_hover)
+        accent_press_fg = _legacy_best_contrast_fg(accent_press)
+        tip_fg = _wcag_muted_fg(t["fg_muted"], editor_bg, editor_fg, min_ratio=4.6)
+
+        if callable(getattr(app, "_is_dark_color", None)):
+            is_dark = bool(app._is_dark_color(panel_bg))
+        else:
+            is_dark = wcag_relative_luminance(panel_bg) < 0.179
+        btn_bg = _shift_hex_color(panel_bg, 10 if is_dark else -8)
+        btn_hover = _shift_hex_color(panel_bg, 22 if is_dark else -16)
+        btn_press = _shift_hex_color(panel_bg, -6 if is_dark else -24)
+        btn_fg = _ensure_wcag_fg(t["fg_text"], btn_bg, "#14141a", "#ffffff", min_ratio=4.5)
+        btn_hover_fg = _ensure_wcag_fg(t["fg_text"], btn_hover, "#14141a", "#ffffff", min_ratio=4.5)
+        btn_press_fg = _ensure_wcag_fg(t["fg_text"], btn_press, "#14141a", "#ffffff", min_ratio=4.5)
+
+        try:
+            style = ttk.Style(app)
+            compact_font = ("Segoe UI", max(8, u_sz - 1), "bold")
+            ql_font = ("Segoe UI", max(8, u_sz - 1))
+            style.configure(
+                "DrawerTab.TButton",
+                background=btn_bg,
+                foreground=btn_fg,
+                bordercolor=t["border"],
+                lightcolor=btn_bg,
+                darkcolor=btn_bg,
+                focuscolor=accent_bg,
+                padding=(5, 3),
+                font=compact_font,
+            )
+            style.map(
+                "DrawerTab.TButton",
+                background=[("pressed", btn_press), ("active", btn_hover), ("!active", btn_bg)],
+                foreground=[("pressed", btn_press_fg), ("active", btn_hover_fg), ("!active", btn_fg)],
+            )
+            style.configure(
+                "DrawerTabActive.TButton",
+                background=accent_bg,
+                foreground=accent_fg,
+                bordercolor=accent_bg,
+                lightcolor=accent_bg,
+                darkcolor=accent_bg,
+                focuscolor=accent_hover,
+                padding=(5, 3),
+                font=compact_font,
+            )
+            style.map(
+                "DrawerTabActive.TButton",
+                background=[("pressed", accent_press), ("active", accent_hover), ("!active", accent_bg)],
+                foreground=[("pressed", accent_press_fg), ("active", accent_hover_fg), ("!active", accent_fg)],
+            )
+            style.configure(
+                "AIPreset.TButton",
+                background=btn_bg,
+                foreground=btn_fg,
+                bordercolor=t["border"],
+                lightcolor=btn_bg,
+                darkcolor=btn_bg,
+                focuscolor=accent_bg,
+                padding=(2, 3),
+                font=compact_font,
+            )
+            style.map(
+                "AIPreset.TButton",
+                background=[("pressed", btn_press), ("active", btn_hover), ("!active", btn_bg)],
+                foreground=[("pressed", btn_press_fg), ("active", btn_hover_fg), ("!active", btn_fg)],
+            )
+            style.configure(
+                "AIPresetActive.TButton",
+                background=accent_bg,
+                foreground=accent_fg,
+                bordercolor=accent_bg,
+                lightcolor=accent_bg,
+                darkcolor=accent_bg,
+                focuscolor=accent_hover,
+                padding=(2, 3),
+                font=compact_font,
+            )
+            style.map(
+                "AIPresetActive.TButton",
+                background=[("pressed", accent_press), ("active", accent_hover), ("!active", accent_bg)],
+                foreground=[("pressed", accent_press_fg), ("active", accent_hover_fg), ("!active", accent_fg)],
+            )
+            style.configure(
+                "AIQuickLaunch.TButton",
+                background=btn_bg,
+                foreground=btn_fg,
+                bordercolor=t["border"],
+                lightcolor=btn_bg,
+                darkcolor=btn_bg,
+                focuscolor=accent_bg,
+                padding=(4, 3),
+                font=ql_font,
+            )
+            style.map(
+                "AIQuickLaunch.TButton",
+                background=[("pressed", btn_press), ("active", btn_hover), ("!active", btn_bg)],
+                foreground=[("pressed", btn_press_fg), ("active", btn_hover_fg), ("!active", btn_fg)],
+            )
+        except Exception:
+            pass
+
+        for frm in (self.frame, self.preset_row, self.quick_launch_frame, self.ql_header, self.ql_grid):
+            if frm is not None:
+                try:
+                    if frm.winfo_exists():
+                        frm.configure(bg=panel_bg)
+                except Exception:
+                    pass
+
+        for box in (self.editor_wrap, self.tip_wrap):
+            if box is not None:
+                try:
+                    if box.winfo_exists():
+                        box.configure(bg=editor_bg, highlightbackground=t["border"])
+                except Exception:
+                    pass
+
+        if self.lbl_quick_launch is not None:
+            try:
+                if self.lbl_quick_launch.winfo_exists():
+                    self.lbl_quick_launch.configure(bg=panel_bg, fg=panel_fg, font=("Segoe UI", max(8, u_sz), "bold"))
+            except Exception:
+                pass
+
+        if self.lbl_usage_tip is not None:
+            try:
+                if self.lbl_usage_tip.winfo_exists():
+                    self.lbl_usage_tip.configure(bg=editor_bg, fg=tip_fg, font=("Segoe UI", max(8, u_sz - 1)))
+            except Exception:
+                pass
+
+        if self.txt_ai_prompt is not None:
+            try:
+                if self.txt_ai_prompt.winfo_exists():
+                    self.txt_ai_prompt.configure(
+                        bg=editor_bg,
+                        fg=editor_fg,
+                        insertbackground=accent_bg,
+                        selectbackground=t["highlight_bg"],
+                        selectforeground=hl_fg,
+                        font=("Segoe UI", u_sz),
+                    )
+            except Exception:
+                pass
+
+        self._refresh_quick_launch_icons(is_dark=is_dark)
+        self._sync_preset_button_styles()
+
+    def is_descendant_widget(self, widget: Any) -> bool:
+        """Return True if `widget` is `txt_ai_prompt` or any descendant of this panel."""
+        if widget is None or self.frame is None:
+            return False
+        if widget is self.txt_ai_prompt or widget is self.frame:
+            return True
+        cur = widget
+        visited = 0
+        while cur is not None and visited < 32:
+            if cur is self.frame or cur is self.txt_ai_prompt:
+                return True
+            cur = getattr(cur, "master", None)
+            visited += 1
+        return False
+
+    def destroy(self) -> None:
+        """Idempotent teardown: cancel timers, sync in-memory only, break tooltip/app cycles."""
+        if self._destroyed:
+            return
+        self._cancel_autosave_job()
+        self.sync_edits_to_memory()
+        self._destroyed = True
+
+        for variable, trace_id in self._trace_ids:
+            try:
+                variable.trace_remove("write", trace_id)
+            except Exception:
+                pass
+        self._trace_ids.clear()
+
+        for tip in self._tooltips:
+            if tip is not None and hasattr(tip, "on_destroy"):
+                try:
+                    tip.on_destroy()
+                except Exception:
+                    pass
+            widget = getattr(tip, "widget", None)
+            try:
+                if widget is not None and getattr(widget, "_tooltip", None) is tip:
+                    widget._tooltip = None
+            except Exception:
+                pass
+            for attr in ("widget", "_label", "tip_window"):
+                try:
+                    setattr(tip, attr, None)
+                except Exception:
+                    pass
+        self._tooltips.clear()
+        self._quick_launch_tooltips.clear()
+
+        self._pa03_icon_refs.clear()
+        self.preset_buttons.clear()
+        self.quick_launch_buttons.clear()
+        self.txt_ai_prompt = None
+        self._scroll_y = None
+        self.editor_wrap = None
+        self.btn_copy_prompt = None
+        self.btn_reset_default = None
+        self.btn_quick_launch_settings = None
+        self.lbl_quick_launch = None
+        self.lbl_usage_tip = None
+        self.tip_wrap = None
+        self.quick_launch_frame = None
+        self.ql_header = None
+        self.ql_grid = None
+        self.preset_row = None
+        self.frame = None
+        self.app = None
