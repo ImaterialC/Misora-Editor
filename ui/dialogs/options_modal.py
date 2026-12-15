@@ -100,6 +100,7 @@ class OptionsSettingsModal:
         self._ql_feedback_label: Optional[tk.Label] = None
         self._ql_save_btn: Optional[ttk.Button] = None
         self._ql_reset_btn: Optional[ttk.Button] = None
+        self._mtl_scroll_canvas: Optional[tk.Canvas] = None
         self._live_preview_started = False
         self._original_prefs = copy.deepcopy(app.prefs)
         self._original_theme = dict(app.theme)
@@ -307,6 +308,7 @@ class OptionsSettingsModal:
         self._ql_feedback_label = None
         self._ql_save_btn = None
         self._ql_reset_btn = None
+        self._mtl_scroll_canvas = None
 
     def show_category(self, category: str) -> None:
         if self._closing or self.window is None or self.app is None:
@@ -913,13 +915,54 @@ class OptionsSettingsModal:
             "fg_muted",
         ).pack(side="left", fill="x", expand=True)
 
+    def _bind_scoped_mousewheel(self, canvas: tk.Canvas, root_widget: tk.Widget) -> None:
+        """Bind vertical scrolling locally without mutating Combobox/Spinbox values."""
+        def _on_wheel(event: tk.Event) -> str:
+            try:
+                if canvas.winfo_exists():
+                    delta = int(-1 * (event.delta / 120)) if getattr(event, "delta", 0) else 0
+                    if delta:
+                        canvas.yview_scroll(delta, "units")
+            except tk.TclError:
+                pass
+            return "break"
+
+        def _ignore_wheel(_event: tk.Event) -> str:
+            return "break"
+
+        def _walk(w: tk.Misc) -> None:
+            cls = w.winfo_class()
+            if cls in ("TCombobox", "Combobox", "TSpinbox", "Spinbox"):
+                w.bind("<MouseWheel>", _ignore_wheel)
+            else:
+                w.bind("<MouseWheel>", _on_wheel)
+            for child in w.winfo_children():
+                _walk(child)
+
+        canvas.bind("<MouseWheel>", _on_wheel)
+        _walk(root_widget)
+
     def _build_mtl_xuat(self, parent: tk.Frame) -> None:
         app = self.app
         if app is None:
             return
         theme = app.theme
         self._section_title(parent, "MTL & XUAT Settings")
-        sources = ttk.LabelFrame(parent, text="XUAT Cache Source", padding=(8, 5))
+        scroll_wrap = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        scroll_wrap.pack(fill="both", expand=True)
+        canvas = self._role(tk.Canvas(scroll_wrap, bg=theme["bg_panel"], highlightthickness=0, bd=0), "panel")
+        self._mtl_scroll_canvas = canvas
+        vscroll = ttk.Scrollbar(scroll_wrap, orient="vertical", command=canvas.yview)
+        vscroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        canvas.configure(yscrollcommand=vscroll.set)
+
+        body = self._role(tk.Frame(canvas, bg=theme["bg_panel"]), "panel")
+        win_id = canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=max(320, e.width)))
+
+        sources = ttk.LabelFrame(body, text="XUAT Cache Source", padding=(8, 5))
         sources.pack(fill="x", pady=(4, 8))
         paths = app._cache_sources(include_disabled=True)
         active = ", ".join(map(str, app._get_xuat_index_roots())) or "Set the game folder in Paths & Folders"
@@ -945,7 +988,7 @@ class OptionsSettingsModal:
             self._track_trace(var, changed)
         sources.columnconfigure(1, weight=1)
         self._button_grid(
-            parent,
+            body,
             "TRANSLATION & XUAT TOOLS",
             (
                 ("Open MTL Drawer", lambda: app._open_side_drawer("mtl")),
@@ -959,12 +1002,25 @@ class OptionsSettingsModal:
             columns=2,
             pady_top=4,
         )
-        ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=10)
+        ttk.Separator(body, orient="horizontal").pack(fill="x", pady=10)
         self._role(
-            tk.Label(parent, text="ENABLED MTL ENGINES", bg=theme["bg_panel"], fg=theme["misora_pink"], font=("Segoe UI", 9, "bold")),
+            tk.Label(body, text="ENABLED MTL ENGINES (MTL Drawer Card Visibility)", bg=theme["bg_panel"], fg=theme["misora_pink"], font=("Segoe UI", 9, "bold")),
             "accent",
-        ).pack(anchor="w", pady=(0, 4))
-        eng_grid = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        ).pack(anchor="w", pady=(0, 2))
+        self._role(
+            tk.Label(
+                body,
+                text="Controls which cards appear in the right MTL Drawer. Offline engine trust/consent is configured in 'Configure MTL Sources & Keys...'.",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=540,
+            ),
+            "fg_muted",
+        ).pack(fill="x", pady=(0, 4))
+        eng_grid = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
         eng_grid.pack(fill="x", pady=(0, 6))
         for col in range(2):
             eng_grid.grid_columnconfigure(col, weight=1, uniform="mtl_eng")
@@ -977,9 +1033,10 @@ class OptionsSettingsModal:
         safety = getattr(app, "var_xuat_safety_backup", None)
         if safety is not None:
             ttk.Checkbutton(
-                parent, text="Automatically back up XUAT files before cleanup edits",
+                body, text="Automatically back up XUAT files before cleanup edits",
                 variable=safety, command=app._on_toggle_xuat_safety_backup,
             ).pack(anchor="w", pady=(10, 2))
+        self._bind_scoped_mousewheel(canvas, body)
 
     def _build_ai_quick_launch(self, parent: tk.Frame) -> None:
         app = self.app
@@ -1290,6 +1347,7 @@ class OptionsSettingsModal:
         self._ql_feedback_label = None
         self._ql_save_btn = None
         self._ql_reset_btn = None
+        self._mtl_scroll_canvas = None
         self.preview_label = None
         self.app = None
         if app is not None and getattr(app, "_options_modal", None) is self:

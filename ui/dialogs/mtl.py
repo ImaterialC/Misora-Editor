@@ -11,7 +11,7 @@ import threading
 import tkinter as tk
 from dataclasses import dataclass
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
 
 from assets.icon import apply_window_icon
@@ -20,8 +20,11 @@ from core.mtl_engine import (
     MTLConfig,
     MTLEngine,
     MTL_ENGINES,
+    _call_with_supported_kwargs,
     translate_async as _core_translate_async,
 )
+from core.mtl_plugins import OFFLINE_ENGINES, canonical_atlas_identity
+from core.mtl_plugins.atlas_supervisor import RequestCancelledError
 from core.story_ast import game_to_xuat
 from core.undo_journal import BoxEditDelta
 from core.xuat_index import CacheMatch, XuatEntry
@@ -79,6 +82,15 @@ def _fallback_put_queue_cancellable(
                 return False
 
 
+def _safe_inst_get(obj: Any, attr: str, default: Any = None) -> Any:
+    """Read an optional instance attribute without triggering tkinter.Tk.__getattr__ recursion on __new__ stubs."""
+    if obj is None:
+        return default
+    if hasattr(obj, "__dict__"):
+        return vars(obj).get(attr, default)
+    return getattr(obj, attr, default)
+
+
 def _resolve_translate_async() -> Callable[..., Any]:
     return _resolve_legacy_callable("translate_async", _core_translate_async)
 
@@ -128,15 +140,70 @@ def _resolve_norm_meta_path_key(app: Any, fp: Optional[Union[str, Path]]) -> str
 
 
 
+def _diff_affected_engines(prev_cfg: MTLConfig, new_cfg: MTLConfig) -> set[str]:
+    """Identify external engines whose configuration, consent, or language target changed."""
+    changed: set[str] = set()
+    lang_changed = (
+        getattr(prev_cfg, "src_lang", "") != getattr(new_cfg, "src_lang", "")
+        or getattr(prev_cfg, "tgt_lang", "") != getattr(new_cfg, "tgt_lang", "")
+        or getattr(prev_cfg, "protect_tags", True) != getattr(new_cfg, "protect_tags", True)
+    )
+    if lang_changed:
+        return {e for e in MTL_ENGINES if e != xuat_cache.ENGINE}
+
+    if (
+        getattr(prev_cfg, "deepl_api_key", "") != getattr(new_cfg, "deepl_api_key", "")
+        or getattr(prev_cfg, "deepl_use_pro", False) != getattr(new_cfg, "deepl_use_pro", False)
+    ):
+        changed.add("DeepL")
+
+    if (
+        getattr(prev_cfg, "local_mtl_url", "") != getattr(new_cfg, "local_mtl_url", "")
+        or getattr(prev_cfg, "local_mtl_trusted", False) != getattr(new_cfg, "local_mtl_trusted", False)
+        or getattr(prev_cfg, "local_mtl_trusted_url", "") != getattr(new_cfg, "local_mtl_trusted_url", "")
+    ):
+        changed.add("Local / Sugoi")
+
+    if (
+        getattr(prev_cfg, "custom_offline_http_url", "") != getattr(new_cfg, "custom_offline_http_url", "")
+        or getattr(prev_cfg, "custom_offline_http_token", "") != getattr(new_cfg, "custom_offline_http_token", "")
+        or getattr(prev_cfg, "custom_offline_http_trusted", False) != getattr(new_cfg, "custom_offline_http_trusted", False)
+        or getattr(prev_cfg, "custom_offline_http_trusted_url", "") != getattr(new_cfg, "custom_offline_http_trusted_url", "")
+    ):
+        changed.add("Custom Offline HTTP")
+
+    if (
+        getattr(prev_cfg, "atlas_python32_path", "") != getattr(new_cfg, "atlas_python32_path", "")
+        or getattr(prev_cfg, "atlas_dll_dir", "") != getattr(new_cfg, "atlas_dll_dir", "")
+        or getattr(prev_cfg, "atlas_trusted", False) != getattr(new_cfg, "atlas_trusted", False)
+        or getattr(prev_cfg, "atlas_trusted_identity", "") != getattr(new_cfg, "atlas_trusted_identity", "")
+    ):
+        changed.add("ATLAS V14 (32-bit Bridge)")
+
+    if (
+        getattr(prev_cfg, "llm_base_url", "") != getattr(new_cfg, "llm_base_url", "")
+        or getattr(prev_cfg, "llm_api_key", "") != getattr(new_cfg, "llm_api_key", "")
+        or getattr(prev_cfg, "llm_model", "") != getattr(new_cfg, "llm_model", "")
+        or getattr(prev_cfg, "llm_system_prompt", "") != getattr(new_cfg, "llm_system_prompt", "")
+    ):
+        changed.add("LLM / OpenAI")
+
+    return changed
+
+
 class MTLSettingsDialog(tk.Toplevel):
     """Configuration dialog for Machine Translation providers, API keys, endpoints and options."""
     def __init__(self, parent: "MisoraApp"):
         super().__init__(parent)
         self.app = parent
         self.title("Configure MTL Sources & Keys")
-        self.geometry("640x600")
+        self.geometry("680x640")
         self.minsize(580, 520)
         self.transient(parent)
+        try:
+            self._prev_grab = parent.grab_current()
+        except Exception:
+            self._prev_grab = None
         self.grab_set()
 
         t = self.app.theme
@@ -148,14 +215,62 @@ class MTLSettingsDialog(tk.Toplevel):
 
         self.worker_queue: queue.Queue = queue.Queue()
         self._test_seq: int = 0
+        self._test_cancel_event: Optional[threading.Event] = None
         self._poll_job: Optional[str] = None
         self._closed: bool = False
+        self._trace_ids: List[Tuple[Any, str]] = []
+        self._suppress_auto_clear: bool = True
 
-        content = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
-        content.pack(fill="both", expand=True)
+        saved_cfg = self.app.mtl_config
+        self._saved_snapshot_cfg: MTLConfig = MTLConfig.from_dict(saved_cfg.to_dict())
 
-        hdr = tk.Frame(content, bg=t["bg_panel"])
-        hdr.pack(fill="x", pady=(0, 10))
+        # Preserve unresolved dpapi: ciphertext blobs unless explicitly replaced or cleared
+        def _split_dpapi(val: str) -> Tuple[str, str, bool]:
+            raw = val or ""
+            if raw.startswith("dpapi:"):
+                return "", raw, True
+            return raw, "", False
+
+        deepl_disp, self._preserved_deepl_dpapi, self._deepl_unresolved = _split_dpapi(saved_cfg.deepl_api_key)
+        llm_disp, self._preserved_llm_dpapi, self._llm_unresolved = _split_dpapi(saved_cfg.llm_api_key)
+        custom_disp, self._preserved_custom_dpapi, self._custom_unresolved = _split_dpapi(
+            getattr(saved_cfg, "custom_offline_http_token", "")
+        )
+        self._custom_token_cleared: bool = False
+
+        # Pinned bottom action bar & connection test box (packed before scrollable body so never clipped at 125% DPI)
+        btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=10)
+        btn_bar.pack(fill="x", side="bottom")
+
+        self.protocol("WM_DELETE_WINDOW", self._cleanup_and_close)
+        self.bind("<Escape>", lambda _e=None: self._cleanup_and_close())
+
+        ttk.Button(btn_bar, text="Cancel", style="TButton", command=self._cleanup_and_close).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Save & Close", style="Pink.TButton", command=self._on_save).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Apply", style="TButton", command=self._on_apply).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="AI Prompt Settings...", style="Small.TButton", command=self._open_ai_prompt).pack(side="left")
+
+        tst_box = tk.Frame(self, bg=t["bg_editor"], bd=1, relief="solid", padx=8, pady=6)
+        tst_box.pack(fill="x", side="bottom", padx=18, pady=(4, 2))
+
+        self.lbl_tst_result = tk.Label(
+            tst_box,
+            text="Click 'Test Connection' to verify active engine (fixed probe sample).",
+            font=("Segoe UI", 9),
+            bg=t["bg_editor"],
+            fg=t["fg_muted"],
+            anchor="w",
+            justify="left",
+            wraplength=420,
+        )
+        self.lbl_tst_result.pack(side="left", fill="x", expand=True)
+
+        self.btn_tst = ttk.Button(tst_box, text="Test Connection", style="Small.TButton", command=self._on_test_connection)
+        self.btn_tst.pack(side="right", padx=(8, 0))
+
+        # Header
+        hdr = tk.Frame(self, bg=t["bg_panel"])
+        hdr.pack(fill="x", side="top", padx=18, pady=(12, 6))
         tk.Label(
             hdr,
             text="Machine Translation & External Providers",
@@ -164,12 +279,35 @@ class MTLSettingsDialog(tk.Toplevel):
             fg=t["misora_pink"],
         ).pack(side="left")
 
+        # Scrollable middle container
+        scroll_wrap = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=2)
+        scroll_wrap.pack(fill="both", expand=True)
+
+        self._scroll_canvas = tk.Canvas(scroll_wrap, bg=t["bg_panel"], highlightthickness=0, bd=0)
+        vscroll = ttk.Scrollbar(scroll_wrap, orient="vertical", command=self._scroll_canvas.yview)
+        vscroll.pack(side="right", fill="y")
+        self._scroll_canvas.pack(side="left", fill="both", expand=True)
+        self._scroll_canvas.configure(yscrollcommand=vscroll.set)
+
+        content = tk.Frame(self._scroll_canvas, bg=t["bg_panel"], padx=2, pady=4)
+        self._scroll_content = content
+        self._canvas_win_id = self._scroll_canvas.create_window((0, 0), window=content, anchor="nw")
+
+        content.bind(
+            "<Configure>",
+            lambda _e: self._scroll_canvas.configure(scrollregion=self._scroll_canvas.bbox("all")),
+        )
+        self._scroll_canvas.bind(
+            "<Configure>",
+            lambda e: self._scroll_canvas.itemconfigure(self._canvas_win_id, width=max(320, e.width)),
+        )
+
         # Active Engine Row
         r_eng = tk.Frame(content, bg=t["bg_panel"])
         r_eng.pack(fill="x", pady=4)
         tk.Label(r_eng, text="Active Engine:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=fg_panel, width=18, anchor="w").pack(side="left")
-        self.var_engine = tk.StringVar(master=self, value=self.app.mtl_config.active_engine)
-        cb_engine = ttk.Combobox(r_eng, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", width=22)
+        self.var_engine = tk.StringVar(master=self, value=saved_cfg.active_engine)
+        cb_engine = ttk.Combobox(r_eng, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", width=26)
         cb_engine.pack(side="left", padx=4)
 
         # Languages Row
@@ -177,11 +315,11 @@ class MTLSettingsDialog(tk.Toplevel):
         r_lang.pack(fill="x", pady=4)
         tk.Label(r_lang, text="Languages:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=fg_panel, width=18, anchor="w").pack(side="left")
         tk.Label(r_lang, text="From:", bg=t["bg_panel"], fg=t["fg_muted"]).pack(side="left")
-        self.var_src = tk.StringVar(master=self, value=self.app.mtl_config.src_lang)
+        self.var_src = tk.StringVar(master=self, value=saved_cfg.src_lang)
         ent_src = tk.Entry(r_lang, textvariable=self.var_src, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid", width=6)
         ent_src.pack(side="left", padx=(2, 10))
         tk.Label(r_lang, text="To:", bg=t["bg_panel"], fg=t["fg_muted"]).pack(side="left")
-        self.var_tgt = tk.StringVar(master=self, value=self.app.mtl_config.tgt_lang)
+        self.var_tgt = tk.StringVar(master=self, value=saved_cfg.tgt_lang)
         ent_tgt = tk.Entry(r_lang, textvariable=self.var_tgt, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid", width=6)
         ent_tgt.pack(side="left", padx=2)
         tk.Label(r_lang, text="(e.g. ja -> en)", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"]).pack(side="left", padx=8)
@@ -195,7 +333,7 @@ class MTLSettingsDialog(tk.Toplevel):
         r_dp1 = tk.Frame(sec_deepl, bg=t["bg_panel"])
         r_dp1.pack(fill="x", pady=2)
         tk.Label(r_dp1, text="Auth Key:", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
-        self.var_deepl_key = tk.StringVar(master=self, value=self.app.mtl_config.deepl_api_key)
+        self.var_deepl_key = tk.StringVar(master=self, value=deepl_disp)
         self.ent_deepl_key = tk.Entry(r_dp1, textvariable=self.var_deepl_key, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid", show="*")
         self.ent_deepl_key.pack(side="left", fill="x", expand=True, padx=(0, 4))
         self.var_show_key = tk.BooleanVar(master=self, value=False)
@@ -205,7 +343,7 @@ class MTLSettingsDialog(tk.Toplevel):
 
         r_dp2 = tk.Frame(sec_deepl, bg=t["bg_panel"])
         r_dp2.pack(fill="x", pady=2)
-        self.var_deepl_pro = tk.BooleanVar(master=self, value=self.app.mtl_config.deepl_use_pro)
+        self.var_deepl_pro = tk.BooleanVar(master=self, value=saved_cfg.deepl_use_pro)
         tk.Checkbutton(
             r_dp2,
             text="Use DeepL Pro subscription endpoint (api.deepl.com instead of api-free.deepl.com)",
@@ -215,17 +353,162 @@ class MTLSettingsDialog(tk.Toplevel):
             selectcolor=t["bg_dark"],
         ).pack(side="left")
 
-        # Local MT Section
-        sec_local = tk.LabelFrame(content, text="Local MT / Sugoi / LibreTranslate", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], padx=10, pady=8)
+        # Local / Sugoi Section (DEC-25 S1/S8)
+        sec_local = tk.LabelFrame(content, text="Local / Sugoi / LibreTranslate (Loopback IP Only)", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], padx=10, pady=8)
         sec_local.pack(fill="x", pady=4)
 
         r_loc = tk.Frame(sec_local, bg=t["bg_panel"])
         r_loc.pack(fill="x", pady=2)
         tk.Label(r_loc, text="Server URL:", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
-        self.var_local_url = tk.StringVar(master=self, value=self.app.mtl_config.local_mtl_url)
+        self.var_local_url = tk.StringVar(master=self, value=saved_cfg.local_mtl_url)
         ent_loc = tk.Entry(r_loc, textvariable=self.var_local_url, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
         ent_loc.pack(side="left", fill="x", expand=True)
-        tk.Label(sec_local, text="Default Sugoi Toolkit: http://127.0.0.1:14366  |  LibreTranslate: http://127.0.0.1:5000/translate", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"]).pack(anchor="w", pady=(2, 0))
+        tk.Label(
+            sec_local,
+            text="Loopback IP literal only (127.0.0.1 or [::1]; DNS/localhost rejected). Sugoi: http://127.0.0.1:14366 | LibreTranslate: http://127.0.0.1:5000/translate",
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            wraplength=500,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 2))
+        self.var_local_trusted = tk.BooleanVar(
+            master=self,
+            value=bool(saved_cfg.local_mtl_trusted and saved_cfg.local_mtl_trusted_url.strip() == saved_cfg.local_mtl_url.strip()),
+        )
+        tk.Checkbutton(
+            sec_local,
+            text="Trust this loopback endpoint (required S1 consent before Local / Sugoi I/O)",
+            variable=self.var_local_trusted,
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            selectcolor=t["bg_dark"],
+        ).pack(anchor="w")
+
+        # Custom Offline HTTP Section (DEC-25 S1/S8)
+        sec_custom = tk.LabelFrame(content, text="Custom Offline HTTP (Loopback JSON Adapter)", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], padx=10, pady=8)
+        sec_custom.pack(fill="x", pady=4)
+
+        r_c1 = tk.Frame(sec_custom, bg=t["bg_panel"])
+        r_c1.pack(fill="x", pady=2)
+        tk.Label(r_c1, text="Endpoint URL:", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
+        self.var_custom_http_url = tk.StringVar(master=self, value=getattr(saved_cfg, "custom_offline_http_url", "http://127.0.0.1:8080/translate"))
+        tk.Entry(r_c1, textvariable=self.var_custom_http_url, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", fill="x", expand=True)
+
+        r_c2 = tk.Frame(sec_custom, bg=t["bg_panel"])
+        r_c2.pack(fill="x", pady=2)
+        tk.Label(r_c2, text="Bearer Token (opt):", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
+        self.var_custom_http_token = tk.StringVar(master=self, value=custom_disp)
+        self.ent_custom_token = tk.Entry(r_c2, textvariable=self.var_custom_http_token, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid", show="*")
+        self.ent_custom_token.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.var_show_custom_token = tk.BooleanVar(master=self, value=False)
+        def _toggle_custom_tok():
+            self.ent_custom_token.config(show="" if self.var_show_custom_token.get() else "*")
+        tk.Checkbutton(r_c2, text="Show", variable=self.var_show_custom_token, command=_toggle_custom_tok, bg=t["bg_panel"], fg=fg_panel, selectcolor=t["bg_dark"]).pack(side="left")
+        if self._custom_unresolved:
+            def _clear_dpapi_custom():
+                self._custom_token_cleared = True
+                self._preserved_custom_dpapi = ""
+                self._custom_unresolved = False
+                self.var_custom_http_token.set("")
+                self._sync_test_button_state()
+            ttk.Button(r_c2, text="Clear", style="Small.TButton", command=_clear_dpapi_custom).pack(side="left", padx=(4, 0))
+            tk.Label(
+                sec_custom,
+                text="Stored DPAPI bearer token cannot be decrypted here. Enter a new token or click Clear (existing ciphertext preserved until replaced).",
+                font=("Segoe UI", 8),
+                bg=t["bg_panel"],
+                fg=t.get("accent_yellow", "#f57c00"),
+                wraplength=500,
+                justify="left",
+            ).pack(anchor="w", pady=(2, 0))
+        elif sys.platform != "win32":
+            tk.Label(
+                sec_custom,
+                text="Non-Windows: bearer token is kept in memory for this session only (never saved plaintext to disk).",
+                font=("Segoe UI", 8),
+                bg=t["bg_panel"],
+                fg=t["fg_muted"],
+                wraplength=500,
+                justify="left",
+            ).pack(anchor="w", pady=(2, 0))
+
+        tk.Label(
+            sec_custom,
+            text="Loopback IP literal only (127.0.0.1 or [::1]). POST UTF-8 JSON {text, source, target} -> {translation}.",
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            wraplength=500,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 2))
+        self.var_custom_http_trusted = tk.BooleanVar(
+            master=self,
+            value=bool(
+                getattr(saved_cfg, "custom_offline_http_trusted", False)
+                and getattr(saved_cfg, "custom_offline_http_trusted_url", "").strip() == getattr(saved_cfg, "custom_offline_http_url", "").strip()
+            ),
+        )
+        tk.Checkbutton(
+            sec_custom,
+            text="Trust this Custom Offline HTTP loopback endpoint (required S1 consent)",
+            variable=self.var_custom_http_trusted,
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            selectcolor=t["bg_dark"],
+        ).pack(anchor="w")
+
+        # ATLAS V14 (32-bit Bridge) Section (DEC-25 S1-S7, S9)
+        sec_atlas = tk.LabelFrame(content, text="ATLAS V14 (32-bit Bridge — Windows Only, ja -> en)", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], padx=10, pady=8)
+        sec_atlas.pack(fill="x", pady=4)
+
+        r_at1 = tk.Frame(sec_atlas, bg=t["bg_panel"])
+        r_at1.pack(fill="x", pady=2)
+        tk.Label(r_at1, text="32-bit Python (.exe):", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
+        self.var_atlas_python32 = tk.StringVar(master=self, value=getattr(saved_cfg, "atlas_python32_path", ""))
+        tk.Entry(r_at1, textvariable=self.var_atlas_python32, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(r_at1, text="Browse...", style="Small.TButton", command=self._browse_atlas_python).pack(side="left")
+
+        r_at2 = tk.Frame(sec_atlas, bg=t["bg_panel"])
+        r_at2.pack(fill="x", pady=2)
+        tk.Label(r_at2, text="ATLAS Folder:", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
+        self.var_atlas_dll_dir = tk.StringVar(master=self, value=getattr(saved_cfg, "atlas_dll_dir", ""))
+        tk.Entry(r_at2, textvariable=self.var_atlas_dll_dir, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(r_at2, text="Browse...", style="Small.TButton", command=self._browse_atlas_dir).pack(side="left")
+
+        cur_atlas_ident = canonical_atlas_identity(
+            getattr(saved_cfg, "atlas_python32_path", ""),
+            getattr(saved_cfg, "atlas_dll_dir", ""),
+        )
+        self.var_atlas_trusted = tk.BooleanVar(
+            master=self,
+            value=bool(
+                getattr(saved_cfg, "atlas_trusted", False)
+                and cur_atlas_ident
+                and getattr(saved_cfg, "atlas_trusted_identity", "").strip() == cur_atlas_ident
+            ),
+        )
+        tk.Checkbutton(
+            sec_atlas,
+            text="Trust and authorize launching this 32-bit ATLAS V14 bridge worker",
+            variable=self.var_atlas_trusted,
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            selectcolor=t["bg_dark"],
+        ).pack(anchor="w", pady=(2, 2))
+        tk.Label(
+            sec_atlas,
+            text=(
+                "Disclosure: The ATLAS bridge runs an unsandboxed 32-bit Python worker under your current Windows user "
+                "account (stdio-only pipes, Job Object kill-on-close). It stays warm up to 300s when idle and terminates "
+                "on app exit or consent revocation."
+            ),
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            wraplength=500,
+            justify="left",
+        ).pack(anchor="w")
 
         # LLM Section
         sec_llm = tk.LabelFrame(content, text="OpenAI / LLM Endpoint (Ollama, LM Studio, etc.)", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], padx=10, pady=8)
@@ -234,19 +517,19 @@ class MTLSettingsDialog(tk.Toplevel):
         r_llm1 = tk.Frame(sec_llm, bg=t["bg_panel"])
         r_llm1.pack(fill="x", pady=2)
         tk.Label(r_llm1, text="Base URL:", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
-        self.var_llm_url = tk.StringVar(master=self, value=self.app.mtl_config.llm_base_url)
+        self.var_llm_url = tk.StringVar(master=self, value=saved_cfg.llm_base_url)
         ent_llm_url = tk.Entry(r_llm1, textvariable=self.var_llm_url, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
         ent_llm_url.pack(side="left", fill="x", expand=True)
 
         r_llm2 = tk.Frame(sec_llm, bg=t["bg_panel"])
         r_llm2.pack(fill="x", pady=2)
         tk.Label(r_llm2, text="Model Name:", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
-        self.var_llm_model = tk.StringVar(master=self, value=self.app.mtl_config.llm_model)
+        self.var_llm_model = tk.StringVar(master=self, value=saved_cfg.llm_model)
         ent_llm_model = tk.Entry(r_llm2, textvariable=self.var_llm_model, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid", width=24)
         ent_llm_model.pack(side="left", padx=(0, 10))
 
         tk.Label(r_llm2, text="API Key (optional):", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel).pack(side="left")
-        self.var_llm_key = tk.StringVar(master=self, value=self.app.mtl_config.llm_api_key)
+        self.var_llm_key = tk.StringVar(master=self, value=llm_disp)
         ent_llm_key = tk.Entry(r_llm2, textvariable=self.var_llm_key, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid", show="*")
         ent_llm_key.pack(side="left", fill="x", expand=True, padx=(4, 0))
 
@@ -254,103 +537,294 @@ class MTLSettingsDialog(tk.Toplevel):
         sec_opt = tk.Frame(content, bg=t["bg_panel"])
         sec_opt.pack(fill="x", pady=6)
 
-        self.var_protect = tk.BooleanVar(master=self, value=self.app.mtl_config.protect_tags)
+        self.var_protect = tk.BooleanVar(master=self, value=saved_cfg.protect_tags)
         tk.Checkbutton(sec_opt, text="Shield NGUI tags, Ruby tags & {playername} during translation", variable=self.var_protect, bg=t["bg_panel"], fg=fg_panel, selectcolor=t["bg_dark"]).pack(anchor="w")
 
-        self.var_xuat_cache = tk.BooleanVar(master=self, value=self.app.mtl_config.use_xuat_cache)
+        self.var_xuat_cache = tk.BooleanVar(master=self, value=saved_cfg.use_xuat_cache)
         tk.Checkbutton(sec_opt, text="Use loaded XUAT translation dictionary as instant offline lookup", variable=self.var_xuat_cache, bg=t["bg_panel"], fg=fg_panel, selectcolor=t["bg_dark"]).pack(anchor="w")
 
         r_to = tk.Frame(sec_opt, bg=t["bg_panel"])
         r_to.pack(fill="x", pady=2)
         tk.Label(r_to, text="Timeout (sec):", bg=t["bg_panel"], fg=fg_panel).pack(side="left")
-        self.var_timeout = tk.DoubleVar(master=self, value=self.app.mtl_config.timeout_sec)
+        self.var_timeout = tk.DoubleVar(master=self, value=saved_cfg.timeout_sec)
         sp_to = ttk.Spinbox(r_to, from_=3.0, to=60.0, increment=1.0, textvariable=self.var_timeout, width=6)
         sp_to.pack(side="left", padx=6)
 
-        # Connection Test Box
-        tst_box = tk.Frame(content, bg=t["bg_editor"], bd=1, relief="solid", padx=8, pady=6)
-        tst_box.pack(fill="x", pady=6)
+        self._bind_scoped_mousewheel(self._scroll_canvas, content)
+        self._last_local_url = self.var_local_url.get().strip()
+        self._last_custom_url = self.var_custom_http_url.get().strip()
+        self._last_atlas_ident = canonical_atlas_identity(self.var_atlas_python32.get(), self.var_atlas_dll_dir.get())
 
-        self.lbl_tst_result = tk.Label(tst_box, text="Click 'Test Connection' to verify active engine.", font=("Segoe UI", 9), bg=t["bg_editor"], fg=t["fg_muted"], anchor="w")
-        self.lbl_tst_result.pack(side="left", fill="x", expand=True)
+        def _track(var: Any, cb: Callable[..., Any]) -> None:
+            tid = var.trace_add("write", cb)
+            self._trace_ids.append((var, tid))
 
-        self.btn_tst = ttk.Button(tst_box, text="Test Connection", style="Small.TButton", command=self._on_test_connection)
-        self.btn_tst.pack(side="right")
+        def _on_local_url_edit(*_a: Any) -> None:
+            if self._suppress_auto_clear:
+                return
+            cur = self.var_local_url.get().strip()
+            if cur != self._last_local_url:
+                self._last_local_url = cur
+                if self.var_local_trusted.get():
+                    self.var_local_trusted.set(False)
+            self._sync_test_button_state()
 
-        # Bottom Buttons
-        btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
-        btn_bar.pack(fill="x", side="bottom")
+        def _on_custom_url_edit(*_a: Any) -> None:
+            if self._suppress_auto_clear:
+                return
+            cur = self.var_custom_http_url.get().strip()
+            if cur != self._last_custom_url:
+                self._last_custom_url = cur
+                if self.var_custom_http_trusted.get():
+                    self.var_custom_http_trusted.set(False)
+            self._sync_test_button_state()
 
-        self.protocol("WM_DELETE_WINDOW", self._cleanup_and_close)
-        self.bind("<Escape>", lambda _e=None: self._cleanup_and_close())
+        def _on_atlas_path_edit(*_a: Any) -> None:
+            if self._suppress_auto_clear:
+                return
+            cur = canonical_atlas_identity(self.var_atlas_python32.get(), self.var_atlas_dll_dir.get())
+            if cur != self._last_atlas_ident:
+                self._last_atlas_ident = cur
+                if self.var_atlas_trusted.get():
+                    self.var_atlas_trusted.set(False)
+            self._sync_test_button_state()
 
-        ttk.Button(btn_bar, text="Cancel", style="TButton", command=self._cleanup_and_close).pack(side="right", padx=4)
-        ttk.Button(btn_bar, text="Save & Apply", style="Pink.TButton", command=self._on_save).pack(side="right", padx=4)
+        def _on_custom_tok_edit(*_a: Any) -> None:
+            if self._suppress_auto_clear:
+                return
+            if self.var_custom_http_token.get().strip():
+                self._custom_token_cleared = False
+            self._sync_test_button_state()
 
-        ttk.Button(btn_bar, text="AI Prompt Settings...", style="Small.TButton", command=self._open_ai_prompt).pack(side="left")
+        _track(self.var_local_url, _on_local_url_edit)
+        _track(self.var_custom_http_url, _on_custom_url_edit)
+        _track(self.var_atlas_python32, _on_atlas_path_edit)
+        _track(self.var_atlas_dll_dir, _on_atlas_path_edit)
+        _track(self.var_custom_http_token, _on_custom_tok_edit)
+        for v in (
+            self.var_engine, self.var_src, self.var_tgt, self.var_deepl_key,
+            self.var_deepl_pro, self.var_local_trusted, self.var_custom_http_trusted,
+            self.var_atlas_trusted, self.var_llm_url, self.var_llm_model,
+            self.var_llm_key, self.var_protect, self.var_xuat_cache, self.var_timeout,
+        ):
+            _track(v, lambda *_a: self._sync_test_button_state())
+
+        self._suppress_auto_clear = False
+        self._sync_test_button_state()
+
+    def _bind_scoped_mousewheel(self, canvas: tk.Canvas, root_widget: tk.Widget) -> None:
+        """Bind vertical scrolling locally without mutating Combobox/Spinbox values."""
+        def _on_wheel(event: tk.Event) -> str:
+            try:
+                if canvas.winfo_exists():
+                    delta = int(-1 * (event.delta / 120)) if getattr(event, "delta", 0) else 0
+                    if delta:
+                        canvas.yview_scroll(delta, "units")
+            except tk.TclError:
+                pass
+            return "break"
+
+        def _ignore_wheel(_event: tk.Event) -> str:
+            return "break"
+
+        def _walk(w: tk.Misc) -> None:
+            cls = w.winfo_class()
+            if cls in ("TCombobox", "Combobox", "TSpinbox", "Spinbox"):
+                w.bind("<MouseWheel>", _ignore_wheel)
+            else:
+                w.bind("<MouseWheel>", _on_wheel)
+            for child in w.winfo_children():
+                _walk(child)
+
+        canvas.bind("<MouseWheel>", _on_wheel)
+        _walk(root_widget)
+
+    def _browse_atlas_python(self) -> None:
+        chosen = filedialog.askopenfilename(
+            parent=self,
+            title="Select 32-bit Python Executable (python.exe)",
+            filetypes=[("Python Executable", "python.exe"), ("Executables", "*.exe"), ("All Files", "*.*")],
+        )
+        if chosen:
+            self.var_atlas_python32.set(chosen)
+
+    def _browse_atlas_dir(self) -> None:
+        chosen = filedialog.askdirectory(
+            parent=self,
+            title="Select ATLAS V14 Folder Containing AtleCont.dll",
+        )
+        if chosen:
+            self.var_atlas_dll_dir.set(chosen)
 
     def _cleanup_and_close(self) -> None:
-        """Idempotent cleanup: cancel poll, release grab, destroy (MAP-004)."""
+        """Idempotent cleanup: cancel active test & poll, restore grab, break cyclic refs, destroy (MAP-004)."""
         if getattr(self, "_closed", False):
             return
         self._closed = True
+        if self._test_cancel_event is not None:
+            try:
+                self._test_cancel_event.set()
+            except Exception:
+                pass
+            self._test_cancel_event = None
         if self._poll_job is not None:
             try:
                 self.after_cancel(self._poll_job)
             except (tk.TclError, Exception):
                 pass
             self._poll_job = None
+        for var, tid in getattr(self, "_trace_ids", ()):
+            try:
+                var.trace_remove("write", tid)
+            except Exception:
+                pass
+        if hasattr(self, "_trace_ids"):
+            self._trace_ids.clear()
         safe_grab_release(self)
+        prev_grab = getattr(self, "_prev_grab", None)
+        self._prev_grab = None
+        if prev_grab is not None:
+            try:
+                if prev_grab.winfo_exists():
+                    prev_grab.grab_set()
+            except Exception:
+                pass
         if self.winfo_exists():
             self.destroy()
+        self.app = None  # type: ignore[assignment]
 
     def _on_cancel(self) -> None:
         self._cleanup_and_close()
 
     def _open_ai_prompt(self):
-        self.app.on_open_ai_prompt_settings()
+        if self.app is not None:
+            self.app.on_open_ai_prompt_settings()
 
     def _get_draft_config(self) -> MTLConfig:
-        cfg = MTLConfig(
-            active_engine=self.var_engine.get(),
-            src_lang=self.var_src.get().strip() or "ja",
-            tgt_lang=self.var_tgt.get().strip() or "en",
-            deepl_api_key=self.var_deepl_key.get().strip(),
-            deepl_use_pro=self.var_deepl_pro.get(),
-            local_mtl_url=self.var_local_url.get().strip(),
-            llm_base_url=self.var_llm_url.get().strip(),
-            llm_api_key=self.var_llm_key.get().strip(),
-            llm_model=self.var_llm_model.get().strip() or "qwen2.5:7b",
-            llm_system_prompt=self.app.mtl_config.llm_system_prompt,
-            protect_tags=self.var_protect.get(),
-            use_xuat_cache=self.var_xuat_cache.get(),
-            timeout_sec=float(self.var_timeout.get()),
-            rate_limit_delay=self.app.mtl_config.rate_limit_delay,
-            ai_prompt_include_header=self.app.mtl_config.ai_prompt_include_header,
-            ai_prompt_include_speaker=self.app.mtl_config.ai_prompt_include_speaker,
-        )
+        base_cfg = self.app.mtl_config if self.app is not None else MTLConfig()
+        cfg = MTLConfig.from_dict(base_cfg.to_dict())
+        cfg.active_engine = self.var_engine.get()
+        cfg.src_lang = self.var_src.get().strip() or "ja"
+        cfg.tgt_lang = self.var_tgt.get().strip() or "en"
+
+        raw_deepl = self.var_deepl_key.get().strip()
+        cfg.deepl_api_key = self._preserved_deepl_dpapi if (self._deepl_unresolved and not raw_deepl) else raw_deepl
+        cfg.deepl_use_pro = self.var_deepl_pro.get()
+
+        cfg.local_mtl_url = self.var_local_url.get().strip()
+        cfg.local_mtl_trusted = bool(self.var_local_trusted.get()) and bool(cfg.local_mtl_url)
+        cfg.local_mtl_trusted_url = cfg.local_mtl_url if cfg.local_mtl_trusted else ""
+
+        cfg.custom_offline_http_url = self.var_custom_http_url.get().strip()
+        raw_custom_tok = self.var_custom_http_token.get().strip()
+        if self._custom_token_cleared and not raw_custom_tok:
+            cfg.custom_offline_http_token = ""
+        elif self._custom_unresolved and not raw_custom_tok:
+            cfg.custom_offline_http_token = self._preserved_custom_dpapi
+        else:
+            cfg.custom_offline_http_token = raw_custom_tok
+        cfg.custom_offline_http_trusted = bool(self.var_custom_http_trusted.get()) and bool(cfg.custom_offline_http_url)
+        cfg.custom_offline_http_trusted_url = cfg.custom_offline_http_url if cfg.custom_offline_http_trusted else ""
+
+        cfg.atlas_python32_path = self.var_atlas_python32.get().strip()
+        cfg.atlas_dll_dir = self.var_atlas_dll_dir.get().strip()
+        atlas_ident = canonical_atlas_identity(cfg.atlas_python32_path, cfg.atlas_dll_dir)
+        cfg.atlas_trusted = bool(self.var_atlas_trusted.get()) and bool(atlas_ident)
+        cfg.atlas_trusted_identity = atlas_ident if cfg.atlas_trusted else ""
+
+        cfg.llm_base_url = self.var_llm_url.get().strip()
+        raw_llm = self.var_llm_key.get().strip()
+        cfg.llm_api_key = self._preserved_llm_dpapi if (self._llm_unresolved and not raw_llm) else raw_llm
+        cfg.llm_model = self.var_llm_model.get().strip() or "qwen2.5:7b"
+
+        cfg.protect_tags = self.var_protect.get()
+        cfg.use_xuat_cache = self.var_xuat_cache.get()
+        try:
+            cfg.timeout_sec = max(3.0, min(60.0, float(self.var_timeout.get())))
+        except Exception:
+            cfg.timeout_sec = base_cfg.timeout_sec
         return cfg
 
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            return self._get_draft_config().to_dict(secure=False) != self._saved_snapshot_cfg.to_dict(secure=False)
+        except Exception:
+            return True
+
+    def _test_gate_reason(self) -> Optional[str]:
+        if self._has_unsaved_edits():
+            return "Click Apply or Save before testing unsaved changes."
+        cfg = self._get_draft_config()
+        if cfg.active_engine in OFFLINE_ENGINES:
+            runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
+            if runtime is None:
+                return f"{cfg.active_engine} requires an active plugin runtime and saved S1 consent."
+            try:
+                runtime.require_consent(cfg.active_engine, cfg)
+            except Exception as exc:
+                return str(exc)
+        return None
+
+    def _sync_test_button_state(self) -> None:
+        if getattr(self, "_closed", False):
+            return
+        reason = self._test_gate_reason()
+        try:
+            if hasattr(self, "btn_tst") and self.btn_tst.winfo_exists():
+                self.btn_tst.config(state="disabled" if reason else "normal")
+            if hasattr(self, "lbl_tst_result") and self.lbl_tst_result.winfo_exists():
+                if reason:
+                    self.lbl_tst_result.config(text=reason, fg=self.app.theme.get("accent_yellow", "#f57c00"))
+                elif "Apply" in self.lbl_tst_result.cget("text") or "consent" in self.lbl_tst_result.cget("text").lower():
+                    self.lbl_tst_result.config(
+                        text="Click 'Test Connection' to verify active engine (fixed probe sample).",
+                        fg=self.app.theme["fg_muted"],
+                    )
+        except Exception:
+            pass
+
     def _on_test_connection(self):
+        gate_reason = self._test_gate_reason()
+        if gate_reason:
+            self.lbl_tst_result.config(text=gate_reason, fg=self.app.theme.get("accent_yellow", "#f57c00"))
+            self.btn_tst.config(state="disabled")
+            return
+
         cfg = self._get_draft_config()
         self.lbl_tst_result.config(text=f"Testing {cfg.active_engine}...", fg=self.app.theme["fg_text"])
         self.btn_tst.config(state="disabled")
 
+        if self._test_cancel_event is not None:
+            try:
+                self._test_cancel_event.set()
+            except Exception:
+                pass
+        test_cancel = threading.Event()
+        self._test_cancel_event = test_cancel
+
         self._test_seq += 1
         seq = self._test_seq
         q = self.worker_queue
-        loaded_cache = self.app.xuat_entries if cfg.active_engine == xuat_cache.ENGINE else None
+        loaded_cache = _safe_inst_get(self.app, "xuat_entries", None) if cfg.active_engine == xuat_cache.ENGINE else None
+        plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
 
         def worker():
             try:
-                engine = _resolve_mtl_engine()(cfg)
-                ok, msg = engine.test_connection(cfg, xuat_cache=loaded_cache)
-                q.put(("test_result", seq, ok, msg))
+                engine = _call_with_supported_kwargs(_resolve_mtl_engine(), cfg, plugin_runtime=plugin_runtime)
+                ok, msg = _call_with_supported_kwargs(
+                    engine.test_connection,
+                    cfg,
+                    xuat_cache=loaded_cache,
+                    cancel_event=test_cancel,
+                    plugin_runtime=plugin_runtime,
+                )
+                if not test_cancel.is_set():
+                    q.put(("test_result", seq, ok, msg))
             except Exception as exc:
-                q.put(("test_result", seq, False, f"Error: {exc}"))
+                if not test_cancel.is_set():
+                    q.put(("test_result", seq, False, f"Error: {exc}"))
 
-        t = threading.Thread(target=worker, daemon=True)
-        t.start()
+        threading.Thread(target=worker, daemon=True).start()
         self._schedule_poll()
 
     def _schedule_poll(self):
@@ -365,7 +839,7 @@ class MTLSettingsDialog(tk.Toplevel):
 
     def _poll_worker_queue(self):
         self._poll_job = None
-        if not self.winfo_exists():
+        if not self.winfo_exists() or getattr(self, "_closed", False):
             return
 
         try:
@@ -374,45 +848,128 @@ class MTLSettingsDialog(tk.Toplevel):
                 if msg[0] == "test_result":
                     _, seq, ok, text = msg
                     if seq == self._test_seq and self.winfo_exists():
-                        self.btn_tst.config(state="normal")
-                        col = self.app.theme.get("accent_green", "#2e7d32") if ok else self.app.theme.get("accent_yellow", "#f57c00")
-                        self.lbl_tst_result.config(text=text, fg=col)
+                        self._sync_test_button_state()
+                        if self._test_gate_reason() is None:
+                            col = self.app.theme.get("accent_green", "#2e7d32") if ok else self.app.theme.get("accent_yellow", "#f57c00")
+                            self.lbl_tst_result.config(text=text, fg=col)
         except queue.Empty:
             pass
 
-        if self.winfo_exists() and str(self.btn_tst.cget("state")) == "disabled":
+        if self.winfo_exists() and str(self.btn_tst.cget("state")) == "disabled" and self._test_gate_reason() is None:
             self._schedule_poll()
 
     def _on_close(self, interactive: bool = True):
         self._cleanup_and_close()
 
-    def _on_save(self):
-        prev_engine = getattr(self.app.mtl_config, "active_engine", None)
-        prev_use_xuat = bool(getattr(self.app.mtl_config, "use_xuat_cache", False))
-        self.app.mtl_config = self._get_draft_config()
-        if not prev_use_xuat and self.app.mtl_config.use_xuat_cache:
-            cur_seq = (
-                vars(self.app).get("_mtl_request_seq")
-                if hasattr(self.app, "__dict__")
-                else getattr(self.app, "_mtl_request_seq", None)
+    def _commit_save(self, *, close_after: bool) -> bool:
+        app = self.app
+        if app is None:
+            return False
+        prev_cfg = app.mtl_config
+        draft = self._get_draft_config()
+
+        save_fn = app._save_user_prefs
+        import inspect
+        supports_override = False
+        try:
+            sig = inspect.signature(save_fn)
+            supports_override = "mtl_config_override" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
             )
+        except (TypeError, ValueError):
+            supports_override = False
+
+        if supports_override:
+            ok = save_fn(mtl_config_override=draft)
+        else:
+            app.mtl_config = draft
+            ok = save_fn()
+            if ok is False:
+                app.mtl_config = prev_cfg
+
+        if ok is False:
+            app.mtl_config = prev_cfg
+            self.lbl_tst_result.config(
+                text="Save aborted: preferences could not be written.",
+                fg=app.theme.get("accent_yellow", "#f57c00"),
+            )
+            return False
+
+        app.mtl_config = draft
+        self._saved_snapshot_cfg = MTLConfig.from_dict(draft.to_dict())
+        runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
+        if runtime is not None:
+            runtime.sync_from_config(draft)
+
+        app._mtl_provider_rev = int(_safe_inst_get(app, "_mtl_provider_rev", 0) or 0) + 1
+        changed_engines = _diff_affected_engines(prev_cfg, draft)
+
+        cur_seq = _safe_inst_get(app, "_mtl_request_seq", None)
+        if (not prev_cfg.use_xuat_cache and draft.use_xuat_cache) or (
+            prev_cfg.active_engine != draft.active_engine or prev_cfg.active_engine in changed_engines
+        ):
             if isinstance(cur_seq, int) and not isinstance(cur_seq, bool):
-                self.app._mtl_request_seq = cur_seq + 1
-                self.app._mtl_min_request_seq = self.app._mtl_request_seq
-            xuat_cache.invalidate_external(self.app)
-        if prev_engine != self.app.mtl_config.active_engine and hasattr(self.app, "_cancel_mtl_all_batch"):
-            self.app._cancel_mtl_all_batch()
-        if self.app.mtl_config.use_xuat_cache and getattr(self.app, "xuat_index", None) is None:
-            if hasattr(self.app, "_refresh_xuat_index_async"):
-                self.app._refresh_xuat_index_async()
-        self.app._save_user_prefs()
-        self.app.show_toast(f"✓ Saved MTL preferences ({self.app.mtl_config.active_engine})")
-        self._cleanup_and_close()
-        messagebox.showinfo(
-            "Settings Saved",
-            f"Machine Translation settings ({self.app.mtl_config.active_engine}) have been saved.",
-            parent=self.app,
-        )
+                app._mtl_request_seq = cur_seq + 1
+                app._mtl_min_request_seq = app._mtl_request_seq
+            box_ev = _safe_inst_get(app, "_mtl_box_cancel_event", None)
+            if box_ev is not None:
+                try:
+                    box_ev.set()
+                except Exception:
+                    pass
+
+        drawer_min = _safe_inst_get(app, "_mtl_drawer_min_seq", None)
+        drawer_req_seq = _safe_inst_get(app, "_mtl_drawer_req_seq", 0)
+        drawer_evs = _safe_inst_get(app, "_mtl_drawer_cancel_events", None)
+        if isinstance(drawer_min, dict):
+            for eng in changed_engines:
+                drawer_min[eng] = int(drawer_req_seq) + 1
+        if isinstance(drawer_evs, dict):
+            for eng in changed_engines:
+                ev = drawer_evs.pop(eng, None)
+                if ev is not None:
+                    try:
+                        ev.set()
+                    except Exception:
+                        pass
+
+        if not prev_cfg.use_xuat_cache and draft.use_xuat_cache:
+            xuat_cache.invalidate_external(app)
+        elif changed_engines:
+            xuat_cache.invalidate_engines(app, changed_engines)
+
+        all_eng_var = _safe_inst_get(app, "var_mtl_all_engine", None)
+        all_eng = all_eng_var.get() if all_eng_var is not None else None
+        if (prev_cfg.active_engine != draft.active_engine or all_eng in changed_engines) and hasattr(app, "_cancel_mtl_all_batch"):
+            app._cancel_mtl_all_batch()
+
+        if draft.use_xuat_cache and _safe_inst_get(app, "xuat_index", None) is None:
+            if hasattr(app, "_refresh_xuat_index_async"):
+                app._refresh_xuat_index_async()
+
+        app.show_toast(f"✓ Saved MTL preferences ({draft.active_engine})")
+        if close_after:
+            parent_app = app
+            self._cleanup_and_close()
+            messagebox.showinfo(
+                "Settings Saved",
+                f"Machine Translation settings ({draft.active_engine}) have been saved.",
+                parent=parent_app,
+            )
+        else:
+            self._sync_test_button_state()
+            if self._test_gate_reason() is None:
+                self.lbl_tst_result.config(
+                    text=f"Applied settings ({draft.active_engine}). Click 'Test Connection' to verify.",
+                    fg=app.theme.get("accent_green", "#2e7d32"),
+                )
+        return True
+
+    def _on_apply(self):
+        self._commit_save(close_after=False)
+
+    def _on_save(self):
+        self._commit_save(close_after=True)
 
 
 
@@ -657,6 +1214,9 @@ class TranslatorAssistantDialog(tk.Toplevel):
         self._req_seq: int = 0
         self._comp_seq: Optional[int] = None
         self._preview_source = None
+        self._preview_provider_rev: Optional[int] = None
+        self._req_cancel_event: Optional[threading.Event] = None
+        self._req_revs: Dict[int, int] = {}
         self._poll_job: Optional[str] = None
         self._comp_widgets: Dict[str, Tuple[tk.Label, ttk.Button]] = {}
 
@@ -698,7 +1258,7 @@ class TranslatorAssistantDialog(tk.Toplevel):
 
         # Engine selector on right
         self.var_engine = tk.StringVar(master=self, value=self.app.mtl_config.active_engine)
-        cb = ttk.Combobox(top_bar, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", width=14)
+        cb = ttk.Combobox(top_bar, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", width=24)
         cb.pack(side="right", padx=(4, 0))
         cb.bind("<<ComboboxSelected>>", self._on_engine_change)
 
@@ -856,13 +1416,26 @@ class TranslatorAssistantDialog(tk.Toplevel):
         if self.winfo_exists():
             self._schedule_poll()
 
+    def _cancel_active_requests(self) -> None:
+        ev = _safe_inst_get(self, "_req_cancel_event", None)
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+            self._req_cancel_event = None
+
     def _on_close(self):
-        if self._poll_job:
+        self._cancel_active_requests()
+        if _safe_inst_get(self, "_poll_job", None):
             try:
                 self.after_cancel(self._poll_job)
             except Exception:
                 pass
             self._poll_job = None
+        req_revs = _safe_inst_get(self, "_req_revs", None)
+        if isinstance(req_revs, dict):
+            req_revs.clear()
         self.app._translator_dialog = None
         safe_grab_release(self)
         if self.winfo_exists():
@@ -875,6 +1448,11 @@ class TranslatorAssistantDialog(tk.Toplevel):
         if (not doc or id(doc) != doc_id or path != str(self.app.current_file_path or "")
                 or seq != self._req_seq or not 0 <= i < len(doc.boxes)):
             return False
+        req_revs = _safe_inst_get(self, "_req_revs", None)
+        if isinstance(req_revs, dict) and seq in req_revs:
+            if req_revs[seq] != _safe_inst_get(self.app, "_mtl_provider_rev", 0):
+                self.lbl_status.config(text="Translation settings changed. Translate again.")
+                return False
         box = doc.boxes[i]
         if source and not source.current(self.app, box):
             self.lbl_status.config(text="XUAT source changed. Translate again.")
@@ -883,12 +1461,15 @@ class TranslatorAssistantDialog(tk.Toplevel):
 
     def _on_engine_change(self, _event=None):
         self._req_seq += 1
+        self._cancel_active_requests()
         self.app.mtl_config.active_engine = self.var_engine.get()
         self.lbl_status.config(text=f"Active engine set to: {self.var_engine.get()}")
 
     def refresh_box(self):
         self._req_seq += 1
+        self._cancel_active_requests()
         self._preview_source = None
+        self._preview_provider_rev = None
         for lbl_val, btn_use in vars(self).get("_comp_widgets", {}).values():
             try:
                 if btn_use.winfo_exists():
@@ -940,8 +1521,9 @@ class TranslatorAssistantDialog(tk.Toplevel):
         if b_idx < 0 or b_idx >= len(doc.boxes):
             return
         box = doc.boxes[b_idx]
-        text_to_tr = box.clean_text.strip()
         eng = self.var_engine.get()
+        raw_text = box.clean_text
+        text_to_tr = raw_text if eng == "ATLAS V14 (32-bit Bridge)" else raw_text.strip()
         self.lbl_status.config(text=f"Translating via {eng}...")
 
         b_uid = _resolve_get_box_uid()(box)
@@ -950,8 +1532,13 @@ class TranslatorAssistantDialog(tk.Toplevel):
         src_hash = _resolve_hash_mtl_source()(box.clean_text)
         self._req_seq += 1
         req_seq = self._req_seq
+        self._cancel_active_requests()
+        req_cancel = threading.Event()
+        self._req_cancel_event = req_cancel
+        vars(self).setdefault("_req_revs", {})[req_seq] = _safe_inst_get(self.app, "_mtl_provider_rev", 0)
         cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
         cfg.active_engine = eng
+        plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
 
         def proceed(sources):
             if self.app.current_box_idx != b_idx or req_seq != self._req_seq:
@@ -966,18 +1553,30 @@ class TranslatorAssistantDialog(tk.Toplevel):
             def on_error(err: str):
                 q.put(("translate_error", meta, str(err)))
 
+            def on_cancel():
+                q.put(("translate_cancelled", meta, "Cancelled"))
+
             if source and source.row and source.row.value:
                 on_success(source.row.value)
             elif source and source.match.rows:
                 on_error("No resolved XUAT translation")
             elif eng == xuat_cache.ENGINE:
                 on_error("No match in XUAT Cache")
-            elif not text_to_tr:
+            elif not raw_text.strip():
                 on_error("Empty dialogue")
             else:
                 cfg.use_xuat_cache = False
-                _resolve_translate_async()(text_to_tr, cfg, on_success=on_success, on_error=on_error,
-                                           xuat_cache=None)
+                _call_with_supported_kwargs(
+                    _resolve_translate_async(),
+                    text_to_tr,
+                    cfg,
+                    on_success=on_success,
+                    on_error=on_error,
+                    xuat_cache=None,
+                    cancel_event=req_cancel,
+                    plugin_runtime=plugin_runtime,
+                    on_cancel=on_cancel,
+                )
             self._schedule_poll()
 
         _prepare_sources(self, [b_idx], enabled=cfg.use_xuat_cache or eng == xuat_cache.ENGINE, proceed=proceed)
@@ -990,9 +1589,14 @@ class TranslatorAssistantDialog(tk.Toplevel):
         if b_idx < 0 or b_idx >= len(doc.boxes):
             return
         box = doc.boxes[b_idx]
-        text_to_tr = box.clean_text.strip()
+        raw_text = box.clean_text
+        text_to_tr = raw_text.strip()
         self._req_seq += 1
         req_seq = self._req_seq
+        self._cancel_active_requests()
+        req_cancel = threading.Event()
+        self._req_cancel_event = req_cancel
+        vars(self).setdefault("_req_revs", {})[req_seq] = _safe_inst_get(self.app, "_mtl_provider_rev", 0)
 
         def proceed(sources):
             if self.app.current_box_idx != b_idx or req_seq != self._req_seq:
@@ -1016,13 +1620,30 @@ class TranslatorAssistantDialog(tk.Toplevel):
             self._comp_widgets.clear()
             self._comp_seq = req_seq
             q = self.worker_queue
+            plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
+            base_cfg = self.app.mtl_config
+
+            def _is_offline_trusted(eng_id: str) -> bool:
+                if plugin_runtime is None:
+                    return False
+                try:
+                    plugin_runtime.require_consent(eng_id, base_cfg)
+                    return True
+                except Exception:
+                    return False
 
             engines_to_query = ["Google", "DeepL", "Local / Sugoi", "LLM / OpenAI", "XUAT Cache"]
+            if _is_offline_trusted("Custom Offline HTTP"):
+                engines_to_query.insert(3, "Custom Offline HTTP")
+            if sys.platform == "win32" and _is_offline_trusted("ATLAS V14 (32-bit Bridge)"):
+                insert_idx = engines_to_query.index("LLM / OpenAI")
+                engines_to_query.insert(insert_idx, "ATLAS V14 (32-bit Bridge)")
+
             for eng in engines_to_query:
                 row = tk.Frame(self.comp_frame, bg=t["bg_panel"])
                 row.pack(fill="x", pady=1)
 
-                lbl_name = tk.Label(row, text=f"[{eng}]:", font=("Segoe UI", 8, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], width=14, anchor="w")
+                lbl_name = tk.Label(row, text=f"[{eng}]:", font=("Segoe UI", 8, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], width=20, anchor="w")
                 lbl_name.pack(side="left")
 
                 lbl_val = tk.Label(row, text="Fetching...", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"], anchor="w")
@@ -1034,7 +1655,7 @@ class TranslatorAssistantDialog(tk.Toplevel):
 
                 self._comp_widgets[eng] = (lbl_val, btn_use)
 
-                cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
+                cfg = MTLConfig.from_dict(base_cfg.to_dict())
                 cfg.active_engine = eng
                 decision = source if cfg.use_xuat_cache or eng == xuat_cache.ENGINE else None
                 meta = (file_p, doc_id, b_uid, src_hash, req_seq, eng, decision)
@@ -1045,23 +1666,36 @@ class TranslatorAssistantDialog(tk.Toplevel):
                 if eng == xuat_cache.ENGINE or not text_to_tr:
                     q.put(("fetch_all_result", meta, eng, False, "No match" if eng == xuat_cache.ENGINE else "Empty dialogue"))
                     continue
+                if plugin_runtime is not None and eng in OFFLINE_ENGINES and not _is_offline_trusted(eng):
+                    lbl_val.config(text="Disabled (consent required in MTL Settings)", fg=t["fg_muted"])
+                    continue
 
                 cfg.use_xuat_cache = False
                 token = vars(self.app).get("_xuat_index_cancel") if decision else None
+                eng_input = raw_text if eng == "ATLAS V14 (32-bit Bridge)" else text_to_tr
 
-                def worker(config=cfg, request_meta=meta, cancelled=token):
-                    if cancelled and cancelled.is_set():
+                def worker(config=cfg, request_meta=meta, cancelled=token, req_ev=req_cancel, src_txt=eng_input):
+                    if req_ev.is_set() or (cancelled and cancelled.is_set()):
                         q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
                         return
                     try:
-                        engine = _resolve_mtl_engine()(config)
-                        res = engine.translate(text_to_tr, config=config, xuat_cache=None)
-                        if cancelled and cancelled.is_set():
+                        engine = _call_with_supported_kwargs(_resolve_mtl_engine(), config, plugin_runtime=plugin_runtime)
+                        res = _call_with_supported_kwargs(
+                            engine.translate,
+                            src_txt,
+                            config=config,
+                            xuat_cache=None,
+                            cancel_event=req_ev,
+                            plugin_runtime=plugin_runtime,
+                        )
+                        if req_ev.is_set() or (cancelled and cancelled.is_set()):
                             q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
                         else:
                             q.put(("fetch_all_result", request_meta, config.active_engine, True, res))
+                    except RequestCancelledError:
+                        q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
                     except Exception as exc:
-                        if cancelled and cancelled.is_set():
+                        if req_ev.is_set() or (cancelled and cancelled.is_set()):
                             q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
                         else:
                             q.put(("fetch_all_result", request_meta, config.active_engine, False, str(exc)))
@@ -1075,6 +1709,8 @@ class TranslatorAssistantDialog(tk.Toplevel):
         if not self._request_current(meta):
             return
         self._preview_source = meta[6]
+        req_revs = _safe_inst_get(self, "_req_revs", None)
+        self._preview_provider_rev = req_revs.get(meta[4]) if isinstance(req_revs, dict) else _safe_inst_get(self.app, "_mtl_provider_rev", 0)
         self.txt_trans.delete("1.0", tk.END)
         self.txt_trans.insert("1.0", text)
 
@@ -1087,6 +1723,10 @@ class TranslatorAssistantDialog(tk.Toplevel):
             return False
         if self.app.is_box_locked(b_idx):
             self.app.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
+            return False
+        prev_rev = _safe_inst_get(self, "_preview_provider_rev", None)
+        if prev_rev is not None and prev_rev != _safe_inst_get(self.app, "_mtl_provider_rev", 0):
+            self.lbl_status.config(text="Translation settings changed. Translate again before applying.")
             return False
 
         self.app._flush_quick_edit_session(sync_from_widget=False)
@@ -1182,7 +1822,7 @@ class BatchTranslateDialog(tk.Toplevel):
         r_eng.pack(fill="x", pady=4)
         tk.Label(r_eng, text="Translation Engine:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=fg_panel, width=18, anchor="w").pack(side="left")
         self.var_engine = tk.StringVar(master=self, value=self.app.mtl_config.active_engine)
-        cb_eng = ttk.Combobox(r_eng, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", width=18)
+        cb_eng = ttk.Combobox(r_eng, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", width=25)
         cb_eng.pack(side="left")
 
         # Scope
@@ -1380,7 +2020,8 @@ class BatchTranslateDialog(tk.Toplevel):
                 break
 
         delay = float(self.var_delay.get())
-        engine = _resolve_mtl_engine()(cfg)
+        plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
+        engine = _call_with_supported_kwargs(_resolve_mtl_engine(), cfg, plugin_runtime=plugin_runtime)
 
         # Snapshot target document identity & box provenance on UI thread (Rule 15 / MAP-017)
         target_doc = doc
@@ -1425,8 +2066,20 @@ class BatchTranslateDialog(tk.Toplevel):
                     cached = source.row if source else None
                     if not raw_clean and not cached:
                         continue
+                    src_input = raw_text if cfg.active_engine == "ATLAS V14 (32-bit Bridge)" else raw_clean
                     try:
-                        res = cached.value if cached else engine.translate(raw_clean, config=cfg, xuat_cache=None)
+                        res = (
+                            cached.value
+                            if cached
+                            else _call_with_supported_kwargs(
+                                engine.translate,
+                                src_input,
+                                config=cfg,
+                                xuat_cache=None,
+                                cancel_event=cancel,
+                                plugin_runtime=plugin_runtime,
+                            )
+                        )
                         translated_count += 1
                         out_queue.put((
                             "progress",

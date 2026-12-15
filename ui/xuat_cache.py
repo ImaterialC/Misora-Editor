@@ -237,6 +237,67 @@ def invalidate_external(app, *, force: bool = False) -> None:
                 lbl.config(text="Refresh required")
 
 
+def invalidate_engines(app, engines) -> None:
+    """Selectively purge cached/drawer results only for specified external engines."""
+    if not hasattr(app, "__dict__"):
+        return
+    target_engines = {e for e in (engines or ()) if isinstance(e, str) and e and e != ENGINE}
+    if not target_engines:
+        return
+    app_vars = vars(app)
+
+    cache = app_vars.get("_mtl_drawer_cache")
+    cache_prov = app_vars.get("_mtl_drawer_cache_provenance")
+    if isinstance(cache, dict):
+        for key in [k for k in cache if isinstance(k, tuple) and k and k[0] in target_engines]:
+            cache.pop(key, None)
+            if isinstance(cache_prov, dict):
+                cache_prov.pop(key, None)
+
+    all_prov = app_vars.get("_mtl_all_provenance")
+    mappings = tuple(
+        m for m in (
+            app_vars.get("_mtl_all_results"),
+            app_vars.get("_mtl_all_statuses"),
+            app_vars.get("_mtl_all_errors"),
+        )
+        if isinstance(m, dict)
+    )
+    for mapping in mappings:
+        for ctx in [k for k in mapping if isinstance(k, tuple) and len(k) >= 4 and k[3] in target_engines]:
+            mapping.pop(ctx, None)
+    if isinstance(all_prov, dict):
+        for ctx in [k for k in all_prov if isinstance(k, tuple) and len(k) >= 4 and k[3] in target_engines]:
+            all_prov.pop(ctx, None)
+
+    all_eng_var = app_vars.get("var_mtl_all_engine")
+    all_eng = all_eng_var.get() if all_eng_var is not None else None
+    all_scratch = app_vars.get("txt_mtl_all_scratchpad")
+    if all_scratch is not None and all_scratch.winfo_exists() and all_eng in target_engines:
+        all_scratch.delete("1.0", "end")
+        if hasattr(all_scratch, "edit_reset"):
+            all_scratch.edit_reset()
+
+    cards = app_vars.get("_mtl_drawer_cards")
+    if isinstance(cards, dict):
+        for eng in target_engines:
+            card = cards.get(eng)
+            if not isinstance(card, dict):
+                continue
+            prov = card.get("provenance")
+            scratch = card.get("scratchpad")
+            has_text = bool(scratch is not None and scratch.winfo_exists() and scratch.get("1.0", "end-1c"))
+            had_content = bool(prov not in (None, ("stale",)) or has_text)
+            if scratch is not None and scratch.winfo_exists():
+                scratch.delete("1.0", "end")
+                scratch.edit_reset()
+            card["provenance"] = ("stale",) if had_content else None
+            card["stale"] = had_content
+            lbl = card.get("lbl_status")
+            if had_content and lbl is not None and lbl.winfo_exists():
+                lbl.config(text="Refresh required")
+
+
 def sync_card(app):
     card = app._mtl_drawer_cards.get(ENGINE)
     if not card or "pill" not in card:

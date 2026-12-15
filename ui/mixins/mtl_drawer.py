@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import queue
+import threading
 import webbrowser
 from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
-from core.mtl_engine import MTLConfig, translate_async
+from core.mtl_engine import MTLConfig, _call_with_supported_kwargs, translate_async
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import best_contrast_fg
 from ui.widgets import create_tooltip
@@ -18,6 +19,15 @@ from ui import xuat_cache
 
 if TYPE_CHECKING:
     from core.story_ast import Box
+
+
+def _safe_inst_get(obj: Any, attr: str, default: Any = None) -> Any:
+    """Read an optional instance attribute without triggering tkinter.Tk.__getattr__ recursion on __new__ stubs."""
+    if obj is None:
+        return default
+    if hasattr(obj, "__dict__"):
+        return vars(obj).get(attr, default)
+    return getattr(obj, attr, default)
 
 
 def _fallback_get_box_uid(box: Any) -> Optional[int]:
@@ -55,6 +65,8 @@ class MtlDrawerMixin:
         "Google",
         "DeepL",
         "Local / Sugoi",
+        "Custom Offline HTTP",
+        "ATLAS V14 (32-bit Bridge)",
         "LLM / OpenAI",
     )
 
@@ -192,7 +204,7 @@ class MtlDrawerMixin:
             textvariable=self.var_mtl_all_engine,
             values=list(self._MTL_DRAWER_ENGINE_ORDER),
             state="readonly",
-            width=16,
+            width=25,
         )
         self.cmb_mtl_all_engine.pack(side="left", fill="x", expand=True)
         self.cmb_mtl_all_engine.bind("<<ComboboxSelected>>", self._on_mtl_all_engine_changed)
@@ -635,6 +647,14 @@ class MtlDrawerMixin:
         if new_ctx == getattr(self, "_mtl_drawer_active_context", None):
             return
         self._mtl_drawer_active_context = new_ctx
+        cancel_events = _safe_inst_get(self, "_mtl_drawer_cancel_events", None)
+        if isinstance(cancel_events, dict):
+            for _ev in list(cancel_events.values()):
+                try:
+                    _ev.set()
+                except Exception:
+                    pass
+            cancel_events.clear()
 
         for eng, card in self._mtl_drawer_cards.items():
             w = card["scratchpad"]
@@ -763,6 +783,20 @@ class MtlDrawerMixin:
         self._mtl_drawer_req_seq += 1
         req_seq = self._mtl_drawer_req_seq
         self._mtl_drawer_latest_seq[engine_name] = req_seq
+        req_revs = _safe_inst_get(self, "_mtl_drawer_req_revs", None)
+        if isinstance(req_revs, dict):
+            req_revs[req_seq] = _safe_inst_get(self, "_mtl_provider_rev", 0)
+
+        cancel_ev = threading.Event()
+        cancel_events = _safe_inst_get(self, "_mtl_drawer_cancel_events", None)
+        if isinstance(cancel_events, dict):
+            prev_ev = cancel_events.get(engine_name)
+            if prev_ev is not None:
+                try:
+                    prev_ev.set()
+                except Exception:
+                    pass
+            cancel_events[engine_name] = cancel_ev
 
         cfg = _legacy_mtl_config.from_dict(self.mtl_config.to_dict())
         cfg.active_engine = engine_name
@@ -786,12 +820,15 @@ class MtlDrawerMixin:
                 return
             req_meta += ("dialogue", None, self._xuat_index_seq, miss_decision)
         self._mtl_single_pending += 1
-        _legacy_translate_async(
+        _call_with_supported_kwargs(
+            _legacy_translate_async,
             orig_text,
             cfg,
             out_queue=self._mtl_drawer_queue,
             metadata=req_meta,
-            xuat_cache=getattr(self, "xuat_entries", None),
+            xuat_cache=_safe_inst_get(self, "xuat_entries", None),
+            cancel_event=cancel_ev,
+            plugin_runtime=_safe_inst_get(self, "_mtl_plugin_runtime", None),
         )
         if self._mtl_drawer_poll_id is None and self.winfo_exists():
             self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
@@ -825,6 +862,31 @@ class MtlDrawerMixin:
                     continue
                 file_p, doc_id, b_uid, src_hash, req_seq, eng = req_meta[:6]
                 mode_tag = req_meta[6] if len(req_meta) >= 7 else "dialogue"
+                req_revs = _safe_inst_get(self, "_mtl_drawer_req_revs", None)
+                req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
+                min_seqs = _safe_inst_get(self, "_mtl_drawer_min_seq", None)
+
+                if kind == "cancelled":
+                    if (
+                        mode_tag == "dialogue"
+                        and req_seq == self._mtl_drawer_latest_seq.get(eng)
+                        and self.current_doc
+                        and id(self.current_doc) == doc_id
+                        and str(self.current_file_path or "") == file_p
+                    ):
+                        card = self._mtl_drawer_cards.get(eng)
+                        if card and card["lbl_status"].winfo_exists() and card["lbl_status"].cget("text") == "Translating...":
+                            card["lbl_status"].config(text="Cancelled")
+                    elif mode_tag == "all_script" and self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
+                        ctx_key = (file_p, doc_id, b_uid, eng)
+                        if self._mtl_all_statuses.get(ctx_key) == "translating":
+                            self._mtl_all_statuses[ctx_key] = "ready" if ctx_key in self._mtl_all_results else "empty"
+                    continue
+
+                if req_rev is not None and req_rev != _safe_inst_get(self, "_mtl_provider_rev", 0):
+                    continue
+                if isinstance(min_seqs, dict) and req_seq < min_seqs.get(eng, 0):
+                    continue
 
                 # Stale identity guard: discard if document, path, openness, or batch generation changed (BUG-03 / BONUS-01)
                 if not self.current_doc or id(self.current_doc) != doc_id:
@@ -1227,6 +1289,20 @@ class MtlDrawerMixin:
         self._mtl_drawer_req_seq += 1
         req_seq = self._mtl_drawer_req_seq
         self._mtl_all_req_seqs[(b_uid, eng)] = req_seq
+        req_revs = _safe_inst_get(self, "_mtl_drawer_req_revs", None)
+        if isinstance(req_revs, dict):
+            req_revs[req_seq] = _safe_inst_get(self, "_mtl_provider_rev", 0)
+
+        cancel_ev = threading.Event()
+        all_cancel_events = _safe_inst_get(self, "_mtl_all_box_cancel_events", None)
+        if isinstance(all_cancel_events, dict):
+            prev_ev = all_cancel_events.get((b_uid, eng))
+            if prev_ev is not None:
+                try:
+                    prev_ev.set()
+                except Exception:
+                    pass
+            all_cancel_events[(b_uid, eng)] = cancel_ev
 
         cfg = _legacy_mtl_config.from_dict(self.mtl_config.to_dict())
         cfg.active_engine = eng
@@ -1245,12 +1321,15 @@ class MtlDrawerMixin:
         if xuat_cache.external_gated(self):
             req_meta += (None, self._xuat_index_seq, miss_decision)
         self._mtl_single_pending += 1
-        _legacy_translate_async(
+        _call_with_supported_kwargs(
+            _legacy_translate_async,
             orig_text,
             cfg,
             out_queue=self._mtl_drawer_queue,
             metadata=req_meta,
-            xuat_cache=getattr(self, "xuat_entries", None),
+            xuat_cache=_safe_inst_get(self, "xuat_entries", None),
+            cancel_event=cancel_ev,
+            plugin_runtime=_safe_inst_get(self, "_mtl_plugin_runtime", None),
         )
         if self._mtl_drawer_poll_id is None and self.winfo_exists():
             self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
