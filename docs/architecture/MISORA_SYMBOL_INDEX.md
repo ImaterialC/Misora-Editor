@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `8dfa514214603c3be3678c0c1fdabb91956c50f7`
+- Indexed Source Revision: `877c1e85159afac3c86166f34db6cba20472700e`
 - Indexed Python files: 55
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -46,7 +46,7 @@
 | `ui/dialogs/continuation_warning.py` | `34bb1db47032ca7d9bba6765a7b24787e90d9aae6ee4507d57e4f7c534b0c981` | 8 |
 | `ui/dialogs/debug_console.py` | `ab8121fd01271d7a21c24c881d8b35d298f2ae80199cc7c6884d6c2143a1d293` | 36 |
 | `ui/dialogs/mtl.py` | `f1fb9242cbd97ada1b4fb054d00041896545bfbb8842fa794b39abbcb99fd95d` | 72 |
-| `ui/dialogs/options_modal.py` | `efb724f4df316778b8284b782b5c7d1f9f8035a1820dc128b54f40a011fe87cf` | 63 |
+| `ui/dialogs/options_modal.py` | `18bbff20190ed9b52066968d0d687a008eeee024aed06003b51bb60b24a8433c` | 64 |
 | `ui/dialogs/xuat.py` | `a1d1825c4b0f92c5e4facbc5f62b736ae3a830f6b6e13edadbf57f5839dec35c` | 69 |
 | `ui/dual_view.py` | `b5b3ad65804182efdcf768f5eb7bf7c42f94fcae00db7b093047db13b66d5765` | 34 |
 | `ui/geometry.py` | `4acb289daa8c6cd0be9dde8d2e6e86b83f3dfa5c84ac568c3111e35e0aa42e20` | 5 |
@@ -919,69 +919,70 @@
 | UI / Tk | `ui/dialogs/mtl.py` | 2006 | method | `BatchTranslateDialog._start_batch` | `self` |
 | UI / Tk | `ui/dialogs/mtl.py` | 2045 | method | `BatchTranslateDialog._begin_batch` | `self, doc, targets, skipped_locked, cfg, sources` |
 | UI / Tk | `ui/dialogs/mtl.py` | 2169 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 64 | function | `_run_mecab_test_worker` | `runtime_ref: Any, cancel_event: threading.Event, result_queue: 'queue.Queue[tuple[bool, str]]'` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 80 | function | `_default_prefs` | `` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 91 | class | `OptionsSettingsModal` | `` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 94 | method | `OptionsSettingsModal.__init__` | `self, app: Any, category: str='appearance', theme_presets: Optional[dict[str, Any]]=None` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 190 | method | `OptionsSettingsModal._role` | `widget: Any, role: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 194 | method | `OptionsSettingsModal._refresh_modal_theme` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 250 | method | `OptionsSettingsModal._load_pa03_icon` | `self, target: str, *, is_dark: bool` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 271 | method | `OptionsSettingsModal._refresh_quick_launch_icons` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 296 | method | `OptionsSettingsModal._track_tooltip` | `self, widget: tk.Widget, text: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 302 | method | `OptionsSettingsModal._track_trace` | `self, variable: Any, callback: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 309 | method | `OptionsSettingsModal._clear_page` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 366 | method | `OptionsSettingsModal.show_category` | `self, category: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 390 | method | `OptionsSettingsModal._section_title` | `self, parent: tk.Widget, title: str, description: str=''` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 411 | method | `OptionsSettingsModal._build_appearance` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 535 | method | `OptionsSettingsModal._display_font_name` | `self, family: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 542 | method | `OptionsSettingsModal._normalized_font_name` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 550 | method | `OptionsSettingsModal._active_preset` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 560 | method | `OptionsSettingsModal._apply_preset_to_vars` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 571 | method | `OptionsSettingsModal._normalize_color` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 588 | method | `OptionsSettingsModal._active_preset_for_values` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 595 | method | `OptionsSettingsModal._choose_color` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 606 | method | `OptionsSettingsModal._sync_swatch` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 616 | method | `OptionsSettingsModal._on_live_preview_toggled` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 623 | method | `OptionsSettingsModal._on_appearance_changed` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 632 | method | `OptionsSettingsModal._resolve_preview_font_tuple` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 662 | method | `OptionsSettingsModal._update_preview_sample` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 670 | method | `OptionsSettingsModal._collect_appearance` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 694 | method | `OptionsSettingsModal._apply_appearance` | `self, *, save: bool` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 714 | method | `OptionsSettingsModal._restore_original_appearance` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 724 | method | `OptionsSettingsModal.reset_defaults` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 737 | method | `OptionsSettingsModal.apply_and_save` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 745 | method | `OptionsSettingsModal.open_fonts_folder` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 760 | method | `OptionsSettingsModal._button_grid` | `self, parent: tk.Widget, heading: str, specs: tuple[tuple[str, Any], ...], *, columns: int=2, pady_top: int=10` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 803 | method | `OptionsSettingsModal._build_paths` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 909 | method | `OptionsSettingsModal._sync_external_editor_row` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 934 | method | `OptionsSettingsModal._on_browse_external_editor` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 947 | method | `OptionsSettingsModal._on_clear_external_editor` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 954 | method | `OptionsSettingsModal._path_row` | `self, parent: tk.Widget, label: str, value: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 971 | method | `OptionsSettingsModal._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 998 | method | `OptionsSettingsModal._build_mtl_xuat` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1095 | method | `OptionsSettingsModal._build_mecab_section` | `self, body: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1291 | method | `OptionsSettingsModal._set_mecab_spawn_hold` | `self, held: bool, *, refresh_on_release: bool=True` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1312 | method | `OptionsSettingsModal._refresh_mecab_surfaces_after_hold_release` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1331 | method | `OptionsSettingsModal._set_mecab_status` | `self, text: str, *, role: str='fg_muted'` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1343 | method | `OptionsSettingsModal._build_mecab_candidate_config` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1366 | method | `OptionsSettingsModal._mecab_draft_matches_committed` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1375 | method | `OptionsSettingsModal._sync_mecab_controls_state` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1409 | method | `OptionsSettingsModal._on_mecab_path_draft_edited` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1427 | method | `OptionsSettingsModal._on_mecab_option_draft_changed` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1438 | method | `OptionsSettingsModal._on_browse_mecab_exe` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1455 | method | `OptionsSettingsModal._on_browse_mecab_dic` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1471 | method | `OptionsSettingsModal._cancel_mecab_test` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1489 | method | `OptionsSettingsModal._save_mecab_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1521 | method | `OptionsSettingsModal._test_mecab_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1576 | method | `OptionsSettingsModal._build_ai_quick_launch` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1674 | method | `OptionsSettingsModal._set_ql_feedback` | `self, text: str, *, role: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1685 | method | `OptionsSettingsModal._validate_quick_launch_row` | `self, target: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1705 | method | `OptionsSettingsModal._validate_all_quick_launch_rows` | `self, *, update_feedback: bool=False, single_target: Optional[str]=None` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1737 | method | `OptionsSettingsModal._reset_quick_launch_defaults` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1748 | method | `OptionsSettingsModal._save_quick_launch_urls` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1774 | method | `OptionsSettingsModal._build_debug` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1839 | method | `OptionsSettingsModal._popout_debug_console` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1848 | method | `OptionsSettingsModal.close` | `self, commit: bool=False, from_app: bool=False` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 65 | function | `_run_mecab_test_worker` | `runtime_ref: Any, cancel_event: threading.Event, result_queue: 'queue.Queue[tuple[bool, str]]'` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 81 | function | `_committed_mecab_config` | `app: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 86 | function | `_default_prefs` | `` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 97 | class | `OptionsSettingsModal` | `` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 100 | method | `OptionsSettingsModal.__init__` | `self, app: Any, category: str='appearance', theme_presets: Optional[dict[str, Any]]=None` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 196 | method | `OptionsSettingsModal._role` | `widget: Any, role: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 200 | method | `OptionsSettingsModal._refresh_modal_theme` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 256 | method | `OptionsSettingsModal._load_pa03_icon` | `self, target: str, *, is_dark: bool` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 277 | method | `OptionsSettingsModal._refresh_quick_launch_icons` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 302 | method | `OptionsSettingsModal._track_tooltip` | `self, widget: tk.Widget, text: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 308 | method | `OptionsSettingsModal._track_trace` | `self, variable: Any, callback: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 315 | method | `OptionsSettingsModal._clear_page` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 372 | method | `OptionsSettingsModal.show_category` | `self, category: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 396 | method | `OptionsSettingsModal._section_title` | `self, parent: tk.Widget, title: str, description: str=''` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 417 | method | `OptionsSettingsModal._build_appearance` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 541 | method | `OptionsSettingsModal._display_font_name` | `self, family: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 548 | method | `OptionsSettingsModal._normalized_font_name` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 556 | method | `OptionsSettingsModal._active_preset` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 566 | method | `OptionsSettingsModal._apply_preset_to_vars` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 577 | method | `OptionsSettingsModal._normalize_color` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 594 | method | `OptionsSettingsModal._active_preset_for_values` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 601 | method | `OptionsSettingsModal._choose_color` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 612 | method | `OptionsSettingsModal._sync_swatch` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 622 | method | `OptionsSettingsModal._on_live_preview_toggled` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 629 | method | `OptionsSettingsModal._on_appearance_changed` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 638 | method | `OptionsSettingsModal._resolve_preview_font_tuple` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 668 | method | `OptionsSettingsModal._update_preview_sample` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 676 | method | `OptionsSettingsModal._collect_appearance` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 700 | method | `OptionsSettingsModal._apply_appearance` | `self, *, save: bool` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 720 | method | `OptionsSettingsModal._restore_original_appearance` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 730 | method | `OptionsSettingsModal.reset_defaults` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 743 | method | `OptionsSettingsModal.apply_and_save` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 751 | method | `OptionsSettingsModal.open_fonts_folder` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 766 | method | `OptionsSettingsModal._button_grid` | `self, parent: tk.Widget, heading: str, specs: tuple[tuple[str, Any], ...], *, columns: int=2, pady_top: int=10` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 809 | method | `OptionsSettingsModal._build_paths` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 915 | method | `OptionsSettingsModal._sync_external_editor_row` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 940 | method | `OptionsSettingsModal._on_browse_external_editor` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 953 | method | `OptionsSettingsModal._on_clear_external_editor` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 960 | method | `OptionsSettingsModal._path_row` | `self, parent: tk.Widget, label: str, value: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 977 | method | `OptionsSettingsModal._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1004 | method | `OptionsSettingsModal._build_mtl_xuat` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1101 | method | `OptionsSettingsModal._build_mecab_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1295 | method | `OptionsSettingsModal._set_mecab_spawn_hold` | `self, held: bool, *, refresh_on_release: bool=True` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1316 | method | `OptionsSettingsModal._refresh_mecab_surfaces_after_hold_release` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1335 | method | `OptionsSettingsModal._set_mecab_status` | `self, text: str, *, role: str='fg_muted'` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1347 | method | `OptionsSettingsModal._build_mecab_candidate_config` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1370 | method | `OptionsSettingsModal._mecab_draft_matches_committed` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1377 | method | `OptionsSettingsModal._sync_mecab_controls_state` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1408 | method | `OptionsSettingsModal._on_mecab_path_draft_edited` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1440 | method | `OptionsSettingsModal._on_mecab_option_draft_changed` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1451 | method | `OptionsSettingsModal._on_browse_mecab_exe` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1468 | method | `OptionsSettingsModal._on_browse_mecab_dic` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1484 | method | `OptionsSettingsModal._cancel_mecab_test` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1502 | method | `OptionsSettingsModal._save_mecab_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1534 | method | `OptionsSettingsModal._test_mecab_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1589 | method | `OptionsSettingsModal._build_ai_quick_launch` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1687 | method | `OptionsSettingsModal._set_ql_feedback` | `self, text: str, *, role: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1698 | method | `OptionsSettingsModal._validate_quick_launch_row` | `self, target: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1718 | method | `OptionsSettingsModal._validate_all_quick_launch_rows` | `self, *, update_feedback: bool=False, single_target: Optional[str]=None` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1750 | method | `OptionsSettingsModal._reset_quick_launch_defaults` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1761 | method | `OptionsSettingsModal._save_quick_launch_urls` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1787 | method | `OptionsSettingsModal._build_debug` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1852 | method | `OptionsSettingsModal._popout_debug_console` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1861 | method | `OptionsSettingsModal.close` | `self, commit: bool=False, from_app: bool=False` |
 | UI / Tk | `ui/dialogs/xuat.py` | 53 | function | `_resolve_legacy_symbol` | `name: str, fallback: Any` |
 | UI / Tk | `ui/dialogs/xuat.py` | 60 | function | `_resolve_legacy_callable` | `name: str, fallback: Callable[..., Any]` |
 | UI / Tk | `ui/dialogs/xuat.py` | 66 | function | `_fallback_get_box_uid` | `box: Any` |
