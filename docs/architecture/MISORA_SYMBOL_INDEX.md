@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `c9688b6657bad7f9bcf45d3944edd8a13ec28ecc`
+- Indexed Source Revision: `d9b2c426716a60e0098e4abf69fe320205e6500d`
 - Indexed Python files: 53
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -45,7 +45,7 @@
 | `ui/dialogs/common.py` | `574b50aba4bd4884f61c703641281106681c461a68d23c32d089c9b5d4606396` | 27 |
 | `ui/dialogs/continuation_warning.py` | `34bb1db47032ca7d9bba6765a7b24787e90d9aae6ee4507d57e4f7c534b0c981` | 8 |
 | `ui/dialogs/debug_console.py` | `ab8121fd01271d7a21c24c881d8b35d298f2ae80199cc7c6884d6c2143a1d293` | 36 |
-| `ui/dialogs/mtl.py` | `6420a23a6620a94686698dfa2e00fffe54dc8f1ee3051f6f57477eceab09c954` | 71 |
+| `ui/dialogs/mtl.py` | `f1fb9242cbd97ada1b4fb054d00041896545bfbb8842fa794b39abbcb99fd95d` | 72 |
 | `ui/dialogs/options_modal.py` | `087ffe5c6cb433d7a772f3fdae06adb3e24fe955f07cd9625496f5cc3cf70769` | 48 |
 | `ui/dialogs/xuat.py` | `a1d1825c4b0f92c5e4facbc5f62b736ae3a830f6b6e13edadbf57f5839dec35c` | 69 |
 | `ui/dual_view.py` | `15ae892c603ccbb6fe4400959018687afe7e470424e538d68910d985f70630e4` | 31 |
@@ -55,7 +55,7 @@
 | `ui/mixins/all_script_view.py` | `e01b736bd152850775b21ad8e2782730c350129d400981dfa0d027aab3615bdc` | 72 |
 | `ui/mixins/bottom_dock.py` | `fac4fad2f595c71502c2420ca7205d727bc74738dd09a449f092b9a345fce800` | 16 |
 | `ui/mixins/chrome.py` | `ee15e61e0509cedbcbc40b4aa8ea6eb137c402da0efc5b84209c4edda9a9e4a2` | 25 |
-| `ui/mixins/mtl_drawer.py` | `1ffe1f910e5e29d5612116fadf97b4333bfe7d95cfe695346f2f1413a778881e` | 31 |
+| `ui/mixins/mtl_drawer.py` | `1d81614ace7e12195d6081a5672fd860f57b575c463a847774145b8a97fff83d` | 31 |
 | `ui/mixins/panels.py` | `18e3300a6b5e56ac0e9bf6873bc2417ec017739618556cf6940cbd2cff96a569` | 14 |
 | `ui/mixins/search_replace.py` | `5d0b1aba956c259c6b65257abd1fb1ddf8f2a352e80e251cf349821982d50981` | 23 |
 | `ui/mixins/shell_integration.py` | `6f6012307dbcb3b5402023572b5bd641df530deb8435c303aac0539dbd1bffab` | 28 |
@@ -64,7 +64,7 @@
 | `ui/pa01_layout.py` | `2ac479af301eb175d8d68337d17595b2aa7e7cc82696eeede39fc11c7dac9a6a` | 25 |
 | `ui/theme_utils.py` | `57b35af5aa5c015cb29abb5730800cc72bdcf57196099ecdaac46fa9d98ecdee` | 5 |
 | `ui/widgets.py` | `3dc20859e599113a6054ae70b26528e5caf63f2b3b824f5e14debba31a30f8b8` | 50 |
-| `ui/xuat_cache.py` | `6690b6255dec31cac9a6c86a0b7387ea45db7a3aab4ac193235d6f83159d0f0e` | 32 |
+| `ui/xuat_cache.py` | `f45089a57eb7aeada7b0906ab33811b5dbd0a3a5b064dc2041a062acf49227a4` | 32 |
 
 ## Symbols
 
@@ -857,62 +857,63 @@
 | UI / Tk | `ui/dialogs/mtl.py` | 143 | function | `_diff_affected_engines` | `prev_cfg: MTLConfig, new_cfg: MTLConfig` |
 | UI / Tk | `ui/dialogs/mtl.py` | 194 | class | `MTLSettingsDialog` | `` |
 | UI / Tk | `ui/dialogs/mtl.py` | 196 | method | `MTLSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl.py` | 615 | method | `MTLSettingsDialog._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
-| UI / Tk | `ui/dialogs/mtl.py` | 642 | method | `MTLSettingsDialog._browse_atlas_python` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 651 | method | `MTLSettingsDialog._browse_atlas_dir` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 659 | method | `MTLSettingsDialog._cleanup_and_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 696 | method | `MTLSettingsDialog._on_cancel` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 699 | method | `MTLSettingsDialog._open_ai_prompt` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 703 | method | `MTLSettingsDialog._get_draft_config` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 748 | method | `MTLSettingsDialog._has_unsaved_edits` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 754 | method | `MTLSettingsDialog._test_gate_reason` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 768 | method | `MTLSettingsDialog._sync_test_button_state` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 786 | method | `MTLSettingsDialog._on_test_connection` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 830 | method | `MTLSettingsDialog._schedule_poll` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 840 | method | `MTLSettingsDialog._poll_worker_queue` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 861 | method | `MTLSettingsDialog._on_close` | `self, interactive: bool=True` |
-| UI / Tk | `ui/dialogs/mtl.py` | 864 | method | `MTLSettingsDialog._commit_save` | `self, *, close_after: bool` |
-| UI / Tk | `ui/dialogs/mtl.py` | 968 | method | `MTLSettingsDialog._on_apply` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 971 | method | `MTLSettingsDialog._on_save` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 977 | class | `AIPromptSettingsDialog` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 979 | method | `AIPromptSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1079 | method | `AIPromptSettingsDialog._on_cancel` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1083 | method | `AIPromptSettingsDialog._reset_default` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1087 | method | `AIPromptSettingsDialog._copy_prompt_now` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1091 | method | `AIPromptSettingsDialog._apply_settings_to_app` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1097 | method | `AIPromptSettingsDialog._save_and_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1112 | class | `_DialogSource` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1121 | method | `_DialogSource.current` | `self, app, box` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1130 | method | `_DialogSource.cue` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1134 | function | `_prepare_sources` | `dialog, indices, *, enabled, proceed` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1193 | class | `TranslatorAssistantDialog` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1198 | method | `TranslatorAssistantDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1336 | method | `TranslatorAssistantDialog._toggle_pin_top` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1343 | method | `TranslatorAssistantDialog._schedule_poll` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1353 | method | `TranslatorAssistantDialog._poll_worker_queue` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1419 | method | `TranslatorAssistantDialog._cancel_active_requests` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1428 | method | `TranslatorAssistantDialog._on_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1444 | method | `TranslatorAssistantDialog._request_current` | `self, meta` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1462 | method | `TranslatorAssistantDialog._on_engine_change` | `self, _event=None` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1468 | method | `TranslatorAssistantDialog.refresh_box` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1508 | method | `TranslatorAssistantDialog._on_prev` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1512 | method | `TranslatorAssistantDialog._on_next` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1516 | method | `TranslatorAssistantDialog._on_translate` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1584 | method | `TranslatorAssistantDialog._on_fetch_all` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1708 | method | `TranslatorAssistantDialog._use_comp_text` | `self, text: str, meta` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1717 | method | `TranslatorAssistantDialog._on_apply` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1770 | method | `TranslatorAssistantDialog._on_apply_and_next` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1774 | method | `TranslatorAssistantDialog._on_copy` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1784 | class | `BatchTranslateDialog` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1786 | method | `BatchTranslateDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1865 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1874 | method | `BatchTranslateDialog._is_target_doc_active` | `self, msg_norm_path: Optional[str]=None, msg_doc_id: Optional[int]=None` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1891 | method | `BatchTranslateDialog._schedule_poll` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1901 | method | `BatchTranslateDialog._on_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1924 | method | `BatchTranslateDialog.destroy` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1945 | method | `BatchTranslateDialog._start_batch` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1984 | method | `BatchTranslateDialog._begin_batch` | `self, doc, targets, skipped_locked, cfg, sources` |
-| UI / Tk | `ui/dialogs/mtl.py` | 2108 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 619 | method | `MTLSettingsDialog._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
+| UI / Tk | `ui/dialogs/mtl.py` | 646 | method | `MTLSettingsDialog._browse_atlas_python` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 655 | method | `MTLSettingsDialog._browse_atlas_dir` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 663 | method | `MTLSettingsDialog._cancel_in_flight_test` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 682 | method | `MTLSettingsDialog._cleanup_and_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 713 | method | `MTLSettingsDialog._on_cancel` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 716 | method | `MTLSettingsDialog._open_ai_prompt` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 720 | method | `MTLSettingsDialog._get_draft_config` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 765 | method | `MTLSettingsDialog._has_unsaved_edits` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 771 | method | `MTLSettingsDialog._test_gate_reason` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 785 | method | `MTLSettingsDialog._sync_test_button_state` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 803 | method | `MTLSettingsDialog._on_test_connection` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 847 | method | `MTLSettingsDialog._schedule_poll` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 857 | method | `MTLSettingsDialog._poll_worker_queue` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 878 | method | `MTLSettingsDialog._on_close` | `self, interactive: bool=True` |
+| UI / Tk | `ui/dialogs/mtl.py` | 881 | method | `MTLSettingsDialog._commit_save` | `self, *, close_after: bool` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1029 | method | `MTLSettingsDialog._on_apply` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1032 | method | `MTLSettingsDialog._on_save` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1038 | class | `AIPromptSettingsDialog` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1040 | method | `AIPromptSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1140 | method | `AIPromptSettingsDialog._on_cancel` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1144 | method | `AIPromptSettingsDialog._reset_default` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1148 | method | `AIPromptSettingsDialog._copy_prompt_now` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1152 | method | `AIPromptSettingsDialog._apply_settings_to_app` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1158 | method | `AIPromptSettingsDialog._save_and_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1173 | class | `_DialogSource` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1182 | method | `_DialogSource.current` | `self, app, box` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1191 | method | `_DialogSource.cue` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1195 | function | `_prepare_sources` | `dialog, indices, *, enabled, proceed` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1254 | class | `TranslatorAssistantDialog` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1259 | method | `TranslatorAssistantDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1397 | method | `TranslatorAssistantDialog._toggle_pin_top` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1404 | method | `TranslatorAssistantDialog._schedule_poll` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1414 | method | `TranslatorAssistantDialog._poll_worker_queue` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1480 | method | `TranslatorAssistantDialog._cancel_active_requests` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1489 | method | `TranslatorAssistantDialog._on_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1505 | method | `TranslatorAssistantDialog._request_current` | `self, meta` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1523 | method | `TranslatorAssistantDialog._on_engine_change` | `self, _event=None` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1529 | method | `TranslatorAssistantDialog.refresh_box` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1569 | method | `TranslatorAssistantDialog._on_prev` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1573 | method | `TranslatorAssistantDialog._on_next` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1577 | method | `TranslatorAssistantDialog._on_translate` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1645 | method | `TranslatorAssistantDialog._on_fetch_all` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1769 | method | `TranslatorAssistantDialog._use_comp_text` | `self, text: str, meta` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1778 | method | `TranslatorAssistantDialog._on_apply` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1831 | method | `TranslatorAssistantDialog._on_apply_and_next` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1835 | method | `TranslatorAssistantDialog._on_copy` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1845 | class | `BatchTranslateDialog` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1847 | method | `BatchTranslateDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1926 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1935 | method | `BatchTranslateDialog._is_target_doc_active` | `self, msg_norm_path: Optional[str]=None, msg_doc_id: Optional[int]=None` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1952 | method | `BatchTranslateDialog._schedule_poll` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1962 | method | `BatchTranslateDialog._on_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1985 | method | `BatchTranslateDialog.destroy` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2006 | method | `BatchTranslateDialog._start_batch` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2045 | method | `BatchTranslateDialog._begin_batch` | `self, doc, targets, skipped_locked, cfg, sources` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2169 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
 | UI / Tk | `ui/dialogs/options_modal.py` | 48 | function | `_default_prefs` | `` |
 | UI / Tk | `ui/dialogs/options_modal.py` | 59 | class | `OptionsSettingsModal` | `` |
 | UI / Tk | `ui/dialogs/options_modal.py` | 62 | method | `OptionsSettingsModal.__init__` | `self, app: Any, category: str='appearance', theme_presets: Optional[dict[str, Any]]=None` |
@@ -1195,24 +1196,24 @@
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 400 | method | `MtlDrawerMixin._set_mtl_drawer_engine_enabled` | `self, engine_name: str, enabled: bool` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 409 | method | `MtlDrawerMixin._on_mtl_drawer_engine_toggled` | `self, engine_name: str` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 416 | method | `MtlDrawerMixin._rebuild_mtl_drawer_cards` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 571 | method | `MtlDrawerMixin._on_mtl_globe_open` | `self, engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 594 | method | `MtlDrawerMixin._get_mtl_drawer_active_box` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 603 | method | `MtlDrawerMixin._refresh_mtl_drawer_box` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 686 | method | `MtlDrawerMixin._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 693 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_all` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 738 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 742 | method | `MtlDrawerMixin._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 836 | method | `MtlDrawerMixin._poll_mtl_drawer_queue` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1013 | method | `MtlDrawerMixin._is_mtl_empty_or_punct` | `text: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1022 | method | `MtlDrawerMixin._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1026 | method | `MtlDrawerMixin._find_box_index_by_uid` | `self, box_uid: Any` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1036 | method | `MtlDrawerMixin._flush_mtl_all_scratchpad` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1073 | method | `MtlDrawerMixin._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1119 | method | `MtlDrawerMixin._on_mtl_all_engine_changed` | `self, _event=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1124 | method | `MtlDrawerMixin._on_mtl_all_list_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1146 | method | `MtlDrawerMixin._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False, reload_scratchpad: bool=True` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1249 | method | `MtlDrawerMixin._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1338 | method | `MtlDrawerMixin._on_mtl_all_script_refresh_selected` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 572 | method | `MtlDrawerMixin._on_mtl_globe_open` | `self, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 595 | method | `MtlDrawerMixin._get_mtl_drawer_active_box` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 604 | method | `MtlDrawerMixin._refresh_mtl_drawer_box` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 690 | method | `MtlDrawerMixin._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 697 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_all` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 742 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 746 | method | `MtlDrawerMixin._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 841 | method | `MtlDrawerMixin._poll_mtl_drawer_queue` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1035 | method | `MtlDrawerMixin._is_mtl_empty_or_punct` | `text: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1044 | method | `MtlDrawerMixin._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1048 | method | `MtlDrawerMixin._find_box_index_by_uid` | `self, box_uid: Any` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1058 | method | `MtlDrawerMixin._flush_mtl_all_scratchpad` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1095 | method | `MtlDrawerMixin._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1141 | method | `MtlDrawerMixin._on_mtl_all_engine_changed` | `self, _event=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1146 | method | `MtlDrawerMixin._on_mtl_all_list_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1168 | method | `MtlDrawerMixin._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False, reload_scratchpad: bool=True` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1271 | method | `MtlDrawerMixin._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1360 | method | `MtlDrawerMixin._on_mtl_all_script_refresh_selected` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 32 | class | `PanelsMixin` | `` |
 | UI / Tk | `ui/mixins/panels.py` | 33 | method | `PanelsMixin._build_main_panels` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1809 | method | `PanelsMixin._set_ribbon_colors` | `self, primary_hex: str, secondary_hex: str` |
@@ -1408,24 +1409,24 @@
 | UI / Tk | `ui/xuat_cache.py` | 137 | function | `all_result_valid` | `app, box, ctx, *, allow_untracked: bool=False` |
 | UI / Tk | `ui/xuat_cache.py` | 157 | function | `external_card_valid` | `app, box, card` |
 | UI / Tk | `ui/xuat_cache.py` | 172 | function | `invalidate_external` | `app, *, force: bool=False` |
-| UI / Tk | `ui/xuat_cache.py` | 240 | function | `invalidate_engines` | `app, engines` |
-| UI / Tk | `ui/xuat_cache.py` | 301 | function | `sync_card` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 343 | function | `card_valid` | `app, box, card` |
-| UI / Tk | `ui/xuat_cache.py` | 352 | function | `_open_file` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 391 | function | `_style_window` | `win, app` |
-| UI / Tk | `ui/xuat_cache.py` | 398 | function | `_viewer` | `app, row, lines` |
-| UI / Tk | `ui/xuat_cache.py` | 419 | function | `build_header` | `app, frame, header` |
-| UI / Tk | `ui/xuat_cache.py` | 440 | class | `Review` | `` |
-| UI / Tk | `ui/xuat_cache.py` | 444 | method | `Review.__init__` | `self, parent, items` |
-| UI / Tk | `ui/xuat_cache.py` | 492 | method | `Review.move` | `self, boxes, pages=0` |
-| UI / Tk | `ui/xuat_cache.py` | 512 | method | `Review.preview` | `self, _event=None` |
-| UI / Tk | `ui/xuat_cache.py` | 531 | method | `Review.pick` | `self, group` |
-| UI / Tk | `ui/xuat_cache.py` | 537 | method | `Review.finish` | `self` |
-| UI / Tk | `ui/xuat_cache.py` | 542 | function | `review_matches` | `parent, items, *, inspect=False` |
-| UI / Tk | `ui/xuat_cache.py` | 563 | function | `refresh_engines` | `app, engines, bypass_cache` |
-| UI / Tk | `ui/xuat_cache.py` | 588 | function | `refresh_dialogue` | `app, inspect=False` |
-| UI / Tk | `ui/xuat_cache.py` | 593 | function | `refresh` | `app, targets, *, batch=None, inspect=False, parent=None, on_terminal=None` |
-| UI / Tk | `ui/xuat_cache.py` | 683 | function | `_publish_choices` | `app, decisions, batch` |
+| UI / Tk | `ui/xuat_cache.py` | 241 | function | `invalidate_engines` | `app, engines` |
+| UI / Tk | `ui/xuat_cache.py` | 323 | function | `sync_card` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 365 | function | `card_valid` | `app, box, card` |
+| UI / Tk | `ui/xuat_cache.py` | 374 | function | `_open_file` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 413 | function | `_style_window` | `win, app` |
+| UI / Tk | `ui/xuat_cache.py` | 420 | function | `_viewer` | `app, row, lines` |
+| UI / Tk | `ui/xuat_cache.py` | 441 | function | `build_header` | `app, frame, header` |
+| UI / Tk | `ui/xuat_cache.py` | 462 | class | `Review` | `` |
+| UI / Tk | `ui/xuat_cache.py` | 466 | method | `Review.__init__` | `self, parent, items` |
+| UI / Tk | `ui/xuat_cache.py` | 514 | method | `Review.move` | `self, boxes, pages=0` |
+| UI / Tk | `ui/xuat_cache.py` | 534 | method | `Review.preview` | `self, _event=None` |
+| UI / Tk | `ui/xuat_cache.py` | 553 | method | `Review.pick` | `self, group` |
+| UI / Tk | `ui/xuat_cache.py` | 559 | method | `Review.finish` | `self` |
+| UI / Tk | `ui/xuat_cache.py` | 564 | function | `review_matches` | `parent, items, *, inspect=False` |
+| UI / Tk | `ui/xuat_cache.py` | 585 | function | `refresh_engines` | `app, engines, bypass_cache` |
+| UI / Tk | `ui/xuat_cache.py` | 610 | function | `refresh_dialogue` | `app, inspect=False` |
+| UI / Tk | `ui/xuat_cache.py` | 615 | function | `refresh` | `app, targets, *, batch=None, inspect=False, parent=None, on_terminal=None` |
+| UI / Tk | `ui/xuat_cache.py` | 705 | function | `_publish_choices` | `app, decisions, batch` |
 
 ## Safe use
 
