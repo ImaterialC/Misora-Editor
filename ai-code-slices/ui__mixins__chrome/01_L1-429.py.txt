@@ -1,0 +1,429 @@
+from __future__ import annotations
+
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk
+from typing import Any, Optional
+
+from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.theme_utils import THEME_PRESETS, best_contrast_fg
+from ui.widgets import create_tooltip
+
+_DEFAULT_DEBUG_LOG_PATH = Path(__file__).resolve().parents[2] / "misora_debug.log"
+
+class _ReplaceRowProxy:
+    """Proxy object maintaining backwards compatibility for self.row_replace."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    def pack_forget(self) -> None:
+        if hasattr(self.app, "_hide_replace_row"):
+            self.app._hide_replace_row()
+
+    def grid_remove(self) -> None:
+        if hasattr(self.app, "_hide_replace_row"):
+            self.app._hide_replace_row()
+
+    def pack(self, *args: Any, **kwargs: Any) -> None:
+        if hasattr(self.app, "_show_replace_row"):
+            self.app._show_replace_row()
+
+    def grid(self, *args: Any, **kwargs: Any) -> None:
+        if hasattr(self.app, "_show_replace_row"):
+            self.app._show_replace_row()
+
+    def winfo_viewable(self) -> bool:
+        return bool(getattr(self.app, "_replace_row_visible", False))
+
+    def winfo_manager(self) -> str:
+        return "grid" if getattr(self.app, "_replace_row_visible", False) else ""
+
+
+class ChromeMixin:
+    def set_status(
+        self,
+        message: str,
+        is_error: bool = False,
+        timeout_ms: Optional[int] = None,
+    ) -> None:
+        """Update the main status bar label text with contrast/error styling and optional timeout."""
+        try:
+            if hasattr(self, "_status_after_id") and self._status_after_id:
+                try:
+                    self.after_cancel(self._status_after_id)
+                except Exception:
+                    pass
+                self._status_after_id = None
+
+            if not hasattr(self, "lbl_status") or not self.lbl_status or not self.lbl_status.winfo_exists():
+                return
+
+            t = self.theme
+            if is_error:
+                error_fg = "#d94862" if t.get("fg_muted") != "#d94862" else "#ff7da7"
+                self.lbl_status.config(text=message, fg=error_fg)
+            else:
+                normal_fg = t.get("fg_muted", "#9c8ec0")
+                self.lbl_status.config(text=message, fg=normal_fg)
+
+            if timeout_ms is not None and timeout_ms > 0:
+                self._status_after_id = self.after(timeout_ms, self._reset_status)
+        except Exception:
+            pass
+
+    def _reset_status(self) -> None:
+        """Restore the status bar to default text and normal theme styling."""
+        try:
+            self._status_after_id = None
+            if hasattr(self, "lbl_status") and self.lbl_status and self.lbl_status.winfo_exists():
+                t = self.theme
+                self.lbl_status.config(
+                    text=self._default_status_text,
+                    fg=t.get("fg_muted", "#9c8ec0"),
+                )
+        except Exception:
+            pass
+
+    def show_toast(
+        self,
+        message: str,
+        duration_ms: int = 2200,
+        is_accent: bool = True,
+        is_error: bool = False,
+        status_bar: bool = True,
+    ) -> None:
+        """Display a non-intrusive floating toast notification above the action bar."""
+        try:
+            if status_bar:
+                self.set_status(message, is_error=is_error)
+
+            # Check if active toast has identical message (coalesce duplicate)
+            if self._toast_active and hasattr(self, "_toast_widget") and self._toast_widget and self._toast_widget.winfo_exists():
+                try:
+                    current_text = self._toast_widget.cget("text")
+                except Exception:
+                    current_text = None
+                if current_text == message:
+                    if self._toast_after_id:
+                        try:
+                            self.after_cancel(self._toast_after_id)
+                        except Exception:
+                            pass
+                    self._toast_after_id = self.after(duration_ms, self._dismiss_toast)
+                    return
+
+            if self._toast_active:
+                if hasattr(self, "_toast_queue"):
+                    if self._toast_queue and self._toast_queue[-1][0] == message:
+                        return
+                    self._toast_queue.append((message, duration_ms, is_accent, is_error))
+                return
+
+            self._display_toast(message, duration_ms, is_accent, is_error)
+        except Exception:
+            pass
+
+    def _display_toast(
+        self,
+        message: str,
+        duration_ms: int,
+        is_accent: bool,
+        is_error: bool,
+    ) -> None:
+        """Render and place the toast widget with appropriate theme styling and auto-dismiss timer."""
+        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        try:
+            self._toast_active = True
+            if not hasattr(self, "_toast_widget") or not self._toast_widget or not self._toast_widget.winfo_exists():
+                self._toast_widget = tk.Label(
+                    self,
+                    text="",
+                    font=("Segoe UI", 10, "bold"),
+                    bd=1,
+                    relief="solid",
+                    padx=14,
+                    pady=6,
+                    cursor="hand2",
+                )
+                self._toast_widget.bind("<Button-1>", lambda _e=None: self._dismiss_toast())
+
+            t = self.theme
+            if is_error:
+                bg_col = "#d94862"
+                fg_col = _legacy_best_contrast_fg(bg_col, "#14141a", "#ffffff")
+            elif is_accent:
+                bg_col = t.get("misora_pink", "#a66cff")
+                fg_col = _legacy_best_contrast_fg(bg_col)
+            else:
+                bg_col = t.get("bg_editor", "#282c34")
+                fg_col = _legacy_best_contrast_fg(bg_col)
+
+            border_col = t.get("border", "#4b5263")
+            self._toast_widget.configure(
+                text=message,
+                bg=bg_col,
+                fg=fg_col,
+                highlightthickness=1,
+                highlightbackground=border_col,
+            )
+            # Geometry: place anchored south-east above action bar without occluding buttons
+            self._toast_widget.place(relx=1.0, rely=1.0, x=-16, y=-52, anchor="se")
+            self._toast_widget.lift()
+
+            if hasattr(self, "_toast_after_id") and self._toast_after_id:
+                try:
+                    self.after_cancel(self._toast_after_id)
+                except Exception:
+                    pass
+                self._toast_after_id = None
+
+            self._toast_after_id = self.after(duration_ms, self._dismiss_toast)
+        except Exception:
+            self._toast_active = False
+
+    def _dismiss_toast(self) -> None:
+        """Dismiss active toast and display next queued notification if any."""
+        try:
+            if hasattr(self, "_toast_after_id") and self._toast_after_id:
+                try:
+                    self.after_cancel(self._toast_after_id)
+                except Exception:
+                    pass
+                self._toast_after_id = None
+
+            if hasattr(self, "_toast_widget") and self._toast_widget and self._toast_widget.winfo_exists():
+                self._toast_widget.place_forget()
+
+            if hasattr(self, "_toast_queue") and self._toast_queue:
+                msg, dur, acc, err = self._toast_queue.popleft()
+                if len(self._toast_queue) > 2 and dur > 1200:
+                    dur = 1200
+                self._display_toast(msg, dur, acc, err)
+            else:
+                self._toast_active = False
+        except Exception:
+            self._toast_active = False
+
+    def _build_menu(self) -> None:
+        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        self._options_theme_presets = resolve_legacy_symbol("THEME_PRESETS", THEME_PRESETS)
+        t = self.theme
+        panel_fg = _legacy_best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        accent_fg = _legacy_best_contrast_fg(t["misora_pink"])
+
+        self.var_continuous_view = tk.BooleanVar(master=self, value=False)
+        self.var_preview_compiled = tk.BooleanVar(master=self, value=False)
+        self.var_show_ngui_ribbon = tk.BooleanVar(master=self, value=getattr(self, "_saved_show_ngui_ribbon", False))
+        self.var_show_left_panel = tk.BooleanVar(master=self, value=True)
+        self._all_menus: list[tk.Menu] = []
+
+        def _menu(parent: tk.Menu) -> tk.Menu:
+            menu = tk.Menu(
+                parent,
+                tearoff=0,
+                bg=t["bg_panel"],
+                fg=panel_fg,
+                activebackground=t["misora_pink"],
+                activeforeground=accent_fg,
+            )
+            self._all_menus.append(menu)
+            return menu
+
+        menubar = tk.Menu(
+            self,
+            bg=t["bg_panel"],
+            fg=panel_fg,
+            activebackground=t["misora_pink"],
+            activeforeground=accent_fg,
+        )
+        self._all_menus.append(menubar)
+
+        # ------------------------------------------------------------------
+        # File — existing file/project lifecycle commands are unchanged.
+        # ------------------------------------------------------------------
+        self.file_menu = file_menu = _menu(menubar)
+        file_menu.add_command(label="Open File...", command=self.on_open_file, accelerator="Ctrl+O")
+        file_menu.add_command(label="Force Open Any File...", command=self.on_force_open_file)
+        file_menu.add_command(label="Open Folder...", command=self.on_open_folder, accelerator="Ctrl+Shift+O")
+        self.recent_menu = _menu(file_menu)
+        self.recent_menu.configure(postcommand=self._sync_recent_files_menu)
+        file_menu.add_cascade(label="Recent Files", menu=self.recent_menu)
+        file_menu.add_separator()
+        file_menu.add_command(label="Open Project (.misora)...", command=self.on_open_project)
+        file_menu.add_command(label="Save Project (.misora)", command=self.on_save_project, accelerator="Ctrl+S")
+        file_menu.add_command(label="Save Project As (.misora)...", command=lambda: self.on_save_project(save_as=True))
+        file_menu.add_separator()
+        file_menu.add_command(label="Save File / Patch Bundle", command=self.on_save, accelerator="Ctrl+Shift+S")
+        file_menu.add_command(label="Reload Current File", command=self.on_reload, accelerator="F5")
+        file_menu.add_separator()
+        file_menu.add_command(label="Import Script (CSIF / Text)...", command=self.on_import_script, accelerator="Ctrl+Shift+I")
+        file_menu.add_command(label="Import from XUAT...", command=self.on_import_from_xuat)
+        file_menu.add_command(label="Export Script (CSIF)...", command=self.on_export_script, accelerator="Ctrl+Shift+E")
+        file_menu.add_separator()
+        file_menu.add_command(label="Exit", command=self._on_app_exit, accelerator="Ctrl+Q")
+        menubar.add_cascade(label="File", menu=file_menu)
+
+        # ------------------------------------------------------------------
+        # Edit — editing, formatting, selection, and Find & Replace.
+        # ------------------------------------------------------------------
+        self.edit_menu = tk.Menu(
+            menubar,
+            tearoff=0,
+            bg=t["bg_panel"],
+            fg=panel_fg,
+            activebackground=t["misora_pink"],
+            activeforeground=accent_fg,
+            postcommand=self._sync_edit_menu_states,
+        )
+        self._all_menus.append(self.edit_menu)
+        self.edit_menu.add_command(label="Undo", command=self.on_undo, accelerator="Ctrl+Z")
+        self.edit_menu.add_command(label="Redo", command=self.on_redo, accelerator="Ctrl+Y")
+        self.edit_menu.add_separator()
+        self.edit_menu.add_command(label="Find...", command=self.on_show_find, accelerator="Ctrl+F")
+        self.edit_menu.add_command(label="Find in Files...", command=self.on_show_find_in_files, accelerator="Ctrl+Shift+F")
+        self.edit_menu.add_command(label="Replace...", command=self.on_show_replace, accelerator="Ctrl+H")
+        self.edit_menu.add_command(label="Clear Search Results", command=self.on_clear_search)
+        self.edit_menu.add_separator()
+        self.edit_menu.add_command(label="Previous Box", command=self.on_prev_box, accelerator="Alt+Left")
+        self.edit_menu.add_command(label="Next Box", command=self.on_next_box, accelerator="Alt+Right")
+        self.edit_menu.add_separator()
+        self.edit_menu.add_command(label="Bold ([b]...[/b])", command=lambda: self.apply_ngui_wrapper("[b]", "[/b]"), accelerator="Ctrl+B")
+        self.edit_menu.add_command(label="Italic ([i]...[/i])", command=lambda: self.apply_ngui_wrapper("[i]", "[/i]"), accelerator="Ctrl+I")
+        self.edit_menu.add_command(label="Underline ([u]...[/u])", command=lambda: self.apply_ngui_wrapper("[u]", "[/u]"), accelerator="Ctrl+U")
+        self.edit_menu.add_command(label="Wrap Selection with Ruby ([rub:...]...[/rub])", command=self.on_insert_ruby, accelerator="Ctrl+R")
+        self.edit_menu.add_command(label="NGUI Color & Gradient Picker...", command=self.on_open_color_picker)
+        self.edit_menu.add_command(label="Insert {playername}", command=self.on_insert_playername, accelerator="Ctrl+P")
+        self.edit_menu.add_command(label="Reset Color Tag ([-])", command=lambda: self.apply_ngui_wrapper("[-]", ""))
+        self.edit_menu.add_separator()
+        self.edit_menu.add_command(label="Lock / Unlock Active Box", command=self.on_toggle_lock_current_box, accelerator="Ctrl+L")
+        self.edit_menu.add_command(label="Select Whole Story Dialogue", command=self.on_select_whole_story, accelerator="Ctrl+Alt+A")
+        self.edit_menu.add_separator()
+        self.edit_menu.add_command(
+            label="Insert Continuation Box (Experimental)...",
+            command=self.on_insert_continuation_box,
+            state="disabled",
+        )
+        self._idx_edit_insert_continuation = self.edit_menu.index("end")
+        self.edit_menu.add_separator()
+        self.edit_menu.add_command(label="Copy Script Across Boxes (Triple Enter)...", command=self.on_copy_script_triple_enter, accelerator="Ctrl+Shift+C")
+        self.edit_menu.add_command(label="Paste Script Across Boxes...", command=self.on_paste_cross_box, accelerator="Ctrl+Shift+V")
+        menubar.add_cascade(label="Edit", menu=self.edit_menu)
+
+        # ------------------------------------------------------------------
+        # View — view mode, Preview, and panel/ruler visibility.
+        # ------------------------------------------------------------------
+        self.view_menu = view_menu = _menu(menubar)
+        view_menu.add_checkbutton(
+            label="All Script View",
+            variable=self.var_continuous_view,
+            command=self._on_toggle_continuous_view,
+            selectcolor=t["misora_pink"],
+        )
+        view_menu.add_checkbutton(
+            label="Preview Compiled NGUI Attributes",
+            variable=self.var_preview_compiled,
+            command=self._on_toggle_preview_compiled,
+            selectcolor=t["misora_pink"],
+        )
+        self._idx_view_preview = view_menu.index("end")
+        view_menu.add_checkbutton(
+            label="Edit Toolbar",
+            variable=getattr(self, "var_show_edit_ribbon", None),
+            command=self._on_toggle_edit_ribbon,
+            selectcolor=t["misora_pink"],
+        )
+        view_menu.add_checkbutton(
+            label="NGUI Formatting Toolbar",
+            variable=self.var_show_ngui_ribbon,
+            command=self._on_toggle_ngui_ribbon,
+            selectcolor=t["misora_pink"],
+        )
+        view_menu.add_separator()
+        view_menu.add_checkbutton(
+            label="Show Left Panel",
+            variable=self.var_show_left_panel,
+            command=self._on_toggle_left_panel,
+            selectcolor=t["misora_pink"],
+        )
+        view_menu.add_command(label="Appearance & Customize...", command=lambda: self._open_options_dialog("appearance"), accelerator="Ctrl+,")
+        view_menu.add_command(label="Toggle MTL Panel", command=lambda: self._toggle_side_drawer("mtl"))
+        view_menu.add_command(label="Toggle AI Prompt Panel", command=lambda: self._toggle_side_drawer("ai_prompt"))
+        view_menu.add_command(label="Toggle NGUI Glossary Panel", command=lambda: self._toggle_side_drawer("glossary"), accelerator="F1")
+        view_menu.add_separator()
+        self.var_show_line_numbers = tk.BooleanVar(master=self, value=self.show_line_numbers)
+        view_menu.add_checkbutton(
+            label="Show Line Numbers (Vertical)",
+            variable=self.var_show_line_numbers,
+            command=self._on_toggle_line_numbers,
+            selectcolor=t["misora_pink"],
+        )
+        self.var_show_column_ruler = tk.BooleanVar(master=self, value=self.show_column_ruler)
+        view_menu.add_checkbutton(
+            label="Show Column Ruler (Horizontal)",
+            variable=self.var_show_column_ruler,
+            command=self._on_toggle_column_ruler,
+            selectcolor=t["misora_pink"],
+        )
+        menubar.add_cascade(label="View", menu=view_menu)
+
+        # ------------------------------------------------------------------
+        # Tools — active tools/translation utilities, including Kyouka.
+        # ------------------------------------------------------------------
+        self.tools_menu = tools_menu = _menu(menubar)
+        tools_menu.add_command(label="Auto Word Wrap...", command=self.on_open_auto_word_wrap)
+        tools_menu.add_command(label="Translator Assistant...", command=self.on_open_translator_assistant, accelerator="Ctrl+T")
+        tools_menu.add_command(label="Translate Current Box", command=self.on_translate_current_box, accelerator="F8")
+        tools_menu.add_command(label="Batch Translate Story...", command=self.on_batch_translate)
+        tools_menu.add_command(label="XUAT Translation Archiving...", command=self.on_clean_archive_xuat)
+        tools_menu.add_command(
+            label="Clear Dialogue (Keep Skeleton Only)...",
+            command=self.on_clear_dialogue_skeleton,
+        )
+        tools_menu.add_separator()
+
+        self.datamine_menu = self.kyouka_menu = _menu(tools_menu)
+        self.kyouka_menu.add_command(label="Launch Kyouka Connection", command=self.on_launch_datamine, accelerator="F9")
+        self.kyouka_menu.add_separator()
+        self.kyouka_menu.add_command(label="Select Kyouka Executable / Script...", command=self.on_select_datamine_exe)
+        self.kyouka_menu.add_command(label="Open Kyouka Program Folder", command=self.on_open_datamine_folder)
+        tools_menu.add_cascade(label="Kyouka Connection", menu=self.kyouka_menu)
+        menubar.add_cascade(label="Tools", menu=tools_menu)
+
+        # ------------------------------------------------------------------
+        # Options — centralized PA-02b Options & Settings modal.
+        # ------------------------------------------------------------------
+        self.options_menu = options_menu = _menu(menubar)
+        options_menu.add_command(
+            label="Appearance & Customize",
+            command=lambda: self._open_options_dialog("appearance"),
+        )
+        options_menu.add_command(
+            label="Paths & Folders",
+            command=lambda: self._open_options_dialog("paths"),
+        )
+        options_menu.add_command(
+            label="MTL & XUAT Settings",
+            command=lambda: self._open_options_dialog("mtl"),
+        )
+        options_menu.add_command(
+            label="AI Quick Launch",
+            command=lambda: self._open_options_dialog("ai_quick_launch"),
+        )
+        options_menu.add_command(
+            label="Log",
+            command=lambda: self._open_options_dialog("debug"),
+        )
+
+        menubar.add_cascade(label="Options", menu=options_menu)
+
+        # ------------------------------------------------------------------
+        # Help
+        # ------------------------------------------------------------------
+        help_menu = _menu(menubar)
+        help_menu.add_command(label="Support the Creator...", command=self.on_support_me)
+        help_menu.add_separator()
+        help_menu.add_command(label="About Misora: Story Editor", command=self.on_about)
+        menubar.add_cascade(label="Help", menu=help_menu)
+
+        self.config(menu=menubar)

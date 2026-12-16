@@ -1,0 +1,476 @@
+    def _get_or_create_compiled_style_tag(
+        self,
+        widget: tk.Text,
+        bold: bool,
+        italic: bool,
+        underline: bool,
+        strike: bool,
+        sub_mode: int,
+        fg_color: Optional[str],
+        font_scale: float = 1.0,
+    ) -> str:
+        """Return a cached Tkinter tag name configured with the requested compiled NGUI style."""
+        d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
+        d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
+        eff_sz = max(7, d_sz - 2) if sub_mode != 0 else d_sz
+        if font_scale != 1.0:
+            eff_sz = max(7, int(round(eff_sz * font_scale)))
+        eff_offset = -3 if sub_mode < 0 else (4 if sub_mode > 0 else 0)
+        color_key = fg_color.lower() if fg_color else "default"
+        tag_name = f"cstyle_{int(bold)}_{int(italic)}_{int(underline)}_{int(strike)}_{sub_mode}_{color_key}_{d_fam}_{eff_sz}"
+
+        if tag_name not in widget.tag_names():
+            weight = "bold" if bold else "normal"
+            slant = "italic" if italic else "roman"
+            font_tuple = (d_fam, eff_sz, weight, slant)
+            cfg: Dict[str, Any] = {
+                "font": font_tuple,
+                "underline": underline,
+                "overstrike": strike,
+                "offset": eff_offset,
+            }
+            if fg_color:
+                cfg["foreground"] = fg_color
+            widget.tag_configure(tag_name, **cfg)
+        return tag_name
+
+    def _insert_compiled_ngui_text(
+        self,
+        widget: tk.Text,
+        insert_pos: str,
+        raw_text: str,
+        base_tags: Tuple[str, ...] = (),
+    ) -> None:
+        """Parse NGUI/Priconne markup in `raw_text` and insert compiled rich text into `widget`."""
+        mark_name = f"_compile_ins_{id(widget)}"
+        widget.mark_set(mark_name, insert_pos)
+        widget.mark_gravity(mark_name, tk.RIGHT)
+
+        bold = False
+        italic = False
+        underline = False
+        strike = False
+        sub_mode = 0
+        font_scale = 1.0
+        color_stack: List[Tuple[str, Optional[str]]] = []
+
+        def emit_styled_run(chunk: str) -> None:
+            if not chunk:
+                return
+            chunk = chunk.replace("\\n", "\n")
+            if not color_stack:
+                st = self._get_or_create_compiled_style_tag(
+                    widget, bold, italic, underline, strike, sub_mode, None, font_scale
+                )
+                widget.insert(mark_name, chunk, base_tags + (st,))
+                return
+
+            top_hex, bot_hex = color_stack[-1]
+            if not bot_hex or len(chunk) <= 1:
+                st = self._get_or_create_compiled_style_tag(
+                    widget, bold, italic, underline, strike, sub_mode, top_hex, font_scale
+                )
+                widget.insert(mark_name, chunk, base_tags + (st,))
+                return
+
+            r1, g1, b1 = int(top_hex[1:3], 16), int(top_hex[3:5], 16), int(top_hex[5:7], 16)
+            r2, g2, b2 = int(bot_hex[1:3], 16), int(bot_hex[3:5], 16), int(bot_hex[5:7], 16)
+            denom = max(1, len(chunk) - 1)
+            for idx, ch in enumerate(chunk):
+                ratio = idx / denom
+                ri = int(round(r1 + (r2 - r1) * ratio))
+                gi = int(round(g1 + (g2 - g1) * ratio))
+                bi = int(round(b1 + (b2 - b1) * ratio))
+                step_hex = f"#{ri:02x}{gi:02x}{bi:02x}"
+                st = self._get_or_create_compiled_style_tag(
+                    widget, bold, italic, underline, strike, sub_mode, step_hex, font_scale
+                )
+                widget.insert(mark_name, ch, base_tags + (st,))
+
+        last_idx = 0
+        try:
+            for m in NGUI_TOKEN_RE.finditer(raw_text):
+                if m.start() > last_idx:
+                    emit_styled_run(raw_text[last_idx:m.start()])
+
+                tok = m.group(0)
+                tok_low = tok.lower()
+
+                if m.group(2) is not None:
+                    ruby_txt = m.group(2).replace("\\n", "\n")
+                    base_txt = m.group(3)
+                    emit_styled_run(base_txt)
+                    if ruby_txt:
+                        widget.insert(mark_name, ruby_txt, base_tags + ("compiled_ruby",))
+                elif tok_low == "[b]":
+                    bold = True
+                elif tok_low == "[/b]":
+                    bold = False
+                elif tok_low == "[i]":
+                    italic = True
+                elif tok_low == "[/i]":
+                    italic = False
+                elif tok_low == "[u]":
+                    underline = True
+                elif tok_low == "[/u]":
+                    underline = False
+                elif tok_low == "[s]":
+                    strike = True
+                elif tok_low == "[/s]":
+                    strike = False
+                elif tok_low == "[sub]":
+                    sub_mode = -1
+                elif tok_low == "[/sub]":
+                    sub_mode = 0
+                elif tok_low == "[sup]":
+                    sub_mode = 1
+                elif tok_low == "[/sup]":
+                    sub_mode = 0
+                elif tok_low.startswith("<size=") or tok_low.startswith("[size="):
+                    try:
+                        val = tok[6:-1].strip()
+                        if val.endswith("%"):
+                            font_scale = max(0.5, min(3.0, float(val[:-1]) / 100.0))
+                        else:
+                            base_d_sz = int(self.prefs.get("dialogue_font_size", 12))
+                            font_scale = max(0.5, min(3.0, float(val) / base_d_sz))
+                    except Exception:
+                        font_scale = 1.0
+                elif tok_low in ("</size>", "[/size]"):
+                    font_scale = 1.0
+                elif tok_low == "[/]":
+                    bold = False
+                    italic = False
+                    underline = False
+                    strike = False
+                    sub_mode = 0
+                    font_scale = 1.0
+                elif tok_low in ("[c]", "[/c]", "[/url]") or tok_low.startswith("[url="):
+                    pass
+                elif tok == "[-]":
+                    if color_stack:
+                        color_stack.pop()
+                elif m.group(4) is not None:
+                    c1 = "#" + m.group(4).lower()[:6]
+                    c2 = ("#" + m.group(5).lower()[:6]) if m.group(5) else None
+                    color_stack.append((c1, c2))
+                elif tok in ("{playername}", "{0}"):
+                    widget.insert(mark_name, "{playername}", base_tags + ("compiled_player",))
+                else:
+                    emit_styled_run(tok)
+
+                last_idx = m.end()
+
+            if last_idx < len(raw_text):
+                emit_styled_run(raw_text[last_idx:])
+        finally:
+            try:
+                widget.mark_unset(mark_name)
+            except Exception:
+                pass
+
+    def _insert_text_wrapper(self, open_tag: str, close_tag: str, default_inner: str = "") -> None:
+        """Wrap the current selection (or insert at caret) in the active dialogue editor."""
+        self._current_edit_source = "format"
+        try:
+            if self.is_box0_active and not self.var_continuous_view.get():
+                target = self.txt_box0_summary
+                try:
+                    sel_first = target.index("sel.first")
+                    sel_last = target.index("sel.last")
+                    selected_txt = target.get(sel_first, sel_last)
+                    target.delete(sel_first, sel_last)
+                    target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
+                except tk.TclError:
+                    target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                self._on_box0_metadata_edited()
+                target.focus_set()
+                return
+
+            if self.var_continuous_view.get():
+                if hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+                    target = self._get_card_text_widget(self.current_box_idx)
+                    try:
+                        sel_first = target.index("sel.first")
+                        sel_last = target.index("sel.last")
+                        selected_txt = target.get(sel_first, sel_last)
+                        target.delete(sel_first, sel_last)
+                        target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
+                    except tk.TclError:
+                        target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                    target.focus_set()
+                else:
+                    target = self.txt_continuous
+                    box_idx = self._find_continuous_box_at_index("insert")
+                    if box_idx is None:
+                        self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+                    try:
+                        sel_first = target.index("sel.first")
+                        sel_last = target.index("sel.last")
+                        b1 = self._find_continuous_box_at_index(sel_first)
+                        b2 = self._find_continuous_box_at_index(sel_last)
+                        if b1 is not None and b1 == b2:
+                            selected_txt = target.get(sel_first, sel_last)
+                            target.delete(sel_first, sel_last)
+                            target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
+                        else:
+                            target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                    except tk.TclError:
+                        target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                    self._sync_continuous_box_from_widget()
+                    target.focus_set()
+            else:
+                target = self.txt_dialogue
+                try:
+                    sel_first = target.index("sel.first")
+                    sel_last = target.index("sel.last")
+                    selected_txt = target.get(sel_first, sel_last)
+                    target.delete(sel_first, sel_last)
+                    target.insert(sel_first, f"{open_tag}{selected_txt}{close_tag}")
+                except tk.TclError:
+                    target.insert(tk.INSERT, f"{open_tag}{default_inner}{close_tag}")
+                target.focus_set()
+        finally:
+            self._current_edit_source = "keyboard"
+
+    def on_insert_ruby(self) -> None:
+        """Open a compact modal prompt to wrap base text with [rub:ruby]base[/rub]."""
+        if not getattr(self, "is_box0_active", False) and self.current_doc and self.is_box_locked(self.current_box_idx):
+            self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
+            return
+
+        if self.var_preview_compiled.get():
+            self.var_preview_compiled.set(False)
+            self._update_views()
+        if self.var_continuous_view.get() and self.current_doc:
+            self.var_continuous_view.set(False)
+            self._on_toggle_continuous_view()
+
+        selected_base = ""
+        if self.var_continuous_view.get():
+            if hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+                target = self._get_card_text_widget(self.current_box_idx)
+                try:
+                    selected_base = target.get("sel.first", "sel.last")
+                except tk.TclError:
+                    pass
+            else:
+                target = self.txt_continuous
+                try:
+                    sel_first = target.index("sel.first")
+                    sel_last = target.index("sel.last")
+                    b1 = self._find_continuous_box_at_index(sel_first)
+                    b2 = self._find_continuous_box_at_index(sel_last)
+                    if b1 is not None and b1 == b2:
+                        selected_base = target.get(sel_first, sel_last)
+                except tk.TclError:
+                    pass
+        else:
+            target = self.txt_dialogue
+            try:
+                selected_base = target.get("sel.first", "sel.last")
+            except tk.TclError:
+                pass
+
+        t = self.theme
+        panel_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        editor_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+
+        dlg = tk.Toplevel(self)
+        dlg.title("Insert Ruby / Furigana ([rub:...]...[/rub])")
+        dlg.configure(bg=t["bg_panel"])
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+
+        self.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() // 2) - 190
+        y = self.winfo_rooty() + (self.winfo_height() // 2) - 105
+        dlg.geometry(f"380x210+{max(20, x)}+{max(20, y)}")
+
+        tk.Label(
+            dlg,
+            text="Priconne NGUI Ruby Text ([rub:ruby]base[/rub])",
+            font=("Segoe UI", 9, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        ).pack(anchor="w", padx=14, pady=(12, 8))
+
+        row_base = tk.Frame(dlg, bg=t["bg_panel"])
+        row_base.pack(fill="x", padx=14, pady=4)
+        tk.Label(row_base, text="Base Text (Main):", width=16, anchor="w", bg=t["bg_panel"], fg=panel_fg).pack(side="left")
+        var_base = tk.StringVar(master=dlg, value=selected_base)
+        ent_base = tk.Entry(
+            row_base,
+            textvariable=var_base,
+            font=("Segoe UI", 10),
+            bg=t["bg_editor"],
+            fg=editor_fg,
+            insertbackground=t["misora_pink"],
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+        )
+        ent_base.pack(side="left", fill="x", expand=True)
+
+        row_ruby = tk.Frame(dlg, bg=t["bg_panel"])
+        row_ruby.pack(fill="x", padx=14, pady=4)
+        tk.Label(row_ruby, text="Ruby Text (Top):", width=16, anchor="w", bg=t["bg_panel"], fg=panel_fg).pack(side="left")
+        var_ruby = tk.StringVar(master=dlg)
+        ent_ruby = tk.Entry(
+            row_ruby,
+            textvariable=var_ruby,
+            font=("Segoe UI", 10),
+            bg=t["bg_editor"],
+            fg=editor_fg,
+            insertbackground=t["misora_pink"],
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+        )
+        ent_ruby.pack(side="left", fill="x", expand=True)
+
+        lbl_preview = tk.Label(
+            dlg,
+            text=f"Preview: [rub:]{selected_base}[/rub]",
+            font=("Consolas", 9),
+            bg=t["bg_panel"],
+            fg=t["accent_blue"],
+            anchor="w",
+        )
+        lbl_preview.pack(fill="x", padx=14, pady=(8, 10))
+
+        def _update_preview(*_args: Any) -> None:
+            lbl_preview.config(text=f"Preview: [rub:{var_ruby.get()}]{var_base.get()}[/rub]")
+
+        var_base.trace_add("write", _update_preview)
+        var_ruby.trace_add("write", _update_preview)
+
+        def _safe_close(_event: Optional[tk.Event] = None) -> None:
+            safe_grab_release(dlg)
+            if dlg.winfo_exists():
+                dlg.destroy()
+
+        def _commit(_event: Optional[tk.Event] = None) -> None:
+            r_txt = var_ruby.get().strip()
+            b_txt = var_base.get()
+            _safe_close()
+            if not b_txt and not r_txt:
+                return
+            if selected_base:
+                self._insert_text_wrapper(f"[rub:{r_txt}]", "[/rub]")
+            else:
+                self._insert_text_wrapper(f"[rub:{r_txt}]", "[/rub]", default_inner=b_txt)
+            target = self._get_active_text_widget()
+            if target:
+                self._commit_widget_edit(target)
+
+        btn_row = tk.Frame(dlg, bg=t["bg_panel"])
+        btn_row.pack(fill="x", padx=14, pady=(0, 12))
+        ttk.Button(btn_row, text="Cancel", style="TButton", command=_safe_close).pack(side="right", padx=(6, 0))
+        ttk.Button(btn_row, text="Insert Ruby Tag", style="Pink.TButton", command=_commit).pack(side="right")
+
+        dlg.protocol("WM_DELETE_WINDOW", _safe_close)
+        dlg.bind("<Return>", _commit)
+        dlg.bind("<Escape>", _safe_close)
+        (ent_ruby if selected_base else ent_base).focus_set()
+
+    _prompt_insert_ruby = on_insert_ruby
+
+    def _highlight_ngui_tags(self) -> None:
+        """Apply non-destructive syntax coloring to NGUI & Priconne ruby tags."""
+        if self.var_preview_compiled.get():
+            return
+
+        self.txt_dialogue.tag_remove("ngui_tag", "1.0", tk.END)
+        text = self.txt_dialogue.get("1.0", "end-1c")
+        for m in NGUI_TAG_RE.finditer(text):
+            self.txt_dialogue.tag_add("ngui_tag", f"1.0 + {m.start()}c", f"1.0 + {m.end()}c")
+        self._apply_overflow_highlights(self.txt_dialogue)
+        self.txt_dialogue.tag_raise("search_hit")
+
+        self.txt_continuous.tag_remove("ngui_tag", "1.0", tk.END)
+        if not self.current_doc or not self.current_doc.boxes:
+            cont_tx = self.txt_continuous.get("1.0", "end-1c")
+            for m in NGUI_TAG_RE.finditer(cont_tx):
+                self.txt_continuous.tag_add("ngui_tag", f"1.0 + {m.start()}c", f"1.0 + {m.end()}c")
+        else:
+            marks = set(self.txt_continuous.mark_names())
+            for i in range(len(self.current_doc.boxes)):
+                s_mark = f"box_start_{i}"
+                e_mark = f"box_end_{i}"
+                if s_mark in marks and e_mark in marks:
+                    box_tx = self.txt_continuous.get(s_mark, e_mark)
+                    for m in NGUI_TAG_RE.finditer(box_tx):
+                        self.txt_continuous.tag_add(
+                            "ngui_tag",
+                            f"{s_mark} + {m.start()}c",
+                            f"{s_mark} + {m.end()}c",
+                        )
+        self.txt_continuous.tag_raise("ngui_tag")
+        self.txt_continuous.tag_raise("search_hit")
+
+    def _sync_gd_scroll_bounds(self, _event: Optional[tk.Event] = None) -> None:
+        """Keep Game Display canvas width matched to viewport and clamp scrollregion."""
+        canvas_w = max(240, self.gd_canvas.winfo_width())
+        canvas_h = max(80, self.gd_canvas.winfo_height())
+        self.gd_canvas.itemconfigure(self._gd_canvas_win, width=canvas_w)
+
+        req_h = self.gd_inner.winfo_reqheight()
+        bound_h = max(req_h, canvas_h)
+        self.gd_canvas.configure(scrollregion=(0, 0, canvas_w, bound_h))
+
+        if req_h <= canvas_h:
+            self.gd_canvas.yview_moveto(0.0)
+
+    def _on_gd_scrollbar(self, *args: Any) -> None:
+        """Scrollbar callback clamped strictly within [0.0, 1.0]."""
+        self.gd_canvas.yview(*args)
+        top, _ = self.gd_canvas.yview()
+        if top < 0.0:
+            self.gd_canvas.yview_moveto(0.0)
+
+    def _on_gd_mousewheel(self, event: tk.Event) -> Optional[str]:
+        """Smoothly scroll Game Display canvas within bounded upper/lower limits."""
+        canvas_h = self.gd_canvas.winfo_height()
+        req_h = self.gd_inner.winfo_reqheight()
+        if req_h <= canvas_h:
+            self.gd_canvas.yview_moveto(0.0)
+            return "break"
+
+        delta = -1 if event.delta > 0 else 1
+        top, bottom = self.gd_canvas.yview()
+        if delta < 0 and top <= 0.0:
+            self.gd_canvas.yview_moveto(0.0)
+            return "break"
+        if delta > 0 and bottom >= 1.0:
+            return "break"
+
+        self.gd_canvas.yview_scroll(delta * 2, "units")
+        new_top, _ = self.gd_canvas.yview()
+        if new_top < 0.0:
+            self.gd_canvas.yview_moveto(0.0)
+        return "break"
+
+    def _auto_resize_dialogue_box(self) -> None:
+        """Adjust dialogue editor line height to logical lines (horizontal scroll handles wide wrap='none' lines)."""
+        content = self.txt_dialogue.get("1.0", "end-1c")
+        lines = content.split("\n")
+        target_lines = max(7, min(32, len(lines) + 1))
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and getattr(dual, "active", False) and not getattr(self, "is_box0_active", False):
+            src_widget = getattr(dual, "source_text", None)
+            if src_widget is not None and src_widget.winfo_exists():
+                src_lines = src_widget.get("1.0", "end-1c").split("\n")
+                target_lines = max(target_lines, min(32, len(src_lines) + 1))
+        self.txt_dialogue.configure(height=target_lines)
+        if dual is not None and hasattr(dual, "_sync_geometry_parity"):
+            dual._sync_geometry_parity()
+        self.gd_inner.update_idletasks()
+        self._sync_gd_scroll_bounds()
+
+
+    # -------------------------------------------------------------------------
+    # Status & Action Bar
+    # -------------------------------------------------------------------------
+
