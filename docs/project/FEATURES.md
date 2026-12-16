@@ -1,17 +1,16 @@
 # Feature & UX Backlog
 
-**Snapshot:** `main@5681607755a8aae16c0183ee0971f3056148f833` · internal `1.4.15.38` · 2026-12-16.
+**Snapshot:** `main@9a1b1e6663c433dbf23a3a08cc16994095b8ab48` · internal `1.4.15.38` · 2026-12-16.
 **Scope:** proposed capabilities and UX changes. These records are not blanket implementation authorization. Per-slice authorization is recorded in the owning issue/decision; all other proposals remain frozen.
 
 ## Package A follow-ons (parked)
 
-`PA-05b2` (optional Custom Offline CLI / arbitrary executable runner), `PA-05c` (Tier-2 `BackUp Translation` sidecar persistence & `Restore Original Source` implementing the [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md) for `T-11`/`T-13` — requires separate Project Lead GO and live *Princess Connect! Re:Dive* client verification of `PA-04`), and `PA-06` (4-scope Find & Replace / `T-17..T-19`) remain parked, frozen, and unauthorized under open [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40).
+`PA-05b2` (optional Custom Offline CLI / arbitrary executable runner), `PA-05c` (Tier-2 `BackUp Translation` sidecar persistence & `Restore Original Source` implementing the [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md) for `T-11`/`T-13` — requires separate Project Lead GO and live *Princess Connect! Re:Dive* client verification of `PA-04`), and `PA-06` (4-scope Find & Replace / `T-17..T-19`) remain parked, frozen, and unauthorized under open [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40). `Q-18` (Game-style Dialogue Preview Ruby) also remains a separate parked, out-of-scope proposal under Feature Freeze.
 
 Historical governance pointers (not active/deferred proposals):
+- **Issue #46 — MeCab Render-Only Furigana & Dual-Backend Tokenizer** was authorized by `PROJECT-LEAD-GO` in [DEC-26](DECISIONS.md#dec-26) ([Issue #46 comment `#issuecomment-7762801798`](https://github.com/ImaterialC/Misora-Editor/issues/46#issuecomment-7762801798)) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #47 · `041bf23f` · Issue #46 closed [#7783328979](https://github.com/ImaterialC/Misora-Editor/issues/46#issuecomment-7783328979); native Windows 125% OS DPI visual QA tracked in [MANUAL_QA.md](MANUAL_QA.md)).
 - `PA-05b` (offline translator plugins `core/mtl_plugins/`, Sugoi loopback refactor, ATLAS V14 32-bit supervised subprocess bridge, Custom Offline HTTP adapter) was authorized by `PROJECT-LEAD-GO` under [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40) ([#7710610334](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7710610334), [#7712053472](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7712053472), [#7718916477](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7718916477), [#7725923694](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7725923694); see [DEC-25](DECISIONS.md#dec-25)) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #44 · `80082ecd` · Issue #40 [#7754956444](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7754956444)).
 - **PA-05a** was authorized by `PROJECT-LEAD-GO` · [Issue #40 comment 7582739626](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7582739626) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #42 · Issue #40 `#issuecomment-7709850692`) alongside the specification-only [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md).
-
-**Issue #46 — MeCab Render-Only Furigana & Dual-Backend Tokenizer** is authorized by `PROJECT-LEAD-GO` in [DEC-26](DECISIONS.md#dec-26) ([Issue #46 comment `#issuecomment-7762801798`](https://github.com/ImaterialC/Misora-Editor/issues/46#issuecomment-7762801798)). This approval covers the supervised render-only MeCab tokenizer and ruby presentation; it does not authorize unrelated parked slices. `Q-18` Game-style Dialogue Preview Ruby remains a separate, out-of-scope proposal.
 
 ## Active proposals
 
