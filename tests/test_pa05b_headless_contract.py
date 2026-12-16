@@ -179,9 +179,11 @@ class TestConsentAndPersistence(unittest.TestCase):
                 replacement = MTLConfig(active_engine="Google", use_xuat_cache=False)
                 setattr(replacement, field, "new-secret")
                 cleared = MTLConfig.from_dict(replacement.to_dict()); setattr(cleared, field, "")
-                drafts = iter((replacement, cleared)); persisted = []
+                drafts = iter((replacement, cleared)); snapshots = []
                 def save(mtl_config_override):
-                    persisted.append(mtl_config_override.to_dict(secure=True)[field]); return True
+                    snapshots.append((getattr(mtl_config_override, field),
+                                      mtl_config_override.to_dict(secure=True)[field]))
+                    return True
                 app = SimpleNamespace(mtl_config=previous, theme={}, show_toast=lambda *_: None,
                                       _save_user_prefs=save)
                 class Harness(SimpleNamespace):
@@ -197,10 +199,26 @@ class TestConsentAndPersistence(unittest.TestCase):
                             lbl_tst_result=SimpleNamespace(config=lambda **_kw: None))
                 h._cancel_in_flight_test = lambda: MTLSettingsDialog._cancel_in_flight_test(h)
                 self.assertTrue(MTLSettingsDialog._commit_save(h, close_after=False))
+                preserved_attr, unresolved_attr = {
+                    "deepl_api_key": ("_preserved_deepl_dpapi", "_deepl_unresolved"),
+                    "llm_api_key": ("_preserved_llm_dpapi", "_llm_unresolved"),
+                    "custom_offline_http_token": ("_preserved_custom_dpapi", "_custom_unresolved"),
+                }[field]
+                self.assertEqual(getattr(h, preserved_attr), "")
+                self.assertFalse(getattr(h, unresolved_attr))
                 self.assertTrue(MTLSettingsDialog._commit_save(h, close_after=False))
-                self.assertEqual(len(persisted), 2)
-                self.assertTrue(persisted[0].startswith("dpapi:"))
-                self.assertEqual(persisted[1], "")
+                self.assertEqual(len(snapshots), 2)
+                live_values = [live for live, _persisted in snapshots]
+                persisted_values = [persisted for _live, persisted in snapshots]
+                self.assertEqual(live_values, ["new-secret", ""])
+                self.assertNotIn("dpapi:unreadable-old", persisted_values)
+                self.assertEqual(persisted_values[1], "")
+                if sys.platform == "win32":
+                    self.assertTrue(persisted_values[0].startswith("dpapi:"))
+                elif field == "custom_offline_http_token":
+                    self.assertEqual(persisted_values[0], "")
+                else:
+                    self.assertEqual(persisted_values[0], "new-secret")
 
     def test_noop_and_timeout_only_apply_do_not_bump_provider_revision(self):
         from ui.dialogs.mtl import MTLSettingsDialog
