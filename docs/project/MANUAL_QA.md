@@ -1,6 +1,6 @@
 # Manual QA & Revalidation Queue
 
-**Snapshot:** `main@cef77f22837a9980364f2dc624ebdd00f72ebe13` · internal `1.4.15.38` · 2026-12-15 — records carried forward from the current issue ledger plus post-`PA-04` live game client debt and the `PA-05a` native Windows 125% DPI / NTFS symlink verification caveats. Several earlier checks originate in S11 / Wave 2 sessions; revalidate against the build under test before treating them as current defects.
+**Snapshot:** `main@5681607755a8aae16c0183ee0971f3056148f833` · internal `1.4.15.38` · 2026-12-16 — records carried forward from the current issue ledger plus post-`PA-04` live game client debt and the `PA-05a` native Windows 125% DPI / NTFS symlink verification caveats. (`PA-05b` local Windows 11 live `ATLAS V14.0L10` 7/7 + 125% DPI Light/Dark Tk QA is archived at `ImaterialC/Misora-Reference@d44e110c`; two pre-existing unrelated live-Tk test notes are recorded in [TEST_DEBT.md](TEST_DEBT.md).) Several earlier checks originate in S11 / Wave 2 sessions; revalidate against the build under test before treating them as current defects.
 
 ## Targeted manual checks awaiting confirmation
 
