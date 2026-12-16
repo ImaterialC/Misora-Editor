@@ -1,0 +1,445 @@
+    def _highlight_active_card_header(self, active_idx: int) -> None:
+        """Highlight the header background of the active card in Continuous View."""
+        t = self.theme
+        if not hasattr(self, "_card_widgets"):
+            return
+        for b_idx, card_info in self._card_widgets.items():
+            hdr = card_info.get("hdr")
+            if not hdr or not hdr.winfo_exists():
+                continue
+            is_active = (b_idx == active_idx)
+            if b_idx == -1:
+                bg_col = t["highlight_bg"] if is_active else ("#dfd1f5" if self._is_light_theme() else "#2d1d29")
+            else:
+                bg_col = t["highlight_bg"] if is_active else t["bg_panel"]
+            try:
+                hdr.configure(bg=bg_col)
+                for child in hdr.winfo_children():
+                    if isinstance(child, (tk.Label, tk.Frame)):
+                        child.configure(bg=bg_col)
+            except Exception:
+                pass
+
+    def _sync_header_controls_for_card(self, box_idx: int) -> None:
+        """Sync top ribbon controls (speaker, voice cue, box counter) to active card."""
+        if not self.current_doc:
+            return
+        total = len(self.current_doc.boxes) if self.current_doc.boxes else 0
+        if box_idx == -1:
+            self.speaker_var.set("")
+            self._speaker_ac_user_typed = False
+            if hasattr(self, "entry_speaker"):
+                self.entry_speaker.config(state="disabled")
+            if hasattr(self, "btn_speaker_dropdown"):
+                self.btn_speaker_dropdown.config(state="disabled")
+            sync_pa01_nav_capsule(self, 0, total, True)
+            update_voice_cue_badge(self, "", 0)
+            if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+                lock_bg = self.theme["bg_panel"]
+                lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+                ico_lock = load_pa01_icon(self, "lock_open", bg_hex=lock_bg)
+                lock_kw = {"text": "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+                if ico_lock is not None:
+                    lock_kw["image"] = ico_lock
+                    lock_kw["compound"] = "none"
+                    self.btn_lock_box._pa01_icon_ref = ico_lock
+                self.btn_lock_box.config(**lock_kw)
+            if hasattr(self, "btn_prev"):
+                self.btn_prev.config(state="disabled")
+            if hasattr(self, "btn_next"):
+                self.btn_next.config(state="normal" if total > 0 else "disabled")
+        elif 0 <= box_idx < total:
+            box = self.current_doc.boxes[box_idx]
+            if hasattr(self, "entry_speaker"):
+                self.entry_speaker.config(state="normal")
+            if hasattr(self, "btn_speaker_dropdown"):
+                self.btn_speaker_dropdown.config(state="normal")
+            self.speaker_var.set(box.speaker)
+            self._speaker_ac_user_typed = False
+            sync_pa01_nav_capsule(self, box_idx, total, False)
+            if hasattr(self, "lbl_voice_cue"):
+                update_voice_cue_badge(self, box.voice_cue, len(box.segs))
+            if hasattr(self, "lbl_segs_badge"):
+                self.lbl_segs_badge.config(text="")
+            if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+                is_locked = box_idx in self._locked_boxes
+                lock_bg = self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
+                lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+                ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg, size=(18, 18))
+                lock_kw = {"text": "🔒" if is_locked else "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+                if ico_lock is not None:
+                    lock_kw["image"] = ico_lock
+                    lock_kw["compound"] = "none"
+                    self.btn_lock_box._pa01_icon_ref = ico_lock
+                self.btn_lock_box.config(**lock_kw)
+            if hasattr(self, "btn_prev"):
+                can_prev = (box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
+                self.btn_prev.config(state="normal" if can_prev else "disabled")
+            if hasattr(self, "btn_next"):
+                self.btn_next.config(state="normal" if box_idx < total - 1 else "disabled")
+
+        if hasattr(self, "_refresh_raw_text_panel"):
+            self._refresh_raw_text_panel()
+
+    def _copy_single_card_dialogue(self, box_idx: int) -> None:
+        """Copy dialogue from a single Box Card to clipboard."""
+        if self.current_doc and 0 <= box_idx < len(self.current_doc.boxes):
+            text = self.current_doc.boxes[box_idx].clean_text
+            self.clipboard_clear()
+            self.clipboard_append(text)
+            self.show_toast(f"📋 Copied dialogue from Dialogue Box #{box_idx + 1}")
+
+    def _card_shortcut_wrap(self, w: tk.Text, open_t: str, close_t: str) -> None:
+        """Wrap selected text in card editor with NGUI tags."""
+        try:
+            sel_first = w.index("sel.first")
+            sel_last = w.index("sel.last")
+            txt = w.get(sel_first, sel_last)
+            w.delete(sel_first, sel_last)
+            w.insert(sel_first, f"{open_t}{txt}{close_t}")
+        except tk.TclError:
+            w.insert(tk.INSERT, f"{open_t}{close_t}")
+        self._commit_widget_edit(w)
+
+    def _highlight_ngui_tags_for_widget(self, w: tk.Text) -> None:
+        """Syntax-color NGUI tags and pixel-calibrated overflow within a specific Text widget."""
+        if not w.winfo_exists():
+            return
+        if self.var_preview_compiled.get():
+            self._apply_overflow_highlights(w)
+            return
+        w.tag_remove("ngui_tag", "1.0", tk.END)
+        tx = w.get("1.0", "end-1c")
+        for m in NGUI_TAG_RE.finditer(tx):
+            w.tag_add("ngui_tag", f"1.0 + {m.start()}c", f"1.0 + {m.end()}c")
+        self._apply_overflow_highlights(w)
+        w.tag_raise("ngui_tag")
+
+    def on_copy_script(self) -> None:
+        """Copy dialogue across all boxes using CSIF format (Part C.3)."""
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+
+        self._commit_widget_edit()
+        csif_text = serialize(self.current_doc, scope="all", include_metadata="auto")
+        if self.safe_clipboard_set(csif_text) is False:
+            self.show_toast("Failed to copy script to clipboard", is_error=True)
+            self.set_status("Failed to copy script to clipboard (OS clipboard busy).", is_error=True)
+            return
+        box_count = len(self.current_doc.boxes)
+        self.show_toast(f"📋 Copied {box_count} dialogue boxes (CSIF format)")
+        self.lbl_status.config(text=f"Copied script ({box_count} dialogue boxes in CSIF format) to clipboard")
+
+    on_copy_script_triple_enter = on_copy_script
+
+
+
+
+
+
+
+
+
+    def _reset_speaker_pin(self, notify: bool = False) -> None:
+        """Clear pinned speaker state and restore button visual styling."""
+        was_pinned = bool(getattr(self, "_is_speaker_pinned", False))
+        self._is_speaker_pinned = False
+        self._pinned_speaker_name = None
+        if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
+            t = self.theme
+            btn_bg = t.get("bg_panel", "#faf8fe")
+            ico_pin = self.get_icon("pin", (16, 16), dpi_aware=True)
+            pin_kw = {"bg": btn_bg, "relief": "flat"}
+            if ico_pin is not None:
+                pin_kw["image"] = ico_pin
+                pin_kw["compound"] = "none"
+                self.btn_pin_speaker._pa01_icon_ref = ico_pin
+                self.ico_pin = ico_pin
+            self.btn_pin_speaker.config(**pin_kw)
+        if notify and was_pinned:
+            self.show_toast("Speaker Unpinned")
+
+    def _on_toggle_pin_speaker(self) -> None:
+        """Toggle persistent speaker pinning (captures canonical speaker identity; U-02)."""
+        if self._is_speaker_pinned:
+            self._reset_speaker_pin(notify=True)
+            return
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+        if getattr(self, "is_box0_active", False):
+            captured = ""
+        elif 0 <= self.current_box_idx < len(self.current_doc.boxes):
+            captured = self.current_doc.boxes[self.current_box_idx].speaker
+        else:
+            captured = ""
+        self._is_speaker_pinned = True
+        self._pinned_speaker_name = captured
+        t = self.theme
+        if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
+            pin_bg = t["highlight_bg"]
+            ico_pin = self.get_icon("pin", (16, 16), dpi_aware=True)
+            pin_kw = {"bg": pin_bg, "relief": "sunken"}
+            if ico_pin is not None:
+                pin_kw["image"] = ico_pin
+                pin_kw["compound"] = "none"
+                self.btn_pin_speaker._pa01_icon_ref = ico_pin
+                self.ico_pin = ico_pin
+            self.btn_pin_speaker.config(**pin_kw)
+        disp = captured if captured else "(Narration)"
+        self.show_toast(f"📌 Speaker Pinned: '{disp}' locked for Next/Prev & New Dialogue Box")
+
+    def on_select_whole_story(self) -> None:
+        """Select whole story / all text across document."""
+        if self.var_continuous_view.get():
+            if self.current_doc:
+                if not self.var_select_box_mode.get():
+                    self.var_select_box_mode.set(True)
+                self._selected_boxes = set(range(len(self.current_doc.boxes)))
+                self._update_select_all_boxes_ui()
+                if hasattr(self, "_refresh_as_visible_selection_slots"):
+                    self._refresh_as_visible_selection_slots()
+                self.show_toast(f"Selected all {len(self.current_doc.boxes)} dialogue boxes")
+            elif hasattr(self, "txt_continuous") and self.txt_continuous.winfo_exists():
+                self.txt_continuous.focus_set()
+                self.txt_continuous.tag_add("sel", "1.0", "end-1c")
+                self.show_toast("Selected active story")
+        else:
+            if hasattr(self, "txt_dialogue"):
+                self.txt_dialogue.focus_set()
+                self.txt_dialogue.tag_add("sel", "1.0", "end-1c")
+                self.show_toast("Selected all text in current dialogue box")
+
+    def on_text_cut(self) -> None:
+        """Cut text in active editor to clipboard and commit immediately."""
+        target = self.txt_dialogue
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+        self._current_edit_source = "cut"
+        try:
+            target.event_generate("<<Cut>>")
+            self._commit_widget_edit(target)
+        except Exception:
+            pass
+        finally:
+            self._current_edit_source = "keyboard"
+
+    def on_text_copy(self) -> None:
+        """Copy text in active editor to clipboard."""
+        target = self.txt_dialogue
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+        try:
+            target.event_generate("<<Copy>>")
+        except Exception:
+            pass
+
+    def on_text_paste(self) -> None:
+        """Paste text in active editor with delimiter-awareness."""
+        target = self.txt_dialogue
+        idx = self.current_box_idx
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+        res = self._on_card_paste_caret(idx, target)
+        if res != "break":
+            try:
+                target.event_generate("<<Paste>>")
+            except Exception:
+                pass
+
+    def _push_undo(self, label: str = "Edit") -> None:
+        """Fallback hook for callers expecting _push_undo; structural handlers record typed deltas."""
+        pass
+
+    # -------------------------------------------------------------------------
+    # S2: Per-Document Dirty Contract Helpers
+    # -------------------------------------------------------------------------
+
+    def _mark_document_dirty(self, file_path: Optional[Union[str, Path]]) -> None:
+        """Flag-only dirty marker — ZERO Tk calls, ZERO dock/title rebuilds (Rule 13 / S2).
+
+        Mutates only open_documents[path]["dirty"] and self.is_dirty.
+        Safe to call from worker threads (BatchTranslateDialog.worker) provided ZERO Tk ops follow.
+        """
+        if not file_path:
+            return
+        p = Path(file_path).resolve()
+        if p in self.open_documents:
+            self.open_documents[p]["dirty"] = True
+        if self.current_file_path and Path(self.current_file_path).resolve() == p:
+            self.is_dirty = True
+
+    def _build_window_title(self) -> str:
+        """Build dynamic window title with filename, dirty *, and sanitized <=65-char Box 0 metadata (Q-12)."""
+        base = "Misora: Story Editor"
+        if not self.current_file_path:
+            return base
+        dirty_marker = "*" if self.is_dirty else ""
+        file_name = self.current_file_path.name
+        title = f"{base} - {file_name}{dirty_marker}"
+        doc = getattr(self, "current_doc", None)
+        if doc and callable(getattr(doc, "get_metadata", None)):
+            try:
+                meta = doc.get_metadata() or {}
+            except Exception:
+                meta = {}
+            ep_title = " ".join(str(meta.get("title", "") or "").split())
+            ep_sub = " ".join(str(meta.get("subtitle", "") or "").split())
+            if ep_title or ep_sub:
+                if ep_title and ep_sub:
+                    meta_str = f"{ep_title} ({ep_sub})"
+                elif ep_title:
+                    meta_str = ep_title
+                else:
+                    meta_str = ep_sub
+                if len(meta_str) > 65:
+                    meta_str = meta_str[:64] + "…"
+                title += f" — {meta_str}"
+        return title
+
+    def _dirty_state_changed(self) -> None:
+        """Pure UI synchronization: title *, Opened Files dock, undo/redo menu states (S2).
+
+        Mirrors self.is_dirty from open_documents[path]["dirty"] when the active document is cached.
+        When the active path is NOT in open_documents (e.g., test_34 synthetic tmp path), PRESERVES
+        the current self.is_dirty value unchanged.
+        Calls _refresh_opened_files_list() exactly once.
+        NEVER derives dirty state from undo_journal.is_clean() — that was the cross-file clobber bug.
+        """
+        if self.current_file_path:
+            p = Path(self.current_file_path).resolve()
+            if p in self.open_documents:
+                # Mirror from authoritative per-document entry
+                self.is_dirty = bool(self.open_documents[p].get("dirty", False))
+            # If NOT in open_documents: preserve self.is_dirty unchanged (do not reset to False)
+
+        try:
+            self.title(self._build_window_title())
+        except Exception:
+            pass
+
+        self._refresh_opened_files_list()
+        self._sync_edit_menu_states()
+
+    def _record_saved_checkpoint(self, file_path: Optional[Union[str, Path]],
+                                  doc: Optional[Any], plain_text: str = "") -> None:
+        """Record saved-state fingerprint for a document (S2 / Rule 13).
+
+        Story docs: SHA-256 of doc.to_v2_text(). Plain-text: SHA-256 of plain_text.
+        Called at: open_file() fresh load, open_file() reload_from_disk=True, on_save() primary success.
+        Never mutates dirty flags; purely stores a comparison baseline.
+        """
+        if not file_path:
+            return
+        key = str(Path(file_path).resolve())
+        try:
+            if doc is not None:
+                content = doc.to_v2_text()
+            else:
+                content = plain_text
+            self._saved_state_checkpoints[key] = hashlib.sha256(
+                content.encode("utf-8", errors="replace")
+            ).hexdigest()
+        except Exception as exc:
+            self._saved_state_checkpoints.pop(key, None)
+            if getattr(self, "logger", None):
+                self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
+
+    def _evaluate_checkpoints_for_op(self, op: Any) -> None:
+        """After undo/redo delta loop: compare live fingerprints to saved checkpoints (S2).
+
+        For each path touched by the op:
+        - If a checkpoint exists and the live fingerprint matches → mark clean.
+        - If no checkpoint exists → leave dirty as set by _mark_document_dirty (never clear speculatively).
+        """
+        touched: set = set()
+        for delta in op.deltas:
+            fp = getattr(delta, "file_path", None)
+            if fp:
+                try:
+                    touched.add(Path(fp).resolve())
+                except Exception:
+                    pass
+            elif hasattr(delta, "per_file"):
+                for item in delta.per_file:
+                    try:
+                        fpath_str = item[0]
+                        touched.add(Path(fpath_str).resolve())
+                    except Exception:
+                        pass
+        if self.current_file_path:
+            try:
+                touched.add(Path(self.current_file_path).resolve())
+            except Exception:
+                pass
+
+        for p in touched:
+            key = str(p)
+            entry = self.open_documents.get(p)
+            if entry is None and hasattr(self, "_find_open_doc_key"):
+                open_k = self._find_open_doc_key(p)
+                if open_k is not None:
+                    entry = self.open_documents.get(open_k)
+                    key = str(open_k)
+            if entry is not None:
+                if entry.get("stale_disk_diverged", False):
+                    entry["dirty"] = True
+                    if self.current_file_path:
+                        try:
+                            if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                                self.is_dirty = True
+                        except Exception:
+                            pass
+                    continue
+                saved_fp = self._saved_state_checkpoints.get(key)
+                if not isinstance(saved_fp, str) or not saved_fp:
+                    # Baseline absent or invalidated (e.g. failed checkpoint snapshot):
+                    # consult undo_journal revision when file has recorded journal history.
+                    journal = getattr(self, "undo_journal", None)
+                    if journal is not None and hasattr(journal, "_lock"):
+                        try:
+                            with journal._lock:
+                                j_state = journal._get_state(p)
+                                has_history = bool(j_state.undo_stack or j_state.redo_stack or j_state.saved_revision != 0)
+                                is_clean = (j_state.revision == j_state.saved_revision)
+                            if has_history:
+                                entry["dirty"] = not is_clean
+                                if self.current_file_path:
+                                    try:
+                                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                                            self.is_dirty = not is_clean
+                                    except Exception:
+                                        pass
+                        except Exception as exc:
+                            if getattr(self, "logger", None):
+                                self.logger.warning("Checkpoint", f"Fallback dirty evaluation failed for '{key}': {exc}")
+                    continue
+                try:
+                    doc = entry.get("doc")
+                    if doc is not None:
+                        live_content = doc.to_v2_text()
+                    else:
+                        live_content = entry.get("plain_text", "")
+                    live_fp = hashlib.sha256(live_content.encode("utf-8", errors="replace")).hexdigest()
+                except Exception as exc:
+                    if getattr(self, "logger", None):
+                        self.logger.warning("Checkpoint", f"Failed computing live checkpoint for '{key}': {exc}")
+                    continue
+
+                is_clean = (live_fp == saved_fp)
+                entry["dirty"] = not is_clean
+                if self.current_file_path:
+                    try:
+                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                            self.is_dirty = not is_clean
+                    except Exception:
+                        pass
+            elif self.current_file_path:
+                try:
+                    if Path(self.current_file_path).resolve() == p and hasattr(self, "undo_journal"):
+                        is_clean = self.undo_journal.is_clean(p)
+                        self.is_dirty = not is_clean
+                except Exception:
+                    pass
+
