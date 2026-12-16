@@ -141,6 +141,7 @@ try:
         scan_continuation_hazards,
     )
     from misora.core.mtl_engine import _call_with_supported_kwargs
+    from misora.core.mecab import MecabConfig, MecabRuntime
     from misora.core.mtl_plugins import OfflinePluginRuntime
     from misora.core.mtl_plugins.atlas_supervisor import RequestCancelledError
     from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
@@ -192,6 +193,7 @@ except ImportError:
         load_quick_launch_urls,
     )
     from core.mtl_engine import _call_with_supported_kwargs
+    from core.mecab import MecabConfig, MecabRuntime
     from core.mtl_plugins import OfflinePluginRuntime
     from core.mtl_plugins.atlas_supervisor import RequestCancelledError
     from core.continuation_box import (
@@ -518,6 +520,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.show_column_ruler: bool = False
         self.mtl_config: MTLConfig = MTLConfig()
         self._mtl_plugin_runtime: OfflinePluginRuntime = OfflinePluginRuntime()
+        self.mecab_config: MecabConfig = MecabConfig()
+        self._mecab_runtime: Optional[MecabRuntime] = MecabRuntime()
+        self._mecab_poll_job: Optional[str] = None
+        self._mecab_raw_text_gen: int = 0
+        self._mecab_raw_text_inflight: Optional[Any] = None
+        self._mecab_transform_trace_id: Optional[str] = None
+        self._mecab_last_surfaced_error: Optional[str] = None
         self._mtl_provider_rev: int = 0
         self._mtl_box_cancel_event: Optional[threading.Event] = None
         self._mtl_box_req_revs: Dict[int, int] = {}
@@ -1185,6 +1194,30 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 runtime.shutdown()
             except Exception:
                 pass
+        # Tear down render-only MeCab transform trace, RubyCanvasView, and runtime (DEC-26)
+        mecab_trace_id = vars(self).get("_mecab_transform_trace_id") if hasattr(self, "__dict__") else None
+        raw_transform_var = vars(self).get("var_raw_text_transform") if hasattr(self, "__dict__") else None
+        if mecab_trace_id is not None and raw_transform_var is not None:
+            try:
+                raw_transform_var.trace_remove("write", mecab_trace_id)
+            except Exception:
+                pass
+        if hasattr(self, "_mecab_transform_trace_id"):
+            self._mecab_transform_trace_id = None
+        raw_ruby = vars(self).get("raw_text_ruby_view") if hasattr(self, "__dict__") else None
+        if raw_ruby is not None:
+            try:
+                raw_ruby.destroy()
+            except Exception:
+                pass
+            self.raw_text_ruby_view = None
+        mecab_rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
+        if mecab_rt is not None:
+            try:
+                mecab_rt.shutdown()
+            except Exception:
+                pass
+            self._mecab_runtime = None
 
         # Sweep all pending Tk after jobs first (BUG-32)
         try:
@@ -1200,6 +1233,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             "_search_poll_job",
             "_mtl_poll_job",
             "_mtl_drawer_poll_id",
+            "_mecab_poll_job",
             "_xuat_index_poll_id",
             "_xuat_view_poll",
             "_toast_after_id",
@@ -1572,6 +1606,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     _rt = vars(self).get("_mtl_plugin_runtime") if hasattr(self, "__dict__") else None
                     if _rt is not None:
                         _rt.sync_from_config(self.mtl_config)
+                self.mecab_config = MecabConfig.from_dict(raw.get("mecab"))
+                _mecab_rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
+                if _mecab_rt is not None:
+                    _mecab_rt.sync_from_config(self.mecab_config)
                 self._ai_prompt_presets = load_ai_prompt_presets(
                     raw,
                     legacy_mtl=raw.get("mtl") if isinstance(raw.get("mtl"), dict) else None,
@@ -1678,7 +1716,82 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         pass
                 ev_map.clear()
 
-    def _save_user_prefs(self, silent: bool = False, *, mtl_config_override: Optional[MTLConfig] = None) -> bool:
+    def _schedule_mecab_poll(self) -> None:
+        """Arm the single on-demand MeCab completion poll chain only while work is pending."""
+        if getattr(self, "_destroyed", False):
+            return
+        if getattr(self, "_mecab_poll_job", None) is not None:
+            return
+        rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
+        if rt is None or not rt.has_pending_work():
+            return
+        try:
+            if hasattr(self, "winfo_exists") and self.winfo_exists():
+                self._mecab_poll_job = self.after(15, self._poll_mecab_queue)
+        except Exception:
+            self._mecab_poll_job = None
+
+    def _poll_mecab_queue(self) -> None:
+        """Drain completed render-only MeCab callbacks on the Tk UI thread."""
+        self._mecab_poll_job = None
+        if getattr(self, "_destroyed", False):
+            return
+        rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
+        if rt is None:
+            return
+        for callback, result in rt.drain_completed():
+            err = getattr(result, "error", None)
+            if err:
+                err_str = str(err)
+                if err_str != getattr(self, "_mecab_last_surfaced_error", None):
+                    self._mecab_last_surfaced_error = err_str
+                    if callable(getattr(self, "show_toast", None)):
+                        try:
+                            self.show_toast(f"MeCab: {err_str}", is_error=True)
+                        except Exception:
+                            pass
+                    if callable(getattr(self, "set_status", None)):
+                        try:
+                            self.set_status(f"MeCab: {err_str}", is_error=True)
+                        except Exception:
+                            pass
+            else:
+                self._mecab_last_surfaced_error = None
+            try:
+                callback(result)
+            except Exception:
+                pass
+        if rt.has_pending_work():
+            self._schedule_mecab_poll()
+
+    def _on_mecab_config_committed(self) -> None:
+        """Sync runtime and refresh all render-only MeCab surfaces after a committed config save."""
+        self._mecab_last_surfaced_error = None
+        rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
+        if rt is not None:
+            rt.sync_from_config(self.mecab_config)
+        refresh_raw = getattr(self, "_refresh_raw_text_panel", None)
+        if callable(refresh_raw):
+            try:
+                refresh_raw()
+            except Exception:
+                pass
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and not getattr(dual, "destroyed", False):
+            all_script = bool(getattr(getattr(self, "var_continuous_view", None), "get", lambda: False)())
+            if getattr(dual, "active", False) and all_script and hasattr(dual, "_sync_pool_cards"):
+                try:
+                    dual._sync_pool_cards()
+                except Exception:
+                    pass
+
+    def _save_user_prefs(
+        self,
+        silent: bool = False,
+        *,
+        mtl_config_override: Optional[MTLConfig] = None,
+        mecab_config_override: Optional[MecabConfig] = None,
+    ) -> bool:
         """Atomically persist current font, theme, path & MTL preferences to misora_config.json."""
         tmp_path: Optional[Path] = None
         try:
@@ -1716,6 +1829,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     mtl_config_override.to_dict(secure=True)
                     if mtl_config_override is not None
                     else (self.mtl_config.to_dict(secure=True) if hasattr(self, "mtl_config") else {})
+                ),
+                # Render-only MeCab furigana configuration (DEC-26; strictly isolated from "mtl")
+                "mecab": (
+                    mecab_config_override.to_dict()
+                    if mecab_config_override is not None
+                    else (self.mecab_config.to_dict() if hasattr(self, "mecab_config") else MecabConfig().to_dict())
                 ),
                 # PA-03 AI Prompt presets & Quick Launch URLs (strictly separate from MTLConfig.llm_system_prompt)
                 "ai_prompt_presets": copy.deepcopy(getattr(self, "_ai_prompt_presets", default_preset_store())),

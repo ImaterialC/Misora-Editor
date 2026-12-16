@@ -97,7 +97,18 @@ def unregister_raw_text_transform(name: str) -> None:
 
 
 def _mecab_transform(text: str, context: Dict[str, Any]) -> str:
-    """Render Japanese text with MeCab when installed; return ordinary text otherwise."""
+    """Render Japanese text with MeCab when installed; return ordinary text otherwise.
+
+    When 'mecab_runtime' is present in context (UI callers), performs O(1) cache lookup
+    only and never invokes synchronous importlib.import_module('MeCab') on the UI thread.
+    """
+    if isinstance(context, dict) and "mecab_runtime" in context:
+        runtime = context.get("mecab_runtime")
+        if runtime is not None and callable(getattr(runtime, "get_cached", None)):
+            cached = runtime.get_cached(text)
+            if cached is not None and getattr(cached, "error", None) is None:
+                return str(cached.inline_text)
+        return text
     try:
         mecab = importlib.import_module("MeCab")
         tagger = mecab.Tagger("-Owakati")

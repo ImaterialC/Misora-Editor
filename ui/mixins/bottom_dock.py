@@ -5,6 +5,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 from pathlib import Path
 from typing import Any
+import weakref
 
 from core.raw_text_snapshot import (
     build_restore_snapshot,
@@ -14,6 +15,7 @@ from core.raw_text_snapshot import (
 )
 from core.undo_journal import BoxSnapshotReplaceDelta
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.ruby_view import RubyCanvasView
 from ui.theme_utils import HEX_COLOR_RE, best_contrast_fg, wcag_relative_luminance
 
 
@@ -265,10 +267,32 @@ class BottomDockMixin:
             bd=0, relief="flat", exportselection=False,
         )
         raw_text_scroll = ttk.Scrollbar(self.raw_text_body, orient="vertical", command=self.txt_raw_text.yview)
+        self._raw_text_scroll = raw_text_scroll
         self.txt_raw_text.configure(yscrollcommand=raw_text_scroll.set)
         self.txt_raw_text.pack(side="left", fill="both", expand=True)
         raw_text_scroll.pack(side="right", fill="y")
+
+        _app_ref = weakref.ref(self)
+
+        def _copy_raw_ruby(txt: str, _ref=_app_ref) -> None:
+            host = _ref()
+            if host is not None and callable(getattr(host, "safe_clipboard_set", None)):
+                host.safe_clipboard_set(txt)
+
+        self.raw_text_ruby_view = RubyCanvasView(
+            self.raw_text_body,
+            copy_callback=_copy_raw_ruby,
+            bg=readonly_bg,
+            fg=readonly_fg,
+            ruby_fg=t["fg_muted"],
+            select_bg=t["highlight_bg"],
+            select_fg=_legacy_best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff"),
+            border_col=t["border"],
+            base_font_spec=d_font_tuple,
+        )
         self._raw_text_current_original = None
+        self._mecab_raw_text_gen = 0
+        self._mecab_raw_text_inflight = None
 
         # The controller starts after AUDIT-007 session restore, never per-file.
         self.tab_debug_console_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
@@ -297,6 +321,9 @@ class BottomDockMixin:
             delay_ms=350,
         )
         self.var_raw_text_transform = tk.StringVar(self, value="Original")
+        self._mecab_transform_trace_id = self.var_raw_text_transform.trace_add(
+            "write", self._on_raw_text_transform_var_changed
+        )
         self.btn_raw_text_mecab = tk.Button(
             self.bottom_tab_bar,
             text="MeCab",
@@ -341,14 +368,39 @@ class BottomDockMixin:
         self._sync_raw_text_mecab_button()
         self._sync_bottom_dock_right_controls()
 
+    def _on_raw_text_transform_var_changed(self, *_args: Any) -> None:
+        """Unified single trace for var_raw_text_transform changes (toggle button or programmatic .set())."""
+        if getattr(self, "_destroyed", False):
+            return
+        var = getattr(self, "var_raw_text_transform", None)
+        is_mecab = str(var.get() if var is not None else "Original").strip().lower() == "mecab"
+        self._mecab_last_surfaced_error = None
+        runtime = getattr(self, "_mecab_runtime", None)
+        if not is_mecab:
+            self._mecab_raw_text_inflight = None
+            self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+            if runtime is not None and callable(getattr(runtime, "stop_worker", None)):
+                try:
+                    runtime.stop_worker(reason="MeCab disabled")
+                except Exception:
+                    pass
+        self._sync_raw_text_mecab_button()
+        self._refresh_raw_text_panel()
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and not getattr(dual, "destroyed", False):
+            all_script = bool(getattr(getattr(self, "var_continuous_view", None), "get", lambda: False)())
+            if getattr(dual, "active", False) and all_script and hasattr(dual, "_sync_pool_cards"):
+                dual._sync_pool_cards()
+
     def _toggle_raw_text_mecab(self) -> None:
         """Toggle render-only MeCab transform between OFF ('Original') and ON ('MeCab')."""
         var = getattr(self, "var_raw_text_transform", None)
         if var is not None:
             current = str(var.get() or "Original").strip().lower()
             var.set("Original" if current == "mecab" else "MeCab")
-        self._sync_raw_text_mecab_button()
-        self._refresh_raw_text_panel()
+        if getattr(self, "_mecab_transform_trace_id", None) is None:
+            self._sync_raw_text_mecab_button()
+            self._refresh_raw_text_panel()
 
     def _sync_raw_text_mecab_button(self) -> None:
         """Sync MeCab toggle button styling and tooltip with var_raw_text_transform."""
@@ -382,9 +434,9 @@ class BottomDockMixin:
         tooltip = getattr(btn, "_tooltip", None) or getattr(self, "_raw_text_mecab_tooltip", None)
         if tooltip is not None and hasattr(tooltip, "set_text"):
             tooltip.set_text(
-                "MeCab — Render-only Japanese word spacing is ON (click to disable)"
+                "MeCab — Render-only Japanese furigana / tokenization is ON (click to disable)"
                 if is_on else
-                "MeCab — Toggle render-only Japanese word spacing (currently OFF)"
+                "MeCab — Toggle render-only Japanese furigana / tokenization (currently OFF)"
             )
 
     def _sync_bottom_dock_right_controls(self) -> None:
@@ -501,8 +553,20 @@ class BottomDockMixin:
                         selectforeground=legacy_best(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
                     )
                     get_font = getattr(self, "_get_dialogue_font_tuple", None)
+                    font_spec = get_font(getattr(self, "dialogue_font_size", 10)) if callable(get_font) else raw_text.cget("font")
                     if callable(get_font):
-                        raw_text.configure(font=get_font(getattr(self, "dialogue_font_size", 10)))
+                        raw_text.configure(font=font_spec)
+                    ruby_view = getattr(self, "raw_text_ruby_view", None)
+                    if ruby_view is not None and ruby_view.winfo_exists():
+                        ruby_view.apply_theme(
+                            bg=readonly_bg,
+                            fg=legacy_best(readonly_bg, theme["fg_text"], "#ffffff"),
+                            ruby_fg=theme["fg_muted"],
+                            select_bg=theme["highlight_bg"],
+                            select_fg=legacy_best(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
+                            border_col=theme["border"],
+                            base_font_spec=font_spec,
+                        )
             except Exception:
                 pass
 
@@ -644,6 +708,8 @@ class BottomDockMixin:
             sync_right = getattr(self, "_sync_bottom_dock_right_controls", None)
             if callable(sync_right):
                 sync_right()
+            if not collapsed and getattr(self, "_bottom_tab", "raw") == "raw_text":
+                self._refresh_raw_text_panel()
         except Exception:
             self._bottom_dock_collapsed = not collapsed
 
@@ -672,6 +738,62 @@ class BottomDockMixin:
             return None
         return original_for_current_index(snapshot, self.current_doc, int(getattr(self, "current_box_idx", -1)))
 
+    def _set_raw_text_body_mode(self, mode: str) -> None:
+        """Switch Raw Text body safely between 'text' (txt_raw_text) and 'ruby' (RubyCanvasView)."""
+        txt = getattr(self, "txt_raw_text", None)
+        scroll = getattr(self, "_raw_text_scroll", None)
+        ruby = getattr(self, "raw_text_ruby_view", None)
+        try:
+            if mode == "ruby" and ruby is not None and ruby.winfo_exists():
+                if txt is not None and txt.winfo_exists() and txt.winfo_manager() == "pack":
+                    txt.pack_forget()
+                if scroll is not None and scroll.winfo_exists() and scroll.winfo_manager() == "pack":
+                    scroll.pack_forget()
+                if ruby.winfo_manager() != "pack":
+                    ruby.pack(fill="both", expand=True)
+            else:
+                if ruby is not None and ruby.winfo_exists() and ruby.winfo_manager() == "pack":
+                    ruby.pack_forget()
+                if txt is not None and txt.winfo_exists() and txt.winfo_manager() != "pack":
+                    txt.pack(side="left", fill="both", expand=True)
+                if scroll is not None and scroll.winfo_exists() and scroll.winfo_manager() != "pack":
+                    scroll.pack(side="right", fill="y")
+        except Exception:
+            pass
+
+    def _apply_raw_text_ruby_theme(self) -> None:
+        ruby = getattr(self, "raw_text_ruby_view", None)
+        if ruby is None:
+            return
+        try:
+            if not ruby.winfo_exists():
+                return
+            theme = getattr(self, "theme", {}) or {}
+            legacy_best = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+            readonly_bg = _compute_readonly_tint(theme.get("bg_editor", "#faf8fe"))
+            fg = legacy_best(readonly_bg, theme.get("fg_text", "#221833"), "#ffffff")
+            sel_bg = theme.get("highlight_bg", "#e8dbfa")
+            sel_fg = legacy_best(sel_bg, theme.get("fg_text", "#221833"), "#ffffff")
+            raw_txt = getattr(self, "txt_raw_text", None)
+            get_font = getattr(self, "_get_dialogue_font_tuple", None)
+            if callable(get_font):
+                font_spec = get_font(getattr(self, "dialogue_font_size", 10))
+            elif raw_txt is not None and raw_txt.winfo_exists():
+                font_spec = raw_txt.cget("font")
+            else:
+                font_spec = ("Segoe UI", 11)
+            ruby.apply_theme(
+                bg=readonly_bg,
+                fg=fg,
+                ruby_fg=theme.get("fg_muted", fg),
+                select_bg=sel_bg,
+                select_fg=sel_fg,
+                border_col=theme.get("border", "#d4c4ec"),
+                base_font_spec=font_spec,
+            )
+        except Exception:
+            pass
+
     def _refresh_raw_text_panel(self) -> None:
         widget = getattr(self, "txt_raw_text", None)
         if widget is None:
@@ -683,7 +805,17 @@ class BottomDockMixin:
             return
         original = self._current_raw_text_original()
         self._raw_text_current_original = original
-        if getattr(self, "is_box0_active", False):
+        runtime = getattr(self, "_mecab_runtime", None)
+        transform = str(
+            getattr(self, "var_raw_text_transform", None).get()
+            if getattr(self, "var_raw_text_transform", None) is not None else "Original"
+        )
+        is_mecab = transform.strip().lower() == "mecab"
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+        raw_source_text = ""
+        cached = None
+
+        if is_box0:
             title_text = "Raw Text — Meta (Box 0)"
             text = "Meta (Box 0) is metadata, not a dialogue box. Restore is disabled."
         elif original is None:
@@ -692,18 +824,21 @@ class BottomDockMixin:
         else:
             actor_name = str(getattr(original, "speaker", "") or "").strip() or "(Narration)"
             title_text = f"Raw Text — Original · Actor: {actor_name}"
+            raw_source_text = format_snapshot_clean_text(original)
             context = {
                 "file_path": str(getattr(self, "current_file_path", "") or ""),
                 "box_index": int(getattr(self, "current_box_idx", -1)),
                 "speaker": original.speaker,
                 "voice_cue": original.voice_cue,
+                "mecab_runtime": runtime,
             }
-            transform = str(getattr(self, "var_raw_text_transform", None).get()
-                            if getattr(self, "var_raw_text_transform", None) is not None else "Original")
-            display = format_snapshot_clean_text(original)
+            display = raw_source_text
+            if is_mecab and runtime is not None and callable(getattr(runtime, "get_cached", None)):
+                cached = runtime.get_cached(raw_source_text)
             if transform.strip().lower() != "original":
                 display = transform_raw_text(display, context=context, transform=transform)
             text = display
+
         lbl_title = getattr(self, "lbl_raw_text_title", None)
         if lbl_title is not None:
             try:
@@ -718,6 +853,124 @@ class BottomDockMixin:
             widget.configure(state="disabled")
         except Exception:
             pass
+
+        # Display-mode & fallback transitions (guarantee zero stale Ruby on miss/error/Box0/Wakati)
+        ruby_view = getattr(self, "raw_text_ruby_view", None)
+        cfg = runtime.config if runtime is not None else None
+        want_ruby = bool(
+            is_mecab
+            and cfg is not None
+            and cfg.render_style == "ruby"
+            and cfg.reading_target != "wakati"
+        )
+        if not is_box0 and original is not None and is_mecab and cached is not None and getattr(cached, "error", None) is None:
+            self._mecab_raw_text_inflight = None
+            self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+            if want_ruby and getattr(cached, "reading_target", "") != "wakati" and ruby_view is not None:
+                self._apply_raw_text_ruby_theme()
+                ruby_view.set_tokens(cached.tokens)
+                self._set_raw_text_body_mode("ruby")
+            else:
+                self._set_raw_text_body_mode("text")
+        else:
+            self._set_raw_text_body_mode("text")
+            if is_box0 or original is None or not is_mecab:
+                self._mecab_raw_text_inflight = None
+                self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+                if ruby_view is not None:
+                    ruby_view.clear()
+            else:
+                dual = getattr(self, "_dual_view_controller", None)
+                dual_active = bool(dual is not None and getattr(dual, "active", False))
+                raw_tab_visible = (
+                    getattr(self, "_bottom_tab", "raw") == "raw_text"
+                    and not getattr(self, "_bottom_dock_collapsed", False)
+                    and not dual_active
+                )
+                if runtime is not None and raw_tab_visible and raw_source_text:
+                    expected_doc = getattr(self, "current_doc", None)
+                    expected_box_idx = int(getattr(self, "current_box_idx", -1))
+                    dispatch_epoch = getattr(runtime, "dispatch_epoch", runtime.config_epoch)
+                    req_key = (
+                        raw_source_text,
+                        runtime.config_signature,
+                        dispatch_epoch,
+                        id(expected_doc),
+                        expected_box_idx,
+                    )
+                    if getattr(self, "_mecab_raw_text_inflight", None) != req_key:
+                        self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+                        gen = self._mecab_raw_text_gen
+                        self._mecab_raw_text_inflight = req_key
+                        epoch = runtime.config_epoch
+                        app_ref = weakref.ref(self)
+
+                        def _on_raw_mecab_done(result: Any) -> None:
+                            app = app_ref()
+                            if app is None or getattr(app, "_destroyed", False):
+                                return
+                            rt = getattr(app, "_mecab_runtime", None)
+                            if rt is None:
+                                return
+                            if getattr(app, "_mecab_raw_text_gen", 0) != gen:
+                                return
+                            if getattr(app, "_mecab_raw_text_inflight", None) == req_key:
+                                app._mecab_raw_text_inflight = None
+                            if rt.config_epoch != epoch:
+                                return
+                            if getattr(app, "current_doc", None) is not expected_doc:
+                                return
+                            if int(getattr(app, "current_box_idx", -1)) != expected_box_idx:
+                                return
+                            if getattr(app, "is_box0_active", False):
+                                return
+                            cur_tr = str(
+                                getattr(app, "var_raw_text_transform", None).get()
+                                if getattr(app, "var_raw_text_transform", None) is not None else "Original"
+                            )
+                            if cur_tr.strip().lower() != "mecab":
+                                return
+                            cur_dual = getattr(app, "_dual_view_controller", None)
+                            if (
+                                getattr(app, "_bottom_tab", "raw") != "raw_text"
+                                or getattr(app, "_bottom_dock_collapsed", False)
+                                or bool(cur_dual is not None and getattr(cur_dual, "active", False))
+                            ):
+                                return
+                            if getattr(result, "error", None):
+                                app._set_raw_text_body_mode("text")
+                                return
+                            txt_w = getattr(app, "txt_raw_text", None)
+                            if txt_w is not None and txt_w.winfo_exists():
+                                try:
+                                    txt_w.configure(state="normal")
+                                    txt_w.delete("1.0", "end")
+                                    txt_w.insert("1.0", result.inline_text)
+                                    txt_w.configure(state="disabled")
+                                except Exception:
+                                    pass
+                            rv = getattr(app, "raw_text_ruby_view", None)
+                            cur_cfg = rt.config
+                            if (
+                                cur_cfg.render_style == "ruby"
+                                and getattr(result, "reading_target", "") != "wakati"
+                                and rv is not None
+                                and rv.winfo_exists()
+                            ):
+                                app._apply_raw_text_ruby_theme()
+                                rv.set_tokens(result.tokens)
+                                app._set_raw_text_body_mode("ruby")
+                            else:
+                                app._set_raw_text_body_mode("text")
+
+                        runtime.request_async("raw_text", raw_source_text, _on_raw_mecab_done)
+                        sched = getattr(self, "_schedule_mecab_poll", None)
+                        if callable(sched):
+                            sched()
+                else:
+                    self._mecab_raw_text_inflight = None
+                    self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+
         button = getattr(self, "btn_restore_dialogue_box", None)
         if button is not None:
             enabled = original is not None and not bool(getattr(self, "is_box0_active", False))
