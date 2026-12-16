@@ -31,6 +31,7 @@ from core.mecab import (
     RENDER_STYLE_LABELS,
     RENDER_STYLES,
     MecabConfig,
+    canonical_mecab_identity,
     detect_python_backend,
 )
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
@@ -75,6 +76,11 @@ def _run_mecab_test_worker(
         result_queue.put_nowait((bool(ok), str(msg)))
     except Exception:
         pass
+
+
+def _committed_mecab_config(app: Any) -> MecabConfig:
+    committed = getattr(app, "mecab_config", None) if app is not None else None
+    return committed if isinstance(committed, MecabConfig) else MecabConfig()
 
 
 def _default_prefs() -> dict[str, Any]:
@@ -1098,9 +1104,7 @@ class OptionsSettingsModal:
         if app is None:
             return
         theme = app.theme
-        committed = getattr(app, "mecab_config", None)
-        if not isinstance(committed, MecabConfig):
-            committed = MecabConfig()
+        committed = _committed_mecab_config(app)
 
         frame = ttk.LabelFrame(body, text="MeCab Furigana (Render-Only)", padding=(8, 6))
         frame.pack(fill="x", pady=(10, 6))
@@ -1367,9 +1371,7 @@ class OptionsSettingsModal:
         app = getattr(self, "app", None)
         if app is None or not self._mecab_vars:
             return False
-        committed = getattr(app, "mecab_config", None)
-        if not isinstance(committed, MecabConfig):
-            committed = MecabConfig()
+        committed = _committed_mecab_config(app)
         return self._build_mecab_candidate_config().to_dict() == committed.to_dict()
 
     def _sync_mecab_controls_state(self) -> None:
@@ -1386,10 +1388,7 @@ class OptionsSettingsModal:
 
         test_btn = self._mecab_test_btn
         if test_btn is not None:
-            app = getattr(self, "app", None)
-            committed = getattr(app, "mecab_config", None) if app is not None else None
-            if not isinstance(committed, MecabConfig):
-                committed = MecabConfig()
+            committed = _committed_mecab_config(getattr(self, "app", None))
             matches = self._mecab_draft_matches_committed()
             if matches and self._mecab_hold_active:
                 self._set_mecab_spawn_hold(False)
@@ -1410,12 +1409,26 @@ class OptionsSettingsModal:
         if self._closing or self._mecab_suppress_draft_traces or not self._mecab_vars:
             return
         self._cancel_mecab_test()
+        committed = _committed_mecab_config(getattr(self, "app", None))
+        draft_exe = str(self._mecab_vars["exe_path"].get() or "").strip()
+        draft_dic = str(self._mecab_vars["dic_dir"].get() or "").strip()
+        draft_identity = canonical_mecab_identity(draft_exe, draft_dic)
+        matches_committed_paths = (
+            draft_exe == committed.exe_path.strip()
+            and draft_dic == committed.dic_dir.strip()
+        )
+        restored_trust = bool(
+            committed.is_exe_trusted
+            and matches_committed_paths
+            and draft_identity
+            and draft_identity == committed.trusted_identity
+        )
         self._mecab_suppress_draft_traces = True
         try:
-            self._mecab_vars["trusted"].set(False)
+            self._mecab_vars["trusted"].set(restored_trust)
         finally:
             self._mecab_suppress_draft_traces = False
-        if self._mecab_draft_matches_committed():
+        if matches_committed_paths or self._mecab_draft_matches_committed():
             self._set_mecab_spawn_hold(False)
             self._sync_mecab_controls_state()
             self._set_mecab_status("", role="fg_muted")

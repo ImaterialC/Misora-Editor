@@ -15,6 +15,7 @@ import weakref
 from unittest.mock import Mock, patch
 
 from core.mecab.config import MecabConfig, MecabResult, MecabToken, canonical_mecab_identity
+from core.mecab.config import BACKEND_MODE_LABELS, READING_TARGET_LABELS, RENDER_STYLE_LABELS
 from core.mecab.formatter import (
     MAX_CHUNK_BYTES,
     convert_reading,
@@ -103,6 +104,65 @@ class _FakeWorker:
 
 
 class TestMecabConfig(unittest.TestCase):
+    class _ValueVar:
+        def __init__(self, value):
+            self.value = value
+
+        def get(self):
+            return self.value
+
+        def set(self, value):
+            self.value = value
+
+    class _Widget:
+        def __init__(self):
+            self.options = {}
+
+        def winfo_exists(self):
+            return True
+
+        def configure(self, **kwargs):
+            self.options.update(kwargs)
+
+    def _make_options_modal(self, committed):
+        from ui.dialogs.options_modal import OptionsSettingsModal
+
+        app = type("App", (), {})()
+        app.mecab_config = committed
+        modal = type("Modal", (), {})()
+        modal._closing = False
+        modal.app = app
+        modal._mecab_vars = {
+            "backend": self._ValueVar(BACKEND_MODE_LABELS[committed.backend]),
+            "render_style": self._ValueVar(RENDER_STYLE_LABELS[committed.render_style]),
+            "reading_target": self._ValueVar(READING_TARGET_LABELS[committed.reading_target]),
+            "exe_path": self._ValueVar(committed.exe_path),
+            "dic_dir": self._ValueVar(committed.dic_dir),
+            "trusted": self._ValueVar(committed.is_exe_trusted),
+        }
+        modal._mecab_suppress_draft_traces = False
+        modal._mecab_hold_active = False
+        modal._mecab_hold_token = object()
+        modal._mecab_test_running = False
+        modal._mecab_trust_cb = self._Widget()
+        modal._mecab_test_btn = self._Widget()
+        modal._mecab_status_label = self._Widget()
+        modal._cancel_mecab_test = Mock()
+
+        def set_status(text, **_kwargs):
+            modal._mecab_status_label.configure(text=text)
+
+        modal._set_mecab_status = Mock(side_effect=set_status)
+
+        def set_spawn_hold(held, **_kwargs):
+            modal._mecab_hold_active = held
+
+        modal._set_mecab_spawn_hold = Mock(side_effect=set_spawn_hold)
+        modal._build_mecab_candidate_config = lambda: OptionsSettingsModal._build_mecab_candidate_config(modal)
+        modal._mecab_draft_matches_committed = lambda: OptionsSettingsModal._mecab_draft_matches_committed(modal)
+        modal._sync_mecab_controls_state = lambda: OptionsSettingsModal._sync_mecab_controls_state(modal)
+        return OptionsSettingsModal, modal
+
     def test_total_deserialization_and_enum_type_guards(self):
         for bad in (None, [], "bad", 3, {"backend": [], "exe_path": 7, "dic_dir": {},
                                               "trusted": "yes", "trusted_identity": 4,
@@ -206,10 +266,11 @@ class TestMecabConfig(unittest.TestCase):
             events.append(("release", held))
             real_hold(token, held)
         modal._set_mecab_spawn_hold = release
-        modal._on_mecab_config_committed = Mock()
+        app._on_mecab_config_committed = Mock(side_effect=lambda: events.append(("committed", None)))
         try:
             self.assertTrue(OptionsSettingsModal._save_mecab_settings(modal))
-            self.assertEqual([event[0] for event in events], ["sync", "release"])
+            self.assertEqual([event[0] for event in events], ["sync", "release", "committed"])
+            app._on_mecab_config_committed.assert_called_once()
             self.assertIs(app.mecab_config, committed)
             runtime.require_exe_consent()
             meta = MecabProbeMetadata("utf-8", "dic", ("dic",))
@@ -221,6 +282,91 @@ class TestMecabConfig(unittest.TestCase):
             self.assertIn("OK (mecab_exe", message)
         finally:
             runtime.shutdown()
+
+    def test_options_path_draft_revert_restores_saved_trust_and_releases_hold(self):
+        from ui.dialogs.options_modal import OptionsSettingsModal
+
+        committed = MecabConfig(
+            backend="mecab_exe", exe_path="C:\\MeCab\\mecab.exe",
+            dic_dir="C:\\MeCab\\dic", trusted=True,
+        )
+        committed.trusted_identity = committed.current_identity
+        for key, changed_value in (("exe_path", "C:\\MeCab\\other.exe"),
+                                   ("dic_dir", "C:\\MeCab\\other-dic")):
+            with self.subTest(changed_path=key):
+                _modal_class, modal = self._make_options_modal(committed)
+                variable = modal._mecab_vars[key]
+                variable.set(changed_value)
+                OptionsSettingsModal._on_mecab_path_draft_edited(modal)
+                self.assertFalse(modal._mecab_vars["trusted"].get())
+                self.assertTrue(modal._mecab_hold_active)
+                self.assertEqual(modal._mecab_test_btn.options["state"], "disabled")
+                self.assertEqual(
+                    modal._set_mecab_status.call_args.args[0],
+                    "Path changed — confirm trust and click Save MeCab Settings.",
+                )
+
+                variable.set(getattr(committed, key))
+                OptionsSettingsModal._on_mecab_path_draft_edited(modal)
+                self.assertTrue(modal._mecab_vars["trusted"].get())
+                self.assertFalse(modal._mecab_hold_active)
+                modal._set_mecab_spawn_hold.assert_any_call(False)
+                self.assertEqual(modal._mecab_status_label.options.get("text", ""), "")
+                self.assertEqual(modal._mecab_test_btn.options["state"], "normal")
+
+    def test_options_path_draft_edits_fail_closed_for_trust(self):
+        from ui.dialogs.options_modal import OptionsSettingsModal
+
+        trusted = MecabConfig(backend="mecab_exe", exe_path="C:\\MeCab\\mecab.exe", trusted=True)
+        trusted.trusted_identity = trusted.current_identity
+        for key, changed_value in (("exe_path", "C:\\MeCab\\other.exe"),
+                                   ("dic_dir", "C:\\MeCab\\other-dic")):
+            with self.subTest(committed_trusted=True, changed_path=key):
+                _modal_class, modal = self._make_options_modal(trusted)
+                modal._mecab_vars[key].set(changed_value)
+                OptionsSettingsModal._on_mecab_path_draft_edited(modal)
+                self.assertFalse(modal._mecab_vars["trusted"].get())
+                self.assertTrue(modal._mecab_hold_active)
+
+        untrusted = MecabConfig(backend="mecab_exe", exe_path="C:\\MeCab\\mecab.exe")
+        _modal_class, modal = self._make_options_modal(untrusted)
+        modal._mecab_vars["trusted"].set(True)  # Unsaved checkbox state cannot create S1 consent.
+        modal._mecab_vars["exe_path"].set("C:\\MeCab\\other.exe")
+        OptionsSettingsModal._on_mecab_path_draft_edited(modal)
+        self.assertFalse(modal._mecab_vars["trusted"].get())
+        modal._mecab_vars["exe_path"].set(untrusted.exe_path)
+        OptionsSettingsModal._on_mecab_path_draft_edited(modal)
+        self.assertFalse(modal._mecab_vars["trusted"].get())
+        self.assertFalse(modal._mecab_hold_active)
+        self.assertEqual(modal._mecab_test_btn.options["state"], "disabled")
+
+    def test_options_path_revert_releases_path_hold_but_preserves_other_option_edit(self):
+        from ui.dialogs.options_modal import OptionsSettingsModal
+
+        committed = MecabConfig(
+            backend="mecab_exe", exe_path="C:\\MeCab\\mecab.exe", trusted=True,
+        )
+        committed.trusted_identity = committed.current_identity
+        _modal_class, modal = self._make_options_modal(committed)
+        modal._mecab_vars["backend"].set(BACKEND_MODE_LABELS["python"])
+        OptionsSettingsModal._on_mecab_option_draft_changed(modal)
+        self.assertEqual(modal._mecab_test_btn.options["state"], "disabled")
+
+        modal._mecab_vars["exe_path"].set("C:\\MeCab\\other.exe")
+        OptionsSettingsModal._on_mecab_path_draft_edited(modal)
+        self.assertTrue(modal._mecab_hold_active)
+        self.assertEqual(modal._mecab_test_btn.options["state"], "disabled")
+
+        modal._mecab_vars["exe_path"].set(committed.exe_path)
+        OptionsSettingsModal._on_mecab_path_draft_edited(modal)
+        self.assertFalse(modal._mecab_hold_active)
+        modal._set_mecab_spawn_hold.assert_any_call(False)
+        self.assertEqual(modal._mecab_status_label.options.get("text", ""), "")
+        self.assertEqual(modal._mecab_test_btn.options["state"], "disabled")
+
+        modal._mecab_vars["backend"].set(BACKEND_MODE_LABELS[committed.backend])
+        OptionsSettingsModal._on_mecab_option_draft_changed(modal)
+        self.assertEqual(modal._mecab_test_btn.options["state"], "normal")
 
     def test_cache_key_isolates_backend_executable_dictionary_charset_and_target(self):
         runtime = MecabRuntime(MecabConfig(backend="python"))
