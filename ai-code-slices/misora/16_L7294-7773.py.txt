@@ -1,0 +1,480 @@
+    def _on_size_dropdown_clicked(self) -> None:
+        """Show dropdown menu for selecting font size scaling tags."""
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(label="Small (80%)", command=lambda: self.on_insert_font_size("80%"))
+        menu.add_command(label="Normal (100% / Reset)", command=lambda: self.on_insert_font_size(None))
+        menu.add_command(label="Large (130%)", command=lambda: self.on_insert_font_size("130%"))
+        menu.add_command(label="Extra Large / Roar (160%)", command=lambda: self.on_insert_font_size("160%"))
+        menu.add_command(label="Huge (200%)", command=lambda: self.on_insert_font_size("200%"))
+        try:
+            x = self.winfo_pointerx()
+            y = self.winfo_pointery()
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
+
+    def on_insert_font_size(self, size_val: Optional[str]) -> None:
+        """Insert font size tags (<size=...>...</size>) around selection or at caret."""
+        if not getattr(self, "is_box0_active", False) and self.current_doc and self.is_box_locked(self.current_box_idx):
+            self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
+            return
+
+        if self.var_continuous_view.get() and self.current_doc:
+            self.var_continuous_view.set(False)
+            self._on_toggle_continuous_view()
+
+        target = self.txt_dialogue
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+
+        if size_val:
+            open_t = f"<size={size_val}>"
+            close_t = "</size>"
+            try:
+                sel_first = target.index("sel.first")
+                sel_last = target.index("sel.last")
+                sel_txt = target.get(sel_first, sel_last)
+                target.delete(sel_first, sel_last)
+                target.insert(sel_first, f"{open_t}{sel_txt}{close_t}")
+            except tk.TclError:
+                target.insert(tk.INSERT, f"{open_t}{close_t}")
+                target.mark_set(tk.INSERT, f"{tk.INSERT} - {len(close_t)}c")
+        else:
+            target.insert(tk.INSERT, "</size>")
+
+        target.focus_set()
+        self._commit_widget_edit(target)
+
+    # -------------------------------------------------------------------------
+    # S10 Virtualized All Script Card Pool (U-15, U-17, U-20, U-04) & Quick Edit (U-03)
+    # -------------------------------------------------------------------------
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    def _highlight_dialogue_matches(self, explicit_span: Optional[Tuple[int, int]] = None) -> None:
+        """Highlight active search keyword spans inside the single-box dialogue editor."""
+        if self.var_preview_compiled.get():
+            return
+
+        self.txt_dialogue.tag_remove("search_hit", "1.0", tk.END)
+
+        if explicit_span is not None:
+            s, e = explicit_span
+            if e > s:
+                start_idx = f"1.0 + {s}c"
+                end_idx = f"1.0 + {e}c"
+                self.txt_dialogue.tag_add("search_hit", start_idx, end_idx)
+                self.txt_dialogue.see(start_idx)
+                return
+
+        if not self.active_search_options or not self.active_search_options.query.strip():
+            return
+
+        text = self.txt_dialogue.get("1.0", "end-1c")
+        if not text:
+            return
+
+        try:
+            matcher = self.search_engine._compile_matcher(self.active_search_options)
+            matches = matcher(text)
+            for s, e, _ in matches:
+                if e > s:
+                    self.txt_dialogue.tag_add("search_hit", f"1.0 + {s}c", f"1.0 + {e}c")
+            if matches:
+                self.txt_dialogue.see(f"1.0 + {matches[0][0]}c")
+        except Exception:
+            pass
+
+
+    def _rebuild_quick_edit_widgets(self, box: Optional[Box], box_idx: Optional[int]) -> None:
+        """Show/hide unified single-box Quick Edit surface with idempotent pack geometry (Q-22)."""
+        if not hasattr(self, "txt_quick_edit") or not self.txt_quick_edit.winfo_exists():
+            return
+
+        if not self.current_doc:
+            for w in (self.txt_quick_edit, self.qe_scroll_x, self.qe_scroll_y):
+                if self._is_widget_packed(w):
+                    w.pack_forget()
+            self.lbl_qe_title.config(text="Quick Edit — No Story Document")
+            self.lbl_qe_segs_badge.config(text="")
+            self.lbl_qe_placeholder.config(text="Open a story bundle or v2 script to use Quick Edit.")
+            if not self._is_widget_packed(self.lbl_qe_placeholder):
+                self.lbl_qe_placeholder.pack(fill="both", expand=True)
+            self._qe_seg_widgets = []
+            self._qe_session = None
+            self._qe_stale = False
+            self._clear_widget_owners("quick_edit")
+            return
+
+        if getattr(self, "is_box0_active", False) or box is None or box_idx is None:
+            for w in (self.txt_quick_edit, self.qe_scroll_x, self.qe_scroll_y):
+                if self._is_widget_packed(w):
+                    w.pack_forget()
+            if getattr(self, "is_box0_active", False):
+                self.lbl_qe_title.config(text="Quick Edit — Box 0 (Story Metadata)")
+                placeholder_msg = "Box 0 metadata is edited in Dialogue Box 0 Metadata mode."
+            else:
+                self.lbl_qe_title.config(text="Quick Edit — 0 Dialogue Boxes")
+                placeholder_msg = "Select a dialogue box to edit."
+            self.lbl_qe_segs_badge.config(text="")
+            self.lbl_qe_placeholder.config(text=placeholder_msg)
+            if not self._is_widget_packed(self.lbl_qe_placeholder):
+                self.lbl_qe_placeholder.pack(fill="both", expand=True)
+            self._qe_seg_widgets = []
+            self._qe_session = None
+            self._qe_stale = False
+            self._clear_widget_owners("quick_edit")
+            return
+
+        if self._is_widget_packed(self.lbl_qe_placeholder):
+            self.lbl_qe_placeholder.pack_forget()
+        if not self._is_widget_packed(self.txt_quick_edit):
+            for w in (self.qe_scroll_y, self.qe_scroll_x, self.txt_quick_edit):
+                if self._is_widget_packed(w):
+                    w.pack_forget()
+            self.qe_scroll_y.pack(side="right", fill="y")
+            self.qe_scroll_x.pack(side="bottom", fill="x")
+            self.txt_quick_edit.pack(side="left", fill="both", expand=True)
+        self._qe_seg_widgets = [self.txt_quick_edit]
+
+        sp_disp = box.speaker if box.speaker else "(Narration)"
+        n_segs = len(box.segs)
+        self.lbl_qe_title.config(text=f"Quick Edit — Box #{box_idx + 1}: {sp_disp}")
+        self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
+
+        self._suppress_qe_events = True
+        try:
+            self.txt_quick_edit.config(state="normal")
+            self.txt_quick_edit.delete("1.0", tk.END)
+            self.txt_quick_edit.insert("1.0", box.clean_text)
+            self.txt_quick_edit.edit_modified(False)
+            self._qe_session = {
+                "file_path": str(self.current_file_path or ""),
+                "doc": self.current_doc,
+                "box_uid": _get_box_uid(box),
+                "box_index": box_idx,
+                "old_snapshot": BoxSnapshot.from_box(box),
+                "dirty": False,
+            }
+            self._stamp_widget_owner(
+                "quick_edit",
+                (id(self.current_doc), _get_box_uid(box), str(self.current_file_path or "")),
+            )
+            self._qe_stale = False
+        finally:
+            self._suppress_qe_events = False
+
+    def _refresh_quick_edit_pane(self, force: bool = False) -> None:
+        """Populate Quick Edit when Quick Edit tab is active; skip redundant builds when Raw Commands is active."""
+        if getattr(self, "_bottom_tab", "raw") != "quick_edit":
+            self._qe_stale = True
+            # Keep an already-bound same-document Quick Edit text mirror fresh without rebuilding.
+            if (
+                self.current_doc
+                and self.current_doc.boxes
+                and not getattr(self, "is_box0_active", False)
+                and hasattr(self, "txt_quick_edit")
+                and self.txt_quick_edit.winfo_exists()
+                and self._qe_seg_widgets == [self.txt_quick_edit]
+                and self._widget_owner_matches("quick_edit")
+            ):
+                idx = max(0, min(self.current_box_idx, len(self.current_doc.boxes) - 1))
+                model_text = self.current_doc.boxes[idx].clean_text
+                if self.txt_quick_edit.get("1.0", "end-1c") != model_text:
+                    self._suppress_qe_events = True
+                    try:
+                        self.txt_quick_edit.delete("1.0", tk.END)
+                        self.txt_quick_edit.insert("1.0", model_text)
+                        self.txt_quick_edit.edit_modified(False)
+                        live_sess = getattr(self, "_qe_session", None)
+                        if isinstance(live_sess, dict) and live_sess.get("doc") is self.current_doc:
+                            live_sess["old_snapshot"] = BoxSnapshot.from_box(self.current_doc.boxes[idx])
+                            live_sess["box_index"] = idx
+                            live_sess["dirty"] = False
+                    finally:
+                        self._suppress_qe_events = False
+            return
+        if not self.current_doc or not self.current_doc.boxes or getattr(self, "is_box0_active", False):
+            self._rebuild_quick_edit_widgets(None, None)
+            return
+        idx = max(0, min(self.current_box_idx, len(self.current_doc.boxes) - 1))
+        box = self.current_doc.boxes[idx]
+        b_uid = _get_box_uid(box)
+        sess = getattr(self, "_qe_session", None)
+        if (
+            not force
+            and not getattr(self, "_qe_stale", False)
+            and sess is not None
+            and sess.get("doc") is self.current_doc
+            and sess.get("box_uid") == b_uid
+            and hasattr(self, "txt_quick_edit")
+            and self.txt_quick_edit.winfo_exists()
+            and self._qe_seg_widgets == [self.txt_quick_edit]
+        ):
+            widget_text = self.txt_quick_edit.get("1.0", "end-1c")
+            model_text = box.clean_text
+            if widget_text != model_text:
+                # External mutation (Dialogue Editor, MTL Apply, Replace, Undo/Redo, etc.):
+                # Flush dirty session with sync_from_widget=False so stale widget text
+                # never overwrites the external model mutation.
+                if sess.get("dirty"):
+                    self._flush_quick_edit_session(sync_from_widget=False)
+                self._suppress_qe_events = True
+                try:
+                    self.txt_quick_edit.delete("1.0", tk.END)
+                    self.txt_quick_edit.insert("1.0", model_text)
+                    self.txt_quick_edit.edit_modified(False)
+                    live_sess = getattr(self, "_qe_session", None)
+                    snap = BoxSnapshot.from_box(box)
+                    if (
+                        live_sess is None
+                        or live_sess.get("doc") is not self.current_doc
+                        or live_sess.get("box_uid") != b_uid
+                    ):
+                        self._qe_session = {
+                            "file_path": str(self.current_file_path or ""),
+                            "doc": self.current_doc,
+                            "box_uid": b_uid,
+                            "box_index": idx,
+                            "old_snapshot": snap,
+                            "dirty": False,
+                        }
+                    else:
+                        live_sess["old_snapshot"] = snap
+                        live_sess["box_index"] = idx
+                        live_sess["dirty"] = False
+                finally:
+                    self._suppress_qe_events = False
+            sp_disp = box.speaker if box.speaker else "(Narration)"
+            n_segs = len(box.segs)
+            self.lbl_qe_title.config(text=f"Quick Edit — Box #{idx + 1}: {sp_disp}")
+            self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
+            return
+        self._rebuild_quick_edit_widgets(box, idx)
+
+    def _on_quick_edit_focus_out(self, _event: tk.Event) -> None:
+        """Flush Quick Edit session when focus leaves Quick Edit for a non-QE widget."""
+        def _deferred() -> None:
+            if getattr(self, "_destroyed", False):
+                return
+            try:
+                focused = self.focus_get()
+            except Exception:
+                focused = None
+            if focused is not None and focused in getattr(self, "_qe_seg_widgets", ()):
+                return
+            self._flush_quick_edit_session()
+        try:
+            self.after_idle(_deferred)
+        except Exception:
+            pass
+
+    def _on_quick_edit_changed(self) -> bool:
+        """Live-update StoryDocument records & active view surface from unified Quick Edit without rebuilding All Script."""
+        if getattr(self, "_suppress_qe_events", False):
+            return False
+        if not self.current_doc or not self.current_doc.boxes or getattr(self, "is_box0_active", False):
+            return False
+        if not hasattr(self, "txt_quick_edit") or not self.txt_quick_edit.winfo_exists() or not self._qe_seg_widgets:
+            return False
+        if not self._widget_owner_matches("quick_edit"):
+            return False
+
+        sess = getattr(self, "_qe_session", None)
+        if not sess or sess.get("doc") is not self.current_doc:
+            box_idx = max(0, min(self.current_box_idx, len(self.current_doc.boxes) - 1))
+            box = self.current_doc.boxes[box_idx]
+            box_uid = _get_box_uid(box)
+            sess = {
+                "file_path": str(self.current_file_path or ""),
+                "doc": self.current_doc,
+                "box_uid": box_uid,
+                "box_index": box_idx,
+                "old_snapshot": BoxSnapshot.from_box(box),
+                "dirty": False,
+            }
+            self._qe_session = sess
+        else:
+            box_uid = sess.get("box_uid")
+            box_idx = sess.get("box_index", self.current_box_idx)
+            if box_uid is not None:
+                found_idx = next(
+                    (i for i, b in enumerate(self.current_doc.boxes) if _get_box_uid(b) == box_uid),
+                    None,
+                )
+                if found_idx is not None:
+                    box_idx = found_idx
+            if not (0 <= box_idx < len(self.current_doc.boxes)):
+                return False
+            box = self.current_doc.boxes[box_idx]
+            if sess.get("old_snapshot") is None:
+                sess["old_snapshot"] = BoxSnapshot.from_box(box)
+
+        new_tx = self.txt_quick_edit.get("1.0", "end-1c")
+        if new_tx == box.clean_text:
+            return False
+
+        try:
+            self.current_doc.inject_box(box_idx, None, new_tx)
+        except Exception as exc:
+            self.logger.exception(f"Quick Edit inject_box failed for box {box_idx}:", exc)
+            self.set_status(f"Error updating box #{box_idx + 1}: {exc}", is_error=True)
+            return False
+
+        updated_box = self.current_doc.boxes[box_idx]
+        updated_uid = _get_box_uid(updated_box)
+        self._stamp_widget_owner("quick_edit", (id(self.current_doc), updated_uid, str(self.current_file_path or "")))
+        was_session_dirty = bool(sess.get("dirty"))
+        sess["dirty"] = True
+        sess["box_index"] = box_idx
+        self._modified_boxes.add(box_idx)
+        self._track_modified_box_uid(box_idx)
+        if box_uid is not None and hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids.add(box_uid)
+
+        n_segs = len(updated_box.segs)
+        if hasattr(self, "lbl_qe_segs_badge") and self.lbl_qe_segs_badge.winfo_exists():
+            self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
+
+        # Guardrail #6: only trigger dirty UI sync on initial clean->dirty transition
+        if not was_session_dirty or not self.is_dirty:
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+
+        # View-Aware Live Sync (never calls _render_continuous_view)
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            self._patch_as_visible_card_body(box_idx)
+        elif getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+            self._render_dialogue_preview_frame(updated_box.speaker, updated_box.clean_text)
+        else:
+            # Guardrail #5: suppress _on_dialogue_edited loop and reset edit_modified(False)
+            if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+                prev_sup = self._suppress_continuous_events
+                self._suppress_continuous_events = True
+                try:
+                    self.txt_dialogue.config(state="normal")
+                    self.txt_dialogue.delete("1.0", tk.END)
+                    self.txt_dialogue.insert("1.0", updated_box.clean_text)
+                    self.txt_dialogue.edit_modified(False)
+                    self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+                    self._highlight_ngui_tags()
+                    self._highlight_dialogue_matches()
+                    self._update_gutter_clean()
+                    self._auto_resize_dialogue_box()
+                finally:
+                    self._suppress_continuous_events = prev_sup
+
+        self._update_char_overflow_indicator(updated_box.clean_text)
+        try:
+            self._update_raw_view()
+        except Exception:
+            pass
+        return True
+
+    def _flush_quick_edit_session(self, sync_from_widget: bool = True) -> bool:
+        """Commit any pending Quick Edit session as ONE BoxSnapshotReplaceDelta Undo transaction."""
+        sess = getattr(self, "_qe_session", None)
+        if not sess:
+            return True
+        if (
+            sync_from_widget
+            and getattr(self, "_bottom_tab", "raw") == "quick_edit"
+            and self._qe_seg_widgets
+            and hasattr(self, "txt_quick_edit")
+            and self.txt_quick_edit.winfo_exists()
+            and sess.get("doc") is self.current_doc
+        ):
+            self._on_quick_edit_changed()
+
+        if not sess.get("dirty"):
+            return True
+
+        doc = sess.get("doc")
+        if doc is None or doc is not self.current_doc:
+            sess["dirty"] = False
+            return True
+
+        box_uid = sess.get("box_uid")
+        box_idx = sess.get("box_index", 0)
+        if box_uid is not None:
+            found_idx = next(
+                (i for i, b in enumerate(doc.boxes) if _get_box_uid(b) == box_uid),
+                None,
+            )
+            if found_idx is not None:
+                box_idx = found_idx
+        if not (0 <= box_idx < len(doc.boxes)):
+            sess["dirty"] = False
+            return True
+
+        updated_box = doc.boxes[box_idx]
+        old_snap: BoxSnapshot = sess["old_snapshot"]
+        new_snap = BoxSnapshot.from_box(updated_box)
+        if new_snap != old_snap:
+            self.undo_journal.record(
+                BoxSnapshotReplaceDelta(
+                    box_index=box_idx,
+                    old_snapshot=old_snap,
+                    new_snapshot=new_snap,
+                    file_path=sess.get("file_path", ""),
+                    box_uid=box_uid,
+                    source="quick_edit",
+                ),
+                label=f"Edit box #{box_idx + 1}",
+            )
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+
+        if (
+            sess.get("doc") is self.current_doc
+            and self._qe_seg_widgets
+            and hasattr(self, "txt_quick_edit")
+            and self.txt_quick_edit.winfo_exists()
+            and box_idx == getattr(self, "current_box_idx", -1)
+        ):
+            sess["old_snapshot"] = new_snap
+            sess["box_index"] = box_idx
+            sess["dirty"] = False
+        else:
+            self._qe_session = None
+        return True
+

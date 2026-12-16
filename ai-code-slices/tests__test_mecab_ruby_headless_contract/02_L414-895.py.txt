@@ -1,0 +1,482 @@
+class TestMecabFormatter(unittest.TestCase):
+    @staticmethod
+    def rows(text):
+        return [(text, "" )]
+
+    def test_live_tag_masker_splitter_empty_multiline_and_surface_parity(self):
+        original = "前[rub:]空[/rub][rub:漢字\n読み][/rub][c]AABBCC[/c]\\n\r\n\r\n後"
+        spans = split_protected_spans(original)
+        self.assertEqual("".join(part for _, part in spans), original)
+        protected = [part for kind, part in spans if kind == "protected"]
+        self.assertIn("[rub:漢字", protected)
+        self.assertIn("読み][/rub]", protected)
+        self.assertIn("[rub:]空[/rub]", protected)
+        sent = []
+        result = format_mecab_text(original, lambda s: sent.append(s) or [(s, "")])
+        self.assertEqual("".join(t.surface for t in result.tokens), original)
+        self.assertEqual(result.clean_text, original)
+        self.assertTrue(all("__M_" not in value for value in sent))
+        self.assertEqual([t.surface for t in result.tokens if t.is_newline], ["\n", "\r\n", "\r\n"])
+        eol_result = format_mecab_text("A\r\nB\rC\nD", lambda s: [(s, "")])
+        self.assertEqual([t.surface for t in eol_result.tokens if t.is_newline], ["\r\n", "\r", "\n"])
+
+    def test_unicode_whitespace_controls_and_cp932_passthrough(self):
+        original = "漢\u2003字\x01\ufeff🙂"
+        called = []
+        result = format_mecab_text(original, lambda s: called.append(s) or [(s, "")], charset="cp932")
+        self.assertEqual("".join(t.surface for t in result.tokens), original)
+        self.assertEqual(result.clean_text, original)
+        self.assertEqual("".join(called), "漢字")
+        self.assertIn("\u2003", [t.surface for t in result.tokens])
+        self.assertIn("🙂", [t.surface for t in result.tokens])
+
+    def test_chunks_features_and_quote_fallback(self):
+        huge = "漢" * (MAX_CHUNK_BYTES + 20)
+        seen = []
+        result = format_mecab_text(huge, lambda s: seen.append(s) or [(s, "")])
+        self.assertGreater(len(seen), 1)
+        self.assertLessEqual(max(len(s.encode("utf-8")) for s in seen), MAX_CHUNK_BYTES)
+        self.assertEqual(result.clean_text, "".join(t.surface for t in result.tokens))
+        self.assertEqual(parse_feature_csv('名詞,"a,b",終'), ["名詞", "a,b", "終"])
+        import csv
+        with patch("core.mecab.formatter.csv.reader", side_effect=csv.Error("bad csv")):
+            self.assertEqual(parse_feature_csv('a,"unterminated,b'), ['a', '"unterminated', 'b'])
+        unidic26 = ["*"] * 26
+        unidic26[6], unidic26[9], unidic26[17] = "WRONG-LFORM", "pron26", "kana26"
+        unidic29 = ["*"] * 29
+        unidic29[6], unidic29[9], unidic29[20] = "WRONG-LFORM", "pron29", "kana29"
+        ipad = ["*"] * 8
+        ipad[6], ipad[7] = "WRONG", "ipad-yomi"
+        self.assertEqual(extract_reading_from_features(unidic26), "kana26")
+        self.assertEqual(extract_reading_from_features(unidic29), "kana29")
+        self.assertEqual(extract_reading_from_features(["*"] * 10), "")
+        self.assertEqual(extract_reading_from_features(ipad), "ipad-yomi")
+        self.assertEqual(extract_reading_from_features(unidic26, named_kana="named"), "named")
+
+    def test_okurigana_and_four_reading_targets(self):
+        for surface, reading in (("食べた", "タベタ"), ("ｶﾞ漢字", "がかんじ"),
+                                 ("𠀀く", "かく"), ("𪛖る", "ある")):
+            result = format_mecab_text(surface, lambda s, r=reading: [(s, r)])
+            self.assertEqual(result.clean_text, surface)
+            self.assertEqual("".join(t.surface for t in result.tokens), surface)
+        kana_only = format_mecab_text("かな", lambda s: [(s, "かな")])
+        self.assertFalse(any(t.has_ruby for t in kana_only.tokens))
+        inflected = format_mecab_text("食べた", lambda s: [(s, "タベタ")])
+        self.assertEqual([(t.surface, t.reading) for t in inflected.tokens if t.has_ruby], [("食", "た")])
+        half_width = format_mecab_text("ｶﾞ漢字", lambda s: [(s, "がかんじ")])
+        self.assertEqual(half_width.tokens[0].surface, "ｶﾞ")
+        self.assertTrue(any(t.has_ruby and t.surface == "漢字" for t in half_width.tokens))
+        for surface, reading in (("𠀀く", "かく"), ("𪛖る", "ある")):
+            smp = format_mecab_text(surface, lambda s, r=reading: [(s, r)])
+            self.assertTrue(any(t.has_ruby for t in smp.tokens), surface)
+        self.assertEqual(convert_reading("まっちゃ", "romaji"), "matcha")
+        self.assertEqual(convert_reading("あっ", "romaji"), "a'")
+        self.assertEqual(convert_reading("こー", "romaji"), "koo")
+        self.assertEqual(convert_reading("んあ", "romaji"), "n'a")
+        self.assertEqual(convert_reading("んや", "romaji"), "n'ya")
+        self.assertEqual(convert_reading("カナ", "hiragana"), "かな")
+        self.assertEqual(convert_reading("かな", "katakana"), "カナ")
+        wakati = format_mecab_text("猫犬", lambda _s: [("猫", "ねこ"), ("犬", "いぬ")],
+                                   reading_target="wakati")
+        self.assertEqual(wakati.inline_text, "猫 犬")
+
+
+class TestMecabSupervisor(unittest.TestCase):
+    @staticmethod
+    def _write_pe(path: Path, machine: int, subsystem: int, *, dll: bool = False) -> None:
+        import struct
+        data = bytearray(512)
+        data[:2] = b"MZ"
+        struct.pack_into("<I", data, 0x3C, 0x80)
+        data[0x80:0x84] = b"PE\0\0"
+        opt_magic = 0x10B if machine == 0x014C else 0x20B
+        characteristics = 0x0002 | (0x2000 if dll else 0)
+        struct.pack_into("<HHIIIHH", data, 0x84, machine, 1, 0, 0, 0, 0xE0, characteristics)
+        struct.pack_into("<H", data, 0x84 + 20, opt_magic)
+        struct.pack_into("<H", data, 0x84 + 20 + 68, subsystem)
+        path.write_bytes(data)
+
+    def test_inspect_pe_and_adjacent_dll_synthetic_headers(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for machine in (0x014C, 0x8664):
+                exe = root / f"mecab-{machine:x}.exe"
+                self._write_pe(exe, machine, 3)
+                self.assertEqual(inspect_pe_binary(exe, expect_dll=False, require_cui=True), machine)
+            gui = root / "gui.exe"
+            self._write_pe(gui, 0x014C, 2)
+            with self.assertRaisesRegex(ValueError, "GUI"):
+                inspect_pe_binary(gui, expect_dll=False, require_cui=True)
+            dll_exe = root / "dll.exe"
+            self._write_pe(dll_exe, 0x014C, 3, dll=True)
+            with self.assertRaisesRegex(ValueError, "DLL"):
+                inspect_pe_binary(dll_exe, expect_dll=False, require_cui=True)
+
+            exe = root / "bin" / "mecab.exe"
+            exe.parent.mkdir()
+            self._write_pe(exe, 0x8664, 3)
+            adjacent = exe.parent / "libmecab.dll"
+            self._write_pe(adjacent, 0x8664, 2, dll=True)
+            rc = exe.parent / "mecabrc"
+            rc.write_text("", encoding="utf-8")
+            self.assertEqual(validate_mecab_paths(str(exe)), (exe, None, str(rc)))
+            self._write_pe(adjacent, 0x014C, 2, dll=True)
+            with self.assertRaisesRegex(ValueError, "architecture"):
+                validate_mecab_paths(str(exe))
+
+    def test_win32_path_root_contract_is_platform_independent(self):
+        invalid = (r"\\server\share\mecab.exe", r"\\?\C:\mecab.exe",
+                   r"\\.\C:\mecab.exe", r"\foo\bar", "C:foo")
+        for bad in invalid:
+            with self.subTest(path=bad), self.assertRaises(ValueError):
+                _validate_win32_local_drive_path(bad, "MeCab")
+        _validate_win32_local_drive_path(r"C:\MeCab\mecab.exe", "MeCab")
+        with patch("core.mecab.supervisor.sys.platform", "win32"), \
+             patch("core.mecab.supervisor.os.path.isabs", return_value=True), \
+             patch("core.mecab.supervisor._is_reparse_point", return_value=False):
+            for bad in invalid:
+                with self.subTest(raw_path=bad), self.assertRaises(ValueError):
+                    validate_raw_user_path_no_reparse(bad, "MeCab")
+                with self.subTest(resolved_path=bad), self.assertRaises(ValueError):
+                    validate_resolved_path_with_dotdot_no_reparse(bad, "MeCab")
+            self.assertTrue(validate_raw_user_path_no_reparse(r"C:\MeCab\mecab.exe", "MeCab"))
+            with patch("core.mecab.supervisor._split_raw_path_parts",
+                       return_value=("C:\\", ["MeCab", "bin", "mecab.exe"])):
+                self.assertTrue(validate_resolved_path_with_dotdot_no_reparse(
+                    r"C:\MeCab\bin\mecab.exe", "MeCab"))
+
+    def test_wait_exit_cancel_and_stop_worker_are_prompt(self):
+        killed = threading.Event()
+        entered = threading.Event()
+
+        def wait_exit(_timeout, cancel_event=None):
+            entered.set()
+            while not killed.is_set():
+                if cancel_event is not None and cancel_event.wait(0.01):
+                    raise RequestCancelledError("cancelled")
+            return None
+
+        handle = _WorkerHandle(generation=1, identity="probe", stdin_file=io.BytesIO(),
+                               stdout_file=io.BytesIO(), stderr_file=None,
+                               kill_fn=killed.set, wait_exit_fn=wait_exit)
+        cancel = threading.Event()
+        errors = []
+        waiter = threading.Thread(target=lambda: self._capture_wait_error(handle, cancel, errors))
+        waiter.start()
+        self.assertTrue(entered.wait(1))
+        cancel.set()
+        waiter.join(0.5)
+        self.assertFalse(waiter.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], RequestCancelledError)
+
+        stalled = _WorkerHandle(generation=2, identity="probe", stdin_file=io.BytesIO(),
+                                stdout_file=io.BytesIO(), stderr_file=None,
+                                kill_fn=killed.set, wait_exit_fn=wait_exit)
+        supervisor = MecabSupervisor()
+        supervisor._active_probe = stalled
+        start = time.monotonic()
+        supervisor.stop_worker()
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertTrue(stalled._closed)
+        supervisor.shutdown()
+
+        shutdown_handle = _WorkerHandle(generation=3, identity="probe", stdin_file=io.BytesIO(),
+                                        stdout_file=io.BytesIO(), stderr_file=None,
+                                        kill_fn=threading.Event().set, wait_exit_fn=wait_exit)
+        supervisor = MecabSupervisor()
+        supervisor._active_probe = shutdown_handle
+        start = time.monotonic()
+        supervisor.shutdown()
+        self.assertLess(time.monotonic() - start, 0.75)
+        self.assertTrue(shutdown_handle._closed)
+
+    @unittest.skipUnless(sys.platform == "win32", "real Win32 process wait/kill race")
+    def test_win32_spawn_wait_exit_is_cancelled_by_concurrent_kill(self):
+        worker = _spawn_win32_process(
+            1, Path(sys.executable), [sys.executable, "-c", "import time; time.sleep(30)"],
+            "dec26-wait-kill-test", name_prefix="MisoraMecabWaitTest",
+        )
+        errors = []
+        entered = threading.Event()
+        def wait():
+            entered.set()
+            try:
+                worker.wait_exit(20)
+            except Exception as exc:
+                errors.append(exc)
+        thread = threading.Thread(target=wait)
+        thread.start()
+        self.assertTrue(entered.wait(1))
+        start = time.monotonic()
+        worker.terminate()
+        thread.join(1)
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertFalse(thread.is_alive())
+
+    def test_probe_and_worker_spawns_are_fenced_by_generation(self):
+        entered, release = threading.Event(), threading.Event()
+        spawned_probe, spawned_worker = [], []
+
+        def probe_spawn(*_args, **_kwargs):
+            entered.set()
+            self.assertTrue(release.wait(2))
+            h = _WorkerHandle(generation=1, identity="probe", stdin_file=io.BytesIO(),
+                              stdout_file=io.BytesIO(), stderr_file=None, kill_fn=lambda: None)
+            h.line_queue.put(("eof", None))
+            spawned_probe.append(h)
+            return h
+
+        supervisor = MecabSupervisor()
+        errors = []
+        with patch("core.mecab.supervisor.validate_mecab_paths",
+                   return_value=(Path("mecab.exe"), None, "")), \
+             patch("core.mecab.supervisor._spawn_win32_mecab_probe", side_effect=probe_spawn), \
+             patch("core.mecab.supervisor.parse_probe_output",
+                   return_value=MecabProbeMetadata("utf-8", "dic", ("dic",))):
+            thread = threading.Thread(target=lambda: self._capture_probe_error(supervisor, errors))
+            thread.start()
+            self.assertTrue(entered.wait(1))
+            supervisor.stop_worker()
+            release.set()
+            thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(errors)
+        self.assertIsInstance(errors[0], RequestCancelledError)
+        self.assertEqual(len(spawned_probe), 1)
+        self.assertTrue(spawned_probe[0]._closed)
+
+        entered.clear()
+        release.clear()
+        def worker_spawn(*_args, **_kwargs):
+            entered.set()
+            self.assertTrue(release.wait(2))
+            worker = _FakeWorker()
+            spawned_worker.append(worker)
+            return worker
+        supervisor = MecabSupervisor(
+            spawner=worker_spawn,
+            prober=lambda *_a, **_kw: MecabProbeMetadata("utf-8", "dic", ("dic",)),
+        )
+        errors.clear()
+        def ensure():
+            try:
+                supervisor.ensure_worker_ready("mecab.exe", consent_checker=lambda: None)
+            except Exception as exc:
+                errors.append(exc)
+        thread = threading.Thread(target=ensure)
+        thread.start()
+        self.assertTrue(entered.wait(1))
+        supervisor.stop_worker()
+        release.set()
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(errors)
+        self.assertIsInstance(errors[0], RequestCancelledError)
+        self.assertEqual(len(spawned_worker), 1)
+        self.assertTrue(spawned_worker[0].terminated)
+        supervisor.shutdown()
+
+    @staticmethod
+    def _capture_probe_error(supervisor, errors):
+        try:
+            supervisor.probe_dictionary_metadata("mecab.exe", consent_checker=lambda: None)
+        except Exception as exc:
+            errors.append(exc)
+
+    @staticmethod
+    def _capture_wait_error(handle, cancel, errors):
+        try:
+            handle.wait_exit(10, cancel_event=cancel)
+        except Exception as exc:
+            errors.append(exc)
+
+    def test_raw_path_traversal_and_reparse_rejection(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with self.assertRaises(ValueError):
+                validate_raw_user_path_no_reparse(str(root / ".." / "x"), "exe")
+            target = root / "real"
+            target.mkdir()
+            link = root / "symlink"
+            link.mkdir()
+            userdic = root / "userdic"
+            userdic.mkdir()
+            with patch("core.mecab.supervisor._is_reparse_point",
+                       side_effect=lambda p: Path(p).name in {"symlink", "userdic"}):
+                with self.assertRaises(ValueError):
+                    validate_raw_user_path_no_reparse(str(link / "file.exe"), "exe")
+                with self.assertRaises(ValueError):
+                    validate_raw_user_path_no_reparse(str(root / "userdic" / "sys.dic"), "userdic")
+                with self.assertRaises(ValueError):
+                    validate_resolved_path_with_dotdot_no_reparse(str(link / ".." / "real"), "dic")
+
+    def test_charset_aliases_and_raw_probe_validation(self):
+        self.assertEqual(normalize_mecab_charset("SHIFT-JIS"), "cp932")
+        self.assertEqual(normalize_mecab_charset("sjis"), "cp932")
+        with tempfile.TemporaryDirectory() as td:
+            dic = Path(td) / "sys.dic"
+            dic.write_bytes(b"x")
+            raw = [b"charset: SHIFT-JIS\n", f"filename: {dic}\n".encode("ascii")]
+            meta = parse_probe_output(raw, 0)
+            self.assertEqual(meta.charset, "cp932")
+            self.assertIn(os.path.normcase(str(dic)), meta.effective_dic_identity)
+            self.assertEqual(parse_probe_output(raw, 1).charset, "cp932")
+            with self.assertRaises(ValueError):
+                parse_probe_output(raw, 2)
+            with self.assertRaises(ValueError):
+                parse_probe_output([b"charset: \xff\n", raw[1]], 0)
+
+    def test_mecabrc_fallback_order_and_pe_contract_call(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            exe = root / "bin" / "mecab.exe"
+            exe.parent.mkdir()
+            exe.write_bytes(b"MZ")
+            bin_rc = exe.parent / "mecabrc"
+            etc_rc = root / "etc" / "mecabrc"
+            bin_rc.write_text("bin", encoding="utf-8")
+            etc_rc.parent.mkdir()
+            etc_rc.write_text("etc", encoding="utf-8")
+            with patch("core.mecab.supervisor.inspect_pe_binary", return_value=0x8664) as pe:
+                exe_p, dic, rc = validate_mecab_paths(str(exe))
+                self.assertEqual(exe_p, exe)
+                self.assertIsNone(dic)
+                self.assertEqual(Path(rc), bin_rc)
+                pe.assert_called_once_with(exe, expect_dll=False, require_cui=True)
+            bin_rc.unlink()
+            with patch("core.mecab.supervisor.inspect_pe_binary", return_value=0x014C):
+                self.assertEqual(Path(validate_mecab_paths(str(exe))[2]), etc_rc)
+
+    def test_probe_dotdot_segment_validation(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "bin").mkdir()
+            dic = root / "dic" / "ipadic" / "sys.dic"
+            dic.parent.mkdir(parents=True)
+            dic.write_bytes(b"x")
+            allowed = str(root / "bin" / ".." / "dic" / "ipadic" / "sys.dic")
+            raw = [b"charset: UTF-8\n", f"filename: {allowed}\n".encode()]
+            self.assertTrue(parse_probe_output(raw, 0).dic_filenames)
+            link = root / "symlink"
+            link.mkdir()
+            bad = str(link / ".." / "real" / "sys.dic")
+            with patch("core.mecab.supervisor._is_reparse_point", side_effect=lambda p: Path(p).name == "symlink"):
+                with self.assertRaises(ValueError):
+                    validate_resolved_path_with_dotdot_no_reparse(bad, "dic")
+
+    def test_worker_continuous_stderr_drain_and_unbuffered_stdout_reader(self):
+        stdout = io.BytesIO(b"row\tfeature\nEOS\n")
+        stderr = io.BytesIO(b"x" * 20000)
+        worker = _WorkerHandle(generation=1, identity="test", stdin_file=io.BytesIO(),
+                               stdout_file=stdout, stderr_file=stderr, kill_fn=lambda: None)
+        worker._stdout_thread.join(timeout=2)
+        worker._stderr_thread.join(timeout=2)
+        self.assertTrue(stdout.closed)
+        self.assertTrue(stderr.closed)
+        self.assertLess(len(worker.get_stderr_tail()), 20000)
+        self.assertGreater(len(worker.get_stderr_tail()), 0)
+
+    def test_tokenize_rejects_record_delimiters_and_s1_spawn_race(self):
+        made = []
+        def spawn(*_a, **_kw):
+            worker = _FakeWorker()
+            made.append(worker)
+            return worker
+        supervisor = MecabSupervisor(spawner=spawn, prober=lambda *_a, **_kw:
+                                     MecabProbeMetadata("utf-8", "dic", ("dic",)))
+        try:
+            for line in ("a\rb", "a\nb", "a\x00b"):
+                with self.assertRaises(ValueError):
+                    supervisor.tokenize_line(line, "x", consent_checker=lambda: None)
+            checks = [0]
+            def consent():
+                checks[0] += 1
+                if checks[0] >= 4:
+                    raise PermissionError("consent revoked")
+            with patch("core.mecab.supervisor.validate_mecab_paths",
+                return_value=(Path("mecab.exe"), None, "")):
+                with self.assertRaises(PermissionError):
+                    supervisor.tokenize_line("word", "x", consent_checker=consent, timeout_sec=1)
+            self.assertTrue(made)
+            self.assertTrue(made[0].terminated)
+            self.assertEqual(made[0].writes, [])
+        finally:
+            supervisor.shutdown()
+
+    def test_chunked_stdout_large_stderr_and_queued_cancel_retains_worker(self):
+        worker = _FakeWorker(stderr=b"e" * 20000, frames=[
+            [f"w{i}\t名詞,*,*,*,*,*,*,w{i},w{i}\n".encode() for i in range(4000)],
+            ["next\t名詞,*,*,*,*,*,*,next,next\n".encode("utf-8")],
+        ])
+        supervisor = MecabSupervisor(spawner=lambda *_a, **_kw: worker,
+                                     prober=lambda *_a, **_kw: MecabProbeMetadata("utf-8", "dic", ("dic",)))
+        try:
+            rows, _ = supervisor.tokenize_line("many", "x", consent_checker=lambda: None, timeout_sec=3)
+            self.assertEqual(len(rows), 4000)
+            self.assertGreater(len(worker.stderr_tail), 16384)
+            cancel = threading.Event()
+            cancel.set()
+            with self.assertRaises(Exception):
+                supervisor.tokenize_line("cancelled", "x", consent_checker=lambda: None,
+                                         cancel_event=cancel, timeout_sec=1)
+            self.assertFalse(worker.terminated)
+            rows2, _ = supervisor.tokenize_line("next", "x", consent_checker=lambda: None, timeout_sec=1)
+            self.assertEqual(rows2[0][0], "next")
+            self.assertEqual(len(worker.writes), 2)
+        finally:
+            supervisor.shutdown()
+
+    def test_timeout_eof_and_oversize_evict_worker(self):
+        for worker, error in ((_FakeWorker(no_response=True), TimeoutError),
+                              (_FakeWorker(response_kind="eof"), RuntimeError),
+                              (_FakeWorker(response_kind="oversize"), ValueError)):
+            supervisor = MecabSupervisor(spawner=lambda *_a, w=worker, **_kw: w,
+                                         prober=lambda *_a, **_kw: MecabProbeMetadata("utf-8", "dic", ("dic",)))
+            try:
+                with patch("core.mecab.supervisor.validate_mecab_paths",
+                           return_value=(Path("mecab.exe"), None, "")):
+                    with self.assertRaises(error):
+                        supervisor.tokenize_line("text", "x", consent_checker=lambda: None, timeout_sec=0.5)
+                self.assertTrue(worker.terminated)
+            finally:
+                supervisor.shutdown()
+
+    def test_idle_timer_generation_guard_and_shutdown(self):
+        worker = _FakeWorker()
+        supervisor = MecabSupervisor(idle_timeout_sec=1, spawner=lambda *_a, **_kw: worker,
+                                     prober=lambda *_a, **_kw: MecabProbeMetadata("utf-8", "dic", ("dic",)))
+        # Stale timer callbacks from a prior generation must not stop a newer worker.
+        supervisor._generation = 2
+        supervisor._worker = worker
+        supervisor._on_idle_timeout(1, 0)
+        self.assertFalse(worker.terminated)
+        supervisor.shutdown()
+        self.assertTrue(supervisor._shutting_down)
+
+    @unittest.skipUnless(sys.platform == "win32", "real Win32 Job Object process-tree test")
+    def test_real_win32_job_object_kills_grandchild(self):
+        script = (
+            "import subprocess,sys,time; "
+            "p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)']); "
+            "print(p.pid, flush=True); time.sleep(60)"
+        )
+        worker = _spawn_win32_process(1, Path(sys.executable), [sys.executable, "-c", script],
+                                      "dec26-job-object-test", name_prefix="MisoraMecabTest")
+        try:
+            kind, data = worker.line_queue.get(timeout=10)
+            self.assertEqual(kind, "line")
+            grandchild_pid = int(data.strip())
+        finally:
+            worker.terminate()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                os.kill(grandchild_pid, 0)
+            except OSError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail(f"grandchild PID {grandchild_pid} survived Job Object termination")
+
+
