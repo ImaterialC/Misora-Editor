@@ -38,6 +38,7 @@ import sys
 import threading
 import time
 import tkinter as tk
+import urllib.parse
 import webbrowser
 import weakref
 from dataclasses import dataclass
@@ -139,6 +140,9 @@ try:
         insert_continuation_box,
         scan_continuation_hazards,
     )
+    from misora.core.mtl_engine import _call_with_supported_kwargs
+    from misora.core.mtl_plugins import OfflinePluginRuntime
+    from misora.core.mtl_plugins.atlas_supervisor import RequestCancelledError
     from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from misora.core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
     from misora.core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
@@ -187,6 +191,9 @@ except ImportError:
         load_ai_prompt_presets,
         load_quick_launch_urls,
     )
+    from core.mtl_engine import _call_with_supported_kwargs
+    from core.mtl_plugins import OfflinePluginRuntime
+    from core.mtl_plugins.atlas_supervisor import RequestCancelledError
     from core.continuation_box import (
         insert_continuation_box,
         scan_continuation_hazards,
@@ -510,6 +517,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.show_line_numbers: bool = True
         self.show_column_ruler: bool = False
         self.mtl_config: MTLConfig = MTLConfig()
+        self._mtl_plugin_runtime: OfflinePluginRuntime = OfflinePluginRuntime()
+        self._mtl_provider_rev: int = 0
+        self._mtl_box_cancel_event: Optional[threading.Event] = None
+        self._mtl_box_req_revs: Dict[int, int] = {}
+        self._mtl_drawer_cancel_events: Dict[str, threading.Event] = {}
+        self._mtl_drawer_min_seq: Dict[str, int] = {}
+        self._mtl_drawer_req_revs: Dict[int, int] = {}
+        self._mtl_all_box_cancel_events: Dict[Tuple[Any, str], threading.Event] = {}
         self._ai_prompt_presets: Dict[str, Any] = default_preset_store()
         self._ai_quick_launch_urls: Dict[str, str] = dict(DEFAULT_QUICK_LAUNCH_TARGETS)
         self._ai_prompt_panel: Optional[Any] = None
@@ -1154,9 +1169,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self._search_cancel_event.set()
             except Exception:
                 pass
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            try:
+                self._cancel_mtl_box_requests()
+            except Exception:
+                pass
         if hasattr(self, "_cancel_mtl_all_batch"):
             try:
                 self._cancel_mtl_all_batch()
+            except Exception:
+                pass
+        runtime = vars(self).get("_mtl_plugin_runtime") if hasattr(self, "__dict__") else None
+        if runtime is not None:
+            try:
+                runtime.shutdown()
             except Exception:
                 pass
 
@@ -1530,7 +1556,22 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if isinstance(raw.get("show_column_ruler"), bool):
                     self.show_column_ruler = raw["show_column_ruler"]
                 if isinstance(raw.get("mtl"), dict):
-                    self.mtl_config = MTLConfig.from_dict(raw["mtl"])
+                    mtl_raw = dict(raw["mtl"])
+                    raw_local_url = mtl_raw.get("local_mtl_url")
+                    if isinstance(raw_local_url, str) and raw_local_url.strip():
+                        migrated_url = self._migrate_legacy_localhost_url(raw_local_url.strip())
+                        if migrated_url != raw_local_url:
+                            mtl_raw["local_mtl_url"] = migrated_url
+                            mtl_raw["local_mtl_trusted"] = False
+                            mtl_raw["local_mtl_trusted_url"] = ""
+                            self.logger.info(
+                                "MTL",
+                                f"Migrated legacy local_mtl_url '{raw_local_url}' to '{migrated_url}' (S1 consent reset).",
+                            )
+                    self.mtl_config = MTLConfig.from_dict(mtl_raw)
+                    _rt = vars(self).get("_mtl_plugin_runtime") if hasattr(self, "__dict__") else None
+                    if _rt is not None:
+                        _rt.sync_from_config(self.mtl_config)
                 self._ai_prompt_presets = load_ai_prompt_presets(
                     raw,
                     legacy_mtl=raw.get("mtl") if isinstance(raw.get("mtl"), dict) else None,
@@ -1555,11 +1596,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self._saved_show_ngui_ribbon = raw["show_ngui_ribbon"]
                 if isinstance(raw.get("mtl_drawer_enabled_engines"), dict):
                     defaults = {
-                        "XUAT Cache": True,
-                        "Google": True,
-                        "DeepL": False,
-                        "Local / Sugoi": False,
-                        "LLM / OpenAI": False,
+                        eng: (eng in ("XUAT Cache", "Google"))
+                        for eng in self._MTL_DRAWER_ENGINE_ORDER
                     }
                     for eng_name in defaults:
                         val = raw["mtl_drawer_enabled_engines"].get(eng_name)
@@ -1596,7 +1634,51 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self.logger.error("UI / Theme / Config", f"Failed to preserve corrupt config: {bak_err}")
         return prefs
 
-    def _save_user_prefs(self, silent: bool = False) -> bool:
+    @staticmethod
+    def _migrate_legacy_localhost_url(raw_url: str) -> str:
+        """Perform one-time persisted localhost -> 127.0.0.1 migration without touching MTLConfig.from_dict."""
+        try:
+            parsed = urllib.parse.urlsplit(raw_url)
+        except Exception:
+            return raw_url
+        host = (parsed.hostname or "").lower()
+        if host != "localhost":
+            return raw_url
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in {"http", "https"}:
+            return raw_url
+        netloc = "127.0.0.1"
+        try:
+            port = parsed.port
+        except ValueError:
+            return raw_url
+        if port is not None:
+            netloc = f"127.0.0.1:{port}"
+        if parsed.username is not None or parsed.password is not None:
+            return raw_url
+        return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+
+    def _cancel_mtl_box_requests(self) -> None:
+        """Cancel in-flight single-box F8 and Dialogue drawer translation events."""
+        self_vars = vars(self) if hasattr(self, "__dict__") else {}
+        ev = self_vars.get("_mtl_box_cancel_event")
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+            self._mtl_box_cancel_event = None
+        for ev_map_attr in ("_mtl_drawer_cancel_events", "_mtl_all_box_cancel_events"):
+            ev_map = self_vars.get(ev_map_attr)
+            if isinstance(ev_map, dict):
+                for item_ev in list(ev_map.values()):
+                    try:
+                        item_ev.set()
+                    except Exception:
+                        pass
+                ev_map.clear()
+
+    def _save_user_prefs(self, silent: bool = False, *, mtl_config_override: Optional[MTLConfig] = None) -> bool:
         """Atomically persist current font, theme, path & MTL preferences to misora_config.json."""
         tmp_path: Optional[Path] = None
         try:
@@ -1630,7 +1712,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "show_line_numbers": bool(self.var_show_line_numbers.get()) if hasattr(self, "var_show_line_numbers") else self.show_line_numbers,
                 "show_column_ruler": bool(self.var_show_column_ruler.get()) if hasattr(self, "var_show_column_ruler") else self.show_column_ruler,
                 # MTL translation configuration (Rule 17: DPAPI encrypted secrets on disk)
-                "mtl": self.mtl_config.to_dict(secure=True) if hasattr(self, "mtl_config") else {},
+                "mtl": (
+                    mtl_config_override.to_dict(secure=True)
+                    if mtl_config_override is not None
+                    else (self.mtl_config.to_dict(secure=True) if hasattr(self, "mtl_config") else {})
+                ),
                 # PA-03 AI Prompt presets & Quick Launch URLs (strictly separate from MTLConfig.llm_system_prompt)
                 "ai_prompt_presets": copy.deepcopy(getattr(self, "_ai_prompt_presets", default_preset_store())),
                 "ai_quick_launch_urls": dict(getattr(self, "_ai_quick_launch_urls", DEFAULT_QUICK_LAUNCH_TARGETS)),
@@ -4526,6 +4612,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         self._save_active_document_state()
         self._exit_raw_edit_mode(refresh=False)
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
         if hasattr(self, "_cancel_mtl_all_batch"):
             self._cancel_mtl_all_batch()
 
@@ -8169,6 +8257,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def on_prev_box(self) -> None:
         self._flush_quick_edit_session()
         self._close_speaker_autocomplete()
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
         if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
             self._navigate_pinned_speaker("prev")
             return
@@ -8194,6 +8284,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def on_next_box(self) -> None:
         self._flush_quick_edit_session()
         self._close_speaker_autocomplete()
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
         if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
             self._navigate_pinned_speaker("next")
             return
@@ -11656,6 +11748,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         if is_active:
             self._as_highlighted_idx = None
+        if is_active and hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
         if is_active and hasattr(self, "_cancel_mtl_all_batch"):
             self._cancel_mtl_all_batch()
 
@@ -11734,6 +11828,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _close_all_documents_without_prompt(self) -> None:
         """Close all open documents cleanly without prompting (used after ProjectDiffDialog confirmation)."""
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
         if hasattr(self, "_cancel_mtl_all_batch"):
             self._cancel_mtl_all_batch()
         for p, info in list(self.open_documents.items()):
@@ -11808,6 +11904,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return False
         self._save_active_document_state()
         self._exit_raw_edit_mode(refresh=False)
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
         if hasattr(self, "_cancel_mtl_all_batch"):
             self._cancel_mtl_all_batch()
 
@@ -12383,6 +12481,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._mtl_batch_pending[batch_gen] = self._mtl_batch_pending.get(batch_gen, 0) + len(tasks)
             out_q = self._mtl_drawer_queue
             use_monkeypatched_async = translate_async is not _ORIG_TRANSLATE_ASYNC
+            self_vars = vars(self) if hasattr(self, "__dict__") else {}
+            plugin_runtime = self_vars.get("_mtl_plugin_runtime")
+            prov_rev = self_vars.get("_mtl_provider_rev", 0)
+            req_revs = self_vars.get("_mtl_drawer_req_revs")
+            if isinstance(req_revs, dict):
+                for _orig_t, _rmeta in tasks:
+                    req_revs[_rmeta[4]] = prov_rev
             pending_sem = threading.Semaphore(8)  # Finite pending-work bound (never 100s of queued Futures)
             worker_local = threading.local()
 
@@ -12400,20 +12505,32 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         out_q.put(("error", req_meta, "XUAT request superseded"))
                         return
                     if use_monkeypatched_async:
-                        t = translate_async(
+                        t = _call_with_supported_kwargs(
+                            translate_async,
                             orig_text,
                             base_cfg,
                             out_queue=out_q,
                             metadata=req_meta,
                             xuat_cache=xuat_cache,
+                            cancel_event=batch_cancel,
+                            plugin_runtime=plugin_runtime,
                         )
                         if isinstance(t, threading.Thread) and t.is_alive():
                             t.join()
                     else:
-                        engine = MTLEngine(base_cfg)
-                        res = engine.translate(orig_text, config=base_cfg, xuat_cache=xuat_cache)
+                        engine = _call_with_supported_kwargs(MTLEngine, base_cfg, plugin_runtime=plugin_runtime)
+                        res = _call_with_supported_kwargs(
+                            engine.translate,
+                            orig_text,
+                            config=base_cfg,
+                            xuat_cache=xuat_cache,
+                            cancel_event=batch_cancel,
+                            plugin_runtime=plugin_runtime,
+                        )
                         if not batch_cancel.is_set():
                             out_q.put(("success", req_meta, res))
+                except RequestCancelledError:
+                    return
                 except Exception as exc:
                     if not batch_cancel.is_set():
                         out_q.put(("error", req_meta, str(exc)))
@@ -12622,10 +12739,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation edits.")
             return
         box = self.current_doc.boxes[b_idx]
-        orig_text = box.clean_text.strip()
-        if not orig_text:
+        raw_text = box.clean_text
+        if not raw_text.strip():
             self.show_toast("Current box has no text to translate")
             return
+        orig_text = raw_text if self.mtl_config.active_engine == "ATLAS V14 (32-bit Bridge)" else raw_text.strip()
 
         cfg = MTLConfig.from_dict(self.mtl_config.to_dict())
         engine_name = cfg.active_engine
@@ -12635,10 +12753,24 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         b_uid = _get_box_uid(box)
         doc_id = id(self.current_doc)
         file_path_str = str(self.current_file_path or "")
-        src_hash = _hash_mtl_source(orig_text)
+        src_hash = _hash_mtl_source(raw_text)
         self._mtl_request_seq += 1
         req_seq = self._mtl_request_seq
         req_meta = (file_path_str, doc_id, b_uid, src_hash, req_seq)
+
+        self_vars = vars(self) if hasattr(self, "__dict__") else {}
+        prev_ev = self_vars.get("_mtl_box_cancel_event")
+        if prev_ev is not None:
+            try:
+                prev_ev.set()
+            except Exception:
+                pass
+        cancel_ev = threading.Event()
+        self._mtl_box_cancel_event = cancel_ev
+        plugin_runtime = self_vars.get("_mtl_plugin_runtime")
+        req_revs = self_vars.get("_mtl_box_req_revs")
+        if isinstance(req_revs, dict):
+            req_revs[req_seq] = self_vars.get("_mtl_provider_rev", 0)
 
         mtl_q = self._mtl_queue
 
@@ -12648,12 +12780,24 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         def on_error(err: str):
             mtl_q.put(("box_error", req_meta, str(err), engine_name))
 
+        def on_cancel():
+            mtl_q.put(("box_cancelled", req_meta, "", engine_name))
+
         def dispatch():
             # The UI already checked the registered key. Do not look up edited text again.
             cfg.use_xuat_cache = False
             self._mtl_pending = getattr(self, "_mtl_pending", 0) + 1
-            translate_async(orig_text, cfg, on_success=on_success, on_error=on_error,
-                            xuat_cache=None)
+            _call_with_supported_kwargs(
+                translate_async,
+                orig_text,
+                cfg,
+                on_success=on_success,
+                on_error=on_error,
+                xuat_cache=None,
+                cancel_event=cancel_ev,
+                plugin_runtime=plugin_runtime,
+                on_cancel=on_cancel,
+            )
             if getattr(self, "_mtl_poll_job", None) is None and self.winfo_exists():
                 self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
 
@@ -12708,6 +12852,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         _, req_meta, result = msg
                         engine_name = self.mtl_config.active_engine
                     file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
+                    req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
+                    req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
+                    cur_rev = vars(self).get("_mtl_provider_rev", 0) if hasattr(self, "__dict__") else 0
+                    if req_rev is not None and req_rev != cur_rev:
+                        continue
 
                     # Identity guard 1: Verify active document has not changed
                     if not self.current_doc or id(self.current_doc) != doc_id:
@@ -12803,6 +12952,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         _, req_meta, err_str = msg
                         engine_name = self.mtl_config.active_engine
                     file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
+                    req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
+                    req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
+                    cur_rev = vars(self).get("_mtl_provider_rev", 0) if hasattr(self, "__dict__") else 0
+                    if req_rev is not None and req_rev != cur_rev:
+                        continue
                     from ui.xuat_cache import external_gated
                     min_seq = vars(self).get("_mtl_min_request_seq", 0) if hasattr(self, "__dict__") else 0
                     if (req_seq != self._mtl_request_seq
@@ -12814,6 +12968,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         self.logger.error("MTL", f"Translation failed via {engine_name}: {err_str}")
                         self.show_toast(f"❌ Translation failed: {err_str}")
                         self.lbl_status.config(text=f"Translation failed: {err_str}")
+
+                elif kind == "box_cancelled":
+                    req_meta = msg[1] if len(msg) > 1 and isinstance(msg[1], tuple) else ()
+                    if len(req_meta) >= 5:
+                        req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
+                        if isinstance(req_revs, dict):
+                            req_revs.pop(req_meta[4], None)
 
         except queue.Empty:
             pass

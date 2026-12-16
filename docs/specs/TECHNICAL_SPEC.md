@@ -6,7 +6,7 @@
 
 ## Runtime and UI process
 - Python 3.12; Windows desktop application; Tkinter.
-- Exactly one `tk.Tk()` root (`MisoraApp`). Dialogs and splash use `Toplevel(parent=...)`; no secondary root or process.
+- Exactly one `tk.Tk()` root (`MisoraApp`). Dialogs and splash use `Toplevel(parent=...)`; no secondary root. The GUI remains a single Misora process; the narrowly scoped non-Tk offline MTL worker subprocess is governed by DEC-25 and is created suspended, atomically assigned to its Job Object with `PROC_THREAD_ATTRIBUTE_JOB_LIST`, verified as a member, then resumed. Job Object supervision provides process lifecycle containment only; it is **not a security sandbox**.
 - Current `MisoraApp` MRO composes nine UI mixins before `tk.Tk`, in the live order recorded verbatim in the Architecture Map; preserve that order.
 - Tk variables specify `master=`; check widget existence before operations. Runtime DPI awareness is not changed dynamically.
 - Canonical splash/icon modules: `assets/splash.py`, `assets/icon.py`.
