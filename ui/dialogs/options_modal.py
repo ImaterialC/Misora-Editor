@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import copy
 import os
+import queue
 import sys
+import threading
 from pathlib import Path
 import tkinter as tk
-from tkinter import colorchooser, ttk
+from tkinter import colorchooser, filedialog, ttk
 from typing import Any, Optional
 
 from assets.icon import apply_window_icon, get_icon
@@ -17,6 +19,20 @@ from core.ai_prompt_presets import (
 )
 from core.font_manager import PRESET_GLOBAL, PRESET_JP
 from core.logger import ALWAYS_ON_CATEGORY, LOG_LEVELS
+from core.mecab import (
+    BACKEND_LABEL_TO_MODE,
+    BACKEND_MODE_LABELS,
+    BACKEND_MODES,
+    NON_SANDBOX_DISCLOSURE,
+    READING_LABEL_TO_TARGET,
+    READING_TARGET_LABELS,
+    READING_TARGETS,
+    RENDER_LABEL_TO_STYLE,
+    RENDER_STYLE_LABELS,
+    RENDER_STYLES,
+    MecabConfig,
+    detect_python_backend,
+)
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import HEX_COLOR_RE, THEME_PRESETS, _ensure_wcag_fg, best_contrast_fg, wcag_relative_luminance
 from ui.widgets import create_tooltip
@@ -43,6 +59,22 @@ _QUICK_LAUNCH_ICON_KEYS: dict[str, str] = {
     "Qwen": "qwen",
     "Local AI": "local_ai",
 }
+
+
+def _run_mecab_test_worker(
+    runtime_ref: Any,
+    cancel_event: threading.Event,
+    result_queue: "queue.Queue[tuple[bool, str]]",
+) -> None:
+    """Pure-Python background worker for Options [ Test ]; captures zero Tk/app references."""
+    try:
+        ok, msg = runtime_ref.test_configuration(cancel_event=cancel_event)
+    except Exception as exc:
+        ok, msg = False, str(exc)
+    try:
+        result_queue.put_nowait((bool(ok), str(msg)))
+    except Exception:
+        pass
 
 
 def _default_prefs() -> dict[str, Any]:
@@ -101,6 +133,18 @@ class OptionsSettingsModal:
         self._ql_save_btn: Optional[ttk.Button] = None
         self._ql_reset_btn: Optional[ttk.Button] = None
         self._mtl_scroll_canvas: Optional[tk.Canvas] = None
+        self._mecab_vars: dict[str, Any] = {}
+        self._mecab_hold_token: object = object()
+        self._mecab_hold_active: bool = False
+        self._mecab_test_btn: Optional[ttk.Button] = None
+        self._mecab_save_btn: Optional[ttk.Button] = None
+        self._mecab_trust_cb: Optional[ttk.Checkbutton] = None
+        self._mecab_status_label: Optional[tk.Label] = None
+        self._mecab_suppress_draft_traces: bool = False
+        self._mecab_test_seq: int = 0
+        self._mecab_test_cancel: Optional[threading.Event] = None
+        self._mecab_test_after_id: Optional[str] = None
+        self._mecab_test_running: bool = False
         self._live_preview_started = False
         self._original_prefs = copy.deepcopy(app.prefs)
         self._original_theme = dict(app.theme)
@@ -262,6 +306,9 @@ class OptionsSettingsModal:
             pass
 
     def _clear_page(self) -> None:
+        # Cancel any in-flight MeCab test and release draft-edit spawn hold when leaving the page.
+        self._cancel_mecab_test()
+        self._set_mecab_spawn_hold(False)
         # Category-local variables and callbacks must not outlive their widgets.
         for variable, trace_id in self._trace_ids:
             try:
@@ -309,6 +356,11 @@ class OptionsSettingsModal:
         self._ql_save_btn = None
         self._ql_reset_btn = None
         self._mtl_scroll_canvas = None
+        self._mecab_vars.clear()
+        self._mecab_test_btn = None
+        self._mecab_save_btn = None
+        self._mecab_trust_cb = None
+        self._mecab_status_label = None
 
     def show_category(self, category: str) -> None:
         if self._closing or self.window is None or self.app is None:
@@ -1036,7 +1088,448 @@ class OptionsSettingsModal:
                 body, text="Automatically back up XUAT files before cleanup edits",
                 variable=safety, command=app._on_toggle_xuat_safety_backup,
             ).pack(anchor="w", pady=(10, 2))
+        self._build_mecab_section(body)
         self._bind_scoped_mousewheel(canvas, body)
+
+    def _build_mecab_section(self, body: tk.Frame) -> None:
+        """Build the cohesive MeCab Furigana (Render-Only) settings section inside MTL & XUAT."""
+        app = self.app
+        if app is None:
+            return
+        theme = app.theme
+        committed = getattr(app, "mecab_config", None)
+        if not isinstance(committed, MecabConfig):
+            committed = MecabConfig()
+
+        frame = ttk.LabelFrame(body, text="MeCab Furigana (Render-Only)", padding=(8, 6))
+        frame.pack(fill="x", pady=(10, 6))
+
+        self._mecab_suppress_draft_traces = True
+        try:
+            self._mecab_vars["backend"] = tk.StringVar(
+                master=self.window,
+                value=BACKEND_MODE_LABELS.get(committed.backend, BACKEND_MODE_LABELS["auto"]),
+            )
+            self._mecab_vars["render_style"] = tk.StringVar(
+                master=self.window,
+                value=RENDER_STYLE_LABELS.get(committed.render_style, RENDER_STYLE_LABELS["ruby"]),
+            )
+            self._mecab_vars["reading_target"] = tk.StringVar(
+                master=self.window,
+                value=READING_TARGET_LABELS.get(committed.reading_target, READING_TARGET_LABELS["hiragana"]),
+            )
+            self._mecab_vars["exe_path"] = tk.StringVar(master=self.window, value=committed.exe_path)
+            self._mecab_vars["dic_dir"] = tk.StringVar(master=self.window, value=committed.dic_dir)
+            self._mecab_vars["trusted"] = tk.BooleanVar(master=self.window, value=committed.is_exe_trusted)
+        finally:
+            self._mecab_suppress_draft_traces = False
+
+        # Row 1: Backend + Python detection badge
+        row_be = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
+        row_be.pack(fill="x", pady=2)
+        self._role(
+            tk.Label(row_be, text="Backend:", width=16, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            "fg_text",
+        ).pack(side="left")
+        cmb_be = ttk.Combobox(
+            row_be,
+            textvariable=self._mecab_vars["backend"],
+            values=tuple(BACKEND_MODE_LABELS[m] for m in BACKEND_MODES),
+            state="readonly",
+            width=26,
+        )
+        cmb_be.pack(side="left", padx=(0, 8))
+        self._track_tooltip(cmb_be, "Choose supervised local mecab.exe, Python fallback, or Auto")
+
+        py_ok, py_name = detect_python_backend()
+        py_badge_text = f"Python: {py_name} available" if py_ok else "Python: not installed"
+        self._role(
+            tk.Label(
+                row_be,
+                text=py_badge_text,
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8, "bold" if py_ok else "normal"),
+                anchor="w",
+            ),
+            "status_ok" if py_ok else "fg_muted",
+        ).pack(side="left", fill="x", expand=True)
+
+        # Row 2: Render Style + Reading Target
+        row_fmt = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
+        row_fmt.pack(fill="x", pady=2)
+        self._role(
+            tk.Label(row_fmt, text="Render Style:", width=16, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            "fg_text",
+        ).pack(side="left")
+        cmb_style = ttk.Combobox(
+            row_fmt,
+            textvariable=self._mecab_vars["render_style"],
+            values=tuple(RENDER_STYLE_LABELS[s] for s in RENDER_STYLES),
+            state="readonly",
+            width=18,
+        )
+        cmb_style.pack(side="left", padx=(0, 10))
+        self._track_tooltip(cmb_style, "Above-Kanji Ruby (Dialogue + Raw Text) or Inline Parentheses (All Script uses Inline)")
+
+        self._role(
+            tk.Label(row_fmt, text="Reading:", anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            "fg_text",
+        ).pack(side="left", padx=(0, 4))
+        cmb_target = ttk.Combobox(
+            row_fmt,
+            textvariable=self._mecab_vars["reading_target"],
+            values=tuple(READING_TARGET_LABELS[t] for t in READING_TARGETS),
+            state="readonly",
+            width=12,
+        )
+        cmb_target.pack(side="left")
+        self._track_tooltip(cmb_target, "Target display reading: Hiragana, Katakana, Romaji, or Wakati word spacing")
+
+        # Row 3: mecab.exe path
+        row_exe = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
+        row_exe.pack(fill="x", pady=2)
+        self._role(
+            tk.Label(row_exe, text="mecab.exe Path:", width=16, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            "fg_text",
+        ).pack(side="left")
+        ent_exe = ttk.Entry(row_exe, textvariable=self._mecab_vars["exe_path"])
+        ent_exe.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._track_tooltip(ent_exe, "Absolute non-reparse path to local mecab.exe")
+        ttk.Button(
+            row_exe, text="Browse...", style="Small.TButton", command=self._on_browse_mecab_exe,
+        ).pack(side="left", padx=(0, 4))
+        ttk.Button(
+            row_exe, text="Clear", style="Small.TButton", command=lambda: self._mecab_vars["exe_path"].set(""),
+        ).pack(side="left")
+
+        # Row 4: Dictionary Dir (Optional)
+        row_dic = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
+        row_dic.pack(fill="x", pady=2)
+        self._role(
+            tk.Label(row_dic, text="Dictionary Dir:", width=16, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            "fg_text",
+        ).pack(side="left")
+        ent_dic = ttk.Entry(row_dic, textvariable=self._mecab_vars["dic_dir"])
+        ent_dic.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._track_tooltip(ent_dic, "Optional dictionary folder containing sys.dic (leave blank to auto-discover mecabrc)")
+        ttk.Button(
+            row_dic, text="Browse...", style="Small.TButton", command=self._on_browse_mecab_dic,
+        ).pack(side="left", padx=(0, 4))
+        ttk.Button(
+            row_dic, text="Clear", style="Small.TButton", command=lambda: self._mecab_vars["dic_dir"].set(""),
+        ).pack(side="left")
+
+        # Row 5: Explicit S1 Opt-In Trust Checkbox
+        trust_cb = ttk.Checkbutton(
+            frame,
+            text="I trust this local mecab.exe & dictionary to run as a supervised background worker (DEC-26)",
+            variable=self._mecab_vars["trusted"],
+        )
+        trust_cb.pack(anchor="w", pady=(6, 2))
+        self._mecab_trust_cb = trust_cb
+        self._track_tooltip(trust_cb, "Explicit opt-in bound to the exact mecab.exe and dictionary path (DEC-26 S1)")
+
+        # Row 6: Verbatim Non-Sandbox Disclosure
+        self._role(
+            tk.Label(
+                frame,
+                text=NON_SANDBOX_DISCLOSURE,
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=540,
+            ),
+            "fg_muted",
+        ).pack(fill="x", pady=(0, 6))
+
+        # Row 7: Save + Save-gated Test + Status label
+        row_act = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
+        row_act.pack(fill="x", pady=(2, 2))
+        self._mecab_save_btn = ttk.Button(
+            row_act,
+            text="Save MeCab Settings",
+            style="Pink.TButton",
+            command=self._save_mecab_settings,
+        )
+        self._mecab_save_btn.pack(side="left", padx=(0, 6))
+        self._mecab_test_btn = ttk.Button(
+            row_act,
+            text="Test",
+            style="Small.TButton",
+            command=self._test_mecab_settings,
+        )
+        self._mecab_test_btn.pack(side="left", padx=(0, 8))
+        self._track_tooltip(self._mecab_test_btn, "Run a background tokenization probe against the saved MeCab configuration")
+
+        self._mecab_status_label = self._role(
+            tk.Label(
+                row_act,
+                text="",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=340,
+            ),
+            "fg_muted",
+        )
+        self._mecab_status_label.pack(side="left", fill="x", expand=True)
+
+        # Draft traces
+        self._track_trace(self._mecab_vars["exe_path"], self._on_mecab_path_draft_edited)
+        self._track_trace(self._mecab_vars["dic_dir"], self._on_mecab_path_draft_edited)
+        for key in ("backend", "render_style", "reading_target", "trusted"):
+            self._track_trace(self._mecab_vars[key], self._on_mecab_option_draft_changed)
+
+        self._sync_mecab_controls_state()
+
+    def _set_mecab_spawn_hold(self, held: bool) -> None:
+        app = getattr(self, "app", None)
+        rt = getattr(app, "_mecab_runtime", None) if app is not None else None
+        if held:
+            if not self._mecab_hold_active and rt is not None and callable(getattr(rt, "set_spawn_hold", None)):
+                try:
+                    rt.set_spawn_hold(self._mecab_hold_token, True)
+                except Exception:
+                    pass
+                self._mecab_hold_active = True
+        else:
+            if self._mecab_hold_active and rt is not None and callable(getattr(rt, "set_spawn_hold", None)):
+                try:
+                    rt.set_spawn_hold(self._mecab_hold_token, False)
+                except Exception:
+                    pass
+            self._mecab_hold_active = False
+
+    def _set_mecab_status(self, text: str, *, role: str = "fg_muted") -> None:
+        lbl = self._mecab_status_label
+        if lbl is None:
+            return
+        try:
+            if lbl.winfo_exists():
+                self._role(lbl, role)
+                lbl.configure(text=text)
+                self._refresh_modal_theme()
+        except Exception:
+            pass
+
+    def _build_mecab_candidate_config(self) -> MecabConfig:
+        backend = BACKEND_LABEL_TO_MODE.get(str(self._mecab_vars["backend"].get()), "auto")
+        render_style = RENDER_LABEL_TO_STYLE.get(str(self._mecab_vars["render_style"].get()), "ruby")
+        reading_target = READING_LABEL_TO_TARGET.get(str(self._mecab_vars["reading_target"].get()), "hiragana")
+        exe_path = str(self._mecab_vars["exe_path"].get() or "").strip()
+        dic_dir = str(self._mecab_vars["dic_dir"].get() or "").strip()
+        trusted = bool(self._mecab_vars["trusted"].get())
+        cand = MecabConfig(
+            backend=backend,
+            exe_path=exe_path,
+            dic_dir=dic_dir,
+            trusted=trusted,
+            trusted_identity="",
+            render_style=render_style,
+            reading_target=reading_target,
+        )
+        if cand.trusted and cand.current_identity:
+            cand.trusted_identity = cand.current_identity
+        else:
+            cand.trusted = False
+            cand.trusted_identity = ""
+        return cand
+
+    def _mecab_draft_matches_committed(self) -> bool:
+        app = getattr(self, "app", None)
+        if app is None or not self._mecab_vars:
+            return False
+        committed = getattr(app, "mecab_config", None)
+        if not isinstance(committed, MecabConfig):
+            committed = MecabConfig()
+        return self._build_mecab_candidate_config().to_dict() == committed.to_dict()
+
+    def _sync_mecab_controls_state(self) -> None:
+        if self._closing or not self._mecab_vars:
+            return
+        exe_str = str(self._mecab_vars["exe_path"].get() or "").strip()
+        trust_cb = self._mecab_trust_cb
+        if trust_cb is not None:
+            try:
+                if trust_cb.winfo_exists():
+                    trust_cb.configure(state="normal" if exe_str else "disabled")
+            except Exception:
+                pass
+
+        test_btn = self._mecab_test_btn
+        if test_btn is not None:
+            app = getattr(self, "app", None)
+            committed = getattr(app, "mecab_config", None) if app is not None else None
+            if not isinstance(committed, MecabConfig):
+                committed = MecabConfig()
+            matches = self._mecab_draft_matches_committed()
+            untrusted_exe_only = (committed.backend == "mecab_exe" and not committed.is_exe_trusted)
+            can_test = (not self._mecab_test_running) and matches and (not untrusted_exe_only)
+            try:
+                if test_btn.winfo_exists():
+                    test_btn.configure(state="normal" if can_test else "disabled")
+            except Exception:
+                pass
+
+    def _on_mecab_path_draft_edited(self, *_args: Any) -> None:
+        if self._closing or self._mecab_suppress_draft_traces or not self._mecab_vars:
+            return
+        self._cancel_mecab_test()
+        self._mecab_suppress_draft_traces = True
+        try:
+            self._mecab_vars["trusted"].set(False)
+        finally:
+            self._mecab_suppress_draft_traces = False
+        self._set_mecab_spawn_hold(True)
+        self._sync_mecab_controls_state()
+        self._set_mecab_status("Path changed — confirm trust and click Save MeCab Settings.", role="fg_muted")
+
+    def _on_mecab_option_draft_changed(self, *_args: Any) -> None:
+        if self._closing or self._mecab_suppress_draft_traces or not self._mecab_vars:
+            return
+        if not self._mecab_draft_matches_committed():
+            self._cancel_mecab_test()
+        self._sync_mecab_controls_state()
+
+    def _on_browse_mecab_exe(self) -> None:
+        if self._closing or self.window is None or not self._mecab_vars:
+            return
+        fd = resolve_legacy_symbol("filedialog", filedialog)
+        chosen = fd.askopenfilename(
+            parent=self.window,
+            title="Select mecab.exe",
+            filetypes=[("MeCab Executable", "mecab.exe;*.exe"), ("All Files", "*.*")],
+        )
+        try:
+            if self.window.winfo_exists():
+                self.window.lift()
+        except Exception:
+            pass
+        if chosen:
+            self._mecab_vars["exe_path"].set(str(chosen))
+
+    def _on_browse_mecab_dic(self) -> None:
+        if self._closing or self.window is None or not self._mecab_vars:
+            return
+        fd = resolve_legacy_symbol("filedialog", filedialog)
+        chosen = fd.askdirectory(
+            parent=self.window,
+            title="Select MeCab Dictionary Directory (containing sys.dic)",
+        )
+        try:
+            if self.window.winfo_exists():
+                self.window.lift()
+        except Exception:
+            pass
+        if chosen:
+            self._mecab_vars["dic_dir"].set(str(chosen))
+
+    def _cancel_mecab_test(self) -> None:
+        self._mecab_test_seq += 1
+        self._mecab_test_running = False
+        ev = self._mecab_test_cancel
+        self._mecab_test_cancel = None
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+        aid = self._mecab_test_after_id
+        self._mecab_test_after_id = None
+        if aid is not None and self.window is not None:
+            try:
+                self.window.after_cancel(aid)
+            except Exception:
+                pass
+
+    def _save_mecab_settings(self) -> bool:
+        app = getattr(self, "app", None)
+        if self._closing or app is None or not self._mecab_vars:
+            return False
+        self._cancel_mecab_test()
+        candidate = self._build_mecab_candidate_config()
+        saved = False
+        save_fn = getattr(app, "_save_user_prefs", None)
+        if callable(save_fn):
+            try:
+                saved = bool(save_fn(silent=True, mecab_config_override=candidate))
+            except Exception:
+                saved = False
+        if not saved:
+            self._set_mecab_status("Save failed — previous MeCab settings preserved.", role="status_error")
+            self._sync_mecab_controls_state()
+            return False
+
+        app.mecab_config = candidate
+        self._set_mecab_spawn_hold(False)
+        on_commit = getattr(app, "_on_mecab_config_committed", None)
+        if callable(on_commit):
+            on_commit()
+        self._sync_mecab_controls_state()
+        self._set_mecab_status("MeCab settings saved.", role="status_ok")
+        if callable(getattr(app, "show_toast", None)):
+            app.show_toast("MeCab furigana settings saved.")
+        return True
+
+    def _test_mecab_settings(self) -> None:
+        app = getattr(self, "app", None)
+        if self._closing or app is None or self.window is None or self._mecab_test_running:
+            return
+        if not self._mecab_draft_matches_committed():
+            self._set_mecab_status("Save MeCab Settings before testing.", role="fg_muted")
+            self._sync_mecab_controls_state()
+            return
+        runtime_ref = getattr(app, "_mecab_runtime", None)
+        if runtime_ref is None:
+            self._set_mecab_status("MeCab runtime unavailable.", role="status_error")
+            return
+
+        self._cancel_mecab_test()
+        self._mecab_test_running = True
+        seq = self._mecab_test_seq
+        cancel_event = threading.Event()
+        self._mecab_test_cancel = cancel_event
+        result_queue: "queue.Queue[tuple[bool, str]]" = queue.Queue(maxsize=1)
+
+        self._sync_mecab_controls_state()
+        self._set_mecab_status("Testing MeCab configuration...", role="fg_muted")
+
+        th = threading.Thread(
+            target=_run_mecab_test_worker,
+            args=(runtime_ref, cancel_event, result_queue),
+            name="MisoraMecabOptionsTest",
+            daemon=True,
+        )
+        th.start()
+
+        def _poll_result() -> None:
+            self._mecab_test_after_id = None
+            if self._closing or seq != self._mecab_test_seq or self.window is None:
+                return
+            try:
+                ok, msg = result_queue.get_nowait()
+            except queue.Empty:
+                try:
+                    if self.window.winfo_exists():
+                        self._mecab_test_after_id = self.window.after(40, _poll_result)
+                except Exception:
+                    self._mecab_test_running = False
+                return
+            self._mecab_test_running = False
+            self._mecab_test_cancel = None
+            self._sync_mecab_controls_state()
+            self._set_mecab_status(msg, role="status_ok" if ok else "status_error")
+
+        try:
+            self._mecab_test_after_id = self.window.after(40, _poll_result)
+        except Exception:
+            self._mecab_test_running = False
+            self._sync_mecab_controls_state()
 
     def _build_ai_quick_launch(self, parent: tk.Frame) -> None:
         app = self.app
@@ -1348,6 +1841,11 @@ class OptionsSettingsModal:
         self._ql_save_btn = None
         self._ql_reset_btn = None
         self._mtl_scroll_canvas = None
+        self._mecab_vars.clear()
+        self._mecab_test_btn = None
+        self._mecab_save_btn = None
+        self._mecab_trust_cb = None
+        self._mecab_status_label = None
         self.preview_label = None
         self.app = None
         if app is not None and getattr(app, "_options_modal", None) is self:

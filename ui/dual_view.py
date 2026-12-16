@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from typing import Any, Optional
+import weakref
 
 from core.raw_text_snapshot import (
     format_snapshot_clean_text,
@@ -15,6 +16,7 @@ from ui.mixins.all_script_view import (
     _sync_box0_meta_widget_height,
 )
 from ui.mixins.bottom_dock import _compute_readonly_tint
+from ui.ruby_view import RubyCanvasView
 from ui.theme_utils import best_contrast_fg
 from ui.pa01_layout import PA01_COMPACT_TOOLBAR_WIDTH
 from ui.widgets import create_tooltip
@@ -55,6 +57,10 @@ class DualViewController:
         self._syncing_geometry = False
         self._snapshot_cache_key: Optional[Any] = None
         self._snapshot_cache_map: dict[int, Any] = {}
+        self._dual_source_gen: int = 0
+        self._dual_source_inflight: Optional[Any] = None
+        self._as_slot_gens: dict[str, int] = {}
+        self._as_slot_inflight: dict[str, Any] = {}
 
         self.split = app.dual_split
         self.source_frame = app.dual_source_frame
@@ -185,6 +191,25 @@ class DualViewController:
         self.source_text.pack(side="left", fill="both", expand=True)
         self.source_scroll_x.config(command=self.source_text.xview)
 
+        _app_ref = weakref.ref(app)
+
+        def _copy_dual_ruby(txt: str, _ref=_app_ref) -> None:
+            host = _ref()
+            if host is not None and callable(getattr(host, "safe_clipboard_set", None)):
+                host.safe_clipboard_set(txt)
+
+        self.source_ruby_view = RubyCanvasView(
+            self.source_body_row,
+            copy_callback=_copy_dual_ruby,
+            bg=theme["bg_editor"],
+            fg=theme["fg_text"],
+            ruby_fg=theme["fg_muted"],
+            select_bg=theme["highlight_bg"],
+            select_fg=best_contrast_fg(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
+            border_col=theme["border"],
+            base_font_spec=("Segoe UI", 11),
+        )
+
         for target_w in (
             getattr(app, "ruler_clean", None),
             getattr(app, "selection_fallback_strip", None),
@@ -199,7 +224,7 @@ class DualViewController:
                     pass
 
         transform_var = getattr(app, "var_raw_text_transform", None)
-        if transform_var is not None:
+        if transform_var is not None and getattr(app, "_mecab_transform_trace_id", None) is None:
             trace_id = transform_var.trace_add("write", self._on_transform_changed)
             self._trace_ids.append((transform_var, trace_id))
         mode_var = getattr(app, "var_continuous_view", None)
@@ -397,6 +422,14 @@ class DualViewController:
     def _on_transform_changed(self, *_args: Any) -> None:
         app = self.app
         if app is not None:
+            var = getattr(app, "var_raw_text_transform", None)
+            is_mecab = str(var.get() if var is not None else "Original").strip().lower() == "mecab"
+            runtime = getattr(app, "_mecab_runtime", None)
+            if not is_mecab and runtime is not None and callable(getattr(runtime, "stop_worker", None)):
+                try:
+                    runtime.stop_worker(reason="MeCab disabled")
+                except Exception:
+                    pass
             sync_mecab = getattr(app, "_sync_raw_text_mecab_button", None)
             if callable(sync_mecab):
                 try:
@@ -604,6 +637,7 @@ class DualViewController:
                 "box_index": int(box_index),
                 "speaker": original.speaker,
                 "voice_cue": original.voice_cue,
+                "mecab_runtime": getattr(app, "_mecab_runtime", None),
             }
             display = transform_raw_text(display, context=context, transform=transform)
         return display
@@ -650,6 +684,70 @@ class DualViewController:
         except Exception:
             pass
 
+    def _set_source_body_mode(self, mode: str) -> None:
+        """Switch Dialogue Source body safely across 'box0', 'ruby', and 'text' without pack(before=unpacked)."""
+        ruby = getattr(self, "source_ruby_view", None)
+        scroll_x = getattr(self, "source_scroll_x", None)
+        src_txt = getattr(self, "source_text", None)
+        body_row = getattr(self, "source_body_row", None)
+        if src_txt is None or body_row is None:
+            return
+        try:
+            if mode == "box0":
+                if ruby is not None and ruby.winfo_exists() and ruby.winfo_manager() == "pack":
+                    ruby.pack_forget()
+                if scroll_x is not None and scroll_x.winfo_exists() and scroll_x.winfo_manager() == "pack":
+                    scroll_x.pack_forget()
+                if src_txt.winfo_manager() != "pack":
+                    src_txt.pack(side="left", fill="both", expand=True)
+                src_txt.configure(wrap="word")
+                body_row.pack_configure(padx=(8, 4), pady=(0, 4))
+            elif mode == "ruby" and ruby is not None and ruby.winfo_exists():
+                if src_txt.winfo_manager() == "pack":
+                    src_txt.pack_forget()
+                if scroll_x is not None and scroll_x.winfo_exists() and scroll_x.winfo_manager() == "pack":
+                    scroll_x.pack_forget()
+                if ruby.winfo_manager() != "pack":
+                    ruby.pack(fill="both", expand=True)
+                body_row.pack_configure(padx=(8, 4), pady=0)
+            else:
+                if ruby is not None and ruby.winfo_exists() and ruby.winfo_manager() == "pack":
+                    ruby.pack_forget()
+                if scroll_x is not None and scroll_x.winfo_exists() and scroll_x.winfo_manager() != "pack":
+                    if src_txt.winfo_manager() == "pack":
+                        src_txt.pack_forget()
+                    scroll_x.pack(side="bottom", fill="x")
+                if src_txt.winfo_manager() != "pack":
+                    src_txt.pack(side="left", fill="both", expand=True)
+                src_txt.configure(wrap="none")
+                body_row.pack_configure(padx=(8, 4), pady=0)
+        except Exception:
+            pass
+
+    def _apply_source_ruby_theme(self) -> None:
+        app = self.app
+        ruby = getattr(self, "source_ruby_view", None)
+        if app is None or ruby is None:
+            return
+        try:
+            if not ruby.winfo_exists():
+                return
+            theme = app.theme
+            bg, fg, font = self._resolve_source_palette()
+            sel_bg = theme["highlight_bg"]
+            sel_fg = best_contrast_fg(sel_bg, theme["fg_text"], "#ffffff")
+            ruby.apply_theme(
+                bg=bg,
+                fg=fg,
+                ruby_fg=theme["fg_muted"],
+                select_bg=sel_bg,
+                select_fg=sel_fg,
+                border_col=theme["border"],
+                base_font_spec=font,
+            )
+        except Exception:
+            pass
+
     def refresh_source(self) -> None:
         app = self.app
         if app is None or self.destroyed:
@@ -658,6 +756,16 @@ class DualViewController:
         is_box0 = bool(getattr(app, "is_box0_active", False))
         cur_speaker = ""
         orig_meta: Optional[dict[str, str]] = None
+        raw_source_text = ""
+        runtime = getattr(app, "_mecab_runtime", None)
+        transform = str(
+            getattr(app, "var_raw_text_transform", None).get()
+            if getattr(app, "var_raw_text_transform", None) is not None else "Original"
+        )
+        is_mecab = transform.strip().lower() == "mecab"
+        cached = None
+        index = int(getattr(app, "current_box_idx", -1))
+
         if is_box0:
             orig_meta = self._original_box0_metadata()
             text = orig_meta["summary"]
@@ -666,18 +774,20 @@ class DualViewController:
             text = "Open a story file to view its original Dialogue Box snapshot."
             original = None
         else:
-            index = int(getattr(app, "current_box_idx", -1))
             original = self._snapshot_for_index(index)
             if 0 <= index < len(getattr(doc, "boxes", ()) or ()):
                 cur_speaker = str(getattr(doc.boxes[index], "speaker", "") or "")
             else:
                 speaker_var = getattr(app, "speaker_var", None)
                 cur_speaker = str(speaker_var.get() if speaker_var is not None else "")
-            text = (
-                self._format_original(original, index)
-                if original is not None
-                else "No unambiguous original snapshot is available for this Dialogue Box.\nRestore is disabled (fail-closed)."
-            )
+            if original is not None:
+                raw_source_text = format_snapshot_clean_text(original)
+                if is_mecab and runtime is not None and callable(getattr(runtime, "get_cached", None)):
+                    cached = runtime.get_cached(raw_source_text)
+                text = self._format_original(original, index)
+            else:
+                text = "No unambiguous original snapshot is available for this Dialogue Box.\nRestore is disabled (fail-closed)."
+
         src_header_text = format_dual_actor_label(
             "Source",
             getattr(original, "speaker", "") if original is not None else "",
@@ -704,17 +814,8 @@ class DualViewController:
                 self._set_readonly_entry_text(getattr(self, "source_box0_subtitle", None), orig_meta["subtitle"])
                 if box0_meta is not None and box0_meta.winfo_manager() != "pack":
                     box0_meta.pack(fill="x", padx=(8, 4), pady=0, before=self.source_body_row)
-                if self.source_scroll_x.winfo_manager() == "pack":
-                    self.source_scroll_x.pack_forget()
-                self.source_body_row.pack_configure(padx=(8, 4), pady=(0, 4))
-                self.source_text.configure(wrap="word")
-            else:
-                if box0_meta is not None and box0_meta.winfo_manager() == "pack":
-                    box0_meta.pack_forget()
-                if self.source_scroll_x.winfo_manager() != "pack":
-                    self.source_scroll_x.pack(side="bottom", fill="x", before=self.source_text)
-                self.source_body_row.pack_configure(padx=(8, 4), pady=0)
-                self.source_text.configure(wrap="none")
+            elif box0_meta is not None and box0_meta.winfo_manager() == "pack":
+                box0_meta.pack_forget()
 
             self.source_text.configure(state="normal")
             self.source_text.delete("1.0", "end")
@@ -722,7 +823,117 @@ class DualViewController:
             self.source_text.configure(state="disabled")
         except Exception:
             pass
-        self.apply_theme()
+
+        self.apply_theme(sync_pool=False)
+
+        # Display-mode & fallback transitions (Box 0, cache hit, cache miss, Wakati, error)
+        ruby_view = getattr(self, "source_ruby_view", None)
+        all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+        cfg = runtime.config if runtime is not None else None
+        want_ruby = bool(
+            is_mecab
+            and cfg is not None
+            and cfg.render_style == "ruby"
+            and cfg.reading_target != "wakati"
+        )
+
+        if is_box0 and orig_meta is not None:
+            self._dual_source_inflight = None
+            self._dual_source_gen += 1
+            if ruby_view is not None:
+                ruby_view.clear()
+            self._set_source_body_mode("box0")
+        elif original is not None and is_mecab and cached is not None and getattr(cached, "error", None) is None:
+            self._dual_source_inflight = None
+            self._dual_source_gen += 1
+            if want_ruby and getattr(cached, "reading_target", "") != "wakati" and ruby_view is not None:
+                self._apply_source_ruby_theme()
+                ruby_view.set_tokens(cached.tokens)
+                self._set_source_body_mode("ruby")
+            else:
+                self._set_source_body_mode("text")
+        else:
+            self._set_source_body_mode("text")
+            if not doc or original is None or not is_mecab:
+                self._dual_source_inflight = None
+                self._dual_source_gen += 1
+                if ruby_view is not None:
+                    ruby_view.clear()
+            elif self.active and not all_script and runtime is not None and raw_source_text:
+                req_key = (raw_source_text, runtime.config_signature, id(doc), index)
+                if self._dual_source_inflight != req_key:
+                    self._dual_source_gen += 1
+                    gen = self._dual_source_gen
+                    self._dual_source_inflight = req_key
+                    epoch = runtime.config_epoch
+                    ctrl_ref = weakref.ref(self)
+
+                    def _on_dual_source_done(result: Any) -> None:
+                        ctrl = ctrl_ref()
+                        if ctrl is None or ctrl.destroyed:
+                            return
+                        host = ctrl.app
+                        if host is None or getattr(host, "_destroyed", False):
+                            return
+                        rt = getattr(host, "_mecab_runtime", None)
+                        if rt is None:
+                            return
+                        if ctrl._dual_source_gen != gen:
+                            return
+                        if ctrl._dual_source_inflight == req_key:
+                            ctrl._dual_source_inflight = None
+                        if rt.config_epoch != epoch:
+                            return
+                        if not ctrl.active:
+                            return
+                        if bool(getattr(getattr(host, "var_continuous_view", None), "get", lambda: False)()):
+                            return
+                        if getattr(host, "current_doc", None) is not doc:
+                            return
+                        if int(getattr(host, "current_box_idx", -1)) != index:
+                            return
+                        if getattr(host, "is_box0_active", False):
+                            return
+                        cur_tr = str(
+                            getattr(host, "var_raw_text_transform", None).get()
+                            if getattr(host, "var_raw_text_transform", None) is not None else "Original"
+                        )
+                        if cur_tr.strip().lower() != "mecab":
+                            return
+                        if getattr(result, "error", None):
+                            ctrl._set_source_body_mode("text")
+                            return
+                        try:
+                            if ctrl.source_text is not None and ctrl.source_text.winfo_exists():
+                                ctrl.source_text.configure(state="normal")
+                                ctrl.source_text.delete("1.0", "end")
+                                ctrl.source_text.insert("1.0", result.inline_text)
+                                ctrl.source_text.configure(state="disabled")
+                        except Exception:
+                            pass
+                        rv = getattr(ctrl, "source_ruby_view", None)
+                        cur_cfg = rt.config
+                        if (
+                            cur_cfg.render_style == "ruby"
+                            and getattr(result, "reading_target", "") != "wakati"
+                            and rv is not None
+                            and rv.winfo_exists()
+                        ):
+                            ctrl._apply_source_ruby_theme()
+                            rv.set_tokens(result.tokens)
+                            ctrl._set_source_body_mode("ruby")
+                        else:
+                            ctrl._set_source_body_mode("text")
+                        ctrl._sync_geometry_parity()
+
+                    runtime.request_async("dual_source", raw_source_text, _on_dual_source_done)
+                    sched = getattr(app, "_schedule_mecab_poll", None)
+                    if callable(sched):
+                        sched()
+            else:
+                self._dual_source_inflight = None
+                self._dual_source_gen += 1
+
         self._sync_geometry_parity()
 
     def restore_current(self) -> bool:
@@ -750,7 +961,7 @@ class DualViewController:
             font = app._get_dialogue_font_tuple(app.dialogue_font_size)
         return bg, fg, font
 
-    def apply_theme(self) -> None:
+    def apply_theme(self, *, sync_pool: bool = True) -> None:
         app = self.app
         if app is None or not hasattr(self, "source_text"):
             return
@@ -779,6 +990,7 @@ class DualViewController:
                 highlightcolor=border_col,
                 font=font,
             )
+            self._apply_source_ruby_theme()
             box0_meta = getattr(self, "source_box0_meta", None)
             if box0_meta is not None:
                 box0_meta.configure(bg=panel_bg)
@@ -800,9 +1012,10 @@ class DualViewController:
         except Exception:
             pass
         self._update_button_state()
-        all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
-        if self.active and all_script:
-            self._sync_pool_cards()
+        if sync_pool:
+            all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+            if self.active and all_script:
+                self._sync_pool_cards()
 
     def _apply_pool_card_dual_layout(self, card: Any, dual_active: bool) -> None:
         app = self.app
@@ -867,13 +1080,19 @@ class DualViewController:
                 body_wrap.pack_configure(fill="none", anchor="w", padx=(4, 6), pady=(0, 5))
             target.pack_configure(side="top", fill="both", expand=True)
 
+    @staticmethod
+    def _pool_slot_key(card: Any) -> str:
+        win_id = getattr(card, "win_id", None)
+        return f"as_slot:{win_id if win_id is not None else id(card)}"
+
     def populate_pool_card_source(self, card: Any, box_index: int) -> None:
-        """Populate one recycled card's source cell and dual actor labels."""
+        """Populate one recycled card's source cell (strictly Inline Parentheses in All Script v1)."""
         app = self.app
         source = getattr(card, "txt_source", None)
         if app is None or source is None:
             return
         original = self._snapshot_for_index(box_index)
+        raw_source_text = format_snapshot_clean_text(original) if original is not None else ""
         text = self._format_original(original, box_index) if original is not None else (
             "Original snapshot unavailable (ambiguous or unmatched)."
         )
@@ -894,6 +1113,9 @@ class DualViewController:
             has_doc=bool(doc),
             is_box0=False,
             snapshot_available=True,
+        )
+        all_script = bool(
+            getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)()
         )
         try:
             theme = app.theme
@@ -917,12 +1139,107 @@ class DualViewController:
                 lbl_src.configure(text=src_actor)
             if lbl_tgt is not None and lbl_tgt.winfo_exists():
                 lbl_tgt.configure(text=tgt_actor)
-            all_script = bool(
-                getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)()
-            )
             self._apply_pool_card_dual_layout(card, self.active and all_script)
         except Exception:
             pass
+
+        # Async MeCab dispatch for All Script + Dual cache misses (Inline Parentheses only).
+        # Note: all_script_view._layout_as_visible_cards() binds card.bound_box_idx BEFORE unhiding
+        # recycled cards, so bound_box_idx == box_index is the authoritative visibility binding here.
+        slot_key = self._pool_slot_key(card)
+        runtime = getattr(app, "_mecab_runtime", None)
+        transform = str(
+            getattr(app, "var_raw_text_transform", None).get()
+            if getattr(app, "var_raw_text_transform", None) is not None else "Original"
+        )
+        is_mecab = transform.strip().lower() == "mecab"
+        cached = (
+            runtime.get_cached(raw_source_text)
+            if (is_mecab and runtime is not None and raw_source_text and callable(getattr(runtime, "get_cached", None)))
+            else None
+        )
+        card_bound = (
+            bool(getattr(card, "winfo_exists", lambda: False)())
+            and getattr(card, "bound_box_idx", None) == box_index
+        )
+        if (
+            self.active
+            and all_script
+            and is_mecab
+            and runtime is not None
+            and original is not None
+            and raw_source_text
+            and cached is None
+            and card_bound
+        ):
+            expected_uid = getattr(card, "bound_box_uid", None)
+            req_key = (raw_source_text, runtime.config_signature, id(doc), box_index, expected_uid)
+            if self._as_slot_inflight.get(slot_key) != req_key:
+                gen = self._as_slot_gens.get(slot_key, 0) + 1
+                self._as_slot_gens[slot_key] = gen
+                self._as_slot_inflight[slot_key] = req_key
+                epoch = runtime.config_epoch
+                ctrl_ref = weakref.ref(self)
+                card_ref = weakref.ref(card)
+
+                def _on_pool_card_done(result: Any) -> None:
+                    ctrl = ctrl_ref()
+                    c = card_ref()
+                    if ctrl is None or ctrl.destroyed or c is None:
+                        return
+                    host = ctrl.app
+                    if host is None or getattr(host, "_destroyed", False):
+                        return
+                    rt = getattr(host, "_mecab_runtime", None)
+                    if rt is None:
+                        return
+                    if ctrl._as_slot_gens.get(slot_key) != gen:
+                        return
+                    if ctrl._as_slot_inflight.get(slot_key) == req_key:
+                        ctrl._as_slot_inflight.pop(slot_key, None)
+                    if rt.config_epoch != epoch:
+                        return
+                    if not ctrl.active:
+                        return
+                    if not bool(getattr(getattr(host, "var_continuous_view", None), "get", lambda: False)()):
+                        return
+                    cur_tr = str(
+                        getattr(host, "var_raw_text_transform", None).get()
+                        if getattr(host, "var_raw_text_transform", None) is not None else "Original"
+                    )
+                    if cur_tr.strip().lower() != "mecab":
+                        return
+                    if getattr(host, "current_doc", None) is not doc:
+                        return
+                    try:
+                        if not c.winfo_exists():
+                            return
+                    except Exception:
+                        return
+                    if getattr(c, "bound_box_idx", None) != box_index:
+                        return
+                    if getattr(c, "bound_box_uid", None) != expected_uid:
+                        return
+                    if getattr(result, "error", None):
+                        return
+                    src_w = getattr(c, "txt_source", None)
+                    if src_w is not None:
+                        try:
+                            if src_w.winfo_exists():
+                                src_w.configure(state="normal")
+                                src_w.delete("1.0", "end")
+                                src_w.insert("1.0", result.inline_text)
+                                src_w.configure(state="disabled")
+                        except Exception:
+                            pass
+
+                runtime.request_async(slot_key, raw_source_text, _on_pool_card_done)
+                sched = getattr(app, "_schedule_mecab_poll", None)
+                if callable(sched):
+                    sched()
+        else:
+            self._as_slot_inflight.pop(slot_key, None)
+            self._as_slot_gens[slot_key] = self._as_slot_gens.get(slot_key, 0) + 1
 
     def _apply_box0_card_dual_layout(self, box0: Any, dual_active: bool) -> None:
         app = self.app
@@ -1029,6 +1346,11 @@ class DualViewController:
             except Exception:
                 pass
         cards = list(getattr(app, "_as_card_pool", ()) or ())
+        active_slot_keys = {self._pool_slot_key(c) for c in cards}
+        for stale_key in list(self._as_slot_gens.keys()):
+            if stale_key not in active_slot_keys:
+                self._as_slot_gens.pop(stale_key, None)
+                self._as_slot_inflight.pop(stale_key, None)
         for card in cards:
             source = getattr(card, "txt_source", None)
             target = getattr(card, "txt_body", None)
@@ -1075,6 +1397,16 @@ class DualViewController:
                 app._dual_view_controller = None
         self._snapshot_cache_key = None
         self._snapshot_cache_map = {}
+        self._dual_source_inflight = None
+        self._as_slot_gens.clear()
+        self._as_slot_inflight.clear()
+        ruby_view = getattr(self, "source_ruby_view", None)
+        if ruby_view is not None:
+            try:
+                ruby_view.destroy()
+            except Exception:
+                pass
+        self.source_ruby_view = None
         self.app = None
         self.split = None
         self.source_frame = None
