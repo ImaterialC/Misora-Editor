@@ -1,0 +1,498 @@
+        self._dialogue_preview_win = self.dialogue_preview_canvas.create_window(
+            0, 0, window=self.txt_dialogue_preview, anchor="nw"
+        )
+        self.dialogue_preview_canvas.bind("<MouseWheel>", self._on_gd_mousewheel)
+        self.txt_dialogue_preview.bind("<MouseWheel>", self._on_gd_mousewheel)
+        self.dialogue_preview_canvas.bind("<Configure>", self._on_dialogue_preview_configure)
+        self._preview_saved_editor_state = None
+
+        # Dedicated Box 0 Story Metadata Panel (Option 1)
+        self.panel_box0_metadata = self._tag_role(tk.Frame(self.dual_target_frame, bg=t["bg_panel"]), "panel")
+
+        row_title = self._tag_role(tk.Frame(self.panel_box0_metadata, bg=t["bg_panel"]), "panel")
+        row_title.pack(fill="x", padx=4, pady=3)
+        self._tag_role(
+            tk.Label(
+                row_title,
+                text="Episode Title:",
+                width=16,
+                anchor="w",
+                font=("Segoe UI", u_sz, "bold"),
+                bg=t["bg_panel"],
+                fg=t["fg_text"],
+            ),
+            "label_panel"
+        ).pack(side="left")
+        self.entry_box0_title = self._tag_role(
+            tk.Entry(
+                row_title,
+                textvariable=self.var_box0_title,
+                font=(d_fam, d_sz),
+                bg=t["bg_editor"],
+                fg=t["fg_text"],
+                insertbackground=t["misora_pink"],
+                relief="solid",
+                bd=1,
+                highlightthickness=0,
+            ),
+            "entry_editor"
+        )
+        self.entry_box0_title.pack(side="left", fill="x", expand=True)
+        self.entry_box0_title.bind(
+            "<KeyRelease>",
+            lambda e: self._on_box0_metadata_edited() if getattr(self, "is_box0_active", False) else False,
+        )
+
+        row_sub = self._tag_role(tk.Frame(self.panel_box0_metadata, bg=t["bg_panel"]), "panel")
+        row_sub.pack(fill="x", padx=4, pady=3)
+        self._tag_role(
+            tk.Label(
+                row_sub,
+                text="Chapter Subtitle:",
+                width=16,
+                anchor="w",
+                font=("Segoe UI", u_sz, "bold"),
+                bg=t["bg_panel"],
+                fg=t["fg_text"],
+            ),
+            "label_panel"
+        ).pack(side="left")
+        self.entry_box0_subtitle = self._tag_role(
+            tk.Entry(
+                row_sub,
+                textvariable=self.var_box0_subtitle,
+                font=(d_fam, d_sz),
+                bg=t["bg_editor"],
+                fg=t["fg_text"],
+                insertbackground=t["misora_pink"],
+                relief="solid",
+                bd=1,
+                highlightthickness=0,
+            ),
+            "entry_editor"
+        )
+        self.entry_box0_subtitle.pack(side="left", fill="x", expand=True)
+        self.entry_box0_subtitle.bind(
+            "<KeyRelease>",
+            lambda e: self._on_box0_metadata_edited() if getattr(self, "is_box0_active", False) else False,
+        )
+
+        row_sum_hdr = self._tag_role(tk.Frame(self.panel_box0_metadata, bg=t["bg_panel"]), "panel")
+        row_sum_hdr.pack(fill="x", padx=4, pady=(6, 2))
+        self._tag_role(
+            tk.Label(
+                row_sum_hdr,
+                text="Synopsis / Summary:",
+                font=("Segoe UI", u_sz, "bold"),
+                bg=t["bg_panel"],
+                fg=t["fg_text"],
+            ),
+            "label_panel"
+        ).pack(side="left")
+        self.lbl_box0_summary_len = self._tag_role(
+            tk.Label(
+                row_sum_hdr,
+                text="Characters: 0",
+                font=("Segoe UI", max(8, u_sz - 1)),
+                bg=t["bg_panel"],
+                fg=t["fg_muted"],
+            ),
+            "label_muted"
+        )
+        self.lbl_box0_summary_len.pack(side="right")
+
+        self.txt_box0_summary = tk.Text(
+            self.panel_box0_metadata,
+            wrap="word",
+            height=6,
+            font=(d_fam, d_sz),
+            bg=t["bg_editor"],
+            fg=t["fg_text"],
+            insertbackground=t["misora_pink"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["misora_pink"],
+            padx=10,
+            pady=8,
+            spacing1=3,
+            spacing3=3,
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+            undo=False,
+        )
+        self.txt_box0_summary.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+        self._configure_editor_rich_tags(self.txt_box0_summary, d_fam, d_sz)
+        self.txt_box0_summary.bind(
+            "<KeyRelease>",
+            lambda e: self._on_box0_metadata_edited() if getattr(self, "is_box0_active", False) else False,
+        )
+        self.txt_box0_summary.bind("<Control-z>", lambda e: self._shortcut_undo())
+        self.txt_box0_summary.bind("<Control-y>", lambda e: self._shortcut_redo())
+        self.txt_box0_summary.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
+        self.txt_box0_summary.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
+        self.txt_box0_summary.bind("<Control-b>", lambda e: self._shortcut_wrap("[b]", "[/b]"))
+        self.txt_box0_summary.bind("<Control-i>", lambda e: self._shortcut_wrap("[i]", "[/i]"))
+        self.txt_box0_summary.bind("<Control-u>", lambda e: self._shortcut_wrap("[u]", "[/u]"))
+
+        # VIEW 2: Continuous Script Dialog Stream
+        self.continuous_wrap = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
+
+        # Pixel-Calibrated Horizontal Ruler for All Script View (S17 / BUG-40, FEAT-09)
+        self.ruler_cont = tk.Canvas(
+            self.continuous_wrap,
+            height=20,
+            bg=gutter_bg,
+            bd=0,
+            highlightthickness=0,
+            cursor="arrow",
+        )
+        self.ruler_cont.bind("<Configure>", lambda e: self._schedule_pixel_ruler_redraw())
+        if self.show_column_ruler:
+            self.ruler_cont.pack(side="top", fill="x", padx=8, pady=(2, 2))
+
+        self.cont_editor_row = tk.Frame(self.continuous_wrap, bg=t["bg_panel"])
+        self.cont_editor_row.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+
+        # Virtualized All Script Canvas & Scrollbar for Multi-Box Story Documents (S10)
+        self.cont_canvas = tk.Canvas(self.cont_editor_row, bg=t["bg_panel"], highlightthickness=0, bd=0)
+        self.cont_scroll_y = tk.Scrollbar(self.cont_editor_row, orient="vertical", command=self._on_as_scrollbar)
+        self.cont_stream_frame = tk.Frame(self.cont_canvas, bg=t["bg_panel"])
+        self.cont_canvas_window = None
+
+        def _on_cont_canvas_configure(event):
+            if hasattr(self, "cont_canvas"):
+                new_w = int(getattr(event, "width", 0) or 0)
+                new_h = int(getattr(event, "height", 0) or 0)
+                if getattr(self, "_cont_resize_job", None) is not None:
+                    try:
+                        self.after_cancel(self._cont_resize_job)
+                    except Exception:
+                        pass
+                self._cont_resize_job = self.after(15, lambda w=new_w, h=new_h: self._on_as_viewport_resized(w, h))
+        self.cont_canvas.bind("<Configure>", _on_cont_canvas_configure)
+        self.cont_canvas.bind("<MouseWheel>", self._on_as_mousewheel)
+        self.cont_stream_frame.bind("<MouseWheel>", self._on_as_mousewheel)
+
+        # Vertical Line Numbers Gutter for Continuous View (Plain text fallback)
+        self.gutter_cont = tk.Text(
+            self.cont_editor_row,
+            width=4,
+            font=("Consolas", max(8, d_sz - 1)),
+            bg=gutter_bg,
+            fg=gutter_fg,
+            bd=0,
+            relief="flat",
+            wrap="none",
+            takefocus=0,
+            cursor="arrow",
+            padx=2,
+            pady=10,
+            spacing1=3,
+            spacing3=4,
+        )
+        self.gutter_cont.config(state="disabled")
+
+        self.txt_continuous = tk.Text(
+            self.cont_editor_row,
+            wrap="word",
+            undo=False,
+            font=(d_fam, d_sz),
+            bg=t["bg_editor"],
+            fg=t["fg_text"],
+            insertbackground=t["misora_pink"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["misora_pink"],
+            padx=14,
+            pady=10,
+            spacing1=3,
+            spacing3=4,
+            bd=1,
+            relief="solid",
+            yscrollcommand=lambda *args: (self.cont_scroll_y.set(*args), self._sync_continuous_gutter_scroll(*args)),
+        )
+
+        # Technique A: Single read-only Text widget for multi-box All Script view (U08 / U-7)
+        self.txt_all_script = tk.Text(
+            self.cont_editor_row,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            font=(d_fam, d_sz),
+            bg=t["bg_panel"],
+            fg=t["fg_text"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["misora_pink"],
+            padx=12,
+            pady=8,
+            spacing1=2,
+            spacing3=2,
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+            yscrollcommand=self.cont_scroll_y.set,
+        )
+        self._install_shortcuts_bindtag(self.txt_all_script)
+        self.txt_all_script.bind("<Up>", lambda e: (self.on_prev_box(), "break")[1])
+        self.txt_all_script.bind("<Down>", lambda e: (self.on_next_box(), "break")[1])
+        # Ctrl+A remains ordinary text Select All; Ctrl+Alt+A is the separate whole-story command.
+        self._configure_editor_rich_tags(self.txt_all_script, d_fam, d_sz)
+
+        self.txt_continuous.tag_configure(
+            "cont_divider",
+            foreground=t["border"],
+            font=("Consolas", max(7, d_sz - 3)),
+            spacing1=4,
+            spacing3=2,
+        )
+        self.txt_continuous.tag_configure(
+            "cont_badge",
+            foreground=t["misora_pink"],
+            font=("Consolas", max(8, d_sz - 2), "bold"),
+            spacing1=2,
+            spacing3=4,
+        )
+        self.txt_continuous.tag_configure(
+            "cont_speaker",
+            foreground=t["fg_text"],
+            font=(d_fam, max(9, d_sz - 1), "bold"),
+            spacing1=2,
+            spacing3=4,
+        )
+        self.txt_continuous.tag_configure(
+            "cont_narrator",
+            foreground=t["fg_muted"],
+            font=(d_fam, max(8, d_sz - 2), "italic"),
+            spacing1=2,
+            spacing3=4,
+        )
+        self.txt_continuous.tag_configure(
+            "cont_voice",
+            foreground=t["accent_blue"],
+            font=("Segoe UI", max(8, d_sz - 3)),
+            spacing1=2,
+            spacing3=4,
+        )
+        self.txt_continuous.tag_configure(
+            "cont_active_header",
+            background=t["highlight_bg"],
+        )
+        self.txt_continuous.tag_configure(
+            "cont_body",
+            foreground=t["fg_text"],
+            font=(d_fam, d_sz),
+            lmargin1=14,
+            lmargin2=14,
+            rmargin=10,
+        )
+        self._configure_editor_rich_tags(self.txt_continuous, d_fam, d_sz)
+
+        self.txt_continuous.bind("<ButtonRelease-1>", self._on_continuous_cursor_moved)
+        self.txt_continuous.bind("<Key>", self._on_continuous_key_guard)
+        self.txt_continuous.bind("<KeyRelease>", self._on_continuous_key_release)
+        self.txt_continuous.bind("<<Copy>>", self._on_continuous_copy)
+        self.txt_continuous.bind("<Control-c>", self._on_continuous_copy)
+        self.txt_continuous.bind("<<Paste>>", self._on_continuous_paste_guard)
+        self.txt_continuous.bind("<<Cut>>", self._on_continuous_cut_guard)
+        self.txt_continuous.bind("<Control-b>", lambda e: self._shortcut_wrap("[b]", "[/b]"))
+        self.txt_continuous.bind("<Control-i>", lambda e: self._shortcut_wrap("[i]", "[/i]"))
+        self.txt_continuous.bind("<Control-u>", lambda e: self._shortcut_wrap("[u]", "[/u]"))
+        self.txt_continuous.bind("<Control-Shift-V>", lambda e: (self.on_paste_cross_box(), "break")[1])
+        self.txt_continuous.bind("<Control-Shift-v>", lambda e: (self.on_paste_cross_box(), "break")[1])
+
+        # BOTTOM VIEW: PA-02a unified Bottom Dock composition point.
+        bottom_view = self._tag_role(tk.Frame(self.v_paned, bg=t["bg_panel"]), "panel")
+        self.bottom_view = bottom_view
+        self.v_paned.add(bottom_view, minsize=80, height=200, stretch="never")
+        self._build_bottom_dock(
+            bottom_view, t, d_font_tuple, r_sz, u_sz,
+            _legacy_best_contrast_fg, _legacy_create_tooltip,
+        )
+
+
+        # PA-02b controller is created after the Raw Text transform and Bottom Dock exist.
+        from ui.dual_view import DualViewController
+        self._dual_view_controller = DualViewController(self)
+        self.bind(
+            "<Configure>",
+            lambda event: self._dual_view_controller.on_width_changed(event.width)
+            if event.widget is self and getattr(self, "_dual_view_controller", None) is not None
+            else None,
+            add="+",
+        )
+        self.after_idle(lambda: self._dual_view_controller.on_width_changed(self.winfo_width()))
+
+    def _set_ribbon_colors(self, primary_hex: str, secondary_hex: str) -> None:
+        _legacy_hex_color_re = resolve_legacy_symbol("HEX_COLOR_RE", HEX_COLOR_RE)
+        if _legacy_hex_color_re.match(primary_hex):
+            self._active_ngui_color = primary_hex.lower()
+            if hasattr(self, "btn_ribbon_swatch"):
+                self.btn_ribbon_swatch.configure(
+                    bg=self._active_ngui_color,
+                    activebackground=self._active_ngui_color,
+                )
+        if _legacy_hex_color_re.match(secondary_hex):
+            self._active_ngui_grad_end = secondary_hex.lower()
+
+    def _apply_active_ribbon_color(self) -> None:
+        code = self._active_ngui_color[1:].upper()
+        self.apply_ngui_wrapper(f"[{code}]", "[-]")
+
+    def _apply_active_ribbon_gradient(self) -> None:
+        c0 = self._active_ngui_color[1:].upper()
+        c1 = self._active_ngui_grad_end[1:].upper()
+        self.apply_ngui_wrapper(f"[{c0}-{c1}]", "[-]")
+
+    def on_open_color_picker(self) -> None:
+        _legacy_color_picker_cls = resolve_legacy_callable("NguiColorPickerPopup", NguiColorPickerPopup)
+        self.logger.info(
+            "UI / Theme / Config",
+            f"Opening NGUI Color & Gradient Picker (primary={self._active_ngui_color}, secondary={self._active_ngui_grad_end})",
+        )
+        if self._color_picker_win is not None and self._color_picker_win.winfo_exists():
+            self._color_picker_win.lift()
+            self._color_picker_win.focus_set()
+            return
+        self._color_picker_win = _legacy_color_picker_cls(
+            self,
+            primary_hex=self._active_ngui_color,
+            secondary_hex=self._active_ngui_grad_end,
+        )
+
+    def _sync_preview_toggle_availability(self) -> None:
+        """Disable Preview toggle in All Script mode (U-05) and on Box 0 Meta (DEF-04)."""
+        is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+        preview_disabled = is_cont or is_box0
+        if preview_disabled and getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+            self.var_preview_compiled.set(False)
+        target_state = "disabled" if preview_disabled else "normal"
+        if hasattr(self, "cb_compiled") and self.cb_compiled.winfo_exists():
+            try:
+                self.cb_compiled.config(state=target_state)
+            except Exception:
+                pass
+            sync_pa01_preview_button(self)
+        if hasattr(self, "view_menu") and getattr(self, "_idx_view_preview", None) is not None:
+            try:
+                self.view_menu.entryconfig(self._idx_view_preview, state=target_state)
+            except Exception:
+                pass
+
+    def _update_top_header_title(self) -> None:
+        """Update top view header title according to active view and preview modes (U-05)."""
+        if not hasattr(self, "lbl_gd_title"):
+            return
+        is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+        is_prev = bool(getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
+        if is_cont:
+            title = "All Script"
+        else:
+            title = "Dialogue Preview" if is_prev else "Dialogue"
+        self.lbl_gd_title.config(text=title)
+
+    def _on_toggle_ngui_ribbon(self) -> None:
+        """Toggle the entire Row 4 (Player + NGUI formatting controls)."""
+        if not hasattr(self, "ribbon_actions_row") or not self.ribbon_actions_row.winfo_exists():
+            return
+        if self.var_show_ngui_ribbon.get():
+            if self.ribbon_actions_row.winfo_manager() != "pack":
+                anchor = getattr(self, "edit_toolbar_row", None)
+                if anchor is None or not anchor.winfo_exists() or anchor.winfo_manager() != "pack":
+                    anchor = getattr(self, "speaker_view_row", None)
+                if anchor is not None and anchor.winfo_exists() and anchor.winfo_manager() == "pack":
+                    self.ribbon_actions_row.pack(fill="x", padx=6, pady=(0, 4), after=anchor)
+                else:
+                    self.ribbon_actions_row.pack(fill="x", padx=6, pady=(0, 4))
+        elif self.ribbon_actions_row.winfo_manager() == "pack":
+            self.ribbon_actions_row.pack_forget()
+        self._save_user_prefs(silent=True)
+
+    def _on_dialogue_preview_configure(self, event: Optional[tk.Event] = None) -> None:
+        """Keep Dialogue Preview scrollregion synced on resize without accumulating canvas items."""
+        if not hasattr(self, "dialogue_preview_canvas") or not self.dialogue_preview_canvas.winfo_exists():
+            return
+        try:
+            bbox = self.dialogue_preview_canvas.bbox("all")
+            if bbox:
+                self.dialogue_preview_canvas.configure(scrollregion=bbox)
+        except Exception:
+            pass
+
+    def _update_empty_state_visibility(self) -> None:
+        """Show centered empty-state frame when 0 documents are open; pack only active view when >=1."""
+        has_docs = bool(self.open_documents) or bool(self.current_doc) or bool(self.current_file_path)
+        if not has_docs:
+            if hasattr(self, "gd_scroll_wrap") and self.gd_scroll_wrap.winfo_manager() == "pack":
+                self.gd_scroll_wrap.pack_forget()
+            if hasattr(self, "continuous_wrap") and self.continuous_wrap.winfo_manager() == "pack":
+                self.continuous_wrap.pack_forget()
+            if hasattr(self, "empty_state_frame") and self.empty_state_frame.winfo_manager() != "pack":
+                self.empty_state_frame.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+        else:
+            if hasattr(self, "empty_state_frame") and self.empty_state_frame.winfo_manager() == "pack":
+                self.empty_state_frame.pack_forget()
+            is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+            if is_cont:
+                if hasattr(self, "gd_scroll_wrap") and self.gd_scroll_wrap.winfo_manager() == "pack":
+                    self.gd_scroll_wrap.pack_forget()
+                if hasattr(self, "continuous_wrap") and self.continuous_wrap.winfo_manager() != "pack":
+                    self.continuous_wrap.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+            else:
+                if hasattr(self, "continuous_wrap") and self.continuous_wrap.winfo_manager() == "pack":
+                    self.continuous_wrap.pack_forget()
+                if hasattr(self, "gd_scroll_wrap") and self.gd_scroll_wrap.winfo_manager() != "pack":
+                    self.gd_scroll_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+
+    def _set_left_panel_visible(self, visible: bool) -> None:
+        """Show/hide the left workspace dock while retaining the PA-01 compact rail."""
+        if not hasattr(self, "h_paned") or not self.h_paned.winfo_exists():
+            return
+        if not hasattr(self, "left_frame") or not self.left_frame.winfo_exists():
+            return
+        panes = [str(p) for p in self.h_paned.panes()]
+        if visible:
+            if is_pa01_narrow_mode(self) and bool(getattr(self, "_side_drawer_visible", False)):
+                self._close_side_drawer()
+            self._dock_collapsed = False
+            if hasattr(self, "var_show_left_panel"):
+                self.var_show_left_panel.set(True)
+            target_w = max(160, int(getattr(self, "_left_dock_width", 340) or 340))
+            if str(self.left_frame) not in panes:
+                if hasattr(self, "right_frame") and self.right_frame.winfo_exists() and str(self.right_frame) in panes:
+                    self.h_paned.add(self.left_frame, before=self.right_frame, minsize=160, width=target_w, stretch="never")
+                else:
+                    self.h_paned.add(self.left_frame, minsize=160, width=target_w, stretch="never")
+            self.h_paned.paneconfigure(self.left_frame, minsize=160, width=target_w)
+            try:
+                self.h_paned.sash_place(0, target_w, 0)
+            except Exception:
+                pass
+            if hasattr(self, "btn_reopen_left") and self.btn_reopen_left.winfo_exists():
+                self.btn_reopen_left.pack_forget()
+            if hasattr(self, "left_rail") and self.left_rail.winfo_exists():
+                self.left_rail.pack_forget()
+        else:
+            if str(self.left_frame) in panes:
+                current_w = self.left_frame.winfo_width()
+                if current_w >= 100:
+                    self._left_dock_width = current_w
+                self.h_paned.forget(self.left_frame)
+            self._dock_collapsed = True
+            if hasattr(self, "var_show_left_panel"):
+                self.var_show_left_panel.set(False)
+            if hasattr(self, "btn_reopen_left") and self.btn_reopen_left.winfo_exists() and self.btn_reopen_left.winfo_manager() != "pack":
+                before_target = self.btn_rail_search if hasattr(self, "btn_rail_search") and self.btn_rail_search.winfo_exists() else None
+                self.btn_reopen_left.pack(fill="x", pady=(2, 4), before=before_target)
+            if hasattr(self, "left_rail") and self.left_rail.winfo_exists() and self.left_rail.winfo_manager() != "pack":
+                self.left_rail.pack(side="left", fill="y", padx=(0, 2), pady=2, before=self.v_paned if hasattr(self, "v_paned") else None)
+
+    def _on_toggle_left_panel(self) -> None:
+        """Toggle Left Panel visibility from View > Show Left Panel menu checkbutton (U03)."""
+        show = bool(self.var_show_left_panel.get()) if hasattr(self, "var_show_left_panel") else True
+        self._set_left_panel_visible(show)
+
+    def _toggle_dock_collapse(self) -> None:
+        """Toggle left dock between hidden (0px forgotten from h_paned) and expanded (U03)."""
+        is_collapsed = bool(getattr(self, "_dock_collapsed", False))
+        self._set_left_panel_visible(is_collapsed)

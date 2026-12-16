@@ -1,0 +1,517 @@
+    @property
+    def dialogue_font_family(self) -> str:
+        """Resolved active Tk font family backed by self.prefs."""
+        return self._resolve_active_dialogue_font_parts()[0]
+
+    @dialogue_font_family.setter
+    def dialogue_font_family(self, value: str) -> None:
+        val = str(value).strip() or PRESET_GLOBAL
+        self.prefs["dialogue_font_family"] = val
+
+    @property
+    def dialogue_font_size(self) -> int:
+        """Active dialogue font size (pt) backed by self.prefs."""
+        return int(self.prefs.get("dialogue_font_size", 11))
+
+    @dialogue_font_size.setter
+    def dialogue_font_size(self, value: int) -> None:
+        sz = max(8, min(28, int(value)))
+        self.prefs["dialogue_font_size"] = sz
+
+    def _get_available_font_families(self) -> Tuple[str, ...]:
+        try:
+            return tuple(tkfont.families(root=self))
+        except Exception:
+            return ()
+
+    def _resolve_active_dialogue_font_parts(self) -> Tuple[str, Optional[str]]:
+        sel = self.prefs.get("dialogue_font_family", PRESET_GLOBAL)
+        if hasattr(self, "font_manager"):
+            return self.font_manager.resolve_font_parts(sel, available_families=self._get_available_font_families())
+        return (str(sel or "Segoe UI"), None)
+
+    def _get_dialogue_font_tuple(self, size: Optional[int] = None, *styles: str) -> Tuple[Any, ...]:
+        fam, weight = self._resolve_active_dialogue_font_parts()
+        sz = int(size if size is not None else self.dialogue_font_size)
+        style_list: List[str] = []
+        if weight and weight not in styles:
+            style_list.append(weight)
+        for st in styles:
+            if st and st not in style_list:
+                style_list.append(st)
+        if style_list:
+            return (fam, sz, *style_list)
+        return (fam, sz)
+
+    def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
+        """Re-apply current theme colors (with WCAG contrast) and font sizes across all active widgets."""
+        THEME.update(self.theme)
+        self._apply_styles()
+
+        t = self.theme
+        d_fam = self.dialogue_font_family
+        d_sz = self.dialogue_font_size
+        d_font_tuple = self._get_dialogue_font_tuple(d_sz)
+        r_sz = int(self.prefs["raw_font_size"])
+        u_sz = int(self.prefs["ui_font_size"])
+
+        accent_fg = best_contrast_fg(t["misora_pink"])
+        panel_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        editor_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+        hl_fg = best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
+
+        self.configure(bg=t["bg_dark"])
+
+        for menu_obj in getattr(self, "_all_menus", []):
+            try:
+                menu_obj.configure(
+                    bg=t["bg_panel"],
+                    fg=panel_fg,
+                    activebackground=t["misora_pink"],
+                    activeforeground=accent_fg,
+                )
+            except Exception:
+                pass
+
+        def walk(w: tk.Widget) -> None:
+            role = getattr(w, "_misora_role", None)
+            try:
+                if role == "dark":
+                    w.configure(bg=t["bg_dark"])
+                elif role in ("panel", "actions_toolbar"):
+                    w.configure(bg=t["bg_panel"])
+                elif role == "ribbon":
+                    w.configure(bg=t["bg_editor"], highlightbackground=t["border"])
+                elif role == "box_cluster":
+                    box_pal = get_pa01_box_cluster_palette(t, self._is_light_theme())
+                    w.configure(bg=box_pal["cluster_bg"], highlightbackground=box_pal["cluster_border"])
+                elif role == "panel_box":
+                    w.configure(bg=t["bg_panel"], highlightbackground=t["border"])
+                elif role == "editor_box":
+                    w.configure(bg=t["bg_editor"])
+                elif role == "sash":
+                    w.configure(bg=t["border"])
+                elif role == "label_panel":
+                    w.configure(bg=t["bg_panel"], fg=panel_fg, font=("Segoe UI", u_sz))
+                elif role == "label_muted":
+                    w.configure(bg=t["bg_panel"], fg=t["fg_muted"], font=("Segoe UI", max(8, u_sz - 1)))
+                elif role == "label_ribbon":
+                    w.configure(bg=t["bg_editor"], fg=t["fg_muted"], font=("Segoe UI", max(8, u_sz - 1), "bold"))
+                elif role == "label_accent":
+                    w.configure(bg=t["bg_panel"], fg=t["misora_pink"], font=("Segoe UI", u_sz, "bold"))
+                elif role == "label_voice":
+                    w.configure(bg=t["bg_panel"], fg=t["accent_blue"], font=("Segoe UI", max(8, u_sz - 1)))
+                elif role == "label_sep":
+                    w.configure(bg=t["bg_panel"], fg=t["border"])
+                elif role == "label_ribbon_sep":
+                    w.configure(bg=t["bg_editor"], fg=t["border"])
+                elif role == "ribbon_primary_btn":
+                    w.configure(
+                        bg=t["misora_pink"],
+                        fg=accent_fg,
+                        activebackground=t["misora_pink_hover"],
+                        activeforeground=accent_fg,
+                    )
+                elif role == "ribbon_btn":
+                    dark_p = self._is_dark_color(t["bg_panel"])
+                    r_btn_bg = self._shift_hex(t["bg_panel"], 10 if dark_p else -8)
+                    r_btn_h = self._shift_hex(t["bg_panel"], 22 if dark_p else -16)
+                    r_btn_fg = best_contrast_fg(r_btn_bg, t["fg_text"], "#ffffff")
+                    w.configure(
+                        bg=r_btn_bg,
+                        fg=r_btn_fg,
+                        activebackground=r_btn_h,
+                        activeforeground=r_btn_fg,
+                    )
+                elif role == "ribbon_box_btn":
+                    box_pal = get_pa01_box_cluster_palette(t, self._is_light_theme())
+                    w.configure(
+                        bg=box_pal["btn_bg"],
+                        fg=box_pal["btn_fg"],
+                        activebackground=box_pal["btn_hover"],
+                        activeforeground=box_pal["btn_fg"],
+                    )
+                elif role in ("ribbon_undo_btn", "ribbon_redo_btn"):
+                    dark_p = self._is_dark_color(t["bg_panel"])
+                    r_btn_bg = self._shift_hex(t["bg_panel"], 10 if dark_p else -8)
+                    r_btn_h = self._shift_hex(t["bg_panel"], 22 if dark_p else -16)
+                    grn = t.get("accent_green", "#2e7d32")
+                    w.configure(
+                        bg=r_btn_bg,
+                        fg=grn,
+                        activebackground=r_btn_h,
+                        activeforeground=grn,
+                    )
+                elif role == "check_panel":
+                    panel_dis_fg = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], panel_fg)
+                    panel_chk_fg = _ensure_wcag_fg(panel_fg, t["bg_dark"], t["fg_text"], "#ffffff")
+                    w.configure(
+                        bg=t["bg_panel"],
+                        fg=panel_chk_fg,
+                        selectcolor=t["bg_dark"],
+                        activebackground=t["bg_panel"],
+                        activeforeground=panel_chk_fg,
+                        disabledforeground=panel_dis_fg,
+                        font=("Segoe UI", u_sz),
+                    )
+                elif role == "check_accent":
+                    panel_dis_fg = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], panel_fg)
+                    panel_chk_fg = _ensure_wcag_fg(panel_fg, t["bg_dark"], t["fg_text"], "#ffffff")
+                    accent_chk_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_panel"], t["fg_text"], "#ffffff")
+                    w.configure(
+                        bg=t["bg_panel"],
+                        fg=panel_chk_fg,
+                        selectcolor=t["bg_dark"],
+                        activebackground=t["bg_panel"],
+                        activeforeground=accent_chk_fg,
+                        disabledforeground=panel_dis_fg,
+                        font=("Segoe UI", max(8, u_sz - 1), "bold"),
+                    )
+                elif role == "check_ribbon":
+                    editor_dis_fg = _wcag_muted_fg(t["fg_muted"], t["bg_editor"], editor_fg)
+                    editor_chk_fg = _ensure_wcag_fg(editor_fg, t["bg_panel"], t["fg_text"], "#ffffff")
+                    ribbon_act_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_editor"], t["fg_text"], "#ffffff")
+                    w.configure(
+                        bg=t["bg_editor"],
+                        fg=editor_chk_fg,
+                        selectcolor=t["bg_panel"],
+                        activebackground=t["bg_editor"],
+                        activeforeground=ribbon_act_fg,
+                        disabledforeground=editor_dis_fg,
+                        font=("Segoe UI", max(8, u_sz - 1), "bold"),
+                    )
+                elif role == "entry_editor":
+                    w.configure(
+                        bg=t["bg_editor"],
+                        fg=editor_fg,
+                        insertbackground=t["misora_pink"],
+                        highlightbackground=t["border"],
+                        highlightcolor=t["misora_pink"],
+                    )
+                elif role == "entry_speaker":
+                    w.configure(
+                        bg=t["bg_editor"],
+                        fg=editor_fg,
+                        insertbackground=t["misora_pink"],
+                        selectbackground=t["highlight_bg"],
+                        selectforeground=hl_fg,
+                        font=(d_fam, max(9, d_sz - 1), "bold"),
+                    )
+            except Exception:
+                pass
+
+            for child in w.winfo_children():
+                walk(child)
+
+        walk(self)
+        # Also re-theme any currently-open child Toplevel windows
+        for child_win in self.winfo_children():
+            if isinstance(child_win, tk.Toplevel) and child_win.winfo_exists():
+                try:
+                    child_win.configure(bg=t["bg_panel"])
+                except Exception:
+                    pass
+                walk(child_win)
+
+        self.txt_results.configure(
+            bg=t["bg_editor"],
+            fg=editor_fg,
+            font=("Segoe UI", u_sz),
+        )
+        self.txt_results.tag_configure("file_header", font=("Segoe UI", u_sz, "bold"), foreground=t["misora_pink"])
+        self.txt_results.tag_configure("box_badge", font=("Consolas", max(8, u_sz - 1), "bold"), foreground=t["accent_blue"])
+        self.txt_results.tag_configure("speaker_tag", font=("Segoe UI", u_sz, "bold"), foreground=editor_fg)
+        self.txt_results.tag_configure("selected_row", background=t["highlight_bg"], foreground=hl_fg)
+        self.txt_results.tag_configure(
+            "match_hl",
+            background=t["misora_pink"],
+            foreground=accent_fg,
+            font=("Segoe UI", u_sz, "bold"),
+        )
+
+        if hasattr(self, "txt_opened_files"):
+            self.txt_opened_files.configure(
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                font=("Segoe UI", u_sz),
+            )
+            self.txt_opened_files.tag_configure("file_active", font=("Segoe UI", u_sz, "bold"), foreground=t["misora_pink"], background=t["highlight_bg"])
+            self.txt_opened_files.tag_configure("file_dirty", font=("Segoe UI", u_sz, "bold"), foreground=t["accent_yellow"])
+            self.txt_opened_files.tag_configure("file_normal", font=("Segoe UI", u_sz), foreground=editor_fg)
+            self.txt_opened_files.tag_configure("file_dim", font=("Segoe UI", max(8, u_sz - 1)), foreground=t["fg_muted"])
+
+        gutter_bg = "#e8e8e8" if self._is_light_theme() else "#2d2d30"
+        gutter_fg = "#707070" if self._is_light_theme() else "#858585"
+        if hasattr(self, "gutter_clean"):
+            self.gutter_clean.configure(
+                bg=gutter_bg,
+                fg=gutter_fg,
+                font=d_font_tuple,
+                pady=8,
+                spacing1=3,
+                spacing3=3,
+            )
+            self._apply_gutter_overflow_tag(self.gutter_clean)
+        if hasattr(self, "gutter_cont"):
+            self.gutter_cont.configure(bg=gutter_bg, fg=gutter_fg)
+        if hasattr(self, "ruler_clean"):
+            self.ruler_clean.configure(bg=gutter_bg)
+        if hasattr(self, "ruler_cont"):
+            self.ruler_cont.configure(bg=gutter_bg)
+
+        self.txt_dialogue.configure(
+            font=d_font_tuple,
+            bg=t["bg_editor"],
+            fg=editor_fg,
+            insertbackground=t["misora_pink"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=hl_fg,
+            highlightthickness=0,
+            bd=1,
+            relief="solid",
+        )
+        self._configure_editor_rich_tags(self.txt_dialogue, d_fam, d_sz)
+        self._apply_overflow_highlights(self.txt_dialogue)
+        self._redraw_pixel_rulers()
+        self._schedule_pixel_ruler_redraw()
+        self._update_char_overflow_indicator()
+
+        self.txt_continuous.configure(
+            font=d_font_tuple,
+            bg=t["bg_editor"],
+            fg=editor_fg,
+            insertbackground=t["misora_pink"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=hl_fg,
+            highlightthickness=0,
+            bd=1,
+            relief="solid",
+        )
+        if hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+            self.cont_canvas.configure(bg=t["bg_panel"])
+        if hasattr(self, "txt_all_script"):
+            self.txt_all_script.configure(
+                font=d_font_tuple,
+                bg=t["bg_panel"],
+                fg=editor_fg,
+                selectbackground=t["highlight_bg"],
+                selectforeground=hl_fg,
+            )
+            self._configure_editor_rich_tags(self.txt_all_script, d_fam, d_sz)
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get() and self.current_doc:
+            self._render_continuous_view()
+        if hasattr(self, "_update_bottom_tab_styles"):
+            self._update_bottom_tab_styles()
+        if hasattr(self, "qe_body_wrap") and self.qe_body_wrap.winfo_exists():
+            self.qe_body_wrap.configure(bg=t["bg_panel"])
+        if hasattr(self, "lbl_qe_segs_badge") and self.lbl_qe_segs_badge.winfo_exists():
+            self.lbl_qe_segs_badge.configure(
+                font=("Segoe UI", max(8, u_sz - 1), "bold"),
+                fg=t["fg_muted"],
+                bg=t["bg_panel"],
+            )
+        if hasattr(self, "lbl_qe_placeholder") and self.lbl_qe_placeholder.winfo_exists():
+            self.lbl_qe_placeholder.configure(
+                font=("Segoe UI", u_sz),
+                fg=t["fg_muted"],
+                bg=t["bg_panel"],
+            )
+        if hasattr(self, "txt_quick_edit") and self.txt_quick_edit.winfo_exists():
+            self.txt_quick_edit.configure(
+                font=d_font_tuple,
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                insertbackground=t["misora_pink"],
+                selectbackground=t["highlight_bg"],
+                selectforeground=hl_fg,
+            )
+        if hasattr(self, "_qe_seg_widgets"):
+            for qw in self._qe_seg_widgets:
+                try:
+                    if qw is not getattr(self, "txt_quick_edit", None) and qw.winfo_exists():
+                        qw.configure(
+                            font=d_font_tuple,
+                            bg=t["bg_editor"],
+                            fg=editor_fg,
+                            insertbackground=t["misora_pink"],
+                            selectbackground=t["highlight_bg"],
+                            selectforeground=hl_fg,
+                        )
+                except Exception:
+                    pass
+        if hasattr(self, "txt_box0_summary"):
+            self.txt_box0_summary.configure(
+                font=d_font_tuple,
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                insertbackground=t["misora_pink"],
+                selectbackground=t["highlight_bg"],
+                selectforeground=hl_fg,
+                highlightthickness=0,
+                bd=1,
+                relief="solid",
+            )
+            self._configure_editor_rich_tags(self.txt_box0_summary, d_fam, d_sz)
+        if hasattr(self, "entry_box0_title"):
+            self.entry_box0_title.configure(
+                font=d_font_tuple,
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                insertbackground=t["misora_pink"],
+            )
+        if hasattr(self, "entry_box0_subtitle"):
+            self.entry_box0_subtitle.configure(
+                font=d_font_tuple,
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                insertbackground=t["misora_pink"],
+            )
+
+        if hasattr(self, "txt_raw"):
+            self.txt_raw.configure(
+                highlightthickness=0,
+                bd=1,
+                relief="solid",
+            )
+        self.txt_continuous.tag_configure("cont_divider", foreground=t["misora_pink"], font=("Consolas", max(8, d_sz - 1), "bold"), spacing1=4, spacing3=2)
+        self.txt_continuous.tag_configure("cont_badge", foreground=t["misora_pink"], font=("Consolas", max(8, d_sz - 2), "bold"))
+        self.txt_continuous.tag_configure("cont_speaker", foreground=editor_fg, font=(d_fam, max(9, d_sz - 1), "bold"))
+        self.txt_continuous.tag_configure("cont_narrator", foreground=t["fg_muted"], font=(d_fam, max(8, d_sz - 2), "italic"))
+        self.txt_continuous.tag_configure("cont_voice", foreground=t["accent_blue"], font=("Segoe UI", max(8, d_sz - 3)))
+        self.txt_continuous.tag_configure("cont_active_header", background=t["highlight_bg"])
+        self.txt_continuous.tag_configure("cont_body", foreground=editor_fg, font=(d_fam, d_sz))
+        self._configure_editor_rich_tags(self.txt_continuous, d_fam, d_sz)
+
+        raw_bg = self._shift_hex(t["bg_editor"], -6)
+        self.txt_raw.configure(
+            font=("Consolas", r_sz),
+            bg=raw_bg,
+            fg=t["fg_muted"],
+            insertbackground=t["misora_pink"],
+        )
+
+        if hasattr(self, "txt_console"):
+            self._apply_console_theme()
+
+        if hasattr(self, "txt_glossary"):
+            self.txt_glossary.configure(bg=t["bg_editor"], fg=editor_fg, font=("Segoe UI", u_sz))
+            self.txt_glossary.tag_configure("gl_tag", font=("Consolas", u_sz, "bold"), foreground=t["misora_pink"])
+            self.txt_glossary.tag_configure("gl_title", font=("Segoe UI", u_sz, "bold"), foreground=editor_fg)
+            self.txt_glossary.tag_configure("gl_syntax", font=("Consolas", max(8, u_sz - 1)), foreground=t["accent_blue"])
+            self.txt_glossary.tag_configure("gl_desc", font=("Segoe UI", max(8, u_sz - 1)), foreground=t["fg_muted"])
+            self.txt_glossary.tag_configure("gl_selected", background=t["highlight_bg"], foreground=hl_fg)
+            self._render_glossary_list()
+
+        if hasattr(self, "_apply_mtl_all_script_theme_tags"):
+            self._apply_mtl_all_script_theme_tags()
+
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            dual.apply_theme()
+
+        ai_panel = getattr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None:
+            ai_panel.apply_theme()
+
+        refresh_pa01_theme_icons(self)
+        sync_pa01_nav_capsule(self)
+
+        if self.var_preview_compiled.get():
+            self._update_views()
+        else:
+            self._highlight_ngui_tags()
+            self._auto_resize_dialogue_box()
+
+        if save:
+            self._save_user_prefs()
+
+    def _apply_theme_preset(self, preset_name: str) -> None:
+        """Apply a named theme preset (or current custom colors) live across the app."""
+        if preset_name == "Custom":
+            self._apply_theme_and_fonts_live(save=True)
+            self.lbl_status.config(text="Applied custom theme colors.")
+            self.logger.info("UI / Theme / Config", "Applied custom theme colors.")
+            return
+        preset = THEME_PRESETS.get(preset_name)
+        if not preset:
+            return
+        self.theme.update(preset)
+        self._apply_theme_and_fonts_live(save=True)
+        self.lbl_status.config(text=f"Applied theme preset: {preset_name}")
+        self.logger.info("UI / Theme / Config", f"Applied theme preset '{preset_name}'")
+
+
+
+
+
+
+    def _sweep_cstyle_tags(self, widget: Optional[tk.Text]) -> None:
+        """Delete all cached compiled NGUI style tags (`cstyle_*`) from `widget` (GEM-E03)."""
+        if not widget or not widget.winfo_exists():
+            return
+        for tag_name in list(widget.tag_names()):
+            if tag_name.startswith("cstyle_"):
+                widget.tag_delete(tag_name)
+
+    def _configure_editor_rich_tags(self, widget: tk.Text, d_fam: str, d_sz: int) -> None:
+        """Configure syntax highlight & compiled NGUI preview tags on a dialogue text widget."""
+        t = self.theme
+        hl_fg = best_contrast_fg(t["highlight_bg"], t["misora_pink"], "#ffffff")
+        widget.tag_configure(
+            "secret_whitespace",
+            background="",
+        )
+        widget.tag_configure(
+            "ngui_tag",
+            foreground=t["accent_yellow"],
+            font=("Consolas", max(8, d_sz - 1)),
+        )
+        widget.tag_configure(
+            "compiled_ruby",
+            foreground=hl_fg,
+            background=t["highlight_bg"],
+            font=(d_fam, max(7, d_sz - 3), "bold"),
+            offset=5,
+        )
+        widget.tag_configure(
+            "compiled_player",
+            foreground=best_contrast_fg(t["highlight_bg"], t["accent_blue"], "#ffffff"),
+            background=t["highlight_bg"],
+            font=(d_fam, d_sz, "bold"),
+        )
+        ov_bg = "#4a1c24" if not self._is_light_theme() else "#ffd6dc"
+        ov_fg = best_contrast_fg(
+            ov_bg,
+            "#ff8fa3" if not self._is_light_theme() else "#9b111e",
+            "#ffffff" if not self._is_light_theme() else "#1a1a1a",
+        )
+        widget.tag_configure(
+            "line_overflow",
+            background=ov_bg,
+            foreground=ov_fg,
+            underline=True,
+        )
+        widget.tag_configure(
+            "search_hit",
+            background=t["highlight_bg"],
+            foreground=hl_fg,
+            underline=True,
+        )
+        self._sweep_cstyle_tags(widget)
+        widget.tag_raise("line_overflow")
+        widget.tag_raise("ngui_tag")
+        widget.tag_raise("search_hit")
+
+    # -------------------------------------------------------------------------
+    # Native Windows Drag & Drop — Crash-Safe Single-HWND Subclassing (#1)
+    # -------------------------------------------------------------------------
+    def on_force_open_file(self) -> None:
+        """Prompt user to open ANY file (bypassing format/extension guards) as raw/plain text."""
+        p = filedialog.askopenfilename(
+            title="Force Open Any File (Raw / Plain Text)",
+            filetypes=[("All Files (*.*)", "*.*")],
+            initialdir=str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) else None,
+        )
+        if p:
+            self.open_file(Path(p))
+

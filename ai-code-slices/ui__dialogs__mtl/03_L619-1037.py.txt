@@ -1,0 +1,419 @@
+    def _bind_scoped_mousewheel(self, canvas: tk.Canvas, root_widget: tk.Widget) -> None:
+        """Bind vertical scrolling locally without mutating Combobox/Spinbox values."""
+        def _on_wheel(event: tk.Event) -> str:
+            try:
+                if canvas.winfo_exists():
+                    delta = int(-1 * (event.delta / 120)) if getattr(event, "delta", 0) else 0
+                    if delta:
+                        canvas.yview_scroll(delta, "units")
+            except tk.TclError:
+                pass
+            return "break"
+
+        def _ignore_wheel(_event: tk.Event) -> str:
+            return "break"
+
+        def _walk(w: tk.Misc) -> None:
+            cls = w.winfo_class()
+            if cls in ("TCombobox", "Combobox", "TSpinbox", "Spinbox"):
+                w.bind("<MouseWheel>", _ignore_wheel)
+            else:
+                w.bind("<MouseWheel>", _on_wheel)
+            for child in w.winfo_children():
+                _walk(child)
+
+        canvas.bind("<MouseWheel>", _on_wheel)
+        _walk(root_widget)
+
+    def _browse_atlas_python(self) -> None:
+        chosen = filedialog.askopenfilename(
+            parent=self,
+            title="Select 32-bit Python Executable (python.exe)",
+            filetypes=[("Python Executable", "python.exe"), ("Executables", "*.exe"), ("All Files", "*.*")],
+        )
+        if chosen:
+            self.var_atlas_python32.set(chosen)
+
+    def _browse_atlas_dir(self) -> None:
+        chosen = filedialog.askdirectory(
+            parent=self,
+            title="Select ATLAS V14 Folder Containing AtleCont.dll",
+        )
+        if chosen:
+            self.var_atlas_dll_dir.set(chosen)
+
+    def _cancel_in_flight_test(self) -> None:
+        """Cancel any active Test Connection worker and invalidate its sequence."""
+        cur_seq = _safe_inst_get(self, "_test_seq", 0)
+        self._test_seq = (cur_seq if isinstance(cur_seq, int) and not isinstance(cur_seq, bool) else 0) + 1
+        cancel_ev = _safe_inst_get(self, "_test_cancel_event", None)
+        if cancel_ev is not None:
+            try:
+                cancel_ev.set()
+            except Exception:
+                pass
+            self._test_cancel_event = None
+        poll_job = _safe_inst_get(self, "_poll_job", None)
+        if poll_job is not None:
+            try:
+                self.after_cancel(poll_job)
+            except (tk.TclError, AttributeError, Exception):
+                pass
+            self._poll_job = None
+
+    def _cleanup_and_close(self) -> None:
+        """Idempotent cleanup: cancel active test & poll, restore grab, break cyclic refs, destroy (MAP-004)."""
+        if _safe_inst_get(self, "_closed", False):
+            return
+        self._closed = True
+        self._cancel_in_flight_test()
+        trace_ids = _safe_inst_get(self, "_trace_ids", None)
+        if trace_ids:
+            for var, tid in trace_ids:
+                try:
+                    var.trace_remove("write", tid)
+                except Exception:
+                    pass
+            if hasattr(trace_ids, "clear"):
+                trace_ids.clear()
+        safe_grab_release(self)
+        prev_grab = _safe_inst_get(self, "_prev_grab", None)
+        self._prev_grab = None
+        if prev_grab is not None:
+            try:
+                if prev_grab.winfo_exists():
+                    prev_grab.grab_set()
+            except Exception:
+                pass
+        try:
+            if self.winfo_exists():
+                self.destroy()
+        except (tk.TclError, AttributeError, Exception):
+            pass
+        self.app = None  # type: ignore[assignment]
+
+    def _on_cancel(self) -> None:
+        self._cleanup_and_close()
+
+    def _open_ai_prompt(self):
+        if self.app is not None:
+            self.app.on_open_ai_prompt_settings()
+
+    def _get_draft_config(self) -> MTLConfig:
+        base_cfg = self.app.mtl_config if self.app is not None else MTLConfig()
+        cfg = MTLConfig.from_dict(base_cfg.to_dict())
+        cfg.active_engine = self.var_engine.get()
+        cfg.src_lang = self.var_src.get().strip() or "ja"
+        cfg.tgt_lang = self.var_tgt.get().strip() or "en"
+
+        raw_deepl = self.var_deepl_key.get().strip()
+        cfg.deepl_api_key = self._preserved_deepl_dpapi if (self._deepl_unresolved and not raw_deepl) else raw_deepl
+        cfg.deepl_use_pro = self.var_deepl_pro.get()
+
+        cfg.local_mtl_url = self.var_local_url.get().strip()
+        cfg.local_mtl_trusted = bool(self.var_local_trusted.get()) and bool(cfg.local_mtl_url)
+        cfg.local_mtl_trusted_url = cfg.local_mtl_url if cfg.local_mtl_trusted else ""
+
+        cfg.custom_offline_http_url = self.var_custom_http_url.get().strip()
+        raw_custom_tok = self.var_custom_http_token.get().strip()
+        if self._custom_token_cleared and not raw_custom_tok:
+            cfg.custom_offline_http_token = ""
+        elif self._custom_unresolved and not raw_custom_tok:
+            cfg.custom_offline_http_token = self._preserved_custom_dpapi
+        else:
+            cfg.custom_offline_http_token = raw_custom_tok
+        cfg.custom_offline_http_trusted = bool(self.var_custom_http_trusted.get()) and bool(cfg.custom_offline_http_url)
+        cfg.custom_offline_http_trusted_url = cfg.custom_offline_http_url if cfg.custom_offline_http_trusted else ""
+
+        cfg.atlas_python32_path = self.var_atlas_python32.get().strip()
+        cfg.atlas_dll_dir = self.var_atlas_dll_dir.get().strip()
+        atlas_ident = canonical_atlas_identity(cfg.atlas_python32_path, cfg.atlas_dll_dir)
+        cfg.atlas_trusted = bool(self.var_atlas_trusted.get()) and bool(atlas_ident)
+        cfg.atlas_trusted_identity = atlas_ident if cfg.atlas_trusted else ""
+
+        cfg.llm_base_url = self.var_llm_url.get().strip()
+        raw_llm = self.var_llm_key.get().strip()
+        cfg.llm_api_key = self._preserved_llm_dpapi if (self._llm_unresolved and not raw_llm) else raw_llm
+        cfg.llm_model = self.var_llm_model.get().strip() or "qwen2.5:7b"
+
+        cfg.protect_tags = self.var_protect.get()
+        cfg.use_xuat_cache = self.var_xuat_cache.get()
+        try:
+            cfg.timeout_sec = max(3.0, min(60.0, float(self.var_timeout.get())))
+        except Exception:
+            cfg.timeout_sec = base_cfg.timeout_sec
+        return cfg
+
+    def _has_unsaved_edits(self) -> bool:
+        try:
+            return self._get_draft_config().to_dict(secure=False) != self._saved_snapshot_cfg.to_dict(secure=False)
+        except Exception:
+            return True
+
+    def _test_gate_reason(self) -> Optional[str]:
+        if self._has_unsaved_edits():
+            return "Click Apply or Save before testing unsaved changes."
+        cfg = self._get_draft_config()
+        if cfg.active_engine in OFFLINE_ENGINES:
+            runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
+            if runtime is None:
+                return f"{cfg.active_engine} requires an active plugin runtime and saved S1 consent."
+            try:
+                runtime.require_consent(cfg.active_engine, cfg)
+            except Exception as exc:
+                return str(exc)
+        return None
+
+    def _sync_test_button_state(self) -> None:
+        if getattr(self, "_closed", False):
+            return
+        reason = self._test_gate_reason()
+        try:
+            if hasattr(self, "btn_tst") and self.btn_tst.winfo_exists():
+                self.btn_tst.config(state="disabled" if reason else "normal")
+            if hasattr(self, "lbl_tst_result") and self.lbl_tst_result.winfo_exists():
+                if reason:
+                    self.lbl_tst_result.config(text=reason, fg=self.app.theme.get("accent_yellow", "#f57c00"))
+                elif "Apply" in self.lbl_tst_result.cget("text") or "consent" in self.lbl_tst_result.cget("text").lower():
+                    self.lbl_tst_result.config(
+                        text="Click 'Test Connection' to verify active engine (fixed probe sample).",
+                        fg=self.app.theme["fg_muted"],
+                    )
+        except Exception:
+            pass
+
+    def _on_test_connection(self):
+        gate_reason = self._test_gate_reason()
+        if gate_reason:
+            self.lbl_tst_result.config(text=gate_reason, fg=self.app.theme.get("accent_yellow", "#f57c00"))
+            self.btn_tst.config(state="disabled")
+            return
+
+        cfg = self._get_draft_config()
+        self.lbl_tst_result.config(text=f"Testing {cfg.active_engine}...", fg=self.app.theme["fg_text"])
+        self.btn_tst.config(state="disabled")
+
+        if self._test_cancel_event is not None:
+            try:
+                self._test_cancel_event.set()
+            except Exception:
+                pass
+        test_cancel = threading.Event()
+        self._test_cancel_event = test_cancel
+
+        self._test_seq += 1
+        seq = self._test_seq
+        q = self.worker_queue
+        loaded_cache = _safe_inst_get(self.app, "xuat_entries", None) if cfg.active_engine == xuat_cache.ENGINE else None
+        plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
+
+        def worker():
+            try:
+                engine = _call_with_supported_kwargs(_resolve_mtl_engine(), cfg, plugin_runtime=plugin_runtime)
+                ok, msg = _call_with_supported_kwargs(
+                    engine.test_connection,
+                    cfg,
+                    xuat_cache=loaded_cache,
+                    cancel_event=test_cancel,
+                    plugin_runtime=plugin_runtime,
+                )
+                if not test_cancel.is_set():
+                    q.put(("test_result", seq, ok, msg))
+            except Exception as exc:
+                if not test_cancel.is_set():
+                    q.put(("test_result", seq, False, f"Error: {exc}"))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self._schedule_poll()
+
+    def _schedule_poll(self):
+        if self._poll_job:
+            try:
+                self.after_cancel(self._poll_job)
+            except Exception:
+                pass
+            self._poll_job = None
+        if self.winfo_exists():
+            self._poll_job = self.after(50, self._poll_worker_queue)
+
+    def _poll_worker_queue(self):
+        self._poll_job = None
+        if not self.winfo_exists() or getattr(self, "_closed", False):
+            return
+
+        try:
+            while True:
+                msg = self.worker_queue.get_nowait()
+                if msg[0] == "test_result":
+                    _, seq, ok, text = msg
+                    if seq == self._test_seq and self.winfo_exists():
+                        self._sync_test_button_state()
+                        if self._test_gate_reason() is None:
+                            col = self.app.theme.get("accent_green", "#2e7d32") if ok else self.app.theme.get("accent_yellow", "#f57c00")
+                            self.lbl_tst_result.config(text=text, fg=col)
+        except queue.Empty:
+            pass
+
+        if self.winfo_exists() and str(self.btn_tst.cget("state")) == "disabled" and self._test_gate_reason() is None:
+            self._schedule_poll()
+
+    def _on_close(self, interactive: bool = True):
+        self._cleanup_and_close()
+
+    def _commit_save(self, *, close_after: bool) -> bool:
+        app = _safe_inst_get(self, "app", None)
+        if app is None:
+            return False
+        prev_cfg = app.mtl_config
+        draft = self._get_draft_config()
+
+        save_fn = app._save_user_prefs
+        import inspect
+        supports_override = False
+        try:
+            sig = inspect.signature(save_fn)
+            supports_override = "mtl_config_override" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            supports_override = False
+
+        if supports_override:
+            ok = save_fn(mtl_config_override=draft)
+        else:
+            app.mtl_config = draft
+            ok = save_fn()
+            if ok is False:
+                app.mtl_config = prev_cfg
+
+        if ok is False:
+            app.mtl_config = prev_cfg
+            lbl = _safe_inst_get(self, "lbl_tst_result", None)
+            if lbl is not None:
+                try:
+                    lbl.config(
+                        text="Save aborted: preferences could not be written.",
+                        fg=app.theme.get("accent_yellow", "#f57c00"),
+                    )
+                except Exception:
+                    pass
+            return False
+
+        app.mtl_config = draft
+        self._saved_snapshot_cfg = MTLConfig.from_dict(draft.to_dict())
+
+        # Refresh preserved DPAPI state after in-place Apply so clearing a replaced secret never resurrects old blobs.
+        def _sync_dpapi_state(val: str) -> Tuple[str, bool]:
+            raw = val or ""
+            if raw.startswith("dpapi:"):
+                return raw, True
+            return "", False
+
+        self._preserved_deepl_dpapi, self._deepl_unresolved = _sync_dpapi_state(draft.deepl_api_key)
+        self._preserved_llm_dpapi, self._llm_unresolved = _sync_dpapi_state(draft.llm_api_key)
+        self._preserved_custom_dpapi, self._custom_unresolved = _sync_dpapi_state(
+            getattr(draft, "custom_offline_http_token", "")
+        )
+        self._custom_token_cleared = False
+        if not self._custom_unresolved:
+            for w in (
+                _safe_inst_get(self, "_btn_clear_custom_dpapi", None),
+                _safe_inst_get(self, "_lbl_custom_dpapi_warn", None),
+            ):
+                if w is not None:
+                    try:
+                        if w.winfo_exists():
+                            w.pack_forget()
+                    except Exception:
+                        pass
+
+        # Cancel any in-flight Test Connection and invalidate its sequence before syncing runtime.
+        self._cancel_in_flight_test()
+
+        runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
+        if runtime is not None:
+            runtime.sync_from_config(draft)
+
+        changed_engines = _diff_affected_engines(prev_cfg, draft)
+        if (
+            changed_engines
+            or prev_cfg.active_engine != draft.active_engine
+            or prev_cfg.use_xuat_cache != draft.use_xuat_cache
+        ):
+            app._mtl_provider_rev = int(_safe_inst_get(app, "_mtl_provider_rev", 0) or 0) + 1
+
+        cur_seq = _safe_inst_get(app, "_mtl_request_seq", None)
+        if (not prev_cfg.use_xuat_cache and draft.use_xuat_cache) or (
+            prev_cfg.active_engine != draft.active_engine or prev_cfg.active_engine in changed_engines
+        ):
+            if isinstance(cur_seq, int) and not isinstance(cur_seq, bool):
+                app._mtl_request_seq = cur_seq + 1
+                app._mtl_min_request_seq = app._mtl_request_seq
+            box_ev = _safe_inst_get(app, "_mtl_box_cancel_event", None)
+            if box_ev is not None:
+                try:
+                    box_ev.set()
+                except Exception:
+                    pass
+
+        drawer_min = _safe_inst_get(app, "_mtl_drawer_min_seq", None)
+        drawer_req_seq = _safe_inst_get(app, "_mtl_drawer_req_seq", 0)
+        drawer_evs = _safe_inst_get(app, "_mtl_drawer_cancel_events", None)
+        if isinstance(drawer_min, dict):
+            for eng in changed_engines:
+                drawer_min[eng] = int(drawer_req_seq) + 1
+        if isinstance(drawer_evs, dict):
+            for eng in changed_engines:
+                ev = drawer_evs.pop(eng, None)
+                if ev is not None:
+                    try:
+                        ev.set()
+                    except Exception:
+                        pass
+
+        if not prev_cfg.use_xuat_cache and draft.use_xuat_cache:
+            xuat_cache.invalidate_external(app)
+        elif changed_engines:
+            xuat_cache.invalidate_engines(app, changed_engines)
+
+        all_eng_var = _safe_inst_get(app, "var_mtl_all_engine", None)
+        all_eng = all_eng_var.get() if all_eng_var is not None else None
+        if (prev_cfg.active_engine != draft.active_engine or all_eng in changed_engines) and hasattr(app, "_cancel_mtl_all_batch"):
+            app._cancel_mtl_all_batch()
+
+        if draft.use_xuat_cache and _safe_inst_get(app, "xuat_index", None) is None:
+            if hasattr(app, "_refresh_xuat_index_async"):
+                app._refresh_xuat_index_async()
+
+        app.show_toast(f"✓ Saved MTL preferences ({draft.active_engine})")
+        if close_after:
+            parent_app = app
+            self._cleanup_and_close()
+            messagebox.showinfo(
+                "Settings Saved",
+                f"Machine Translation settings ({draft.active_engine}) have been saved.",
+                parent=parent_app,
+            )
+        else:
+            self._sync_test_button_state()
+            if self._test_gate_reason() is None:
+                lbl = _safe_inst_get(self, "lbl_tst_result", None)
+                if lbl is not None:
+                    try:
+                        lbl.config(
+                            text=f"Applied settings ({draft.active_engine}). Click 'Test Connection' to verify.",
+                            fg=app.theme.get("accent_green", "#2e7d32"),
+                        )
+                    except Exception:
+                        pass
+        return True
+
+    def _on_apply(self):
+        self._commit_save(close_after=False)
+
+    def _on_save(self):
+        self._commit_save(close_after=True)
+
+
+
+
