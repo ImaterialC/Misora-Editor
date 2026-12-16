@@ -138,6 +138,90 @@ class TestConsentAndPersistence(unittest.TestCase):
         self.assertFalse(mtl_dialog.MTLSettingsDialog._commit_save(Dialog(), close_after=False))
         self.assertIs(Dialog.app.mtl_config, previous)
 
+    def test_apply_invalidates_inflight_connection_test_and_stale_reply(self):
+        from ui.dialogs.mtl import MTLSettingsDialog
+        previous = MTLConfig(active_engine="Google", use_xuat_cache=False)
+        draft = MTLConfig.from_dict(previous.to_dict())
+        cancelled = threading.Event(); cancelled_calls = []
+        class Harness(SimpleNamespace):
+            def _get_draft_config(self): return draft
+            def after_cancel(self, job): cancelled_calls.append(job)
+            def _sync_test_button_state(self): pass
+            def _test_gate_reason(self): return None
+        app = SimpleNamespace(mtl_config=previous, theme={}, show_toast=lambda *_: None,
+                              _save_user_prefs=lambda **_kw: True)
+        h = Harness(app=app, _saved_snapshot_cfg=previous, _test_cancel_event=cancelled,
+                    _test_seq=7, _poll_job="after#9", _preserved_deepl_dpapi="", _deepl_unresolved=False,
+                    _preserved_llm_dpapi="", _llm_unresolved=False, _preserved_custom_dpapi="",
+                    _custom_unresolved=False, _custom_token_cleared=False,
+                    lbl_tst_result=SimpleNamespace(config=lambda **_kw: None))
+        h._cancel_in_flight_test = lambda: MTLSettingsDialog._cancel_in_flight_test(h)
+        self.assertTrue(MTLSettingsDialog._commit_save(h, close_after=False))
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(h._test_seq, 8)
+        self.assertIsNone(h._poll_job)
+        self.assertEqual(cancelled_calls, ["after#9"])
+
+        stale_queue = queue.Queue(); stale_queue.put(("test_result", 7, True, "old result"))
+        button = SimpleNamespace(cget=lambda _k: "normal")
+        poll = SimpleNamespace(worker_queue=stale_queue, _test_seq=8, _poll_job=None, _closed=False,
+                               winfo_exists=lambda: True, btn_tst=button, _test_gate_reason=lambda: None)
+        MTLSettingsDialog._poll_worker_queue(poll)
+        self.assertTrue(stale_queue.empty())
+
+    def test_apply_then_clear_replaced_dpapi_values_persists_empty(self):
+        from ui.dialogs.mtl import MTLSettingsDialog
+        fields = ("custom_offline_http_token", "deepl_api_key", "llm_api_key")
+        for field in fields:
+            with self.subTest(field=field):
+                previous = MTLConfig(active_engine="Google", use_xuat_cache=False)
+                setattr(previous, field, "dpapi:unreadable-old")
+                replacement = MTLConfig(active_engine="Google", use_xuat_cache=False)
+                setattr(replacement, field, "new-secret")
+                cleared = MTLConfig.from_dict(replacement.to_dict()); setattr(cleared, field, "")
+                drafts = iter((replacement, cleared)); persisted = []
+                def save(mtl_config_override):
+                    persisted.append(mtl_config_override.to_dict(secure=True)[field]); return True
+                app = SimpleNamespace(mtl_config=previous, theme={}, show_toast=lambda *_: None,
+                                      _save_user_prefs=save)
+                class Harness(SimpleNamespace):
+                    def _get_draft_config(self): return next(drafts)
+                    def _sync_test_button_state(self): pass
+                    def _test_gate_reason(self): return None
+                    def after_cancel(self, _job): pass
+                h = Harness(app=app, _saved_snapshot_cfg=previous, _test_cancel_event=None,
+                            _test_seq=0, _poll_job=None, _preserved_deepl_dpapi="dpapi:unreadable-old",
+                            _deepl_unresolved=True, _preserved_llm_dpapi="dpapi:unreadable-old",
+                            _llm_unresolved=True, _preserved_custom_dpapi="dpapi:unreadable-old",
+                            _custom_unresolved=True, _custom_token_cleared=False,
+                            lbl_tst_result=SimpleNamespace(config=lambda **_kw: None))
+                h._cancel_in_flight_test = lambda: MTLSettingsDialog._cancel_in_flight_test(h)
+                self.assertTrue(MTLSettingsDialog._commit_save(h, close_after=False))
+                self.assertTrue(MTLSettingsDialog._commit_save(h, close_after=False))
+                self.assertEqual(len(persisted), 2)
+                self.assertTrue(persisted[0].startswith("dpapi:"))
+                self.assertEqual(persisted[1], "")
+
+    def test_noop_and_timeout_only_apply_do_not_bump_provider_revision(self):
+        from ui.dialogs.mtl import MTLSettingsDialog
+        previous = MTLConfig(active_engine="Google", use_xuat_cache=False, timeout_sec=12)
+        draft = MTLConfig.from_dict(previous.to_dict()); draft.timeout_sec = 21
+        app = SimpleNamespace(mtl_config=previous, _mtl_provider_rev=4, theme={},
+                              show_toast=lambda *_: None, _save_user_prefs=lambda **_kw: True)
+        class Harness(SimpleNamespace):
+            def _get_draft_config(self): return draft
+            def _sync_test_button_state(self): pass
+            def _test_gate_reason(self): return None
+            def after_cancel(self, _job): pass
+        h = Harness(app=app, _saved_snapshot_cfg=previous, _test_cancel_event=None, _test_seq=0,
+                    _poll_job=None, _preserved_deepl_dpapi="", _deepl_unresolved=False,
+                    _preserved_llm_dpapi="", _llm_unresolved=False, _preserved_custom_dpapi="",
+                    _custom_unresolved=False, _custom_token_cleared=False,
+                    lbl_tst_result=SimpleNamespace(config=lambda **_kw: None))
+        h._cancel_in_flight_test = lambda: MTLSettingsDialog._cancel_in_flight_test(h)
+        self.assertTrue(MTLSettingsDialog._commit_save(h, close_after=False))
+        self.assertEqual(app._mtl_provider_rev, 4)
+
     def test_localhost_migration_only_occurs_in_load_path(self):
         from misora import MisoraApp
         self.assertEqual(MisoraApp._migrate_legacy_localhost_url("http://localhost:14366/a"),
@@ -217,6 +301,69 @@ class TestLoopbackTransport(unittest.TestCase):
             # LibreTranslate shape is explicit; error-shaped JSON cannot become successful source text.
             sugoi_plugin.translate("hi", cfg, plugin_runtime=runtime)
 
+    def test_slow_drip_total_deadline_and_transport_hygiene(self):
+        started = threading.Event()
+        class SlowHandler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                self.send_response(200); self.send_header("Content-Length", "8"); self.end_headers()
+                try:
+                    for b in b"12345678":
+                        self.wfile.write(bytes((b,))); self.wfile.flush(); started.set(); time.sleep(.22)
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError): pass
+            def log_message(self, *_args): pass
+        server = _Server(("127.0.0.1", 0), SlowHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
+        self.addCleanup(thread.join); self.addCleanup(server.shutdown)
+        begin = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            http_transport.post_offline_raw(f"http://127.0.0.1:{server.server_port}/", b"x", timeout_sec=.6)
+        elapsed = time.monotonic() - begin
+        self.assertTrue(started.is_set())
+        self.assertLess(elapsed, 1.2, f"slow-drip exceeded bounded total budget: {elapsed:.3f}s")
+
+        fp = Mock(); handler = http_transport._RejectRedirectHandler()
+        with self.assertRaisesRegex(ValueError, "redirect"):
+            handler.http_error_302(None, fp, 302, "Found", {})
+        fp.close.assert_called_once()
+
+        cancelled = threading.Event()
+        class Response:
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+            def geturl(self): return "http://127.0.0.1/"
+            def read1(self, _n): cancelled.set(); return b"x"
+        opener = SimpleNamespace(open=Mock(return_value=Response()))
+        with patch.object(http_transport.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaises(http_transport.RequestCancelledError):
+                http_transport.post_offline_raw("http://127.0.0.1/", b"x", cancel_event=cancelled)
+
+    def test_consent_is_rechecked_before_open_and_raw_adapter_urls_rejected(self):
+        opener = SimpleNamespace(open=Mock())
+        with patch.object(http_transport.urllib.request, "build_opener", return_value=opener):
+            with self.assertRaisesRegex(ValueError, "revoked"):
+                http_transport.post_offline_raw(
+                    "http://127.0.0.1/", b"x",
+                    consent_checker=lambda: (_ for _ in ()).throw(ValueError("revoked")),
+                )
+        opener.open.assert_not_called()
+        for module, url_field in ((sugoi_plugin, "local_mtl_url"), (custom_http_plugin, "custom_offline_http_url")):
+            for raw in (" http://127.0.0.1:9", "http://127.0.0.1:9 "):
+                cfg = MTLConfig(**{url_field: raw, "local_mtl_trusted": True, "custom_offline_http_trusted": True})
+                runtime = OfflinePluginRuntime(cfg, atlas_supervisor=Mock())
+                with self.subTest(adapter=module.__name__, raw=raw), self.assertRaisesRegex(ValueError, "whitespace"):
+                    module.translate("x", cfg, plugin_runtime=runtime)
+
+    def test_custom_http_error_field_scrubs_token_even_with_translation(self):
+        cfg = MTLConfig(custom_offline_http_url="http://127.0.0.1:1", custom_offline_http_trusted=True,
+                        custom_offline_http_trusted_url="http://127.0.0.1:1", custom_offline_http_token="topsecret")
+        runtime = OfflinePluginRuntime(cfg, atlas_supervisor=Mock())
+        with patch.object(custom_http_plugin, "post_offline_raw", return_value=b'{"translation":"ok","error":"bad topsecret"}'):
+            with self.assertRaises(ValueError) as caught:
+                custom_http_plugin.translate("x", cfg, plugin_runtime=runtime)
+        self.assertIn("[REDACTED]", str(caught.exception))
+        self.assertNotIn("topsecret", str(caught.exception))
+
 
 def _fake_spawner(mode="echo", pid_path=None):
     code = r'''import json,sys,time,subprocess,os
@@ -241,6 +388,42 @@ for line in sys.stdin:
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
     return atlas_supervisor._WorkerHandle(generation=1, identity="fake", stdin_file=proc.stdin,
         stdout_file=proc.stdout, stderr_file=proc.stderr, kill_fn=lambda: (proc.kill(), proc.wait(timeout=3)))
+
+
+class _ProtocolWorker:
+    """In-memory NDJSON worker for deterministic supervisor lifecycle tests."""
+    identity = atlas_supervisor.canonical_atlas_identity("p", "d")
+    def __init__(self, *, on_op=None, fail=None):
+        self.frame_queue = queue.Queue()
+        self.terminated = threading.Event()
+        self.on_op = on_op
+        self.fail = fail
+        self.application_error = fail == "application"
+        self.pending = b""
+        self.stdin_file = self
+    def write(self, data):
+        if self.fail == "write" and json.loads(data).get("op") == "translate":
+            raise BrokenPipeError("closed")
+        self.pending = data
+        return len(data)
+    def flush(self):
+        if self.fail == "flush" and json.loads(self.pending).get("op") == "translate":
+            raise OSError("flush failed")
+        request = json.loads(self.pending)
+        op = request.get("op")
+        if self.on_op is not None: self.on_op(op)
+        if op == "translate" and self.fail == "json":
+            self.frame_queue.put(("frame", b"{")); return
+        if op == "translate" and self.fail == "unicode":
+            self.frame_queue.put(("frame", b"\xff")); return
+        if op == "translate" and self.application_error:
+            response = {"v": 1, "id": request["id"], "ok": False, "error": "application failure"}
+        else:
+            response = {"v": 1, "id": request["id"], "ok": True,
+                        "text": request.get("text", ""), "engine": "fake"}
+        self.frame_queue.put(("frame", json.dumps(response).encode("utf-8")))
+    def get_stderr_tail(self): return ""
+    def terminate(self): self.terminated.set()
 
 
 class TestAtlasSupervisorAndAdapter(unittest.TestCase):
@@ -322,6 +505,83 @@ class TestAtlasSupervisorAndAdapter(unittest.TestCase):
         worker.terminate.assert_called_once()
         self.assertIsNone(sup._worker)
 
+    def test_spawn_races_with_stop_shutdown_and_consent_revocation(self):
+        for action in ("stop", "shutdown", "revoke"):
+            with self.subTest(action=action):
+                entered = threading.Event(); release = threading.Event(); dispatched = []
+                worker = _ProtocolWorker(on_op=dispatched.append)
+                def spawner(*_args):
+                    entered.set()
+                    if not release.wait(2): raise TimeoutError("spawner barrier timeout")
+                    return worker
+                sup = atlas_supervisor.AtlasSupervisor(spawner=spawner)
+                cfg = MTLConfig(atlas_python32_path="p", atlas_dll_dir="d", atlas_trusted=True)
+                cfg.atlas_trusted_identity = canonical_atlas_identity("p", "d")
+                runtime = OfflinePluginRuntime(cfg, atlas_supervisor=sup)
+                runtime.require_consent("ATLAS V14 (32-bit Bridge)", cfg)
+                errors = []
+                def call():
+                    try:
+                        sup.translate_span("x", python32_path="p", dll_dir="d", consent_checker=lambda: runtime.require_consent("ATLAS V14 (32-bit Bridge)", cfg))
+                    except Exception as exc: errors.append(exc)
+                t = threading.Thread(target=call); t.start()
+                self.assertTrue(entered.wait(2), "spawner was not entered")
+                if action == "stop": sup.stop_worker()
+                elif action == "shutdown": sup.shutdown()
+                else:
+                    cfg.atlas_trusted = False
+                    runtime.sync_from_config(cfg)
+                release.set(); t.join(3)
+                try:
+                    self.assertFalse(t.is_alive())
+                    self.assertTrue(errors)
+                    self.assertIsNone(sup._worker)
+                    self.assertTrue(worker.terminated.is_set())
+                    self.assertNotIn("translate", dispatched)
+                finally:
+                    release.set(); sup.shutdown()
+
+    def test_atlas_revocation_after_hello_prevents_translate_dispatch(self):
+        revoked = threading.Event(); dispatched = []
+        worker = _ProtocolWorker(on_op=lambda op: (dispatched.append(op), revoked.set() if op == "hello" else None))
+        sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: worker)
+        def check():
+            if revoked.is_set(): raise ValueError("consent revoked")
+        with self.assertRaisesRegex(ValueError, "consent revoked"):
+            sup.translate_span("x", python32_path="p", dll_dir="d", consent_checker=check)
+        self.assertEqual(dispatched, ["hello"])
+        self.assertIsNone(sup._worker)
+        self.assertTrue(worker.terminated.is_set())
+        sup.shutdown()
+
+    def test_pipe_and_corrupt_stdout_fail_closed_and_next_call_respawns(self):
+        for failure in ("write", "flush", "json", "unicode"):
+            with self.subTest(failure=failure):
+                first = _ProtocolWorker(fail=failure); second = _ProtocolWorker()
+                workers = iter((first, second))
+                sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: next(workers))
+                with self.assertRaises((BrokenPipeError, OSError, json.JSONDecodeError, UnicodeDecodeError)):
+                    sup.translate_span("x", python32_path="p", dll_dir="d")
+                self.assertIsNone(sup._worker)
+                self.assertTrue(first.terminated.is_set())
+                self.assertEqual(sup.translate_span("y", python32_path="p", dll_dir="d"), "y")
+                self.assertIs(sup._worker, second)
+                sup.shutdown()
+
+    def test_application_error_and_oversize_request_keep_warm_worker(self):
+        worker = _ProtocolWorker(fail="application")
+        sup = atlas_supervisor.AtlasSupervisor(spawner=lambda *_: worker)
+        with self.assertRaises(atlas_supervisor._AtlasApplicationError):
+            sup.translate_span("x", python32_path="p", dll_dir="d")
+        self.assertIs(sup._worker, worker)
+        self.assertFalse(worker.terminated.is_set())
+        worker.application_error = False
+        with self.assertRaisesRegex(atlas_supervisor._AtlasApplicationError, "64 KiB"):
+            sup.translate_span("x" * (65 * 1024), python32_path="p", dll_dir="d")
+        self.assertIs(sup._worker, worker)
+        self.assertFalse(worker.terminated.is_set())
+        sup.shutdown()
+
     def test_atlas_language_markers_newlines_cp932_and_strict_rejection(self):
         cfg = MTLConfig(active_engine="ATLAS V14 (32-bit Bridge)", src_lang="ja", tgt_lang="en", use_xuat_cache=False)
         sup = Mock(); sup.translate_span.side_effect = lambda text, **kw: "EN:" + text
@@ -361,26 +621,87 @@ class TestAtlasSupervisorAndAdapter(unittest.TestCase):
             p.write_bytes(pe())
             atlas_supervisor.inspect_pe32_x86(p, expect_dll=False, require_cui=True)
 
+    @unittest.skipUnless(sys.platform == "win32", "Win32 handle ownership is Windows-only")
+    def test_win32_partial_pipe_conversion_unwinds_every_owned_resource(self):
+        from ctypes import wintypes
+        class Kernel:
+            def __init__(self): self.next_handle = 100; self.closed = []; self.proc = 7001; self.thread = 7002
+            def CreatePipe(self, r, w, *_):
+                self.next_handle += 1; r._obj.value = self.next_handle
+                self.next_handle += 1; w._obj.value = self.next_handle
+                return 1
+            def SetHandleInformation(self, *_): return 1
+            def CreateJobObjectW(self, *_): return 7003
+            def SetInformationJobObject(self, *_): return 1
+            def InitializeProcThreadAttributeList(self, ptr, _count, _flags, size):
+                if ptr is None: size._obj.value = 64; return 0
+                return 1
+            def UpdateProcThreadAttribute(self, *_): return 1
+            def DeleteProcThreadAttributeList(self, *_): pass
+            def CreateProcessW(self, *_args):
+                pi = _args[-1]._obj; pi.hProcess = self.proc; pi.hThread = self.thread; return 1
+            def IsProcessInJob(self, _proc, _job, out): out._obj.value = 1; return 1
+            def ResumeThread(self, *_): return 0
+            def TerminateProcess(self, *_): return 1
+            def CloseHandle(self, h): self.closed.append(getattr(h, "value", h)); return 1
+        class Stream:
+            def __init__(self, fd): self.fd = fd; self.closed = 0
+            def close(self): self.closed += 1
+
+        for conversion, fail_at in (("open", 2), ("open", 3), ("fdopen", 2), ("fdopen", 3)):
+            with self.subTest(conversion=conversion, fail_at=fail_at), tempfile.TemporaryDirectory() as d:
+                root = Path(d); worker_script = root / "worker.py"; worker_script.write_text("pass", encoding="utf-8")
+                kernel = Kernel(); opened_fds = []; closed_fds = []; streams = []
+                def open_osfhandle(_handle, _flags):
+                    opened_fds.append(len(opened_fds) + 2000)
+                    if conversion == "open" and len(opened_fds) == fail_at: raise OSError("open conversion failed")
+                    return opened_fds[-1]
+                def fdopen(fd, *_args, **_kwargs):
+                    if conversion == "fdopen" and len(streams) + 1 == fail_at: raise OSError("fdopen failed")
+                    stream = Stream(fd); streams.append(stream); return stream
+                with patch.object(atlas_supervisor, "_load_kernel32", return_value=kernel), \
+                     patch.object(atlas_supervisor, "validate_atlas_paths", return_value=(root / "python.exe", root, root / "AtleCont.dll")), \
+                     patch.object(atlas_supervisor, "validate_no_reparse_points"), \
+                     patch.object(atlas_supervisor.msvcrt, "open_osfhandle", side_effect=open_osfhandle), \
+                     patch.object(atlas_supervisor.os, "fdopen", side_effect=fdopen), \
+                     patch.object(atlas_supervisor.os, "close", side_effect=closed_fds.append):
+                    with self.assertRaises(OSError):
+                        atlas_supervisor._spawn_win32_atlas_worker(1, "unused", d, worker_script)
+                self.assertEqual(len(kernel.closed), len(set(kernel.closed)), "raw/Win32 handle closed twice")
+                self.assertEqual(len(closed_fds), len(set(closed_fds)), "CRT fd closed twice")
+                self.assertTrue(all(stream.closed == 1 for stream in streams))
+                # All child-side raw pipe ends close once; any parent-side raw handles not transferred to an fd close once.
+                self.assertTrue({101, 104, 106}.issubset(set(kernel.closed)))
+                self.assertEqual(len(opened_fds), fail_at if conversion == "open" else 3)
+                self.assertEqual(len(streams), fail_at - 1 if conversion == "fdopen" else 0)
+                parent_pipe_handles_closed = set(kernel.closed) & {102, 103, 105}
+                if conversion == "open":
+                    self.assertEqual(parent_pipe_handles_closed, set((102, 103, 105)[fail_at - 1:]))
+                    self.assertEqual(closed_fds, [2000 + i for i in range(fail_at - 1)])
+                else:
+                    self.assertFalse(parent_pipe_handles_closed)
+                    self.assertEqual(closed_fds, [2000 + i for i in range(fail_at - 1, 3)])
+
     @unittest.skipUnless(sys.platform == "win32", "production launcher and Job Objects require Windows")
     def test_real_launcher_job_object_terminates_grandchild(self):
-        py32 = Path(r"C:\Users\Cornelia\AppData\Local\Python\pythoncore-3.12-32\python.exe")
-        dll_dir = Path(r"C:\Program Files (x86)\ATLAS V14")
-        if not py32.is_file() or not (dll_dir / "AtleCont.dll").is_file():
-            self.skipTest("provided local 32-bit Python or ATLAS V14 installation is unavailable")
         with tempfile.TemporaryDirectory() as d:
             child_file = Path(d) / "child.pid"
             worker_script = Path(d) / "worker.py"
-            code = "import json,os,subprocess,sys; c=subprocess.Popen([sys.executable,'-I','-B','-c','import time;time.sleep(60)']);open(%r,'w').write(str(c.pid));\nfor l in sys.stdin:\n q=json.loads(l);print(json.dumps({'v':1,'id':q.get('id'),'ok':True,'text':'x'}),flush=True)" % str(child_file)
+            code = "import json,subprocess,sys; c=subprocess.Popen([sys.executable,'-I','-B','-c','import time;time.sleep(60)']);open(%r,'w').write(str(c.pid));\nfor l in sys.stdin:\n q=json.loads(l);print(json.dumps({'v':1,'id':q.get('id'),'ok':True,'text':'x'}),flush=True)" % str(child_file)
             worker_script.write_text(code, encoding="utf-8")
             try:
-                worker = atlas_supervisor._spawn_win32_atlas_worker(999, str(py32), str(dll_dir), worker_script)
+                with patch.object(atlas_supervisor, "validate_atlas_paths",
+                                  return_value=(Path(sys.executable), Path(d), Path(d) / "AtleCont.dll")):
+                    worker = atlas_supervisor._spawn_win32_atlas_worker(
+                        999, sys.executable, d, worker_script
+                    )
             except OSError as exc:
                 msg = str(exc).lower()
-                if "nested" in msg and "job" in msg:
+                if "job" in msg and ("nested" in msg or "cannot be assigned" in msg or "not permitted" in msg):
                     self.skipTest(f"Windows runner does not support nested Job Object membership: {exc}")
                 raise
             try:
-                worker.stdin_file.write(b'{"v":1,"id":1,"op":"hello"}\\n'); worker.stdin_file.flush()
+                worker.stdin_file.write(b'{"v":1,"id":1,"op":"hello"}\n'); worker.stdin_file.flush()
                 deadline = time.monotonic() + 8
                 while not child_file.exists() and time.monotonic() < deadline: time.sleep(.02)
                 self.assertTrue(child_file.exists(), "test child process did not start")
@@ -388,20 +709,36 @@ class TestAtlasSupervisorAndAdapter(unittest.TestCase):
             finally:
                 worker.terminate()
             import ctypes
+            from ctypes import wintypes
             PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            STILL_ACTIVE = 259
             h = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, child_pid)
             if h:
-                ctypes.windll.kernel32.CloseHandle(h)
-                self.fail(f"Job Object left grandchild process {child_pid} alive")
+                try:
+                    exit_code = wintypes.DWORD(STILL_ACTIVE)
+                    deadline = time.monotonic() + 5
+                    while time.monotonic() < deadline:
+                        if not ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(exit_code)):
+                            break
+                        if exit_code.value != STILL_ACTIVE:
+                            break
+                        time.sleep(.025)
+                    self.assertNotEqual(exit_code.value, STILL_ACTIVE,
+                                       f"Job Object left grandchild process {child_pid} active")
+                finally:
+                    ctypes.windll.kernel32.CloseHandle(h)
 
 
 class TestGovernanceLocks(unittest.TestCase):
     def read(self, rel): return (ROOT / rel).read_text(encoding="utf-8-sig")
     def test_version_decision_spec_feature_and_ci_locks(self):
         self.assertIn('__version__ = "1.4.15.38"', self.read("__init__.py"))
-        self.assertIn("DEC-25", self.read("docs/project/DECISIONS.md"))
+        decisions = self.read("docs/project/DECISIONS.md")
+        self.assertIn("DEC-25", decisions)
+        self.assertIn("not a security sandbox", decisions.lower())
         spec = self.read("docs/specs/TECHNICAL_SPEC.md")
         self.assertIn("DEC-25", spec)
+        self.assertIn("not a security sandbox", spec.lower())
         self.assertIn("Exactly one `tk.Tk()` root", spec)
         feature = self.read("docs/project/FEATURES.md")
         for marker in ("`PA-05b` (offline translator plugins", "authorized by `PROJECT-LEAD-GO`", "7710610334", "7712053472", "7718916477", "7725923694"):
@@ -423,20 +760,49 @@ class TestGovernanceLocks(unittest.TestCase):
             def get(self, *_): return self.value
             def delete(self, *_): self.value = ""
             def edit_reset(self): pass
-        untouched = Scratch("manual edit")
-        affected = Scratch("old result")
-        app = SimpleNamespace(
-            _mtl_drawer_cache={("Google", 1): "x", ("DeepL", 1): "y"},
-            _mtl_drawer_cache_provenance={("Google", 1): "p", ("DeepL", 1): "p"},
-            _mtl_drawer_cards={"Google": {"scratchpad": untouched, "provenance": "manual", "stale": False},
-                               "DeepL": {"scratchpad": affected, "provenance": "provider", "stale": False}},
-            var_mtl_all_engine=SimpleNamespace(get=lambda: "Google"),
-        )
-        invalidate_engines(app, {"DeepL"})
-        self.assertEqual(untouched.value, "manual edit")
-        self.assertEqual(affected.value, "")
-        self.assertIn(("Google", 1), app._mtl_drawer_cache)
-        self.assertNotIn(("DeepL", 1), app._mtl_drawer_cache)
+        for text, provenance, provider_text, expected in (
+            ("manual text", None, None, "manual text"),
+            ("user edited result", "provider", "provider result", "user edited result"),
+            ("provider result", "provider", "provider result", ""),
+        ):
+            scratch = Scratch(text)
+            app = SimpleNamespace(
+                _mtl_drawer_cache={("Google", 1): "x", ("DeepL", 1): "y"},
+                _mtl_drawer_cache_provenance={("Google", 1): "p", ("DeepL", 1): "p"},
+                _mtl_drawer_cards={"DeepL": {"scratchpad": scratch, "provenance": provenance,
+                                               "provider_text": provider_text, "stale": False}},
+                var_mtl_all_engine=SimpleNamespace(get=lambda: "Google"),
+            )
+            invalidate_engines(app, {"DeepL"})
+            self.assertEqual(scratch.value, expected)
+            self.assertIn(("Google", 1), app._mtl_drawer_cache)
+            self.assertNotIn(("DeepL", 1), app._mtl_drawer_cache)
+
+    def test_stale_drawer_completions_clear_translating_status(self):
+        from ui.mixins.mtl_drawer import MtlDrawerMixin
+        for mode, stale_by in (("dialogue", "rev"), ("dialogue", "min"), ("all_script", "rev"), ("all_script", "min")):
+            with self.subTest(mode=mode, stale_by=stale_by):
+                doc = object(); queue_ = queue.Queue(); status = SimpleNamespace(value="Translating...")
+                label = SimpleNamespace(winfo_exists=lambda: True, cget=lambda _k: status.value,
+                                        config=lambda **kw: setattr(status, "value", kw.get("text", status.value)))
+                uid, engine, seq, docid = 42, "Local / Sugoi", 3, id(doc)
+                meta = ("sample.script", docid, uid, "hash", seq, engine, mode)
+                queue_.put(("result", meta, {"text": "late"}))
+                ctx = ("sample.script", docid, uid, engine)
+                app = SimpleNamespace(
+                    _mtl_drawer_queue=queue_, _mtl_drawer_poll_id="after#1", _destroyed=False,
+                    winfo_exists=lambda: True, _mtl_single_pending=1, _mtl_batch_pending={},
+                    _mtl_drawer_req_revs={seq: 0 if stale_by == "rev" else 1}, _mtl_provider_rev=1,
+                    _mtl_drawer_min_seq={engine: seq + 1 if stale_by == "min" else 0},
+                    _mtl_drawer_latest_seq={engine: seq}, current_doc=doc,
+                    current_file_path="sample.script", _mtl_drawer_cards={engine: {"lbl_status": label}},
+                    _mtl_all_req_seqs={(uid, engine): seq}, _mtl_all_statuses={ctx: "translating"},
+                    _mtl_all_results={}, _mtl_drawer_mode="all_script",
+                    _refresh_mtl_all_script_view=lambda **_kw: None,
+                )
+                MtlDrawerMixin._poll_mtl_drawer_queue(app)
+                if mode == "dialogue": self.assertEqual(status.value, "Refresh required")
+                else: self.assertEqual(app._mtl_all_statuses[ctx], "empty")
 
 
 if __name__ == "__main__":

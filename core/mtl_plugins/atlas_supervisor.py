@@ -46,6 +46,10 @@ class RequestCancelledError(ValueError):
     """Raised when a queued or active translation request is cancelled."""
 
 
+class _AtlasApplicationError(ValueError):
+    """Valid protocol response with ok=False (or pre-write size rejection); worker stays synchronized."""
+
+
 def _is_reparse_point(path: Path) -> bool:
     if path.is_symlink():
         return True
@@ -442,7 +446,8 @@ def _spawn_win32_atlas_worker(
     attr_list_initialized = False
     attr_buf = None
     owned_raw_handles: List[wintypes.HANDLE] = []
-    wrapped_handles = False
+    owned_fds: List[int] = []
+    owned_streams: List[Any] = []
 
     def _safe_close_handle(h: Any) -> None:
         if h is not None and getattr(h, "value", h):
@@ -568,15 +573,23 @@ def _spawn_win32_atlas_worker(
         # Transfer ownership of parent pipe handles once via open_osfhandle -> fdopen.
         fd_in = msvcrt.open_osfhandle(int(h_in_w.value), os.O_WRONLY | os.O_BINARY)
         owned_raw_handles.remove(h_in_w)
+        owned_fds.append(fd_in)
         fd_out = msvcrt.open_osfhandle(int(h_out_r.value), os.O_RDONLY | os.O_BINARY)
         owned_raw_handles.remove(h_out_r)
+        owned_fds.append(fd_out)
         fd_err = msvcrt.open_osfhandle(int(h_err_r.value), os.O_RDONLY | os.O_BINARY)
         owned_raw_handles.remove(h_err_r)
-        wrapped_handles = True
+        owned_fds.append(fd_err)
 
         stdin_file = os.fdopen(fd_in, "wb", buffering=0)
+        owned_fds.remove(fd_in)
+        owned_streams.append(stdin_file)
         stdout_file = os.fdopen(fd_out, "rb", buffering=0)
+        owned_fds.remove(fd_out)
+        owned_streams.append(stdout_file)
         stderr_file = os.fdopen(fd_err, "rb", buffering=0)
+        owned_fds.remove(fd_err)
+        owned_streams.append(stderr_file)
 
         proc_ref = [h_proc]
         job_ref = [h_job]
@@ -615,9 +628,18 @@ def _spawn_win32_atlas_worker(
             _safe_close_handle(h_thread)
         if h_job:
             _safe_close_handle(h_job)
-        if not wrapped_handles:
-            for rem_h in owned_raw_handles:
-                _safe_close_handle(rem_h)
+        for stream in owned_streams:
+            try:
+                stream.close()
+            except Exception:
+                pass
+        for fd in owned_fds:
+            try:
+                os.close(fd)
+            except Exception:
+                pass
+        for rem_h in owned_raw_handles:
+            _safe_close_handle(rem_h)
         raise
     finally:
         if attr_list_initialized and attr_buf is not None:
@@ -753,7 +775,7 @@ class AtlasSupervisor:
         frame_obj = {"v": PROTOCOL_VERSION, "id": req_id, "op": op, **payload}
         encoded = json.dumps(frame_obj, ensure_ascii=True, separators=(",", ":")).encode("utf-8") + b"\n"
         if len(encoded) > MAX_REQUEST_BYTES:
-            raise ValueError("ATLAS request exceeded 64 KiB protocol limit.")
+            raise _AtlasApplicationError("ATLAS request exceeded 64 KiB protocol limit.")
 
         worker.stdin_file.write(encoded)
         worker.stdin_file.flush()
@@ -784,7 +806,7 @@ class AtlasSupervisor:
                 if resp.get("id") != req_id:
                     raise ValueError(f"ATLAS protocol response ID mismatch ({resp.get('id')} != {req_id}).")
                 if not resp.get("ok"):
-                    raise ValueError(scrub_secrets(str(resp.get("error") or "ATLAS worker error")))
+                    raise _AtlasApplicationError(scrub_secrets(str(resp.get("error") or "ATLAS worker error")))
                 return resp
 
     def translate_span(
@@ -818,6 +840,8 @@ class AtlasSupervisor:
 
             target_ident = canonical_atlas_identity(python32_path, dll_dir)
             with self._cond:
+                if self._shutting_down:
+                    raise RequestCancelledError("ATLAS supervisor is shutting down.")
                 active_worker = self._worker
                 if active_worker is not None and active_worker.identity != target_ident:
                     stale = self._terminate_worker_locked()
@@ -829,12 +853,22 @@ class AtlasSupervisor:
 
             if active_worker is None:
                 with self._cond:
+                    if self._shutting_down:
+                        raise RequestCancelledError("ATLAS supervisor is shutting down.")
                     self._generation += 1
                     gen = self._generation
                 active_worker = self._spawner(gen, python32_path, dll_dir, self._worker_script)
-                with self._cond:
-                    self._worker = active_worker
                 try:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise RequestCancelledError("ATLAS translation cancelled.")
+                    if consent_checker is not None:
+                        consent_checker()
+                    with self._cond:
+                        if self._shutting_down:
+                            raise RequestCancelledError("ATLAS supervisor is shutting down.")
+                        if self._generation != gen:
+                            raise RequestCancelledError("ATLAS worker invalidated during startup.")
+                        self._worker = active_worker
                     self._send_and_wait(
                         active_worker,
                         "hello",
@@ -846,6 +880,19 @@ class AtlasSupervisor:
                     kill_worker = True
                     raise
 
+            # Re-verify live consent, cancellation, and active worker ownership right before translate.
+            try:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RequestCancelledError("ATLAS translation cancelled.")
+                if consent_checker is not None:
+                    consent_checker()
+                with self._cond:
+                    if self._shutting_down or self._worker is not active_worker:
+                        raise RequestCancelledError("ATLAS worker invalidated before translate.")
+            except Exception:
+                kill_worker = True
+                raise
+
             try:
                 resp = self._send_and_wait(
                     active_worker,
@@ -854,16 +901,15 @@ class AtlasSupervisor:
                     deadline=deadline,
                     cancel_event=cancel_event,
                 )
-            except Exception as exc:
-                # Tier-2 cancel, timeout, EOF, or protocol framing error kills worker generation.
-                # Clean cp932 / DLL translation ValueError on valid frame keeps warm worker alive,
-                # unless cancelled or timed out.
-                if isinstance(exc, (RequestCancelledError, TimeoutError, RuntimeError)):
+            except _AtlasApplicationError:
+                if cancel_event is not None and cancel_event.is_set():
                     kill_worker = True
-                elif cancel_event is not None and cancel_event.is_set():
-                    kill_worker = True
-                elif "protocol" in str(exc).lower() or "malformed" in str(exc).lower():
-                    kill_worker = True
+                raise
+            except Exception:
+                # Any pipe/IO crash (BrokenPipeError/OSError), corrupt stdout (JSONDecodeError/
+                # UnicodeDecodeError), protocol mismatch, EOF, timeout, or Tier-2 cancel evicts
+                # the worker generation so a dead/desynchronized process is never reused.
+                kill_worker = True
                 raise
 
             out_text = resp.get("text")
@@ -874,9 +920,12 @@ class AtlasSupervisor:
         finally:
             if kill_worker:
                 with self._cond:
-                    to_kill = self._terminate_worker_locked()
+                    if self._worker is active_worker:
+                        to_kill = self._terminate_worker_locked()
+                    else:
+                        to_kill = None
                 if to_kill is not None:
                     to_kill.terminate()
-                elif active_worker is not None:
+                if active_worker is not None and active_worker is not to_kill:
                     active_worker.terminate()
             self._release_slot()

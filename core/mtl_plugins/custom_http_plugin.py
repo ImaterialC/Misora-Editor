@@ -15,7 +15,7 @@ import ssl
 import threading
 from typing import Any, Optional
 
-from core.mtl_plugins import OfflinePluginRuntime
+from core.mtl_plugins import OfflinePluginRuntime, scrub_secrets
 from core.mtl_plugins.http_transport import post_offline_raw, validate_offline_loopback_url
 
 ENGINE_ID = "Custom Offline HTTP"
@@ -32,9 +32,13 @@ def translate(
     """Translate text via Custom Offline HTTP loopback JSON endpoint."""
     if plugin_runtime is None:
         raise ValueError("Custom Offline HTTP requires an active plugin runtime and saved user consent.")
-    url = (getattr(cfg, "custom_offline_http_url", "") or "").strip()
-    validate_offline_loopback_url(url)
-    plugin_runtime.require_consent(ENGINE_ID, cfg)
+    raw_url = getattr(cfg, "custom_offline_http_url", "")
+    url = validate_offline_loopback_url(raw_url if isinstance(raw_url, str) else "")
+
+    def _check_consent() -> None:
+        plugin_runtime.require_consent(ENGINE_ID, cfg)
+
+    _check_consent()
 
     token = (getattr(cfg, "custom_offline_http_token", "") or "").strip()
     if token.startswith("dpapi:"):
@@ -67,12 +71,19 @@ def translate(
         timeout_sec=timeout_sec,
         ssl_ctx=ssl_ctx,
         cancel_event=cancel_event,
+        consent_checker=_check_consent,
         known_secrets=known_secrets,
     )
     try:
         data = json.loads(raw_bytes.decode("utf-8"))
     except Exception as exc:
         raise ValueError(f"Invalid JSON from Custom Offline HTTP endpoint: {exc}") from None
-    if not isinstance(data, dict) or not isinstance(data.get("translation"), str):
+    if not isinstance(data, dict):
+        raise ValueError("Custom Offline HTTP response must be a JSON object with a string 'translation' field.")
+    if "error" in data and data["error"] not in (None, False, ""):
+        raise ValueError(
+            scrub_secrets(f"Custom Offline HTTP returned error payload: {data['error']}", known_secrets)
+        )
+    if not isinstance(data.get("translation"), str):
         raise ValueError("Custom Offline HTTP response must be a JSON object with a string 'translation' field.")
     return data["translation"]

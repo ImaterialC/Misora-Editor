@@ -405,6 +405,8 @@ class MTLSettingsDialog(tk.Toplevel):
         def _toggle_custom_tok():
             self.ent_custom_token.config(show="" if self.var_show_custom_token.get() else "*")
         tk.Checkbutton(r_c2, text="Show", variable=self.var_show_custom_token, command=_toggle_custom_tok, bg=t["bg_panel"], fg=fg_panel, selectcolor=t["bg_dark"]).pack(side="left")
+        self._btn_clear_custom_dpapi: Optional[ttk.Button] = None
+        self._lbl_custom_dpapi_warn: Optional[tk.Label] = None
         if self._custom_unresolved:
             def _clear_dpapi_custom():
                 self._custom_token_cleared = True
@@ -412,8 +414,9 @@ class MTLSettingsDialog(tk.Toplevel):
                 self._custom_unresolved = False
                 self.var_custom_http_token.set("")
                 self._sync_test_button_state()
-            ttk.Button(r_c2, text="Clear", style="Small.TButton", command=_clear_dpapi_custom).pack(side="left", padx=(4, 0))
-            tk.Label(
+            self._btn_clear_custom_dpapi = ttk.Button(r_c2, text="Clear", style="Small.TButton", command=_clear_dpapi_custom)
+            self._btn_clear_custom_dpapi.pack(side="left", padx=(4, 0))
+            self._lbl_custom_dpapi_warn = tk.Label(
                 sec_custom,
                 text="Stored DPAPI bearer token cannot be decrypted here. Enter a new token or click Clear (existing ciphertext preserved until replaced).",
                 font=("Segoe UI", 8),
@@ -421,7 +424,8 @@ class MTLSettingsDialog(tk.Toplevel):
                 fg=t.get("accent_yellow", "#f57c00"),
                 wraplength=500,
                 justify="left",
-            ).pack(anchor="w", pady=(2, 0))
+            )
+            self._lbl_custom_dpapi_warn.pack(anchor="w", pady=(2, 0))
         elif sys.platform != "win32":
             tk.Label(
                 sec_custom,
@@ -656,32 +660,42 @@ class MTLSettingsDialog(tk.Toplevel):
         if chosen:
             self.var_atlas_dll_dir.set(chosen)
 
-    def _cleanup_and_close(self) -> None:
-        """Idempotent cleanup: cancel active test & poll, restore grab, break cyclic refs, destroy (MAP-004)."""
-        if getattr(self, "_closed", False):
-            return
-        self._closed = True
-        if self._test_cancel_event is not None:
+    def _cancel_in_flight_test(self) -> None:
+        """Cancel any active Test Connection worker and invalidate its sequence."""
+        cur_seq = _safe_inst_get(self, "_test_seq", 0)
+        self._test_seq = (cur_seq if isinstance(cur_seq, int) and not isinstance(cur_seq, bool) else 0) + 1
+        cancel_ev = _safe_inst_get(self, "_test_cancel_event", None)
+        if cancel_ev is not None:
             try:
-                self._test_cancel_event.set()
+                cancel_ev.set()
             except Exception:
                 pass
             self._test_cancel_event = None
-        if self._poll_job is not None:
+        poll_job = _safe_inst_get(self, "_poll_job", None)
+        if poll_job is not None:
             try:
-                self.after_cancel(self._poll_job)
-            except (tk.TclError, Exception):
+                self.after_cancel(poll_job)
+            except (tk.TclError, AttributeError, Exception):
                 pass
             self._poll_job = None
-        for var, tid in getattr(self, "_trace_ids", ()):
-            try:
-                var.trace_remove("write", tid)
-            except Exception:
-                pass
-        if hasattr(self, "_trace_ids"):
-            self._trace_ids.clear()
+
+    def _cleanup_and_close(self) -> None:
+        """Idempotent cleanup: cancel active test & poll, restore grab, break cyclic refs, destroy (MAP-004)."""
+        if _safe_inst_get(self, "_closed", False):
+            return
+        self._closed = True
+        self._cancel_in_flight_test()
+        trace_ids = _safe_inst_get(self, "_trace_ids", None)
+        if trace_ids:
+            for var, tid in trace_ids:
+                try:
+                    var.trace_remove("write", tid)
+                except Exception:
+                    pass
+            if hasattr(trace_ids, "clear"):
+                trace_ids.clear()
         safe_grab_release(self)
-        prev_grab = getattr(self, "_prev_grab", None)
+        prev_grab = _safe_inst_get(self, "_prev_grab", None)
         self._prev_grab = None
         if prev_grab is not None:
             try:
@@ -689,8 +703,11 @@ class MTLSettingsDialog(tk.Toplevel):
                     prev_grab.grab_set()
             except Exception:
                 pass
-        if self.winfo_exists():
-            self.destroy()
+        try:
+            if self.winfo_exists():
+                self.destroy()
+        except (tk.TclError, AttributeError, Exception):
+            pass
         self.app = None  # type: ignore[assignment]
 
     def _on_cancel(self) -> None:
@@ -862,7 +879,7 @@ class MTLSettingsDialog(tk.Toplevel):
         self._cleanup_and_close()
 
     def _commit_save(self, *, close_after: bool) -> bool:
-        app = self.app
+        app = _safe_inst_get(self, "app", None)
         if app is None:
             return False
         prev_cfg = app.mtl_config
@@ -889,20 +906,59 @@ class MTLSettingsDialog(tk.Toplevel):
 
         if ok is False:
             app.mtl_config = prev_cfg
-            self.lbl_tst_result.config(
-                text="Save aborted: preferences could not be written.",
-                fg=app.theme.get("accent_yellow", "#f57c00"),
-            )
+            lbl = _safe_inst_get(self, "lbl_tst_result", None)
+            if lbl is not None:
+                try:
+                    lbl.config(
+                        text="Save aborted: preferences could not be written.",
+                        fg=app.theme.get("accent_yellow", "#f57c00"),
+                    )
+                except Exception:
+                    pass
             return False
 
         app.mtl_config = draft
         self._saved_snapshot_cfg = MTLConfig.from_dict(draft.to_dict())
+
+        # Refresh preserved DPAPI state after in-place Apply so clearing a replaced secret never resurrects old blobs.
+        def _sync_dpapi_state(val: str) -> Tuple[str, bool]:
+            raw = val or ""
+            if raw.startswith("dpapi:"):
+                return raw, True
+            return "", False
+
+        self._preserved_deepl_dpapi, self._deepl_unresolved = _sync_dpapi_state(draft.deepl_api_key)
+        self._preserved_llm_dpapi, self._llm_unresolved = _sync_dpapi_state(draft.llm_api_key)
+        self._preserved_custom_dpapi, self._custom_unresolved = _sync_dpapi_state(
+            getattr(draft, "custom_offline_http_token", "")
+        )
+        self._custom_token_cleared = False
+        if not self._custom_unresolved:
+            for w in (
+                _safe_inst_get(self, "_btn_clear_custom_dpapi", None),
+                _safe_inst_get(self, "_lbl_custom_dpapi_warn", None),
+            ):
+                if w is not None:
+                    try:
+                        if w.winfo_exists():
+                            w.pack_forget()
+                    except Exception:
+                        pass
+
+        # Cancel any in-flight Test Connection and invalidate its sequence before syncing runtime.
+        self._cancel_in_flight_test()
+
         runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
         if runtime is not None:
             runtime.sync_from_config(draft)
 
-        app._mtl_provider_rev = int(_safe_inst_get(app, "_mtl_provider_rev", 0) or 0) + 1
         changed_engines = _diff_affected_engines(prev_cfg, draft)
+        if (
+            changed_engines
+            or prev_cfg.active_engine != draft.active_engine
+            or prev_cfg.use_xuat_cache != draft.use_xuat_cache
+        ):
+            app._mtl_provider_rev = int(_safe_inst_get(app, "_mtl_provider_rev", 0) or 0) + 1
 
         cur_seq = _safe_inst_get(app, "_mtl_request_seq", None)
         if (not prev_cfg.use_xuat_cache and draft.use_xuat_cache) or (
@@ -959,10 +1015,15 @@ class MTLSettingsDialog(tk.Toplevel):
         else:
             self._sync_test_button_state()
             if self._test_gate_reason() is None:
-                self.lbl_tst_result.config(
-                    text=f"Applied settings ({draft.active_engine}). Click 'Test Connection' to verify.",
-                    fg=app.theme.get("accent_green", "#2e7d32"),
-                )
+                lbl = _safe_inst_get(self, "lbl_tst_result", None)
+                if lbl is not None:
+                    try:
+                        lbl.config(
+                            text=f"Applied settings ({draft.active_engine}). Click 'Test Connection' to verify.",
+                            fg=app.theme.get("accent_green", "#2e7d32"),
+                        )
+                    except Exception:
+                        pass
         return True
 
     def _on_apply(self):

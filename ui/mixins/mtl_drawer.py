@@ -558,6 +558,7 @@ class MtlDrawerMixin:
                 **controls,
                 "btn_apply": btn_apply,
                 "scratchpad": scratch,
+                "provider_text": None,
                 "provenance": None,
                 "stale": False,
             }
@@ -627,6 +628,7 @@ class MtlDrawerMixin:
                 if "pill" in card:
                     xuat_cache.sync_card(self)
                 else:
+                    card["provider_text"] = None
                     card["provenance"] = None
                     card["stale"] = False
                     if card["lbl_status"].winfo_exists():
@@ -668,6 +670,7 @@ class MtlDrawerMixin:
             w.delete("1.0", tk.END)
             if cached_val is not None:
                 w.insert("1.0", cached_val)
+                card["provider_text"] = cached_val
                 card["provenance"] = (
                     xuat_cache.external_miss_decision(self, box)
                     if xuat_cache.external_gated(self)
@@ -677,6 +680,7 @@ class MtlDrawerMixin:
                 if lbl.winfo_exists():
                     lbl.config(text="Cached")
             else:
+                card["provider_text"] = None
                 card["provenance"] = None
                 card["stale"] = False
                 if lbl.winfo_exists():
@@ -767,6 +771,7 @@ class MtlDrawerMixin:
                     card["scratchpad"].delete("1.0", tk.END)
                     card["scratchpad"].insert("1.0", cached_val)
                     card["scratchpad"].edit_reset()
+                card["provider_text"] = cached_val
                 card["provenance"] = (
                     xuat_cache.external_miss_decision(self, box)
                     if xuat_cache.external_gated(self)
@@ -883,9 +888,25 @@ class MtlDrawerMixin:
                             self._mtl_all_statuses[ctx_key] = "ready" if ctx_key in self._mtl_all_results else "empty"
                     continue
 
-                if req_rev is not None and req_rev != _safe_inst_get(self, "_mtl_provider_rev", 0):
-                    continue
-                if isinstance(min_seqs, dict) and req_seq < min_seqs.get(eng, 0):
+                stale_rev = req_rev is not None and req_rev != _safe_inst_get(self, "_mtl_provider_rev", 0)
+                stale_min = isinstance(min_seqs, dict) and req_seq < min_seqs.get(eng, 0)
+                if stale_rev or stale_min:
+                    if (
+                        mode_tag == "dialogue"
+                        and req_seq == self._mtl_drawer_latest_seq.get(eng)
+                        and self.current_doc
+                        and id(self.current_doc) == doc_id
+                        and str(self.current_file_path or "") == file_p
+                    ):
+                        card = self._mtl_drawer_cards.get(eng)
+                        if card and card["lbl_status"].winfo_exists() and card["lbl_status"].cget("text") == "Translating...":
+                            card["lbl_status"].config(text="Refresh required")
+                    elif mode_tag == "all_script" and self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
+                        ctx_key = (file_p, doc_id, b_uid, eng)
+                        if self._mtl_all_statuses.get(ctx_key) == "translating":
+                            self._mtl_all_statuses[ctx_key] = "ready" if ctx_key in self._mtl_all_results else "empty"
+                            if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
+                                self._refresh_mtl_all_script_view(preserve_scroll=True, reload_scratchpad=False)
                     continue
 
                 # Stale identity guard: discard if document, path, openness, or batch generation changed (BUG-03 / BONUS-01)
@@ -996,6 +1017,7 @@ class MtlDrawerMixin:
                             card["scratchpad"].delete("1.0", tk.END)
                             card["scratchpad"].insert("1.0", payload)
                             card["scratchpad"].edit_reset()
+                        card["provider_text"] = payload
                         card["provenance"] = prov
                         card["stale"] = False
                         if card["lbl_status"].winfo_exists():

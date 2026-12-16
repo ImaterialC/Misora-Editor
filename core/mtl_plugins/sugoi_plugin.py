@@ -27,9 +27,13 @@ def translate(
     """Translate text via Local Sugoi Toolkit or LibreTranslate on loopback IP literals only."""
     if plugin_runtime is None:
         raise ValueError("Local / Sugoi requires an active plugin runtime and saved user consent.")
-    url = (getattr(cfg, "local_mtl_url", "") or "").strip()
-    validate_offline_loopback_url(url)
-    plugin_runtime.require_consent(ENGINE_ID, cfg)
+    raw_url = getattr(cfg, "local_mtl_url", "")
+    url = validate_offline_loopback_url(raw_url if isinstance(raw_url, str) else "")
+
+    def _check_consent() -> None:
+        plugin_runtime.require_consent(ENGINE_ID, cfg)
+
+    _check_consent()
 
     timeout_sec = float(getattr(cfg, "timeout_sec", 12.0) or 12.0)
     if "translate" in url or ":5000" in url:
@@ -47,6 +51,7 @@ def translate(
             timeout_sec=timeout_sec,
             ssl_ctx=ssl_ctx,
             cancel_event=cancel_event,
+            consent_checker=_check_consent,
         )
         data = json.loads(raw_bytes.decode("utf-8"))
         if not isinstance(data, dict):
@@ -69,6 +74,7 @@ def translate(
         timeout_sec=timeout_sec,
         ssl_ctx=ssl_ctx,
         cancel_event=cancel_event,
+        consent_checker=_check_consent,
     )
     raw_resp = raw_bytes.decode("utf-8")
     stripped = raw_resp.strip()
