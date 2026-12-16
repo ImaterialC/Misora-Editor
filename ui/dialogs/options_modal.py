@@ -136,6 +136,7 @@ class OptionsSettingsModal:
         self._mecab_vars: dict[str, Any] = {}
         self._mecab_hold_token: object = object()
         self._mecab_hold_active: bool = False
+        self._mecab_closing_from_app: bool = False
         self._mecab_test_btn: Optional[ttk.Button] = None
         self._mecab_save_btn: Optional[ttk.Button] = None
         self._mecab_trust_cb: Optional[ttk.Checkbutton] = None
@@ -1287,7 +1288,7 @@ class OptionsSettingsModal:
 
         self._sync_mecab_controls_state()
 
-    def _set_mecab_spawn_hold(self, held: bool) -> None:
+    def _set_mecab_spawn_hold(self, held: bool, *, refresh_on_release: bool = True) -> None:
         app = getattr(self, "app", None)
         rt = getattr(app, "_mecab_runtime", None) if app is not None else None
         if held:
@@ -1298,12 +1299,34 @@ class OptionsSettingsModal:
                     pass
                 self._mecab_hold_active = True
         else:
-            if self._mecab_hold_active and rt is not None and callable(getattr(rt, "set_spawn_hold", None)):
+            was_active = self._mecab_hold_active
+            if was_active and rt is not None and callable(getattr(rt, "set_spawn_hold", None)):
                 try:
                     rt.set_spawn_hold(self._mecab_hold_token, False)
                 except Exception:
                     pass
             self._mecab_hold_active = False
+            if was_active and refresh_on_release and not getattr(self, "_mecab_closing_from_app", False):
+                self._refresh_mecab_surfaces_after_hold_release()
+
+    def _refresh_mecab_surfaces_after_hold_release(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(app, "_destroyed", False):
+            return
+        refresh_raw = getattr(app, "_refresh_raw_text_panel", None)
+        if callable(refresh_raw):
+            try:
+                refresh_raw()
+            except Exception:
+                pass
+        dual = getattr(app, "_dual_view_controller", None)
+        if dual is not None and not getattr(dual, "destroyed", False):
+            all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+            if getattr(dual, "active", False) and all_script and hasattr(dual, "_sync_pool_cards"):
+                try:
+                    dual._sync_pool_cards()
+                except Exception:
+                    pass
 
     def _set_mecab_status(self, text: str, *, role: str = "fg_muted") -> None:
         lbl = self._mecab_status_label
@@ -1368,8 +1391,15 @@ class OptionsSettingsModal:
             if not isinstance(committed, MecabConfig):
                 committed = MecabConfig()
             matches = self._mecab_draft_matches_committed()
+            if matches and self._mecab_hold_active:
+                self._set_mecab_spawn_hold(False)
             untrusted_exe_only = (committed.backend == "mecab_exe" and not committed.is_exe_trusted)
-            can_test = (not self._mecab_test_running) and matches and (not untrusted_exe_only)
+            can_test = (
+                (not self._mecab_test_running)
+                and matches
+                and (not untrusted_exe_only)
+                and (not self._mecab_hold_active)
+            )
             try:
                 if test_btn.winfo_exists():
                     test_btn.configure(state="normal" if can_test else "disabled")
@@ -1385,14 +1415,23 @@ class OptionsSettingsModal:
             self._mecab_vars["trusted"].set(False)
         finally:
             self._mecab_suppress_draft_traces = False
-        self._set_mecab_spawn_hold(True)
-        self._sync_mecab_controls_state()
-        self._set_mecab_status("Path changed — confirm trust and click Save MeCab Settings.", role="fg_muted")
+        if self._mecab_draft_matches_committed():
+            self._set_mecab_spawn_hold(False)
+            self._sync_mecab_controls_state()
+            self._set_mecab_status("", role="fg_muted")
+        else:
+            self._set_mecab_spawn_hold(True)
+            self._sync_mecab_controls_state()
+            self._set_mecab_status("Path changed — confirm trust and click Save MeCab Settings.", role="fg_muted")
 
     def _on_mecab_option_draft_changed(self, *_args: Any) -> None:
         if self._closing or self._mecab_suppress_draft_traces or not self._mecab_vars:
             return
-        if not self._mecab_draft_matches_committed():
+        if self._mecab_draft_matches_committed():
+            if self._mecab_hold_active:
+                self._set_mecab_spawn_hold(False)
+                self._set_mecab_status("", role="fg_muted")
+        else:
             self._cancel_mecab_test()
         self._sync_mecab_controls_state()
 
@@ -1466,7 +1505,10 @@ class OptionsSettingsModal:
             return False
 
         app.mecab_config = candidate
-        self._set_mecab_spawn_hold(False)
+        rt = getattr(app, "_mecab_runtime", None)
+        if rt is not None and callable(getattr(rt, "sync_from_config", None)):
+            rt.sync_from_config(candidate)
+        self._set_mecab_spawn_hold(False, refresh_on_release=False)
         on_commit = getattr(app, "_on_mecab_config_committed", None)
         if callable(on_commit):
             on_commit()
@@ -1807,6 +1849,7 @@ class OptionsSettingsModal:
         if self._closing:
             return
         self._closing = True
+        self._mecab_closing_from_app = bool(from_app)
         app = self.app
         if not commit and self._live_preview_started and app is not None:
             self._restore_original_appearance()

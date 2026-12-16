@@ -93,7 +93,7 @@ class PythonMecabBackend:
                     feat = getattr(node, "feature", None)
                     named_kana = getattr(feat, "kana", None) if feat is not None else None
                     if isinstance(feat, (tuple, list)):
-                        cols = [str(c) for c in feat]
+                        cols = ["" if c is None else str(c) for c in feat]
                     elif isinstance(getattr(node, "feature_raw", None), str):
                         cols = parse_feature_csv(node.feature_raw)
                     elif feat is not None:

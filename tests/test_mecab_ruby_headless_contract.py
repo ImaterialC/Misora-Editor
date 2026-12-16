@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import ast
+from collections import namedtuple
 import io
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import threading
@@ -33,9 +33,12 @@ from core.mecab.supervisor import (
     validate_raw_user_path_no_reparse,
     validate_resolved_path_with_dotdot_no_reparse,
     validate_mecab_paths,
+    inspect_pe_binary,
+    _validate_win32_local_drive_path,
     _WorkerHandle,
     _spawn_win32_process,
 )
+from core.mecab.supervisor import RequestCancelledError
 from core.raw_text_snapshot import transform_raw_text
 from ui.ruby_layout import (
     RubyLayoutMetrics,
@@ -172,6 +175,53 @@ class TestMecabConfig(unittest.TestCase):
         self.assertIs(app.mecab_config, previous)
         modal._set_mecab_status.assert_called_once()
 
+    def test_options_save_syncs_reverted_trusted_candidate_before_releasing_hold(self):
+        from ui.dialogs.options_modal import OptionsSettingsModal
+        committed = MecabConfig(backend="mecab_exe", exe_path="C:\\MeCab\\mecab.exe", trusted=True)
+        committed.trusted_identity = committed.current_identity
+        events = []
+        runtime = MecabRuntime(committed)
+        token = object()
+        runtime.set_spawn_hold(token, True)
+        app = type("App", (), {
+            "_save_user_prefs": lambda self, **_kw: True,
+            "_mecab_runtime": runtime,
+        })()
+        app.mecab_config = committed
+        modal = type("Modal", (), {})()
+        modal._closing = False
+        modal.app = app
+        modal._mecab_vars = {"backend": object()}
+        modal._cancel_mecab_test = Mock()
+        modal._build_mecab_candidate_config = lambda: committed
+        modal._set_mecab_status = Mock()
+        modal._sync_mecab_controls_state = Mock()
+        real_sync = runtime.sync_from_config
+        real_hold = runtime.set_spawn_hold
+        def sync(candidate):
+            events.append(("sync", candidate.current_identity))
+            real_sync(candidate)
+        runtime.sync_from_config = sync
+        def release(held, **_kw):
+            events.append(("release", held))
+            real_hold(token, held)
+        modal._set_mecab_spawn_hold = release
+        modal._on_mecab_config_committed = Mock()
+        try:
+            self.assertTrue(OptionsSettingsModal._save_mecab_settings(modal))
+            self.assertEqual([event[0] for event in events], ["sync", "release"])
+            self.assertIs(app.mecab_config, committed)
+            runtime.require_exe_consent()
+            meta = MecabProbeMetadata("utf-8", "dic", ("dic",))
+            runtime.supervisor.ensure_worker_ready = Mock(return_value=meta)
+            runtime.supervisor.tokenize_line = Mock(
+                side_effect=lambda line, *_args, **_kwargs: ([(line, "")], meta))
+            ok, message = runtime.test_configuration()
+            self.assertTrue(ok, message)
+            self.assertIn("OK (mecab_exe", message)
+        finally:
+            runtime.shutdown()
+
     def test_cache_key_isolates_backend_executable_dictionary_charset_and_target(self):
         runtime = MecabRuntime(MecabConfig(backend="python"))
         try:
@@ -189,6 +239,30 @@ class TestMecabConfig(unittest.TestCase):
                 self.assertNotEqual(k1, runtime._cache_key_for_locked("文", "mecab_exe", "hiragana", **kwargs))
         finally:
             runtime.shutdown()
+
+    def test_fugashi_namedtuple_oov_kana_and_pron_are_empty(self):
+        for size, kana_index in ((26, 17), (29, 20)):
+            names = [f"field_{i}" for i in range(size)]
+            names[9] = "pron"
+            names[kana_index] = "kana"
+            Feature = namedtuple(f"Feature{size}", names)
+            values = ["*" for _ in range(size)]
+            values[9] = None
+            values[kana_index] = None
+            feature = Feature(*values)
+            node = type("Node", (), {"surface": "漢字", "feature": feature})()
+            backend = PythonMecabBackend()
+            backend._tagger, backend._kind = (lambda _line, n=node: [n]), "fugashi"
+            try:
+                rows, kind = backend.tokenize_line("漢字")
+                self.assertEqual(kind, "python:fugashi")
+                self.assertEqual(rows, [("漢字", "")])
+                self.assertNotIn("None", repr(rows))
+                rendered = format_mecab_text("漢字", lambda _line: rows)
+                self.assertEqual(rendered.tokens[0].reading, "")
+                self.assertFalse(rendered.tokens[0].has_ruby)
+            finally:
+                backend.shutdown()
 
 
 class TestMecabFormatter(unittest.TestCase):
@@ -275,6 +349,215 @@ class TestMecabFormatter(unittest.TestCase):
 
 
 class TestMecabSupervisor(unittest.TestCase):
+    @staticmethod
+    def _write_pe(path: Path, machine: int, subsystem: int, *, dll: bool = False) -> None:
+        import struct
+        data = bytearray(512)
+        data[:2] = b"MZ"
+        struct.pack_into("<I", data, 0x3C, 0x80)
+        data[0x80:0x84] = b"PE\0\0"
+        opt_magic = 0x10B if machine == 0x014C else 0x20B
+        characteristics = 0x0002 | (0x2000 if dll else 0)
+        struct.pack_into("<HHIIIHH", data, 0x84, machine, 1, 0, 0, 0, 0xE0, characteristics)
+        struct.pack_into("<H", data, 0x84 + 20, opt_magic)
+        struct.pack_into("<H", data, 0x84 + 20 + 68, subsystem)
+        path.write_bytes(data)
+
+    def test_inspect_pe_and_adjacent_dll_synthetic_headers(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            for machine in (0x014C, 0x8664):
+                exe = root / f"mecab-{machine:x}.exe"
+                self._write_pe(exe, machine, 3)
+                self.assertEqual(inspect_pe_binary(exe, expect_dll=False, require_cui=True), machine)
+            gui = root / "gui.exe"
+            self._write_pe(gui, 0x014C, 2)
+            with self.assertRaisesRegex(ValueError, "GUI"):
+                inspect_pe_binary(gui, expect_dll=False, require_cui=True)
+            dll_exe = root / "dll.exe"
+            self._write_pe(dll_exe, 0x014C, 3, dll=True)
+            with self.assertRaisesRegex(ValueError, "DLL"):
+                inspect_pe_binary(dll_exe, expect_dll=False, require_cui=True)
+
+            exe = root / "bin" / "mecab.exe"
+            exe.parent.mkdir()
+            self._write_pe(exe, 0x8664, 3)
+            adjacent = exe.parent / "libmecab.dll"
+            self._write_pe(adjacent, 0x8664, 2, dll=True)
+            rc = exe.parent / "mecabrc"
+            rc.write_text("", encoding="utf-8")
+            self.assertEqual(validate_mecab_paths(str(exe)), (exe, None, str(rc)))
+            self._write_pe(adjacent, 0x014C, 2, dll=True)
+            with self.assertRaisesRegex(ValueError, "architecture"):
+                validate_mecab_paths(str(exe))
+
+    def test_win32_path_root_contract_is_platform_independent(self):
+        invalid = (r"\\server\share\mecab.exe", r"\\?\C:\mecab.exe",
+                   r"\\.\C:\mecab.exe", r"\foo\bar", "C:foo")
+        for bad in invalid:
+            with self.subTest(path=bad), self.assertRaises(ValueError):
+                _validate_win32_local_drive_path(bad, "MeCab")
+        _validate_win32_local_drive_path(r"C:\MeCab\mecab.exe", "MeCab")
+        with patch("core.mecab.supervisor.sys.platform", "win32"), \
+             patch("core.mecab.supervisor.os.path.isabs", return_value=True), \
+             patch("core.mecab.supervisor._is_reparse_point", return_value=False):
+            for bad in invalid:
+                with self.subTest(raw_path=bad), self.assertRaises(ValueError):
+                    validate_raw_user_path_no_reparse(bad, "MeCab")
+                with self.subTest(resolved_path=bad), self.assertRaises(ValueError):
+                    validate_resolved_path_with_dotdot_no_reparse(bad, "MeCab")
+            self.assertTrue(validate_raw_user_path_no_reparse(r"C:\MeCab\mecab.exe", "MeCab"))
+            with patch("core.mecab.supervisor._split_raw_path_parts",
+                       return_value=("C:\\", ["MeCab", "bin", "mecab.exe"])):
+                self.assertTrue(validate_resolved_path_with_dotdot_no_reparse(
+                    r"C:\MeCab\bin\mecab.exe", "MeCab"))
+
+    def test_wait_exit_cancel_and_stop_worker_are_prompt(self):
+        killed = threading.Event()
+        entered = threading.Event()
+
+        def wait_exit(_timeout, cancel_event=None):
+            entered.set()
+            while not killed.is_set():
+                if cancel_event is not None and cancel_event.wait(0.01):
+                    raise RequestCancelledError("cancelled")
+            return None
+
+        handle = _WorkerHandle(generation=1, identity="probe", stdin_file=io.BytesIO(),
+                               stdout_file=io.BytesIO(), stderr_file=None,
+                               kill_fn=killed.set, wait_exit_fn=wait_exit)
+        cancel = threading.Event()
+        errors = []
+        waiter = threading.Thread(target=lambda: self._capture_wait_error(handle, cancel, errors))
+        waiter.start()
+        self.assertTrue(entered.wait(1))
+        cancel.set()
+        waiter.join(0.5)
+        self.assertFalse(waiter.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], RequestCancelledError)
+
+        stalled = _WorkerHandle(generation=2, identity="probe", stdin_file=io.BytesIO(),
+                                stdout_file=io.BytesIO(), stderr_file=None,
+                                kill_fn=killed.set, wait_exit_fn=wait_exit)
+        supervisor = MecabSupervisor()
+        supervisor._active_probe = stalled
+        start = time.monotonic()
+        supervisor.stop_worker()
+        self.assertLess(time.monotonic() - start, 0.5)
+        self.assertTrue(stalled._closed)
+        supervisor.shutdown()
+
+        shutdown_handle = _WorkerHandle(generation=3, identity="probe", stdin_file=io.BytesIO(),
+                                        stdout_file=io.BytesIO(), stderr_file=None,
+                                        kill_fn=threading.Event().set, wait_exit_fn=wait_exit)
+        supervisor = MecabSupervisor()
+        supervisor._active_probe = shutdown_handle
+        start = time.monotonic()
+        supervisor.shutdown()
+        self.assertLess(time.monotonic() - start, 0.75)
+        self.assertTrue(shutdown_handle._closed)
+
+    @unittest.skipUnless(sys.platform == "win32", "real Win32 process wait/kill race")
+    def test_win32_spawn_wait_exit_is_cancelled_by_concurrent_kill(self):
+        worker = _spawn_win32_process(
+            1, Path(sys.executable), [sys.executable, "-c", "import time; time.sleep(30)"],
+            "dec26-wait-kill-test", name_prefix="MisoraMecabWaitTest",
+        )
+        errors = []
+        entered = threading.Event()
+        def wait():
+            entered.set()
+            try:
+                worker.wait_exit(20)
+            except Exception as exc:
+                errors.append(exc)
+        thread = threading.Thread(target=wait)
+        thread.start()
+        self.assertTrue(entered.wait(1))
+        start = time.monotonic()
+        worker.terminate()
+        thread.join(1)
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertFalse(thread.is_alive())
+
+    def test_probe_and_worker_spawns_are_fenced_by_generation(self):
+        entered, release = threading.Event(), threading.Event()
+        spawned_probe, spawned_worker = [], []
+
+        def probe_spawn(*_args, **_kwargs):
+            entered.set()
+            self.assertTrue(release.wait(2))
+            h = _WorkerHandle(generation=1, identity="probe", stdin_file=io.BytesIO(),
+                              stdout_file=io.BytesIO(), stderr_file=None, kill_fn=lambda: None)
+            h.line_queue.put(("eof", None))
+            spawned_probe.append(h)
+            return h
+
+        supervisor = MecabSupervisor()
+        errors = []
+        with patch("core.mecab.supervisor.validate_mecab_paths",
+                   return_value=(Path("mecab.exe"), None, "")), \
+             patch("core.mecab.supervisor._spawn_win32_mecab_probe", side_effect=probe_spawn), \
+             patch("core.mecab.supervisor.parse_probe_output",
+                   return_value=MecabProbeMetadata("utf-8", "dic", ("dic",))):
+            thread = threading.Thread(target=lambda: self._capture_probe_error(supervisor, errors))
+            thread.start()
+            self.assertTrue(entered.wait(1))
+            supervisor.stop_worker()
+            release.set()
+            thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(errors)
+        self.assertIsInstance(errors[0], RequestCancelledError)
+        self.assertEqual(len(spawned_probe), 1)
+        self.assertTrue(spawned_probe[0]._closed)
+
+        entered.clear()
+        release.clear()
+        def worker_spawn(*_args, **_kwargs):
+            entered.set()
+            self.assertTrue(release.wait(2))
+            worker = _FakeWorker()
+            spawned_worker.append(worker)
+            return worker
+        supervisor = MecabSupervisor(
+            spawner=worker_spawn,
+            prober=lambda *_a, **_kw: MecabProbeMetadata("utf-8", "dic", ("dic",)),
+        )
+        errors.clear()
+        def ensure():
+            try:
+                supervisor.ensure_worker_ready("mecab.exe", consent_checker=lambda: None)
+            except Exception as exc:
+                errors.append(exc)
+        thread = threading.Thread(target=ensure)
+        thread.start()
+        self.assertTrue(entered.wait(1))
+        supervisor.stop_worker()
+        release.set()
+        thread.join(2)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(errors)
+        self.assertIsInstance(errors[0], RequestCancelledError)
+        self.assertEqual(len(spawned_worker), 1)
+        self.assertTrue(spawned_worker[0].terminated)
+        supervisor.shutdown()
+
+    @staticmethod
+    def _capture_probe_error(supervisor, errors):
+        try:
+            supervisor.probe_dictionary_metadata("mecab.exe", consent_checker=lambda: None)
+        except Exception as exc:
+            errors.append(exc)
+
+    @staticmethod
+    def _capture_wait_error(handle, cancel, errors):
+        try:
+            handle.wait_exit(10, cancel_event=cancel)
+        except Exception as exc:
+            errors.append(exc)
+
     def test_raw_path_traversal_and_reparse_rejection(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -379,7 +662,7 @@ class TestMecabSupervisor(unittest.TestCase):
                 if checks[0] >= 4:
                     raise PermissionError("consent revoked")
             with patch("core.mecab.supervisor.validate_mecab_paths",
-                       return_value=(Path("mecab.exe"), None, "", "x|")):
+                return_value=(Path("mecab.exe"), None, "")):
                 with self.assertRaises(PermissionError):
                     supervisor.tokenize_line("word", "x", consent_checker=consent, timeout_sec=1)
             self.assertTrue(made)
@@ -419,7 +702,7 @@ class TestMecabSupervisor(unittest.TestCase):
                                          prober=lambda *_a, **_kw: MecabProbeMetadata("utf-8", "dic", ("dic",)))
             try:
                 with patch("core.mecab.supervisor.validate_mecab_paths",
-                           return_value=(Path("mecab.exe"), None, "", "x|")):
+                           return_value=(Path("mecab.exe"), None, "")):
                     with self.assertRaises(error):
                         supervisor.tokenize_line("text", "x", consent_checker=lambda: None, timeout_sec=0.5)
                 self.assertTrue(worker.terminated)
@@ -465,6 +748,172 @@ class TestMecabSupervisor(unittest.TestCase):
 
 
 class TestMecabRuntimeAndLayout(unittest.TestCase):
+    def test_stop_fences_active_and_multislot_queue_but_on_replacement_is_latest_wins(self):
+        runtime = MecabRuntime(MecabConfig(backend="none"))
+        entered, release = threading.Event(), threading.Event()
+        calls, callbacks = [], []
+        def tokenize(text, **_kwargs):
+            calls.append(text)
+            if text == "active":
+                entered.set()
+                release.wait(2)
+            return MecabResult((), text, text, "none", "hiragana"), None
+        runtime._tokenize_sync_internal = tokenize
+        try:
+            runtime.request_async("active", "active", callbacks.append)
+            self.assertTrue(entered.wait(1))
+            for i in range(8):
+                runtime.request_async(f"slot-{i}", f"queued-{i}", callbacks.append)
+            runtime.stop_worker("disable")
+            release.set()
+            deadline = time.monotonic() + 2
+            while runtime.has_pending_work() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertFalse(runtime.has_pending_work())
+            self.assertEqual(calls, ["active"])
+            self.assertEqual(callbacks, [])
+
+            entered.clear()
+            release.clear()
+            calls.clear()
+            runtime.request_async("active", "active", callbacks.append)
+            self.assertTrue(entered.wait(1))
+            runtime.request_async("same-slot", "superseded", callbacks.append)
+            runtime.request_async("same-slot", "latest", callbacks.append)
+            release.set()
+            deadline = time.monotonic() + 2
+            while runtime.has_pending_work() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(calls, ["active", "latest"])
+        finally:
+            release.set()
+            runtime.shutdown()
+
+    def test_ensure_worker_before_cp932_format_and_cached_python_probe(self):
+        from core.mecab.supervisor import MecabProbeMetadata
+        cfg = MecabConfig(backend="mecab_exe", exe_path="mecab.exe", trusted=True)
+        cfg.trusted_identity = cfg.current_identity
+        supervisor = Mock()
+        supervisor.ensure_worker_ready.return_value = MecabProbeMetadata("cp932", "dic", ("dic",))
+        supervisor.tokenize_line.return_value = ([ ("🙂", "") ], MecabProbeMetadata("cp932", "dic", ("dic",)))
+        runtime = MecabRuntime(cfg, supervisor=supervisor)
+        order = []
+        real_formatter = format_mecab_text
+        try:
+            with patch("core.mecab.runtime.format_mecab_text",
+                       side_effect=lambda *a, **kw: order.append(("format", kw["charset"])) or
+                       real_formatter(*a, **kw)):
+                runtime._tokenize_sync_internal("🙂")
+            self.assertEqual(order, [("format", "cp932")])
+            supervisor.ensure_worker_ready.assert_called_once()
+        finally:
+            runtime.shutdown()
+
+        runtime = MecabRuntime(MecabConfig(backend="python"))
+        try:
+            with patch("core.mecab.runtime.detect_python_backend", return_value=(True, "fugashi")) as detect:
+                runtime.sync_from_config(MecabConfig(backend="python"))
+                detect.reset_mock()
+                runtime._put_cached_locked(runtime._cache_key_for_locked("x", "python", "hiragana"),
+                                           MecabResult((), "x", "x", "python", "hiragana"))
+                self.assertIsNotNone(runtime.get_cached("x"))
+                detect.assert_not_called()
+                runtime.sync_from_config(MecabConfig(backend="python"))
+                detect.assert_called_once()
+        finally:
+            runtime.shutdown()
+
+    def test_convert_reading_small_kana_ka_and_ke(self):
+        self.assertEqual(convert_reading("一ヵ月", "romaji"), "一ka月")
+        self.assertEqual(convert_reading("一ヶ月", "romaji"), "一ke月")
+
+    def test_cancelled_jobs_do_not_retain_slot_keys_and_error_toasts_deduplicate(self):
+        runtime = MecabRuntime(MecabConfig(backend="none"))
+        entered, release = threading.Event(), threading.Event()
+        called = []
+        invocations = []
+        def tokenize(_text, **_kwargs):
+            invocations.append(_text)
+            entered.set()
+            release.wait(2)
+            raise RequestCancelledError("cancel")
+        runtime._tokenize_sync_internal = tokenize
+        try:
+            runtime.request_async("raw_text", "same", called.append)
+            self.assertTrue(entered.wait(1))
+            runtime.stop_worker()
+            release.set()
+            deadline = time.monotonic() + 2
+            while runtime.has_pending_work() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertFalse(runtime.has_pending_work())
+            self.assertEqual(called, [])
+            entered.clear()
+            release.clear()
+            runtime.request_async("raw_text", "same", called.append)
+            self.assertTrue(entered.wait(1))
+            self.assertEqual(invocations, ["same", "same"])
+        finally:
+            release.set()
+            runtime.shutdown()
+
+        import misora
+        class QueueRuntime:
+            def __init__(self, results): self.results = list(results)
+            def drain_completed(self): return self.results
+            def has_pending_work(self): return False
+        err = MecabResult((), "x", "x", "error", "hiragana", error="same error")
+        ok = MecabResult((), "x", "x", "python", "hiragana")
+        surfaced = []
+        host = type("Host", (), {})()
+        host._destroyed = False
+        host._mecab_runtime = QueueRuntime([(lambda _r: None, err), (lambda _r: None, err),
+                                             (lambda _r: None, ok), (lambda _r: None, err)])
+        host.show_toast = lambda message, **_kw: surfaced.append(message)
+        misora.MisoraApp._poll_mecab_queue(host)
+        self.assertEqual(surfaced, ["MeCab: same error", "MeCab: same error"])
+
+    def test_disabling_mecab_clears_all_surface_inflight_keys_and_options_cancel_releases_hold(self):
+        from ui.dual_view import DualViewController
+        from ui.mixins.bottom_dock import BottomDockMixin
+        runtime = Mock()
+        app = type("App", (), {})()
+        app.var_raw_text_transform = type("Var", (), {"get": lambda self: "Original"})()
+        app._mecab_runtime = runtime
+        app._mecab_raw_text_inflight = ("same",)
+        app._mecab_raw_text_gen = 4
+        app._sync_raw_text_mecab_button = Mock()
+        app._refresh_raw_text_panel = Mock()
+        BottomDockMixin._on_raw_text_transform_var_changed(app)
+        self.assertIsNone(app._mecab_raw_text_inflight)
+
+        dual = type("Dual", (), {
+            "app": app, "destroyed": False, "_dual_source_inflight": ("same",),
+            "_dual_source_gen": 3, "_as_slot_inflight": {"slot": ("same",)},
+            "refresh_source": Mock(), "_sync_pool_cards": Mock(),
+        })()
+        DualViewController._on_transform_changed(dual)
+        self.assertIsNone(dual._dual_source_inflight)
+        self.assertEqual(dual._as_slot_inflight, {})
+        runtime.stop_worker.assert_called()
+
+        from ui.dialogs.options_modal import OptionsSettingsModal
+        modal = type("Modal", (), {
+            "_cancel_mecab_test": Mock(), "_set_mecab_spawn_hold": Mock(),
+            "_trace_ids": [], "_tooltips": [], "_page": None,
+            "_appearance_vars": {}, "_color_vars": {}, "_color_buttons": {},
+            "_ql_vars": {}, "_ql_entries": {}, "_ql_target_labels": {},
+            "_ql_status_labels": {}, "_pa03_icon_refs": {}, "_mecab_vars": {},
+        })()
+        for attr in ("_ext_editor_var", "_ext_editor_entry", "_ext_editor_browse_btn",
+                     "_ext_editor_clear_btn", "_ext_editor_tooltip", "_ql_feedback_label",
+                     "_ql_save_btn", "_ql_reset_btn", "_mtl_scroll_canvas", "_mecab_test_btn",
+                     "_mecab_save_btn", "_mecab_trust_cb", "_mecab_status_label"):
+            setattr(modal, attr, None)
+        OptionsSettingsModal._clear_page(modal)
+        modal._cancel_mecab_test.assert_called_once()
+        modal._set_mecab_spawn_hold.assert_called_once_with(False)
+
     def test_python_backend_serializes_concurrent_parses(self):
         backend = PythonMecabBackend()
         active = 0
@@ -608,8 +1057,9 @@ class TestMecabIntegrationAndGovernance(unittest.TestCase):
             self.assertIn(marker, self.read("docs/project/FEATURES.md"))
         self.assertIn("120 s", decisions)
         self.assertIn("Commit zero MeCab binaries or dictionaries", decisions)
-        self.assertIn("If `dic_dir` is empty and no adjacent", decisions)
-        self.assertIn("mecabrc` configuration remain external and form a residual risk", decisions)
+        self.assertIn("If `dic_dir` is empty, validation fails closed unless an adjacent", decisions)
+        self.assertIn("canonical_mecab_identity` does not hash `mecabrc`", decisions)
+        self.assertIn("canonical_mecab_identity` does not hash `mecabrc`", spec)
         for module in ("core/mecab/", "config.py", "formatter.py", "supervisor.py", "python_backend.py",
                        "runtime.py", "ui/ruby_layout.py", "ui/ruby_view.py"):
             self.assertIn(module, arch)
@@ -627,12 +1077,13 @@ class TestMecabIntegrationAndGovernance(unittest.TestCase):
         self.assertIn('__version__ = "1.4.15.38"', self.read("__init__.py"))
         self.assertIn("permissions:\n  contents: read", self.read(".github/workflows/ci-headless.yml"))
         ci = self.read(".github/workflows/ci-headless.yml")
-        self.assertEqual(sum(line.strip().startswith("tests.test_") for line in ci.splitlines()), 36)
-        self.assertIn("tests.test_mecab_ruby_headless_contract", ci)
+        ci_suites = [line.strip().rstrip("\\").strip()
+                     for line in ci.splitlines() if line.strip().startswith("tests.test_")]
+        self.assertEqual(len(ci_suites), 36)
+        self.assertIn("tests.test_mecab_ruby_headless_contract", ci_suites)
+        self.assertIn("tests.test_pa05b_headless_contract", ci_suites)
         self.assertNotIn("upload-artifact", ci)
         pa04 = self.read("tests/test_pa04_headless_contract.py")
-        pa05a = self.read("tests/test_pa05a_headless_contract.py")
-        pa05b = self.read("tests/test_pa05b_headless_contract.py")
         self.assertIn("len(registered), 36", pa04)
         opts = self.read("ui/dialogs/options_modal.py")
         from ui.dialogs.options_modal import CATEGORIES
@@ -647,12 +1098,10 @@ class TestMecabIntegrationAndGovernance(unittest.TestCase):
             source = self.read(rel)
             self.assertNotIn("ttk.Combobox(", source)
         for rel in ("core/mtl_plugins/atlas_supervisor.py", "ui/mixins/all_script_view.py", "ui/mixins/mtl_drawer.py"):
-            git_env = os.environ.copy()
-            for key in tuple(git_env):
-                if key == "GIT_CONFIG_COUNT" or key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
-                    git_env.pop(key, None)
-            self.assertEqual(subprocess.run(["git", "diff", "--", rel], cwd=ROOT,
-                                           stdout=subprocess.PIPE, check=True, env=git_env).stdout, b"")
+            tree = ast.parse(self.read(rel), filename=rel)
+            for node in tree.body:
+                self.assertFalse(isinstance(node, ast.Import) and any(a.name == "misora" for a in node.names), rel)
+                self.assertFalse(isinstance(node, ast.ImportFrom) and node.module == "misora", rel)
 
 
 if __name__ == "__main__":

@@ -425,11 +425,15 @@ class DualViewController:
             var = getattr(app, "var_raw_text_transform", None)
             is_mecab = str(var.get() if var is not None else "Original").strip().lower() == "mecab"
             runtime = getattr(app, "_mecab_runtime", None)
-            if not is_mecab and runtime is not None and callable(getattr(runtime, "stop_worker", None)):
-                try:
-                    runtime.stop_worker(reason="MeCab disabled")
-                except Exception:
-                    pass
+            if not is_mecab:
+                self._dual_source_inflight = None
+                self._dual_source_gen += 1
+                self._as_slot_inflight.clear()
+                if runtime is not None and callable(getattr(runtime, "stop_worker", None)):
+                    try:
+                        runtime.stop_worker(reason="MeCab disabled")
+                    except Exception:
+                        pass
             sync_mecab = getattr(app, "_sync_raw_text_mecab_button", None)
             if callable(sync_mecab):
                 try:
@@ -860,7 +864,8 @@ class DualViewController:
                 if ruby_view is not None:
                     ruby_view.clear()
             elif self.active and not all_script and runtime is not None and raw_source_text:
-                req_key = (raw_source_text, runtime.config_signature, id(doc), index)
+                dispatch_epoch = getattr(runtime, "dispatch_epoch", runtime.config_epoch)
+                req_key = (raw_source_text, runtime.config_signature, dispatch_epoch, id(doc), index)
                 if self._dual_source_inflight != req_key:
                     self._dual_source_gen += 1
                     gen = self._dual_source_gen
@@ -1173,7 +1178,8 @@ class DualViewController:
             and card_bound
         ):
             expected_uid = getattr(card, "bound_box_uid", None)
-            req_key = (raw_source_text, runtime.config_signature, id(doc), box_index, expected_uid)
+            dispatch_epoch = getattr(runtime, "dispatch_epoch", runtime.config_epoch)
+            req_key = (raw_source_text, runtime.config_signature, dispatch_epoch, id(doc), box_index, expected_uid)
             if self._as_slot_inflight.get(slot_key) != req_key:
                 gen = self._as_slot_gens.get(slot_key, 0) + 1
                 self._as_slot_gens[slot_key] = gen

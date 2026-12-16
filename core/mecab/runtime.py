@@ -48,9 +48,12 @@ class MecabRuntime:
 
         self._config: MecabConfig = MecabConfig()
         self._config_epoch: int = 0
+        self._stop_epoch: int = 0
+        self._dispatch_epoch: int = 0
         self._exe_trusted: bool = False
         self._exe_trusted_identity: str = ""
         self._spawn_holds: Set[object] = set()
+        self._python_backend_probe: Optional[Tuple[bool, str]] = None
 
         # Retained metadata for the last probed exe_identity (survives stop_worker & 120 s idle)
         self._last_probed_identity: str = ""
@@ -61,9 +64,10 @@ class MecabRuntime:
         self._lru_cache: "OrderedDict[Tuple[Any, ...], MecabResult]" = OrderedDict()
 
         # Latest-wins per-slot pending map + completion queue drained on the UI thread
-        self._pending_slots: "OrderedDict[str, Tuple[str, Callable[[MecabResult], None], int]]" = OrderedDict()
+        self._pending_slots: "OrderedDict[str, Tuple[Any, ...]]" = OrderedDict()
         self._completed_queue: "queue.Queue[Tuple[Callable[[MecabResult], None], MecabResult]]" = queue.Queue()
         self._in_flight_count: int = 0
+        self._active_job_cancel: Optional[threading.Event] = None
         self._shutting_down: bool = False
         self._worker_thread: Optional[threading.Thread] = None
 
@@ -93,6 +97,11 @@ class MecabRuntime:
             return self._config_epoch
 
     @property
+    def dispatch_epoch(self) -> int:
+        with self._state_lock:
+            return self._dispatch_epoch
+
+    @property
     def config_signature(self) -> Tuple[Any, ...]:
         with self._state_lock:
             return self._config.config_signature
@@ -104,6 +113,7 @@ class MecabRuntime:
         new_cfg = MecabConfig.from_dict(cfg.to_dict())
         new_ident = new_cfg.current_identity
         new_trusted = new_cfg.is_exe_trusted
+        py_probe = detect_python_backend()
 
         should_stop_worker = False
         with self._state_lock:
@@ -127,10 +137,12 @@ class MecabRuntime:
             self._config = new_cfg
             self._exe_trusted = new_trusted
             self._exe_trusted_identity = new_ident if new_trusted else ""
+            self._python_backend_probe = py_probe
             self._config_epoch += 1
+            self._dispatch_epoch += 1
 
         if should_stop_worker:
-            self.supervisor.stop_worker(reason="MeCab config changed or consent revoked")
+            self.stop_worker(reason="MeCab config changed or consent revoked")
 
     def set_spawn_hold(self, token: object, held: bool) -> None:
         """Pause/resume mecab.exe spawns during Options draft path edits without mutating committed consent."""
@@ -139,9 +151,12 @@ class MecabRuntime:
             if held:
                 if token not in self._spawn_holds:
                     self._spawn_holds.add(token)
+                    self._dispatch_epoch += 1
                 stop_now = True
             else:
-                self._spawn_holds.discard(token)
+                if token in self._spawn_holds:
+                    self._spawn_holds.discard(token)
+                    self._dispatch_epoch += 1
         if stop_now:
             self.supervisor.stop_worker(reason="Options draft path edit hold")
 
@@ -165,12 +180,18 @@ class MecabRuntime:
             if expected_identity is not None and expected_identity != cur_ident:
                 raise ValueError("MeCab executable target changed; saved trust no longer matches.")
 
+    def _detect_python_backend_locked(self) -> Tuple[bool, str]:
+        """Return cached detect_python_backend() probe under _state_lock (refreshed on sync_from_config)."""
+        if self._python_backend_probe is None:
+            self._python_backend_probe = detect_python_backend()
+        return self._python_backend_probe
+
     def _resolve_backend_locked(self) -> Tuple[str, str]:
         """Return (resolved_backend, hint_or_error). Must be called under _state_lock."""
         cfg = self._config
         mode = cfg.backend
         if mode == "python":
-            ok, _ = detect_python_backend()
+            ok, _ = self._detect_python_backend_locked()
             if ok:
                 return "python", ""
             return "none", "Python MeCab backend selected, but neither 'fugashi' nor 'MeCab' is installed."
@@ -189,7 +210,7 @@ class MecabRuntime:
             if self._spawn_holds:
                 return "held", ""
             return "mecab_exe", ""
-        ok, _ = detect_python_backend()
+        ok, _ = self._detect_python_backend_locked()
         if ok:
             return "python", ""
         if cfg.exe_path and not cfg.is_exe_trusted:
@@ -262,20 +283,39 @@ class MecabRuntime:
         self._last_probed_dic = meta.effective_dic_identity
         self._last_probed_charset = meta.charset
 
+    def _check_job_active(
+        self,
+        cancel_event: Optional[threading.Event],
+        expected_stop_epoch: Optional[int],
+    ) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise RequestCancelledError("MeCab request cancelled.")
+        with self._state_lock:
+            if self._shutting_down:
+                raise RequestCancelledError("MeCab runtime is shutting down.")
+            if expected_stop_epoch is not None and self._stop_epoch != expected_stop_epoch:
+                raise RequestCancelledError("MeCab worker stopped.")
+
     def _tokenize_sync_internal(
         self,
         text: str,
         *,
         cancel_event: Optional[threading.Event] = None,
+        expected_stop_epoch: Optional[int] = None,
     ) -> Tuple[MecabResult, Optional[Tuple[Any, ...]]]:
         """Run tokenization off the UI thread and return (MecabResult, cache_key_or_None)."""
         original = str(text or "")
+        if cancel_event is not None and cancel_event.is_set():
+            raise RequestCancelledError("MeCab request cancelled.")
         with self._state_lock:
+            if self._shutting_down:
+                raise RequestCancelledError("MeCab runtime is shutting down.")
+            if expected_stop_epoch is not None and self._stop_epoch != expected_stop_epoch:
+                raise RequestCancelledError("MeCab worker stopped.")
             cfg = self.config
             resolved, err_hint = self._resolve_backend_locked()
             exe_ident = cfg.current_identity
             target = cfg.reading_target
-            cached_charset = self._last_probed_charset if self._last_probed_identity == exe_ident else ""
 
         if resolved == "held":
             raise _SpawnHoldActiveError("MeCab launch paused during settings edit.")
@@ -297,6 +337,7 @@ class MecabRuntime:
             used_kind = ["python"]
 
             def _py_line(chunk: str) -> List[Tuple[str, str]]:
+                self._check_job_active(cancel_event, expected_stop_epoch)
                 rows, kind = self.python_backend.tokenize_line(chunk)
                 used_kind[0] = kind
                 return rows
@@ -323,22 +364,22 @@ class MecabRuntime:
 
         # resolved == "mecab_exe"
         def _consent_checker() -> None:
+            self._check_job_active(cancel_event, expected_stop_epoch)
             self.require_exe_consent(expected_identity=exe_ident)
 
-        # Ensure we know the authoritative charset from -D (and warm worker) before chunking/CP932 splitting.
+        # Always verify warm worker / cold -D charset via ensure_worker_ready() (fast-path when warm)
+        # before chunking/CP932 splitting so external mecabrc charset changes never fail on stale charset.
         probed_meta: List[Optional[MecabProbeMetadata]] = [None]
-        active_charset = cached_charset
-        if not active_charset:
-            meta = self.supervisor.ensure_worker_ready(
-                cfg.exe_path,
-                cfg.dic_dir,
-                consent_checker=_consent_checker,
-                cancel_event=cancel_event,
-            )
-            probed_meta[0] = meta
-            active_charset = meta.charset
-            with self._state_lock:
-                self._record_probe_metadata_locked(exe_ident, meta)
+        meta = self.supervisor.ensure_worker_ready(
+            cfg.exe_path,
+            cfg.dic_dir,
+            consent_checker=_consent_checker,
+            cancel_event=cancel_event,
+        )
+        probed_meta[0] = meta
+        active_charset = meta.charset
+        with self._state_lock:
+            self._record_probe_metadata_locked(exe_ident, meta)
 
         def _exe_line(chunk: str) -> List[Tuple[str, str]]:
             rows, meta = self.supervisor.tokenize_line(
@@ -402,7 +443,8 @@ class MecabRuntime:
             if self._shutting_down:
                 return None
             epoch = self._config_epoch
-            self._pending_slots[str(slot_key)] = (str(text or ""), callback, epoch)
+            stop_epoch = self._stop_epoch
+            self._pending_slots[str(slot_key)] = (str(text or ""), callback, epoch, stop_epoch)
             self._pending_slots.move_to_end(str(slot_key))
             self._ensure_worker_started_locked()
             self._work_cond.notify()
@@ -413,6 +455,8 @@ class MecabRuntime:
             callback: Optional[Callable[[MecabResult], None]] = None
             text = ""
             req_epoch = 0
+            req_stop_epoch = 0
+            job_cancel: Optional[threading.Event] = None
             in_flight_inc = False
             try:
                 with self._state_lock:
@@ -420,7 +464,17 @@ class MecabRuntime:
                         self._work_cond.wait(timeout=0.5)
                     if self._shutting_down:
                         return
-                    _slot_key, (text, callback, req_epoch) = self._pending_slots.popitem(last=False)
+                    _slot_key, item = self._pending_slots.popitem(last=False)
+                    if len(item) == 4:
+                        text, callback, req_epoch, req_stop_epoch = item
+                    else:
+                        text, callback, req_epoch = item
+                        req_stop_epoch = self._stop_epoch
+                    if req_stop_epoch != self._stop_epoch:
+                        self._dispatch_epoch += 1
+                        continue
+                    job_cancel = threading.Event()
+                    self._active_job_cancel = job_cancel
                     self._in_flight_count += 1
                     in_flight_inc = True
 
@@ -431,37 +485,52 @@ class MecabRuntime:
                     cache_key = None
                 else:
                     try:
-                        result, cache_key = self._tokenize_sync_internal(text)
+                        result, cache_key = self._tokenize_sync_internal(
+                            text,
+                            cancel_event=job_cancel,
+                            expected_stop_epoch=req_stop_epoch,
+                        )
                     except (_SpawnHoldActiveError, RequestCancelledError):
                         result = None
                         cache_key = None
+                        with self._state_lock:
+                            self._dispatch_epoch += 1
                     except Exception as exc:
                         with self._state_lock:
-                            target = self._config.reading_target
-                        result = MecabResult(
-                            tokens=(MecabToken(surface=text),) if text else (),
-                            inline_text=text,
-                            clean_text=text,
-                            backend_used="error",
-                            reading_target=target,
-                            error=str(exc),
-                        )
+                            if self._stop_epoch != req_stop_epoch or job_cancel.is_set():
+                                result = None
+                                self._dispatch_epoch += 1
+                            else:
+                                target = self._config.reading_target
+                                result = MecabResult(
+                                    tokens=(MecabToken(surface=text),) if text else (),
+                                    inline_text=text,
+                                    clean_text=text,
+                                    backend_used="error",
+                                    reading_target=target,
+                                    error=str(exc),
+                                )
                         cache_key = None
 
                 with self._state_lock:
+                    if self._active_job_cancel is job_cancel:
+                        self._active_job_cancel = None
                     self._in_flight_count = max(0, self._in_flight_count - 1)
                     in_flight_inc = False
-                    # Atomically guard enqueue against shutdown() and stale config epochs!
-                    if self._shutting_down or result is None:
+                    # Atomically guard enqueue against shutdown(), stop_worker(), and stale config epochs!
+                    if self._shutting_down or result is None or self._stop_epoch != req_stop_epoch or job_cancel.is_set():
                         continue
                     if cache_key is not None and result.error is None and self._config_epoch == req_epoch:
                         self._put_cached_locked(cache_key, result)
                     if callback is not None:
                         self._completed_queue.put((callback, result))
             finally:
-                if in_flight_inc:
+                if in_flight_inc or job_cancel is not None:
                     with self._state_lock:
-                        self._in_flight_count = max(0, self._in_flight_count - 1)
+                        if job_cancel is not None and self._active_job_cancel is job_cancel:
+                            self._active_job_cancel = None
+                        if in_flight_inc:
+                            self._in_flight_count = max(0, self._in_flight_count - 1)
                 # Ensure closure/widget references are never retained across idle waits.
                 callback = None
 
@@ -481,7 +550,13 @@ class MecabRuntime:
         return items
 
     def stop_worker(self, reason: str = "") -> None:
-        """Stop supervised mecab.exe while retaining probed metadata and LRU cache."""
+        """Stop supervised mecab.exe and fence queued/active work while retaining metadata and LRU cache."""
+        with self._state_lock:
+            self._stop_epoch += 1
+            self._dispatch_epoch += 1
+            self._pending_slots.clear()
+            if self._active_job_cancel is not None:
+                self._active_job_cancel.set()
         self.supervisor.stop_worker(reason=reason)
 
     def test_configuration(
@@ -520,10 +595,14 @@ class MecabRuntime:
         """Deterministic leak-free teardown preserving weakref.ref(app)() is None."""
         with self._state_lock:
             self._shutting_down = True
+            self._stop_epoch += 1
+            self._dispatch_epoch += 1
             self._exe_trusted = False
             self._exe_trusted_identity = ""
             self._spawn_holds.clear()
             self._pending_slots.clear()
+            if self._active_job_cancel is not None:
+                self._active_job_cancel.set()
             self._lru_cache.clear()
             worker = self._worker_thread
             self._work_cond.notify_all()

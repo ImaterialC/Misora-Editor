@@ -376,11 +376,14 @@ class BottomDockMixin:
         is_mecab = str(var.get() if var is not None else "Original").strip().lower() == "mecab"
         self._mecab_last_surfaced_error = None
         runtime = getattr(self, "_mecab_runtime", None)
-        if not is_mecab and runtime is not None and callable(getattr(runtime, "stop_worker", None)):
-            try:
-                runtime.stop_worker(reason="MeCab disabled")
-            except Exception:
-                pass
+        if not is_mecab:
+            self._mecab_raw_text_inflight = None
+            self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+            if runtime is not None and callable(getattr(runtime, "stop_worker", None)):
+                try:
+                    runtime.stop_worker(reason="MeCab disabled")
+                except Exception:
+                    pass
         self._sync_raw_text_mecab_button()
         self._refresh_raw_text_panel()
         dual = getattr(self, "_dual_view_controller", None)
@@ -887,7 +890,14 @@ class BottomDockMixin:
                 if runtime is not None and raw_tab_visible and raw_source_text:
                     expected_doc = getattr(self, "current_doc", None)
                     expected_box_idx = int(getattr(self, "current_box_idx", -1))
-                    req_key = (raw_source_text, runtime.config_signature, id(expected_doc), expected_box_idx)
+                    dispatch_epoch = getattr(runtime, "dispatch_epoch", runtime.config_epoch)
+                    req_key = (
+                        raw_source_text,
+                        runtime.config_signature,
+                        dispatch_epoch,
+                        id(expected_doc),
+                        expected_box_idx,
+                    )
                     if getattr(self, "_mecab_raw_text_inflight", None) != req_key:
                         self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
                         gen = self._mecab_raw_text_gen

@@ -80,7 +80,7 @@ _HEPBURN_MONOGRAPHS = {
     "ゔ": "vu",
     "ぁ": "a",  "ぃ": "i",  "ぅ": "u",  "ぇ": "e",  "ぉ": "o",
     "ゃ": "ya", "ゅ": "yu", "ょ": "yo", "ゎ": "wa",
-    "ヵ": "ka", "ヶ": "ke",
+    "ゕ": "ka", "ゖ": "ke", "ヵ": "ka", "ヶ": "ke",
 }
 
 _ASCII_VOWELS = frozenset(("a", "e", "i", "o", "u"))

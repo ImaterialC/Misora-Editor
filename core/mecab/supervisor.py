@@ -113,6 +113,19 @@ def _split_raw_path_parts(raw_str: str) -> Tuple[str, List[str]]:
     return anchor, segments
 
 
+def _validate_win32_local_drive_path(raw_str: str, label: str) -> None:
+    """Require a local drive-letter root (X:\\...) on Windows; reject UNC, device, and drive-relative paths."""
+    s = raw_str.replace("/", "\\")
+    if s.startswith("\\\\"):
+        raise ValueError(
+            f"{label} must be a local drive-letter path (UNC and device paths are rejected by DEC-26 S2)."
+        )
+    if not (len(s) >= 3 and s[0].isascii() and s[0].isalpha() and s[1] == ":" and s[2] == "\\"):
+        raise ValueError(
+            f"{label} must use an absolute local drive-letter root (e.g. C:\\...); drive-relative paths are rejected."
+        )
+
+
 def validate_raw_user_path_no_reparse(raw_path: str | Path, label: str) -> Path:
     """Validate a user-supplied path strictly before any normalization (DEC-26 S2).
 
@@ -124,6 +137,8 @@ def validate_raw_user_path_no_reparse(raw_path: str | Path, label: str) -> Path:
         raise ValueError(f"{label} path is empty.")
     if "\x00" in raw_str:
         raise ValueError(f"{label} path contains NUL byte.")
+    if sys.platform == "win32":
+        _validate_win32_local_drive_path(raw_str, label)
     if not os.path.isabs(raw_str):
         raise ValueError(f"{label} must be an absolute path.")
 
@@ -154,6 +169,8 @@ def validate_resolved_path_with_dotdot_no_reparse(raw_path: str | Path, label: s
         raise ValueError(f"{label} path is empty.")
     if "\x00" in raw_str:
         raise ValueError(f"{label} path contains NUL byte.")
+    if sys.platform == "win32":
+        _validate_win32_local_drive_path(raw_str, label)
     if not os.path.isabs(raw_str):
         raise ValueError(f"{label} must be an absolute path: {raw_str!r}")
 
@@ -574,7 +591,7 @@ class _WorkerHandle:
         stdout_file: Any,
         stderr_file: Optional[Any],
         kill_fn: Callable[[], None],
-        wait_exit_fn: Optional[Callable[[float], Optional[int]]] = None,
+        wait_exit_fn: Optional[Callable[..., Optional[int]]] = None,
         charset: str = "utf-8",
         effective_dic_identity: str = "",
         name_prefix: str = "MisoraMecab",
@@ -687,10 +704,17 @@ class _WorkerHandle:
             except Exception:
                 pass
 
-    def wait_exit(self, timeout_sec: float) -> Optional[int]:
+    def wait_exit(
+        self,
+        timeout_sec: float,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Optional[int]:
         if self._wait_exit_fn is None:
             return 0
-        return self._wait_exit_fn(max(0.0, float(timeout_sec)))
+        try:
+            return self._wait_exit_fn(max(0.0, float(timeout_sec)), cancel_event)
+        except TypeError:
+            return self._wait_exit_fn(max(0.0, float(timeout_sec)))
 
     def terminate(self, *, join_timeout: float = 0.0) -> None:
         with self._close_lock:
@@ -895,25 +919,43 @@ def _spawn_win32_process(
         proc_lock = threading.Lock()
         proc_ref = [h_proc]
         job_ref = [h_job]
+        killed_event = threading.Event()
 
-        def _wait_exit(timeout_sec: float) -> Optional[int]:
-            with proc_lock:
-                p = proc_ref[0]
-                if not p:
+        def _wait_exit(
+            timeout_sec: float,
+            cancel_event: Optional[threading.Event] = None,
+        ) -> Optional[int]:
+            deadline = time.monotonic() + max(0.0, float(timeout_sec))
+            while True:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RequestCancelledError("MeCab -D probe cancelled.")
+                if killed_event.is_set():
                     return None
-                ms = max(0, int(round(timeout_sec * 1000.0)))
-                res = k32.WaitForSingleObject(p, ms)
-                if res == _WAIT_TIMEOUT:
+                with proc_lock:
+                    p = proc_ref[0]
+                    if not p:
+                        return None
+                    res = k32.WaitForSingleObject(p, 0)
+                    if res == _WAIT_OBJECT_0:
+                        code = wintypes.DWORD(0)
+                        if k32.GetExitCodeProcess(p, ctypes.byref(code)):
+                            val = int(code.value)
+                            return None if val == _STILL_ACTIVE else val
+                        return None
+                    if res != _WAIT_TIMEOUT:
+                        return None
+                rem = deadline - time.monotonic()
+                if rem <= 0.0:
                     raise TimeoutError("Timed out waiting for mecab.exe process exit.")
-                if res != _WAIT_OBJECT_0:
-                    return None
-                code = wintypes.DWORD(0)
-                if k32.GetExitCodeProcess(p, ctypes.byref(code)):
-                    val = int(code.value)
-                    return None if val == _STILL_ACTIVE else val
-                return None
+                step = min(0.025, rem)
+                if cancel_event is not None:
+                    if cancel_event.wait(timeout=step):
+                        raise RequestCancelledError("MeCab -D probe cancelled.")
+                else:
+                    killed_event.wait(timeout=step)
 
         def _kill() -> None:
+            killed_event.set()
             with proc_lock:
                 p = proc_ref[0]
                 j = job_ref[0]
@@ -1161,9 +1203,13 @@ class MecabSupervisor:
         consent_checker()
         probe_handle = _spawn_win32_mecab_probe(gen, exe_p, dic_p, rc_arg, ident)
         with self._cond:
-            if self._shutting_down:
+            if (
+                self._shutting_down
+                or self._generation != gen
+                or (cancel_event is not None and cancel_event.is_set())
+            ):
                 probe_handle.terminate()
-                raise RequestCancelledError("MeCab supervisor is shutting down.")
+                raise RequestCancelledError("MeCab -D probe aborted.")
             self._active_probe = probe_handle
 
         deadline = time.monotonic() + max(0.5, float(timeout_sec))
@@ -1197,7 +1243,12 @@ class MecabSupervisor:
                     raw_lines.append(data)
 
             rem = max(0.05, deadline - time.monotonic())
-            exit_code = probe_handle.wait_exit(rem)
+            exit_code = probe_handle.wait_exit(rem, cancel_event=cancel_event)
+            if cancel_event is not None and cancel_event.is_set():
+                raise RequestCancelledError("MeCab -D probe cancelled.")
+            with self._cond:
+                if self._shutting_down or self._active_probe is not probe_handle:
+                    raise RequestCancelledError("MeCab -D probe aborted.")
             stderr_tail = probe_handle.get_stderr_tail()
             meta = parse_probe_output(raw_lines, exit_code, stderr_tail=stderr_tail)
             consent_checker()
@@ -1270,6 +1321,8 @@ class MecabSupervisor:
         with self._cond:
             if self._shutting_down:
                 raise RequestCancelledError("MeCab supervisor is shutting down.")
+            if cancel_event is not None and cancel_event.is_set():
+                raise RequestCancelledError("MeCab request cancelled.")
             self._generation += 1
             gen = self._generation
 
@@ -1286,9 +1339,13 @@ class MecabSupervisor:
             raise
 
         with self._cond:
-            if self._shutting_down:
+            if (
+                self._shutting_down
+                or self._generation != gen
+                or (cancel_event is not None and cancel_event.is_set())
+            ):
                 worker.terminate()
-                raise RequestCancelledError("MeCab supervisor is shutting down.")
+                raise RequestCancelledError("MeCab supervisor worker spawn aborted.")
             self._worker = worker
         return worker, True
 
