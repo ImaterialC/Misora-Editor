@@ -1,0 +1,488 @@
+def _canonical(path, category):
+    # Reject all reparse ancestors, 8.3 redirects, device namespaces and
+    # multi-link files. Case and ordinary extended drive/UNC spellings coalesce.
+    path = _strip_long_path_prefix(path).absolute()
+    if ".." in path.parts or (os.name == "nt" and (
+            not path.drive or path.drive.startswith(("\\\\.\\", "\\\\?\\"))
+            or any(":" in part or part.endswith((" ", ".")) for part in path.parts[1:]))):
+        raise _UnsafePath("Ambiguous path")
+    for part in (*reversed(path.parents), path):
+        info = _to_long_path(part).lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise _UnsafePath("Links and junctions are excluded")
+    real = _strip_long_path_prefix(_to_long_path(path).resolve(strict=True))
+    in_game = _is_inside_canonical_en_text(real)
+    if (_identity(real) != _identity(path) or in_game != (category == ACTIVE)
+            or (in_game and any(p.casefold() == BACKUP.casefold() for p in real.parts))):
+        raise _UnsafePath("Outside the allowed category")
+    if not stat.S_ISDIR(info.st_mode) and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+        raise _UnsafePath("Special file or hard link")
+    return real
+
+
+def _verify_open(stream, path, category, roots):
+    """Check the opened object itself before consuming bytes, including parent swaps."""
+    current = _canonical(path, category)
+    if not any(current == root or current.is_relative_to(root) for root in roots):
+        raise ValueError("Source outside indexed roots")
+    info = os.fstat(stream.fileno())
+    if not stat.S_ISREG(info.st_mode) or not os.path.samestat(info, _to_long_path(current).stat()):
+        raise ValueError("Source replaced during open")
+    change = info.st_ctime_ns
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+        buf = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetFinalPathNameByHandleW(handle, buf, len(buf), 0)
+        if not 0 < size < len(buf) or _identity(buf.value) != _identity(current):
+            raise ValueError("Opened handle points outside the indexed path")
+        # Windows st_ctime is creation time. FILE_BASIC_INFO.ChangeTime
+        # also catches in-place edits that restore the previous write time.
+        basic = (ctypes.c_int64 * 5)()
+        if not ctypes.windll.kernel32.GetFileInformationByHandleEx(handle, 0, basic, ctypes.sizeof(basic)):
+            raise ctypes.WinError()
+        change = (basic[3] - 116444736000000000) * 100  # FILETIME to Unix ns
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, change
+
+
+def _read_source(path, category, roots, previous_stamp=None):
+    _canonical(path, category)
+    with _to_long_path(path).open("rb") as stream:
+        stamp = _verify_open(stream, path, category, roots)
+        if stamp == previous_stamp:
+            return stamp, None
+        raw = stream.read()
+        if _verify_open(stream, path, category, roots) != stamp:
+            raise ValueError("File changed while reading")
+        return stamp, raw
+
+
+def read_indexed_source(index, row):
+    path = row.file_path
+    _, raw = _read_source(path, row.category, index.roots)
+    if hashlib.sha256(raw).hexdigest() != index.file_fingerprints.get(path):
+        raise ValueError("Source changed")
+    return detect_encoding_and_decode(raw).text
+
+
+def _files(idx, category, cancel_event):
+    suffix = ".xuat.old" if category == ARCHIVE else ".txt"
+    seen = set()
+
+    def walk(path, root):
+        try:
+            real = _canonical(path, category)
+            key = _identity(real)
+            if key in seen:
+                return
+            seen.add(key)
+            if stat.S_ISDIR(_to_long_path(real).stat().st_mode):
+                with os.scandir(_to_long_path(real)) as it:
+                    entries = sorted(it, key=lambda e: e.name.casefold())
+                # Process files before subdirectories to preserve active index precedence.
+                directories = []
+                for entry in entries:
+                    if cancel_event and cancel_event.is_set():
+                        return
+                    child = real / entry.name
+                    if entry.is_symlink() or entry.is_dir(follow_symlinks=False):
+                        directories.append(child)
+                    elif entry.name.lower().endswith(suffix) and not _is_excluded_xuat_file(child):
+                        yield from walk(child, root)
+                for child in directories:
+                    if cancel_event and cancel_event.is_set():
+                        return
+                    yield from walk(child, root)
+            elif real.name.lower().endswith(suffix) and not _is_excluded_xuat_file(real):
+                yield real, str(real.relative_to(root)) if real != root else real.name
+            else:
+                raise ValueError("Expected a source directory")
+        except _UnsafePath:
+            idx.excluded_paths.append(path)
+            if idx.health == ScanHealth.OK:
+                idx.health = ScanHealth.EXCLUDED
+        except (OSError, RuntimeError, ValueError) as exc:
+            idx.health = ScanHealth.ERROR
+            idx.skipped_files.append((path, str(exc)))
+
+    for root in idx.roots:
+        if cancel_event and cancel_event.is_set():
+            return
+        if category != ACTIVE:
+            # Only an absent optional root is benign. Losing it after discovery
+            # or failing to enumerate an existing directory is incomplete.
+            try:
+                _to_long_path(root).lstat()
+            except FileNotFoundError:
+                idx.health = ScanHealth.MISSING
+                continue
+            except OSError as exc:
+                idx.health = ScanHealth.ERROR
+                idx.skipped_files.append((root, str(exc)))
+                continue
+        yield from walk(root, root)
+
+
+def _format_decode_error(raw: bytes, exc: UnicodeDecodeError) -> str:
+    """Compute BOM-aware 1-based line number and file byte offset for a decode failure."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        bom_len, nl = 3, b"\n"
+    elif raw.startswith(b"\xff\xfe"):
+        bom_len, nl = 2, b"\n\x00"
+    elif raw.startswith(b"\xfe\xff"):
+        bom_len, nl = 2, b"\x00\n"
+    else:
+        bom_len, nl = 0, b"\n"
+    rel_start = max(0, int(getattr(exc, "start", 0) or 0))
+    abs_offset = min(len(raw), bom_len + rel_start)
+    span = raw[bom_len:abs_offset]
+    if bom_len == 2:
+        line_no = sum(1 for i in range(0, len(span) - 1, 2) if span[i:i + 2] == nl) + 1
+    else:
+        line_no = span.count(nl) + 1
+    return f"line {line_no}, byte {abs_offset}: {exc}"
+
+
+def _scan(roots, category, previous, cancel_event, progress_cb=None):
+    """Open even reused files to catch sharing violations. Only hash changed stamps."""
+    idx = XuatIndex(list(dict.fromkeys(_strip_long_path_prefix(p).absolute() for p in roots)))
+    if previous is None or previous.roots != idx.roots:
+        previous = XuatIndex()
+    for path, rel in _files(idx, category, cancel_event):
+        idx.files_scanned += 1
+        if progress_cb:
+            try:
+                progress_cb(idx.files_scanned, path.name)
+            except Exception:
+                pass
+        try:
+            digest = previous.file_fingerprints.get(path)
+            rows = previous.file_rows.get(path)
+            # Two writes can share one filesystem clock tick. Compare bytes
+            # for recent files through the next scan, without rehashing identical data.
+            recent = previous.recent_bytes.get(path)
+            cached_stamp = previous.file_stats.get(path) if recent is None else None
+            stamp, raw = _read_source(path, category, idx.roots, cached_stamp)
+            if raw is not None and stamp[-1] >= time.time_ns() - 2_000_000_000:
+                idx.recent_bytes[path] = raw
+            if raw is not None and (raw != recent or stamp != previous.file_stats.get(path)):
+                digest = hashlib.sha256(raw).hexdigest()
+                if rows is None or digest != previous.file_fingerprints.get(path):
+                    try:
+                        decoded = detect_encoding_and_decode(raw)
+                    except UnicodeDecodeError as dec_exc:
+                        raise ValueError(_format_decode_error(raw, dec_exc)) from dec_exc
+                    try:
+                        rows = tuple(_parse_rows(path, rel, decoded.text, category))
+                    except _UnsafePath:
+                        idx.excluded_paths.append(path)
+                        if idx.health == ScanHealth.OK:
+                            idx.health = ScanHealth.EXCLUDED
+                        continue
+            idx.file_rows[path] = rows
+            idx.files_indexed.append(path)
+            idx.file_stats[path] = stamp
+            idx.file_fingerprints[path] = digest
+        except Exception as exc:
+            idx.health = ScanHealth.ERROR
+            idx.skipped_files.append((path, str(exc)))
+
+    if cancel_event and cancel_event.is_set():
+        idx.health = ScanHealth.CANCELLED
+        return idx
+    if (previous.roots == idx.roots and previous.files_indexed == idx.files_indexed
+            and previous.health == idx.health and previous.excluded_paths == idx.excluded_paths
+            and previous.file_fingerprints == idx.file_fingerprints
+            and previous.file_stats == idx.file_stats and previous.skipped_files == idx.skipped_files):
+        return previous
+    for rows in idx.file_rows.values():
+        for row in rows:
+            if cancel_event and cancel_event.is_set():
+                idx.health = ScanHealth.CANCELLED
+                return idx
+            idx.add_entry(row)
+    return idx
+
+
+def build_xuat_index(
+    roots: Iterable[Union[str, Path]],
+    cancel_event: Optional[threading.Event] = None,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+    previous: Optional[XuatIndex] = None,
+) -> XuatIndex:
+    """Active game only. Import, cleanup and sync never see the auxiliary sources."""
+    # Resolve inputs independently. A rejected alias encountered first must
+    # never suppress a later legitimate root with the same resolved name.
+    resolved, errors = [], []
+    for root in roots:
+        try:
+            resolved.extend(resolve_xuat_text_roots([root]))
+        except (OSError, RuntimeError, ValueError) as exc:
+            errors.append((Path(root), str(exc)))
+    idx = _scan(resolved, ACTIVE, None if errors else previous, cancel_event, progress_cb)
+    if errors and idx.health != ScanHealth.CANCELLED:
+        idx.health = ScanHealth.ERROR
+        idx.skipped_files.extend(errors)
+    return idx
+
+
+@dataclass(frozen=True)
+class CacheSources:
+    active: bool = True
+    backup: Optional[Path] = None
+    archive: Optional[Path] = None
+
+
+@dataclass(frozen=True)
+class CacheSnapshot:
+    sources: CacheSources
+    game: XuatIndex
+    backup: XuatIndex
+    archive: XuatIndex
+
+    @property
+    def enabled(self):
+        return {name: index for name, index, enabled in (
+            (ACTIVE, self.game, self.sources.active), (BACKUP, self.backup, self.sources.backup),
+            (ARCHIVE, self.archive, self.sources.archive)) if enabled}
+
+    @property
+    def complete(self):
+        return all(index.complete for index in self.enabled.values())
+
+    @property
+    def problem(self):
+        return ", ".join(f"{name} ({idx.health.value})" for name, idx in self.enabled.items()
+                         if not idx.complete)
+
+    @property
+    def state(self):
+        if not self.complete:
+            return CacheState.FAILED
+        return CacheState.READY_WITH_DATA if self else CacheState.READY_EMPTY
+
+    def summary(self):
+        if not self.enabled:
+            return "XUAT · All sources disabled"
+        return "XUAT · " + " | ".join(
+            f"{name}: {idx.entries_read} {'entry' if idx.entries_read == 1 else 'entries'}, "
+            f"{len(idx.files_indexed)} {'file' if len(idx.files_indexed) == 1 else 'files'}"
+            + (f" ({idx.health.value})" if idx.health != ScanHealth.OK else "")
+            for name, idx in self.enabled.items())
+
+    def total_failure_count(self) -> int:
+        """Return total failure items across enabled sources (skipped files plus category fallbacks)."""
+        total = 0
+        for idx in self.enabled.values():
+            if idx.skipped_files:
+                total += len(idx.skipped_files)
+            elif not idx.complete:
+                total += 1
+        return total
+
+    def failure_details(self, max_items: int = 20) -> List[Tuple[str, Optional[Path], str]]:
+        """Return bounded (category, path_or_none, reason) records for scan failures."""
+        details: List[Tuple[str, Optional[Path], str]] = []
+        for cat_name, idx in self.enabled.items():
+            if idx.skipped_files:
+                for path, reason in idx.skipped_files:
+                    details.append((cat_name, path, str(reason)))
+                    if max_items > 0 and len(details) >= max_items:
+                        return details
+            elif not idx.complete:
+                details.append((cat_name, None, idx.health.value))
+                if max_items > 0 and len(details) >= max_items:
+                    return details
+        return details
+
+    def _display_failure_path(self, cat_name: str, path: Optional[Path]) -> str:
+        if path is None:
+            return ""
+        idx = self.enabled.get(cat_name)
+        if idx is not None:
+            for root in idx.roots:
+                try:
+                    rel = path.relative_to(root)
+                    if str(rel) and str(rel) != ".":
+                        return str(rel)
+                except ValueError:
+                    continue
+        return str(path)
+
+    def first_failure_summary(self, max_reason_len: int = 120) -> str:
+        """Return a concise single-line summary of the first scan failure for status/toast UI."""
+        details = self.failure_details(max_items=1)
+        if not details:
+            return ""
+        cat_name, path, reason = details[0]
+        clean_reason = " ".join(str(reason).split())
+        if max_reason_len > 1 and len(clean_reason) > max_reason_len:
+            clean_reason = clean_reason[:max_reason_len - 1] + "…"
+        disp_path = self._display_failure_path(cat_name, path)
+        head = f"{cat_name}: {disp_path} — {clean_reason}" if disp_path else f"{cat_name}: {clean_reason}"
+        total = self.total_failure_count()
+        if total > 1:
+            head += f" (+{total - 1} more failure(s); see Log)"
+        return head
+
+    def diagnostic_lines(self, max_items: int = 20) -> List[str]:
+        """Return bounded human-readable lines with exact failing paths and reasons."""
+        details = self.failure_details(max_items=max_items)
+        lines = [
+            f"[{cat_name}] {path} — {reason}" if path is not None else f"[{cat_name}] {reason}"
+            for cat_name, path, reason in details
+        ]
+        total = self.total_failure_count()
+        if max_items > 0 and total > len(details):
+            lines.append(f"... and {total - len(details)} more failure(s); see Log")
+        return lines
+
+    def __bool__(self):
+        return any(self.enabled.values())
+
+    def lookup_provenance(self, key: str) -> Tuple[XuatEntry, ...]:
+        return tuple(row for index in self.enabled.values() for row in index.lookup_provenance(key))
+
+    @classmethod
+    def build(cls, sources, game, previous=None, cancel_event=None):
+        backup = sources.backup
+        if backup and backup.name.casefold() != BACKUP.casefold():
+            raise ValueError("Expected the managed BackUp Translation directory")
+        return cls(
+            sources, game,
+            _scan([backup] if backup else [], BACKUP,
+                  previous.backup if previous is not None else None, cancel_event),
+            _scan([sources.archive] if sources.archive else [], ARCHIVE,
+                  previous.archive if previous is not None else None, cancel_event),
+        )
+
+
+@dataclass(frozen=True)
+class CacheMatch:
+    uid: int
+    current: str
+    key: str
+    registered: bool
+    rows: Tuple[XuatEntry, ...]
+    problem: str = ""
+
+    @property
+    def conflict(self):
+        return len({row.value for row in self.rows}) > 1
+
+    @property
+    def preferred(self):
+        return self.rows[0] if self.rows and not self.problem and not self.conflict else None
+
+    @property
+    def group(self):
+        return (self.key, self.rows) if self.registered else None
+
+
+def match_box(cache, uid, current, originals, sync_manager=None):
+    key = originals.get(uid) or (sync_manager.get_jp_key(uid) if sync_manager else "")
+    rows = cache.lookup_provenance(key or current) if cache is not None else ()
+    return CacheMatch(uid, current, key or current, bool(key), rows,
+                      cache.problem if cache is not None else "Cache unavailable")
+
+
+class ConflictChoices:
+    """Short-lived review state. Explicit individual choices take priority over group choices."""
+    def __init__(self):
+        self.individual = {}
+        self.groups = {}
+
+    def choose(self, match, row, group=False):
+        if match.problem or row not in match.rows or (group and not match.registered):
+            raise ValueError("Invalid XUAT choice")
+        if group:
+            self.groups[match.group] = row
+        else:
+            self.individual[match.uid] = row
+
+    def selected(self, match):
+        if match.problem:
+            return None
+        return self.individual.get(match.uid) or self.groups.get(match.group) or match.preferred
+
+
+def build_xuat_index_async(
+    roots: Iterable[Union[str, Path]],
+    out_queue: queue.Queue,
+    metadata: Optional[Any] = None,
+    cancel_event: Optional[threading.Event] = None,
+    progress_cb: Optional[Callable[[int, str], None]] = None,
+) -> threading.Thread:
+    """Build XuatIndex in a background daemon thread (100% Tk-free - Rule 15)."""
+    root_list = [Path(r) for r in roots if r]
+
+    def worker() -> None:
+        try:
+            idx = build_xuat_index(root_list, cancel_event=cancel_event, progress_cb=progress_cb)
+            out_queue.put(("xuat_index_ready", metadata, idx))
+        except Exception as exc:
+            out_queue.put(("xuat_index_error", metadata, str(exc)))
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    return t
+
+
+def analyze_story_matches(
+    doc: Any,
+    orig_jp_map: Dict[int, str],
+    xuat_index: XuatIndex,
+) -> Dict[str, int]:
+    """Compute separate dialogue and speaker XUAT match counts (GEM-R02)."""
+    dialogue_total = 0
+    dialogue_matched = 0
+    dialogue_duplicates = 0
+    dialogue_missing = 0
+    speaker_total = 0
+    speaker_matched = 0
+    speaker_missing = 0
+
+    if not doc or not getattr(doc, "boxes", None):
+        return {
+            "dialogue_total": 0,
+            "dialogue_matched": 0,
+            "dialogue_duplicates": 0,
+            "dialogue_missing": 0,
+            "speaker_total": 0,
+            "speaker_matched": 0,
+            "speaker_missing": 0,
+        }
+
+    for box in doc.boxes:
+        dialogue_total += 1
+        b_uid = box.segs[0].record.uid if getattr(box, "segs", None) and box.segs[0].record else getattr(box, "uid", None)
+        jp_key = orig_jp_map.get(b_uid) if b_uid is not None else None
+        if not jp_key:
+            jp_key = box.clean_text
+        res = xuat_index.lookup_candidates(jp_key)
+        if res.status == "duplicate":
+            dialogue_duplicates += 1
+            dialogue_matched += 1
+        elif res.status == "matched":
+            dialogue_matched += 1
+        else:
+            dialogue_missing += 1
+
+        if box.speaker:
+            speaker_total += 1
+            sp_res = xuat_index.lookup_candidates(box.speaker)
+            if sp_res.candidates:
+                speaker_matched += 1
+            else:
+                speaker_missing += 1
+
+    return {
+        "dialogue_total": dialogue_total,
+        "dialogue_matched": dialogue_matched,
+        "dialogue_duplicates": dialogue_duplicates,
+        "dialogue_missing": dialogue_missing,
+        "speaker_total": speaker_total,
+        "speaker_matched": speaker_matched,
+        "speaker_missing": speaker_missing,
+    }

@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+misora.core.mtl_plugins.atlas_supervisor - Persistent Win32 supervised worker host for ATLAS V14 (DEC-25).
+
+Enforces:
+- S1 live consent & identity verification before launch and warm reuse
+- S2 non-reparse absolute path validation + PE32 x86 + CUI subsystem checks
+- S3 native suspended CreateProcessW + stdio-only HANDLE_LIST + atomic JOB_LIST containment
+- S4/S5/S6 versioned NDJSON stdio via deadlock-free per-generation reader thread + bounded scrubbed stderr
+- S7 two-tier cancellation (Tier-1 queued cancel without killing active work; Tier-2 generation kill)
+- 300s idle shutdown guarded against in-flight races + deterministic app teardown
+"""
+from __future__ import annotations
+
+from collections import deque
+import ctypes
+import json
+import os
+import queue
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+
+from core.mtl_plugins import canonical_atlas_identity, scrub_secrets
+
+PROTOCOL_VERSION = 1
+MAX_REQUEST_BYTES = 65536
+MAX_RESPONSE_BYTES = 131072
+MAX_STDERR_BYTES = 16384
+DEFAULT_IDLE_TIMEOUT_SEC = 300.0
+
+_IMAGE_FILE_MACHINE_I386 = 0x014C
+_IMAGE_NT_OPTIONAL_HDR32_MAGIC = 0x010B
+_IMAGE_FILE_DLL = 0x2000
+_IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
+_IMAGE_SUBSYSTEM_WINDOWS_CUI = 3
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+
+
+class RequestCancelledError(ValueError):
+    """Raised when a queued or active translation request is cancelled."""
+
+
+class _AtlasApplicationError(ValueError):
+    """Valid protocol response with ok=False (or pre-write size rejection); worker stays synchronized."""
+
+
+def _is_reparse_point(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def validate_no_reparse_points(path: Path, label: str) -> Path:
+    """Reject symlinks, NTFS junctions, or any reparse point across path and all ancestors."""
+    if not path.is_absolute():
+        raise ValueError(f"{label} must be an absolute path.")
+    for part in (path, *path.parents):
+        if _is_reparse_point(part):
+            raise ValueError(
+                f"{label} path component '{part}' is a symlink or reparse point (rejected by DEC-25 S2)."
+            )
+    return path
+
+
+def inspect_pe32_x86(path: Path, *, expect_dll: bool, require_cui: bool = False) -> None:
+    """Validate that path is a regular PE32 x86 (0x014C) image with required subsystem/DLL flags."""
+    try:
+        with path.open("rb") as fh:
+            header = fh.read(4096)
+    except OSError as exc:
+        raise ValueError(f"Cannot read PE binary '{path}': {exc}") from None
+
+    if len(header) < 64 or header[:2] != b"MZ":
+        raise ValueError(f"'{path}' is not a valid PE executable (missing MZ header).")
+    e_lfanew = struct.unpack_from("<I", header, 0x3C)[0]
+    if e_lfanew + 24 + 72 > len(header):
+        try:
+            with path.open("rb") as fh:
+                fh.seek(e_lfanew)
+                nt_hdr = fh.read(96)
+        except OSError as exc:
+            raise ValueError(f"Cannot read PE header of '{path}': {exc}") from None
+    else:
+        nt_hdr = header[e_lfanew : e_lfanew + 96]
+
+    if len(nt_hdr) < 94 or nt_hdr[:4] != b"PE\x00\x00":
+        raise ValueError(f"'{path}' has invalid PE signature.")
+
+    machine, _num_sec, _ts, _sym_ptr, _num_sym, opt_size, characteristics = struct.unpack_from(
+        "<HHIIIHH", nt_hdr, 4
+    )
+    if machine != _IMAGE_FILE_MACHINE_I386:
+        raise ValueError(
+            f"'{path}' is not 32-bit x86 (PE machine=0x{machine:04X}, expected 0x014C)."
+        )
+    if expect_dll and not (characteristics & _IMAGE_FILE_DLL):
+        raise ValueError(f"'{path}' is missing PE DLL characteristic flag.")
+    if not expect_dll and (characteristics & _IMAGE_FILE_DLL):
+        raise ValueError(f"'{path}' is a DLL, expected an executable.")
+
+    if opt_size < 70:
+        raise ValueError(f"'{path}' has truncated PE optional header.")
+    opt_magic = struct.unpack_from("<H", nt_hdr, 24)[0]
+    if opt_magic != _IMAGE_NT_OPTIONAL_HDR32_MAGIC:
+        raise ValueError(
+            f"'{path}' is not PE32 (optional magic=0x{opt_magic:04X}, expected 0x010B)."
+        )
+    subsystem = struct.unpack_from("<H", nt_hdr, 24 + 68)[0]
+    if require_cui and subsystem != _IMAGE_SUBSYSTEM_WINDOWS_CUI:
+        if subsystem == _IMAGE_SUBSYSTEM_WINDOWS_GUI:
+            raise ValueError(
+                f"'{path}' is a Windows GUI executable (pythonw.exe); a 32-bit console python.exe (CUI) is required."
+            )
+        raise ValueError(f"'{path}' has unsupported PE subsystem {subsystem}; console CUI (3) is required.")
+
+
+def validate_atlas_paths(python32_path: str, dll_dir: str) -> Tuple[Path, Path, Path]:
+    """Validate 32-bit Python CUI executable and ATLAS directory/AtleCont.dll per DEC-25 S2."""
+    py_str = (python32_path or "").strip()
+    dir_str = (dll_dir or "").strip()
+    if not py_str:
+        raise ValueError("ATLAS 32-bit Python executable path is not configured.")
+    if not dir_str:
+        raise ValueError("ATLAS DLL directory is not configured.")
+
+    py_path = validate_no_reparse_points(Path(py_str), "ATLAS 32-bit Python")
+    dir_path = validate_no_reparse_points(Path(dir_str), "ATLAS DLL directory")
+    if not py_path.is_file():
+        raise ValueError(f"ATLAS 32-bit Python executable not found: '{py_path}'.")
+    if not dir_path.is_dir():
+        raise ValueError(f"ATLAS DLL directory not found: '{dir_path}'.")
+
+    dll_path = dir_path / "AtleCont.dll"
+    validate_no_reparse_points(dll_path, "AtleCont.dll")
+    if not dll_path.is_file():
+        raise ValueError(f"AtleCont.dll was not found inside '{dir_path}'.")
+
+    inspect_pe32_x86(py_path, expect_dll=False, require_cui=True)
+    inspect_pe32_x86(dll_path, expect_dll=True, require_cui=False)
+    return py_path, dir_path, dll_path
+
+
+if sys.platform == "win32":
+    from ctypes import wintypes
+    import msvcrt
+
+    _HANDLE_FLAG_INHERIT = 0x00000001
+    _STARTF_USESTDHANDLES = 0x00000100
+    _CREATE_SUSPENDED = 0x00000004
+    _CREATE_UNICODE_ENVIRONMENT = 0x00000400
+    _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+    _CREATE_NO_WINDOW = 0x08000000
+    _PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
+    _PROC_THREAD_ATTRIBUTE_JOB_LIST = 0x0002000D
+    _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+    _JobObjectExtendedLimitInformation = 9
+
+    class _SECURITY_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [
+            ("nLength", wintypes.DWORD),
+            ("lpSecurityDescriptor", ctypes.c_void_p),
+            ("bInheritHandle", wintypes.BOOL),
+        ]
+
+    class _STARTUPINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("lpReserved", wintypes.LPWSTR),
+            ("lpDesktop", wintypes.LPWSTR),
+            ("lpTitle", wintypes.LPWSTR),
+            ("dwX", wintypes.DWORD),
+            ("dwY", wintypes.DWORD),
+            ("dwXSize", wintypes.DWORD),
+            ("dwYSize", wintypes.DWORD),
+            ("dwXCountChars", wintypes.DWORD),
+            ("dwYCountChars", wintypes.DWORD),
+            ("dwFillAttribute", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("wShowWindow", wintypes.WORD),
+            ("cbReserved2", wintypes.WORD),
+            ("lpReserved2", ctypes.POINTER(ctypes.c_byte)),
+            ("hStdInput", wintypes.HANDLE),
+            ("hStdOutput", wintypes.HANDLE),
+            ("hStdError", wintypes.HANDLE),
+        ]
+
+    class _STARTUPINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ("StartupInfo", _STARTUPINFOW),
+            ("lpAttributeList", ctypes.c_void_p),
+        ]
+
+    class _PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("hProcess", wintypes.HANDLE),
+            ("hThread", wintypes.HANDLE),
+            ("dwProcessId", wintypes.DWORD),
+            ("dwThreadId", wintypes.DWORD),
+        ]
+
+    class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class _IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        ]
+
+    class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", _IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    def _load_kernel32() -> ctypes.WinDLL:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreatePipe.argtypes = [
+            ctypes.POINTER(wintypes.HANDLE),
+            ctypes.POINTER(wintypes.HANDLE),
+            ctypes.POINTER(_SECURITY_ATTRIBUTES),
+            wintypes.DWORD,
+        ]
+        k32.CreatePipe.restype = wintypes.BOOL
+
+        k32.SetHandleInformation.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD]
+        k32.SetHandleInformation.restype = wintypes.BOOL
+
+        k32.CreateJobObjectW.argtypes = [ctypes.POINTER(_SECURITY_ATTRIBUTES), wintypes.LPCWSTR]
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+
+        k32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        k32.SetInformationJobObject.restype = wintypes.BOOL
+
+        k32.InitializeProcThreadAttributeList.argtypes = [
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        k32.InitializeProcThreadAttributeList.restype = wintypes.BOOL
+
+        k32.UpdateProcThreadAttribute.argtypes = [
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.c_size_t,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
+        k32.UpdateProcThreadAttribute.restype = wintypes.BOOL
+
+        k32.DeleteProcThreadAttributeList.argtypes = [ctypes.c_void_p]
+        k32.DeleteProcThreadAttributeList.restype = None
+
+        k32.CreateProcessW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.LPWSTR,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.BOOL,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.LPCWSTR,
+            ctypes.POINTER(_STARTUPINFOEXW),
+            ctypes.POINTER(_PROCESS_INFORMATION),
+        ]
+        k32.CreateProcessW.restype = wintypes.BOOL
+
+        k32.IsProcessInJob.argtypes = [
+            wintypes.HANDLE,
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.BOOL),
+        ]
+        k32.IsProcessInJob.restype = wintypes.BOOL
+
+        k32.ResumeThread.argtypes = [wintypes.HANDLE]
+        k32.ResumeThread.restype = wintypes.DWORD
+
+        k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k32.TerminateProcess.restype = wintypes.BOOL
+
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        return k32
+else:
+    msvcrt = None  # type: ignore[assignment]
+
+
+class _WorkerHandle:
+    """Own one worker generation's OS process/Job handles, pipe streams, and reader threads."""
+
+    def __init__(
+        self,
+        *,
+        generation: int,
+        identity: str,
+        stdin_file: Any,
+        stdout_file: Any,
+        stderr_file: Optional[Any],
+        kill_fn: Callable[[], None],
+    ) -> None:
+        self.generation = generation
+        self.identity = identity
+        self.stdin_file = stdin_file
+        self.stdout_file = stdout_file
+        self.stderr_file = stderr_file
+        self._kill_fn = kill_fn
+        self.frame_queue: queue.Queue = queue.Queue()
+        self._stderr_lock = threading.Lock()
+        self._stderr_chunks: Deque[str] = deque()
+        self._stderr_bytes: int = 0
+        self._closed = False
+        self._stdout_thread = threading.Thread(
+            target=self._read_stdout_loop,
+            name=f"MisoraAtlasStdout-{generation}",
+            daemon=True,
+        )
+        self._stdout_thread.start()
+        self._stderr_thread: Optional[threading.Thread] = None
+        if self.stderr_file is not None:
+            self._stderr_thread = threading.Thread(
+                target=self._read_stderr_loop,
+                name=f"MisoraAtlasStderr-{generation}",
+                daemon=True,
+            )
+            self._stderr_thread.start()
+
+    def _read_stdout_loop(self) -> None:
+        try:
+            while True:
+                line = self.stdout_file.readline(MAX_RESPONSE_BYTES + 1)
+                if not line:
+                    self.frame_queue.put(("eof", None))
+                    return
+                if len(line) > MAX_RESPONSE_BYTES or not line.endswith(b"\n"):
+                    self.frame_queue.put(("oversize", len(line)))
+                    return
+                self.frame_queue.put(("frame", line))
+        except Exception as exc:
+            self.frame_queue.put(("io_error", str(exc)))
+
+    def _read_stderr_loop(self) -> None:
+        try:
+            while True:
+                chunk = self.stderr_file.read(4096)
+                if not chunk:
+                    return
+                text = scrub_secrets(chunk.decode("utf-8", errors="replace"))
+                if not text:
+                    continue
+                with self._stderr_lock:
+                    self._stderr_chunks.append(text)
+                    self._stderr_bytes += len(text.encode("utf-8", errors="replace"))
+                    while self._stderr_bytes > MAX_STDERR_BYTES and len(self._stderr_chunks) > 1:
+                        removed = self._stderr_chunks.popleft()
+                        self._stderr_bytes -= len(removed.encode("utf-8", errors="replace"))
+        except Exception:
+            return
+
+    def get_stderr_tail(self) -> str:
+        with self._stderr_lock:
+            return "".join(self._stderr_chunks).strip()
+
+    def terminate(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._kill_fn()
+        except Exception:
+            pass
+        for stream in (self.stdin_file, self.stdout_file, self.stderr_file):
+            if stream is not None:
+                try:
+                    stream.close()
+                except Exception:
+                    pass
+
+
