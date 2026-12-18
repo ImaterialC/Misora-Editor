@@ -12,6 +12,10 @@ Historical governance pointers (not active/deferred proposals):
 - `PA-05b` (offline translator plugins `core/mtl_plugins/`, Sugoi loopback refactor, ATLAS V14 32-bit supervised subprocess bridge, Custom Offline HTTP adapter) was authorized by `PROJECT-LEAD-GO` under [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40) ([#7710610334](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7710610334), [#7712053472](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7712053472), [#7718916477](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7718916477), [#7725923694](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7725923694); see [DEC-25](DECISIONS.md#dec-25)) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #44 · `80082ecd` · Issue #40 [#7754956444](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7754956444)).
 - **PA-05a** was authorized by `PROJECT-LEAD-GO` · [Issue #40 comment 7582739626](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7582739626) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #42 · Issue #40 `#issuecomment-7709850692`) alongside the specification-only [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md).
 
+## GLOSS-01 current gate
+
+The GLOSS-01 implementation is present in the local dirty working tree based on HEAD `ef5d709f58e1c1b2cdff9a0296ccb3707942077b` / internal `1.4.15.38`; `misora.py` SHA-256 is `599A04C14D417992B82F74B40A8E49B3E47EACC9E2C6E7A730026D900AD27923`. The Lead accepted the repair for verification only. Do not treat it as finally accepted or delivered. Native bundle host dispatch and the armed XU003 writer blockade were observed with disposable data, but actual UnityPy serialization is unverified and native Windows OS 125% Light/Dark QA remains pending. The design contract is [DEC-27](DECISIONS.md#dec-27); outstanding evidence is tracked in [MANUAL_QA.md](MANUAL_QA.md). Hosted CI and N-4 are later gates and are not recorded as complete here.
+
 ## Active proposals
 
 | ID | Priority | Evidence | Proposal / gate |

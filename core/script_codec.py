@@ -346,12 +346,14 @@ def serialize(
     scope: str = "all",
     box_indices: Optional[List[int]] = None,
     include_metadata: Union[str, bool] = "auto",
+    explicit_sparse: bool = False,
+    body_overrides: Optional[Dict[int, str]] = None,
 ) -> str:
     """
     Serialize a StoryDocument (or a slice of boxes) into canonical CSIF text.
 
-    - Contiguous box range -> numberless '@@Speaker' or '@@_'
-    - Non-contiguous selection -> sparse '@@#N|Speaker' (1-based N)
+    - Contiguous box range -> numberless '@@Speaker' or '@@_' (unless explicit_sparse=True)
+    - Non-contiguous selection or explicit_sparse=True -> sparse '@@#N|Speaker' (1-based N)
     - Metadata -> '@@!title', '@@!subtitle', '@@!summary'
     - Escapes body lines starting with '@@' as '\\@@'
     - Emits LF delimiters strictly
@@ -398,9 +400,9 @@ def serialize(
     if not target_indices:
         return "\n".join(out_lines) + ("\n" if out_lines else "")
 
-    # Check if target_indices are contiguous
+    # Check if target_indices are contiguous (forced non-contiguous when explicit_sparse=True)
     sorted_targets = sorted(target_indices)
-    is_contiguous = (
+    is_contiguous = (not explicit_sparse) and (
         len(sorted_targets) <= 1
         or (
             sorted_targets == list(range(min(sorted_targets), max(sorted_targets) + 1))
@@ -430,7 +432,10 @@ def serialize(
         out_lines.append(header)
 
         # Body: escape lines starting with @@ as \@@
-        clean_text = box.clean_text
+        if body_overrides is not None and idx in body_overrides:
+            clean_text = body_overrides[idx]
+        else:
+            clean_text = box.clean_text
         if clean_text:
             body_lines = clean_text.split("\n")
             for bl in body_lines:

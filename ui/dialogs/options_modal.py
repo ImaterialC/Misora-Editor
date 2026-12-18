@@ -18,6 +18,7 @@ from core.ai_prompt_presets import (
     validate_quick_launch_url,
 )
 from core.font_manager import PRESET_GLOBAL, PRESET_JP
+from core.glossary_plugin import GlossaryConfig
 from core.logger import ALWAYS_ON_CATEGORY, LOG_LEVELS
 from core.mecab import (
     BACKEND_LABEL_TO_MODE,
@@ -81,6 +82,11 @@ def _run_mecab_test_worker(
 def _committed_mecab_config(app: Any) -> MecabConfig:
     committed = getattr(app, "mecab_config", None) if app is not None else None
     return committed if isinstance(committed, MecabConfig) else MecabConfig()
+
+
+def _committed_glossary_config(app: Any) -> GlossaryConfig:
+    committed = getattr(app, "glossary_config", None) if app is not None else None
+    return committed if isinstance(committed, GlossaryConfig) else GlossaryConfig()
 
 
 def _default_prefs() -> dict[str, Any]:
@@ -152,6 +158,9 @@ class OptionsSettingsModal:
         self._mecab_test_cancel: Optional[threading.Event] = None
         self._mecab_test_after_id: Optional[str] = None
         self._mecab_test_running: bool = False
+        self._glossary_vars: dict[str, Any] = {}
+        self._glossary_status_label: Optional[tk.Label] = None
+        self._glossary_save_btn: Optional[ttk.Button] = None
         self._live_preview_started = False
         self._original_prefs = copy.deepcopy(app.prefs)
         self._original_theme = dict(app.theme)
@@ -1096,6 +1105,7 @@ class OptionsSettingsModal:
                 variable=safety, command=app._on_toggle_xuat_safety_backup,
             ).pack(anchor="w", pady=(10, 2))
         self._build_mecab_section(body)
+        self._build_glossary_section(body)
         self._bind_scoped_mousewheel(canvas, body)
 
     def _build_mecab_section(self, body: tk.Frame) -> None:
@@ -1586,6 +1596,131 @@ class OptionsSettingsModal:
             self._mecab_test_running = False
             self._sync_mecab_controls_state()
 
+    def _build_glossary_section(self, body: tk.Frame) -> None:
+        """Build the Glossary v3 Plugin — Read-Only section inside MTL & XUAT (GLOSS-01)."""
+        app = self.app
+        if app is None:
+            return
+        theme = app.theme
+        committed = _committed_glossary_config(app)
+
+        frame = ttk.LabelFrame(body, text="Glossary v3 Plugin — Read-Only", padding=(8, 6))
+        frame.pack(fill="x", pady=(6, 6))
+
+        self._glossary_vars["enabled"] = tk.BooleanVar(master=self.window, value=bool(committed.enabled))
+        self._glossary_vars["glossary_path"] = tk.StringVar(master=self.window, value=str(committed.glossary_path))
+
+        cb_en = ttk.Checkbutton(
+            frame,
+            text="Enable Canonical Glossary",
+            variable=self._glossary_vars["enabled"],
+        )
+        cb_en.pack(anchor="w", pady=(0, 4))
+        self._track_tooltip(cb_en, "Enable read-only Glossary v3 placeholder masking & XU003 save protection")
+
+        row_path = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
+        row_path.pack(fill="x", pady=2)
+        self._role(
+            tk.Label(row_path, text="glossary.json Path:", width=16, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            "fg_text",
+        ).pack(side="left")
+        ent_path = ttk.Entry(row_path, textvariable=self._glossary_vars["glossary_path"])
+        ent_path.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._track_tooltip(ent_path, "Local absolute non-reparse path to external glossary.json (schema v3)")
+        ttk.Button(
+            row_path, text="Browse...", style="Small.TButton", command=self._on_browse_glossary_json,
+        ).pack(side="left", padx=(0, 4))
+        ttk.Button(
+            row_path, text="Clear", style="Small.TButton", command=lambda: self._glossary_vars["glossary_path"].set(""),
+        ).pack(side="left")
+
+        row_act = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
+        row_act.pack(fill="x", pady=(6, 2))
+        self._glossary_save_btn = ttk.Button(
+            row_act,
+            text="Save Glossary Settings",
+            style="Pink.TButton",
+            command=self._save_glossary_settings,
+        )
+        self._glossary_save_btn.pack(side="left", padx=(0, 8))
+
+        self._glossary_status_label = self._role(
+            tk.Label(
+                row_act,
+                text="",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=360,
+            ),
+            "fg_muted",
+        )
+        self._glossary_status_label.pack(side="left", fill="x", expand=True)
+        self.refresh_glossary_status()
+
+    def _on_browse_glossary_json(self) -> None:
+        if self._closing or self.window is None or not self._glossary_vars:
+            return
+        fd = resolve_legacy_symbol("filedialog", filedialog)
+        chosen = fd.askopenfilename(
+            parent=self.window,
+            title="Select Canonical Glossary v3 JSON",
+            filetypes=[("JSON Files", "*.json"), ("All Files", "*.*")],
+        )
+        try:
+            if self.window.winfo_exists():
+                self.window.lift()
+        except Exception:
+            pass
+        if chosen:
+            self._glossary_vars["glossary_path"].set(str(chosen))
+
+    def refresh_glossary_status(self) -> None:
+        app = getattr(self, "app", None)
+        lbl = self._glossary_status_label
+        if self._closing or lbl is None or app is None:
+            return
+        committed = _committed_glossary_config(app)
+        load_status = str(getattr(app, "_glossary_last_load_status", "unchecked"))
+        state_str = committed.runtime_state(load_status)
+        last_err = str(getattr(app, "_glossary_last_error", "") or "")
+        text = f"Status: {state_str}"
+        if state_str.endswith("(Unavailable)") and last_err:
+            text += f" — {last_err}"
+        role = "status_error" if load_status == "unavailable" and committed.is_armed else (
+            "status_ok" if load_status == "ready" and committed.is_armed else "fg_muted"
+        )
+        try:
+            if lbl.winfo_exists():
+                self._role(lbl, role)
+                lbl.configure(text=text)
+                self._refresh_modal_theme()
+        except Exception:
+            pass
+
+    def _save_glossary_settings(self) -> bool:
+        app = getattr(self, "app", None)
+        if self._closing or app is None or not self._glossary_vars:
+            return False
+        candidate = GlossaryConfig(
+            enabled=bool(self._glossary_vars["enabled"].get()),
+            glossary_path=str(self._glossary_vars["glossary_path"].get() or "").strip(),
+        )
+        commit_fn = getattr(app, "_commit_glossary_config", None)
+        if callable(commit_fn):
+            ok = bool(commit_fn(candidate, parent=self.window))
+        else:
+            ok = False
+        if not ok:
+            committed = _committed_glossary_config(app)
+            self._glossary_vars["enabled"].set(bool(committed.enabled))
+            self._glossary_vars["glossary_path"].set(str(committed.glossary_path))
+            return False
+        self.refresh_glossary_status()
+        return True
+
     def _build_ai_quick_launch(self, parent: tk.Frame) -> None:
         app = self.app
         if app is None:
@@ -1902,6 +2037,9 @@ class OptionsSettingsModal:
         self._mecab_save_btn = None
         self._mecab_trust_cb = None
         self._mecab_status_label = None
+        self._glossary_vars.clear()
+        self._glossary_status_label = None
+        self._glossary_save_btn = None
         self.preview_label = None
         self.app = None
         if app is not None and getattr(app, "_options_modal", None) is self:
