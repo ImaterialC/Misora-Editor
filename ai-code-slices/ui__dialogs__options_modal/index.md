@@ -1,0 +1,95 @@
+# `ui/dialogs/options_modal.py` — 2056L | 85.0 KB | `python_ast` (valid) | Base: `54e2ac4` | sha256-lf:8d8a29dc9c42
+> Cite original lines (`orig_line = slice_start + local_line - 1`). Cross-slice: `OptionsSettingsModal` [1-4]
+
+## Context
+- **Imports:** `__future__`, `copy`, `os`, `queue`, `sys`, `threading`, `pathlib`, `tkinter`, `typing`, `assets`, `core`, `ui`
+- **Classes:** `OptionsSettingsModal` L103-2056 [1-4]
+
+## Slices
+
+| # | Slice | Orig Lines | KB | Span |
+|---:|---|---:|---:|---|
+| 1 | [`01_L1-549.py.txt`](01_L1-549.py.txt) | 1-549 | 22.5 | module: `_run_mecab_test_worker`..`_build_appearance` (15) |
+| 2 | [`02_L550-1012.py.txt`](02_L550-1012.py.txt) | 550-1012 | 18.8 | OptionsSettingsModal: `_display_font_name`..`_bind_scoped_mousewheel` (25) |
+| 3 | [`03_L1013-1543.py.txt`](03_L1013-1543.py.txt) | 1013-1543 | 23.2 | OptionsSettingsModal: `_build_mtl_xuat`..`_save_mecab_settings` (14) |
+| 4 | [`04_L1544-2056.py.txt`](04_L1544-2056.py.txt) | 1544-2056 | 20.6 | OptionsSettingsModal: `_test_mecab_settings`..`close` (14) |
+
+## Symbols
+
+### `module`
+- `_run_mecab_test_worker` 66-79 [1]
+- `_committed_mecab_config` 82-84 [1]
+- `_committed_glossary_config` 87-89 [1]
+- `_default_prefs` 92-100 [1]
+
+### `class OptionsSettingsModal` (103-2056) [1-4]
+- `__init__` 106-202 [1]
+- `_role` 204-207 [1]
+- `_refresh_modal_theme` 209-263 [1]
+  - `_walk` 233-260 [1]
+- `_load_pa03_icon` 265-284 [1]
+- `_refresh_quick_launch_icons` 286-309 [1]
+- `_track_tooltip` 311-315 [1]
+- `_track_trace` 317-322 [1]
+- `_clear_page` 324-379 [1]
+- `show_category` 381-403 [1]
+- `_section_title` 405-424 [1]
+- `_build_appearance` 426-548 [1]
+- `_display_font_name` 550-555 [2]
+- `_normalized_font_name` 557-563 [2]
+- `_active_preset` 565-573 [2]
+- `_apply_preset_to_vars` 575-584 [2]
+- `_normalize_color` 586-601 [2]
+- `_active_preset_for_values` 603-608 [2]
+- `_choose_color` 610-619 [2]
+- `_sync_swatch` 621-629 [2]
+- `_on_live_preview_toggled` 631-636 [2]
+- `_on_appearance_changed` 638-645 [2]
+- `_resolve_preview_font_tuple` 647-675 [2]
+- `_update_preview_sample` 677-683 [2]
+- `_collect_appearance` 685-707 [2]
+- `_apply_appearance` 709-727 [2]
+- `_restore_original_appearance` 729-737 [2]
+- `reset_defaults` 739-750 [2]
+- `apply_and_save` 752-758 [2]
+- `open_fonts_folder` 760-773 [2]
+- `_button_grid` 775-816 [2]
+- `_build_paths` 818-922 [2]
+- `_sync_external_editor_row` 924-947 [2]
+- `_on_browse_external_editor` 949-960 [2]
+- `_on_clear_external_editor` 962-967 [2]
+- `_path_row` 969-984 [2]
+- `_bind_scoped_mousewheel` 986-1011 [2]
+  - `_on_wheel` 988-996 [2]
+  - `_ignore_wheel` 998-999 [2]
+  - `_walk` 1001-1008 [2]
+- `_build_mtl_xuat` 1013-1109 [3]
+  - `changed` 1051-1054 [3]
+- `_build_mecab_section` 1111-1303 [3]
+- `_set_mecab_spawn_hold` 1305-1324 [3]
+- `_refresh_mecab_surfaces_after_hold_release` 1326-1343 [3]
+- `_set_mecab_status` 1345-1355 [3]
+- `_build_mecab_candidate_config` 1357-1378 [3]
+- `_mecab_draft_matches_committed` 1380-1385 [3]
+- `_sync_mecab_controls_state` 1387-1416 [3]
+- `_on_mecab_path_draft_edited` 1418-1448 [3]
+- `_on_mecab_option_draft_changed` 1450-1459 [3]
+- `_on_browse_mecab_exe` 1461-1476 [3]
+- `_on_browse_mecab_dic` 1478-1492 [3]
+- `_cancel_mecab_test` 1494-1510 [3]
+- `_save_mecab_settings` 1512-1542 [3]
+- `_test_mecab_settings` 1544-1597 [4]
+  - `_poll_result` 1575-1591 [4]
+- `_build_glossary_section` 1599-1661 [4]
+- `_on_browse_glossary_json` 1663-1678 [4]
+- `refresh_glossary_status` 1680-1701 [4]
+- `_save_glossary_settings` 1703-1722 [4]
+- `_build_ai_quick_launch` 1724-1820 [4]
+- `_set_ql_feedback` 1822-1831 [4]
+- `_validate_quick_launch_row` 1833-1851 [4]
+- `_validate_all_quick_launch_rows` 1853-1883 [4]
+- `_reset_quick_launch_defaults` 1885-1894 [4]
+- `_save_quick_launch_urls` 1896-1920 [4]
+- `_build_debug` 1922-1985 [4]
+- `_popout_debug_console` 1987-1994 [4]
+- `close` 1996-2056 [4]

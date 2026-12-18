@@ -1,0 +1,471 @@
+    def _on_toggle_glossary_from_panel(self, desired_enabled: bool) -> bool:
+        prev = self._get_glossary_config()
+        if desired_enabled and not prev.glossary_path.strip():
+            messagebox.showinfo(
+                "Glossary Path Required",
+                "Select an external glossary.json file in Options -> MTL & XUAT Settings before enabling.",
+                parent=self,
+            )
+            self._refresh_glossary_ui_surfaces()
+            return False
+        candidate = GlossaryConfig(enabled=bool(desired_enabled), glossary_path=prev.glossary_path)
+        return self._commit_glossary_config(candidate)
+
+    def _guard_save_plain_text_xu003(self, content: str, file_path: Path) -> bool:
+        if not self._is_glossary_armed():
+            return True
+        findings = scan_plain_text_xu003(content or "")
+        if not findings:
+            return True
+        summary = format_xu003_summary(findings)
+        logger = _safe_host_attr(self, "logger", None)
+        if logger is not None:
+            logger.error("Save Guard", f"Blocked plain-text save for '{file_path.name}' (XU003):\n{summary}")
+        messagebox.showerror(
+            "Save Blocked — Placeholder Leak (XU003)",
+            f"Cannot save '{file_path.name}': unresolved glossary placeholder token(s) detected:\n\n{summary}",
+            parent=self,
+        )
+        set_status_fn = _safe_host_attr(self, "set_status", None)
+        if callable(set_status_fn):
+            set_status_fn(f"Save blocked ({file_path.name}): leaked [[G_...]] placeholder token.", is_error=True)
+        return False
+
+    def _guard_save_story_xu003(
+        self,
+        doc: Any,
+        file_path: Path,
+        *,
+        serialized_v2_text: Optional[str] = None,
+    ) -> bool:
+        if not self._is_glossary_armed():
+            return True
+        findings = scan_story_doc_xu003(doc, serialized_v2_text=serialized_v2_text)
+        if not findings:
+            return True
+        summary = format_xu003_summary(findings)
+        logger = _safe_host_attr(self, "logger", None)
+        if logger is not None:
+            logger.error("Save Guard", f"Blocked story save for '{file_path.name}' (XU003):\n{summary}")
+        messagebox.showerror(
+            "Save Blocked — Placeholder Leak (XU003)",
+            f"Cannot save '{file_path.name}': unresolved glossary placeholder token(s) detected:\n\n{summary}",
+            parent=self,
+        )
+        set_status_fn = _safe_host_attr(self, "set_status", None)
+        if callable(set_status_fn):
+            set_status_fn(f"Save blocked ({file_path.name}): leaked [[G_...]] placeholder token.", is_error=True)
+        return False
+
+    def _build_live_glossary_snapshots(self, doc: Any) -> Dict[int, LiveTargetSnapshot]:
+        snapshots: Dict[int, LiveTargetSnapshot] = {}
+        if doc is None or not getattr(doc, "boxes", None):
+            return snapshots
+        for idx, box in enumerate(doc.boxes):
+            uid = _get_box_uid(box)
+            if uid is None:
+                continue
+            segs = getattr(box, "segs", ()) or ()
+            seg_sig = (len(segs), tuple(int(s.record.cmd_id) for s in segs))
+            is_cont = any(is_continuation_record(s.record) for s in segs if getattr(s, "record", None) is not None)
+            snapshots[uid] = LiveTargetSnapshot(
+                sparse_address=idx + 1,
+                primary_record_uid=uid,
+                current_clean_text=box.clean_text,
+                current_speaker=box.speaker,
+                current_kind=box.kind,
+                segment_signature=seg_sig,
+                is_locked=bool(self.is_box_locked(idx)),
+                is_continuation=is_cont,
+            )
+        return snapshots
+
+    def on_copy_ordinary_script(self) -> None:
+        """Export active story in ordinary CSIF format with active AI Prompt preset header."""
+        current_doc = _safe_host_attr(self, "current_doc", None)
+        if not current_doc:
+            self.show_toast("No story document loaded")
+            return
+
+        flush_qe = _safe_host_attr(self, "_flush_quick_edit_session", None)
+        if callable(flush_qe):
+            flush_qe()
+        commit_edit = _safe_host_attr(self, "_commit_widget_edit", None)
+        if callable(commit_edit):
+            commit_edit()
+
+        ai_panel = _safe_host_attr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None and callable(getattr(ai_panel, "flush_edits", None)):
+            ai_panel.flush_edits(save=True)
+
+        has_boxes = bool(getattr(current_doc, "boxes", None))
+        has_meta = bool(
+            callable(getattr(current_doc, "has_metadata", None))
+            and current_doc.has_metadata()
+        )
+        if not has_boxes and not has_meta:
+            self.show_toast("No story document loaded")
+            return
+
+        csif_body = serialize(current_doc, scope="all", include_metadata="auto")
+        if not csif_body:
+            self.show_toast("No story document loaded")
+            return
+
+        if ai_panel is not None and callable(getattr(ai_panel, "get_current_prompt_text", None)):
+            header_text = ai_panel.get_current_prompt_text()
+        else:
+            header_text = get_active_preset_text(_safe_host_attr(self, "_ai_prompt_presets", None))
+
+        full_prompt = compose_ai_prompt_payload(header_text, csif_body)
+        if self.safe_clipboard_set(full_prompt) is False:
+            self.show_toast("Failed to copy AI prompt to clipboard", is_error=True)
+            set_status_fn = _safe_host_attr(self, "set_status", None)
+            if callable(set_status_fn):
+                set_status_fn("Failed to copy AI prompt to clipboard (OS clipboard busy).", is_error=True)
+            return
+
+        box_count = len(getattr(current_doc, "boxes", ()))
+        if box_count > 0:
+            self.show_toast(f"📋 Copied AI prompt for {box_count} boxes (CSIF)")
+            status_msg = f"Copied AI prompt ({box_count} boxes in CSIF) to clipboard"
+        else:
+            self.show_toast("📋 Copied AI prompt for story metadata (CSIF)")
+            status_msg = "Copied AI prompt (Box 0 metadata in CSIF) to clipboard"
+        lbl_status = _safe_host_attr(self, "lbl_status", None)
+        if lbl_status is not None:
+            lbl_status.config(text=status_msg)
+
+    def on_copy_ai_prompt(self) -> None:
+        """Export active story in CSIF format (or Glossary v3 masked sparse export when armed)."""
+        is_armed_fn = _safe_host_attr(self, "_is_glossary_armed", None)
+        armed = bool(is_armed_fn()) if callable(is_armed_fn) else MisoraApp._is_glossary_armed(self)
+        if not armed:
+            ordinary_fn = _safe_host_attr(self, "on_copy_ordinary_script", None)
+            if callable(ordinary_fn):
+                ordinary_fn()
+            else:
+                MisoraApp.on_copy_ordinary_script(self)
+            return
+
+        doc = _safe_host_attr(self, "current_doc", None)
+        if not doc:
+            self.show_toast("No story document loaded")
+            return
+
+        flush_qe = _safe_host_attr(self, "_flush_quick_edit_session", None)
+        if callable(flush_qe):
+            flush_qe()
+        commit_edit = _safe_host_attr(self, "_commit_widget_edit", None)
+        if callable(commit_edit):
+            commit_edit()
+
+        ai_panel = _safe_host_attr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None and callable(getattr(ai_panel, "flush_edits", None)):
+            ai_panel.flush_edits(save=True)
+
+        if _safe_host_attr(self, "_raw_edit_mode", False):
+            messagebox.showwarning(
+                "Raw Commands Edit Active",
+                "Apply or cancel pending Raw Commands edits before Glossary Copy.",
+                parent=self,
+            )
+            return
+
+        if not getattr(doc, "boxes", None):
+            if callable(getattr(doc, "has_metadata", None)) and doc.has_metadata():
+                if messagebox.askyesno(
+                    "Metadata Only",
+                    "This story has Box 0 metadata only and no eligible dialogue boxes for Glossary masking.\n\n"
+                    "Copy ordinary unmasked CSIF instead?",
+                    parent=self,
+                ):
+                    ordinary_fn = _safe_host_attr(self, "on_copy_ordinary_script", None)
+                    if callable(ordinary_fn):
+                        ordinary_fn()
+                    else:
+                        MisoraApp.on_copy_ordinary_script(self)
+            else:
+                self.show_toast("No story document loaded")
+            return
+
+        store = self._get_glossary_store()
+        if store is None:
+            store = GlossarySessionStore()
+            self._glossary_store = store
+
+        cfg = self._get_glossary_config()
+        try:
+            catalogue = load_glossary_file(
+                cfg.glossary_path,
+                cached_catalogue=store.last_catalogue,
+            )
+        except Exception as exc:
+            self._glossary_last_load_status = "unavailable"
+            self._glossary_last_error = str(exc)
+            self._refresh_glossary_ui_surfaces()
+            self.logger.error("Glossary", f"External glossary unavailable: {exc}")
+            messagebox.showerror(
+                "Glossary Unavailable",
+                f"Could not load external glossary.json:\n\n{exc}\n\n"
+                "Any existing active glossary session remains preserved.",
+                parent=self,
+            )
+            return
+
+        store.set_last_catalogue(catalogue)
+        self._glossary_last_load_status = "ready"
+        self._glossary_last_error = ""
+        self._refresh_glossary_ui_surfaces()
+
+        # Partition boxes into eligible vs excluded by reason
+        eligible_items: List[Tuple[int, Any, int]] = []
+        excluded_locked = 0
+        excluded_continuation = 0
+        excluded_multiseg = 0
+        seen_uids: Set[int] = set()
+
+        for idx, box in enumerate(doc.boxes):
+            segs = getattr(box, "segs", ()) or ()
+            if self.is_box_locked(idx):
+                excluded_locked += 1
+                continue
+            if any(is_continuation_record(s.record) for s in segs if getattr(s, "record", None) is not None):
+                excluded_continuation += 1
+                continue
+            if len(segs) != 1:
+                excluded_multiseg += 1
+                continue
+            uid = _get_box_uid(box)
+            if uid is None or uid in seen_uids:
+                messagebox.showerror(
+                    "Unsafe Glossary Target",
+                    f"Box #{idx + 1} has a missing or ambiguous record UID; Glossary export aborted.",
+                    parent=self,
+                )
+                return
+            seen_uids.add(uid)
+            eligible_items.append((idx, box, uid))
+
+        excluded_summary = (
+            f"Excluded: {excluded_locked} locked, {excluded_continuation} continuation, "
+            f"{excluded_multiseg} multi-segment."
+        )
+        if not eligible_items:
+            if messagebox.askyesno(
+                "No Eligible Glossary Targets",
+                f"No eligible single-segment unlocked dialogue boxes were found.\n{excluded_summary}\n\n"
+                "Copy ordinary unmasked CSIF instead?",
+                parent=self,
+            ):
+                ordinary_fn = _safe_host_attr(self, "on_copy_ordinary_script", None)
+                if callable(ordinary_fn):
+                    ordinary_fn()
+                else:
+                    MisoraApp.on_copy_ordinary_script(self)
+            return
+
+        engine = GlossaryEngine(catalogue)
+        work_remaining = MAX_WORK_CHAR_INSPECTIONS
+        total_candidates = 0
+        export_targets: List[ExportTarget] = []
+        masked_body_by_idx: Dict[int, str] = {}
+        all_ledger_items: List[Any] = []
+        all_unmasked_terms: List[Any] = []
+        all_stutters: List[Any] = []
+        all_speakers: List[Any] = []
+
+        try:
+            for idx, box, uid in eligible_items:
+                clean_text = box.clean_text
+                is_narr = (box.kind == "tag" or not box.speaker.strip())
+                sp_ev = resolve_speaker_evidence(
+                    catalogue,
+                    speaker_label=box.speaker,
+                    is_narration=is_narr,
+                )
+                ref_ev = resolve_referent_evidence(authority="none")
+                sub = engine.substitute(
+                    clean_text,
+                    context="dialogue",
+                    referent_evidence=ref_ev,
+                    work_budget_remaining=work_remaining,
+                )
+                work_remaining -= sub.work_units
+                total_candidates += len(sub.ledger) + len(sub.active_unmasked_terms)
+                if total_candidates > MAX_CANDIDATES_PER_OPERATION:
+                    raise GlossaryError(
+                        f"Total candidate count ({total_candidates}) exceeds operation limit ({MAX_CANDIDATES_PER_OPERATION})."
+                    )
+
+                if is_narr:
+                    norm_hdr = "_"
+                else:
+                    sp_norm = PLAYER_PLACEHOLDER_RE.sub("{playername}", box.speaker)
+                    norm_hdr = sanitize_speaker(sp_norm) or "_"
+
+                segs = getattr(box, "segs", ()) or ()
+                seg_sig = (len(segs), tuple(int(s.record.cmd_id) for s in segs))
+                prot_sig = compute_source_signature(clean_text)
+
+                target = ExportTarget(
+                    sparse_address=idx + 1,
+                    primary_record_uid=uid,
+                    source_sha256=compute_text_sha256(clean_text),
+                    original_clean_text=clean_text,
+                    normalized_header=norm_hdr,
+                    original_speaker=box.speaker,
+                    kind=box.kind,
+                    segment_signature=seg_sig,
+                    eligibility="eligible",
+                    speaker_evidence=sp_ev,
+                    referent_evidence=ref_ev,
+                    masked_text=sub.masked_jp,
+                    occurrence_ledger=sub.ledger,
+                    active_unmasked_terms=sub.active_unmasked_terms,
+                    stutter_skips=sub.stutter_skips,
+                    protected_signature=prot_sig,
+                    ambiguous_abstentions=sub.ambiguous_abstentions,
+                )
+                export_targets.append(target)
+                masked_body_by_idx[idx] = sub.masked_jp
+                all_ledger_items.extend(sub.ledger)
+                all_unmasked_terms.extend(sub.active_unmasked_terms)
+                all_stutters.extend(sub.stutter_skips)
+                all_speakers.append(sp_ev)
+
+            if not _safe_host_attr(self, "_active_doc_lifetime_id", ""):
+                self._active_doc_lifetime_id = self._new_doc_lifetime_id()
+                cur_fp = _safe_host_attr(self, "current_file_path", None)
+                open_docs = _safe_host_attr(self, "open_documents", None)
+                if cur_fp and isinstance(open_docs, dict):
+                    find_key = _safe_host_attr(self, "_find_open_doc_key", None)
+                    ok_key = find_key(cur_fp) if callable(find_key) else None
+                    if ok_key and ok_key in open_docs and isinstance(open_docs[ok_key], dict):
+                        open_docs[ok_key]["glossary_lifetime_id"] = self._active_doc_lifetime_id
+
+            doc_lifetime_id = self._active_doc_lifetime_id
+            gen = build_export_generation(
+                document_lifetime_id=doc_lifetime_id,
+                configuration_epoch=store.configuration_epoch,
+                catalogue=catalogue,
+                targets=export_targets,
+            )
+            # Check aggregate session payload budget BEFORE clipboard publication
+            projected = store.total_retained_bytes(
+                replacing_doc_id=doc_lifetime_id,
+                candidate_generation=gen,
+            )
+            if projected > store._max_payload_bytes:
+                raise GlossaryError(
+                    f"Session payload budget exceeded ({projected} > {store._max_payload_bytes} bytes)."
+                )
+
+            eligible_indices = [idx for idx, _b, _u in eligible_items]
+            sparse_csif = serialize(
+                doc,
+                scope="dialogue",
+                box_indices=eligible_indices,
+                include_metadata=False,
+                explicit_sparse=True,
+                body_overrides=masked_body_by_idx,
+            )
+            # Round-trip preflight through existing CSIF parser AND canonical sparse parser
+            rt_parsed = parse(sparse_csif, format="csif")
+            rt_canonical = parse_canonical_sparse_csif(sparse_csif)
+            if not rt_parsed.is_sparse or len(rt_parsed.blocks) != len(export_targets) or len(rt_canonical) != len(export_targets):
+                raise GlossaryError("CSIF sparse round-trip preflight failed block-count check.")
+            for blk_p, blk_c, tgt in zip(rt_parsed.blocks, rt_canonical, export_targets):
+                if (
+                    blk_p.index != tgt.sparse_address
+                    or blk_c.sparse_address != tgt.sparse_address
+                    or blk_c.normalized_header != tgt.normalized_header
+                    or blk_p.text != tgt.masked_text
+                    or blk_c.text != tgt.masked_text
+                ):
+                    raise GlossaryError(
+                        f"CSIF round-trip preflight mismatch at Box #{tgt.sparse_address}."
+                    )
+        except Exception as exc:
+            self.logger.error("Glossary", f"Glossary export aborted: {exc}")
+            messagebox.showerror("Glossary Copy Failed", f"Cannot export Glossary prompt:\n\n{exc}", parent=self)
+            return
+
+        if ai_panel is not None and callable(getattr(ai_panel, "get_current_prompt_text", None)):
+            header_text = ai_panel.get_current_prompt_text()
+        else:
+            header_text = get_active_preset_text(_safe_host_attr(self, "_ai_prompt_presets", None))
+
+        micro = build_glossary_micro_prompt(
+            catalogue,
+            nonce=gen.generation_nonce,
+            ledger_items=all_ledger_items,
+            active_unmasked_terms=all_unmasked_terms,
+            stutter_skips=all_stutters,
+            authorized_speakers=all_speakers,
+        )
+        envelope_payload = f"GLOSS-SESSION: {gen.generation_nonce}\n{sparse_csif}"
+        if isinstance(header_text, str) and header_text.strip():
+            full_payload = f"{header_text.rstrip()}\n\n{micro.text}\n\n{envelope_payload}"
+        else:
+            full_payload = f"{micro.text}\n\n{envelope_payload}"
+
+        # Publish to clipboard: require explicit Boolean True (never mocked None)
+        clip_res = self.safe_clipboard_set(full_payload)
+        if clip_res is not True:
+            self.show_toast("Failed to copy Glossary prompt to clipboard", is_error=True)
+            set_status_fn = _safe_host_attr(self, "set_status", None)
+            if callable(set_status_fn):
+                set_status_fn("Glossary Copy failed (OS clipboard did not confirm publication); retry.", is_error=True)
+            return
+
+        # Test hook for post-clipboard publication drift injection
+        hook = _safe_host_attr(self, "_glossary_test_hook", None)
+        if callable(hook):
+            hook("after_clipboard_set", gen)
+
+        # Post-publication revalidation after safe_clipboard_set()'s update_idletasks()
+        reval_ok = (
+            not _safe_host_attr(self, "_destroyed", False)
+            and self._is_glossary_armed()
+            and store.configuration_epoch == gen.configuration_epoch
+            and _safe_host_attr(self, "current_doc", None) is doc
+            and _safe_host_attr(self, "_active_doc_lifetime_id", "") == doc_lifetime_id
+        )
+        if reval_ok:
+            live_snaps = self._build_live_glossary_snapshots(doc)
+            for tgt in gen.exported_targets:
+                live = live_snaps.get(tgt.primary_record_uid)
+                if (
+                    live is None
+                    or live.sparse_address != tgt.sparse_address
+                    or live.is_locked
+                    or live.is_continuation
+                    or live.current_kind != tgt.kind
+                    or live.current_speaker != tgt.original_speaker
+                    or live.segment_signature != tgt.segment_signature
+                    or compute_text_sha256(live.current_clean_text) != tgt.source_sha256
+                ):
+                    reval_ok = False
+                    break
+        if not reval_ok:
+            self.show_toast("Glossary Copy invalidated during clipboard publication; please retry.", is_error=True)
+            set_status_fn = _safe_host_attr(self, "set_status", None)
+            if callable(set_status_fn):
+                set_status_fn("Glossary Copy aborted: document or config changed during clipboard write.", is_error=True)
+            return
+
+        try:
+            store.publish_generation(gen)
+        except Exception as exc:
+            messagebox.showerror("Glossary Session Error", f"Could not publish glossary session:\n{exc}", parent=self)
+            return
+
+        omitted_total = micro.omitted_hints + micro.omitted_voices
+        omit_note = f", omitted {omitted_total} optional hint(s)" if omitted_total else ""
+        msg = f"Copied Glossary prompt ({len(export_targets)} box(es), {excluded_summary}{omit_note})"
+        self.show_toast(f"📋 {msg}")
+        lbl_status = _safe_host_attr(self, "lbl_status", None)
+        if lbl_status is not None:
+            lbl_status.config(text=msg)
+

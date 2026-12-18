@@ -1,0 +1,193 @@
+"""Standalone MTL and AI dialogs for Misora."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import queue
+import re
+import sys
+import threading
+import tkinter as tk
+from dataclasses import dataclass
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
+
+from assets.icon import apply_window_icon
+from core.mtl_engine import (
+    DEFAULT_LLM_PROMPT,
+    MTLConfig,
+    MTLEngine,
+    MTL_ENGINES,
+    _call_with_supported_kwargs,
+    translate_async as _core_translate_async,
+)
+from core.mtl_plugins import OFFLINE_ENGINES, canonical_atlas_identity
+from core.mtl_plugins.atlas_supervisor import RequestCancelledError
+from core.story_ast import game_to_xuat
+from core.undo_journal import BoxEditDelta
+from core.xuat_index import CacheMatch, XuatEntry
+from ui import xuat_cache
+from ui.dialogs.common import safe_grab_release
+from ui.theme_utils import best_contrast_fg
+
+if TYPE_CHECKING:
+    from misora import MisoraApp
+
+
+def _resolve_legacy_callable(name: str, fallback: Callable[..., Any]) -> Callable[..., Any]:
+    """Resolve the legacy misora-level function at runtime without importing misora."""
+    misora_mod = sys.modules.get("misora")
+    candidate = getattr(misora_mod, name, None) if misora_mod is not None else None
+    return candidate if callable(candidate) else fallback
+
+
+def _fallback_get_box_uid(box: Any) -> Optional[int]:
+    """Mirror the legacy helper for standalone imports without the misora facade."""
+    if box is None:
+        return None
+    uid = getattr(box, "uid", None)
+    if uid is not None and uid != 0:
+        return uid
+    if hasattr(box, "segs") and box.segs and getattr(box.segs[0], "record", None):
+        return getattr(box.segs[0].record, "uid", None)
+    return uid
+
+
+def _fallback_hash_mtl_source(text: str) -> str:
+    """Mirror the legacy canonical SHA-256 source identity helper."""
+    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
+
+
+def _fallback_put_queue_cancellable(
+    q: queue.Queue,
+    item: Any,
+    cancel_event: Optional[threading.Event] = None,
+    legacy_flag_getter: Optional[Callable[[], bool]] = None,
+) -> bool:
+    """Mirror the legacy cancellable bounded-queue put helper."""
+    while True:
+        cancelled = (cancel_event is not None and cancel_event.is_set()) or (
+            legacy_flag_getter is not None and legacy_flag_getter()
+        )
+        try:
+            q.put(item, timeout=0.05)
+            return True
+        except queue.Full:
+            cancelled = (cancel_event is not None and cancel_event.is_set()) or (
+                legacy_flag_getter is not None and legacy_flag_getter()
+            )
+            if cancelled:
+                return False
+
+
+def _safe_inst_get(obj: Any, attr: str, default: Any = None) -> Any:
+    """Read an optional instance attribute without triggering tkinter.Tk.__getattr__ recursion on __new__ stubs."""
+    if obj is None:
+        return default
+    if hasattr(obj, "__dict__"):
+        return vars(obj).get(attr, default)
+    return getattr(obj, attr, default)
+
+
+def _resolve_translate_async() -> Callable[..., Any]:
+    return _resolve_legacy_callable("translate_async", _core_translate_async)
+
+
+def _resolve_get_box_uid() -> Callable[..., Any]:
+    return _resolve_legacy_callable("_get_box_uid", _fallback_get_box_uid)
+
+
+def _resolve_hash_mtl_source() -> Callable[..., Any]:
+    return _resolve_legacy_callable("_hash_mtl_source", _fallback_hash_mtl_source)
+
+
+def _resolve_put_queue_cancellable() -> Callable[..., Any]:
+    return _resolve_legacy_callable("_put_queue_cancellable", _fallback_put_queue_cancellable)
+
+
+def _fallback_norm_meta_path_key(fp: Optional[Union[str, Path]]) -> str:
+    """Mirror MisoraApp._norm_meta_path_key for standalone imports."""
+    if not fp:
+        return ""
+    try:
+        return os.path.normcase(os.path.normpath(str(Path(fp).resolve())))
+    except Exception:
+        return os.path.normcase(os.path.abspath(str(fp)))
+
+
+def _resolve_mtl_engine() -> Callable[..., Any]:
+    return _resolve_legacy_callable("MTLEngine", MTLEngine)
+
+
+def _resolve_norm_meta_path_key(app: Any, fp: Optional[Union[str, Path]]) -> str:
+    """Resolve _norm_meta_path_key via app, loaded misora.MisoraApp, or standalone fallback."""
+    app_fn = getattr(app, "_norm_meta_path_key", None)
+    if callable(app_fn):
+        resolved = app_fn(fp)
+        if isinstance(resolved, str):
+            return resolved
+    misora_mod = sys.modules.get("misora")
+    misora_cls = getattr(misora_mod, "MisoraApp", None) if misora_mod is not None else None
+    cls_fn = getattr(misora_cls, "_norm_meta_path_key", None) if misora_cls is not None else None
+    if callable(cls_fn):
+        resolved = cls_fn(fp)
+        if isinstance(resolved, str):
+            return resolved
+    return _fallback_norm_meta_path_key(fp)
+
+
+
+
+def _diff_affected_engines(prev_cfg: MTLConfig, new_cfg: MTLConfig) -> set[str]:
+    """Identify external engines whose configuration, consent, or language target changed."""
+    changed: set[str] = set()
+    lang_changed = (
+        getattr(prev_cfg, "src_lang", "") != getattr(new_cfg, "src_lang", "")
+        or getattr(prev_cfg, "tgt_lang", "") != getattr(new_cfg, "tgt_lang", "")
+        or getattr(prev_cfg, "protect_tags", True) != getattr(new_cfg, "protect_tags", True)
+    )
+    if lang_changed:
+        return {e for e in MTL_ENGINES if e != xuat_cache.ENGINE}
+
+    if (
+        getattr(prev_cfg, "deepl_api_key", "") != getattr(new_cfg, "deepl_api_key", "")
+        or getattr(prev_cfg, "deepl_use_pro", False) != getattr(new_cfg, "deepl_use_pro", False)
+    ):
+        changed.add("DeepL")
+
+    if (
+        getattr(prev_cfg, "local_mtl_url", "") != getattr(new_cfg, "local_mtl_url", "")
+        or getattr(prev_cfg, "local_mtl_trusted", False) != getattr(new_cfg, "local_mtl_trusted", False)
+        or getattr(prev_cfg, "local_mtl_trusted_url", "") != getattr(new_cfg, "local_mtl_trusted_url", "")
+    ):
+        changed.add("Local / Sugoi")
+
+    if (
+        getattr(prev_cfg, "custom_offline_http_url", "") != getattr(new_cfg, "custom_offline_http_url", "")
+        or getattr(prev_cfg, "custom_offline_http_token", "") != getattr(new_cfg, "custom_offline_http_token", "")
+        or getattr(prev_cfg, "custom_offline_http_trusted", False) != getattr(new_cfg, "custom_offline_http_trusted", False)
+        or getattr(prev_cfg, "custom_offline_http_trusted_url", "") != getattr(new_cfg, "custom_offline_http_trusted_url", "")
+    ):
+        changed.add("Custom Offline HTTP")
+
+    if (
+        getattr(prev_cfg, "atlas_python32_path", "") != getattr(new_cfg, "atlas_python32_path", "")
+        or getattr(prev_cfg, "atlas_dll_dir", "") != getattr(new_cfg, "atlas_dll_dir", "")
+        or getattr(prev_cfg, "atlas_trusted", False) != getattr(new_cfg, "atlas_trusted", False)
+        or getattr(prev_cfg, "atlas_trusted_identity", "") != getattr(new_cfg, "atlas_trusted_identity", "")
+    ):
+        changed.add("ATLAS V14 (32-bit Bridge)")
+
+    if (
+        getattr(prev_cfg, "llm_base_url", "") != getattr(new_cfg, "llm_base_url", "")
+        or getattr(prev_cfg, "llm_api_key", "") != getattr(new_cfg, "llm_api_key", "")
+        or getattr(prev_cfg, "llm_model", "") != getattr(new_cfg, "llm_model", "")
+        or getattr(prev_cfg, "llm_system_prompt", "") != getattr(new_cfg, "llm_system_prompt", "")
+    ):
+        changed.add("LLM / OpenAI")
+
+    return changed
+
+

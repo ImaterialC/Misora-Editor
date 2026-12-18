@@ -1,0 +1,511 @@
+    def test_actual_open_swap_rejected_for_scan_and_viewer(self):
+        outside = self.root / "outside.txt"
+        outside.write_bytes(self.file.read_bytes())
+        snapshot = self.build()
+        row = snapshot.game.entries[0]
+        original = Path.open
+
+        def redirect(path, *args, **kwargs):
+            return original(outside if path == self.file else path, *args, **kwargs)
+
+        with patch.object(Path, "open", redirect):
+            changed = self.build(snapshot)
+            self.assertFalse(changed.complete)
+            self.assertFalse(changed.game.files_indexed)
+            with self.assertRaisesRegex(ValueError, "replaced"):
+                read_indexed_source(snapshot.game, row)
+
+    def test_legacy_disk_refresh_and_added_conflict_each_request(self):
+        class Inline:
+            def __init__(self, target, daemon):
+                self.start = target
+
+        for action in ("translate", "fetch", "batch"):
+            for conflict in (False, True):
+                with self.subTest(action=action, conflict=conflict):
+                    self.file.write_text("空=Sky", encoding="utf8")
+                    other = self.backup/"new.txt"
+                    other.unlink(missing_ok=True)
+                    app, dlg, batch = self._legacy_dialogs()
+                    app._original_jp_by_uid = {b.uid: "空" for b in app.current_doc.boxes}
+                    dlg.var_engine = batch.var_engine = SimpleNamespace(get=lambda: "Google")
+                    dlg.comp_frame = Mock()
+                    dlg.comp_frame.winfo_children.return_value = []
+                    dlg._comp_widgets = {}
+                    app.theme = misora.THEME_PRESETS["Misora Classic (Dark)"]
+                    (other if conflict else self.file).write_text("空=Changed", encoding="utf8")
+                    with (patch("ui.dialogs.mtl.tk.Frame"), patch("ui.dialogs.mtl.tk.Label"),
+                          patch("ui.dialogs.mtl.ttk.Button"), patch("ui.dialogs.mtl.threading.Thread", Inline),
+                          patch.object(misora, "translate_async") as provider,
+                          patch.object(misora.MTLEngine, "translate") as engine,
+                          patch.object(xuat_cache, "review_matches", return_value=ConflictChoices()) as review):
+                        if action == "translate":
+                            dlg._on_translate()
+                            dlg._poll_worker_queue()
+                            if conflict:
+                                dlg.txt_trans.insert.assert_not_called()
+                            else:
+                                dlg.txt_trans.insert.assert_called_once_with("1.0", "Changed")
+                        elif action == "fetch":
+                            dlg._on_fetch_all()
+                            results = list(dlg.worker_queue.queue)
+                            self.assertEqual(len(results), 5)
+                            self.assertTrue(all(r[3] == (not conflict) for r in results))
+                            if not conflict:
+                                self.assertTrue(all(r[4] == "Changed" for r in results))
+                        else:
+                            batch._start_batch()
+                            if conflict:
+                                self.assertFalse(batch._batch_open)
+                            else:
+                                batch._poll_worker_queue()
+                                self.assertEqual([b.clean_text for b in app.current_doc.boxes], ["Changed"]*3)
+                        self.assertEqual(review.call_args.args[1][0][1].conflict, conflict)
+                        provider.assert_not_called()
+                        engine.assert_not_called()
+
+    def test_legacy_cold_discovery_terminal_ownership_and_destroyed_widgets(self):
+        app, dlg, batch = self._legacy_dialogs()
+        app.xuat_entries = None
+        pending = []
+        app._refresh_xuat_index_async = lambda **kw: pending.append(kw)
+        dlg.btn_translate = Mock()
+        dlg.var_engine = SimpleNamespace(get=lambda: "Google")
+        with patch.object(misora, "translate_async") as provider:
+            dlg._on_translate()
+            dlg._on_translate()
+            pending[0]["on_superseded"]()
+            dlg.btn_translate.config.assert_called_with(state="disabled")
+            pending[1]["on_ready"](None, "access error")
+            dlg.btn_translate.config.assert_called_with(state="normal")
+            dlg.lbl_status.config.assert_called_with(text="XUAT: access error")
+            provider.assert_not_called()
+            dlg._on_translate()
+            provider.assert_not_called()
+            self.file.unlink()
+            app.xuat_entries = self.build()
+            pending[2]["on_ready"](app.xuat_entries.game, None)
+            provider.assert_called_once()
+        batch.btn_start = Mock()
+        batch._start_batch()
+        batch.btn_start.config.assert_called_with(state="disabled")
+        pending[-1]["on_superseded"]()
+        batch.btn_start.config.assert_called_with(state="normal")
+        self.assertFalse(batch._batch_open)
+        self.assertIn("self._cache_skipped = self._cache_stale = self._cache_fallbacks = 0",
+                      inspect.getsource(misora.BatchTranslateDialog.__init__))
+        label, button = Mock(), Mock()
+        label.winfo_exists.return_value = False
+        dlg._comp_widgets = {"Google": (label, button)}
+        for eng in ("unknown", "Google"):
+            dlg.worker_queue.put(("fetch_all_result", (None,)*7, eng, True, "ignored"))
+        with patch.object(dlg, "_request_current", return_value=True):
+            dlg._poll_worker_queue()
+        label.config.assert_not_called()
+        button.config.assert_not_called()
+
+    def test_terminal_once_on_cancel_error_or_supersession(self):
+        app = self._host()
+        for reason, status in [("Refresh cancelled", "cancelled"), ("failed", "failed"), (None, "superseded")]:
+            pending, terminal = Mock(return_value=app._xuat_index_seq), Mock()
+            app._refresh_xuat_index_async = pending
+            xuat_cache.refresh(app, [(0, app.current_doc.boxes[0])], on_terminal=terminal)
+            callbacks = pending.call_args.kwargs
+            if reason:
+                callbacks["on_ready"](None, reason)
+            callbacks["on_superseded"]()
+            callbacks["on_ready"](None, "late failure")
+            terminal.assert_called_once()
+            self.assertEqual(terminal.call_args.args[0], status)
+
+    def test_symlink_exclusion_preserves_real_root_and_surviving_rows(self):
+        from core.xuat_index import _canonical
+        import stat
+        fake = self.backup / "linked.txt"
+        fake.write_text("A=B")
+        lstat = Path.lstat
+
+        def linked(path):
+            if path == fake:
+                return SimpleNamespace(st_mode=stat.S_IFLNK)
+            return lstat(path)
+
+        with patch.object(Path, "lstat", linked):
+            with self.assertRaises(ValueError):
+                _canonical(fake, BACKUP)
+            snapshot = self.build()
+            self.assertEqual(snapshot.backup.health, ScanHealth.EXCLUDED)
+            self.assertFalse(snapshot.lookup_provenance("A"))
+            self.assertTrue(snapshot.lookup_provenance("空"))
+
+    def test_identical_clock_tick_does_not_reuse_different_bytes(self):
+        from core.xuat_index import _verify_open
+        with patch("core.xuat_index.time.time_ns", return_value=0):
+            first = self.build()
+        original = first.game.file_stats[self.file]
+
+        def same_tick(stream, path, category, roots):
+            _verify_open(stream, path, category, roots)
+            return original
+
+        self.file.write_text("空=Air\n空=Air\n", encoding="utf8")
+        with patch("core.xuat_index._verify_open", same_tick):
+            self.assertEqual(self.build(first).lookup_provenance("空")[0].value, "Air")
+
+    def test_same_size_same_write_time_change_and_deleted_optional_directory(self):
+        export = self.backup / "one.txt"
+        export.write_text("A=B")
+        old = export.stat()
+        first = self.build()
+        export.write_text("A=C")
+        os.utime(export, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertEqual(self.build(first).lookup_provenance("A")[0].value, "C")
+        original = os.scandir
+
+        def vanished(path):
+            if Path(path) == self.backup:
+                raise FileNotFoundError("removed after discovery")
+            return original(path)
+
+        with patch.object(os, "scandir", vanished):
+            self.assertEqual(self.build().backup.health, ScanHealth.ERROR)
+
+    def test_no_external_drawer_dispatch_with_hit_failed_or_superseded_discovery(self):
+        app = self._host()
+        app._dispatch_mtl_drawer_engine = Mock()
+        app._mtl_all_batch_gen = 1
+        app.var_mtl_all_engine = SimpleNamespace(get=lambda: "Google")
+        app._cancel_mtl_all_batch = Mock()
+        engines = ["Google", "DeepL", ENGINE]
+        with patch.object(misora, "translate_async") as spy:
+            xuat_cache.refresh_engines(app, engines, True)
+            app._dispatch_mtl_drawer_engine.assert_not_called()
+            self._drain(app)
+            app._dispatch_mtl_drawer_engine.assert_not_called()
+            app._original_jp_by_uid = {b.uid: "空" for b in app.current_doc.boxes}
+            app._on_mtl_all_script_translate_all()
+            self._drain(app)
+            spy.assert_not_called()
+            self.file.unlink()
+            xuat_cache.refresh_engines(app, engines, True)
+            with patch.object(misora, "build_xuat_index", side_effect=PermissionError("denied")):
+                xuat_cache.refresh_engines(app, engines, True)
+                self._drain(app)
+            app._dispatch_mtl_drawer_engine.assert_not_called()
+            xuat_cache.refresh_engines(app, engines, True)
+            self._drain(app)
+            self.assertEqual([c.args[0] for c in app._dispatch_mtl_drawer_engine.call_args_list], engines[:2])
+
+    def test_legacy_fetch_and_batch_wait_for_first_scan(self):
+        for action in ("fetch", "batch"):
+            app, dlg, batch = self._legacy_dialogs()
+            app.xuat_entries = None
+            pending = []
+            app._refresh_xuat_index_async = lambda **kw: pending.append(kw)
+            batch.var_engine = SimpleNamespace(get=lambda: "Google")
+            app.theme = misora.THEME_PRESETS["Misora Classic (Dark)"]
+            dlg.comp_frame = Mock()
+            dlg.comp_frame.winfo_children.return_value = []
+            dlg._comp_widgets = {}
+            with (patch("ui.dialogs.mtl.tk.Frame"), patch("ui.dialogs.mtl.tk.Label"),
+                  patch("ui.dialogs.mtl.ttk.Button"),
+                  patch("ui.dialogs.mtl.threading.Thread", side_effect=lambda target, daemon:
+                        SimpleNamespace(start=target)),
+                  patch.object(misora.MTLEngine, "translate", return_value="online") as spy):
+                request = dlg._on_fetch_all if action == "fetch" else batch._start_batch
+                request()
+                pending.pop()["on_ready"](None, "sharing violation")
+                request()
+                self.assertFalse(batch._batch_open)
+                spy.assert_not_called()
+                app.xuat_entries = CacheSnapshot.build(CacheSources(), build_xuat_index([]))
+                self.sources = app.xuat_entries.sources
+                pending.pop()["on_ready"](app.xuat_entries.game, None)
+                self.assertEqual(spy.call_count, 4 if action == "fetch" else 3)
+                if action == "batch":
+                    batch._poll_worker_queue()
+                    self.assertFalse(batch._batch_open)
+
+    def test_tier2_golden_vectors(self):
+        spec = (ROOT/"docs/specs/TIER2_BACKUP_CONTRACT.md").read_text(encoding="utf8")
+        vectors = re.findall(r"\x60(\w+_sha256)\x60 = \x60([0-9a-f]{64})\x60\n\n\x60{3}json\n([^\n]+)", spec)
+        self.assertEqual(len(vectors), 3)
+        for field, expected, line in vectors:
+            value = json.loads(line)
+            self.assertEqual(json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":")), line)
+            domain = b"original" if field.startswith("original") else b"group"
+            self.assertEqual(hashlib.sha256(b"misora.tier2.v1/" + domain + b"\0" + line.encode()).hexdigest(), expected)
+            if domain == b"original":
+                self.assertEqual([s["raw_break"] for s in value["segments"]], ["A\nB", r"C\nD", ""])
+        for token in ("manifest_sha256", "asset.path_id", "BoxSnapshotReplaceDelta", "_apply_delta"):
+            self.assertIn(token, spec)
+
+    def test_governance_and_palette(self):
+        for _,bg,fg in PILLS.values():
+            self.assertGreaterEqual(wcag_contrast_ratio(bg,fg),4.5)
+        read = lambda path: (ROOT/path).read_text(encoding="utf8")
+        features = read("docs/project/FEATURES.md")
+        for token in ("PA-05a","PROJECT-LEAD-GO","7582739626","TIER2_BACKUP_CONTRACT.md"):
+            self.assertIn(token,features)
+        self.assertNotIn("7556953059",features)
+        self.assertNotIn("Issue #35 comment 7526835784", features)
+        self.assertLessEqual((ROOT / "PROJECT_STATE.md").stat().st_size, 15 * 1024)
+        self.assertIn("TIER2_BACKUP_CONTRACT.md",read("docs/specs/TECHNICAL_SPEC.md"))
+        self.assertTrue((ROOT/"docs/specs/TIER2_BACKUP_CONTRACT.md").is_file())
+        ci = read(".github/workflows/ci-headless.yml")
+        self.assertIn("contents: read",ci)
+        self.assertIn("tests.test_pa05a_headless_contract",ci.split("Step D —")[1].split("Step E —")[0])
+
+    @unittest.skipUnless(os.name == "nt", "Windows GetFinalPathNameByHandleW check")
+    def test_same_file_final_handle_path_substitution_rejected(self):
+        import ctypes
+        outside = self.root / "outside.txt"
+        outside.write_bytes(self.file.read_bytes())
+        snapshot = self.build()
+        row = snapshot.game.entries[0]
+
+        def spoof_path(_handle, buf, _size, _flags):
+            target = "\\\\?\\" + str(outside)
+            buf.value = target
+            return len(target)
+
+        with patch.object(ctypes.windll.kernel32, "GetFinalPathNameByHandleW", side_effect=spoof_path) as mocked:
+            with self.assertRaisesRegex(ValueError, "Opened handle points outside the indexed path"):
+                read_indexed_source(snapshot.game, row)
+            self.assertGreaterEqual(mocked.call_count, 1)
+            changed = self.build(snapshot)
+            self.assertFalse(changed.complete)
+            self.assertEqual(changed.game.health, ScanHealth.ERROR)
+            self.assertFalse(changed.game.files_indexed)
+            self.assertFalse(changed.lookup_provenance("空"))
+
+        with patch.object(ctypes.windll.kernel32, "GetFinalPathNameByHandleW", return_value=0):
+            with self.assertRaisesRegex(ValueError, "Opened handle points outside the indexed path"):
+                read_indexed_source(snapshot.game, row)
+
+    def _make_drawer_provenance_app(self, texts):
+        from collections import OrderedDict
+        from core.undo_journal import MasterUndoJournal
+
+        class _TextStub:
+            def __init__(self, initial=""):
+                self.value = initial
+
+            def winfo_exists(self):
+                return True
+
+            def get(self, *_args):
+                return self.value
+
+            def delete(self, *_args):
+                self.value = ""
+
+            def insert(self, _idx, text, *_tags):
+                self.value += str(text)
+
+            def edit_reset(self):
+                pass
+
+            def config(self, **_kwargs):
+                pass
+
+            def yview(self):
+                return (0.0, 1.0)
+
+            def yview_moveto(self, _frac):
+                pass
+
+            def index(self, _idx):
+                return "1.0"
+
+        class _LblStub:
+            def __init__(self, text="Ready"):
+                self.text = text
+
+            def winfo_exists(self):
+                return True
+
+            def config(self, **kwargs):
+                if "text" in kwargs:
+                    self.text = kwargs["text"]
+
+            def cget(self, key):
+                return self.text if key == "text" else ""
+
+        records = []
+        for t in texts:
+            records.extend([
+                Record(cmd_id=6, cmd_name="print", args=["Yui", t]),
+                Record(cmd_id=10, cmd_name="touch", args=[]),
+            ])
+        doc = StoryDocument(records)
+        app = misora.MisoraApp.__new__(misora.MisoraApp)
+        app.current_doc = doc
+        app.current_file_path = self.root / "story.txt"
+        app.open_documents = {}
+        app.current_box_idx = 0
+        app.is_box0_active = False
+        app._destroyed = False
+        app.winfo_exists = lambda: True
+        app.after = Mock(return_value="poll_id")
+        app.after_cancel = Mock()
+        app.logger = Mock()
+        app.show_toast = Mock()
+        app.set_status = Mock()
+        app._flush_quick_edit_session = Mock()
+        app._track_modified_box_uid = Mock()
+        app._mark_document_dirty = Mock()
+        app._dirty_state_changed = Mock()
+        app._update_views = Mock()
+        app._modified_boxes = set()
+        app.undo_journal = MasterUndoJournal()
+        app.is_box_locked = lambda _idx: False
+        app._original_jp_by_uid = {misora._get_box_uid(b): b.clean_text for b in doc.boxes}
+        app.sync_manager = None
+        app._cache_sources = lambda: self.sources
+        app._xuat_candidates = lambda: (self.root,)
+        app._xuat_build_candidates = (self.root,)
+        app._xuat_index_seq = 1
+        app._xuat_revision = 0
+        app._xuat_loading = False
+        app._xuat_state = CacheState.UNINITIALIZED
+        app.xuat_entries = None
+        app.xuat_index = None
+        app._xuat_choices = {}
+        app.mtl_config = MTLConfig(active_engine="Google", use_xuat_cache=True)
+        app._mtl_drawer_queue = queue.Queue()
+        app._mtl_drawer_poll_id = None
+        app._mtl_single_pending = 0
+        app._mtl_batch_pending = {}
+        app._mtl_drawer_req_seq = 0
+        app._mtl_drawer_latest_seq = {}
+        app._mtl_drawer_cache = OrderedDict()
+        app._mtl_drawer_cache_provenance = {}
+        app._mtl_drawer_mode = "dialogue"
+        app._mtl_drawer_active_context = None
+        app._mtl_all_req_seqs = {}
+        app._mtl_all_results = {}
+        app._mtl_all_provenance = {}
+        app._mtl_all_statuses = {}
+        app._mtl_all_errors = {}
+        app._mtl_all_batch_gen = 1
+        app._mtl_all_selected_uid = misora._get_box_uid(doc.boxes[1])
+        app._mtl_all_last_ctx = app._mtl_all_ctx_key(app._mtl_all_selected_uid, "Google")
+        app.var_mtl_all_engine = SimpleNamespace(get=lambda: "Google")
+        app.txt_mtl_all_list = _TextStub()
+        app.txt_mtl_all_scratchpad = _TextStub()
+        app.lbl_mtl_all_scratch_hdr = _LblStub()
+        app._mtl_drawer_cards = {
+            ENGINE: {
+                "pill": SimpleNamespace(configure=Mock(), _tooltip=SimpleNamespace(set_text=Mock())),
+                "btn_open": SimpleNamespace(configure=Mock(), _tooltip=SimpleNamespace(set_text=Mock())),
+                "btn_apply": SimpleNamespace(configure=Mock()),
+                "scratchpad": _TextStub(),
+                "source": None,
+                "context": None,
+            },
+            "Google": {
+                "lbl_status": _LblStub("Ready"),
+                "btn_apply": SimpleNamespace(configure=Mock()),
+                "scratchpad": _TextStub(),
+                "provenance": None,
+                "stale": False,
+            },
+        }
+        return app
+
+    def test_stale_external_results_invalidated_and_blocked_across_apply_paths(self):
+        self.file.unlink()
+        app = self._make_drawer_provenance_app(["空", "海"])
+        app._publish_xuat(self.build())
+        self.assertEqual(app._xuat_revision, 1)
+
+        with patch.object(misora, "translate_async", side_effect=lambda text, cfg, **kw:
+                          kw["out_queue"].put(("success", kw["metadata"], f"G:{text}"))):
+            app._dispatch_mtl_drawer_engine("Google", bypass_cache=True)
+            app._dispatch_mtl_all_box(1, app.current_doc.boxes[1], "Google", bypass_cache=True)
+            app._poll_mtl_drawer_queue()
+
+        g_card = app._mtl_drawer_cards["Google"]
+        ctx1 = app._mtl_all_ctx_key(misora._get_box_uid(app.current_doc.boxes[1]), "Google")
+        h0 = misora._hash_mtl_source("空")
+        h1 = misora._hash_mtl_source("海")
+        self.assertEqual(g_card["scratchpad"].get("1.0", "end-1c"), "G:空")
+        self.assertEqual(app._mtl_all_results[ctx1], "G:海")
+        self.assertEqual(xuat_cache.cached_external(app, "Google", h0, app.current_doc.boxes[0]), "G:空")
+
+        # 1. Subsequent XUAT refresh fails / becomes incomplete -> invalidates & blocks all applies.
+        app._publish_xuat(None)
+        self.assertEqual(g_card["scratchpad"].get("1.0", "end-1c"), "")
+        self.assertEqual(g_card["lbl_status"].text, "Refresh required")
+        self.assertNotIn(("Google", h0), app._mtl_drawer_cache)
+        self.assertNotIn(ctx1, app._mtl_all_results)
+        self.assertEqual(app.txt_mtl_all_scratchpad.get("1.0", "end-1c"), "")
+        self.assertFalse(app._on_mtl_drawer_apply_engine("Google"))
+        self.assertFalse(app._on_mtl_all_script_apply_selected())
+        self.assertEqual(app._on_mtl_all_script_apply_all(), 0)
+
+        # Even if stale entries are left/injected in scratchpad or _mtl_drawer_cache, apply & reuse refuse them.
+        g_card["scratchpad"].insert("1.0", "StaleGoogle")
+        app.txt_mtl_all_scratchpad.insert("1.0", "StaleAll")
+        app._mtl_drawer_cache[("Google", h0)] = "StaleCache"
+        app._mtl_all_results[ctx1] = "StaleAll"
+        self.assertIsNone(xuat_cache.cached_external(app, "Google", h0, app.current_doc.boxes[0]))
+        self.assertFalse(app._on_mtl_drawer_apply_engine("Google"))
+        self.assertFalse(app._on_mtl_all_script_apply_selected())
+        self.assertEqual(app._on_mtl_all_script_apply_all(), 0)
+        self.assertEqual([b.clean_text for b in app.current_doc.boxes], ["空", "海"])
+
+        # 2. Fresh verified miss succeeds, then newly-matching & conflicting XUAT refresh invalidates & blocks.
+        app._publish_xuat(self.build())
+        with patch.object(misora, "translate_async", side_effect=lambda text, cfg, **kw:
+                          kw["out_queue"].put(("success", kw["metadata"], f"G2:{text}"))):
+            app._dispatch_mtl_drawer_engine("Google", bypass_cache=True)
+            app._dispatch_mtl_all_box(1, app.current_doc.boxes[1], "Google", bypass_cache=True)
+            app._poll_mtl_drawer_queue()
+        self.assertEqual(g_card["scratchpad"].get("1.0", "end-1c"), "G2:空")
+        self.assertEqual(app._mtl_all_results[ctx1], "G2:海")
+
+        # Write a match for 空 and conflict for 海, then test direct stale provenance before & after _publish_xuat.
+        self.file.write_text("空=Sky\n海=Sea\n", encoding="utf8")
+        (self.backup / "conflict.txt").write_text("海=Ocean\n", encoding="utf8")
+        new_snap = self.build()
+        # Simulate stale card/cache/all_results remaining against the new matching/conflicting snapshot.
+        saved_prov = g_card["provenance"]
+        app.xuat_entries = new_snap
+        app._xuat_revision += 1
+        self.assertIsNone(xuat_cache.cached_external(app, "Google", h0, app.current_doc.boxes[0]))
+        self.assertIsNone(xuat_cache.cached_external(app, "Google", h1, app.current_doc.boxes[1]))
+        self.assertFalse(app._on_mtl_drawer_apply_engine("Google"))
+        self.assertFalse(app._on_mtl_all_script_apply_selected())
+        self.assertEqual(app._on_mtl_all_script_apply_all(), 0)
+        self.assertEqual(saved_prov[0] + 1, app._xuat_revision)
+
+        # Full _publish_xuat also clears card, _mtl_drawer_cache, _mtl_all_results, and All Script scratchpad.
+        app._xuat_revision -= 1
+        app.xuat_entries = None
+        app._publish_xuat(new_snap)
+        self.assertEqual(g_card["scratchpad"].get("1.0", "end-1c"), "")
+        self.assertEqual(app._mtl_drawer_cache, {})
+        self.assertNotIn(ctx1, app._mtl_all_results)
+        self.assertEqual(app.txt_mtl_all_scratchpad.get("1.0", "end-1c"), "")
+
+        # 3. use_xuat_cache=False preserves non-XUAT behavior; toggling back to True immediately gates.
+        app.mtl_config.use_xuat_cache = False
+        with patch.object(misora, "translate_async", side_effect=lambda text, cfg, **kw:
+                          kw["out_queue"].put(("success", kw["metadata"], f"NoXuat:{text}"))):
+            app._dispatch_mtl_drawer_engine("Google", bypass_cache=True)
+            app._dispatch_mtl_all_box(1, app.current_doc.boxes[1], "Google", bypass_cache=True)
+            app._poll_mtl_drawer_queue()
+        self.assertEqual(xuat_cache.cached_external(app, "Google", h0, app.current_doc.boxes[0]), "NoXuat:空")
+        app._publish_xuat(None)
+        self.assertEqual(g_card["scratchpad"].get("1.0", "end-1c"), "NoXuat:空")
+        app.mtl_config.use_xuat_cache = True
+        self.assertIsNone(xuat_cache.cached_external(app, "Google", h0, app.current_doc.boxes[0]))
+        self.assertFalse(app._on_mtl_drawer_apply_engine("Google"))
+        app.mtl_config.use_xuat_cache = False
+        self.assertTrue(app._on_mtl_drawer_apply_engine("Google"))
+        self.assertEqual(app.current_doc.boxes[0].clean_text, "NoXuat:空")
+        self.assertEqual(app._on_mtl_all_script_apply_all(), 1)
+        self.assertEqual(app.current_doc.boxes[1].clean_text, "NoXuat:海")
+

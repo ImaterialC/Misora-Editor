@@ -1,0 +1,430 @@
+    def _request_current(self, meta):
+        path, doc_id, uid, src_hash, seq, _, source = meta
+        doc = self.app.current_doc
+        i = self.app.current_box_idx
+        if (not doc or id(doc) != doc_id or path != str(self.app.current_file_path or "")
+                or seq != self._req_seq or not 0 <= i < len(doc.boxes)):
+            return False
+        req_revs = _safe_inst_get(self, "_req_revs", None)
+        if isinstance(req_revs, dict) and seq in req_revs:
+            if req_revs[seq] != _safe_inst_get(self.app, "_mtl_provider_rev", 0):
+                self.lbl_status.config(text="Translation settings changed. Translate again.")
+                return False
+        box = doc.boxes[i]
+        if source and not source.current(self.app, box):
+            self.lbl_status.config(text="XUAT source changed. Translate again.")
+            return False
+        return _resolve_get_box_uid()(box) == uid and _resolve_hash_mtl_source()(box.clean_text) == src_hash
+
+    def _on_engine_change(self, _event=None):
+        self._req_seq += 1
+        self._cancel_active_requests()
+        self.app.mtl_config.active_engine = self.var_engine.get()
+        self.lbl_status.config(text=f"Active engine set to: {self.var_engine.get()}")
+
+    def refresh_box(self):
+        self._req_seq += 1
+        self._cancel_active_requests()
+        self._preview_source = None
+        self._preview_provider_rev = None
+        for lbl_val, btn_use in vars(self).get("_comp_widgets", {}).values():
+            try:
+                if btn_use.winfo_exists():
+                    btn_use.config(state="disabled")
+                if lbl_val.winfo_exists() and lbl_val.cget("text") == "Fetching...":
+                    lbl_val.config(text="Cancelled — refresh required")
+            except tk.TclError:
+                pass
+        if not self.winfo_exists():
+            return
+        doc = self.app.current_doc
+        if not doc or not doc.boxes:
+            self.lbl_box_info.config(text="Box 0 / 0")
+            self.lbl_speaker.config(text="Speaker: -")
+            self.txt_orig.config(state="normal")
+            self.txt_orig.delete("1.0", tk.END)
+            self.txt_orig.config(state="disabled")
+            return
+
+        b_idx = self.app.current_box_idx
+        b_idx = max(0, min(b_idx, len(doc.boxes) - 1))
+        box = doc.boxes[b_idx]
+
+        self.lbl_box_info.config(text=f"Box {b_idx + 1} / {len(doc.boxes)}")
+        self.lbl_speaker.config(text=f"Speaker: {box.speaker or '(None)'}")
+
+        self.txt_orig.config(state="normal")
+        self.txt_orig.delete("1.0", tk.END)
+        self.txt_orig.insert("1.0", box.clean_text)
+        self.txt_orig.config(state="disabled")
+
+        self.txt_trans.delete("1.0", tk.END)
+        self.txt_trans.insert("1.0", box.clean_text)
+        self.lbl_status.config(text=f"Loaded Box {b_idx + 1}")
+
+    def _on_prev(self):
+        self.app.on_prev_box()
+        self.refresh_box()
+
+    def _on_next(self):
+        self.app.on_next_box()
+        self.refresh_box()
+
+    def _on_translate(self):
+        doc = self.app.current_doc
+        if not doc or not doc.boxes:
+            return
+        b_idx = self.app.current_box_idx
+        if b_idx < 0 or b_idx >= len(doc.boxes):
+            return
+        box = doc.boxes[b_idx]
+        eng = self.var_engine.get()
+        raw_text = box.clean_text
+        text_to_tr = raw_text if eng == "ATLAS V14 (32-bit Bridge)" else raw_text.strip()
+        self.lbl_status.config(text=f"Translating via {eng}...")
+
+        b_uid = _resolve_get_box_uid()(box)
+        doc_id = id(doc)
+        file_p = str(self.app.current_file_path or "")
+        src_hash = _resolve_hash_mtl_source()(box.clean_text)
+        self._req_seq += 1
+        req_seq = self._req_seq
+        self._cancel_active_requests()
+        req_cancel = threading.Event()
+        self._req_cancel_event = req_cancel
+        vars(self).setdefault("_req_revs", {})[req_seq] = _safe_inst_get(self.app, "_mtl_provider_rev", 0)
+        cfg = MTLConfig.from_dict(self.app.mtl_config.to_dict())
+        cfg.active_engine = eng
+        plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
+
+        def proceed(sources):
+            if self.app.current_box_idx != b_idx or req_seq != self._req_seq:
+                return
+            source = sources.get(b_idx)
+            meta = (file_p, doc_id, b_uid, src_hash, req_seq, eng, source)
+            q = self.worker_queue
+
+            def on_success(res: str):
+                q.put(("translate_success", meta, res))
+
+            def on_error(err: str):
+                q.put(("translate_error", meta, str(err)))
+
+            def on_cancel():
+                q.put(("translate_cancelled", meta, "Cancelled"))
+
+            if source and source.row and source.row.value:
+                on_success(source.row.value)
+            elif source and source.match.rows:
+                on_error("No resolved XUAT translation")
+            elif eng == xuat_cache.ENGINE:
+                on_error("No match in XUAT Cache")
+            elif not raw_text.strip():
+                on_error("Empty dialogue")
+            else:
+                cfg.use_xuat_cache = False
+                _call_with_supported_kwargs(
+                    _resolve_translate_async(),
+                    text_to_tr,
+                    cfg,
+                    on_success=on_success,
+                    on_error=on_error,
+                    xuat_cache=None,
+                    cancel_event=req_cancel,
+                    plugin_runtime=plugin_runtime,
+                    on_cancel=on_cancel,
+                )
+            self._schedule_poll()
+
+        _prepare_sources(self, [b_idx], enabled=cfg.use_xuat_cache or eng == xuat_cache.ENGINE, proceed=proceed)
+
+    def _on_fetch_all(self):
+        doc = self.app.current_doc
+        if not doc or not doc.boxes:
+            return
+        b_idx = self.app.current_box_idx
+        if b_idx < 0 or b_idx >= len(doc.boxes):
+            return
+        box = doc.boxes[b_idx]
+        raw_text = box.clean_text
+        text_to_tr = raw_text.strip()
+        self._req_seq += 1
+        req_seq = self._req_seq
+        self._cancel_active_requests()
+        req_cancel = threading.Event()
+        self._req_cancel_event = req_cancel
+        vars(self).setdefault("_req_revs", {})[req_seq] = _safe_inst_get(self.app, "_mtl_provider_rev", 0)
+
+        def proceed(sources):
+            if self.app.current_box_idx != b_idx or req_seq != self._req_seq:
+                return
+            source = sources.get(b_idx)
+            self.lbl_status.config(text="Comparing translations…")
+            if self.comp_frame.winfo_manager() != "pack":
+                if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists() and self.lbl_status.winfo_manager() == "pack":
+                    self.comp_frame.pack(fill="x", padx=14, pady=4, before=self.lbl_status)
+                else:
+                    self.comp_frame.pack(fill="x", padx=14, pady=4)
+
+            for w in self.comp_frame.winfo_children():
+                w.destroy()
+
+            t = self.app.theme
+            b_uid = _resolve_get_box_uid()(box)
+            doc_id = id(doc)
+            file_p = str(self.app.current_file_path or "")
+            src_hash = _resolve_hash_mtl_source()(box.clean_text)
+            self._comp_widgets.clear()
+            self._comp_seq = req_seq
+            q = self.worker_queue
+            plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
+            base_cfg = self.app.mtl_config
+
+            def _is_offline_trusted(eng_id: str) -> bool:
+                if plugin_runtime is None:
+                    return False
+                try:
+                    plugin_runtime.require_consent(eng_id, base_cfg)
+                    return True
+                except Exception:
+                    return False
+
+            engines_to_query = ["Google", "DeepL", "Local / Sugoi", "LLM / OpenAI", "XUAT Cache"]
+            if _is_offline_trusted("Custom Offline HTTP"):
+                engines_to_query.insert(3, "Custom Offline HTTP")
+            if sys.platform == "win32" and _is_offline_trusted("ATLAS V14 (32-bit Bridge)"):
+                insert_idx = engines_to_query.index("LLM / OpenAI")
+                engines_to_query.insert(insert_idx, "ATLAS V14 (32-bit Bridge)")
+
+            for eng in engines_to_query:
+                row = tk.Frame(self.comp_frame, bg=t["bg_panel"])
+                row.pack(fill="x", pady=1)
+
+                lbl_name = tk.Label(row, text=f"[{eng}]:", font=("Segoe UI", 8, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], width=20, anchor="w")
+                lbl_name.pack(side="left")
+
+                lbl_val = tk.Label(row, text="Fetching...", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"], anchor="w")
+                lbl_val.pack(side="left", fill="x", expand=True)
+
+                btn_use = ttk.Button(row, text="Use", style="Small.TButton", width=4)
+                btn_use.pack(side="right")
+                btn_use.config(state="disabled")
+
+                self._comp_widgets[eng] = (lbl_val, btn_use)
+
+                cfg = MTLConfig.from_dict(base_cfg.to_dict())
+                cfg.active_engine = eng
+                decision = source if cfg.use_xuat_cache or eng == xuat_cache.ENGINE else None
+                meta = (file_p, doc_id, b_uid, src_hash, req_seq, eng, decision)
+                if decision and decision.match.rows:
+                    value = decision.row.value if decision.row else ""
+                    q.put(("fetch_all_result", meta, eng, bool(value), value or "Unresolved XUAT match"))
+                    continue
+                if eng == xuat_cache.ENGINE or not text_to_tr:
+                    q.put(("fetch_all_result", meta, eng, False, "No match" if eng == xuat_cache.ENGINE else "Empty dialogue"))
+                    continue
+                if plugin_runtime is not None and eng in OFFLINE_ENGINES and not _is_offline_trusted(eng):
+                    lbl_val.config(text="Disabled (consent required in MTL Settings)", fg=t["fg_muted"])
+                    continue
+
+                cfg.use_xuat_cache = False
+                token = vars(self.app).get("_xuat_index_cancel") if decision else None
+                eng_input = raw_text if eng == "ATLAS V14 (32-bit Bridge)" else text_to_tr
+
+                def worker(config=cfg, request_meta=meta, cancelled=token, req_ev=req_cancel, src_txt=eng_input):
+                    if req_ev.is_set() or (cancelled and cancelled.is_set()):
+                        q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
+                        return
+                    try:
+                        engine = _call_with_supported_kwargs(_resolve_mtl_engine(), config, plugin_runtime=plugin_runtime)
+                        res = _call_with_supported_kwargs(
+                            engine.translate,
+                            src_txt,
+                            config=config,
+                            xuat_cache=None,
+                            cancel_event=req_ev,
+                            plugin_runtime=plugin_runtime,
+                        )
+                        if req_ev.is_set() or (cancelled and cancelled.is_set()):
+                            q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
+                        else:
+                            q.put(("fetch_all_result", request_meta, config.active_engine, True, res))
+                    except RequestCancelledError:
+                        q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
+                    except Exception as exc:
+                        if req_ev.is_set() or (cancelled and cancelled.is_set()):
+                            q.put(("fetch_all_cancelled", request_meta, config.active_engine, "Cancelled — refresh required"))
+                        else:
+                            q.put(("fetch_all_result", request_meta, config.active_engine, False, str(exc)))
+
+                threading.Thread(target=worker, daemon=True).start()
+            self._schedule_poll()
+
+        _prepare_sources(self, [b_idx], enabled=True, proceed=proceed)
+
+    def _use_comp_text(self, text: str, meta):
+        if not self._request_current(meta):
+            return
+        self._preview_source = meta[6]
+        req_revs = _safe_inst_get(self, "_req_revs", None)
+        self._preview_provider_rev = req_revs.get(meta[4]) if isinstance(req_revs, dict) else _safe_inst_get(self.app, "_mtl_provider_rev", 0)
+        self.txt_trans.delete("1.0", tk.END)
+        self.txt_trans.insert("1.0", text)
+
+    def _on_apply(self) -> bool:
+        doc = self.app.current_doc
+        if not doc or not doc.boxes:
+            return False
+        b_idx = self.app.current_box_idx
+        if b_idx < 0 or b_idx >= len(doc.boxes):
+            return False
+        if self.app.is_box_locked(b_idx):
+            self.app.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
+            return False
+        prev_rev = _safe_inst_get(self, "_preview_provider_rev", None)
+        if prev_rev is not None and prev_rev != _safe_inst_get(self.app, "_mtl_provider_rev", 0):
+            self.lbl_status.config(text="Translation settings changed. Translate again before applying.")
+            return False
+
+        self.app._flush_quick_edit_session(sync_from_widget=False)
+        if self.app.current_doc is not doc or self.app.current_box_idx != b_idx:
+            return False
+        old_box = doc.boxes[b_idx]
+        if self._preview_source and not self._preview_source.current(self.app, old_box):
+            self.lbl_status.config(text="XUAT source changed. Translate again before applying.")
+            return False
+        new_text = self.txt_trans.get("1.0", "end-1c")
+        old_sp = old_box.speaker
+        old_tx = old_box.clean_text
+        box_uid = old_box.uid
+
+        try:
+            doc.inject_box(b_idx, old_sp, new_text)
+        except Exception as e:
+            self.app.logger.exception(f"Failed to apply translation to box {b_idx}:", e)
+            self.app.set_status(f"Error applying translation to Box #{b_idx + 1}: {e}", is_error=True)
+            return False
+
+        self.app.undo_journal.record(
+            BoxEditDelta(
+                box_index=b_idx,
+                old_speaker=old_sp,
+                new_speaker=old_sp,
+                old_text=old_tx,
+                new_text=new_text,
+                file_path=str(self.app.current_file_path) if self.app.current_file_path else "",
+                box_uid=box_uid,
+                source="mtl",
+            )
+        )
+        self.app._modified_boxes.add(b_idx)
+        self.app._mark_document_dirty(self.app.current_file_path)
+        self.app._dirty_state_changed()
+        self.app._update_views()
+        self.app.show_toast(f"✓ Applied translation to Box {b_idx + 1}")
+        return True
+
+    def _on_apply_and_next(self):
+        if self._on_apply():
+            self._on_next()
+
+    def _on_copy(self):
+        t = self.txt_trans.get("1.0", tk.END).strip()
+        if t:
+            self.clipboard_clear()
+            self.clipboard_append(t)
+            self.app.show_toast("📋 Copied translation to clipboard")
+
+
+
+
+class BatchTranslateDialog(tk.Toplevel):
+    """Dialog for automated batch translation of an entire story bundle."""
+    def __init__(self, parent: "MisoraApp"):
+        super().__init__(parent)
+        self.app = parent
+        self.title("Batch Translate Story")
+        self.geometry("560x420")
+        self.minsize(500, 380)
+        self.transient(parent)
+        self.grab_set()
+
+        t = self.app.theme
+        self.configure(bg=t["bg_panel"])
+        apply_window_icon(self)
+
+        fg_panel = best_contrast_fg(t["bg_panel"])
+
+        self._cache_skipped = self._cache_stale = self._cache_fallbacks = 0
+        self._cancelled = False
+        self._is_running = False
+        self._batch_open: bool = False
+        self._close_requested: bool = False
+        self._poll_job: Optional[str] = None
+        self._target_doc: Optional[Any] = None
+        self._target_doc_id: Optional[int] = None
+        self._target_file_path: Optional[Union[str, Path]] = None
+        self._target_norm_path: str = ""
+        self._applied_count: int = 0
+        self._aborted_doc_mismatch: bool = False
+        self.worker_queue: queue.Queue = queue.Queue()
+
+        content = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
+        content.pack(fill="both", expand=True)
+
+        tk.Label(content, text="Batch Translation", font=("Segoe UI", 12, "bold"), bg=t["bg_panel"], fg=t["misora_pink"]).pack(anchor="w", pady=(0, 6))
+
+        # Engine
+        r_eng = tk.Frame(content, bg=t["bg_panel"])
+        r_eng.pack(fill="x", pady=4)
+        tk.Label(r_eng, text="Translation Engine:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=fg_panel, width=18, anchor="w").pack(side="left")
+        self.var_engine = tk.StringVar(master=self, value=self.app.mtl_config.active_engine)
+        cb_eng = ttk.Combobox(r_eng, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", width=25)
+        cb_eng.pack(side="left")
+
+        # Scope
+        sec_scope = tk.LabelFrame(content, text="Scope & Filter", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], padx=10, pady=6)
+        sec_scope.pack(fill="x", pady=6)
+
+        self.var_scope = tk.StringVar(master=self, value="untranslated")
+        tk.Radiobutton(sec_scope, text="Untranslated Only (Contains Japanese characters)", variable=self.var_scope, value="untranslated", bg=t["bg_panel"], fg=fg_panel, selectcolor=t["bg_dark"]).pack(anchor="w")
+        tk.Radiobutton(sec_scope, text="All Boxes in Story", variable=self.var_scope, value="all", bg=t["bg_panel"], fg=fg_panel, selectcolor=t["bg_dark"]).pack(anchor="w")
+        tk.Radiobutton(sec_scope, text=f"From Current Box ({self.app.current_box_idx + 1}) to End", variable=self.var_scope, value="from_current", bg=t["bg_panel"], fg=fg_panel, selectcolor=t["bg_dark"]).pack(anchor="w")
+
+        # Rate Limit Delay
+        r_del = tk.Frame(content, bg=t["bg_panel"])
+        r_del.pack(fill="x", pady=4)
+        tk.Label(r_del, text="Delay between requests (sec):", bg=t["bg_panel"], fg=fg_panel).pack(side="left")
+        self.var_delay = tk.DoubleVar(master=self, value=0.3)
+        sp_del = ttk.Spinbox(r_del, from_=0.0, to=5.0, increment=0.1, textvariable=self.var_delay, width=6)
+        sp_del.pack(side="left", padx=6)
+
+        # Progress bar
+        self.progress = ttk.Progressbar(content, orient="horizontal", mode="determinate")
+        self.progress.pack(fill="x", pady=(12, 4))
+
+        self.lbl_status = tk.Label(content, text="Ready to start batch translation.", font=("Segoe UI", 9), bg=t["bg_panel"], fg=t["fg_muted"], anchor="w")
+        self.lbl_status.pack(fill="x", pady=2)
+
+        # Bottom Buttons
+        btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
+        btn_bar.pack(fill="x", side="bottom")
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<Escape>", lambda _e=None: self._on_close())
+
+        self.btn_close = ttk.Button(btn_bar, text="Close", style="TButton", command=self._on_close)
+        self.btn_close.pack(side="right", padx=4)
+
+        self.btn_start = ttk.Button(btn_bar, text="Start Batch", style="Pink.TButton", command=self._start_batch)
+        self.btn_start.pack(side="right", padx=4)
+
+    def _end_undo_batch(self) -> None:
+        """Close open undo batch strictly once on the UI main thread (BUG-14)."""
+        if getattr(self, "_batch_open", False):
+            self._batch_open = False
+            try:
+                self.app.undo_journal.end_batch()
+            except Exception as exc:
+                self.app.logger.warning("MTL", f"end_batch error: {exc}")
+
