@@ -75,12 +75,14 @@ from ui.geometry import (
 )
 from ui.theme_utils import (
     HEX_COLOR_RE,
+    SEARCH_HIT_PALETTE,
     THEME_PRESETS,
     wcag_relative_luminance,
     wcag_contrast_ratio,
     best_contrast_fg,
     _ensure_wcag_fg,
     _wcag_muted_fg,
+    get_search_hit_palette,
 )
 from ui.widgets import (
     ToolTip,
@@ -753,6 +755,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._result_line_map: Dict[int, Tuple[str, Any]] = {}
         self._result_idx_to_line: Dict[int, int] = {}
         self._selected_result_idx: Optional[int] = None
+        self._search_highlights_active: bool = True
 
         # Background MTL worker queue and request sequencing (Rule 15 / BUG-27)
         self._mtl_queue: queue.Queue = queue.Queue()
@@ -2422,16 +2425,21 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             foreground=ov_fg,
             underline=True,
         )
+        sh = get_search_hit_palette(t)
         widget.tag_configure(
             "search_hit",
-            background=t["highlight_bg"],
-            foreground=hl_fg,
+            background=sh["bg"],
+            foreground=sh["fg"],
             underline=True,
         )
         self._sweep_cstyle_tags(widget)
         widget.tag_raise("line_overflow")
         widget.tag_raise("ngui_tag")
         widget.tag_raise("search_hit")
+        try:
+            widget.tag_raise("sel")
+        except tk.TclError:
+            pass
 
     # -------------------------------------------------------------------------
     # Native Windows Drag & Drop — Crash-Safe Single-HWND Subclassing (#1)
@@ -3879,6 +3887,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.txt_dialogue.tag_add("ngui_tag", f"1.0 + {m.start()}c", f"1.0 + {m.end()}c")
         self._apply_overflow_highlights(self.txt_dialogue)
         self.txt_dialogue.tag_raise("search_hit")
+        try:
+            self.txt_dialogue.tag_raise("sel")
+        except tk.TclError:
+            pass
 
         self.txt_continuous.tag_remove("ngui_tag", "1.0", tk.END)
         if not self.current_doc or not self.current_doc.boxes:
@@ -3900,6 +3912,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         )
         self.txt_continuous.tag_raise("ngui_tag")
         self.txt_continuous.tag_raise("search_hit")
+        try:
+            self.txt_continuous.tag_raise("sel")
+        except tk.TclError:
+            pass
 
     def _sync_gd_scroll_bounds(self, _event: Optional[tk.Event] = None) -> None:
         """Keep Game Display canvas width matched to viewport and clamp scrollregion."""
@@ -7383,6 +7399,36 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
 
 
+    def on_clear_search_highlights(self, *, silent: bool = False) -> None:
+        """Clear editor `search_hit` presentation tags without mutating results, text, dirty state, or Undo."""
+        self._search_highlights_active = False
+        for attr in ("txt_dialogue", "txt_continuous", "txt_box0_summary", "txt_all_script"):
+            w = getattr(self, attr, None)
+            if w is not None:
+                try:
+                    if not hasattr(w, "winfo_exists") or w.winfo_exists():
+                        w.tag_remove("search_hit", "1.0", tk.END)
+                except Exception:
+                    pass
+        seen_cards = set()
+        for seq_cards in (
+            getattr(self, "_as_visible_cards", {}).values(),
+            getattr(self, "_as_card_pool", ()),
+        ):
+            for card in list(seq_cards):
+                if card is None or id(card) in seen_cards:
+                    continue
+                seen_cards.add(id(card))
+                body = getattr(card, "txt_body", None)
+                if body is not None:
+                    try:
+                        if not hasattr(body, "winfo_exists") or body.winfo_exists():
+                            body.tag_remove("search_hit", "1.0", tk.END)
+                    except Exception:
+                        pass
+        if not silent and hasattr(self, "show_toast"):
+            self.show_toast("Cleared search highlights (results preserved)")
+
     def _highlight_dialogue_matches(self, explicit_span: Optional[Tuple[int, int]] = None) -> None:
         """Highlight active search keyword spans inside the single-box dialogue editor."""
         if self.var_preview_compiled.get():
@@ -7398,6 +7444,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.txt_dialogue.tag_add("search_hit", start_idx, end_idx)
                 self.txt_dialogue.see(start_idx)
                 return
+
+        if not getattr(self, "_search_highlights_active", True):
+            return
 
         if not self.active_search_options or not self.active_search_options.query.strip():
             return
@@ -11637,7 +11686,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     # -------------------------------------------------------------------------
     def _switch_dock_tab(self, tab_name: str) -> None:
         """Switch left dock between Search Results and Opened Files."""
+        prev_tab = getattr(self, "_left_dock_tab", "search")
         self._left_dock_tab = tab_name
+        if prev_tab == "search" and tab_name != "search":
+            clear_hl = getattr(self, "on_clear_search_highlights", None)
+            if callable(clear_hl):
+                clear_hl(silent=True)
         t = self.theme
         active_fg = best_contrast_fg(t["misora_pink"])
         normal_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
@@ -12433,7 +12487,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         elif all_eng is not None:
             from ui.xuat_cache import all_result_valid, external_gated, lookup, usable
             ctx_key = self._mtl_all_ctx_key(_get_box_uid(old_box), all_eng)
-            if external_gated(self) and not all_result_valid(self, old_box, ctx_key, allow_untracked=True):
+            if external_gated(self) and not all_result_valid(
+                self,
+                old_box,
+                ctx_key,
+                allow_untracked=True,
+                allow_manual_override=True,
+            ):
                 if not usable(self):
                     self.show_toast("Refresh XUAT Cache before applying external translation.")
                 elif lookup(self, old_box).rows:
@@ -12484,6 +12544,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.show_toast("Open a story document to translate.")
             return
         eng = self.var_mtl_all_engine.get()
+
+        if eng != "XUAT Cache":
+            from ui.mixins.mtl_drawer import _check_offline_engine_readiness, _engine_display_label
+
+            readiness = _check_offline_engine_readiness(self, eng)
+            if readiness is not None:
+                short_st, detail = readiness
+                if hasattr(self, "show_toast"):
+                    self.show_toast(f"{_engine_display_label(eng)}: {short_st} — configure and save in MTL Settings.")
+                if hasattr(self, "lbl_status") and hasattr(self.lbl_status, "winfo_exists") and self.lbl_status.winfo_exists():
+                    self.lbl_status.config(text=detail)
+                return
 
         if verified_misses is None and (eng == "XUAT Cache" or self.mtl_config.use_xuat_cache):
             from ui.xuat_cache import refresh
@@ -13737,9 +13809,34 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     latest_applied = True
                     # Report all enabled categories before legacy Import receives game only.
                     if snapshot is not None:
+                        logger = vars(self).get("logger") if hasattr(self, "__dict__") else getattr(self, "logger", None)
+                        if logger is not None:
+                            total_fail = snapshot.total_failure_count() if hasattr(snapshot, "total_failure_count") else 0
+                            if not snapshot.complete or total_fail > 0:
+                                logger.warning(
+                                    "XUAT Index",
+                                    f"XUAT scan incomplete ({total_fail} failure(s)): {snapshot.problem}",
+                                )
+                                for diag_line in snapshot.diagnostic_lines(max_items=20):
+                                    logger.warning("XUAT Index", f"  {diag_line}")
+                            excluded_rows = [
+                                (cat_name, ex_path)
+                                for cat_name, idx in snapshot.enabled.items()
+                                for ex_path in getattr(idx, "excluded_paths", ())
+                            ]
+                            if excluded_rows:
+                                logger.info(
+                                    "XUAT Index",
+                                    f"XUAT excluded {len(excluded_rows)} path(s): "
+                                    + ", ".join(f"[{c}] {p}" for c, p in excluded_rows[:10]),
+                                )
                         if mgr is not None:
-                            report = mgr.complete if snapshot.complete else mgr.fail
-                            report("reload_xuat", seq, snapshot.summary())
+                            if snapshot.complete:
+                                mgr.complete("reload_xuat", seq, snapshot.summary())
+                            else:
+                                first_diag = snapshot.first_failure_summary() if hasattr(snapshot, "first_failure_summary") else ""
+                                fail_msg = f"{snapshot.summary()} — {first_diag}" if first_diag else snapshot.summary()
+                                mgr.fail("reload_xuat", seq, fail_msg)
                     elif mgr is not None:
                         n_indexed = len(getattr(payload, "files_indexed", ())) if payload is not None else 0
                         n_scanned = getattr(payload, "files_scanned", n_indexed) if payload is not None else 0

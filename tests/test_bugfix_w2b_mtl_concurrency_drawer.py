@@ -497,6 +497,41 @@ class TestBugfixW2BMTLConcurrencyDrawer(unittest.TestCase):
         self.assertEqual(message[0], "error")
         self.assertIn("patched async crash", message[2])
 
+    def test_12_per_engine_refresh_isolation_and_header_pack_order(self):
+        import ast
+
+        # Per-engine refresh bypasses _refresh_xuat_index_async and leaves sibling cards untouched.
+        dispatched = []
+        app = SimpleNamespace(
+            _dispatch_mtl_drawer_engine=lambda eng, bypass_cache=False, bypass_xuat_gate=False: dispatched.append(
+                (eng, bypass_cache, bypass_xuat_gate)
+            ),
+            _refresh_xuat_index_async=Mock(side_effect=AssertionError("must not rescan XUAT")),
+            _mtl_drawer_cards={"DeepL": {"provider_text": "keep", "lbl_status": _FakeLabel()}},
+        )
+        MtlDrawerMixin._on_mtl_drawer_refresh_engine(app, "Google")
+        self.assertEqual(dispatched, [("Google", True, True)])
+        self.assertEqual(app._mtl_drawer_cards["DeepL"]["provider_text"], "keep")
+        app._refresh_xuat_index_async.assert_not_called()
+
+        # Verify card header pack order (btn_refresh/btn_globe right-packed before lbl_status width=1)
+        # and dedicated _mtl_refresh_bar row in ui/mixins/mtl_drawer.py.
+        src = (Path(__file__).resolve().parents[1] / "ui" / "mixins" / "mtl_drawer.py").read_text(encoding="utf-8")
+        self.assertIn("self._mtl_refresh_bar = refresh_bar", src)
+        tree = ast.parse(src)
+        rebuild_src = next(
+            ast.get_source_segment(src, n)
+            for n in ast.walk(tree)
+            if isinstance(n, ast.FunctionDef) and n.name == "_rebuild_mtl_drawer_cards"
+        )
+        pos_refresh = rebuild_src.find("btn_refresh.pack(")
+        pos_globe = rebuild_src.find("btn_globe.pack(")
+        pos_status = rebuild_src.find("lbl_status.pack(")
+        self.assertGreater(pos_refresh, 0)
+        self.assertGreater(pos_globe, pos_refresh)
+        self.assertGreater(pos_status, pos_globe)
+        self.assertIn("width=1", rebuild_src)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

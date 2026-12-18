@@ -240,6 +240,7 @@ class SearchReplaceMixin:
             include_text=self.var_inc_text.get()
         )
         self.active_search_options = opts
+        self._search_highlights_active = True
 
         scope = self.scope_var.get()
         target_paths: List[Path] = []
@@ -735,6 +736,7 @@ class SearchReplaceMixin:
         if not jump:
             return
 
+        self._search_highlights_active = True
         self._flush_quick_edit_session()
         if self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
@@ -815,8 +817,12 @@ class SearchReplaceMixin:
         self._is_searching = False
         self.active_search_options = None
         self._reset_search_results_state()
-        self.txt_dialogue.tag_remove("search_hit", "1.0", tk.END)
-        self.txt_continuous.tag_remove("search_hit", "1.0", tk.END)
+        clear_hl = getattr(self, "on_clear_search_highlights", None)
+        if callable(clear_hl):
+            clear_hl(silent=True)
+        else:
+            self.txt_dialogue.tag_remove("search_hit", "1.0", tk.END)
+            self.txt_continuous.tag_remove("search_hit", "1.0", tk.END)
         if hasattr(self, "_highlight_continuous_matches"):
             self._highlight_continuous_matches()
         self.lbl_results_title.config(text="Search Results (0 matches)")

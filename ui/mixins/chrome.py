@@ -283,6 +283,7 @@ class ChromeMixin:
         self.edit_menu.add_command(label="Find...", command=self.on_show_find, accelerator="Ctrl+F")
         self.edit_menu.add_command(label="Find in Files...", command=self.on_show_find_in_files, accelerator="Ctrl+Shift+F")
         self.edit_menu.add_command(label="Replace...", command=self.on_show_replace, accelerator="Ctrl+H")
+        self.edit_menu.add_command(label="Clear Search Highlights", command=self.on_clear_search_highlights)
         self.edit_menu.add_command(label="Clear Search Results", command=self.on_clear_search)
         self.edit_menu.add_separator()
         self.edit_menu.add_command(label="Previous Box", command=self.on_prev_box, accelerator="Alt+Left")
@@ -718,6 +719,9 @@ class ChromeMixin:
         if hasattr(self, "search_frame"):
             self.search_frame.pack_forget()
             self._search_bar_visible = False
+            clear_hl = getattr(self, "on_clear_search_highlights", None)
+            if callable(clear_hl):
+                clear_hl(silent=True)
             continuous = bool(
                 getattr(self, "var_continuous_view", None)
                 and self.var_continuous_view.get()

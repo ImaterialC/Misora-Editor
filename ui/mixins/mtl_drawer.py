@@ -57,6 +57,75 @@ def _destroy_mtl_drawer_child(widget: tk.Widget) -> None:
     tk.BaseWidget.destroy(widget)
 
 
+_MTL_ENGINE_DISPLAY_LABELS: Dict[str, str] = {
+    "ATLAS V14 (32-bit Bridge)": "ATLAS V14",
+}
+
+
+def _engine_display_label(engine_name: str) -> str:
+    return _MTL_ENGINE_DISPLAY_LABELS.get(engine_name, engine_name)
+
+
+def _set_card_status(card: Optional[Dict[str, Any]], text: str, tooltip: Optional[str] = None) -> None:
+    if not isinstance(card, dict):
+        return
+    lbl = card.get("lbl_status")
+    if lbl is not None and lbl.winfo_exists():
+        lbl.config(text=text)
+    tip = card.get("status_tooltip")
+    if tip is not None and hasattr(tip, "set_text"):
+        tip.set_text(tooltip if tooltip is not None else text)
+
+
+def _check_offline_engine_readiness(app: Any, engine_name: str) -> Optional[Tuple[str, str]]:
+    """Fail closed when an offline engine lacks saved paths/URL or S1 consent."""
+    from core.mtl_plugins import OFFLINE_ENGINES
+
+    if engine_name not in OFFLINE_ENGINES:
+        return None
+    runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
+    cfg = _safe_inst_get(app, "mtl_config", None)
+    if runtime is None or cfg is None:
+        return (
+            "Consent required",
+            f"{_engine_display_label(engine_name)} requires active runtime and saved user consent "
+            f"(configure and save in MTL Settings).",
+        )
+    try:
+        runtime.require_consent(engine_name, cfg)
+        return None
+    except ValueError as exc:
+        detail = str(exc)
+        if engine_name == "ATLAS V14 (32-bit Bridge)":
+            py32 = (getattr(cfg, "atlas_python32_path", "") or "").strip()
+            dll_dir = (getattr(cfg, "atlas_dll_dir", "") or "").strip()
+            if not py32 or not dll_dir:
+                return (
+                    "Not configured",
+                    "ATLAS V14 paths are not set. Configure 32-bit Python & ATLAS directory "
+                    "and save user consent in MTL Settings.",
+                )
+        elif engine_name == "Local / Sugoi":
+            if not (getattr(cfg, "local_mtl_url", "") or "").strip():
+                return ("Not configured", "Local / Sugoi URL is not set. Configure and save in MTL Settings.")
+        elif engine_name == "Custom Offline HTTP":
+            if not (getattr(cfg, "custom_offline_http_url", "") or "").strip():
+                return ("Not configured", "Custom Offline HTTP URL is not set. Configure and save in MTL Settings.")
+        return ("Consent required", detail)
+
+
+def _format_card_error(error_text: str) -> Tuple[str, str]:
+    """Return compact (short_status, full_tooltip) for an engine card error."""
+    raw = str(error_text or "Translation failed").strip()
+    low = raw.lower()
+    if "requires saved user consent" in low or "saved user consent" in low:
+        return ("Consent required", raw)
+    if "not configured" in low or "not set" in low:
+        return ("Not configured", raw)
+    short = raw if len(raw) <= 28 else raw[:27] + "…"
+    return (f"Error: {short}", raw)
+
+
 class MtlDrawerMixin:
     """Docked MTL Drawer presentation and UI-thread queue behavior."""
 
@@ -88,9 +157,9 @@ class MtlDrawerMixin:
         _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
         t = self.theme
 
-        # Top controls: Mode selector + Refresh All
+        # Top controls: Mode selector (row 1) + dedicated Refresh All bar (row 2, Dialogue-only)
         hdr = self._tag_role(tk.Frame(parent, bg=t["bg_panel"]), "panel")
-        hdr.pack(fill="x", padx=6, pady=(2, 4))
+        hdr.pack(fill="x", padx=6, pady=(2, 2))
 
         self.btn_mtl_mode_dialogue = ttk.Button(
             hdr,
@@ -110,9 +179,13 @@ class MtlDrawerMixin:
         self.btn_mtl_mode_all_script.pack(side="left", padx=(0, 4))
         _legacy_create_tooltip(self.btn_mtl_mode_all_script, "All Script batch MTL (2-widget list + scratchpad)")
 
+        refresh_bar = self._tag_role(tk.Frame(parent, bg=t["bg_panel"]), "panel")
+        refresh_bar.pack(fill="x", padx=6, pady=(0, 4))
+        self._mtl_refresh_bar = refresh_bar
+
         self.ico_refresh = self.get_icon("refresh", (14, 14))
         self.btn_mtl_refresh_all = ttk.Button(
-            hdr,
+            refresh_bar,
             text="Refresh All" if self.ico_refresh else "↻ Refresh All",
             image=self.ico_refresh,
             compound="left" if self.ico_refresh else "none",
@@ -170,7 +243,12 @@ class MtlDrawerMixin:
         )
         self._mtl_drawer_canvas.bind(
             "<Configure>",
-            lambda e: self._mtl_drawer_canvas.itemconfigure(win_id, width=max(220, e.width)),
+            lambda e: (
+                self._mtl_drawer_canvas.itemconfigure(win_id, width=max(180, e.width)),
+                self.lbl_mtl_source_preview.configure(wraplength=max(160, e.width - 12))
+                if hasattr(self, "lbl_mtl_source_preview") and self.lbl_mtl_source_preview.winfo_exists()
+                else None,
+            ),
         )
 
         self._build_mtl_all_script_pane(parent)
@@ -228,7 +306,7 @@ class MtlDrawerMixin:
         self.btn_mtl_all_apply_sel = ttk.Button(
             act_bar,
             text="← Apply Selected",
-            style="TButton",
+            style="Small.TButton",
             command=self._on_mtl_all_script_apply_selected,
         )
         self.btn_mtl_all_apply_sel.pack(side="left", padx=(0, 3))
@@ -362,7 +440,7 @@ class MtlDrawerMixin:
                 self.btn_mtl_mode_all_script.configure(style="Pink.TButton")
             if hasattr(self, "btn_mtl_refresh_all") and self._is_widget_packed(self.btn_mtl_refresh_all):
                 self.btn_mtl_refresh_all.pack_forget()
-            for w_name in ("_mtl_dialogue_ctx_bar", "_mtl_dialogue_wrap"):
+            for w_name in ("_mtl_refresh_bar", "_mtl_dialogue_ctx_bar", "_mtl_dialogue_wrap"):
                 w = getattr(self, w_name, None)
                 if w is not None and w.winfo_exists() and self._is_widget_packed(w):
                     w.pack_forget()
@@ -389,6 +467,11 @@ class MtlDrawerMixin:
         if hasattr(self, "mtl_all_script_frame") and self.mtl_all_script_frame.winfo_exists():
             if self._is_widget_packed(self.mtl_all_script_frame):
                 self.mtl_all_script_frame.pack_forget()
+        if hasattr(self, "_mtl_refresh_bar") and not self._is_widget_packed(self._mtl_refresh_bar):
+            if hasattr(self, "_mtl_dialogue_ctx_bar") and self._is_widget_packed(self._mtl_dialogue_ctx_bar):
+                self._mtl_refresh_bar.pack(fill="x", padx=6, pady=(0, 4), before=self._mtl_dialogue_ctx_bar)
+            else:
+                self._mtl_refresh_bar.pack(fill="x", padx=6, pady=(0, 4))
         if hasattr(self, "btn_mtl_refresh_all") and not self._is_widget_packed(self.btn_mtl_refresh_all):
             self.btn_mtl_refresh_all.pack(side="right")
         if hasattr(self, "_mtl_dialogue_ctx_bar") and not self._is_widget_packed(self._mtl_dialogue_ctx_bar):
@@ -466,24 +549,12 @@ class MtlDrawerMixin:
                 width=3,
                 command=lambda e=eng: self._on_mtl_drawer_apply_engine(e),
             )
-            btn_apply.pack(side="left", padx=(0, 6))
-            _legacy_create_tooltip(btn_apply, f"Apply {eng} translation to active box (preserves whitespace)")
+            btn_apply.pack(side="left", padx=(0, 4))
+            display_eng = _engine_display_label(eng)
+            _legacy_create_tooltip(btn_apply, f"Apply {display_eng} translation to active box (preserves whitespace)")
 
-            lbl_engine = self._tag_role(
-                tk.Label(card_hdr, text=eng, bg=t["bg_panel"], fg=t["misora_pink"], anchor="w"),
-                "label_accent",
-            )
-            lbl_engine.pack(side="left")
-
-            if eng == xuat_cache.ENGINE:
-                controls = xuat_cache.build_header(self, card, card_hdr)
-            else:
-                lbl_status = self._tag_role(
-                    tk.Label(card_hdr, text="Ready", bg=t["bg_panel"], fg=t["fg_muted"], anchor="w"),
-                    "label_muted",
-                )
-                lbl_status.pack(side="left", padx=(6, 4), fill="x", expand=True)
-
+            btn_globe = None
+            if eng != xuat_cache.ENGINE:
                 ico_ref = getattr(self, "ico_refresh", None)
                 btn_refresh = ttk.Button(
                     card_hdr,
@@ -495,21 +566,41 @@ class MtlDrawerMixin:
                     command=lambda e=eng: self._on_mtl_drawer_refresh_engine(e),
                 )
                 btn_refresh.pack(side="right", padx=(2, 0))
-                _legacy_create_tooltip(btn_refresh, f"Refresh {eng} (bypass session cache)")
+                _legacy_create_tooltip(btn_refresh, f"Refresh {display_eng} directly")
 
-                controls = {"lbl_status": lbl_status, "btn_refresh": btn_refresh}
+                if eng in self._MTL_GLOBE_URLS:
+                    btn_globe = ttk.Button(
+                        card_hdr,
+                        text="🌐",
+                        style="Small.TButton",
+                        width=3,
+                        command=lambda e=eng: self._on_mtl_globe_open(e),
+                    )
+                    btn_globe.pack(side="right", padx=(2, 2))
+                    _legacy_create_tooltip(btn_globe, f"Copy active box text & open {display_eng} web translator")
 
-            btn_globe = None
-            if eng in self._MTL_GLOBE_URLS:
-                btn_globe = ttk.Button(
-                    card_hdr,
-                    text="🌐",
-                    style="Small.TButton",
-                    width=3,
-                    command=lambda e=eng: self._on_mtl_globe_open(e),
+            lbl_engine = self._tag_role(
+                tk.Label(card_hdr, text=display_eng, bg=t["bg_panel"], fg=t["misora_pink"], anchor="w"),
+                "label_accent",
+            )
+            lbl_engine.pack(side="left", padx=(0, 4))
+            if display_eng != eng:
+                _legacy_create_tooltip(lbl_engine, eng)
+
+            if eng == xuat_cache.ENGINE:
+                controls = xuat_cache.build_header(self, card, card_hdr)
+            else:
+                lbl_status = self._tag_role(
+                    tk.Label(card_hdr, text="Ready", width=1, bg=t["bg_panel"], fg=t["fg_muted"], anchor="w"),
+                    "label_muted",
                 )
-                btn_globe.pack(side="right", padx=(2, 2))
-                _legacy_create_tooltip(btn_globe, f"Copy active box text & open {eng} web translator")
+                lbl_status.pack(side="left", padx=(4, 4), fill="x", expand=True)
+                status_tooltip = _legacy_create_tooltip(lbl_status, "Ready", delay_ms=350)
+                controls = {
+                    "lbl_status": lbl_status,
+                    "btn_refresh": btn_refresh,
+                    "status_tooltip": status_tooltip,
+                }
 
             scratch = self._tag_role(
                 tk.Text(
@@ -631,8 +722,7 @@ class MtlDrawerMixin:
                     card["provider_text"] = None
                     card["provenance"] = None
                     card["stale"] = False
-                    if card["lbl_status"].winfo_exists():
-                        card["lbl_status"].config(text="Ready")
+                    _set_card_status(card, "Ready")
             return
 
         b_idx, box = active
@@ -677,14 +767,12 @@ class MtlDrawerMixin:
                     else ("ungated",)
                 )
                 card["stale"] = False
-                if lbl.winfo_exists():
-                    lbl.config(text="Cached")
+                _set_card_status(card, "Cached")
             else:
                 card["provider_text"] = None
                 card["provenance"] = None
                 card["stale"] = False
-                if lbl.winfo_exists():
-                    lbl.config(text="Ready")
+                _set_card_status(card, "Ready")
             w.edit_reset()
 
     def _mtl_drawer_cache_put(self, engine_name: str, src_hash: str, result: str) -> None:
@@ -740,10 +828,18 @@ class MtlDrawerMixin:
             xuat_cache.refresh_engines(self, requested, bypass_cache=False)
 
     def _on_mtl_drawer_refresh_engine(self, engine_name: str) -> None:
-        """Per-card Refresh: bypasses session cache for the specified engine."""
-        xuat_cache.refresh_engines(self, [engine_name], bypass_cache=True)
+        """Per-card Refresh: isolated single-engine refresh without triggering XUAT rescan."""
+        if engine_name == xuat_cache.ENGINE:
+            xuat_cache.refresh_dialogue(self)
+            return
+        self._dispatch_mtl_drawer_engine(engine_name, bypass_cache=True, bypass_xuat_gate=True)
 
-    def _dispatch_mtl_drawer_engine(self, engine_name: str, bypass_cache: bool = False) -> None:
+    def _dispatch_mtl_drawer_engine(
+        self,
+        engine_name: str,
+        bypass_cache: bool = False,
+        bypass_xuat_gate: bool = False,
+    ) -> None:
         _legacy_mtl_config = resolve_legacy_symbol("MTLConfig", MTLConfig)
         _legacy_translate_async = resolve_legacy_callable("translate_async", translate_async)
         _legacy_get_box_uid = resolve_legacy_callable("_get_box_uid", _fallback_get_box_uid)
@@ -764,6 +860,18 @@ class MtlDrawerMixin:
         src_hash = _legacy_hash_mtl_source(orig_text)
         card = self._mtl_drawer_cards.get(engine_name)
 
+        readiness = _check_offline_engine_readiness(self, engine_name)
+        if readiness is not None:
+            short_st, detail = readiness
+            if card:
+                card["provider_text"] = None
+                card["provenance"] = None
+                card["stale"] = False
+                _set_card_status(card, short_st, detail)
+            if bypass_cache:
+                self.show_toast(f"{_engine_display_label(engine_name)}: {short_st} — configure and save in MTL Settings.")
+            return
+
         cached_val = None if bypass_cache else xuat_cache.cached_external(self, engine_name, src_hash, box)
         if cached_val is not None:
             if card:
@@ -778,12 +886,10 @@ class MtlDrawerMixin:
                     else ("ungated",)
                 )
                 card["stale"] = False
-                if card["lbl_status"].winfo_exists():
-                    card["lbl_status"].config(text="Cached")
+                _set_card_status(card, "Cached")
             return
 
-        if card and card["lbl_status"].winfo_exists():
-            card["lbl_status"].config(text="Translating...")
+        _set_card_status(card, "Translating...")
 
         self._mtl_drawer_req_seq += 1
         req_seq = self._mtl_drawer_req_seq
@@ -808,10 +914,11 @@ class MtlDrawerMixin:
         cfg.use_xuat_cache = engine_name == "XUAT Cache"
         cfg.protect_tags = True
 
+        b_uid = _legacy_get_box_uid(box)
         req_meta = (
             str(self.current_file_path or ""),
             id(self.current_doc),
-            _legacy_get_box_uid(box),
+            b_uid,
             src_hash,
             req_seq,
             engine_name,
@@ -819,11 +926,17 @@ class MtlDrawerMixin:
 
         if xuat_cache.external_gated(self):
             miss_decision = xuat_cache.external_miss_decision(self, box)
-            if miss_decision is None:
-                if card and card["lbl_status"].winfo_exists():
-                    card["lbl_status"].config(text="Refresh required")
+            if miss_decision is not None:
+                req_meta += ("dialogue", None, self._xuat_index_seq, miss_decision)
+            elif bypass_xuat_gate:
+                override_prov = xuat_cache.make_manual_override_provenance(self, box)
+                if override_prov is None:
+                    _set_card_status(card, "Refresh required", "Refresh XUAT Cache before translating.")
+                    return
+                req_meta += ("dialogue", None, None, override_prov)
+            else:
+                _set_card_status(card, "Refresh required", "Refresh XUAT Cache before translating.")
                 return
-            req_meta += ("dialogue", None, self._xuat_index_seq, miss_decision)
         self._mtl_single_pending += 1
         _call_with_supported_kwargs(
             _legacy_translate_async,
@@ -920,8 +1033,23 @@ class MtlDrawerMixin:
                         continue
 
                 gated = xuat_cache.external_gated(self)
-                if (len(req_meta) >= 9 and (req_meta[8] != self._xuat_index_seq or not xuat_cache.usable(self))) or (
-                    gated and (len(req_meta) < 9 or not xuat_cache.usable(self))
+                raw_override_prov = req_meta[9] if len(req_meta) >= 10 else None
+                override_box = None
+                if raw_override_prov is not None:
+                    if mode_tag == "all_script":
+                        override_box = next(
+                            (b for b in getattr(self.current_doc, "boxes", ()) if _legacy_get_box_uid(b) == b_uid),
+                            None,
+                        )
+                    else:
+                        active_probe = self._get_mtl_drawer_active_box()
+                        override_box = active_probe[1] if active_probe is not None else None
+                manual_override_valid = xuat_cache.is_manual_override_provenance(
+                    raw_override_prov, self, override_box
+                )
+                if not manual_override_valid and (
+                    (len(req_meta) >= 9 and (req_meta[8] != self._xuat_index_seq or not xuat_cache.usable(self)))
+                    or (gated and (len(req_meta) < 9 or not xuat_cache.usable(self)))
                 ):
                     if mode_tag == "all_script" and self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
                         self._mtl_all_statuses[(file_p, doc_id, b_uid, eng)] = "empty"
@@ -931,8 +1059,7 @@ class MtlDrawerMixin:
                         card = self._mtl_drawer_cards.get(eng)
                         if card:
                             card["provenance"] = None
-                            if card["lbl_status"].winfo_exists():
-                                card["lbl_status"].config(text="Refresh required")
+                            _set_card_status(card, "Refresh required")
                     continue
 
                 if mode_tag == "all_script":
@@ -951,7 +1078,10 @@ class MtlDrawerMixin:
                     if req_seq < self._mtl_all_req_seqs.get((b_uid, eng), 0):
                         continue
                     miss_decision = None
-                    if gated:
+                    manual_override_valid = xuat_cache.is_manual_override_provenance(
+                        raw_override_prov, self, target_box
+                    )
+                    if gated and not manual_override_valid:
                         miss_decision = xuat_cache.external_miss_decision(self, target_box)
                         if miss_decision is None or (len(req_meta) >= 10 and req_meta[9] != miss_decision):
                             if self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
@@ -962,9 +1092,12 @@ class MtlDrawerMixin:
 
                     ctx_key = (file_p, doc_id, b_uid, eng)
                     if kind == "success":
-                        prov = miss_decision if gated else ("ungated",)
-                        self._mtl_drawer_cache_put(eng, src_hash, payload)
-                        xuat_cache.record_external_cache(self, eng, src_hash, prov)
+                        if manual_override_valid:
+                            prov = raw_override_prov
+                        else:
+                            prov = miss_decision if gated else ("ungated",)
+                            self._mtl_drawer_cache_put(eng, src_hash, payload)
+                            xuat_cache.record_external_cache(self, eng, src_hash, prov)
                         self._mtl_all_results[ctx_key] = payload
                         xuat_cache.record_all_result(self, ctx_key, prov)
                         self._mtl_all_statuses[ctx_key] = "ready"
@@ -996,22 +1129,27 @@ class MtlDrawerMixin:
                 if req_seq < self._mtl_drawer_latest_seq.get(eng, 0):
                     continue
                 miss_decision = None
-                if gated:
+                manual_override_valid = xuat_cache.is_manual_override_provenance(
+                    raw_override_prov, self, curr_box
+                )
+                if gated and not manual_override_valid:
                     miss_decision = xuat_cache.external_miss_decision(self, curr_box)
                     if miss_decision is None or (len(req_meta) >= 10 and req_meta[9] != miss_decision):
                         if self._mtl_drawer_latest_seq.get(eng) == req_seq:
                             card = self._mtl_drawer_cards.get(eng)
                             if card:
                                 card["provenance"] = None
-                                if card["lbl_status"].winfo_exists():
-                                    card["lbl_status"].config(text="Refresh required")
+                                _set_card_status(card, "Refresh required")
                         continue
 
                 card = self._mtl_drawer_cards.get(eng)
                 if kind == "success":
-                    prov = miss_decision if gated else ("ungated",)
-                    self._mtl_drawer_cache_put(eng, src_hash, payload)
-                    xuat_cache.record_external_cache(self, eng, src_hash, prov)
+                    if manual_override_valid:
+                        prov = raw_override_prov
+                    else:
+                        prov = miss_decision if gated else ("ungated",)
+                        self._mtl_drawer_cache_put(eng, src_hash, payload)
+                        xuat_cache.record_external_cache(self, eng, src_hash, prov)
                     if card:
                         if card["scratchpad"].winfo_exists():
                             card["scratchpad"].delete("1.0", tk.END)
@@ -1020,11 +1158,17 @@ class MtlDrawerMixin:
                         card["provider_text"] = payload
                         card["provenance"] = prov
                         card["stale"] = False
-                        if card["lbl_status"].winfo_exists():
-                            card["lbl_status"].config(text="✓ Ready")
+                        if manual_override_valid:
+                            _set_card_status(
+                                card,
+                                "✓ Ready (Direct)",
+                                "Translated directly (XUAT cache bypassed).",
+                            )
+                        else:
+                            _set_card_status(card, "✓ Ready")
                 elif kind == "error":
-                    if card and card["lbl_status"].winfo_exists():
-                        card["lbl_status"].config(text=f"Error: {str(payload)[:40]}")
+                    short_err, full_err = _format_card_error(str(payload))
+                    _set_card_status(card, short_err, full_err)
         except queue.Empty:
             pass
 
@@ -1057,7 +1201,8 @@ class MtlDrawerMixin:
 
     def _flush_mtl_all_scratchpad(self) -> None:
         """Persist current scratchpad text into document-scoped in-memory map before switching/applying."""
-        if not hasattr(self, "txt_mtl_all_scratchpad") or not self.txt_mtl_all_scratchpad.winfo_exists():
+        scratch = _safe_inst_get(self, "txt_mtl_all_scratchpad", None)
+        if scratch is None or not scratch.winfo_exists():
             return
         last_ctx = getattr(self, "_mtl_all_last_ctx", None)
         if last_ctx is None:
@@ -1069,24 +1214,34 @@ class MtlDrawerMixin:
             found = self._find_box_index_by_uid(b_uid)
             if not found or not xuat_cache.valid(self, found[1]):
                 return
+            manual_override_prov = None
         elif xuat_cache.external_gated(self):
             found = self._find_box_index_by_uid(b_uid)
-            expected = xuat_cache.external_miss_decision(self, found[1]) if found else None
-            if expected is None:
-                return
             prov_map = vars(self).get("_mtl_all_provenance")
             existing_prov = prov_map.get(last_ctx) if isinstance(prov_map, dict) else None
-            if (last_ctx in self._mtl_all_results or existing_prov is not None) and existing_prov != expected:
-                return
+            if found and xuat_cache.is_manual_override_provenance(existing_prov, self, found[1]):
+                manual_override_prov = existing_prov
+            else:
+                manual_override_prov = None
+                expected = xuat_cache.external_miss_decision(self, found[1]) if found else None
+                if expected is None:
+                    return
+                if (last_ctx in self._mtl_all_results or existing_prov is not None) and existing_prov != expected:
+                    return
+        else:
+            manual_override_prov = None
         text = self.txt_mtl_all_scratchpad.get("1.0", "end-1c")
         if last_ctx in self._mtl_all_results or text != "":
             self._mtl_all_results[last_ctx] = text
             if eng != xuat_cache.ENGINE:
-                prov = (
-                    xuat_cache.external_miss_decision(self, self._find_box_index_by_uid(b_uid)[1])
-                    if xuat_cache.external_gated(self)
-                    else ("ungated",)
-                )
+                if manual_override_prov is not None:
+                    prov = manual_override_prov
+                else:
+                    prov = (
+                        xuat_cache.external_miss_decision(self, self._find_box_index_by_uid(b_uid)[1])
+                        if xuat_cache.external_gated(self)
+                        else ("ungated",)
+                    )
                 xuat_cache.record_all_result(self, last_ctx, prov)
             if self._mtl_all_statuses.get(last_ctx) not in ("locked", "translating"):
                 if text != "":
@@ -1095,7 +1250,8 @@ class MtlDrawerMixin:
     def _load_mtl_all_scratchpad(self, force_text: Optional[str] = None) -> None:
         """Load selected box's translation into the shared bottom scratchpad."""
         _legacy_hash_mtl_source = resolve_legacy_callable("_hash_mtl_source", _fallback_hash_mtl_source)
-        if not hasattr(self, "txt_mtl_all_scratchpad") or not self.txt_mtl_all_scratchpad.winfo_exists():
+        scratch = _safe_inst_get(self, "txt_mtl_all_scratchpad", None)
+        if scratch is None or not scratch.winfo_exists():
             return
         doc = getattr(self, "current_doc", None)
         b_uid = getattr(self, "_mtl_all_selected_uid", None)
@@ -1119,15 +1275,16 @@ class MtlDrawerMixin:
         b_idx, box = found
         ctx = self._mtl_all_ctx_key(b_uid, eng)
         self._mtl_all_last_ctx = ctx
-        if hasattr(self, "lbl_mtl_all_scratch_hdr") and self.lbl_mtl_all_scratch_hdr.winfo_exists():
+        scratch_hdr = _safe_inst_get(self, "lbl_mtl_all_scratch_hdr", None)
+        if scratch_hdr is not None and scratch_hdr.winfo_exists():
             sp = box.speaker or "(Narration)"
-            self.lbl_mtl_all_scratch_hdr.config(text=f"Scratchpad — Box #{b_idx + 1} ({sp}) [{eng}]")
+            scratch_hdr.config(text=f"Scratchpad — Box #{b_idx + 1} ({sp}) [{_engine_display_label(eng)}]")
 
         if eng == xuat_cache.ENGINE and not xuat_cache.valid(self, box):
             val = ""
         elif force_text is not None:
             val = force_text
-        elif ctx in self._mtl_all_results and xuat_cache.all_result_valid(self, box, ctx):
+        elif ctx in self._mtl_all_results and xuat_cache.all_result_valid(self, box, ctx, allow_manual_override=True):
             val = self._mtl_all_results[ctx]
         else:
             src_hash = _legacy_hash_mtl_source(box.clean_text)
@@ -1218,7 +1375,7 @@ class MtlDrawerMixin:
                 src_hash = _legacy_hash_mtl_source(src_text)
 
                 cached_tr = None if eng == xuat_cache.ENGINE else xuat_cache.cached_external(self, eng, src_hash, box)
-                ctx_ready = ctx in self._mtl_all_results and xuat_cache.all_result_valid(self, box, ctx)
+                ctx_ready = ctx in self._mtl_all_results and xuat_cache.all_result_valid(self, box, ctx, allow_manual_override=True)
                 if self.is_box_locked(idx):
                     st_key = "locked"
                 elif eng == xuat_cache.ENGINE and not xuat_cache.valid(self, box):
@@ -1268,7 +1425,14 @@ class MtlDrawerMixin:
         if reload_scratchpad:
             self._load_mtl_all_scratchpad()
 
-    def _dispatch_mtl_all_box(self, box_idx: int, box: Box, eng: str, bypass_cache: bool = False) -> bool:
+    def _dispatch_mtl_all_box(
+        self,
+        box_idx: int,
+        box: Box,
+        eng: str,
+        bypass_cache: bool = False,
+        bypass_xuat_gate: bool = False,
+    ) -> bool:
         """Dispatch translate_async for a single box in All Script mode, returning True if worker started."""
         _legacy_mtl_config = resolve_legacy_symbol("MTLConfig", MTLConfig)
         _legacy_translate_async = resolve_legacy_callable("translate_async", translate_async)
@@ -1288,6 +1452,17 @@ class MtlDrawerMixin:
             self._mtl_all_statuses[ctx] = "empty"
             return False
 
+        readiness = _check_offline_engine_readiness(self, eng)
+        if readiness is not None:
+            short_st, detail = readiness
+            self._mtl_all_statuses[ctx] = "error"
+            all_errors = _safe_inst_get(self, "_mtl_all_errors", None)
+            if isinstance(all_errors, dict):
+                all_errors[ctx] = detail
+            if bypass_cache and hasattr(self, "show_toast"):
+                self.show_toast(f"{_engine_display_label(eng)}: {short_st} — configure and save in MTL Settings.")
+            return False
+
         src_hash = _legacy_hash_mtl_source(orig_text)
         cached_val = None if bypass_cache else xuat_cache.cached_external(self, eng, src_hash, box)
         if cached_val is not None:
@@ -1301,11 +1476,18 @@ class MtlDrawerMixin:
             return False
 
         miss_decision = None
+        manual_override_prov = None
         if xuat_cache.external_gated(self):
             miss_decision = xuat_cache.external_miss_decision(self, box)
             if miss_decision is None:
-                self._mtl_all_statuses[ctx] = "empty"
-                return False
+                if bypass_xuat_gate:
+                    manual_override_prov = xuat_cache.make_manual_override_provenance(self, box)
+                    if manual_override_prov is None:
+                        self._mtl_all_statuses[ctx] = "empty"
+                        return False
+                else:
+                    self._mtl_all_statuses[ctx] = "empty"
+                    return False
 
         self._mtl_all_statuses[ctx] = "translating"
         self._mtl_drawer_req_seq += 1
@@ -1341,7 +1523,10 @@ class MtlDrawerMixin:
             "all_script",
         )
         if xuat_cache.external_gated(self):
-            req_meta += (None, self._xuat_index_seq, miss_decision)
+            if manual_override_prov is not None:
+                req_meta += (None, None, manual_override_prov)
+            else:
+                req_meta += (None, self._xuat_index_seq, miss_decision)
         self._mtl_single_pending += 1
         _call_with_supported_kwargs(
             _legacy_translate_async,
@@ -1358,7 +1543,7 @@ class MtlDrawerMixin:
         return True
 
     def _on_mtl_all_script_refresh_selected(self) -> None:
-        """Refresh the currently selected box in All Script mode (bypasses session cache)."""
+        """Refresh the currently selected box in All Script mode (isolated from XUAT rescan for external engines)."""
         doc = getattr(self, "current_doc", None)
         if not doc or not doc.boxes:
             self.show_toast("Open a story document to translate.")
@@ -1372,22 +1557,11 @@ class MtlDrawerMixin:
             self.show_toast(f"🔒 Box {b_idx + 1} is locked against translation.")
             return
         eng = self.var_mtl_all_engine.get()
-        def dispatch():
-            self._dispatch_mtl_all_box(b_idx, box, eng, bypass_cache=True)
-            self._refresh_mtl_all_script_view(preserve_scroll=True)
-
-        if eng == xuat_cache.ENGINE or not self.mtl_config.use_xuat_cache:
-            dispatch()
-            return
-
-        def ready(status, message, decisions):
-            if getattr(self, "_destroyed", False) or eng != self.var_mtl_all_engine.get():
-                return
-            if status != "success":
-                self.show_toast(message)
-            elif decisions[b_idx][0].rows:
-                self.show_toast("XUAT matched. Select XUAT Cache to inspect it.")
-            elif self._mtl_all_selected_uid == _fallback_get_box_uid(box):
-                dispatch()
-
-        xuat_cache.refresh(self, [(b_idx, box)], batch=self._mtl_all_batch_gen, on_terminal=ready)
+        self._dispatch_mtl_all_box(
+            b_idx,
+            box,
+            eng,
+            bypass_cache=True,
+            bypass_xuat_gate=(eng != xuat_cache.ENGINE),
+        )
+        self._refresh_mtl_all_script_view(preserve_scroll=True)

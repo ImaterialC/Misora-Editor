@@ -1161,11 +1161,16 @@ class AllScriptViewMixin:
         txt.insert("1.0", body_text)
         txt.tag_remove("line_overflow", "1.0", tk.END)
         txt.tag_remove("gutter_overflow", "1.0", tk.END)
+        txt.tag_remove("search_hit", "1.0", tk.END)
         for m in _legacy_ngui_tag_re.finditer(body_text):
             txt.tag_add("ngui_tag", f"1.0 + {m.start()}c", f"1.0 + {m.end()}c")
 
         # Highlight active search hits if present
-        if self.active_search_options and self.active_search_options.query.strip():
+        if (
+            getattr(self, "_search_highlights_active", True)
+            and self.active_search_options
+            and self.active_search_options.query.strip()
+        ):
             try:
                 matcher = self.search_engine._compile_matcher(self.active_search_options)
                 for s, e, _ in matcher(body_text):
@@ -1731,6 +1736,14 @@ class AllScriptViewMixin:
 
     def _highlight_continuous_matches(self) -> None:
         """Refresh search highlights on visible pooled All Script cards."""
+        if not getattr(self, "_search_highlights_active", True):
+            cont = getattr(self, "txt_continuous", None)
+            if cont is not None and cont.winfo_exists():
+                cont.tag_remove("search_hit", "1.0", tk.END)
+            for card in list(getattr(self, "_as_visible_cards", {}).values()):
+                if card.winfo_exists() and hasattr(card, "txt_body") and card.txt_body.winfo_exists():
+                    card.txt_body.tag_remove("search_hit", "1.0", tk.END)
+            return
         if not self.current_doc:
             return
         for b_idx, card in list(self._as_visible_cards.items()):
