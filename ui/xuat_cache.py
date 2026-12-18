@@ -1,6 +1,7 @@
 """UI-thread XUAT cache presentation and conflict review. No document mutations."""
 from __future__ import annotations
 
+import hashlib
 import queue
 import threading
 import tkinter as tk
@@ -25,6 +26,38 @@ PILLS = {
 def _uid(box):
     from ui.mixins.mtl_drawer import _fallback_get_box_uid
     return resolve_legacy_callable("_get_box_uid", _fallback_get_box_uid)(box)
+
+
+def _fallback_hash_source(text: str) -> str:
+    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
+
+
+def _hash_source(text: str) -> str:
+    return resolve_legacy_callable("_hash_mtl_source", _fallback_hash_source)(text)
+
+
+def _safe_current_doc(app):
+    if app is None:
+        return None
+    if hasattr(app, "__dict__"):
+        return vars(app).get("current_doc")
+    return getattr(app, "current_doc", None)
+
+
+def make_manual_override_provenance(app, box):
+    """Build canonical 4-tuple provenance for explicit per-engine direct MTL bypass."""
+    doc = _safe_current_doc(app)
+    if doc is None or box is None:
+        return None
+    return ("manual_override", id(doc), _uid(box), _hash_source(getattr(box, "clean_text", "")))
+
+
+def is_manual_override_provenance(prov, app, box) -> bool:
+    """Validate canonical 4-tuple manual-override provenance against active doc, box UID, and text hash."""
+    if not (isinstance(prov, tuple) and len(prov) == 4 and prov[0] == "manual_override"):
+        return False
+    expected = make_manual_override_provenance(app, box)
+    return expected is not None and prov == expected
 
 
 def lookup(app, box):
@@ -134,19 +167,28 @@ def record_all_result(app, ctx, provenance) -> None:
     prov_map[ctx] = provenance
 
 
-def all_result_valid(app, box, ctx, *, allow_untracked: bool = False) -> bool:
+def all_result_valid(
+    app,
+    box,
+    ctx,
+    *,
+    allow_untracked: bool = False,
+    allow_manual_override: bool = False,
+) -> bool:
     """Validate whether an All Script result/scratchpad entry is current for box."""
     if isinstance(ctx, tuple) and ctx and ctx[-1] == ENGINE:
         return valid(app, box)
     if not external_gated(app):
         return True
-    expected = external_miss_decision(app, box)
-    if expected is None:
-        return False
     app_vars = vars(app) if hasattr(app, "__dict__") else {}
     results = app_vars.get("_mtl_all_results", {})
     prov_map = app_vars.get("_mtl_all_provenance")
     recorded = prov_map.get(ctx) if isinstance(prov_map, dict) else None
+    if allow_manual_override and is_manual_override_provenance(recorded, app, box):
+        return True
+    expected = external_miss_decision(app, box)
+    if expected is None:
+        return False
     if isinstance(results, dict) and ctx in results:
         return recorded == expected
     if recorded is not None and recorded != expected:
@@ -158,10 +200,12 @@ def external_card_valid(app, box, card) -> bool:
     """Validate whether a Dialogue external engine card may be applied under XUAT gating."""
     if not external_gated(app):
         return True
+    prov = card.get("provenance")
+    if is_manual_override_provenance(prov, app, box) and not card.get("stale"):
+        return True
     expected = external_miss_decision(app, box)
     if expected is None:
         return False
-    prov = card.get("provenance")
     if prov is not None:
         return prov == expected
     if card.get("stale"):
@@ -337,7 +381,9 @@ def sync_card(app):
         text, hint = "Checking sources", "Waiting for the current XUAT scan."
     elif app.xuat_entries is not None and app.xuat_entries.problem:
         text = "Scan incomplete"
-        hint = f"{app.xuat_entries.problem}. Inspect available rows or fix the source and refresh."
+        diag_lines = app.xuat_entries.diagnostic_lines(max_items=3) if hasattr(app.xuat_entries, "diagnostic_lines") else []
+        diag_block = ("\n" + "\n".join(diag_lines)) if diag_lines else ""
+        hint = f"{app.xuat_entries.problem}.{diag_block}\nClick to inspect available rows or fix/disable the failing source and refresh."
     elif not usable(app):
         text, hint = "Refresh required", "Check enabled XUAT sources before applying."
     elif conflict:
@@ -348,7 +394,7 @@ def sync_card(app):
         hint += "\n* Using current text. No registered Japanese key."
     if match and len(match.rows) > 1:
         hint += f"\n{len(match.rows)} source rows · click to inspect"
-    card["pill"].configure(text=text, bg=bg, fg=fg, cursor="hand2" if match and match.rows else "")
+    card["pill"].configure(text=text, bg=bg, fg=fg, cursor="hand2" if match and (match.rows or match.problem) else "")
     for name in ("pill", "btn_open"):
         card[name]._tooltip.set_text(hint)
     card["btn_open"].configure(state="normal" if row else "disabled")
@@ -451,7 +497,7 @@ def build_header(app, frame, header):
         ("btn_refresh", "Refresh", lambda: refresh_dialogue(app)),
     )):
         actions.columnconfigure(col, weight=1, uniform="action")
-        button = ttk.Button(actions, text=label, width=7, style="Small.TButton", command=callback)
+        button = ttk.Button(actions, text=label, width=0, style="Small.TButton", command=callback)
         button.grid(row=0, column=col, sticky="ew", padx=1)
         controls[key] = button
     for widget in (pill, controls["btn_open"]):
@@ -472,6 +518,13 @@ class Review(tk.Toplevel):
         self.minsize(620, 450)
         self.items = items
         self.read_only = any(match.problem for _, match in items)
+        owner = getattr(parent, "app", parent)
+        snapshot = getattr(owner, "xuat_entries", None)
+        self.diagnostic_lines = (
+            snapshot.diagnostic_lines(max_items=8)
+            if snapshot is not None and hasattr(snapshot, "diagnostic_lines")
+            else []
+        )
         self.choices = ConflictChoices()
         self.accepted = False
         self.pos = self.start = 0
@@ -515,11 +568,16 @@ class Review(tk.Toplevel):
         self.pos = min(max(0, self.pos + boxes), len(self.items) - 1)
         number, self.match = self.items[self.pos]
         rows = self.match.rows
-        self.start = 0 if boxes else min(max(0, self.start + pages * self.PAGE),
-                                         (len(rows) - 1) // self.PAGE * self.PAGE)
+        max_start = max(0, (len(rows) - 1) // self.PAGE * self.PAGE)
+        self.start = 0 if boxes else min(max(0, self.start + pages * self.PAGE), max_start)
         chosen = self.choices.selected(self.match)
+        rows_label = (
+            f"Rows {self.start+1}–{min(len(rows), self.start+self.PAGE)} of {len(rows)}"
+            if rows
+            else "Rows 0 of 0"
+        )
         self.header.configure(text=f"Box {number}    ·    {self.pos+1} of {len(self.items)}    ·    "
-                              f"Rows {self.start+1}–{min(len(rows), self.start+self.PAGE)} of {len(rows)}"
+                              f"{rows_label}"
                               + ("    ✓ Chosen" if chosen else "    ·    Unresolved"))
         if self.match.problem:
             self.header.configure(text=f"Read only · {self.match.problem} · Box {number}", wraplength=710)
@@ -541,10 +599,14 @@ class Review(tk.Toplevel):
         self.detail.delete("1.0", "end")
         if selected:
             row = self.match.rows[int(selected[0])]
-            self.detail.insert("1.0", _describe(row) + "\n" + row.value)
+            detail_text = _describe(row) + "\n" + row.value
+            if self.read_only and self.diagnostic_lines:
+                detail_text += f"\n\n[Read-only — {self.diagnostic_lines[0]}]"
+            self.detail.insert("1.0", detail_text)
         elif self.read_only:
+            diag_block = ("\n\nFailing source(s):\n" + "\n".join(self.diagnostic_lines)) if self.diagnostic_lines else ""
             self.detail.insert("1.0", "Incomplete scan. Inspect available sources only. "
-                               "Fix or disable the failed source, then refresh before applying.")
+                               "Fix or disable the failed source, then refresh before applying." + diag_block)
         else:
             self.detail.insert("1.0", "Select a source to see its full path and translation. "
                                "Done skips unresolved boxes. Individual choices override group choices.")
@@ -563,7 +625,7 @@ class Review(tk.Toplevel):
 
 def review_matches(parent, items, *, inspect=False):
     """One review per request. Restore the invoking dialog's modal grab."""
-    conflicts = [(n, m) for n, m in items if m.conflict or (inspect and m.rows)]
+    conflicts = [(n, m) for n, m in items if m.conflict or (inspect and (m.rows or m.problem))]
     if not conflicts:
         return ConflictChoices()
     previous = parent.grab_current()
@@ -582,6 +644,31 @@ def review_matches(parent, items, *, inspect=False):
     return review.choices if review.accepted else None
 
 
+def _set_external_cards_status(app, engines, text: str, tooltip: str = "", *, preserve_ready: bool = False) -> None:
+    cards = vars(app).get("_mtl_drawer_cards") if hasattr(app, "__dict__") else None
+    if not isinstance(cards, dict):
+        return
+    for eng in engines:
+        if eng == ENGINE:
+            continue
+        card = cards.get(eng)
+        if not isinstance(card, dict):
+            continue
+        lbl = card.get("lbl_status")
+        if lbl is not None and lbl.winfo_exists():
+            if preserve_ready:
+                try:
+                    cur = lbl.cget("text")
+                except Exception:
+                    cur = ""
+                if cur in ("Cached", "✓ Ready", "✓ Ready (Direct)"):
+                    continue
+            lbl.config(text=text)
+        tip = card.get("status_tooltip")
+        if tip is not None and hasattr(tip, "set_text"):
+            tip.set_text(tooltip or text)
+
+
 def refresh_engines(app, engines, bypass_cache):
     active = app._get_mtl_drawer_active_box()
     if not active or not engines:
@@ -596,9 +683,29 @@ def refresh_engines(app, engines, bypass_cache):
             return
         if status != "success":
             app.show_toast(message)
+            if status == "cancelled":
+                card_text = "Cancelled"
+                card_tip = f"{message}\nClick ↻ on this card to translate directly."
+            elif status == "superseded":
+                card_text = "Refresh required"
+                card_tip = f"{message}\nClick ↻ on this card to translate directly."
+            elif not usable(app) and (vars(app).get("xuat_entries") if hasattr(app, "__dict__") else getattr(app, "xuat_entries", None)) is not None:
+                card_text = "Blocked (XUAT)"
+                card_tip = f"{message}\nClick ↻ on this card to translate directly, or fix/disable the failing XUAT source."
+            else:
+                card_text = "XUAT error"
+                card_tip = f"{message}\nClick ↻ on this card to translate directly."
+            _set_external_cards_status(app, engines, card_text, card_tip)
             return
         if decisions[active[0]][0].rows:
             app.show_toast("XUAT matched. Review the source in the XUAT Cache card.")
+            _set_external_cards_status(
+                app,
+                engines,
+                "Skipped (XUAT hit)",
+                "XUAT matched. Review the XUAT Cache card or click ↻ on this card to translate directly.",
+                preserve_ready=True,
+            )
             return
         for eng in engines:
             if eng != ENGINE:
@@ -667,7 +774,12 @@ def refresh(app, targets, *, batch=None, inspect=False, parent=None, on_terminal
             if not current():
                 superseded()
                 return
-            finish("failed", f"XUAT incomplete: {snapshot.problem or 'settings changed'}. Refresh to retry.")
+            first_diag = snapshot.first_failure_summary() if hasattr(snapshot, "first_failure_summary") else ""
+            if snapshot.problem:
+                detail = f"{snapshot.problem} — {first_diag}" if first_diag else snapshot.problem
+            else:
+                detail = "settings changed"
+            finish("failed", f"XUAT incomplete: {detail}. Refresh to retry.")
             return
         if inspect:
             choices = review_matches(parent or app, items, inspect=True)

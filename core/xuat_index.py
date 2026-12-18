@@ -592,6 +592,26 @@ def _files(idx, category, cancel_event):
         yield from walk(root, root)
 
 
+def _format_decode_error(raw: bytes, exc: UnicodeDecodeError) -> str:
+    """Compute BOM-aware 1-based line number and file byte offset for a decode failure."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        bom_len, nl = 3, b"\n"
+    elif raw.startswith(b"\xff\xfe"):
+        bom_len, nl = 2, b"\n\x00"
+    elif raw.startswith(b"\xfe\xff"):
+        bom_len, nl = 2, b"\x00\n"
+    else:
+        bom_len, nl = 0, b"\n"
+    rel_start = max(0, int(getattr(exc, "start", 0) or 0))
+    abs_offset = min(len(raw), bom_len + rel_start)
+    span = raw[bom_len:abs_offset]
+    if bom_len == 2:
+        line_no = sum(1 for i in range(0, len(span) - 1, 2) if span[i:i + 2] == nl) + 1
+    else:
+        line_no = span.count(nl) + 1
+    return f"line {line_no}, byte {abs_offset}: {exc}"
+
+
 def _scan(roots, category, previous, cancel_event, progress_cb=None):
     """Open even reused files to catch sharing violations. Only hash changed stamps."""
     idx = XuatIndex(list(dict.fromkeys(_strip_long_path_prefix(p).absolute() for p in roots)))
@@ -617,8 +637,17 @@ def _scan(roots, category, previous, cancel_event, progress_cb=None):
             if raw is not None and (raw != recent or stamp != previous.file_stats.get(path)):
                 digest = hashlib.sha256(raw).hexdigest()
                 if rows is None or digest != previous.file_fingerprints.get(path):
-                    decoded = detect_encoding_and_decode(raw)
-                    rows = tuple(_parse_rows(path, rel, decoded.text, category))
+                    try:
+                        decoded = detect_encoding_and_decode(raw)
+                    except UnicodeDecodeError as dec_exc:
+                        raise ValueError(_format_decode_error(raw, dec_exc)) from dec_exc
+                    try:
+                        rows = tuple(_parse_rows(path, rel, decoded.text, category))
+                    except _UnsafePath:
+                        idx.excluded_paths.append(path)
+                        if idx.health == ScanHealth.OK:
+                            idx.health = ScanHealth.EXCLUDED
+                        continue
             idx.file_rows[path] = rows
             idx.files_indexed.append(path)
             idx.file_stats[path] = stamp
@@ -709,6 +738,73 @@ class CacheSnapshot:
             f"{len(idx.files_indexed)} {'file' if len(idx.files_indexed) == 1 else 'files'}"
             + (f" ({idx.health.value})" if idx.health != ScanHealth.OK else "")
             for name, idx in self.enabled.items())
+
+    def total_failure_count(self) -> int:
+        """Return total failure items across enabled sources (skipped files plus category fallbacks)."""
+        total = 0
+        for idx in self.enabled.values():
+            if idx.skipped_files:
+                total += len(idx.skipped_files)
+            elif not idx.complete:
+                total += 1
+        return total
+
+    def failure_details(self, max_items: int = 20) -> List[Tuple[str, Optional[Path], str]]:
+        """Return bounded (category, path_or_none, reason) records for scan failures."""
+        details: List[Tuple[str, Optional[Path], str]] = []
+        for cat_name, idx in self.enabled.items():
+            if idx.skipped_files:
+                for path, reason in idx.skipped_files:
+                    details.append((cat_name, path, str(reason)))
+                    if max_items > 0 and len(details) >= max_items:
+                        return details
+            elif not idx.complete:
+                details.append((cat_name, None, idx.health.value))
+                if max_items > 0 and len(details) >= max_items:
+                    return details
+        return details
+
+    def _display_failure_path(self, cat_name: str, path: Optional[Path]) -> str:
+        if path is None:
+            return ""
+        idx = self.enabled.get(cat_name)
+        if idx is not None:
+            for root in idx.roots:
+                try:
+                    rel = path.relative_to(root)
+                    if str(rel) and str(rel) != ".":
+                        return str(rel)
+                except ValueError:
+                    continue
+        return str(path)
+
+    def first_failure_summary(self, max_reason_len: int = 120) -> str:
+        """Return a concise single-line summary of the first scan failure for status/toast UI."""
+        details = self.failure_details(max_items=1)
+        if not details:
+            return ""
+        cat_name, path, reason = details[0]
+        clean_reason = " ".join(str(reason).split())
+        if max_reason_len > 1 and len(clean_reason) > max_reason_len:
+            clean_reason = clean_reason[:max_reason_len - 1] + "…"
+        disp_path = self._display_failure_path(cat_name, path)
+        head = f"{cat_name}: {disp_path} — {clean_reason}" if disp_path else f"{cat_name}: {clean_reason}"
+        total = self.total_failure_count()
+        if total > 1:
+            head += f" (+{total - 1} more failure(s); see Log)"
+        return head
+
+    def diagnostic_lines(self, max_items: int = 20) -> List[str]:
+        """Return bounded human-readable lines with exact failing paths and reasons."""
+        details = self.failure_details(max_items=max_items)
+        lines = [
+            f"[{cat_name}] {path} — {reason}" if path is not None else f"[{cat_name}] {reason}"
+            for cat_name, path, reason in details
+        ]
+        total = self.total_failure_count()
+        if max_items > 0 and total > len(details):
+            lines.append(f"... and {total - len(details)} more failure(s); see Log")
+        return lines
 
     def __bool__(self):
         return any(self.enabled.values())
