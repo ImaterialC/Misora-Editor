@@ -822,6 +822,72 @@ class TestGovernanceLocks(unittest.TestCase):
                 if mode == "dialogue": self.assertEqual(status.value, "Refresh required")
                 else: self.assertEqual(app._mtl_all_statuses[ctx], "empty")
 
+    def test_offline_engine_readiness_fail_closed_and_atlas_display_label(self):
+        from ui.mixins.mtl_drawer import (
+            MtlDrawerMixin,
+            _check_offline_engine_readiness,
+            _engine_display_label,
+        )
+        from core.mtl_plugins import OFFLINE_ENGINES
+
+        # Display-only short label; internal IDs preserved everywhere.
+        self.assertEqual(_engine_display_label("ATLAS V14 (32-bit Bridge)"), "ATLAS V14")
+        self.assertEqual(_engine_display_label("Google"), "Google")
+        self.assertIn("ATLAS V14 (32-bit Bridge)", OFFLINE_ENGINES)
+        self.assertIn("ATLAS V14 (32-bit Bridge)", MtlDrawerMixin._MTL_DRAWER_ENGINE_ORDER)
+
+        # Missing runtime or config fails closed ("Consent required").
+        for runtime, cfg in ((None, SimpleNamespace()), (SimpleNamespace(require_consent=Mock()), None)):
+            app_missing = SimpleNamespace(_mtl_plugin_runtime=runtime, mtl_config=cfg)
+            res = _check_offline_engine_readiness(app_missing, "ATLAS V14 (32-bit Bridge)")
+            self.assertIsNotNone(res)
+            self.assertEqual(res[0], "Consent required")
+
+        # Blank paths / URLs surface "Not configured".
+        def reject_consent(engine, _cfg):
+            raise ValueError(f"{engine} requires saved user consent")
+
+        rt = SimpleNamespace(require_consent=reject_consent)
+        cases = (
+            ("ATLAS V14 (32-bit Bridge)", SimpleNamespace(atlas_python32_path="", atlas_dll_dir=""), "Not configured"),
+            ("ATLAS V14 (32-bit Bridge)", SimpleNamespace(atlas_python32_path="py32.exe", atlas_dll_dir="C:/atlas"), "Consent required"),
+            ("Local / Sugoi", SimpleNamespace(local_mtl_url=""), "Not configured"),
+            ("Custom Offline HTTP", SimpleNamespace(custom_offline_http_url=""), "Not configured"),
+        )
+        for eng, cfg, expected_short in cases:
+            with self.subTest(eng=eng, expected_short=expected_short):
+                app = SimpleNamespace(_mtl_plugin_runtime=rt, mtl_config=cfg)
+                res = _check_offline_engine_readiness(app, eng)
+                self.assertIsNotNone(res)
+                self.assertEqual(res[0], expected_short)
+
+        # Dispatching an unconfigured offline engine spawns 0 threads/subprocesses.
+        lbl = SimpleNamespace(text="Ready", winfo_exists=lambda: True, config=lambda **kw: setattr(lbl, "text", kw.get("text", lbl.text)))
+        tip = SimpleNamespace(text="", set_text=lambda t: setattr(tip, "text", t))
+        card = {"lbl_status": lbl, "status_tooltip": tip, "provider_text": "old", "provenance": "old", "stale": True}
+        box = SimpleNamespace(clean_text="空", speaker="A")
+        app = SimpleNamespace(
+            _mtl_plugin_runtime=rt,
+            mtl_config=SimpleNamespace(atlas_python32_path="", atlas_dll_dir=""),
+            _mtl_drawer_cards={"ATLAS V14 (32-bit Bridge)": card},
+            _get_mtl_drawer_active_box=lambda: (0, box),
+            show_toast=Mock(),
+            _is_mtl_empty_or_punct=lambda t: not bool(t.strip()),
+        )
+        with (
+            patch("threading.Thread") as thread_cls,
+            patch("subprocess.Popen") as popen_cls,
+        ):
+            MtlDrawerMixin._dispatch_mtl_drawer_engine(app, "ATLAS V14 (32-bit Bridge)", bypass_cache=True, bypass_xuat_gate=True)
+        thread_cls.assert_not_called()
+        popen_cls.assert_not_called()
+        self.assertEqual(lbl.text, "Not configured")
+        self.assertIsNone(card["provider_text"])
+        self.assertIsNone(card["provenance"])
+        self.assertFalse(card["stale"])
+        app.show_toast.assert_called_once()
+        self.assertIn("ATLAS V14", app.show_toast.call_args.args[0])
+
 
 if __name__ == "__main__":
     unittest.main()

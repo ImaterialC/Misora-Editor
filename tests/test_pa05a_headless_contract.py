@@ -1226,6 +1226,290 @@ class TestProvenance(unittest.TestCase):
             app._poll_mtl_queue()
             self.assertEqual(app.current_doc.boxes[0].clean_text, "PostToggleUngated")
 
+    def test_disguised_cleanup_archive_excluded_vs_read_source_swap_error(self):
+        disguised = self.game / "disguised.txt"
+        dec = detect_encoding_and_decode("空=Sky\n".encode("utf-8"))
+        _write_combined_archive(
+            disguised,
+            [(self.file, "a.txt", dec, ["空=Sky"])],
+            "operation",
+            "2026-12-18",
+            "story",
+            "test",
+        )
+        snap = self.build()
+        self.assertTrue(snap.complete)
+        self.assertEqual(snap.game.health, ScanHealth.EXCLUDED)
+        self.assertIn(disguised.resolve(), [p.resolve() for p in snap.game.excluded_paths])
+        self.assertEqual(snap.total_failure_count(), 0)
+
+        # Post-discovery _read_source swap still records ScanHealth.ERROR (complete=False).
+        from core import xuat_index as xi
+        real_read = xi._read_source
+        swapped = self.game / "swapped.txt"
+        swapped.write_text("海=Sea\n", encoding="utf-8")
+
+        def fail_swap(path, *args, **kwargs):
+            if Path(path).resolve() == swapped.resolve():
+                raise xi._UnsafePath("post-discovery symlink/junction swap")
+            return real_read(path, *args, **kwargs)
+
+        with patch.object(xi, "_read_source", side_effect=fail_swap):
+            snap_err = self.build()
+        self.assertFalse(snap_err.complete)
+        self.assertEqual(snap_err.game.health, ScanHealth.ERROR)
+        self.assertEqual(snap_err.total_failure_count(), 1)
+        self.assertTrue(any(p is not None and p.resolve() == swapped.resolve() for _, p, _ in snap_err.failure_details()))
+
+    def test_bom_aware_decode_error_diagnostics_logging_tooltip_and_zero_hit_review(self):
+        # Test UTF-8 no BOM, UTF-8 BOM, UTF-16 LE BOM, UTF-16 BE BOM line/byte offsets.
+        from core.xuat_index import _format_decode_error
+        cases = (
+            ("utf8", b"a=1\nb=2\n\xff", 3, 8),
+            ("utf8_bom", b"\xef\xbb\xbfa=1\n\xff", 2, 7),
+            ("utf16_le", b"\xff\xfe" + "a=1\n".encode("utf-16-le") + b"\x00\xd8", 2, 10),
+            ("utf16_be", b"\xfe\xff" + "a=1\n".encode("utf-16-be") + b"\xd8\x00", 2, 10),
+        )
+        for name, raw, exp_line, exp_byte in cases:
+            with self.subTest(name=name):
+                try:
+                    detect_encoding_and_decode(raw)
+                except UnicodeDecodeError as exc:
+                    msg = _format_decode_error(raw, exc)
+                    self.assertIn(f"line {exp_line}, byte {exp_byte}:", msg)
+                else:
+                    self.fail(f"{name} did not raise UnicodeDecodeError")
+
+        # Full scan with one invalid UTF-8 file inside Active Game.
+        bad_file = self.game / "broken.txt"
+        bad_file.write_bytes(b"a=1\nb=2\n\xff\xfe\xfd")
+        snap = self.build()
+        self.assertFalse(snap.complete)
+        self.assertEqual(snap.game.health, ScanHealth.ERROR)
+        self.assertEqual(snap.total_failure_count(), 1)
+        summary = snap.first_failure_summary()
+        self.assertIn("broken.txt", summary)
+        self.assertIn("line 3, byte 8", summary)
+        diag_lines = snap.diagnostic_lines()
+        self.assertEqual(len(diag_lines), 1)
+        self.assertIn("broken.txt", diag_lines[0])
+        self.assertIn("line 3, byte 8", diag_lines[0])
+
+        # _poll_xuat_index_queue logs exact failing file + reason and appends first_failure_summary to mgr.fail.
+        app = self._host()
+        app.logger = Mock()
+        mgr = Mock()
+        app._progress_mgr = mgr
+        app._refresh_xuat_index_async()
+        self._drain(app)
+        app.logger.warning.assert_called()
+        warn_texts = " | ".join(str(c.args[1]) for c in app.logger.warning.call_args_list)
+        self.assertIn("broken.txt", warn_texts)
+        self.assertIn("line 3, byte 8", warn_texts)
+        mgr.fail.assert_called_once()
+        self.assertIn("broken.txt", mgr.fail.call_args.args[2])
+
+        # sync_card tooltip shows diagnostic line and hand2 cursor even on 0-hit box.
+        class _FakeWidget:
+            def __init__(self):
+                self.cfg = {}
+                self._tooltip = SimpleNamespace(text="", set_text=lambda t: setattr(self._tooltip, "text", t))
+            def configure(self, **kw):
+                self.cfg.update(kw)
+            def winfo_exists(self):
+                return True
+
+        pill = _FakeWidget()
+        btn_open = _FakeWidget()
+        btn_apply = _FakeWidget()
+        scratch = SimpleNamespace(winfo_exists=lambda: True, delete=lambda *_a: None, insert=lambda *_a: None, edit_reset=lambda: None)
+        app._mtl_drawer_cards = {ENGINE: {"pill": pill, "btn_open": btn_open, "btn_apply": btn_apply, "scratchpad": scratch}}
+        app.current_doc.inject_box(0, "", "NoMatchSource")
+        app._original_jp_by_uid = {}
+        app._get_mtl_drawer_active_box = lambda: (0, app.current_doc.boxes[0])
+        xuat_cache.sync_card(app)
+        self.assertTrue(str(pill.cfg.get("text", "")).startswith("Scan incomplete"))
+        self.assertEqual(pill.cfg.get("cursor"), "hand2")
+        self.assertIn("broken.txt", pill._tooltip.text)
+        self.assertEqual(btn_open.cfg.get("state"), "disabled")
+
+        # 0-hit read-only Review opens because m.problem is set.
+        zero_match = xuat_cache.lookup(app, app.current_doc.boxes[0])
+        self.assertEqual(zero_match.rows, ())
+        self.assertTrue(zero_match.problem)
+        fake_review = SimpleNamespace(choices=ConflictChoices(), accepted=False)
+        parent = SimpleNamespace(grab_current=lambda: None, grab_set=Mock(), wait_window=Mock(), app=app)
+        with patch.object(xuat_cache, "Review", return_value=fake_review) as review_cls:
+            res = xuat_cache.review_matches(parent, [(1, zero_match)], inspect=True)
+        review_cls.assert_called_once()
+        self.assertIsNone(res)
+
+    def test_per_engine_manual_override_four_tuple_bypass_and_bulk_fail_closed(self):
+        from ui.mixins.mtl_drawer import MtlDrawerMixin
+        app = self._host()
+        app.mtl_config = MTLConfig(active_engine="Google", use_xuat_cache=True)
+        # Put an incomplete scan snapshot so XUAT is NOT usable.
+        bad_file = self.game / "broken.txt"
+        bad_file.write_bytes(b"a=1\n\xff")
+        app._refresh_xuat_index_async()
+        self._drain(app)
+        self.assertFalse(xuat_cache.usable(app))
+
+        box = app.current_doc.boxes[0]
+        uid = misora._get_box_uid(box)
+        src_hash = misora._hash_mtl_source(box.clean_text)
+        prov = xuat_cache.make_manual_override_provenance(app, box)
+        self.assertEqual(prov, ("manual_override", id(app.current_doc), uid, src_hash))
+        self.assertTrue(xuat_cache.is_manual_override_provenance(prov, app, box))
+
+        # Reject 3-tuple, cross-doc, cross-uid, and cross-hash variants.
+        other_app = SimpleNamespace(current_doc=SimpleNamespace(boxes=[box]))
+        self.assertFalse(xuat_cache.is_manual_override_provenance(("manual_override", uid, src_hash), app, box))
+        self.assertFalse(xuat_cache.is_manual_override_provenance(prov, other_app, box))
+        self.assertFalse(xuat_cache.is_manual_override_provenance(("manual_override", id(app.current_doc), uid + 99, src_hash), app, box))
+        self.assertFalse(xuat_cache.is_manual_override_provenance(("manual_override", id(app.current_doc), uid, "badhash"), app, box))
+
+        # Prepare minimal Dialogue card + All Script state.
+        class _FakeLbl:
+            def __init__(self, text="Ready"):
+                self.text = text
+            def winfo_exists(self): return True
+            def config(self, **kw): self.text = kw.get("text", self.text)
+            def cget(self, _k): return self.text
+
+        class _FakeScratch:
+            def __init__(self, text=""): self.text = text
+            def winfo_exists(self): return True
+            def delete(self, *_a): self.text = ""
+            def insert(self, _i, v): self.text = v
+            def get(self, *_a): return self.text
+            def edit_reset(self): pass
+
+        google_card = {
+            "lbl_status": _FakeLbl("Ready"),
+            "status_tooltip": SimpleNamespace(text="", set_text=lambda t: setattr(google_card["status_tooltip"], "text", t)),
+            "scratchpad": _FakeScratch(),
+            "provider_text": None,
+            "provenance": None,
+            "stale": False,
+        }
+        deepl_card = {
+            "lbl_status": _FakeLbl("Cached"),
+            "status_tooltip": SimpleNamespace(text="", set_text=lambda t: setattr(deepl_card["status_tooltip"], "text", t)),
+            "scratchpad": _FakeScratch("ExistingDeepL"),
+            "provider_text": "ExistingDeepL",
+            "provenance": ("ungated",),
+            "stale": False,
+        }
+        app._mtl_drawer_cards = {"Google": google_card, "DeepL": deepl_card}
+        app._mtl_drawer_cache = {}
+        app._mtl_drawer_cache_provenance = {}
+        app._mtl_drawer_queue = queue.Queue()
+        app._mtl_drawer_poll_id = None
+        app._mtl_drawer_req_seq = 0
+        app._mtl_drawer_req_revs = {}
+        app._mtl_drawer_latest_seq = {}
+        app._mtl_drawer_min_seq = {}
+        app._mtl_drawer_req_meta = {}
+        app._mtl_provider_rev = 0
+        app._mtl_single_pending = 0
+        app._mtl_batch_pending = {}
+        app._mtl_all_req_seqs = {}
+        app._mtl_all_provenance = {}
+        app._mtl_all_selected_uid = uid
+        app._mtl_all_last_ctx = None
+        app._mtl_all_ctx_key = lambda u, e: (str(app.current_file_path or ""), id(app.current_doc), u, e)
+        app._get_mtl_drawer_active_box = lambda: (0, box)
+        app._find_box_index_by_uid = lambda u: (0, box) if u == uid else None
+        app.is_box_locked = lambda _i: False
+        app._is_mtl_empty_or_punct = lambda text: not bool(text.strip())
+        app.var_mtl_all_engine = SimpleNamespace(get=lambda: "Google")
+        app._refresh_mtl_all_script_view = Mock()
+        app._mtl_drawer_cache_put = Mock()
+        app._refresh_xuat_index_async = Mock(side_effect=AssertionError("must not rescan XUAT"))
+
+        captured = []
+        def cap_async(_text, cfg, out_queue=None, metadata=None, **_kw):
+            captured.append((cfg, out_queue, metadata))
+
+        with (
+            patch.object(misora, "translate_async", side_effect=cap_async),
+            patch.object(xuat_cache, "record_external_cache") as rec_ext,
+        ):
+            # 1. Dialogue per-engine Google refresh isolates sibling DeepL card & skips both cache writes.
+            MtlDrawerMixin._on_mtl_drawer_refresh_engine(app, "Google")
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(deepl_card["scratchpad"].text, "ExistingDeepL")
+            captured[0][1].put(("success", captured[0][2], "DirectGoogle"))
+            MtlDrawerMixin._poll_mtl_drawer_queue(app)
+            self.assertEqual(google_card["lbl_status"].text, "✓ Ready (Direct)")
+            self.assertEqual(google_card["scratchpad"].text, "DirectGoogle")
+            self.assertEqual(google_card["provenance"], prov)
+            self.assertEqual(deepl_card["scratchpad"].text, "ExistingDeepL")
+            app._mtl_drawer_cache_put.assert_not_called()
+            rec_ext.assert_not_called()
+            self.assertTrue(xuat_cache.external_card_valid(app, box, google_card))
+
+            # 2. All Script Refresh Selected binds 4-tuple provenance, skips both cache writes, preserves in flush.
+            app.txt_mtl_all_scratchpad = _FakeScratch("")
+            app.lbl_mtl_all_scratch_hdr = _FakeLbl("")
+            MtlDrawerMixin._on_mtl_all_script_refresh_selected(app)
+            self.assertEqual(len(captured), 2)
+            captured[1][1].put(("success", captured[1][2], "DirectAllScript"))
+            MtlDrawerMixin._poll_mtl_drawer_queue(app)
+            ctx_key = app._mtl_all_ctx_key(uid, "Google")
+            self.assertEqual(app._mtl_all_results[ctx_key], "DirectAllScript")
+            self.assertEqual(app._mtl_all_provenance[ctx_key], prov)
+            app._mtl_drawer_cache_put.assert_not_called()
+            rec_ext.assert_not_called()
+
+            # all_result_valid: manual override allowed ONLY when allow_manual_override=True.
+            self.assertTrue(xuat_cache.all_result_valid(app, box, ctx_key, allow_manual_override=True))
+            self.assertFalse(xuat_cache.all_result_valid(app, box, ctx_key, allow_manual_override=False))
+
+            # _flush_mtl_all_scratchpad preserves valid manual_override provenance.
+            app._mtl_all_last_ctx = ctx_key
+            app.txt_mtl_all_scratchpad = _FakeScratch("EditedDirect")
+            MtlDrawerMixin._flush_mtl_all_scratchpad(app)
+            self.assertEqual(app._mtl_all_results[ctx_key], "EditedDirect")
+            self.assertEqual(app._mtl_all_provenance[ctx_key], prov)
+
+    def test_refresh_engines_status_differentiation(self):
+        app = self._host()
+        lbl_g = SimpleNamespace(text="Ready", winfo_exists=lambda: True, config=lambda **kw: setattr(lbl_g, "text", kw.get("text", lbl_g.text)), cget=lambda _k: lbl_g.text)
+        tip_g = SimpleNamespace(text="", set_text=lambda t: setattr(tip_g, "text", t))
+        app._mtl_drawer_cards = {"Google": {"lbl_status": lbl_g, "status_tooltip": tip_g}}
+        app._get_mtl_drawer_active_box = lambda: (0, app.current_doc.boxes[0])
+        app._dispatch_mtl_drawer_engine = Mock()
+
+        def run_case(status, msg, usable_val, decisions, expected_text):
+            lbl_g.text = "Ready"
+            def fake_refresh(_a, _t, *, on_terminal, **_kw):
+                on_terminal(status, msg, decisions)
+            with (
+                patch.object(xuat_cache, "refresh", side_effect=fake_refresh),
+                patch.object(xuat_cache, "usable", return_value=usable_val),
+            ):
+                xuat_cache.refresh_engines(app, ["Google"], False)
+            self.assertEqual(lbl_g.text, expected_text)
+
+        app.xuat_entries = None
+        run_case("cancelled", "Cancelled", False, None, "Cancelled")
+        run_case("superseded", "Superseded", False, None, "Refresh required")
+        app.xuat_entries = CacheSnapshot.build(self.sources, build_xuat_index([self.root]))
+        run_case("failed", "Incomplete", False, None, "Blocked (XUAT)")
+        run_case("failed", "Boom", True, None, "XUAT error")
+        hit_match = SimpleNamespace(rows=(object(),))
+        run_case("success", "OK", True, {0: (hit_match, None)}, "Skipped (XUAT hit)")
+        # Preserve already-ready card on XUAT hit.
+        lbl_g.text = "✓ Ready (Direct)"
+        with (
+            patch.object(xuat_cache, "refresh", side_effect=lambda _a, _t, *, on_terminal, **_kw: on_terminal("success", "OK", {0: (hit_match, None)})),
+            patch.object(xuat_cache, "usable", return_value=True),
+        ):
+            xuat_cache.refresh_engines(app, ["Google"], False)
+        self.assertEqual(lbl_g.text, "✓ Ready (Direct)")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -381,6 +381,149 @@ class BugfixW2ASearchEngineMixinTests(unittest.TestCase):
         self.assertTrue(all(call.args and isinstance(call.args[0], ast.Constant) and call.args[0].value == 100
                             for _name, call in after_calls))
 
+    def test_15_search_highlight_lifecycle_and_amber_wcag_palette(self):
+        import misora
+        from ui.mixins.all_script_view import AllScriptViewMixin
+        from ui.mixins.chrome import ChromeMixin
+        from ui.mixins.panels import PanelsMixin
+        from ui.theme_utils import THEME_PRESETS, get_search_hit_palette, wcag_contrast_ratio
+
+        class _TagWidget:
+            def __init__(self, text="needle"):
+                self.text = text
+                self.tags = {"search_hit"}
+                self.removed = []
+                self.added = []
+            def winfo_exists(self): return True
+            def tag_remove(self, tag, *_args):
+                self.tags.discard(tag)
+                self.removed.append(tag)
+            def tag_add(self, tag, *_args):
+                self.tags.add(tag)
+                self.added.append(tag)
+            def get(self, *_args): return self.text
+            def index(self, _i): return "1.0"
+            def see(self, *_args): pass
+            def focus_set(self): pass
+            def pack_forget(self): pass
+
+        txt_d = _TagWidget()
+        txt_c = _TagWidget()
+        txt_b0 = _TagWidget()
+        card_body = _TagWidget()
+        card = SimpleNamespace(winfo_exists=lambda: True, txt_body=card_body)
+        results = [SearchResult(self.root / "a.txt", "b", 1, 0, "A", "needle", "needle", 0, 6)]
+        opts = SearchOptions(query="needle")
+
+        app = SimpleNamespace(
+            _search_highlights_active=True,
+            active_search_results=list(results),
+            search_file_groups={"a": list(results)},
+            active_search_options=opts,
+            txt_dialogue=txt_d,
+            txt_continuous=txt_c,
+            txt_box0_summary=txt_b0,
+            _as_visible_cards={0: card},
+            _as_card_pool=[card],
+            search_frame=SimpleNamespace(pack_forget=lambda: None),
+            _search_bar_visible=True,
+            var_continuous_view=SimpleNamespace(get=lambda: False),
+            var_preview_compiled=SimpleNamespace(get=lambda: False, set=lambda _v: None),
+            show_toast=lambda _m: None,
+            is_dirty=False,
+            undo_journal=SimpleNamespace(can_undo=lambda: False),
+            current_doc=SimpleNamespace(boxes=[SimpleNamespace(clean_text="needle")]),
+            current_box_idx=0,
+            current_file_path=self.root / "a.txt",
+            _left_dock_tab="search",
+            _dock_collapsed=False,
+            h_paned=SimpleNamespace(winfo_exists=lambda: True, panes=lambda: [], forget=lambda _w: None),
+            left_frame=SimpleNamespace(winfo_exists=lambda: True, winfo_width=lambda: 0),
+            theme=dict(THEME_PRESETS["Misora Purple & White"]),
+            _tag_role=lambda w, _r: w,
+            search_engine=ProjectSearchEngine(),
+        )
+        app.on_clear_search_highlights = misora.MisoraApp.on_clear_search_highlights.__get__(app)
+
+        # 1. on_clear_search_highlights clears tags across all widgets without mutating text/results/dirty/Undo.
+        app.on_clear_search_highlights()
+        self.assertFalse(app._search_highlights_active)
+        for w in (txt_d, txt_c, txt_b0, card_body):
+            self.assertNotIn("search_hit", w.tags)
+            self.assertEqual(w.text, "needle")
+        self.assertEqual(app.active_search_results, results)
+        self.assertFalse(app.is_dirty)
+        self.assertFalse(app.undo_journal.can_undo())
+
+        # 2. Suppressed re-highlighting in _highlight_dialogue_matches, _populate_as_card_body, and _highlight_continuous_matches.
+        misora.MisoraApp._highlight_dialogue_matches(app)
+        self.assertEqual(txt_d.added, [])
+        AllScriptViewMixin._highlight_continuous_matches(app)
+        self.assertEqual(card_body.added, [])
+
+        # _populate_as_card_body skips search_hit when _search_highlights_active is False.
+        card_body.config = lambda **_kw: None
+        card_body.delete = lambda *_a: None
+        card_body.insert = lambda *_a: None
+        card_body.edit_reset = lambda: None
+        card_body.tag_raise = lambda *_a: None
+        card_body.tag_configure = lambda *_a, **_kw: None
+        pop_card = SimpleNamespace(body_wrap=SimpleNamespace(configure=lambda **_kw: None), txt_body=card_body)
+        app.prefs = {"dialogue_font_family": "Consolas", "dialogue_font_size": 11}
+        app._get_dialogue_font_tuple = lambda sz: ("Consolas", sz)
+        app._as_body_w = 400
+        app._as_body_h = 80
+        app._as_font_line_h = 16
+        app._as_card_height = 100
+        app._configure_editor_rich_tags = lambda *_a: None
+        app._apply_overflow_highlights = lambda _w: None
+        app._search_highlights_active = False
+        app.current_doc.boxes[0].raw_text = "needle"
+        AllScriptViewMixin._populate_as_card_body(app, pop_card, 0)
+        self.assertNotIn("search_hit", card_body.added)
+
+        # 3. _hide_search_bar, _set_left_panel_visible(False) on "search", and _switch_dock_tab("files") all clear.
+        app._search_highlights_active = True
+        ChromeMixin._hide_search_bar(app)
+        self.assertFalse(app._search_highlights_active)
+
+        app._search_highlights_active = True
+        PanelsMixin._set_left_panel_visible(app, False)
+        self.assertFalse(app._search_highlights_active)
+
+        app._search_highlights_active = True
+        app._left_dock_tab = "search"
+        _noop_w = SimpleNamespace(pack_forget=lambda: None, pack=lambda **_kw: None, config=lambda **_kw: None, configure=lambda **_kw: None)
+        app.tab_search_frame = _noop_w
+        app.tab_files_frame = _noop_w
+        app.btn_tab_search = _noop_w
+        app.btn_tab_files = _noop_w
+        app._refresh_opened_files_list = lambda: None
+        misora.MisoraApp._switch_dock_tab(app, "files")
+        self.assertFalse(app._search_highlights_active)
+
+        # 4. _select_result_index(..., jump=True) re-enables _search_highlights_active.
+        app._selected_result_idx = None
+        app._file_group_lookup = {}
+        app.txt_results = _Widget()
+        app._result_idx_to_line = {}
+        app._flush_quick_edit_session = lambda: None
+        app.var_preview_compiled = SimpleNamespace(get=lambda: False, set=lambda _v: None)
+        app._update_views = lambda: None
+        app._highlight_dialogue_matches = misora.MisoraApp._highlight_dialogue_matches.__get__(app)
+        SearchReplaceMixin._select_result_index(app, 0, jump=True)
+        self.assertTrue(app._search_highlights_active)
+        self.assertIn("search_hit", txt_d.tags)
+
+        # 5. Amber Light/Dark palette WCAG >= 4.5 without mutating THEME_PRESETS keys.
+        preset_keys_snapshot = {k: set(v.keys()) for k, v in THEME_PRESETS.items()}
+        for preset_name, preset in THEME_PRESETS.items():
+            pal = get_search_hit_palette(preset)
+            ratio = wcag_contrast_ratio(pal["fg"], pal["bg"])
+            self.assertGreaterEqual(ratio, 4.5, f"{preset_name}: {ratio}")
+            self.assertNotEqual(pal["bg"].lower(), preset["highlight_bg"].lower())
+        self.assertEqual({k: set(v.keys()) for k, v in THEME_PRESETS.items()}, preset_keys_snapshot)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

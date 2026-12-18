@@ -109,15 +109,26 @@ class PanelsMixin:
                 font=("Segoe UI", u_sz, "bold"),
                 bg=t["bg_panel"],
                 fg=t["misora_pink"],
-                anchor="w"
+                anchor="w",
+                width=1,
             ),
             "label_accent"
         )
-        self.lbl_results_title.pack(side="left", fill="x", expand=True)
 
         self.btn_clear_res = ttk.Button(left_header, text="Clear", style="Small.TButton", command=self.on_clear_search)
         self.btn_clear_res.pack(side="right")
         _legacy_create_tooltip(self.btn_clear_res, "Clear Search Results")
+
+        self.btn_clear_highlights = ttk.Button(
+            left_header,
+            text="Clear Highlights",
+            style="Small.TButton",
+            command=self.on_clear_search_highlights,
+        )
+        self.btn_clear_highlights.pack(side="right", padx=(0, 3))
+        _legacy_create_tooltip(self.btn_clear_highlights, "Clear editor search highlights (keep search results)")
+
+        self.lbl_results_title.pack(side="left", fill="x", expand=True)
 
         self.tree_container = self._tag_role(tk.Frame(self.tab_search_frame, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
         self.tree_container.pack(fill="both", expand=True, padx=4, pady=(0, 6))
@@ -1963,6 +1974,10 @@ class PanelsMixin:
                     self._left_dock_width = current_w
                 self.h_paned.forget(self.left_frame)
             self._dock_collapsed = True
+            if getattr(self, "_left_dock_tab", "") == "search":
+                clear_hl = getattr(self, "on_clear_search_highlights", None)
+                if callable(clear_hl):
+                    clear_hl(silent=True)
             if hasattr(self, "var_show_left_panel"):
                 self.var_show_left_panel.set(False)
             if hasattr(self, "btn_reopen_left") and self.btn_reopen_left.winfo_exists() and self.btn_reopen_left.winfo_manager() != "pack":
