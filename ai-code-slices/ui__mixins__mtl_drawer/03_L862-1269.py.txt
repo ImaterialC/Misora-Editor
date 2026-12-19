@@ -1,0 +1,408 @@
+    def _mtl_drawer_cache_put(self, engine_name: str, src_hash: str, result: str) -> None:
+        key = (engine_name, src_hash)
+        self._mtl_drawer_cache[key] = result
+        self._mtl_drawer_cache.move_to_end(key)
+        while len(self._mtl_drawer_cache) > self._MTL_DRAWER_CACHE_MAX:
+            self._mtl_drawer_cache.popitem(last=False)
+
+    def _on_mtl_drawer_refresh_all(self) -> None:
+        """Refresh all enabled engines for active box, using cache and confirming paid APIs."""
+        _legacy_messagebox = resolve_legacy_symbol("messagebox", messagebox)
+        _legacy_hash_mtl_source = resolve_legacy_callable("_hash_mtl_source", _fallback_hash_mtl_source)
+        active = self._get_mtl_drawer_active_box()
+        if active is None:
+            self.show_toast("Select a dialogue box to translate.")
+            return
+        _b_idx, box = active
+        orig_text = box.clean_text
+        if not orig_text.strip():
+            self.show_toast("Current box has no text to translate.")
+            return
+
+        src_hash = _legacy_hash_mtl_source(orig_text)
+        enabled = [e for e in self._MTL_DRAWER_ENGINE_ORDER if self._mtl_drawer_enabled_engines.get(e, False)]
+        if not enabled:
+            self.show_toast("No MTL engines enabled.")
+            return
+
+        paid_uncached = [
+            e for e in enabled
+            if e in self._MTL_DRAWER_PAID_ENGINES and xuat_cache.cached_external(self, e, src_hash, box) is None
+        ]
+        allow_paid = True
+        if paid_uncached:
+            allow_paid = bool(
+                _legacy_messagebox.askyesno(
+                    "Confirm Paid API Batch Call",
+                    f"Refresh All will call paid API(s): {', '.join(paid_uncached)}.\n\nContinue?",
+                    parent=self,
+                )
+            )
+
+        requested = []
+        for eng in enabled:
+            if eng in self._MTL_DRAWER_PAID_ENGINES and xuat_cache.cached_external(self, eng, src_hash, box) is None and not allow_paid:
+                card = self._mtl_drawer_cards.get(eng)
+                if card:
+                    _set_card_status(card, "Skipped (paid)", show_error_bar=False)
+                continue
+            requested.append(eng)
+        if active == self._get_mtl_drawer_active_box() and box.clean_text == orig_text:
+            xuat_cache.refresh_engines(self, requested, bypass_cache=False)
+
+    def _on_mtl_drawer_refresh_engine(self, engine_name: str) -> None:
+        """Per-card Refresh: isolated single-engine refresh without triggering XUAT rescan."""
+        if engine_name == xuat_cache.ENGINE:
+            xuat_cache.refresh_dialogue(self)
+            return
+        self._dispatch_mtl_drawer_engine(engine_name, bypass_cache=True, bypass_xuat_gate=True)
+
+    def _dispatch_mtl_drawer_engine(
+        self,
+        engine_name: str,
+        bypass_cache: bool = False,
+        bypass_xuat_gate: bool = False,
+    ) -> None:
+        _legacy_mtl_config = resolve_legacy_symbol("MTLConfig", MTLConfig)
+        _legacy_translate_async = resolve_legacy_callable("translate_async", translate_async)
+        _legacy_get_box_uid = resolve_legacy_callable("_get_box_uid", _fallback_get_box_uid)
+        _legacy_hash_mtl_source = resolve_legacy_callable("_hash_mtl_source", _fallback_hash_mtl_source)
+        active = self._get_mtl_drawer_active_box()
+        if active is None:
+            self.show_toast("Select a dialogue box to translate.")
+            return
+        _b_idx, box = active
+        if engine_name == xuat_cache.ENGINE and hasattr(self, "_refresh_xuat_index_async"):
+            xuat_cache.refresh_dialogue(self)
+            return
+        orig_text = box.clean_text
+        if not orig_text.strip():
+            self.show_toast("Current box has no text to translate.")
+            return
+
+        src_hash = _legacy_hash_mtl_source(orig_text)
+        card = self._mtl_drawer_cards.get(engine_name)
+
+        readiness = _check_offline_engine_readiness(self, engine_name)
+        if readiness is not None:
+            short_st, detail = readiness
+            if card:
+                card["provider_text"] = None
+                card["provenance"] = None
+                card["stale"] = False
+                _set_card_status(card, short_st, detail, show_error_bar=True, error_detail=detail)
+            if bypass_cache:
+                self.show_toast(f"{_engine_display_label(engine_name)}: {short_st} — configure and save in MTL Settings.")
+            return
+
+        cached_val = None if bypass_cache else xuat_cache.cached_external(self, engine_name, src_hash, box)
+        if cached_val is not None:
+            if card:
+                if card["scratchpad"].winfo_exists():
+                    card["scratchpad"].delete("1.0", tk.END)
+                    card["scratchpad"].insert("1.0", cached_val)
+                    card["scratchpad"].edit_reset()
+                card["provider_text"] = cached_val
+                card["provenance"] = (
+                    xuat_cache.external_miss_decision(self, box)
+                    if xuat_cache.external_gated(self)
+                    else ("ungated",)
+                )
+                card["stale"] = False
+                _set_card_status(card, "Cached")
+            return
+
+        _set_card_status(card, "Translating...")
+
+        self._mtl_drawer_req_seq += 1
+        req_seq = self._mtl_drawer_req_seq
+        self._mtl_drawer_latest_seq[engine_name] = req_seq
+        req_revs = _safe_inst_get(self, "_mtl_drawer_req_revs", None)
+        if isinstance(req_revs, dict):
+            req_revs[req_seq] = _safe_inst_get(self, "_mtl_provider_rev", 0)
+
+        cancel_ev = threading.Event()
+        cancel_events = _safe_inst_get(self, "_mtl_drawer_cancel_events", None)
+        if isinstance(cancel_events, dict):
+            prev_ev = cancel_events.get(engine_name)
+            if prev_ev is not None:
+                try:
+                    prev_ev.set()
+                except Exception:
+                    pass
+            cancel_events[engine_name] = cancel_ev
+
+        cfg = _legacy_mtl_config.from_dict(self.mtl_config.to_dict())
+        cfg.active_engine = engine_name
+        cfg.use_xuat_cache = engine_name == "XUAT Cache"
+        cfg.protect_tags = True
+
+        b_uid = _legacy_get_box_uid(box)
+        req_meta = (
+            str(self.current_file_path or ""),
+            id(self.current_doc),
+            b_uid,
+            src_hash,
+            req_seq,
+            engine_name,
+        )
+
+        if xuat_cache.external_gated(self):
+            miss_decision = xuat_cache.external_miss_decision(self, box)
+            if miss_decision is not None:
+                req_meta += ("dialogue", None, self._xuat_index_seq, miss_decision)
+            elif bypass_xuat_gate:
+                override_prov = xuat_cache.make_manual_override_provenance(self, box)
+                if override_prov is None:
+                    _set_card_status(card, "Refresh required", "Refresh XUAT Cache before translating.")
+                    return
+                req_meta += ("dialogue", None, None, override_prov)
+            else:
+                _set_card_status(card, "Refresh required", "Refresh XUAT Cache before translating.")
+                return
+        self._mtl_single_pending += 1
+        _call_with_supported_kwargs(
+            _legacy_translate_async,
+            orig_text,
+            cfg,
+            out_queue=self._mtl_drawer_queue,
+            metadata=req_meta,
+            xuat_cache=_safe_inst_get(self, "xuat_entries", None),
+            cancel_event=cancel_ev,
+            plugin_runtime=_safe_inst_get(self, "_mtl_plugin_runtime", None),
+        )
+        if self._mtl_drawer_poll_id is None and self.winfo_exists():
+            self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
+
+    def _poll_mtl_drawer_queue(self) -> None:
+        """Poll MTL drawer worker results on the Tk main thread (BUG-27, Rule 15)."""
+        _legacy_get_box_uid = resolve_legacy_callable("_get_box_uid", _fallback_get_box_uid)
+        _legacy_hash_mtl_source = resolve_legacy_callable("_hash_mtl_source", _fallback_hash_mtl_source)
+        self._mtl_drawer_poll_id = None
+        if not self.winfo_exists() or getattr(self, "_destroyed", False):
+            return
+
+        try:
+            while True:
+                msg = self._mtl_drawer_queue.get_nowait()
+                _meta = msg[1] if isinstance(msg, tuple) and len(msg) >= 2 and isinstance(msg[1], tuple) else None
+                _msg_mode = _meta[6] if _meta is not None and len(_meta) >= 7 else "dialogue"
+                is_batch = (_msg_mode == "all_script" and _meta is not None and len(_meta) >= 8 and _meta[7] is not None)
+                if is_batch:
+                    _msg_bgen = _meta[7]
+                    if _msg_bgen in self._mtl_batch_pending:
+                        self._mtl_batch_pending[_msg_bgen] -= 1
+                        if self._mtl_batch_pending[_msg_bgen] <= 0:
+                            self._mtl_batch_pending.pop(_msg_bgen, None)
+                else:
+                    self._mtl_single_pending = max(0, self._mtl_single_pending - 1)
+                if not isinstance(msg, tuple) or len(msg) < 3:
+                    continue
+                kind, req_meta, payload = msg[0], msg[1], msg[2]
+                if not isinstance(req_meta, tuple) or len(req_meta) < 6:
+                    continue
+                file_p, doc_id, b_uid, src_hash, req_seq, eng = req_meta[:6]
+                mode_tag = req_meta[6] if len(req_meta) >= 7 else "dialogue"
+                req_revs = _safe_inst_get(self, "_mtl_drawer_req_revs", None)
+                req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
+                min_seqs = _safe_inst_get(self, "_mtl_drawer_min_seq", None)
+
+                if kind == "cancelled":
+                    if (
+                        mode_tag == "dialogue"
+                        and req_seq == self._mtl_drawer_latest_seq.get(eng)
+                        and self.current_doc
+                        and id(self.current_doc) == doc_id
+                        and str(self.current_file_path or "") == file_p
+                    ):
+                        card = self._mtl_drawer_cards.get(eng)
+                        if card and card["lbl_status"].winfo_exists() and card["lbl_status"].cget("text") == "Translating...":
+                            _set_card_status(card, "Cancelled", show_error_bar=False)
+                    elif mode_tag == "all_script" and self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
+                        ctx_key = (file_p, doc_id, b_uid, eng)
+                        if self._mtl_all_statuses.get(ctx_key) == "translating":
+                            self._mtl_all_statuses[ctx_key] = "ready" if ctx_key in self._mtl_all_results else "empty"
+                    continue
+
+                stale_rev = req_rev is not None and req_rev != _safe_inst_get(self, "_mtl_provider_rev", 0)
+                stale_min = isinstance(min_seqs, dict) and req_seq < min_seqs.get(eng, 0)
+                if stale_rev or stale_min:
+                    if (
+                        mode_tag == "dialogue"
+                        and req_seq == self._mtl_drawer_latest_seq.get(eng)
+                        and self.current_doc
+                        and id(self.current_doc) == doc_id
+                        and str(self.current_file_path or "") == file_p
+                    ):
+                        card = self._mtl_drawer_cards.get(eng)
+                        if card and card["lbl_status"].winfo_exists() and card["lbl_status"].cget("text") == "Translating...":
+                            _set_card_status(card, "Refresh required", show_error_bar=False)
+                    elif mode_tag == "all_script" and self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
+                        ctx_key = (file_p, doc_id, b_uid, eng)
+                        if self._mtl_all_statuses.get(ctx_key) == "translating":
+                            self._mtl_all_statuses[ctx_key] = "ready" if ctx_key in self._mtl_all_results else "empty"
+                            if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
+                                self._refresh_mtl_all_script_view(preserve_scroll=True, reload_scratchpad=False)
+                    continue
+
+                # Stale identity guard: discard if document, path, openness, or batch generation changed (BUG-03 / BONUS-01)
+                if not self.current_doc or id(self.current_doc) != doc_id:
+                    continue
+                if str(self.current_file_path or "") != file_p:
+                    continue
+                if file_p and getattr(self, "open_documents", None):
+                    resolved_fp = Path(file_p).resolve()
+                    if resolved_fp not in self.open_documents:
+                        continue
+
+                gated = xuat_cache.external_gated(self)
+                raw_override_prov = req_meta[9] if len(req_meta) >= 10 else None
+                override_box = None
+                if raw_override_prov is not None:
+                    if mode_tag == "all_script":
+                        override_box = next(
+                            (b for b in getattr(self.current_doc, "boxes", ()) if _legacy_get_box_uid(b) == b_uid),
+                            None,
+                        )
+                    else:
+                        active_probe = self._get_mtl_drawer_active_box()
+                        override_box = active_probe[1] if active_probe is not None else None
+                manual_override_valid = xuat_cache.is_manual_override_provenance(
+                    raw_override_prov, self, override_box
+                )
+                if not manual_override_valid and (
+                    (len(req_meta) >= 9 and (req_meta[8] != self._xuat_index_seq or not xuat_cache.usable(self)))
+                    or (gated and (len(req_meta) < 9 or not xuat_cache.usable(self)))
+                ):
+                    if mode_tag == "all_script" and self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
+                        self._mtl_all_statuses[(file_p, doc_id, b_uid, eng)] = "empty"
+                        if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
+                            self._refresh_mtl_all_script_view(preserve_scroll=True, reload_scratchpad=False)
+                    elif mode_tag == "dialogue" and self._mtl_drawer_latest_seq.get(eng) == req_seq:
+                        card = self._mtl_drawer_cards.get(eng)
+                        if card:
+                            card["provenance"] = None
+                            _set_card_status(card, "Refresh required")
+                    continue
+
+                if mode_tag == "all_script":
+                    batch_gen = req_meta[7] if len(req_meta) >= 8 else None
+                    if batch_gen is not None and batch_gen != getattr(self, "_mtl_all_batch_gen", 0):
+                        continue
+                    target_box = None
+                    for b in self.current_doc.boxes:
+                        if _legacy_get_box_uid(b) == b_uid:
+                            target_box = b
+                            break
+                    if target_box is None:
+                        continue
+                    if _legacy_hash_mtl_source(target_box.clean_text) != src_hash:
+                        continue
+                    if req_seq < self._mtl_all_req_seqs.get((b_uid, eng), 0):
+                        continue
+                    miss_decision = None
+                    manual_override_valid = xuat_cache.is_manual_override_provenance(
+                        raw_override_prov, self, target_box
+                    )
+                    if gated and not manual_override_valid:
+                        miss_decision = xuat_cache.external_miss_decision(self, target_box)
+                        if miss_decision is None or (len(req_meta) >= 10 and req_meta[9] != miss_decision):
+                            if self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
+                                self._mtl_all_statuses[(file_p, doc_id, b_uid, eng)] = "empty"
+                                if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
+                                    self._refresh_mtl_all_script_view(preserve_scroll=True, reload_scratchpad=False)
+                            continue
+
+                    ctx_key = (file_p, doc_id, b_uid, eng)
+                    if kind == "success":
+                        if manual_override_valid:
+                            prov = raw_override_prov
+                        else:
+                            prov = miss_decision if gated else ("ungated",)
+                            self._mtl_drawer_cache_put(eng, src_hash, payload)
+                            xuat_cache.record_external_cache(self, eng, src_hash, prov)
+                        self._mtl_all_results[ctx_key] = payload
+                        xuat_cache.record_all_result(self, ctx_key, prov)
+                        self._mtl_all_statuses[ctx_key] = "ready"
+                        self._mtl_all_errors.pop(ctx_key, None)
+                        if (
+                            b_uid == getattr(self, "_mtl_all_selected_uid", None)
+                            and hasattr(self, "var_mtl_all_engine")
+                            and self.var_mtl_all_engine.get() == eng
+                        ):
+                            self._load_mtl_all_scratchpad(force_text=payload)
+                    elif kind == "error":
+                        self._mtl_all_statuses[ctx_key] = "error"
+                        self._mtl_all_errors[ctx_key] = str(payload)
+                    if getattr(self, "_mtl_drawer_mode", "dialogue") == "all_script":
+                        self._refresh_mtl_all_script_view(
+                            preserve_scroll=True,
+                            reload_scratchpad=False,
+                        )
+                    continue
+
+                active = self._get_mtl_drawer_active_box()
+                if active is None:
+                    continue
+                _b_idx, curr_box = active
+                if _legacy_get_box_uid(curr_box) != b_uid:
+                    continue
+                if _legacy_hash_mtl_source(curr_box.clean_text) != src_hash:
+                    continue
+                if req_seq < self._mtl_drawer_latest_seq.get(eng, 0):
+                    continue
+                miss_decision = None
+                manual_override_valid = xuat_cache.is_manual_override_provenance(
+                    raw_override_prov, self, curr_box
+                )
+                if gated and not manual_override_valid:
+                    miss_decision = xuat_cache.external_miss_decision(self, curr_box)
+                    if miss_decision is None or (len(req_meta) >= 10 and req_meta[9] != miss_decision):
+                        if self._mtl_drawer_latest_seq.get(eng) == req_seq:
+                            card = self._mtl_drawer_cards.get(eng)
+                            if card:
+                                card["provenance"] = None
+                                _set_card_status(card, "Refresh required")
+                        continue
+
+                card = self._mtl_drawer_cards.get(eng)
+                if kind == "success":
+                    if manual_override_valid:
+                        prov = raw_override_prov
+                    else:
+                        prov = miss_decision if gated else ("ungated",)
+                        self._mtl_drawer_cache_put(eng, src_hash, payload)
+                        xuat_cache.record_external_cache(self, eng, src_hash, prov)
+                    if card:
+                        if card["scratchpad"].winfo_exists():
+                            card["scratchpad"].delete("1.0", tk.END)
+                            card["scratchpad"].insert("1.0", payload)
+                            card["scratchpad"].edit_reset()
+                        card["provider_text"] = payload
+                        card["provenance"] = prov
+                        card["stale"] = False
+                        if manual_override_valid:
+                            _set_card_status(
+                                card,
+                                "✓ Ready (Direct)",
+                                "Translated directly (XUAT cache bypassed).",
+                            )
+                        else:
+                            _set_card_status(card, "✓ Ready")
+                elif kind == "error":
+                    raw_err = str(payload)
+                    logger = _safe_inst_get(self, "logger", None)
+                    if logger is not None and hasattr(logger, "warning"):
+                        try:
+                            from core.mtl_plugins import scrub_secrets
+                            logger.warning("MTL Drawer", f"[{eng}] {scrub_secrets(raw_err)}")
+                        except Exception:
+                            pass
+                    short_err, full_err = _format_card_error(raw_err)
+                    _set_card_status(card, short_err, full_err, show_error_bar=True, error_detail=full_err)
+        except queue.Empty:
+            pass
+
+        if (self._mtl_single_pending > 0 or any(self._mtl_batch_pending.values()) or not self._mtl_drawer_queue.empty()) and self.winfo_exists() and not getattr(self, "_destroyed", False):
+            self._mtl_drawer_poll_id = self.after(50, self._poll_mtl_drawer_queue)
+

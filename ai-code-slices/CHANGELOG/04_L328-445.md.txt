@@ -1,0 +1,118 @@
+### Verification
+- Gatekeeper Stage-2 fixes in `ui/dialogs/xuat.py`: restored `def _on_execute_cleanup(self) -> bool:` (corrupted during extraction), added `Box` (`core.story_ast`) and `XuatLookupResult` (`core.xuat_index`) type annotation imports, and fixed `wrap_text` import path (`core.word_wrap`).
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/xuat.py`, `misora.py`, and `tests/test_mod_05_ui_dialogs_xuat_extract.py`; AST audit clean (`0` unused imports, `0` undefined names, `0` top-level `misora` imports); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified on `ui/dialogs/xuat.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.
+  - Discovered test cases: `673` (`668 + 5` in `tests/test_mod_05_ui_dialogs_xuat_extract.py`).
+  - Targeted 15-suite gate: `104` tests run (`104 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) across 3 isolated sub-batches — Sub-batch 1 (`26/26`: `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`32/32`: `test_p3_s22_import_xuat` `4/4`, `test_v15_s07_xuat_cleanup_archive` `9/9`, `test_v15_s11_xuat_archiving_progress` `7/7`, `test_v15_s11d_import_ux_productivity` `6/6`, `test_v15_s11b_scanner_save_preview` `6/6`), and Sub-batch 3 (`46/46`: `test_stab_w0_02_teardown_lifecycle` `9/9`, `test_stab_w0_03_timer_dialog_hygiene` `12/12`, `test_stab_w1_08_state_undo_lifecycle_safety` `11/11`, `test_s8a_dialog_grab_safety` `10/10`, `test_p3_s23_dead_code_cleanup` `4/4`); `post_pyc_count == pre_pyc_count` (`131`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+
+## [1.4.15.23] — 2026-12-03 (MOD-04 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the fourth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted `MTLSettingsDialog`, `AIPromptSettingsDialog`, `TranslatorAssistantDialog`, and `BatchTranslateDialog` into standalone `ui/dialogs/mtl.py`; re-exported the four classes through `ui/dialogs/__init__.py` and `misora.py`.
+- Preserved dynamic legacy worker-helper interception for `translate_async`, `_get_box_uid`, `_put_queue_cancellable`, `_hash_mtl_source`, `MTLEngine`, and `_norm_meta_path_key` (plus `core.story_ast.game_to_xuat`), with standalone fallbacks and no module-level `misora` import.
+- Preserved the four dialog class bodies, all Tk variable `master=self` arguments, BUG-27 zero-`after_idle` guards, HYG-08 pin-toggle contract, and the exact CSIF speaker checkbox wording.
+- Updated only the S11 `get_function_src` helper and S20 Translator Assistant Guard 1 source loader to inspect the re-exported classes.
+- Added a non-Tk headless regression suite for standalone import isolation, identity re-exports, dynamic worker-helper/path-normalization seams, symbol-index discovery, and HYG-08 contracts.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/mtl.py`, `misora.py`, `tests/test_p3_s11_mtl_threading.py`, `tests/test_p3_s20_mtl_drawer_dialogue.py`, and `tests/test_mod_04_ui_dialogs_mtl_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on all 7 Python files plus `PROJECT_STATE.md` and `CHANGELOG.md`.
+  - Discovered test cases: `668` (`663 + 5` in `tests/test_mod_04_ui_dialogs_mtl_extract.py`).
+  - Targeted 14-suite gate: `90` tests run (`90 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) — `test_mod_04_ui_dialogs_mtl_extract` (`5/5`), `test_mod_03_ui_dialogs_common_extract` (`5/5`), `test_mod_02_ui_widgets_extract` (`5/5`), `test_mod_01_ui_foundation_extract` (`6/6`), `test_p3_s11_mtl_threading` (`9/9`), `test_p3_s20_mtl_drawer_dialogue` (`3/3`), `test_p3_s21_mtl_drawer_all_script` (`3/3`), `test_s6_threading_decoupling` (`8/8`), `test_stab_w0_03_timer_dialog_hygiene` (`12/12`), `test_stab_w1_10_batch_rawbytes_mock_deepcopy` (`5/5`), `test_s8a_dialog_grab_safety` (`10/10`), `test_p3_s23_dead_code_cleanup` (`4/4`), `test_phase5_mtl_security_preview` (`7/7`), and `test_v15_s08_release_gate_stress` (`8/8`); `post_pyc_count == pre_pyc_count` (`131`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+
+## [1.4.15.22] — 2026-12-03 (MOD-03 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the third `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Created the `ui/dialogs/` package and extracted `safe_grab_release`, `ProjectDiffDialog`, `SupportMeDialog`, `ScriptPastePreviewDialog`, and `AutoWordWrapDialog` into `ui/dialogs/common.py`.
+- Preserved the five legacy `misora.py` symbols as direct re-exports. Shared support URLs/caption and dialogue-limit constants are re-exported through the legacy facade; `SHOW_PAYPAL_BUTTON` remains defined in `misora.py`.
+- Kept `ui/dialogs/common.py` independent of `misora` at import time. `SupportMeDialog` resolves `SHOW_PAYPAL_BUTTON` dynamically from `sys.modules` and continues to use `webbrowser.open`, preserving both legacy monkey-patch seams.
+- Added a non-Tk headless regression suite for standalone import isolation, object identity (including `DIALOGUE_MAX_DIGITS`, `DIALOGUE_MAX_LINES`, `SUPPORT_URL_KOFI`, `SUPPORT_URL_PATREON`, `SUPPORT_URL_PAYPAL`, `SUPPORT_CAPTION_EN`, and `SUPPORT_CAPTION_ID`), dynamic PayPal toggle resolution, `safe_grab_release(None)`, and recursive symbol-index discovery.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/dialogs/__init__.py`, `ui/dialogs/common.py`, `misora.py`, and `tests/test_mod_03_ui_dialogs_common_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on all 5 Python files plus `PROJECT_STATE.md` and `CHANGELOG.md`.
+  - Discovered test cases: `663` (`658 + 5` in `tests/test_mod_03_ui_dialogs_common_extract.py`).
+  - Targeted 12-suite gate: `75` tests run (`75 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) — `test_mod_03_ui_dialogs_common_extract` (`5/5`), `test_mod_02_ui_widgets_extract` (`5/5`), `test_mod_01_ui_foundation_extract` (`6/6`), `test_s8a_dialog_grab_safety` (`10/10`), `test_v15_s05_speaker_console_about` (`7/7`), `test_v15_s11b_scanner_save_preview` (`6/6`), `test_p3_s16_misora_workspace` (`4/4`), `test_v15_s06_tools_word_wrap` (`8/8`), `test_p3_s05_treeview_csif` (`4/4`), `test_phase4_import_export_preview` (`5/5`), `test_stab_w1_03_speaker_paste_undo` (`6/6`), and `test_v15_s11e_polish_splash_menu_tooltips` (`9/9`); `post_pyc_count == pre_pyc_count` (`129`).
+  - `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+
+## [1.4.15.21] — 2026-12-03 (MOD-02 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the second `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted `ToolTip`, `create_tooltip`, `NguiColorPickerPopup`, `_ProgressTask`, and `_ProgressTaskManager` into standalone `ui/widgets.py` (reading `__version__` via `_load_app_version()` from root `__init__.py`).
+- Preserved the historical `misora.py` names as direct re-exports; kept `PRICONNE_SWATCHES` available through the legacy module facade with identity verified.
+- Added dynamic `_get_work_area` resolution for the legacy `misora` monkey-patch seam. The color-picker dependencies are imported locally by `ui/widgets.py`; it does not import `misora`.
+- Added a non-Tk headless regression suite (`tests/test_mod_02_ui_widgets_extract.py`) for standalone import, re-export identity (including `PRICONNE_SWATCHES`), work-area patch interception, symbol-index discovery, and the progress-task dataclass contract. Updated only the Rule 23 AST test's source loader to inspect the extracted class.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/widgets.py`, `misora.py`, `tests/test_s8b4_ui_polishing.py`, and `tests/test_mod_02_ui_widgets_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on `ui/widgets.py`, `tests/test_mod_02_ui_widgets_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.
+  - Discovered test cases: `658` (`653 + 5` in `tests/test_mod_02_ui_widgets_extract.py`).
+  - Targeted 11-suite gate + standalone color-picker memory guard: `77` tests run (`77 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) — `test_mod_02_ui_widgets_extract` (`5/5`), `test_mod_01_ui_foundation_extract` (`6/6`), `test_t08a_tooltip_clamping` (`10/10`), `test_t02_next_tooltip` (`8/8`), `test_s8b4_ui_polishing` (`8/8`), `test_p3_s23_dead_code_cleanup` (`4/4`), `test_s8a_dialog_grab_safety` (`10/10`), `test_v15_s11_xuat_archiving_progress` (`7/7`), `test_phase4_import_export_preview` (`5/5`), `test_p3_s13_ribbon_shortcuts` (`4/4`), `test_v15_s11e_polish_splash_menu_tooltips` (`9/9`), and `test_s8b2_memory_guards.TestS8b2MemoryGuards.test_08_color_picker_resets_parent_and_buffers` (`1/1`).
+  - `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+
+## [1.4.15.20] — 2026-12-03 (MOD-01 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the first `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted Win32 work-area, process-DPI-awareness, Tk geometry parsing/persistence/clamping helpers into `ui/geometry.py`.
+- Extracted the existing `THEME_PRESETS` palette, `HEX_COLOR_RE`, and pure WCAG color math helpers into `ui/theme_utils.py`.
+- Preserved legacy module-level names in `misora.py` as direct re-exports. No `ToolTip`, dialog, `MisoraApp` method, or dead-code removal is included.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `tools/generate_symbol_index.py`, `ui/__init__.py`, `ui/geometry.py`, `ui/theme_utils.py`, `misora.py`, and `tests/test_mod_01_ui_foundation_extract.py`; pure `CRLF` (`bare_cr=0`, `bare_lf=0`) verified on `misora.py`, `ui/*.py`, and `tests/test_mod_01_ui_foundation_extract.py`.
+  - Discovered test cases: `653` (`647 + 6` in `tests/test_mod_01_ui_foundation_extract.py`).
+  - Targeted 11-suite gate: `83` tests run (`83 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) — `test_mod_01_ui_foundation_extract` (`6/6`), `test_t08a_tooltip_clamping` (`10/10`), `test_stab_w2_02_t08a_geometry_win64` (`8/8`), `test_v15_s04_layout_drawer_controls` (`8/8`), `test_s8b4_ui_polishing` (`8/8`), `test_s9c_workspace_safety` (`4/4`), `test_phase3_performance_config` (`6/6`), `test_p3_s02_hygiene` (`5/5`), `test_v15_s01_stability_remediation` (`11/11`), `test_v15_s08_release_gate_stress` (`8/8`), `test_v15_s11e_polish_splash_menu_tooltips` (`9/9`).
+  - `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+
+## [1.4.15.19] — 2026-12-03 (STAB-W2-04b — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`T-15` `M-4` micro-hotfix for `on_box_copy()` at active Box 0), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Fixed
+- **Active Box 0 `on_box_copy()` Empty-Selection & Explicit-Selection Scope (`T-15` `M-4`):**
+  - Updated `MisoraApp.on_box_copy()` in `misora.py` so that standing on Box 0 (`is_box0_active == True`) with an empty `_selected_boxes` set treats the target strictly as Box 0 metadata (`copy_meta_only = True`, `targets = []`) instead of falling back to `[self.current_box_idx]` (which previously copied Box 0 metadata + Box 1).
+  - Updated `include_meta` in `MisoraApp.on_box_copy()` to set `True` only when `-1 in sel_set` (otherwise `"auto"`), preventing Box 0 metadata bleed when the user is on Box 0 with an explicit dialogue-only selection that excludes `-1`, while preserving `[self.current_box_idx]` + `include_meta="auto"` when `not sel_set` and `not is_box0_active`.
+- **Regression Coverage (`tests/test_stab_w2_04_t15_cross_file_clipboard_meta.py`):**
+  - Appended `test_08_on_box_copy_on_active_box0_with_empty_selection_copies_only_box0` and `test_09_on_box_copy_with_explicit_dialogue_selection_while_on_box0_excludes_unchecked_box0` (`9/9 OK`).
+
+### Verification
+- `STAB-W2-04` (`v1.4.15.18`) Windows Manual QA: `M-1`, `M-2`, `M-3`, `M-5` `PASS`; `M-4` `NOT PASS` -> hotfixed in `STAB-W2-04b` (`v1.4.15.19`, `M-4` re-check `MANUAL-PENDING`).
+- Discovered test count: `647` (`+2`); BOM-safe `compile()` (`-W error::SyntaxWarning`) clean; targeted 8-suite gate: `72` run (`51 PASS / 21 SKIP / 0 FAIL / 0 ERROR`; `9/9 OK` in `test_stab_w2_04_t15_cross_file_clipboard_meta`).
+- Monolithic `unittest discover -s tests -v`: `TCL_ASYNC_DELETE=0`, `0` single-line `FAIL`/`ERROR` matches before Windows GDI bitmap allocation ceiling (`Fail to allocate bitmap`, exit `2147483651`) in trailing `test_v15_s11e_polish_splash_menu_tooltips`; standalone `test_v15_s11e`: `9/9 PASS` (`OK`).
+
+## [1.4.15.18] — 2026-12-03 (STAB-W2-04 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`T-15` cross-file Box 0 metadata overwrite, `_selected_boxes` leak, and clipboard failure reporting), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Fixed
+- **Cross-File Box 0 Metadata Overwrite & Hidden-Widget Focus Hygiene (`T-15`):**
+  - Added `MisoraApp._clear_hidden_box0_widgets()` in `misora.py` and invoked it whenever `panel_box0_metadata` is hidden (`_update_views()`, `open_file()` when `not is_box0_active`, and `_reset_editor_to_empty_state()`), clearing `var_box0_title`, `var_box0_subtitle`, and `txt_box0_summary` and moving focus safely off unpacked Box 0 widgets.
+  - Added inactive/unpacked Box 0 defensive guards to `_get_active_text_widget()`, `_commit_widget_edit()`, `_on_box0_metadata_edited()`, and the `<KeyRelease>` bindings on `entry_box0_title`, `entry_box0_subtitle`, and `txt_box0_summary` so stale hidden widgets can never overwrite another document's metadata.
+- **Per-Document `_selected_boxes` Isolation (`T-15`):**
+  - Saved `entry["selected_boxes"]` in `_save_active_document_state()` and restored/clamped (or cleared on fresh open) `self._selected_boxes` in `open_file()`, preventing File A's multi-box selection indices from leaking into File B.
+- **Honest Clipboard Failure Reporting & Box 0-Only Copy (`T-15`):**
+  - Updated `safe_clipboard_set()` to return `bool` (`True` on success, `False` after retry exhaustion with logger warning) and checked `is False` in `on_copy_script()`, `on_box_copy()`, `_on_mtl_globe_open()`, and `on_copy_ai_prompt()` so OS clipboard failures surface an error toast/status instead of false success or stale `_box_clipboard` retention (preserving `None`-returning mock compatibility).
+  - Updated `on_box_copy()` to serialize Box 0 metadata (`scope="metadata"`) when `_selected_boxes == {-1}` instead of silently returning early while File A stays on the clipboard.
+- **Triage Record (`T-16`):**
+  - Recorded `T-16` (`NOT-FOUND` across `v1.4.15.11` & `v1.4.15.17` Save/XUAT paths) in `docs/project/ISSUES.md` without speculative code edits.
+- **Regression Coverage (`tests/test_stab_w2_04_t15_cross_file_clipboard_meta.py`):**
+  - Added 7 shared-root regression tests covering the live `T-15` File A Box 0 -> `open_file(B)` -> copy repro, hidden Box 0 no-op guards, per-document `_selected_boxes` isolation, `{-1}` Box 0-only copy, `safe_clipboard_set` `bool` failure handling, genuine Box 0 edit regression guard, and `None`-mock backward compatibility.
+
+### Verification
+- Targeted 12-suite gate: `121` tests run (`108 PASS / 13 SKIP / 0 FAIL / 0 ERROR`, `7/7 OK` in `test_stab_w2_04_t15_cross_file_clipboard_meta`, `53` run / `5` skipped in sub-batch 2, `61` run / `8` skipped in sub-batch 3).
+- Monolithic `unittest discover -s tests -v`: `586` parsed `PASS / 35 SKIP / 3 FAIL / 2 ERROR` (`TCL_ASYNC_DELETE=0`; all `5` FAIL/ERROR solely in fixture-blocked `test_s8b2_memory_guards` `test_01..test_05`) before Windows GDI bitmap allocation ceiling (`exit -2147483645`) in final suite `test_v15_s11e_polish_splash_menu_tooltips`; standalone `test_v15_s11e`: `9/9 PASS` (`OK`). `T-15` remains `CODE-FIXED / MANUAL-PENDING` awaiting Windows QA `M-1..M-5`.
+
+## [1.4.15.17] — 2026-12-02 (STAB-W2-03 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`Wave 2 Slice 3 — Final`: `T-08b-1` / `MAP-043`, `MAP-045`, `MAP-046`), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
