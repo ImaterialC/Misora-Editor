@@ -1261,6 +1261,16 @@ class TestProvenance(unittest.TestCase):
         self.assertEqual(snap_err.total_failure_count(), 1)
         self.assertTrue(any(p is not None and p.resolve() == swapped.resolve() for _, p, _ in snap_err.failure_details()))
 
+    def test_cr_only_decode_error_offset(self):
+        from core.xuat_index import _format_decode_error
+        raw = b"a=1\rb=2\r\xff"
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            self.assertIn("line 3, byte 8:", _format_decode_error(raw, exc))
+        else:
+            self.fail("Expected a decoding error")
+
     def test_bom_aware_decode_error_diagnostics_logging_tooltip_and_zero_hit_review(self):
         # Test UTF-8 no BOM, UTF-8 BOM, UTF-16 LE BOM, UTF-16 BE BOM line/byte offsets.
         from core.xuat_index import _format_decode_error
@@ -1284,18 +1294,19 @@ class TestProvenance(unittest.TestCase):
         bad_file = self.game / "broken.txt"
         bad_file.write_bytes(b"a=1\nb=2\n\xff\xfe\xfd")
         snap = self.build()
-        self.assertFalse(snap.complete)
-        self.assertEqual(snap.game.health, ScanHealth.ERROR)
-        self.assertEqual(snap.total_failure_count(), 1)
-        summary = snap.first_failure_summary()
+        self.assertTrue(snap.complete)
+        self.assertEqual(snap.game.health, ScanHealth.PARTIAL)
+        self.assertEqual(snap.total_failure_count(), 0)
+        self.assertEqual(snap.decode_warning_count(), 1)
+        summary = snap.first_warning_summary()
         self.assertIn("broken.txt", summary)
         self.assertIn("line 3, byte 8", summary)
-        diag_lines = snap.diagnostic_lines()
+        diag_lines = snap.warning_diagnostic_lines()
         self.assertEqual(len(diag_lines), 1)
         self.assertIn("broken.txt", diag_lines[0])
         self.assertIn("line 3, byte 8", diag_lines[0])
 
-        # _poll_xuat_index_queue logs exact failing file + reason and appends first_failure_summary to mgr.fail.
+        # The completed scan logs its warning and reports completion to the progress manager.
         app = self._host()
         app.logger = Mock()
         mgr = Mock()
@@ -1306,10 +1317,11 @@ class TestProvenance(unittest.TestCase):
         warn_texts = " | ".join(str(c.args[1]) for c in app.logger.warning.call_args_list)
         self.assertIn("broken.txt", warn_texts)
         self.assertIn("line 3, byte 8", warn_texts)
-        mgr.fail.assert_called_once()
-        self.assertIn("broken.txt", mgr.fail.call_args.args[2])
+        mgr.fail.assert_not_called()
+        mgr.complete.assert_called_once()
+        self.assertIn("broken.txt", mgr.complete.call_args.args[2])
 
-        # sync_card tooltip shows diagnostic line and hand2 cursor even on 0-hit box.
+        # The warning remains inspectable on a zero-hit card.
         class _FakeWidget:
             def __init__(self):
                 self.cfg = {}
@@ -1328,31 +1340,38 @@ class TestProvenance(unittest.TestCase):
         app._original_jp_by_uid = {}
         app._get_mtl_drawer_active_box = lambda: (0, app.current_doc.boxes[0])
         xuat_cache.sync_card(app)
-        self.assertTrue(str(pill.cfg.get("text", "")).startswith("Scan incomplete"))
+        self.assertIn("corrupt skipped", pill.cfg.get("text", ""))
         self.assertEqual(pill.cfg.get("cursor"), "hand2")
         self.assertIn("broken.txt", pill._tooltip.text)
         self.assertEqual(btn_open.cfg.get("state"), "disabled")
 
-        # 0-hit read-only Review opens because m.problem is set.
+        # A decode warning leaves a usable, empty match for inspection.
         zero_match = xuat_cache.lookup(app, app.current_doc.boxes[0])
         self.assertEqual(zero_match.rows, ())
-        self.assertTrue(zero_match.problem)
+        self.assertFalse(zero_match.problem)
         fake_review = SimpleNamespace(choices=ConflictChoices(), accepted=False)
         parent = SimpleNamespace(grab_current=lambda: None, grab_set=Mock(), wait_window=Mock(), app=app)
         with patch.object(xuat_cache, "Review", return_value=fake_review) as review_cls:
             res = xuat_cache.review_matches(parent, [(1, zero_match)], inspect=True)
-        review_cls.assert_called_once()
-        self.assertIsNone(res)
+        review_cls.assert_not_called()
+        self.assertIsInstance(res, ConflictChoices)
 
     def test_per_engine_manual_override_four_tuple_bypass_and_bulk_fail_closed(self):
         from ui.mixins.mtl_drawer import MtlDrawerMixin
         app = self._host()
         app.mtl_config = MTLConfig(active_engine="Google", use_xuat_cache=True)
-        # Put an incomplete scan snapshot so XUAT is NOT usable.
+        # A read failure remains blocking even though decode warnings are non-blocking.
+        from core import xuat_index as xi
         bad_file = self.game / "broken.txt"
-        bad_file.write_bytes(b"a=1\n\xff")
-        app._refresh_xuat_index_async()
-        self._drain(app)
+        bad_file.write_text("a=1\n", encoding="utf-8")
+        real_read = xi._read_source
+        def deny_one_file(path, *args, **kwargs):
+            if Path(path).resolve() == bad_file.resolve():
+                raise PermissionError("access denied")
+            return real_read(path, *args, **kwargs)
+        with patch.object(xi, "_read_source", side_effect=deny_one_file):
+            app._refresh_xuat_index_async()
+            self._drain(app)
         self.assertFalse(xuat_cache.usable(app))
 
         box = app.current_doc.boxes[0]

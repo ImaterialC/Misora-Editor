@@ -351,7 +351,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         for command_label in (
             "Open Redirected Resources Folder", "Open Misora Program Folder",
             "Register .unity3d Association (Current User)...",
-            "Open AI Prompt Drawer", "Configure LLM System Prompt...",
+            "Open AI Prompt Drawer", "Edit LLM System Prompt...",
             "Apply Translation from Clipboard...",
             "Copy AI Translation Prompt", "Drag & Drop Safety Settings...",
             "EXTERNAL EDITOR", "(System Default)", "Browse...", '"Clear"',

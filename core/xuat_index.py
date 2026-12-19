@@ -266,8 +266,19 @@ class ScanHealth(str, Enum):
     OK = "ok"
     MISSING = "missing optional directory"
     EXCLUDED = "excluded unsafe path"
+    PARTIAL = "partial (corrupt file skipped)"
     ERROR = "read or traversal error"
     CANCELLED = "cancelled"
+
+
+def _record_skip(idx: "XuatIndex", path: Path, reason: str, *, blocking: bool = True) -> None:
+    """Append a skipped file to skipped_files and strictly one classified list."""
+    entry = (path, str(reason))
+    idx.skipped_files.append(entry)
+    if blocking:
+        idx.blocking_skipped_files.append(entry)
+    else:
+        idx.decode_skipped_files.append(entry)
 
 
 class XuatIndex:
@@ -287,6 +298,8 @@ class XuatIndex:
         self.file_rows: Dict[Path, Tuple[XuatEntry, ...]] = {}
         self.recent_bytes: Dict[Path, bytes] = {}
         self.skipped_files: List[Tuple[Path, str]] = []
+        self.blocking_skipped_files: List[Tuple[Path, str]] = []
+        self.decode_skipped_files: List[Tuple[Path, str]] = []
         self.entry_count: int = 0
         self.entries: List[XuatEntry] = []
         self._exact_map: Dict[str, List[XuatEntry]] = {}
@@ -572,7 +585,7 @@ def _files(idx, category, cancel_event):
                 idx.health = ScanHealth.EXCLUDED
         except (OSError, RuntimeError, ValueError) as exc:
             idx.health = ScanHealth.ERROR
-            idx.skipped_files.append((path, str(exc)))
+            _record_skip(idx, path, str(exc), blocking=True)
 
     for root in idx.roots:
         if cancel_event and cancel_event.is_set():
@@ -583,33 +596,59 @@ def _files(idx, category, cancel_event):
             try:
                 _to_long_path(root).lstat()
             except FileNotFoundError:
-                idx.health = ScanHealth.MISSING
+                if idx.health == ScanHealth.OK:
+                    idx.health = ScanHealth.MISSING
                 continue
             except OSError as exc:
                 idx.health = ScanHealth.ERROR
-                idx.skipped_files.append((root, str(exc)))
+                _record_skip(idx, root, str(exc), blocking=True)
                 continue
         yield from walk(root, root)
 
 
 def _format_decode_error(raw: bytes, exc: UnicodeDecodeError) -> str:
-    """Compute BOM-aware 1-based line number and file byte offset for a decode failure."""
+    """Compute BOM-aware 1-based logical line number (CR/LF/CRLF) and absolute byte offset."""
     if raw.startswith(b"\xef\xbb\xbf"):
-        bom_len, nl = 3, b"\n"
+        bom_len, unit, cr, lf = 3, 1, b"\r", b"\n"
     elif raw.startswith(b"\xff\xfe"):
-        bom_len, nl = 2, b"\n\x00"
+        bom_len, unit, cr, lf = 2, 2, b"\r\x00", b"\n\x00"
     elif raw.startswith(b"\xfe\xff"):
-        bom_len, nl = 2, b"\x00\n"
+        bom_len, unit, cr, lf = 2, 2, b"\x00\r", b"\x00\n"
     else:
-        bom_len, nl = 0, b"\n"
+        bom_len, unit, cr, lf = 0, 1, b"\r", b"\n"
     rel_start = max(0, int(getattr(exc, "start", 0) or 0))
     abs_offset = min(len(raw), bom_len + rel_start)
     span = raw[bom_len:abs_offset]
-    if bom_len == 2:
-        line_no = sum(1 for i in range(0, len(span) - 1, 2) if span[i:i + 2] == nl) + 1
+    line_no = 1
+    if unit == 2:
+        limit = len(span) - (len(span) % 2)
+        i = 0
+        while i < limit:
+            cu = span[i:i + 2]
+            if cu == cr:
+                line_no += 1
+                if i + 2 < limit and span[i + 2:i + 4] == lf:
+                    i += 4
+                    continue
+            elif cu == lf:
+                line_no += 1
+            i += 2
     else:
-        line_no = span.count(nl) + 1
-    return f"line {line_no}, byte {abs_offset}: {exc}"
+        n = len(span)
+        i = 0
+        while i < n:
+            b = span[i:i + 1]
+            if b == cr:
+                line_no += 1
+                if i + 1 < n and span[i + 1:i + 2] == lf:
+                    i += 2
+                    continue
+            elif b == lf:
+                line_no += 1
+            i += 1
+    encoding = getattr(exc, "encoding", "") or "text"
+    reason = getattr(exc, "reason", "") or str(exc)
+    return f"line {line_no}, byte {abs_offset}: {encoding} decode error ({reason})"
 
 
 def _scan(roots, category, previous, cancel_event, progress_cb=None):
@@ -640,7 +679,10 @@ def _scan(roots, category, previous, cancel_event, progress_cb=None):
                     try:
                         decoded = detect_encoding_and_decode(raw)
                     except UnicodeDecodeError as dec_exc:
-                        raise ValueError(_format_decode_error(raw, dec_exc)) from dec_exc
+                        _record_skip(idx, path, _format_decode_error(raw, dec_exc), blocking=False)
+                        if idx.health in (ScanHealth.OK, ScanHealth.EXCLUDED, ScanHealth.MISSING):
+                            idx.health = ScanHealth.PARTIAL
+                        continue
                     try:
                         rows = tuple(_parse_rows(path, rel, decoded.text, category))
                     except _UnsafePath:
@@ -654,7 +696,7 @@ def _scan(roots, category, previous, cancel_event, progress_cb=None):
             idx.file_fingerprints[path] = digest
         except Exception as exc:
             idx.health = ScanHealth.ERROR
-            idx.skipped_files.append((path, str(exc)))
+            _record_skip(idx, path, str(exc), blocking=True)
 
     if cancel_event and cancel_event.is_set():
         idx.health = ScanHealth.CANCELLED
@@ -662,7 +704,9 @@ def _scan(roots, category, previous, cancel_event, progress_cb=None):
     if (previous.roots == idx.roots and previous.files_indexed == idx.files_indexed
             and previous.health == idx.health and previous.excluded_paths == idx.excluded_paths
             and previous.file_fingerprints == idx.file_fingerprints
-            and previous.file_stats == idx.file_stats and previous.skipped_files == idx.skipped_files):
+            and previous.file_stats == idx.file_stats and previous.skipped_files == idx.skipped_files
+            and previous.blocking_skipped_files == idx.blocking_skipped_files
+            and previous.decode_skipped_files == idx.decode_skipped_files):
         return previous
     for rows in idx.file_rows.values():
         for row in rows:
@@ -691,7 +735,8 @@ def build_xuat_index(
     idx = _scan(resolved, ACTIVE, None if errors else previous, cancel_event, progress_cb)
     if errors and idx.health != ScanHealth.CANCELLED:
         idx.health = ScanHealth.ERROR
-        idx.skipped_files.extend(errors)
+        for err_path, err_msg in errors:
+            _record_skip(idx, err_path, err_msg, blocking=True)
     return idx
 
 
@@ -733,33 +778,57 @@ class CacheSnapshot:
     def summary(self):
         if not self.enabled:
             return "XUAT · All sources disabled"
-        return "XUAT · " + " | ".join(
-            f"{name}: {idx.entries_read} {'entry' if idx.entries_read == 1 else 'entries'}, "
-            f"{len(idx.files_indexed)} {'file' if len(idx.files_indexed) == 1 else 'files'}"
-            + (f" ({idx.health.value})" if idx.health != ScanHealth.OK else "")
-            for name, idx in self.enabled.items())
+        parts = []
+        for name, idx in self.enabled.items():
+            if idx.health == ScanHealth.PARTIAL:
+                n_warn = len(idx.decode_skipped_files)
+                suffix = f" ({n_warn} corrupt skipped)" if n_warn else f" ({idx.health.value})"
+            elif idx.health != ScanHealth.OK:
+                suffix = f" ({idx.health.value})"
+            else:
+                suffix = ""
+            parts.append(
+                f"{name}: {idx.entries_read} {'entry' if idx.entries_read == 1 else 'entries'}, "
+                f"{len(idx.files_indexed)} {'file' if len(idx.files_indexed) == 1 else 'files'}"
+                + suffix
+            )
+        return "XUAT · " + " | ".join(parts)
 
     def total_failure_count(self) -> int:
-        """Return total failure items across enabled sources (skipped files plus category fallbacks)."""
+        """Return total blocking failure items across enabled sources (blocking skips plus category fallbacks)."""
         total = 0
         for idx in self.enabled.values():
-            if idx.skipped_files:
-                total += len(idx.skipped_files)
+            if idx.blocking_skipped_files:
+                total += len(idx.blocking_skipped_files)
             elif not idx.complete:
                 total += 1
         return total
 
     def failure_details(self, max_items: int = 20) -> List[Tuple[str, Optional[Path], str]]:
-        """Return bounded (category, path_or_none, reason) records for scan failures."""
+        """Return (category, path_or_none, reason) records for blocking scan failures (max_items<=0 for all)."""
         details: List[Tuple[str, Optional[Path], str]] = []
         for cat_name, idx in self.enabled.items():
-            if idx.skipped_files:
-                for path, reason in idx.skipped_files:
+            if idx.blocking_skipped_files:
+                for path, reason in idx.blocking_skipped_files:
                     details.append((cat_name, path, str(reason)))
                     if max_items > 0 and len(details) >= max_items:
                         return details
             elif not idx.complete:
                 details.append((cat_name, None, idx.health.value))
+                if max_items > 0 and len(details) >= max_items:
+                    return details
+        return details
+
+    def decode_warning_count(self) -> int:
+        """Return total non-blocking decode-skipped file warnings across enabled sources."""
+        return sum(len(idx.decode_skipped_files) for idx in self.enabled.values())
+
+    def decode_warning_details(self, max_items: int = 20) -> List[Tuple[str, Optional[Path], str]]:
+        """Return (category, path_or_none, reason) records for decode-skipped files (max_items<=0 for all)."""
+        details: List[Tuple[str, Optional[Path], str]] = []
+        for cat_name, idx in self.enabled.items():
+            for path, reason in idx.decode_skipped_files:
+                details.append((cat_name, path, str(reason)))
                 if max_items > 0 and len(details) >= max_items:
                     return details
         return details
@@ -778,9 +847,13 @@ class CacheSnapshot:
                     continue
         return str(path)
 
-    def first_failure_summary(self, max_reason_len: int = 120) -> str:
-        """Return a concise single-line summary of the first scan failure for status/toast UI."""
-        details = self.failure_details(max_items=1)
+    def _format_first_item_summary(
+        self,
+        details: List[Tuple[str, Optional[Path], str]],
+        total: int,
+        noun: str,
+        max_reason_len: int,
+    ) -> str:
         if not details:
             return ""
         cat_name, path, reason = details[0]
@@ -789,13 +862,30 @@ class CacheSnapshot:
             clean_reason = clean_reason[:max_reason_len - 1] + "…"
         disp_path = self._display_failure_path(cat_name, path)
         head = f"{cat_name}: {disp_path} — {clean_reason}" if disp_path else f"{cat_name}: {clean_reason}"
-        total = self.total_failure_count()
         if total > 1:
-            head += f" (+{total - 1} more failure(s); see Log)"
+            head += f" (+{total - 1} more {noun}(s); see Log)"
         return head
 
+    def first_failure_summary(self, max_reason_len: int = 120) -> str:
+        """Return a concise single-line summary of the first blocking scan failure for status/toast UI."""
+        return self._format_first_item_summary(
+            self.failure_details(max_items=1),
+            self.total_failure_count(),
+            "failure",
+            max_reason_len,
+        )
+
+    def first_warning_summary(self, max_reason_len: int = 120) -> str:
+        """Return a concise single-line summary of the first decode-skipped file warning."""
+        return self._format_first_item_summary(
+            self.decode_warning_details(max_items=1),
+            self.decode_warning_count(),
+            "warning",
+            max_reason_len,
+        )
+
     def diagnostic_lines(self, max_items: int = 20) -> List[str]:
-        """Return bounded human-readable lines with exact failing paths and reasons."""
+        """Return bounded human-readable lines with exact blocking failing paths and reasons."""
         details = self.failure_details(max_items=max_items)
         lines = [
             f"[{cat_name}] {path} — {reason}" if path is not None else f"[{cat_name}] {reason}"
@@ -804,6 +894,18 @@ class CacheSnapshot:
         total = self.total_failure_count()
         if max_items > 0 and total > len(details):
             lines.append(f"... and {total - len(details)} more failure(s); see Log")
+        return lines
+
+    def warning_diagnostic_lines(self, max_items: int = 20) -> List[str]:
+        """Return bounded human-readable lines for non-blocking decode-skipped files."""
+        details = self.decode_warning_details(max_items=max_items)
+        lines = [
+            f"[{cat_name}] {path} — {reason}" if path is not None else f"[{cat_name}] {reason}"
+            for cat_name, path, reason in details
+        ]
+        total = self.decode_warning_count()
+        if max_items > 0 and total > len(details):
+            lines.append(f"... and {total - len(details)} more warning(s); see Log")
         return lines
 
     def __bool__(self):
