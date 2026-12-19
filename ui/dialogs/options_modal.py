@@ -428,7 +428,9 @@ class OptionsSettingsModal:
         # Cancel any in-flight MeCab test and release draft-edit spawn hold when leaving the page.
         self._cancel_mecab_test()
         self._set_mecab_spawn_hold(False)
-        self._cancel_mtl_background_tasks()
+        cancel_mtl = getattr(self, "_cancel_mtl_background_tasks", None)
+        if callable(cancel_mtl):
+            cancel_mtl()
         # Category-local variables and callbacks must not outlive their widgets.
         for variable, trace_id in self._trace_ids:
             try:
@@ -476,7 +478,9 @@ class OptionsSettingsModal:
         self._ql_save_btn = None
         self._ql_reset_btn = None
         self._mtl_scroll_canvas = None
-        self._reset_mtl_page_refs()
+        reset_mtl = getattr(self, "_reset_mtl_page_refs", None)
+        if callable(reset_mtl):
+            reset_mtl()
         self._mecab_vars.clear()
         self._mecab_test_btn = None
         self._mecab_save_btn = None
@@ -2117,8 +2121,12 @@ class OptionsSettingsModal:
         if not isinstance(prev_cfg, MTLConfig):
             prev_cfg = MTLConfig()
         draft = self._build_mtl_draft_config()
-        self._cancel_mtl_background_tasks()
-        ok, _changed = commit_mtl_config_transaction(app, prev_cfg, draft)
+        ok, _changed = commit_mtl_config_transaction(
+            app,
+            prev_cfg,
+            draft,
+            on_persisted=self._cancel_mtl_background_tasks,
+        )
         if not ok:
             self._set_mtl_status("Save aborted: preferences could not be written.", role="status_error")
             return False
@@ -3029,7 +3037,9 @@ class OptionsSettingsModal:
         self._ql_save_btn = None
         self._ql_reset_btn = None
         self._mtl_scroll_canvas = None
-        self._reset_mtl_page_refs()
+        reset_mtl = getattr(self, "_reset_mtl_page_refs", None)
+        if callable(reset_mtl):
+            reset_mtl()
         self._mecab_vars.clear()
         self._mecab_test_btn = None
         self._mecab_save_btn = None

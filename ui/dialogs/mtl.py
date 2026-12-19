@@ -239,7 +239,13 @@ def _sync_drawer_cards_readiness(app: Any, engines: set[str]) -> None:
             xuat_cache.set_card_status(card, "Ready", "Ready", show_error_bar=False)
 
 
-def commit_mtl_config_transaction(app: Any, prev_cfg: MTLConfig, draft: MTLConfig) -> Tuple[bool, set[str]]:
+def commit_mtl_config_transaction(
+    app: Any,
+    prev_cfg: MTLConfig,
+    draft: MTLConfig,
+    *,
+    on_persisted: Optional[Callable[[], None]] = None,
+) -> Tuple[bool, set[str]]:
     """Shared transactional commit for MTL settings across MTLSettingsDialog and OptionsSettingsModal."""
     if app is None:
         return False, set()
@@ -275,6 +281,9 @@ def commit_mtl_config_transaction(app: Any, prev_cfg: MTLConfig, draft: MTLConfi
         return False, set()
 
     app.mtl_config = draft
+
+    if callable(on_persisted):
+        on_persisted()
 
     runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
     if runtime is not None:
@@ -1223,10 +1232,12 @@ class MTLSettingsDialog(tk.Toplevel):
         prev_cfg = app.mtl_config
         draft = self._get_draft_config()
 
-        # Cancel any in-flight Test Connection and invalidate its sequence before committing.
-        self._cancel_in_flight_test()
-
-        ok, _changed_engines = commit_mtl_config_transaction(app, prev_cfg, draft)
+        ok, _changed_engines = commit_mtl_config_transaction(
+            app,
+            prev_cfg,
+            draft,
+            on_persisted=getattr(self, "_cancel_in_flight_test", None),
+        )
         if not ok:
             lbl = _safe_inst_get(self, "lbl_tst_result", None)
             if lbl is not None:
