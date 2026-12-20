@@ -1,0 +1,499 @@
+class Test10ClipboardPublicationFailures(unittest.TestCase):
+    def test_clipboard_false_none_and_post_clipboard_drift_preserve_prior_session(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="misora_gloss_clip_") as td:
+            root = Path(td)
+            gpath = _write_synthetic_glossary(root / "glossary.json")
+            app = _make_headless_host(root, glossary_cfg=gp.GlossaryConfig(True, str(gpath)))
+            doc = _sample_story_doc()
+            fp = root / "story.v2.txt"
+            app.current_file_path = fp
+            app.current_doc = doc
+            app.open_documents[fp.resolve()] = {"doc": doc, "dirty": False, "glossary_lifetime_id": "doc-1"}
+
+            # Initial valid export
+            app.on_copy_ai_prompt()
+            gen1 = app._glossary_store.get_generation("doc-1")
+            self.assertIsNotNone(gen1)
+
+            # Clipboard returning False or None must NOT overwrite gen1
+            for bad_ret in (False, None):
+                app.safe_clipboard_set.return_value = bad_ret
+                app.on_copy_ai_prompt()
+                self.assertIs(app._glossary_store.get_generation("doc-1"), gen1)
+
+            # Drift during safe_clipboard_set()'s update_idletasks() via hook must preserve gen1
+            app.safe_clipboard_set.return_value = True
+            app._glossary_test_hook = lambda stage, _gen: (
+                doc.inject_box(0, None, "Changed during update_idletasks")
+                if stage == "after_clipboard_set"
+                else None
+            )
+            with patch.object(misora.messagebox, "showerror"):
+                app.on_copy_ai_prompt()
+            self.assertIs(app._glossary_store.get_generation("doc-1"), gen1)
+
+
+class Test11ImmutableSessionDriftNonceAndTokenFree(unittest.TestCase):
+    def test_nonce_drift_budget_and_token_free_route_choice(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="misora_gloss_sess_") as td:
+            root = Path(td)
+            gpath = _write_synthetic_glossary(root / "glossary.json")
+            app = _make_headless_host(root, glossary_cfg=gp.GlossaryConfig(True, str(gpath)))
+            doc = _sample_story_doc()
+            fp = root / "story.v2.txt"
+            app.current_file_path = fp
+            app.current_doc = doc
+            app.open_documents[fp.resolve()] = {"doc": doc, "dirty": False, "glossary_lifetime_id": "doc-1"}
+
+            app.on_copy_ai_prompt()
+            gen = app._glossary_store.get_generation("doc-1")
+            self.assertIsNotNone(gen)
+
+            # Wrong nonce rejected
+            bad_resp = "GLOSS-SESSION: wrong_nonce_0123456789abcdef\n@@#1|ミラ\n[[G_F_1901]]'s magic!"
+            with patch.object(misora.messagebox, "showerror") as err_dlg:
+                self.assertFalse(app.on_paste_glossary_response(script_text=bad_resp, confirm=False))
+                err_dlg.assert_called()
+
+            # Token-free response without envelope prompts explicit route choice
+            token_free = "@@#1|ミラ\nSome ordinary text"
+            with patch.object(misora.messagebox, "askyesno", return_value=True) as ask_route, patch.object(
+                misora.messagebox, "showerror"
+            ) as err_dlg:
+                self.assertFalse(app._show_paste_preview_and_apply(token_free, confirm=False))
+                ask_route.assert_called()
+                err_dlg.assert_called()
+
+            # Aggregate 16 MiB budget rejects oversized second doc without evicting doc-1
+            small_store = gp.GlossarySessionStore(max_payload_bytes=gen.estimated_bytes + gen.immutable_catalogue.estimate_payload_bytes() + 100)
+            small_store.publish_generation(gen)
+            gen2 = gp.build_export_generation(
+                document_lifetime_id="doc-2",
+                configuration_epoch=1,
+                catalogue=gen.immutable_catalogue,
+                targets=gen.exported_targets,
+            )
+            with self.assertRaises(gp.GlossaryLimitError):
+                small_store.publish_generation(gen2)
+            self.assertIs(small_store.get_generation("doc-1"), gen)
+
+
+class Test12PartialPasteReplayNoOpAndStaleRejection(unittest.TestCase):
+    def test_partial_paste_mixed_noop_replay_undo_and_review_drift(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="misora_gloss_part_") as td:
+            root = Path(td)
+            gpath = _write_synthetic_glossary(root / "glossary.json")
+            app = _make_headless_host(root, glossary_cfg=gp.GlossaryConfig(True, str(gpath)))
+            doc = _sample_story_doc()
+            fp = root / "story.v2.txt"
+            app.current_file_path = fp
+            app.current_doc = doc
+            app.open_documents[fp.resolve()] = {
+                "doc": doc,
+                "dirty": False,
+                "modified_box_uids": set(),
+                "glossary_lifetime_id": "doc-1",
+            }
+            app.undo_journal.set_active_file(str(fp))
+
+            app.on_copy_ai_prompt()
+            gen = app._glossary_store.get_generation("doc-1")
+            nonce = gen.generation_nonce
+
+            # 1. Wholly unchanged response -> no Undo entry, not dirty, all targets still remaining
+            noop_resp = f"GLOSS-SESSION: {nonce}\n@@#3|_\n静かな夜だった。"
+            self.assertFalse(app.on_paste_glossary_response(script_text=noop_resp, confirm=False))
+            self.assertFalse(app.is_dirty)
+            self.assertFalse(app.undo_journal.can_undo(str(fp)))
+            self.assertEqual(len(app._glossary_store.get_generation("doc-1").remaining_target_uids), 3)
+
+            # 2. Mixed changed (#1) + no-op (#3) -> consumes only #1; #2 & #3 remain
+            mixed_resp = f"GLOSS-SESSION: {nonce}\n@@#1|ミラ\n[[G_F_1901]]'s magic!\n@@#3|_\n静かな夜だった。"
+            self.assertTrue(app.on_paste_glossary_response(script_text=mixed_resp, confirm=False))
+            self.assertEqual(doc.boxes[0].clean_text, "Mira's magic!")
+            self.assertEqual(doc.boxes[2].clean_text, "静かな夜だった。")
+            gen_after = app._glossary_store.get_generation("doc-1")
+            uid1 = misora._get_box_uid(doc.boxes[0])
+            uid2 = misora._get_box_uid(doc.boxes[1])
+            uid3 = misora._get_box_uid(doc.boxes[2])
+            self.assertIn(uid1, gen_after.consumed_target_uids)
+            self.assertIn(uid2, gen_after.remaining_target_uids)
+            self.assertIn(uid3, gen_after.remaining_target_uids)
+
+            # 3. Replay of #1 rejected
+            with patch.object(misora.messagebox, "showerror") as err_dlg:
+                self.assertFalse(
+                    app.on_paste_glossary_response(
+                        script_text=f"GLOSS-SESSION: {nonce}\n@@#1|ミラ\n[[G_F_1901]] again",
+                        confirm=False,
+                    )
+                )
+                err_dlg.assert_called()
+
+            # 4. Subsequent partial paste of #2 succeeds
+            self.assertTrue(
+                app.on_paste_glossary_response(
+                    script_text=f"GLOSS-SESSION: {nonce}\n@@#2|ケン\n[[G_M_1902]] is here.",
+                    confirm=False,
+                )
+            )
+            self.assertEqual(doc.boxes[1].clean_text, "Ken is here.")
+
+            # 5. Undo reverts #2 without reviving consumed UID in session
+            op = app.undo_journal.pop_undo(str(fp))
+            self.assertIsNotNone(op)
+            doc.records = copy.deepcopy(op.deltas[0].old_records)
+            doc._rebuild_boxes()
+            self.assertEqual(doc.boxes[1].clean_text, "ケンもいる。")
+            self.assertIn(uid2, app._glossary_store.get_generation("doc-1").consumed_target_uids)
+            with patch.object(misora.messagebox, "showerror"):
+                self.assertFalse(
+                    app.on_paste_glossary_response(
+                        script_text=f"GLOSS-SESSION: {nonce}\n@@#2|ケン\n[[G_M_1902]] retry",
+                        confirm=False,
+                    )
+                )
+
+            # 6. Lock change during review (between preview and pre-commit Step 12) hard-rejects
+            uid3 = misora._get_box_uid(doc.boxes[2])
+
+            def _lock_during_review(*_a, **_kw):
+                app._locked_box_uids.add(uid3)
+                return True
+
+            with patch.object(misora.messagebox, "askyesno", side_effect=_lock_during_review), patch.object(
+                misora.messagebox, "showerror"
+            ) as err_dlg:
+                self.assertFalse(
+                    app.on_paste_glossary_response(
+                        script_text=f"GLOSS-SESSION: {nonce}\n@@#3|_\nA quiet night.",
+                        confirm=True,
+                    )
+                )
+                err_dlg.assert_called()
+
+
+class Test13AtomicRollbackUndoRedoAndModifiedUidProvenance(unittest.TestCase):
+    def test_failure_injection_rollback_active_batch_and_soft_flag_review(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="misora_gloss_rb_") as td:
+            root = Path(td)
+            gpath = _write_synthetic_glossary(root / "glossary.json")
+            app = _make_headless_host(root, glossary_cfg=gp.GlossaryConfig(True, str(gpath)))
+            doc = _sample_story_doc()
+            fp = root / "story.v2.txt"
+            app.current_file_path = fp
+            app.current_doc = doc
+            app.open_documents[fp.resolve()] = {
+                "doc": doc,
+                "dirty": False,
+                "modified_box_uids": set(),
+                "glossary_lifetime_id": "doc-1",
+            }
+            app.undo_journal.set_active_file(str(fp))
+
+            app.on_copy_ai_prompt()
+            nonce = app._glossary_store.get_generation("doc-1").generation_nonce
+            good_resp = f"GLOSS-SESSION: {nonce}\n@@#1|ミラ\n[[G_F_1901]] A\n@@#2|ケン\n[[G_M_1902]] B"
+
+            # Inject failure at all three commit stages -> full atomic rollback
+            for fail_stage in ("after_target_mutate", "before_journal_record", "after_journal_record"):
+                with self.subTest(fail_stage=fail_stage):
+                    def _boom(stage, *_args, target_stage=fail_stage):
+                        if stage == target_stage:
+                            raise RuntimeError(f"Injected failure at {stage}")
+
+                    app._glossary_test_hook = _boom
+                    with patch.object(misora.messagebox, "showerror"):
+                        self.assertFalse(app.on_paste_glossary_response(script_text=good_resp, confirm=False))
+                    self.assertEqual(doc.boxes[0].clean_text, "ミラの魔法だ！")
+                    self.assertEqual(doc.boxes[1].clean_text, "ケンもいる。")
+                    self.assertFalse(app.is_dirty)
+                    self.assertEqual(app._modified_box_uids, set())
+                    self.assertFalse(app.undo_journal.can_undo(str(fp)))
+                    self.assertEqual(len(app._glossary_store.get_generation("doc-1").remaining_target_uids), 3)
+
+            app._glossary_test_hook = None
+
+            # Active undo batch -> reject without joining
+            app.undo_journal.begin_batch("External batch", file_path=fp)
+            try:
+                with patch.object(misora.messagebox, "showerror") as err_dlg:
+                    self.assertFalse(app.on_paste_glossary_response(script_text=good_resp, confirm=False))
+                    err_dlg.assert_called()
+            finally:
+                app.undo_journal.end_batch()
+
+            # Soft-flag requires affirmative review even when confirm=False
+            soft_resp = f"GLOSS-SESSION: {nonce}\n@@#1|ミラ\nShe left."
+            with patch.object(misora.messagebox, "askyesno", return_value=False) as ask_rev:
+                self.assertFalse(app.on_paste_glossary_response(script_text=soft_resp, confirm=False))
+                ask_rev.assert_called_once()
+            self.assertEqual(doc.boxes[0].clean_text, "ミラの魔法だ！")
+
+            # Confirm succeeds and preserves original speaker/kind via new_speaker=None
+            self.assertTrue(app.on_paste_glossary_response(script_text=good_resp, confirm=False))
+            self.assertEqual(doc.boxes[0].speaker, "ミラ")
+            self.assertEqual(doc.boxes[0].kind, "print")
+            self.assertEqual(len(app._modified_box_uids), 2)
+
+
+class Test14OrdinaryMetadataAndScriptIngress(unittest.TestCase):
+    def test_ordinary_ingress_guards_cover_metadata_and_editor_box_card_paths(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="misora_gloss_ing_") as td:
+            root = Path(td)
+            gpath = _write_synthetic_glossary(root / "glossary.json")
+            app = _make_headless_host(root, glossary_cfg=gp.GlossaryConfig(True, str(gpath)))
+            doc = _sample_story_doc()
+            fp = root / "story.v2.txt"
+            app.current_file_path = fp
+            app.current_doc = doc
+            app.open_documents[fp.resolve()] = {"doc": doc, "dirty": False, "glossary_lifetime_id": "doc-1"}
+
+            # Metadata-only leaked token blocked before Box 0 early return
+            with patch.object(misora.messagebox, "showerror") as err_dlg:
+                self.assertFalse(app._show_paste_preview_and_apply("@@!title [[G_F_1901]]", confirm=False))
+                err_dlg.assert_called_once()
+            self.assertEqual(doc.get_metadata()["title"], "Episode Title")
+
+            # _handle_editor_csif_paste redirects GLOSS-SESSION and blocks leaked ordinary tokens
+            with patch.object(app, "on_paste_glossary_response") as gloss_paste:
+                app._handle_editor_csif_paste(Mock(), "GLOSS-SESSION: nonce_0123456789abcdef0123\n@@#1|ミラ\nHi")
+                gloss_paste.assert_called_once()
+            with patch.object(misora.messagebox, "showerror") as err_dlg:
+                app._handle_editor_csif_paste(Mock(), "@@|ミラ\n[[G_F_1901]]")
+                err_dlg.assert_called_once()
+
+            # on_box_paste blocks leaked BoxSnapshot
+            app.safe_clipboard_get.return_value = "@@|ミラ\n[[G_F_1901]]"
+            with patch.object(misora.messagebox, "showerror") as err_dlg:
+                app.on_box_paste(confirm=False)
+                err_dlg.assert_called_once()
+
+            # _on_card_paste_caret blocks multi-box chunk leak
+            app.safe_clipboard_get.return_value = "First\n\n\n[[G_F_1901]]"
+            with patch.object(misora.messagebox, "showerror") as err_dlg:
+                res = app._on_card_paste_caret(0, Mock())
+                self.assertEqual(res, "break")
+                err_dlg.assert_called_once()
+
+            # Glossary response containing @@! metadata directive is hard-rejected
+            app.on_copy_ai_prompt()
+            nonce = app._glossary_store.get_generation("doc-1").generation_nonce
+            with patch.object(misora.messagebox, "showerror") as err_dlg:
+                self.assertFalse(
+                    app.on_paste_glossary_response(
+                        script_text=f"GLOSS-SESSION: {nonce}\n@@!title Bad\n@@#1|ミラ\nHi",
+                        confirm=False,
+                    )
+                )
+                err_dlg.assert_called_once()
+
+
+class Test15ActiveInactiveSaveAndSecondaryXuat(unittest.TestCase):
+    def test_all_seven_armed_persistence_guards_and_secondary_xuat_abort(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="misora_gloss_save_") as td:
+            root = Path(td)
+            gpath = _write_synthetic_glossary(root / "glossary.json")
+            app = _make_headless_host(root, glossary_cfg=gp.GlossaryConfig(True, str(gpath)))
+
+            # 1. Active plain-text Save blocked on [[G_...]] with zero backup/write
+            plain_fp = root / "plain.txt"
+            plain_fp.write_text("clean", encoding="utf-8")
+            app.current_file_path = plain_fp
+            app.current_doc = None
+            app.is_bundle_file = False
+            app.var_preview_compiled.set(True)
+            app._plain_text_content = "Leaked G_F_９００１"
+            app.open_documents[plain_fp.resolve()] = {"doc": None, "plain_text": "clean", "dirty": True}
+            with patch.object(misora.messagebox, "showerror"), patch.object(misora, "write_atomic_encoded") as wr:
+                self.assertFalse(app.on_save())
+                wr.assert_not_called()
+
+            # 2. Active v2 Save blocked
+            v2_fp = root / "active.v2.txt"
+            v2_fp.write_text("#!priconne-story v2\n", encoding="utf-8")
+            doc_v2 = _sample_story_doc()
+            doc_v2.inject_box(0, None, "[[G_F_1901]]")
+            app.current_file_path = v2_fp
+            app.current_doc = doc_v2
+            app.is_bundle_file = False
+            app.var_preview_compiled.set(False)
+            app.txt_dialogue = _DummyWidget("[[G_F_1901]]")
+            app.speaker_var = _DummyVar("ミラ")
+            app.open_documents[v2_fp.resolve()] = {"doc": doc_v2, "dirty": True}
+            with patch.object(misora.messagebox, "showerror"), patch.object(misora, "write_atomic_utf8") as wr_v2:
+                self.assertFalse(app.on_save())
+                wr_v2.assert_not_called()
+
+            # 3. Active bundle Save blocked (including post-DEC-18 external-modification recheck)
+            bdl_fp = root / "active.unity3d"
+            bdl_fp.write_bytes(b"bundle")
+            doc_bdl = _sample_story_doc()
+            app.current_file_path = bdl_fp
+            app.current_doc = doc_bdl
+            app.is_bundle_file = True
+            app.txt_dialogue = _DummyWidget(doc_bdl.boxes[0].clean_text)
+            app.open_documents[bdl_fp.resolve()] = {"doc": doc_bdl, "is_bundle": True, "dirty": True}
+
+            def _inject_then_conflict(*_a, **_kw):
+                doc_bdl.inject_box(0, None, "[[G_F_1901]]")
+                raise misora.ExternalBundleModifiedError("modified")
+
+            with patch.object(misora, "save_bundle_story", side_effect=_inject_then_conflict) as sbs, patch.object(
+                misora.messagebox, "showerror"
+            ):
+                self.assertFalse(app.on_save())
+                self.assertEqual(sbs.call_count, 1)
+
+            # 4, 5, 6. Inactive bundle, v2, and plain-text Saves blocked
+            in_bdl = root / "inactive.unity3d"
+            in_v2 = root / "inactive.v2.txt"
+            in_txt = root / "inactive.txt"
+            doc_leak = _sample_story_doc()
+            doc_leak.inject_box(0, None, "[[G_F_1901]]")
+            app.open_documents[in_bdl.resolve()] = {"is_bundle": True, "doc": doc_leak, "dirty": True}
+            app.open_documents[in_v2.resolve()] = {"is_bundle": False, "doc": doc_leak, "dirty": True}
+            app.open_documents[in_txt.resolve()] = {"is_bundle": False, "doc": None, "plain_text": "[[G_F_1901]]", "dirty": True}
+            with patch.object(misora.messagebox, "showerror"), patch.object(misora, "save_bundle_story") as sb2, patch.object(
+                misora, "write_atomic_encoded"
+            ) as we2:
+                self.assertFalse(app._save_document_entry(in_bdl))
+                self.assertFalse(app._save_document_entry(in_v2))
+                self.assertFalse(app._save_document_entry(in_txt))
+                sb2.assert_not_called()
+                we2.assert_not_called()
+
+            # 7. Secondary XUAT batch aborts while primary Save stays True & modified UIDs retained
+            xuat_root = root / "xuat_root"
+            xuat_root.mkdir()
+            clean_v2 = root / "primary_ok.v2.txt"
+            doc_ok = _sample_story_doc()
+            uid0 = misora._get_box_uid(doc_ok.boxes[0])
+            app.current_file_path = clean_v2
+            app.current_doc = doc_ok
+            app.is_bundle_file = False
+            app.txt_dialogue = _DummyWidget(doc_ok.boxes[0].clean_text)
+            app.var_sync_xuat.set(True)
+            app.xuat_search_roots = [xuat_root]
+            app._modified_boxes = {0}
+            app._modified_box_uids = {uid0}
+            app._original_jp_by_uid = {uid0: "原文JP"}
+            app.open_documents[clean_v2.resolve()] = {"doc": doc_ok, "dirty": True, "modified_box_uids": {uid0}}
+            app.sync_manager = Mock()
+            app.sync_manager.get_jp_key.return_value = "原文JP"
+
+            with patch.object(
+                misora,
+                "scan_story_doc_xu003",
+                side_effect=[(), ()],  # primary passes if unescaped check mocked; test _sync_modified_boxes_to_xuat directly
+            ):
+                pass
+
+            # Direct secondary XUAT guard test with raw/escaped leak
+            doc_ok.inject_box(0, None, "[[G_F_1901]]")
+            res, _meta = app._sync_modified_boxes_to_xuat(
+                doc=doc_ok,
+                boxes_or_indices=[0],
+                orig_jp_map={uid0: "原文JP"},
+                backup_dir=root / "backups",
+            )
+            self.assertIn(f"uid:{uid0}", res.io_failed_tokens)
+            app.sync_manager.batch_sync.assert_not_called()
+
+            # Primary Save with clean doc + mocked _sync_modified_boxes_to_xuat failure preserves primary True
+            doc_clean = _sample_story_doc()
+            uid_c = misora._get_box_uid(doc_clean.boxes[0])
+            app.current_doc = doc_clean
+            app.txt_dialogue = _DummyWidget(doc_clean.boxes[0].clean_text)
+            app._modified_boxes = {0}
+            app._modified_box_uids = {uid_c}
+            app.open_documents[clean_v2.resolve()] = {"doc": doc_clean, "dirty": True, "modified_box_uids": {uid_c}}
+            with patch.object(
+                app,
+                "_sync_modified_boxes_to_xuat",
+                return_value=(
+                    misora.BatchSyncResult(io_failed_tokens={f"uid:{uid_c}"}),
+                    {"token_to_uid": {f"uid:{uid_c}": uid_c}, "ineligible_uids": set(), "ineligible_indices": set(), "token_to_indices": {f"uid:{uid_c}": {0}}, "uid_to_indices": {uid_c: {0}}, "ineligible_box_count": 0},
+                ),
+            ):
+                self.assertTrue(app.on_save())
+            self.assertIn(uid_c, app._modified_box_uids)
+
+
+class Test16ConfigCancellationTeardownAndGovernanceLocks(unittest.TestCase):
+    def test_config_cancel_save_fail_lifecycle_and_governance_locks(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="misora_gloss_gov_") as td:
+            root = Path(td)
+            gpath = _write_synthetic_glossary(root / "glossary.json")
+            app = _make_headless_host(root, glossary_cfg=gp.GlossaryConfig(True, str(gpath)))
+            doc = _sample_story_doc()
+            fp = root / "story.v2.txt"
+            app.current_file_path = fp
+            app.current_doc = doc
+            app.open_documents[fp.resolve()] = {"doc": doc, "dirty": False, "glossary_lifetime_id": "doc-1"}
+
+            app.on_copy_ai_prompt()
+            self.assertIsNotNone(app._glossary_store.get_generation("doc-1"))
+
+            # Cancel disabling when outstanding session exists -> preserves config & session
+            with patch.object(misora.messagebox, "askyesno", return_value=False):
+                self.assertFalse(app._commit_glossary_config(gp.GlossaryConfig(False, str(gpath))))
+            self.assertTrue(app.glossary_config.is_armed)
+            self.assertIsNotNone(app._glossary_store.get_generation("doc-1"))
+
+            # Persistence failure -> preserves config & session
+            app._save_user_prefs.return_value = False
+            with patch.object(misora.messagebox, "askyesno", return_value=True):
+                self.assertFalse(app._commit_glossary_config(gp.GlossaryConfig(False, str(gpath))))
+            self.assertTrue(app.glossary_config.is_armed)
+            self.assertIsNotNone(app._glossary_store.get_generation("doc-1"))
+
+            # Prune / invalidate clears session
+            app._invalidate_doc_glossary_by_path(fp, reassign_active=False)
+            self.assertIsNone(app._glossary_store.get_generation("doc-1"))
+
+            # Teardown clears store cleanly
+            app._save_user_prefs.return_value = True
+            app._active_doc_lifetime_id = "doc-2"
+            app.on_copy_ai_prompt()
+            self.assertIsNotNone(app._glossary_store.get_generation("doc-2"))
+            app._teardown_app_resources()
+            self.assertEqual(app._glossary_store.active_document_ids(), ())
+
+        # Governance locks: version, 5 Options categories, 55/26/13 mixin callables, 38 CI suites
+        self.assertIn('__version__ = "1.4.15.38"', _read_repo_text("__init__.py"))
+        self.assertEqual(
+            CATEGORIES,
+            (
+                ("appearance", "Appearance & Customize"),
+                ("paths", "Paths & Folders"),
+                ("mtl", "MTL & XUAT Settings"),
+                ("ai_quick_launch", "AI Quick Launch"),
+                ("debug", "Log"),
+            ),
+        )
+
+        expected_callables = {
+            "ui/mixins/all_script_view.py": ("AllScriptViewMixin", 55),
+            "ui/mixins/mtl_drawer.py": ("MtlDrawerMixin", 26),
+            "ui/mixins/side_drawer.py": ("SideDrawerMixin", 13),
+        }
+        for rel, (cls_name, count) in expected_callables.items():
+            tree = ast.parse(_read_repo_text(rel), filename=rel)
+            cls_node = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls_name)
+            defs = [n for n in cls_node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            self.assertEqual(len(defs), count, f"{cls_name} callable count")
+
+        ci = _read_repo_text(".github/workflows/ci-headless.yml")
+        ci_suites = [
+            ln.strip().rstrip("\\").strip()
+            for ln in ci.splitlines()
+            if ln.strip().startswith("tests.test_")
+        ]
+        self.assertEqual(len(ci_suites), 38)
+        self.assertIn("tests.test_glossary_v3_headless_contract", ci_suites)
+        self.assertIn("tests.test_glossary_v3_dynamic_prompt_contract", ci_suites)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,359 @@
+class TestMecabRuntimeAndLayout(unittest.TestCase):
+    def test_stop_fences_active_and_multislot_queue_but_on_replacement_is_latest_wins(self):
+        runtime = MecabRuntime(MecabConfig(backend="none"))
+        entered, release = threading.Event(), threading.Event()
+        calls, callbacks = [], []
+        def tokenize(text, **_kwargs):
+            calls.append(text)
+            if text == "active":
+                entered.set()
+                release.wait(2)
+            return MecabResult((), text, text, "none", "hiragana"), None
+        runtime._tokenize_sync_internal = tokenize
+        try:
+            runtime.request_async("active", "active", callbacks.append)
+            self.assertTrue(entered.wait(1))
+            for i in range(8):
+                runtime.request_async(f"slot-{i}", f"queued-{i}", callbacks.append)
+            runtime.stop_worker("disable")
+            release.set()
+            deadline = time.monotonic() + 2
+            while runtime.has_pending_work() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertFalse(runtime.has_pending_work())
+            self.assertEqual(calls, ["active"])
+            self.assertEqual(callbacks, [])
+
+            entered.clear()
+            release.clear()
+            calls.clear()
+            runtime.request_async("active", "active", callbacks.append)
+            self.assertTrue(entered.wait(1))
+            runtime.request_async("same-slot", "superseded", callbacks.append)
+            runtime.request_async("same-slot", "latest", callbacks.append)
+            release.set()
+            deadline = time.monotonic() + 2
+            while runtime.has_pending_work() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(calls, ["active", "latest"])
+        finally:
+            release.set()
+            runtime.shutdown()
+
+    def test_ensure_worker_before_cp932_format_and_cached_python_probe(self):
+        from core.mecab.supervisor import MecabProbeMetadata
+        cfg = MecabConfig(backend="mecab_exe", exe_path="mecab.exe", trusted=True)
+        cfg.trusted_identity = cfg.current_identity
+        supervisor = Mock()
+        supervisor.ensure_worker_ready.return_value = MecabProbeMetadata("cp932", "dic", ("dic",))
+        supervisor.tokenize_line.return_value = ([ ("🙂", "") ], MecabProbeMetadata("cp932", "dic", ("dic",)))
+        runtime = MecabRuntime(cfg, supervisor=supervisor)
+        order = []
+        real_formatter = format_mecab_text
+        try:
+            with patch("core.mecab.runtime.format_mecab_text",
+                       side_effect=lambda *a, **kw: order.append(("format", kw["charset"])) or
+                       real_formatter(*a, **kw)):
+                runtime._tokenize_sync_internal("🙂")
+            self.assertEqual(order, [("format", "cp932")])
+            supervisor.ensure_worker_ready.assert_called_once()
+        finally:
+            runtime.shutdown()
+
+        runtime = MecabRuntime(MecabConfig(backend="python"))
+        try:
+            with patch("core.mecab.runtime.detect_python_backend", return_value=(True, "fugashi")) as detect:
+                runtime.sync_from_config(MecabConfig(backend="python"))
+                detect.reset_mock()
+                runtime._put_cached_locked(runtime._cache_key_for_locked("x", "python", "hiragana"),
+                                           MecabResult((), "x", "x", "python", "hiragana"))
+                self.assertIsNotNone(runtime.get_cached("x"))
+                detect.assert_not_called()
+                runtime.sync_from_config(MecabConfig(backend="python"))
+                detect.assert_called_once()
+        finally:
+            runtime.shutdown()
+
+    def test_convert_reading_small_kana_ka_and_ke(self):
+        self.assertEqual(convert_reading("一ヵ月", "romaji"), "一ka月")
+        self.assertEqual(convert_reading("一ヶ月", "romaji"), "一ke月")
+
+    def test_cancelled_jobs_do_not_retain_slot_keys_and_error_toasts_deduplicate(self):
+        runtime = MecabRuntime(MecabConfig(backend="none"))
+        entered, release = threading.Event(), threading.Event()
+        called = []
+        invocations = []
+        def tokenize(_text, **_kwargs):
+            invocations.append(_text)
+            entered.set()
+            release.wait(2)
+            raise RequestCancelledError("cancel")
+        runtime._tokenize_sync_internal = tokenize
+        try:
+            runtime.request_async("raw_text", "same", called.append)
+            self.assertTrue(entered.wait(1))
+            runtime.stop_worker()
+            release.set()
+            deadline = time.monotonic() + 2
+            while runtime.has_pending_work() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertFalse(runtime.has_pending_work())
+            self.assertEqual(called, [])
+            entered.clear()
+            release.clear()
+            runtime.request_async("raw_text", "same", called.append)
+            self.assertTrue(entered.wait(1))
+            self.assertEqual(invocations, ["same", "same"])
+        finally:
+            release.set()
+            runtime.shutdown()
+
+        import misora
+        class QueueRuntime:
+            def __init__(self, results): self.results = list(results)
+            def drain_completed(self): return self.results
+            def has_pending_work(self): return False
+        err = MecabResult((), "x", "x", "error", "hiragana", error="same error")
+        ok = MecabResult((), "x", "x", "python", "hiragana")
+        surfaced = []
+        host = type("Host", (), {})()
+        host._destroyed = False
+        host._mecab_runtime = QueueRuntime([(lambda _r: None, err), (lambda _r: None, err),
+                                             (lambda _r: None, ok), (lambda _r: None, err)])
+        host.show_toast = lambda message, **_kw: surfaced.append(message)
+        misora.MisoraApp._poll_mecab_queue(host)
+        self.assertEqual(surfaced, ["MeCab: same error", "MeCab: same error"])
+
+    def test_disabling_mecab_clears_all_surface_inflight_keys_and_options_cancel_releases_hold(self):
+        from ui.dual_view import DualViewController
+        from ui.mixins.bottom_dock import BottomDockMixin
+        runtime = Mock()
+        app = type("App", (), {})()
+        app.var_raw_text_transform = type("Var", (), {"get": lambda self: "Original"})()
+        app._mecab_runtime = runtime
+        app._mecab_raw_text_inflight = ("same",)
+        app._mecab_raw_text_gen = 4
+        app._sync_raw_text_mecab_button = Mock()
+        app._refresh_raw_text_panel = Mock()
+        BottomDockMixin._on_raw_text_transform_var_changed(app)
+        self.assertIsNone(app._mecab_raw_text_inflight)
+
+        dual = type("Dual", (), {
+            "app": app, "destroyed": False, "_dual_source_inflight": ("same",),
+            "_dual_source_gen": 3, "_as_slot_inflight": {"slot": ("same",)},
+            "refresh_source": Mock(), "_sync_pool_cards": Mock(),
+        })()
+        DualViewController._on_transform_changed(dual)
+        self.assertIsNone(dual._dual_source_inflight)
+        self.assertEqual(dual._as_slot_inflight, {})
+        runtime.stop_worker.assert_called()
+
+        from ui.dialogs.options_modal import OptionsSettingsModal
+        modal = type("Modal", (), {
+            "_cancel_mecab_test": Mock(), "_set_mecab_spawn_hold": Mock(),
+            "_trace_ids": [], "_tooltips": [], "_page": None,
+            "_appearance_vars": {}, "_color_vars": {}, "_color_buttons": {},
+            "_ql_vars": {}, "_ql_entries": {}, "_ql_target_labels": {},
+            "_ql_status_labels": {}, "_pa03_icon_refs": {}, "_mecab_vars": {},
+        })()
+        for attr in ("_ext_editor_var", "_ext_editor_entry", "_ext_editor_browse_btn",
+                     "_ext_editor_clear_btn", "_ext_editor_tooltip", "_ql_feedback_label",
+                     "_ql_save_btn", "_ql_reset_btn", "_mtl_scroll_canvas", "_mecab_test_btn",
+                     "_mecab_save_btn", "_mecab_trust_cb", "_mecab_status_label"):
+            setattr(modal, attr, None)
+        OptionsSettingsModal._clear_page(modal)
+        modal._cancel_mecab_test.assert_called_once()
+        modal._set_mecab_spawn_hold.assert_called_once_with(False)
+
+    def test_python_backend_serializes_concurrent_parses(self):
+        backend = PythonMecabBackend()
+        active = 0
+        peak = 0
+        lock = threading.Lock()
+        class Tagger:
+            def __call__(self, line):
+                nonlocal active, peak
+                with lock:
+                    active += 1
+                    peak = max(peak, active)
+                time.sleep(.01)
+                with lock:
+                    active -= 1
+                return []
+        backend._tagger, backend._kind = Tagger(), "fugashi"
+        threads = [threading.Thread(target=backend.tokenize_line, args=("text",)) for _ in range(6)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+        self.assertEqual(peak, 1)
+        backend.shutdown()
+
+    def test_ui_cache_miss_does_not_import_mecab_and_metadata_survives_stop(self):
+        runtime = MecabRuntime(MecabConfig(backend="python"))
+        try:
+            with patch("core.raw_text_snapshot.importlib.import_module") as imp:
+                self.assertEqual(transform_raw_text("原文", {"mecab_runtime": runtime}, "MeCab"), "原文")
+                imp.assert_not_called()
+            cfg = MecabConfig(backend="mecab_exe", exe_path="mecab.exe", trusted=True)
+            cfg.trusted_identity = cfg.current_identity
+            runtime.sync_from_config(cfg)
+            with runtime._state_lock:
+                runtime._record_probe_metadata_locked(cfg.current_identity,
+                    MecabProbeMetadata("utf-8", "dic-1", ("dic-1",)))
+            runtime.stop_worker()
+            self.assertEqual(runtime._last_probed_dic, "dic-1")
+            self.assertEqual(runtime._last_probed_charset, "utf-8")
+            with runtime._state_lock:
+                runtime._record_probe_metadata_locked(cfg.current_identity,
+                    MecabProbeMetadata("cp932", "dic-2", ("dic-2",)))
+            self.assertFalse(runtime._lru_cache)
+        finally:
+            runtime.shutdown()
+
+    def test_pending_work_shutdown_weakref_and_error_dedup_basics(self):
+        import gc
+        runtime = MecabRuntime(MecabConfig(backend="none"))
+        class Host:
+            pass
+        host = Host()
+        host_ref = weakref.ref(host)
+        callback = lambda _result, owner=host: getattr(owner, "alive", True)
+        try:
+            runtime.request_async("slot", "x", lambda _r: None)
+            self.assertTrue(runtime.has_pending_work())
+            runtime._completed_queue.put((callback, MecabResult((), "", "", "", "hiragana")))
+            del callback
+            del host
+            self.assertIsNotNone(host_ref())
+            runtime.shutdown()
+            gc.collect()
+            self.assertIsNone(host_ref())
+            self.assertIsNone(runtime.request_async("later", "y", lambda _r: None))
+            self.assertFalse(runtime.has_pending_work())
+        finally:
+            runtime.shutdown()
+
+    def test_has_pending_work_tracks_queued_inflight_and_completion(self):
+        runtime = MecabRuntime()
+        cb = lambda _r: None
+        result = MecabResult((), "", "", "", "hiragana")
+        try:
+            self.assertFalse(runtime.has_pending_work())
+            runtime._pending_slots["queued"] = ("x", cb, 0)
+            self.assertTrue(runtime.has_pending_work())
+            runtime._pending_slots.clear()
+            runtime._in_flight_count = 1
+            self.assertTrue(runtime.has_pending_work())
+            runtime._in_flight_count = 0
+            runtime._completed_queue.put((cb, result))
+            self.assertTrue(runtime.has_pending_work())
+            runtime.drain_completed()
+            self.assertFalse(runtime.has_pending_work())
+            runtime.shutdown()
+            self.assertIsNone(runtime.request_async("later", "y", lambda _r: None))
+            self.assertFalse(runtime.has_pending_work())
+        finally:
+            runtime.shutdown()
+
+    def test_ruby_layout_wrap_center_hit_test_and_selection(self):
+        tokens = (MecabToken("漢", "かん", True), MecabToken("字", "じ", True),
+                  MecabToken("\n", is_newline=True), MecabToken("abc"))
+        layout = compute_ruby_layout(tokens, 60, lambda s: len(s) * 12, lambda s: len(s) * 6,
+                                     RubyLayoutMetrics(18, 8, pad_x=4, pad_y=3))
+        self.assertGreaterEqual(layout.line_count, 2)
+        item = layout.items[0]
+        self.assertLessEqual(abs((item.base_x + item.base_w / 2) -
+                                 (item.ruby_x + item.ruby_w / 2)), 0.01)
+        self.assertEqual(hit_test_token(layout, item.base_x + 1, item.base_y + 1), 0)
+        self.assertEqual(extract_selected_surface(layout, 0, 3), "漢字\nabc")
+        self.assertEqual(extract_selected_inline(layout, 0, 3), "漢(かん)字(じ)\nabc")
+        huge = compute_ruby_layout((MecabToken("超長い文字列"),), 40, lambda s: len(s) * 10,
+                                   lambda s: 0, RubyLayoutMetrics(18, 8))
+        self.assertEqual(huge.line_count, 1)
+        self.assertEqual(huge.items[0].x, 8)
+
+
+class TestMecabIntegrationAndGovernance(unittest.TestCase):
+    def read(self, path):
+        return (ROOT / path).read_text(encoding="utf-8-sig")
+
+    def test_host_routing_fallback_pool_and_refresh_dedup_contracts(self):
+        dock = self.read("ui/mixins/bottom_dock.py")
+        dual = self.read("ui/dual_view.py")
+        self.assertIn('cfg.reading_target != "wakati"', dock)
+        self.assertIn('cfg.render_style == "ruby"', dock)
+        self.assertIn('"text"', dock)
+        all_script = self.read("ui/mixins/all_script_view.py")
+        self.assertIn("dual.populate_pool_card_source(card, box_idx)", all_script)
+        self.assertLess(all_script.find("dual.populate_pool_card_source(card, box_idx)"),
+                        all_script.find('itemconfigure(card.win_id, state="normal"'))
+        self.assertIn("bound_box_idx == box_index", dual)
+        self.assertIn("_mecab_raw_text_inflight", dock)
+        self.assertIn("_dual_source_inflight", dual)
+        self.assertIn("_as_slot_inflight", dual)
+
+    def test_docs_and_scope_locks(self):
+        decisions = self.read("docs/project/DECISIONS.md")
+        spec = self.read("docs/specs/TECHNICAL_SPEC.md")
+        feature = self.read("docs/project/FEATURES.md")
+        arch = self.read("docs/architecture/ARCHITECTURE.md")
+        for doc in (decisions, spec):
+            self.assertIn("DEC-26", doc)
+            self.assertIn("not a security sandbox", doc.lower())
+            self.assertIn("Tier-1", doc)
+        self.assertIn("Exactly one `tk.Tk()` root", spec)
+        self.assertIn("DEC-25", decisions)
+        self.assertIn("MeCab Render-Only Furigana & Dual-Backend Tokenizer", feature)
+        self.assertIn("PROJECT-LEAD-GO", feature)
+        for marker in ("PA-05b2", "PA-05c", "PA-06", "Q-18"):
+            self.assertIn(marker, self.read("docs/project/FEATURES.md"))
+        self.assertIn("120 s", decisions)
+        self.assertIn("Commit zero MeCab binaries or dictionaries", decisions)
+        self.assertIn("If `dic_dir` is empty, validation fails closed unless an adjacent", decisions)
+        self.assertIn("canonical_mecab_identity` does not hash `mecabrc`", decisions)
+        self.assertIn("canonical_mecab_identity` does not hash `mecabrc`", spec)
+        for module in ("core/mecab/", "config.py", "formatter.py", "supervisor.py", "python_backend.py",
+                       "runtime.py", "ui/ruby_layout.py", "ui/ruby_view.py"):
+            self.assertIn(module, arch)
+
+    def test_static_import_version_production_scope_and_ci_pins(self):
+        files = ["core/mecab/__init__.py", "core/mecab/config.py", "core/mecab/formatter.py",
+                 "core/mecab/supervisor.py", "core/mecab/python_backend.py", "core/mecab/runtime.py",
+                 "ui/ruby_layout.py", "ui/ruby_view.py"]
+        for rel in files:
+            tree = ast.parse(self.read(rel), filename=rel)
+            for node in tree.body:
+                self.assertFalse(isinstance(node, ast.Import) and any(a.name == "misora" for a in node.names), rel)
+                self.assertFalse(isinstance(node, ast.ImportFrom) and node.module == "misora", rel)
+        self.assertNotIn("import tkinter", self.read("ui/ruby_layout.py"))
+        self.assertIn('__version__ = "1.4.15.38"', self.read("__init__.py"))
+        self.assertIn("permissions:\n  contents: read", self.read(".github/workflows/ci-headless.yml"))
+        ci = self.read(".github/workflows/ci-headless.yml")
+        ci_suites = [line.strip().rstrip("\\").strip()
+                     for line in ci.splitlines() if line.strip().startswith("tests.test_")]
+        self.assertEqual(len(ci_suites), 38)
+        self.assertIn("tests.test_mecab_ruby_headless_contract", ci_suites)
+        self.assertIn("tests.test_pa05b_headless_contract", ci_suites)
+        self.assertNotIn("upload-artifact", ci)
+        pa04 = self.read("tests/test_pa04_headless_contract.py")
+        self.assertIn("len(registered), 38", pa04)
+        opts = self.read("ui/dialogs/options_modal.py")
+        from ui.dialogs.options_modal import CATEGORIES
+        self.assertEqual(CATEGORIES, (("appearance", "Appearance & Customize"),
+                                      ("paths", "Paths & Folders"),
+                                      ("mtl", "MTL & XUAT Settings"),
+                                      ("ai_quick_launch", "AI Quick Launch"),
+                                      ("debug", "Log")))
+        self.assertNotIn("Offline Plugins", opts)
+        self.assertNotIn(" · ", self.read("ui/dual_view.py"))
+        for rel in ("ui/dual_view.py", "ui/mixins/bottom_dock.py"):
+            source = self.read(rel)
+            self.assertNotIn("ttk.Combobox(", source)
+        for rel in ("core/mtl_plugins/atlas_supervisor.py", "ui/mixins/all_script_view.py", "ui/mixins/mtl_drawer.py"):
+            tree = ast.parse(self.read(rel), filename=rel)
+            for node in tree.body:
+                self.assertFalse(isinstance(node, ast.Import) and any(a.name == "misora" for a in node.names), rel)
+                self.assertFalse(isinstance(node, ast.ImportFrom) and node.module == "misora", rel)
+
+
+if __name__ == "__main__":
+    unittest.main()
