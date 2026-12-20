@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `ad323994e938bbaec5f03f8bead02aff69e3acae`
+- Indexed Source Revision: `c9c22f3bfbdb8ec67d28a00aec89d0a588032be3`
 - Indexed Python files: 56
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -36,9 +36,9 @@
 | `core/word_wrap.py` | `00f1b172ed99078463a0e25ded03005598eda79a7213fa2f456cccf124be371a` | 15 |
 | `core/workspace.py` | `b8ce1863c3975d1ee45a0269dc8d7deb4197de7a59a48b46df6bf1cddf64de7f` | 17 |
 | `core/xuat_cleanup.py` | `0b3b020a7102f68ca8a82d73a5d076fd3f3dc00b75fbc6bd812347961a0b4521` | 32 |
-| `core/xuat_index.py` | `677c8d56a94a62d56a35b4503e69c8c492250a406964f58c817fccf260686ed4` | 71 |
+| `core/xuat_index.py` | `7f77dc763fa3f1d6be29d775ae50bde9205284dc5cf46ceb8f3b595962dd53cf` | 77 |
 | `core/xunity_sync.py` | `01cd5deeb13fa50e5f23a0981c44e8b82bd78544cf3494960a0a56c30ca30a74` | 22 |
-| `misora.py` | `bab05d1eaa71d524b59ee1fecd516d3eedf4c03cbbab4ed581e8d8c2db0819d6` | 279 |
+| `misora.py` | `c5b72713551b4c167733e66bdb778c2b0a477b0198542066c142f3d4e03ce387` | 279 |
 | `ui/__init__.py` | `22d4c90c126150a5a02688802e071118300328f71f236fdc118f7f051ebf456e` | 0 |
 | `ui/ai_prompt_panel.py` | `add29d88df7147c0be6d017dff77f77dbf92a93a66e21af3e0245a7f234a661d` | 36 |
 | `ui/dialogs/__init__.py` | `59582a96c1dafffebd4ba6bf0f473ef391470135c3eeb54291a6309d6187bc0c` | 0 |
@@ -46,8 +46,8 @@
 | `ui/dialogs/continuation_warning.py` | `34bb1db47032ca7d9bba6765a7b24787e90d9aae6ee4507d57e4f7c534b0c981` | 8 |
 | `ui/dialogs/debug_console.py` | `ab8121fd01271d7a21c24c881d8b35d298f2ae80199cc7c6884d6c2143a1d293` | 36 |
 | `ui/dialogs/glossary_preview.py` | `63614f48487d743dd54ad83f35b8d1b0300603479a58f57615e42a01d1f20e0c` | 8 |
-| `ui/dialogs/mtl.py` | `f1fb9242cbd97ada1b4fb054d00041896545bfbb8842fa794b39abbcb99fd95d` | 72 |
-| `ui/dialogs/options_modal.py` | `8d8a29dc9c42f5d7e320c71287b2a884870394b18fbda7280c19d71e892a7257` | 69 |
+| `ui/dialogs/mtl.py` | `4c66fa224ee158679e7ff10182fb346d4c36bc9df2c60f6d266ec591fca0b709` | 81 |
+| `ui/dialogs/options_modal.py` | `23215e611316a79f36d1bee705429460b9f6be25c8a9499d738b9248d99ada6d` | 91 |
 | `ui/dialogs/xuat.py` | `a1d1825c4b0f92c5e4facbc5f62b736ae3a830f6b6e13edadbf57f5839dec35c` | 69 |
 | `ui/dual_view.py` | `b5b3ad65804182efdcf768f5eb7bf7c42f94fcae00db7b093047db13b66d5765` | 34 |
 | `ui/geometry.py` | `4acb289daa8c6cd0be9dde8d2e6e86b83f3dfa5c84ac568c3111e35e0aa42e20` | 5 |
@@ -56,7 +56,7 @@
 | `ui/mixins/all_script_view.py` | `edee8e3c2fafc6a76a5a5130a50c8fce0badcf1e627c2e4b5b04fc082355eb0b` | 72 |
 | `ui/mixins/bottom_dock.py` | `e7a87dbd0d48a84565fd41f9332961bea7537ff1b1a668f5fb1ada29d8094079` | 19 |
 | `ui/mixins/chrome.py` | `929464a08fbd54d59a4d5968098cceed9670f3eacab943f83f2d8329cf325e99` | 25 |
-| `ui/mixins/mtl_drawer.py` | `8c211403bf9e198010776366d24799e4a64e8668b87a14d9741815c99814cc38` | 35 |
+| `ui/mixins/mtl_drawer.py` | `d431173a4971c6d5c74b248d341c42d111f5835975e363538f5c2ae67eb56955` | 37 |
 | `ui/mixins/panels.py` | `4aae20803a0ab867d64fd341b4d928c6dbee5a687241ca3169867a7938f132cc` | 14 |
 | `ui/mixins/search_replace.py` | `d462c2e13eaa188ac1c9273fad23de06026096ca67ee10d623aa9a498cc18056` | 23 |
 | `ui/mixins/shell_integration.py` | `6f6012307dbcb3b5402023572b5bd641df530deb8435c303aac0539dbd1bffab` | 28 |
@@ -67,7 +67,7 @@
 | `ui/ruby_view.py` | `7a5cfcba4c15e0b7e69a1145bd06365c5c70130f703e5bb115fd04974797b821` | 26 |
 | `ui/theme_utils.py` | `436c79749bf7eaf74795effe1880b27aa1ece7b9d23bf2719ec734fa0de9fe32` | 6 |
 | `ui/widgets.py` | `3dc20859e599113a6054ae70b26528e5caf63f2b3b824f5e14debba31a30f8b8` | 50 |
-| `ui/xuat_cache.py` | `8b87f8f5f20c3cbc9408cfba1ffa3873e6809872dd59dc79d4a18b21ae0bb377` | 38 |
+| `ui/xuat_cache.py` | `fbc24a1c3418088ef2d146c63d08ab457ba325b8057fad75f6fa0e49c86deec9` | 51 |
 
 ## Symbols
 
@@ -414,62 +414,68 @@
 | XUAT / text IO | `core/xuat_index.py` | 244 | function | `compute_file_sha256` | `path: Union[str, Path]` |
 | XUAT / text IO | `core/xuat_index.py` | 257 | class | `CacheState` | `` |
 | XUAT / text IO | `core/xuat_index.py` | 265 | class | `ScanHealth` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 273 | class | `XuatIndex` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 276 | method | `XuatIndex.__init__` | `self, roots: Optional[Sequence[Path]]=None` |
-| XUAT / text IO | `core/xuat_index.py` | 298 | method | `XuatIndex.complete` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 302 | method | `XuatIndex.entries_read` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 307 | method | `XuatIndex.unique_keys` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 312 | method | `XuatIndex.duplicate_keys` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 317 | method | `XuatIndex.duplicate_entries` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 321 | method | `XuatIndex.add_entry` | `self, entry: XuatEntry` |
-| XUAT / text IO | `core/xuat_index.py` | 335 | method | `XuatIndex.lookup_all_by_norm_key` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 344 | method | `XuatIndex.lookup_by_value` | `self, value: str` |
-| XUAT / text IO | `core/xuat_index.py` | 351 | method | `XuatIndex._dedup_candidates` | `entries: Sequence[XuatEntry]` |
-| XUAT / text IO | `core/xuat_index.py` | 361 | method | `XuatIndex.lookup_candidates` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 389 | method | `XuatIndex.lookup_provenance` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 403 | method | `XuatIndex.lookup_translation` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 411 | method | `XuatIndex.__bool__` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 414 | method | `XuatIndex.__len__` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 417 | method | `XuatIndex.__contains__` | `self, key_text: object` |
-| XUAT / text IO | `core/xuat_index.py` | 422 | method | `XuatIndex.__getitem__` | `self, key_text: str` |
-| XUAT / text IO | `core/xuat_index.py` | 428 | method | `XuatIndex.get` | `self, key_text: str, default: Optional[str]=None` |
-| AST / serialization | `core/xuat_index.py` | 442 | function | `_parse_rows` | `path: Path, relative: str, text: str, category: str` |
-| XUAT / text IO | `core/xuat_index.py` | 460 | class | `_UnsafePath` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 464 | function | `_identity` | `path` |
-| XUAT / text IO | `core/xuat_index.py` | 469 | function | `_canonical` | `path, category` |
-| XUAT / text IO | `core/xuat_index.py` | 491 | function | `_verify_open` | `stream, path, category, roots` |
-| XUAT / text IO | `core/xuat_index.py` | 517 | function | `_read_source` | `path, category, roots, previous_stamp=None` |
-| XUAT / text IO | `core/xuat_index.py` | 529 | function | `read_indexed_source` | `index, row` |
-| XUAT / text IO | `core/xuat_index.py` | 537 | function | `_files` | `idx, category, cancel_event` |
-| XUAT / text IO | `core/xuat_index.py` | 595 | function | `_format_decode_error` | `raw: bytes, exc: UnicodeDecodeError` |
-| XUAT / text IO | `core/xuat_index.py` | 615 | function | `_scan` | `roots, category, previous, cancel_event, progress_cb=None` |
-| XUAT / text IO | `core/xuat_index.py` | 676 | function | `build_xuat_index` | `roots: Iterable[Union[str, Path]], cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None, previous: Optional[XuatIndex]=None` |
-| XUAT / text IO | `core/xuat_index.py` | 699 | class | `CacheSources` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 706 | class | `CacheSnapshot` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 713 | method | `CacheSnapshot.enabled` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 719 | method | `CacheSnapshot.complete` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 723 | method | `CacheSnapshot.problem` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 728 | method | `CacheSnapshot.state` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 733 | method | `CacheSnapshot.summary` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 742 | method | `CacheSnapshot.total_failure_count` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 752 | method | `CacheSnapshot.failure_details` | `self, max_items: int=20` |
-| XUAT / text IO | `core/xuat_index.py` | 767 | method | `CacheSnapshot._display_failure_path` | `self, cat_name: str, path: Optional[Path]` |
-| XUAT / text IO | `core/xuat_index.py` | 781 | method | `CacheSnapshot.first_failure_summary` | `self, max_reason_len: int=120` |
-| XUAT / text IO | `core/xuat_index.py` | 797 | method | `CacheSnapshot.diagnostic_lines` | `self, max_items: int=20` |
-| XUAT / text IO | `core/xuat_index.py` | 809 | method | `CacheSnapshot.__bool__` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 812 | method | `CacheSnapshot.lookup_provenance` | `self, key: str` |
-| XUAT / text IO | `core/xuat_index.py` | 816 | method | `CacheSnapshot.build` | `cls, sources, game, previous=None, cancel_event=None` |
-| XUAT / text IO | `core/xuat_index.py` | 830 | class | `CacheMatch` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 839 | method | `CacheMatch.conflict` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 843 | method | `CacheMatch.preferred` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 847 | method | `CacheMatch.group` | `self` |
-| AST / serialization | `core/xuat_index.py` | 851 | function | `match_box` | `cache, uid, current, originals, sync_manager=None` |
-| XUAT / text IO | `core/xuat_index.py` | 858 | class | `ConflictChoices` | `` |
-| XUAT / text IO | `core/xuat_index.py` | 860 | method | `ConflictChoices.__init__` | `self` |
-| XUAT / text IO | `core/xuat_index.py` | 864 | method | `ConflictChoices.choose` | `self, match, row, group=False` |
-| XUAT / text IO | `core/xuat_index.py` | 872 | method | `ConflictChoices.selected` | `self, match` |
-| XUAT / text IO | `core/xuat_index.py` | 878 | function | `build_xuat_index_async` | `roots: Iterable[Union[str, Path]], out_queue: queue.Queue, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None` |
-| XUAT / text IO | `core/xuat_index.py` | 900 | function | `analyze_story_matches` | `doc: Any, orig_jp_map: Dict[int, str], xuat_index: XuatIndex` |
+| AST / serialization | `core/xuat_index.py` | 274 | function | `_record_skip` | `idx: 'XuatIndex', path: Path, reason: str, *, blocking: bool=True` |
+| XUAT / text IO | `core/xuat_index.py` | 284 | class | `XuatIndex` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 287 | method | `XuatIndex.__init__` | `self, roots: Optional[Sequence[Path]]=None` |
+| XUAT / text IO | `core/xuat_index.py` | 311 | method | `XuatIndex.complete` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 315 | method | `XuatIndex.entries_read` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 320 | method | `XuatIndex.unique_keys` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 325 | method | `XuatIndex.duplicate_keys` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 330 | method | `XuatIndex.duplicate_entries` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 334 | method | `XuatIndex.add_entry` | `self, entry: XuatEntry` |
+| XUAT / text IO | `core/xuat_index.py` | 348 | method | `XuatIndex.lookup_all_by_norm_key` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 357 | method | `XuatIndex.lookup_by_value` | `self, value: str` |
+| XUAT / text IO | `core/xuat_index.py` | 364 | method | `XuatIndex._dedup_candidates` | `entries: Sequence[XuatEntry]` |
+| XUAT / text IO | `core/xuat_index.py` | 374 | method | `XuatIndex.lookup_candidates` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 402 | method | `XuatIndex.lookup_provenance` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 416 | method | `XuatIndex.lookup_translation` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 424 | method | `XuatIndex.__bool__` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 427 | method | `XuatIndex.__len__` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 430 | method | `XuatIndex.__contains__` | `self, key_text: object` |
+| XUAT / text IO | `core/xuat_index.py` | 435 | method | `XuatIndex.__getitem__` | `self, key_text: str` |
+| XUAT / text IO | `core/xuat_index.py` | 441 | method | `XuatIndex.get` | `self, key_text: str, default: Optional[str]=None` |
+| AST / serialization | `core/xuat_index.py` | 455 | function | `_parse_rows` | `path: Path, relative: str, text: str, category: str` |
+| XUAT / text IO | `core/xuat_index.py` | 473 | class | `_UnsafePath` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 477 | function | `_identity` | `path` |
+| XUAT / text IO | `core/xuat_index.py` | 482 | function | `_canonical` | `path, category` |
+| XUAT / text IO | `core/xuat_index.py` | 504 | function | `_verify_open` | `stream, path, category, roots` |
+| XUAT / text IO | `core/xuat_index.py` | 530 | function | `_read_source` | `path, category, roots, previous_stamp=None` |
+| XUAT / text IO | `core/xuat_index.py` | 542 | function | `read_indexed_source` | `index, row` |
+| XUAT / text IO | `core/xuat_index.py` | 550 | function | `_files` | `idx, category, cancel_event` |
+| XUAT / text IO | `core/xuat_index.py` | 609 | function | `_format_decode_error` | `raw: bytes, exc: UnicodeDecodeError` |
+| XUAT / text IO | `core/xuat_index.py` | 654 | function | `_scan` | `roots, category, previous, cancel_event, progress_cb=None` |
+| XUAT / text IO | `core/xuat_index.py` | 720 | function | `build_xuat_index` | `roots: Iterable[Union[str, Path]], cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None, previous: Optional[XuatIndex]=None` |
+| XUAT / text IO | `core/xuat_index.py` | 744 | class | `CacheSources` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 751 | class | `CacheSnapshot` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 758 | method | `CacheSnapshot.enabled` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 764 | method | `CacheSnapshot.complete` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 768 | method | `CacheSnapshot.problem` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 773 | method | `CacheSnapshot.state` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 778 | method | `CacheSnapshot.summary` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 797 | method | `CacheSnapshot.total_failure_count` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 807 | method | `CacheSnapshot.failure_details` | `self, max_items: int=20` |
+| XUAT / text IO | `core/xuat_index.py` | 822 | method | `CacheSnapshot.decode_warning_count` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 826 | method | `CacheSnapshot.decode_warning_details` | `self, max_items: int=20` |
+| XUAT / text IO | `core/xuat_index.py` | 836 | method | `CacheSnapshot._display_failure_path` | `self, cat_name: str, path: Optional[Path]` |
+| XUAT / text IO | `core/xuat_index.py` | 850 | method | `CacheSnapshot._format_first_item_summary` | `self, details: List[Tuple[str, Optional[Path], str]], total: int, noun: str, max_reason_len: int` |
+| XUAT / text IO | `core/xuat_index.py` | 869 | method | `CacheSnapshot.first_failure_summary` | `self, max_reason_len: int=120` |
+| XUAT / text IO | `core/xuat_index.py` | 878 | method | `CacheSnapshot.first_warning_summary` | `self, max_reason_len: int=120` |
+| XUAT / text IO | `core/xuat_index.py` | 887 | method | `CacheSnapshot.diagnostic_lines` | `self, max_items: int=20` |
+| XUAT / text IO | `core/xuat_index.py` | 899 | method | `CacheSnapshot.warning_diagnostic_lines` | `self, max_items: int=20` |
+| XUAT / text IO | `core/xuat_index.py` | 911 | method | `CacheSnapshot.__bool__` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 914 | method | `CacheSnapshot.lookup_provenance` | `self, key: str` |
+| XUAT / text IO | `core/xuat_index.py` | 918 | method | `CacheSnapshot.build` | `cls, sources, game, previous=None, cancel_event=None` |
+| XUAT / text IO | `core/xuat_index.py` | 932 | class | `CacheMatch` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 941 | method | `CacheMatch.conflict` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 945 | method | `CacheMatch.preferred` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 949 | method | `CacheMatch.group` | `self` |
+| AST / serialization | `core/xuat_index.py` | 953 | function | `match_box` | `cache, uid, current, originals, sync_manager=None` |
+| XUAT / text IO | `core/xuat_index.py` | 960 | class | `ConflictChoices` | `` |
+| XUAT / text IO | `core/xuat_index.py` | 962 | method | `ConflictChoices.__init__` | `self` |
+| XUAT / text IO | `core/xuat_index.py` | 966 | method | `ConflictChoices.choose` | `self, match, row, group=False` |
+| XUAT / text IO | `core/xuat_index.py` | 974 | method | `ConflictChoices.selected` | `self, match` |
+| XUAT / text IO | `core/xuat_index.py` | 980 | function | `build_xuat_index_async` | `roots: Iterable[Union[str, Path]], out_queue: queue.Queue, metadata: Optional[Any]=None, cancel_event: Optional[threading.Event]=None, progress_cb: Optional[Callable[[int, str], None]]=None` |
+| XUAT / text IO | `core/xuat_index.py` | 1002 | function | `analyze_story_matches` | `doc: Any, orig_jp_map: Dict[int, str], xuat_index: XuatIndex` |
 | Other / unclassified | `core/xunity_sync.py` | 27 | class | `SyncMatch` | `` |
 | Other / unclassified | `core/xunity_sync.py` | 38 | class | `BatchSyncTarget` | `` |
 | Other / unclassified | `core/xunity_sync.py` | 50 | class | `BatchConflictItem` | `` |
@@ -756,21 +762,21 @@
 | XUAT / text IO | `misora.py` | 14863 | method | `MisoraApp._publish_xuat` | `self, snapshot, *, unavailable=CacheState.FAILED` |
 | XUAT / text IO | `misora.py` | 14887 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True, on_superseded: Optional[Callable[[], None]]=None` |
 | XUAT / text IO | `misora.py` | 14958 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
-| XUAT / text IO | `misora.py` | 15068 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
-| XUAT / text IO | `misora.py` | 15079 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| XUAT / text IO | `misora.py` | 15104 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
-| Bundle / persistence | `misora.py` | 15111 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
-| XUAT / text IO | `misora.py` | 15141 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 15156 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 15202 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| UI / Tk | `misora.py` | 15232 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 15276 | method | `MisoraApp._get_word_wrap_params` | `self` |
-| UI / Tk | `misora.py` | 15282 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False` |
-| UI / Tk | `misora.py` | 15422 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
-| UI / Tk | `misora.py` | 15432 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
-| UI / Tk | `misora.py` | 15495 | method | `MisoraApp.on_about` | `self` |
-| UI / Tk | `misora.py` | 15606 | method | `MisoraApp.on_support_me` | `self` |
-| UI / Tk | `misora.py` | 15638 | function | `main` | `` |
+| XUAT / text IO | `misora.py` | 15082 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
+| XUAT / text IO | `misora.py` | 15093 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| XUAT / text IO | `misora.py` | 15118 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
+| Bundle / persistence | `misora.py` | 15125 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
+| XUAT / text IO | `misora.py` | 15155 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 15170 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 15216 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| UI / Tk | `misora.py` | 15246 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 15290 | method | `MisoraApp._get_word_wrap_params` | `self` |
+| UI / Tk | `misora.py` | 15296 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False` |
+| UI / Tk | `misora.py` | 15436 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
+| UI / Tk | `misora.py` | 15446 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
+| UI / Tk | `misora.py` | 15509 | method | `MisoraApp.on_about` | `self` |
+| UI / Tk | `misora.py` | 15620 | method | `MisoraApp.on_support_me` | `self` |
+| UI / Tk | `misora.py` | 15652 | function | `main` | `` |
 | UI / Tk | `ui/ai_prompt_panel.py` | 51 | function | `_shift_hex_color` | `hex_color: str, delta: int` |
 | UI / Tk | `ui/ai_prompt_panel.py` | 60 | class | `AIPromptPanel` | `` |
 | UI / Tk | `ui/ai_prompt_panel.py` | 63 | method | `AIPromptPanel.__init__` | `self, parent: tk.Widget, app: Any` |
@@ -886,147 +892,178 @@
 | UI / Tk | `ui/dialogs/glossary_preview.py` | 283 | method | `GlossaryResponsePreviewDialog.on_apply` | `self` |
 | UI / Tk | `ui/dialogs/glossary_preview.py` | 291 | method | `GlossaryResponsePreviewDialog.on_cancel` | `self` |
 | UI / Tk | `ui/dialogs/glossary_preview.py` | 297 | function | `ask_glossary_or_ordinary_route` | `parent: Any, *, source_label: str='Clipboard / Script'` |
-| UI / Tk | `ui/dialogs/mtl.py` | 39 | function | `_resolve_legacy_callable` | `name: str, fallback: Callable[..., Any]` |
-| UI / Tk | `ui/dialogs/mtl.py` | 46 | function | `_fallback_get_box_uid` | `box: Any` |
-| UI / Tk | `ui/dialogs/mtl.py` | 58 | function | `_fallback_hash_mtl_source` | `text: str` |
-| UI / Tk | `ui/dialogs/mtl.py` | 63 | function | `_fallback_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
-| UI / Tk | `ui/dialogs/mtl.py` | 85 | function | `_safe_inst_get` | `obj: Any, attr: str, default: Any=None` |
-| UI / Tk | `ui/dialogs/mtl.py` | 94 | function | `_resolve_translate_async` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 98 | function | `_resolve_get_box_uid` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 102 | function | `_resolve_hash_mtl_source` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 106 | function | `_resolve_put_queue_cancellable` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 110 | function | `_fallback_norm_meta_path_key` | `fp: Optional[Union[str, Path]]` |
-| UI / Tk | `ui/dialogs/mtl.py` | 120 | function | `_resolve_mtl_engine` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 124 | function | `_resolve_norm_meta_path_key` | `app: Any, fp: Optional[Union[str, Path]]` |
-| UI / Tk | `ui/dialogs/mtl.py` | 143 | function | `_diff_affected_engines` | `prev_cfg: MTLConfig, new_cfg: MTLConfig` |
-| UI / Tk | `ui/dialogs/mtl.py` | 194 | class | `MTLSettingsDialog` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 196 | method | `MTLSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl.py` | 619 | method | `MTLSettingsDialog._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
-| UI / Tk | `ui/dialogs/mtl.py` | 646 | method | `MTLSettingsDialog._browse_atlas_python` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 655 | method | `MTLSettingsDialog._browse_atlas_dir` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 663 | method | `MTLSettingsDialog._cancel_in_flight_test` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 682 | method | `MTLSettingsDialog._cleanup_and_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 713 | method | `MTLSettingsDialog._on_cancel` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 716 | method | `MTLSettingsDialog._open_ai_prompt` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 720 | method | `MTLSettingsDialog._get_draft_config` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 765 | method | `MTLSettingsDialog._has_unsaved_edits` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 771 | method | `MTLSettingsDialog._test_gate_reason` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 785 | method | `MTLSettingsDialog._sync_test_button_state` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 803 | method | `MTLSettingsDialog._on_test_connection` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 847 | method | `MTLSettingsDialog._schedule_poll` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 857 | method | `MTLSettingsDialog._poll_worker_queue` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 878 | method | `MTLSettingsDialog._on_close` | `self, interactive: bool=True` |
-| UI / Tk | `ui/dialogs/mtl.py` | 881 | method | `MTLSettingsDialog._commit_save` | `self, *, close_after: bool` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1029 | method | `MTLSettingsDialog._on_apply` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1032 | method | `MTLSettingsDialog._on_save` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1038 | class | `AIPromptSettingsDialog` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1040 | method | `AIPromptSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1140 | method | `AIPromptSettingsDialog._on_cancel` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1144 | method | `AIPromptSettingsDialog._reset_default` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1148 | method | `AIPromptSettingsDialog._copy_prompt_now` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1152 | method | `AIPromptSettingsDialog._apply_settings_to_app` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1158 | method | `AIPromptSettingsDialog._save_and_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1173 | class | `_DialogSource` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1182 | method | `_DialogSource.current` | `self, app, box` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1191 | method | `_DialogSource.cue` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1195 | function | `_prepare_sources` | `dialog, indices, *, enabled, proceed` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1254 | class | `TranslatorAssistantDialog` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1259 | method | `TranslatorAssistantDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1397 | method | `TranslatorAssistantDialog._toggle_pin_top` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1404 | method | `TranslatorAssistantDialog._schedule_poll` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1414 | method | `TranslatorAssistantDialog._poll_worker_queue` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1480 | method | `TranslatorAssistantDialog._cancel_active_requests` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1489 | method | `TranslatorAssistantDialog._on_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1505 | method | `TranslatorAssistantDialog._request_current` | `self, meta` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1523 | method | `TranslatorAssistantDialog._on_engine_change` | `self, _event=None` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1529 | method | `TranslatorAssistantDialog.refresh_box` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1569 | method | `TranslatorAssistantDialog._on_prev` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1573 | method | `TranslatorAssistantDialog._on_next` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1577 | method | `TranslatorAssistantDialog._on_translate` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1645 | method | `TranslatorAssistantDialog._on_fetch_all` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1769 | method | `TranslatorAssistantDialog._use_comp_text` | `self, text: str, meta` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1778 | method | `TranslatorAssistantDialog._on_apply` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1831 | method | `TranslatorAssistantDialog._on_apply_and_next` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1835 | method | `TranslatorAssistantDialog._on_copy` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1845 | class | `BatchTranslateDialog` | `` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1847 | method | `BatchTranslateDialog.__init__` | `self, parent: 'MisoraApp'` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1926 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1935 | method | `BatchTranslateDialog._is_target_doc_active` | `self, msg_norm_path: Optional[str]=None, msg_doc_id: Optional[int]=None` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1952 | method | `BatchTranslateDialog._schedule_poll` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1962 | method | `BatchTranslateDialog._on_close` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 1985 | method | `BatchTranslateDialog.destroy` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 2006 | method | `BatchTranslateDialog._start_batch` | `self` |
-| UI / Tk | `ui/dialogs/mtl.py` | 2045 | method | `BatchTranslateDialog._begin_batch` | `self, doc, targets, skipped_locked, cfg, sources` |
-| UI / Tk | `ui/dialogs/mtl.py` | 2169 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 66 | function | `_run_mecab_test_worker` | `runtime_ref: Any, cancel_event: threading.Event, result_queue: 'queue.Queue[tuple[bool, str]]'` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 82 | function | `_committed_mecab_config` | `app: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 87 | function | `_committed_glossary_config` | `app: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 92 | function | `_default_prefs` | `` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 103 | class | `OptionsSettingsModal` | `` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 106 | method | `OptionsSettingsModal.__init__` | `self, app: Any, category: str='appearance', theme_presets: Optional[dict[str, Any]]=None` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 205 | method | `OptionsSettingsModal._role` | `widget: Any, role: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 209 | method | `OptionsSettingsModal._refresh_modal_theme` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 265 | method | `OptionsSettingsModal._load_pa03_icon` | `self, target: str, *, is_dark: bool` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 286 | method | `OptionsSettingsModal._refresh_quick_launch_icons` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 311 | method | `OptionsSettingsModal._track_tooltip` | `self, widget: tk.Widget, text: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 317 | method | `OptionsSettingsModal._track_trace` | `self, variable: Any, callback: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 324 | method | `OptionsSettingsModal._clear_page` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 381 | method | `OptionsSettingsModal.show_category` | `self, category: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 405 | method | `OptionsSettingsModal._section_title` | `self, parent: tk.Widget, title: str, description: str=''` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 426 | method | `OptionsSettingsModal._build_appearance` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 550 | method | `OptionsSettingsModal._display_font_name` | `self, family: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 557 | method | `OptionsSettingsModal._normalized_font_name` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 565 | method | `OptionsSettingsModal._active_preset` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 575 | method | `OptionsSettingsModal._apply_preset_to_vars` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 586 | method | `OptionsSettingsModal._normalize_color` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 603 | method | `OptionsSettingsModal._active_preset_for_values` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 610 | method | `OptionsSettingsModal._choose_color` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 621 | method | `OptionsSettingsModal._sync_swatch` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 631 | method | `OptionsSettingsModal._on_live_preview_toggled` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 638 | method | `OptionsSettingsModal._on_appearance_changed` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 647 | method | `OptionsSettingsModal._resolve_preview_font_tuple` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 677 | method | `OptionsSettingsModal._update_preview_sample` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 685 | method | `OptionsSettingsModal._collect_appearance` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 709 | method | `OptionsSettingsModal._apply_appearance` | `self, *, save: bool` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 729 | method | `OptionsSettingsModal._restore_original_appearance` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 739 | method | `OptionsSettingsModal.reset_defaults` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 752 | method | `OptionsSettingsModal.apply_and_save` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 760 | method | `OptionsSettingsModal.open_fonts_folder` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 775 | method | `OptionsSettingsModal._button_grid` | `self, parent: tk.Widget, heading: str, specs: tuple[tuple[str, Any], ...], *, columns: int=2, pady_top: int=10` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 818 | method | `OptionsSettingsModal._build_paths` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 924 | method | `OptionsSettingsModal._sync_external_editor_row` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 949 | method | `OptionsSettingsModal._on_browse_external_editor` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 962 | method | `OptionsSettingsModal._on_clear_external_editor` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 969 | method | `OptionsSettingsModal._path_row` | `self, parent: tk.Widget, label: str, value: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 986 | method | `OptionsSettingsModal._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1013 | method | `OptionsSettingsModal._build_mtl_xuat` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1111 | method | `OptionsSettingsModal._build_mecab_section` | `self, body: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1305 | method | `OptionsSettingsModal._set_mecab_spawn_hold` | `self, held: bool, *, refresh_on_release: bool=True` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1326 | method | `OptionsSettingsModal._refresh_mecab_surfaces_after_hold_release` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1345 | method | `OptionsSettingsModal._set_mecab_status` | `self, text: str, *, role: str='fg_muted'` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1357 | method | `OptionsSettingsModal._build_mecab_candidate_config` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1380 | method | `OptionsSettingsModal._mecab_draft_matches_committed` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1387 | method | `OptionsSettingsModal._sync_mecab_controls_state` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1418 | method | `OptionsSettingsModal._on_mecab_path_draft_edited` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1450 | method | `OptionsSettingsModal._on_mecab_option_draft_changed` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1461 | method | `OptionsSettingsModal._on_browse_mecab_exe` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1478 | method | `OptionsSettingsModal._on_browse_mecab_dic` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1494 | method | `OptionsSettingsModal._cancel_mecab_test` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1512 | method | `OptionsSettingsModal._save_mecab_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1544 | method | `OptionsSettingsModal._test_mecab_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1599 | method | `OptionsSettingsModal._build_glossary_section` | `self, body: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1663 | method | `OptionsSettingsModal._on_browse_glossary_json` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1680 | method | `OptionsSettingsModal.refresh_glossary_status` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1703 | method | `OptionsSettingsModal._save_glossary_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1724 | method | `OptionsSettingsModal._build_ai_quick_launch` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1822 | method | `OptionsSettingsModal._set_ql_feedback` | `self, text: str, *, role: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1833 | method | `OptionsSettingsModal._validate_quick_launch_row` | `self, target: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1853 | method | `OptionsSettingsModal._validate_all_quick_launch_rows` | `self, *, update_feedback: bool=False, single_target: Optional[str]=None` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1885 | method | `OptionsSettingsModal._reset_quick_launch_defaults` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1896 | method | `OptionsSettingsModal._save_quick_launch_urls` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1922 | method | `OptionsSettingsModal._build_debug` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1987 | method | `OptionsSettingsModal._popout_debug_console` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1996 | method | `OptionsSettingsModal.close` | `self, commit: bool=False, from_app: bool=False` |
+| UI / Tk | `ui/dialogs/mtl.py` | 45 | function | `_resolve_legacy_callable` | `name: str, fallback: Callable[..., Any]` |
+| UI / Tk | `ui/dialogs/mtl.py` | 52 | function | `_fallback_get_box_uid` | `box: Any` |
+| UI / Tk | `ui/dialogs/mtl.py` | 64 | function | `_fallback_hash_mtl_source` | `text: str` |
+| UI / Tk | `ui/dialogs/mtl.py` | 69 | function | `_fallback_put_queue_cancellable` | `q: queue.Queue, item: Any, cancel_event: Optional[threading.Event]=None, legacy_flag_getter: Optional[Callable[[], bool]]=None` |
+| UI / Tk | `ui/dialogs/mtl.py` | 91 | function | `_safe_inst_get` | `obj: Any, attr: str, default: Any=None` |
+| UI / Tk | `ui/dialogs/mtl.py` | 100 | function | `_resolve_translate_async` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 104 | function | `_resolve_get_box_uid` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 108 | function | `_resolve_hash_mtl_source` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 112 | function | `_resolve_put_queue_cancellable` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 116 | function | `_fallback_norm_meta_path_key` | `fp: Optional[Union[str, Path]]` |
+| UI / Tk | `ui/dialogs/mtl.py` | 126 | function | `_resolve_mtl_engine` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 130 | function | `_resolve_norm_meta_path_key` | `app: Any, fp: Optional[Union[str, Path]]` |
+| UI / Tk | `ui/dialogs/mtl.py` | 149 | function | `_diff_affected_engines` | `prev_cfg: MTLConfig, new_cfg: MTLConfig` |
+| UI / Tk | `ui/dialogs/mtl.py` | 200 | function | `run_atlas_detect_worker` | `out_queue: queue.Queue, seq: int` |
+| UI / Tk | `ui/dialogs/mtl.py` | 209 | function | `_sync_drawer_cards_readiness` | `app: Any, engines: set[str]` |
+| UI / Tk | `ui/dialogs/mtl.py` | 242 | function | `commit_mtl_config_transaction` | `app: Any, prev_cfg: MTLConfig, draft: MTLConfig, *, on_persisted: Optional[Callable[[], None]]=None` |
+| UI / Tk | `ui/dialogs/mtl.py` | 354 | class | `MTLSettingsDialog` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 356 | method | `MTLSettingsDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `ui/dialogs/mtl.py` | 803 | method | `MTLSettingsDialog._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
+| UI / Tk | `ui/dialogs/mtl.py` | 830 | method | `MTLSettingsDialog._browse_atlas_python` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 840 | method | `MTLSettingsDialog._browse_atlas_dir` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 849 | method | `MTLSettingsDialog._schedule_atlas_validation` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 865 | method | `MTLSettingsDialog._normalize_and_validate_atlas` | `self, *, apply_norm: bool=True` |
+| UI / Tk | `ui/dialogs/mtl.py` | 895 | method | `MTLSettingsDialog._on_atlas_auto_detect` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 917 | method | `MTLSettingsDialog._schedule_atlas_detect_poll` | `self, seq: int` |
+| UI / Tk | `ui/dialogs/mtl.py` | 928 | method | `MTLSettingsDialog._poll_atlas_detect` | `self, seq: int` |
+| UI / Tk | `ui/dialogs/mtl.py` | 982 | method | `MTLSettingsDialog._cancel_in_flight_test` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1001 | method | `MTLSettingsDialog._cleanup_and_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1042 | method | `MTLSettingsDialog._on_cancel` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1045 | method | `MTLSettingsDialog._open_ai_prompt` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1049 | method | `MTLSettingsDialog._get_draft_config` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1094 | method | `MTLSettingsDialog._has_unsaved_edits` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1100 | method | `MTLSettingsDialog._test_gate_reason` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1130 | method | `MTLSettingsDialog._sync_test_button_state` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1148 | method | `MTLSettingsDialog._on_test_connection` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1192 | method | `MTLSettingsDialog._schedule_poll` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1202 | method | `MTLSettingsDialog._poll_worker_queue` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1223 | method | `MTLSettingsDialog._on_close` | `self, interactive: bool=True` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1226 | method | `MTLSettingsDialog._commit_save` | `self, *, close_after: bool` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1302 | method | `MTLSettingsDialog._on_apply` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1305 | method | `MTLSettingsDialog._on_save` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1311 | class | `AIPromptSettingsDialog` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1313 | method | `AIPromptSettingsDialog.__init__` | `self, parent: Any, *, draft_prompt: Optional[str]=None, on_save_prompt: Optional[Callable[[str], None]]=None` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1436 | method | `AIPromptSettingsDialog._restore_prev_grab` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1447 | method | `AIPromptSettingsDialog._on_cancel` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1451 | method | `AIPromptSettingsDialog._reset_default` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1455 | method | `AIPromptSettingsDialog._copy_prompt_now` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1461 | method | `AIPromptSettingsDialog._apply_settings_to_app` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1467 | method | `AIPromptSettingsDialog._save_and_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1490 | class | `_DialogSource` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1499 | method | `_DialogSource.current` | `self, app, box` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1508 | method | `_DialogSource.cue` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1512 | function | `_prepare_sources` | `dialog, indices, *, enabled, proceed` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1571 | class | `TranslatorAssistantDialog` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1576 | method | `TranslatorAssistantDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1714 | method | `TranslatorAssistantDialog._toggle_pin_top` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1721 | method | `TranslatorAssistantDialog._schedule_poll` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1731 | method | `TranslatorAssistantDialog._poll_worker_queue` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1797 | method | `TranslatorAssistantDialog._cancel_active_requests` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1806 | method | `TranslatorAssistantDialog._on_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1822 | method | `TranslatorAssistantDialog._request_current` | `self, meta` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1840 | method | `TranslatorAssistantDialog._on_engine_change` | `self, _event=None` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1846 | method | `TranslatorAssistantDialog.refresh_box` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1886 | method | `TranslatorAssistantDialog._on_prev` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1890 | method | `TranslatorAssistantDialog._on_next` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1894 | method | `TranslatorAssistantDialog._on_translate` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 1962 | method | `TranslatorAssistantDialog._on_fetch_all` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2086 | method | `TranslatorAssistantDialog._use_comp_text` | `self, text: str, meta` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2095 | method | `TranslatorAssistantDialog._on_apply` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2148 | method | `TranslatorAssistantDialog._on_apply_and_next` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2152 | method | `TranslatorAssistantDialog._on_copy` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2162 | class | `BatchTranslateDialog` | `` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2164 | method | `BatchTranslateDialog.__init__` | `self, parent: 'MisoraApp'` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2243 | method | `BatchTranslateDialog._end_undo_batch` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2252 | method | `BatchTranslateDialog._is_target_doc_active` | `self, msg_norm_path: Optional[str]=None, msg_doc_id: Optional[int]=None` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2269 | method | `BatchTranslateDialog._schedule_poll` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2279 | method | `BatchTranslateDialog._on_close` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2302 | method | `BatchTranslateDialog.destroy` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2323 | method | `BatchTranslateDialog._start_batch` | `self` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2362 | method | `BatchTranslateDialog._begin_batch` | `self, doc, targets, skipped_locked, cfg, sources` |
+| UI / Tk | `ui/dialogs/mtl.py` | 2486 | method | `BatchTranslateDialog._poll_worker_queue` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 92 | function | `_safe_opt_get` | `obj: Any, attr: str, default: Any=None` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 101 | function | `_run_mtl_test_worker` | `cfg_snapshot: MTLConfig, xuat_snapshot: Any, runtime_ref: Any, cancel_event: threading.Event, result_queue: 'queue.Queue[tuple[int, bool, str]]', seq: int` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 129 | function | `_run_mtl_atlas_detect_worker` | `result_queue: 'queue.Queue[tuple[int, list[str], list[str], str]]', seq: int` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 145 | function | `_run_mecab_test_worker` | `runtime_ref: Any, cancel_event: threading.Event, result_queue: 'queue.Queue[tuple[bool, str]]'` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 161 | function | `_committed_mecab_config` | `app: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 166 | function | `_committed_glossary_config` | `app: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 171 | function | `_default_prefs` | `` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 182 | class | `OptionsSettingsModal` | `` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 185 | method | `OptionsSettingsModal.__init__` | `self, app: Any, category: str='appearance', theme_presets: Optional[dict[str, Any]]=None` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 317 | method | `OptionsSettingsModal._role` | `widget: Any, role: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 321 | method | `OptionsSettingsModal._refresh_modal_theme` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 377 | method | `OptionsSettingsModal._load_pa03_icon` | `self, target: str, *, is_dark: bool` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 398 | method | `OptionsSettingsModal._refresh_quick_launch_icons` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 423 | method | `OptionsSettingsModal._track_tooltip` | `self, widget: tk.Widget, text: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 429 | method | `OptionsSettingsModal._track_trace` | `self, variable: Any, callback: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 436 | method | `OptionsSettingsModal._clear_page` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 499 | method | `OptionsSettingsModal.show_category` | `self, category: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 530 | method | `OptionsSettingsModal._section_title` | `self, parent: tk.Widget, title: str, description: str=''` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 551 | method | `OptionsSettingsModal._build_appearance` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 675 | method | `OptionsSettingsModal._display_font_name` | `self, family: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 682 | method | `OptionsSettingsModal._normalized_font_name` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 690 | method | `OptionsSettingsModal._active_preset` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 700 | method | `OptionsSettingsModal._apply_preset_to_vars` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 711 | method | `OptionsSettingsModal._normalize_color` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 728 | method | `OptionsSettingsModal._active_preset_for_values` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 735 | method | `OptionsSettingsModal._choose_color` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 746 | method | `OptionsSettingsModal._sync_swatch` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 756 | method | `OptionsSettingsModal._on_live_preview_toggled` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 763 | method | `OptionsSettingsModal._on_appearance_changed` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 772 | method | `OptionsSettingsModal._resolve_preview_font_tuple` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 802 | method | `OptionsSettingsModal._update_preview_sample` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 810 | method | `OptionsSettingsModal._collect_appearance` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 834 | method | `OptionsSettingsModal._apply_appearance` | `self, *, save: bool` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 854 | method | `OptionsSettingsModal._restore_original_appearance` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 864 | method | `OptionsSettingsModal.reset_defaults` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 877 | method | `OptionsSettingsModal.apply_and_save` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 885 | method | `OptionsSettingsModal.open_fonts_folder` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 900 | method | `OptionsSettingsModal._button_grid` | `self, parent: tk.Widget, heading: str, specs: tuple[tuple[str, Any], ...], *, columns: int=2, pady_top: int=10` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 943 | method | `OptionsSettingsModal._build_paths` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1049 | method | `OptionsSettingsModal._sync_external_editor_row` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1074 | method | `OptionsSettingsModal._on_browse_external_editor` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1087 | method | `OptionsSettingsModal._on_clear_external_editor` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1094 | method | `OptionsSettingsModal._path_row` | `self, parent: tk.Widget, label: str, value: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1111 | method | `OptionsSettingsModal._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1138 | method | `OptionsSettingsModal._cancel_mtl_background_tasks` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1161 | method | `OptionsSettingsModal._reset_mtl_page_refs` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1182 | method | `OptionsSettingsModal.select_mtl_engine` | `self, engine_name: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1207 | method | `OptionsSettingsModal._current_mtl_tab_engine_id` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1222 | method | `OptionsSettingsModal._build_mtl_xuat` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1374 | method | `OptionsSettingsModal._build_mtl_providers_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1794 | method | `OptionsSettingsModal._on_mtl_tab_changed` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1808 | method | `OptionsSettingsModal._on_edit_mtl_llm_prompt` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1821 | method | `OptionsSettingsModal._on_mtl_browse_atlas_py` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1834 | method | `OptionsSettingsModal._on_mtl_browse_atlas_dir` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1846 | method | `OptionsSettingsModal._schedule_mtl_atlas_validation` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1865 | method | `OptionsSettingsModal._normalize_and_validate_mtl_atlas` | `self, *, apply_norm: bool=True` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1895 | method | `OptionsSettingsModal._on_mtl_atlas_auto_detect` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1981 | method | `OptionsSettingsModal._build_mtl_draft_config` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2034 | method | `OptionsSettingsModal._mtl_has_unsaved_edits` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2043 | method | `OptionsSettingsModal._mtl_tab_test_gate_reason` | `self, tab_engine_id: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2083 | method | `OptionsSettingsModal._set_mtl_status` | `self, text: str, *, role: str='fg_muted'` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2095 | method | `OptionsSettingsModal._sync_mtl_action_bar` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2125 | method | `OptionsSettingsModal._save_mtl_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2168 | method | `OptionsSettingsModal._on_mtl_save_or_test` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2251 | method | `OptionsSettingsModal._build_mecab_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2445 | method | `OptionsSettingsModal._set_mecab_spawn_hold` | `self, held: bool, *, refresh_on_release: bool=True` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2466 | method | `OptionsSettingsModal._refresh_mecab_surfaces_after_hold_release` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2485 | method | `OptionsSettingsModal._set_mecab_status` | `self, text: str, *, role: str='fg_muted'` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2497 | method | `OptionsSettingsModal._build_mecab_candidate_config` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2520 | method | `OptionsSettingsModal._mecab_draft_matches_committed` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2527 | method | `OptionsSettingsModal._sync_mecab_controls_state` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2558 | method | `OptionsSettingsModal._on_mecab_path_draft_edited` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2590 | method | `OptionsSettingsModal._on_mecab_option_draft_changed` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2601 | method | `OptionsSettingsModal._on_browse_mecab_exe` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2618 | method | `OptionsSettingsModal._on_browse_mecab_dic` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2634 | method | `OptionsSettingsModal._cancel_mecab_test` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2652 | method | `OptionsSettingsModal._save_mecab_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2684 | method | `OptionsSettingsModal._test_mecab_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2739 | method | `OptionsSettingsModal._build_glossary_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2803 | method | `OptionsSettingsModal._on_browse_glossary_json` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2820 | method | `OptionsSettingsModal.refresh_glossary_status` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2843 | method | `OptionsSettingsModal._save_glossary_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2864 | method | `OptionsSettingsModal._build_ai_quick_launch` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2962 | method | `OptionsSettingsModal._set_ql_feedback` | `self, text: str, *, role: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2973 | method | `OptionsSettingsModal._validate_quick_launch_row` | `self, target: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2993 | method | `OptionsSettingsModal._validate_all_quick_launch_rows` | `self, *, update_feedback: bool=False, single_target: Optional[str]=None` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3025 | method | `OptionsSettingsModal._reset_quick_launch_defaults` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3036 | method | `OptionsSettingsModal._save_quick_launch_urls` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3062 | method | `OptionsSettingsModal._build_debug` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3127 | method | `OptionsSettingsModal._popout_debug_console` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3136 | method | `OptionsSettingsModal.close` | `self, commit: bool=False, from_app: bool=False` |
 | UI / Tk | `ui/dialogs/xuat.py` | 53 | function | `_resolve_legacy_symbol` | `name: str, fallback: Any` |
 | UI / Tk | `ui/dialogs/xuat.py` | 60 | function | `_resolve_legacy_callable` | `name: str, fallback: Callable[..., Any]` |
 | UI / Tk | `ui/dialogs/xuat.py` | 66 | function | `_fallback_get_box_uid` | `box: Any` |
@@ -1259,36 +1296,38 @@
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 45 | function | `_fallback_hash_mtl_source` | `text: str` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 50 | function | `_destroy_mtl_drawer_child` | `widget: tk.Widget` |
 | UI / Tk | `ui/mixins/mtl_drawer.py` | 65 | function | `_engine_display_label` | `engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 69 | function | `_set_card_status` | `card: Optional[Dict[str, Any]], text: str, tooltip: Optional[str]=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 80 | function | `_check_offline_engine_readiness` | `app: Any, engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 117 | function | `_format_card_error` | `error_text: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 129 | class | `MtlDrawerMixin` | `` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 151 | method | `MtlDrawerMixin.on_open_translator_assistant` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 155 | method | `MtlDrawerMixin._build_mtl_tab` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 257 | method | `MtlDrawerMixin._build_mtl_all_script_pane` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 410 | method | `MtlDrawerMixin._apply_mtl_all_script_theme_tags` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 434 | method | `MtlDrawerMixin._set_mtl_drawer_mode` | `self, mode: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 483 | method | `MtlDrawerMixin._set_mtl_drawer_engine_enabled` | `self, engine_name: str, enabled: bool` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 492 | method | `MtlDrawerMixin._on_mtl_drawer_engine_toggled` | `self, engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 499 | method | `MtlDrawerMixin._rebuild_mtl_drawer_cards` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 663 | method | `MtlDrawerMixin._on_mtl_globe_open` | `self, engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 686 | method | `MtlDrawerMixin._get_mtl_drawer_active_box` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 695 | method | `MtlDrawerMixin._refresh_mtl_drawer_box` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 778 | method | `MtlDrawerMixin._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 785 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_all` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 830 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 837 | method | `MtlDrawerMixin._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False, bypass_xuat_gate: bool=False` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 954 | method | `MtlDrawerMixin._poll_mtl_drawer_queue` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1179 | method | `MtlDrawerMixin._is_mtl_empty_or_punct` | `text: str` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1188 | method | `MtlDrawerMixin._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1192 | method | `MtlDrawerMixin._find_box_index_by_uid` | `self, box_uid: Any` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1202 | method | `MtlDrawerMixin._flush_mtl_all_scratchpad` | `self` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1250 | method | `MtlDrawerMixin._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1298 | method | `MtlDrawerMixin._on_mtl_all_engine_changed` | `self, _event=None` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1303 | method | `MtlDrawerMixin._on_mtl_all_list_click` | `self, event: tk.Event` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1325 | method | `MtlDrawerMixin._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False, reload_scratchpad: bool=True` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1428 | method | `MtlDrawerMixin._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False, bypass_xuat_gate: bool=False` |
-| UI / Tk | `ui/mixins/mtl_drawer.py` | 1545 | method | `MtlDrawerMixin._on_mtl_all_script_refresh_selected` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 69 | function | `_open_engine_config` | `app: Any, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 83 | function | `_set_card_status` | `card: Optional[Dict[str, Any]], text: str, tooltip: Optional[str]=None, *, show_error_bar: bool=False, error_detail: str=''` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 102 | function | `_resize_drawer_err_bars` | `cards: Any, bar_width: int` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 109 | function | `_format_card_error` | `error_text: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 135 | function | `_check_offline_engine_readiness` | `app: Any, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 172 | class | `MtlDrawerMixin` | `` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 194 | method | `MtlDrawerMixin.on_open_translator_assistant` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 198 | method | `MtlDrawerMixin._build_mtl_tab` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 301 | method | `MtlDrawerMixin._build_mtl_all_script_pane` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 454 | method | `MtlDrawerMixin._apply_mtl_all_script_theme_tags` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 478 | method | `MtlDrawerMixin._set_mtl_drawer_mode` | `self, mode: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 527 | method | `MtlDrawerMixin._set_mtl_drawer_engine_enabled` | `self, engine_name: str, enabled: bool` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 536 | method | `MtlDrawerMixin._on_mtl_drawer_engine_toggled` | `self, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 543 | method | `MtlDrawerMixin._rebuild_mtl_drawer_cards` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 738 | method | `MtlDrawerMixin._on_mtl_globe_open` | `self, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 761 | method | `MtlDrawerMixin._get_mtl_drawer_active_box` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 770 | method | `MtlDrawerMixin._refresh_mtl_drawer_box` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 862 | method | `MtlDrawerMixin._mtl_drawer_cache_put` | `self, engine_name: str, src_hash: str, result: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 869 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_all` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 914 | method | `MtlDrawerMixin._on_mtl_drawer_refresh_engine` | `self, engine_name: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 921 | method | `MtlDrawerMixin._dispatch_mtl_drawer_engine` | `self, engine_name: str, bypass_cache: bool=False, bypass_xuat_gate: bool=False` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1038 | method | `MtlDrawerMixin._poll_mtl_drawer_queue` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1271 | method | `MtlDrawerMixin._is_mtl_empty_or_punct` | `text: str` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1280 | method | `MtlDrawerMixin._mtl_all_ctx_key` | `self, box_uid: Any, engine_name: Optional[str]=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1284 | method | `MtlDrawerMixin._find_box_index_by_uid` | `self, box_uid: Any` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1294 | method | `MtlDrawerMixin._flush_mtl_all_scratchpad` | `self` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1342 | method | `MtlDrawerMixin._load_mtl_all_scratchpad` | `self, force_text: Optional[str]=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1390 | method | `MtlDrawerMixin._on_mtl_all_engine_changed` | `self, _event=None` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1395 | method | `MtlDrawerMixin._on_mtl_all_list_click` | `self, event: tk.Event` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1417 | method | `MtlDrawerMixin._refresh_mtl_all_script_view` | `self, preserve_scroll: bool=False, reload_scratchpad: bool=True` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1520 | method | `MtlDrawerMixin._dispatch_mtl_all_box` | `self, box_idx: int, box: Box, eng: str, bypass_cache: bool=False, bypass_xuat_gate: bool=False` |
+| UI / Tk | `ui/mixins/mtl_drawer.py` | 1637 | method | `MtlDrawerMixin._on_mtl_all_script_refresh_selected` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 32 | class | `PanelsMixin` | `` |
 | UI / Tk | `ui/mixins/panels.py` | 33 | method | `PanelsMixin._build_main_panels` | `self` |
 | UI / Tk | `ui/mixins/panels.py` | 1820 | method | `PanelsMixin._set_ribbon_colors` | `self, primary_hex: str, secondary_hex: str` |
@@ -1505,44 +1544,57 @@
 | UI / Tk | `ui/widgets.py` | 976 | method | `_ProgressTaskManager.drain_now` | `self` |
 | UI / Tk | `ui/widgets.py` | 1046 | method | `_ProgressTaskManager._refresh_display` | `self` |
 | UI / Tk | `ui/widgets.py` | 1095 | method | `_ProgressTaskManager.shutdown` | `self` |
-| UI / Tk | `ui/xuat_cache.py` | 26 | function | `_uid` | `box` |
-| UI / Tk | `ui/xuat_cache.py` | 31 | function | `_fallback_hash_source` | `text: str` |
-| UI / Tk | `ui/xuat_cache.py` | 35 | function | `_hash_source` | `text: str` |
-| UI / Tk | `ui/xuat_cache.py` | 39 | function | `_safe_current_doc` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 47 | function | `make_manual_override_provenance` | `app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 55 | function | `is_manual_override_provenance` | `prov, app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 63 | function | `lookup` | `app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 68 | function | `_describe` | `row` |
-| UI / Tk | `ui/xuat_cache.py` | 73 | function | `_selection` | `app, match` |
-| UI / Tk | `ui/xuat_cache.py` | 84 | function | `usable` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 94 | function | `valid` | `app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 98 | function | `external_gated` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 107 | function | `external_miss_decision` | `app, box` |
-| UI / Tk | `ui/xuat_cache.py` | 118 | function | `record_external_cache` | `app, engine_name: str, src_hash: str, provenance` |
-| UI / Tk | `ui/xuat_cache.py` | 134 | function | `cached_external` | `app, engine_name: str, src_hash: str, box` |
-| UI / Tk | `ui/xuat_cache.py` | 159 | function | `record_all_result` | `app, ctx, provenance` |
-| UI / Tk | `ui/xuat_cache.py` | 170 | function | `all_result_valid` | `app, box, ctx, *, allow_untracked: bool=False, allow_manual_override: bool=False` |
-| UI / Tk | `ui/xuat_cache.py` | 199 | function | `external_card_valid` | `app, box, card` |
-| UI / Tk | `ui/xuat_cache.py` | 216 | function | `invalidate_external` | `app, *, force: bool=False` |
-| UI / Tk | `ui/xuat_cache.py` | 285 | function | `invalidate_engines` | `app, engines` |
-| UI / Tk | `ui/xuat_cache.py` | 367 | function | `sync_card` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 411 | function | `card_valid` | `app, box, card` |
-| UI / Tk | `ui/xuat_cache.py` | 420 | function | `_open_file` | `app` |
-| UI / Tk | `ui/xuat_cache.py` | 459 | function | `_style_window` | `win, app` |
-| UI / Tk | `ui/xuat_cache.py` | 466 | function | `_viewer` | `app, row, lines` |
-| UI / Tk | `ui/xuat_cache.py` | 487 | function | `build_header` | `app, frame, header` |
-| UI / Tk | `ui/xuat_cache.py` | 508 | class | `Review` | `` |
-| UI / Tk | `ui/xuat_cache.py` | 512 | method | `Review.__init__` | `self, parent, items` |
-| UI / Tk | `ui/xuat_cache.py` | 567 | method | `Review.move` | `self, boxes, pages=0` |
-| UI / Tk | `ui/xuat_cache.py` | 592 | method | `Review.preview` | `self, _event=None` |
-| UI / Tk | `ui/xuat_cache.py` | 615 | method | `Review.pick` | `self, group` |
-| UI / Tk | `ui/xuat_cache.py` | 621 | method | `Review.finish` | `self` |
-| UI / Tk | `ui/xuat_cache.py` | 626 | function | `review_matches` | `parent, items, *, inspect=False` |
-| UI / Tk | `ui/xuat_cache.py` | 647 | function | `_set_external_cards_status` | `app, engines, text: str, tooltip: str='', *, preserve_ready: bool=False` |
-| UI / Tk | `ui/xuat_cache.py` | 672 | function | `refresh_engines` | `app, engines, bypass_cache` |
-| UI / Tk | `ui/xuat_cache.py` | 717 | function | `refresh_dialogue` | `app, inspect=False` |
-| UI / Tk | `ui/xuat_cache.py` | 722 | function | `refresh` | `app, targets, *, batch=None, inspect=False, parent=None, on_terminal=None` |
-| UI / Tk | `ui/xuat_cache.py` | 817 | function | `_publish_choices` | `app, decisions, batch` |
+| UI / Tk | `ui/xuat_cache.py` | 35 | function | `_scrub_card_secrets` | `text: str` |
+| UI / Tk | `ui/xuat_cache.py` | 43 | function | `sanitize_card_error_text` | `text: str, *, max_chars: int=MAX_CARD_ERROR_CHARS` |
+| UI / Tk | `ui/xuat_cache.py` | 59 | function | `update_err_bar_wrap` | `card, bar_width: int=0` |
+| UI / Tk | `ui/xuat_cache.py` | 90 | function | `sync_err_bar` | `card, *, show: bool=False, detail: str='', tooltip: str=''` |
+| UI / Tk | `ui/xuat_cache.py` | 140 | function | `set_card_status` | `card, text: str, tooltip: str='', *, show_error_bar: bool=False, error_detail: str='', full_tooltip: str=''` |
+| UI / Tk | `ui/xuat_cache.py` | 173 | function | `_uid` | `box` |
+| UI / Tk | `ui/xuat_cache.py` | 178 | function | `_fallback_hash_source` | `text: str` |
+| UI / Tk | `ui/xuat_cache.py` | 182 | function | `_hash_source` | `text: str` |
+| UI / Tk | `ui/xuat_cache.py` | 186 | function | `_safe_current_doc` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 194 | function | `make_manual_override_provenance` | `app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 202 | function | `is_manual_override_provenance` | `prov, app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 210 | function | `lookup` | `app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 215 | function | `_describe` | `row` |
+| UI / Tk | `ui/xuat_cache.py` | 220 | function | `_selection` | `app, match` |
+| UI / Tk | `ui/xuat_cache.py` | 231 | function | `usable` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 241 | function | `valid` | `app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 245 | function | `external_gated` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 254 | function | `external_miss_decision` | `app, box` |
+| UI / Tk | `ui/xuat_cache.py` | 265 | function | `record_external_cache` | `app, engine_name: str, src_hash: str, provenance` |
+| UI / Tk | `ui/xuat_cache.py` | 281 | function | `cached_external` | `app, engine_name: str, src_hash: str, box` |
+| UI / Tk | `ui/xuat_cache.py` | 306 | function | `record_all_result` | `app, ctx, provenance` |
+| UI / Tk | `ui/xuat_cache.py` | 317 | function | `all_result_valid` | `app, box, ctx, *, allow_untracked: bool=False, allow_manual_override: bool=False` |
+| UI / Tk | `ui/xuat_cache.py` | 346 | function | `external_card_valid` | `app, box, card` |
+| UI / Tk | `ui/xuat_cache.py` | 363 | function | `invalidate_external` | `app, *, force: bool=False` |
+| UI / Tk | `ui/xuat_cache.py` | 433 | function | `invalidate_engines` | `app, engines` |
+| UI / Tk | `ui/xuat_cache.py` | 514 | function | `_set_warn_banner` | `card, show: bool, text: str='', tooltip: str=''` |
+| UI / Tk | `ui/xuat_cache.py` | 543 | function | `_snapshot_warn_count` | `snapshot` |
+| UI / Tk | `ui/xuat_cache.py` | 552 | function | `_snapshot_warn_tooltip` | `snapshot, n_warn: int` |
+| UI / Tk | `ui/xuat_cache.py` | 562 | function | `sync_card` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 631 | function | `card_valid` | `app, box, card` |
+| UI / Tk | `ui/xuat_cache.py` | 640 | function | `_open_file` | `app` |
+| UI / Tk | `ui/xuat_cache.py` | 679 | function | `_style_window` | `win, app` |
+| UI / Tk | `ui/xuat_cache.py` | 686 | function | `_viewer` | `app, row, lines` |
+| UI / Tk | `ui/xuat_cache.py` | 707 | class | `ScanReportDialog` | `` |
+| UI / Tk | `ui/xuat_cache.py` | 710 | method | `ScanReportDialog.__init__` | `self, parent, app, *, previous_grab=None` |
+| UI / Tk | `ui/xuat_cache.py` | 814 | method | `ScanReportDialog._on_refresh` | `self` |
+| UI / Tk | `ui/xuat_cache.py` | 820 | method | `ScanReportDialog.destroy` | `self` |
+| UI / Tk | `ui/xuat_cache.py` | 839 | function | `open_scan_report` | `app, parent=None` |
+| UI / Tk | `ui/xuat_cache.py` | 850 | function | `build_header` | `app, frame, header` |
+| UI / Tk | `ui/xuat_cache.py` | 885 | class | `Review` | `` |
+| UI / Tk | `ui/xuat_cache.py` | 889 | method | `Review.__init__` | `self, parent, items` |
+| UI / Tk | `ui/xuat_cache.py` | 951 | method | `Review.move` | `self, boxes, pages=0` |
+| UI / Tk | `ui/xuat_cache.py` | 976 | method | `Review.preview` | `self, _event=None` |
+| UI / Tk | `ui/xuat_cache.py` | 999 | method | `Review.pick` | `self, group` |
+| UI / Tk | `ui/xuat_cache.py` | 1005 | method | `Review.finish` | `self` |
+| UI / Tk | `ui/xuat_cache.py` | 1010 | function | `review_matches` | `parent, items, *, inspect=False` |
+| UI / Tk | `ui/xuat_cache.py` | 1031 | function | `_set_external_cards_status` | `app, engines, text: str, tooltip: str='', *, preserve_ready: bool=False, show_error_bar: bool=False, error_detail: str=''` |
+| UI / Tk | `ui/xuat_cache.py` | 1067 | function | `refresh_engines` | `app, engines, bypass_cache` |
+| UI / Tk | `ui/xuat_cache.py` | 1116 | function | `refresh_dialogue` | `app, inspect=False` |
+| UI / Tk | `ui/xuat_cache.py` | 1121 | function | `refresh` | `app, targets, *, batch=None, inspect=False, parent=None, on_terminal=None` |
+| UI / Tk | `ui/xuat_cache.py` | 1221 | function | `_publish_choices` | `app, decisions, batch` |
 
 ## Safe use
 
