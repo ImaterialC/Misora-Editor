@@ -15,11 +15,14 @@ from .config import (
     RUNTIME_DORMANT,
 )
 from .context import (
+    NON_CHARACTER_SPEAKER_LABELS,
     UnitNameComposer,
+    collect_active_cast_briefing,
     normalize_jp_key,
     normalize_variant_jp,
     resolve_referent_evidence,
     resolve_speaker_evidence,
+    resolve_story_speaker_evidence,
 )
 from .engine import GlossaryEngine, compute_source_signature
 from .guardrails import (
@@ -49,6 +52,7 @@ from .models import (
     ALLOWED_CONTEXTS,
     ALLOWED_TAGS,
     ActiveUnmaskedTerm,
+    CastBriefingItem,
     CharacterVoice,
     CONTRACT_REVISION,
     CONSUMER_PROFILE,
@@ -75,6 +79,7 @@ from .models import (
     StutterSkip,
     SubstituteResult,
     UnitOverrideRecord,
+    WithheldSpeakerNote,
 )
 from .prompt_builder import build_glossary_micro_prompt
 from .session import (
@@ -109,6 +114,7 @@ __all__ = [
     "ActiveUnmaskedTerm",
     "CONTRACT_REVISION",
     "CONSUMER_PROFILE",
+    "CastBriefingItem",
     "CharacterVoice",
     "ExportGeneration",
     "ExportTarget",
@@ -128,6 +134,7 @@ __all__ = [
     "IntegrityReport",
     "LedgerItem",
     "LiveTargetSnapshot",
+    "NON_CHARACTER_SPEAKER_LABELS",
     "NonPlayableUnitRecord",
     "PARENT_PROFILE",
     "ParsedSparseBlock",
@@ -151,12 +158,14 @@ __all__ = [
     "TOKEN_RE",
     "UnitNameComposer",
     "UnitOverrideRecord",
+    "WithheldSpeakerNote",
     "XU003Finding",
     "XU003_LEAK_RE",
     "acquire_glossary_bytes",
     "build_export_generation",
     "build_glossary_micro_prompt",
     "build_validated_catalogue",
+    "collect_active_cast_briefing",
     "compute_protected_signature",
     "compute_protected_spans",
     "compute_source_signature",
@@ -174,6 +183,7 @@ __all__ = [
     "parse_canonical_sparse_csif",
     "resolve_referent_evidence",
     "resolve_speaker_evidence",
+    "resolve_story_speaker_evidence",
     "scan_plain_text_xu003",
     "scan_story_doc_xu003",
     "scan_xuat_batch_targets_xu003",
