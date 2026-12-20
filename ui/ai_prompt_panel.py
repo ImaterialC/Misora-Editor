@@ -72,6 +72,16 @@ class AIPromptPanel:
         self.quick_launch_buttons: Dict[str, ttk.Button] = {}
         self._quick_launch_tooltips: Dict[str, Any] = {}
         self._pa03_icon_refs: Dict[str, Any] = {}
+        self._glossary_syncing: bool = False
+        self._var_glossary_enabled: Optional[tk.BooleanVar] = None
+        self.glossary_frame: Optional[tk.Frame] = None
+        self.glossary_header_row: Optional[tk.Frame] = None
+        self.glossary_actions_row: Optional[tk.Frame] = None
+        self.chk_glossary_enable: Optional[ttk.Checkbutton] = None
+        self.lbl_glossary_status: Optional[tk.Label] = None
+        self.btn_paste_glossary: Optional[ttk.Button] = None
+        self.btn_paste_ordinary: Optional[ttk.Button] = None
+        self.btn_copy_ordinary: Optional[ttk.Button] = None
 
         t = app.theme
         u_sz = int(app.prefs.get("ui_font_size", 9))
@@ -210,6 +220,80 @@ class AIPromptPanel:
             "Copy full story CSIF script with active AI Prompt header (Ctrl+Shift+T)",
         )
 
+        # 2b. Compact Glossary v3 controls & explicit route actions (GLOSS-01)
+        self.glossary_frame = tk.Frame(self.frame, bg=t["bg_panel"])
+        self.glossary_frame.pack(side="bottom", fill="x", padx=6, pady=(2, 2))
+
+        self.glossary_header_row = tk.Frame(self.glossary_frame, bg=t["bg_panel"])
+        self.glossary_header_row.pack(fill="x", pady=(0, 2))
+
+        self._var_glossary_enabled = tk.BooleanVar(master=self.frame, value=False)
+        self.chk_glossary_enable = ttk.Checkbutton(
+            self.glossary_header_row,
+            text="Glossary v3",
+            variable=self._var_glossary_enabled,
+            command=self._on_glossary_toggle_clicked,
+        )
+        self.chk_glossary_enable.pack(side="left")
+        self._track_tooltip(
+            self.chk_glossary_enable,
+            "Toggle Canonical Glossary v3 plugin (configure path in Options -> MTL & XUAT Settings)",
+        )
+
+        self.lbl_glossary_status = tk.Label(
+            self.glossary_header_row,
+            text="Dormant",
+            font=("Segoe UI", max(8, u_sz - 1)),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            anchor="e",
+        )
+        self.lbl_glossary_status.pack(side="right", fill="x", expand=True)
+
+        self.glossary_actions_row = tk.Frame(self.glossary_frame, bg=t["bg_panel"])
+        self.glossary_actions_row.pack(fill="x")
+        for col in range(3):
+            self.glossary_actions_row.grid_columnconfigure(col, weight=1, uniform="ai_gloss_act")
+
+        self.btn_paste_glossary = ttk.Button(
+            self.glossary_actions_row,
+            text="Paste Glossary",
+            style="AIPreset.TButton",
+            width=0,
+            command=self._on_paste_glossary_clicked,
+        )
+        self.btn_paste_glossary.grid(row=0, column=0, sticky="ew", padx=(0, 2))
+        self._track_tooltip(
+            self.btn_paste_glossary,
+            "Validate and apply a Glossary v3 response from clipboard",
+        )
+
+        self.btn_paste_ordinary = ttk.Button(
+            self.glossary_actions_row,
+            text="Paste Ordinary",
+            style="AIPreset.TButton",
+            width=0,
+            command=self._on_paste_ordinary_clicked,
+        )
+        self.btn_paste_ordinary.grid(row=0, column=1, sticky="ew", padx=1)
+        self._track_tooltip(
+            self.btn_paste_ordinary,
+            "Paste an ordinary CSIF/text script from clipboard (Ctrl+Shift+V)",
+        )
+
+        self.btn_copy_ordinary = ttk.Button(
+            self.glossary_actions_row,
+            text="Copy Ordinary",
+            style="AIPreset.TButton",
+            width=0,
+            command=self._on_copy_ordinary_clicked,
+        )
+        self.btn_copy_ordinary.grid(row=0, column=2, sticky="ew", padx=(2, 0))
+        self._track_tooltip(
+            self.btn_copy_ordinary,
+            "Copy ordinary unmasked whole-story CSIF + AI Prompt without glossary masking",
+        )
+
         # Always-visible prompt editor (expanding middle slot)
         self.editor_wrap: Optional[tk.Frame] = tk.Frame(
             self.frame, bg=t["bg_editor"], bd=1, relief="solid",
@@ -250,6 +334,7 @@ class AIPromptPanel:
 
         self.apply_theme()
         self._load_active_slot_into_widget()
+        self.refresh_glossary_status()
 
     # ------------------------------------------------------------------
     # Internal helpers & store access
@@ -573,6 +658,81 @@ class AIPromptPanel:
         if app is not None and callable(getattr(app, "on_copy_ai_prompt", None)):
             app.on_copy_ai_prompt()
 
+    def _on_copy_ordinary_clicked(self) -> None:
+        if self._is_app_tearing_down():
+            return
+        self.flush_edits(save=True)
+        app = self.app
+        if app is not None and callable(getattr(app, "on_copy_ordinary_script", None)):
+            app.on_copy_ordinary_script()
+        elif app is not None and callable(getattr(app, "on_copy_ai_prompt", None)):
+            app.on_copy_ai_prompt()
+
+    def _on_paste_glossary_clicked(self) -> None:
+        if self._is_app_tearing_down():
+            return
+        app = self.app
+        if app is not None and callable(getattr(app, "on_paste_glossary_response", None)):
+            app.on_paste_glossary_response()
+
+    def _on_paste_ordinary_clicked(self) -> None:
+        if self._is_app_tearing_down():
+            return
+        app = self.app
+        if app is not None and callable(getattr(app, "on_paste_ordinary_script", None)):
+            app.on_paste_ordinary_script()
+        elif app is not None and callable(getattr(app, "on_paste_cross_box", None)):
+            app.on_paste_cross_box()
+
+    def _on_glossary_toggle_clicked(self) -> None:
+        if self._is_app_tearing_down() or self._glossary_syncing:
+            return
+        app = self.app
+        var = self._var_glossary_enabled
+        if app is None or var is None:
+            return
+        desired = bool(var.get())
+        handler = getattr(app, "_on_toggle_glossary_from_panel", None)
+        if callable(handler):
+            handler(desired)
+        self.refresh_glossary_status()
+
+    def refresh_glossary_status(self) -> None:
+        """Synchronize glossary toggle and status label from committed app state (zero disk I/O)."""
+        if self._destroyed:
+            return
+        app = self.app
+        cfg = getattr(app, "glossary_config", None) if app is not None else None
+        enabled = bool(getattr(cfg, "enabled", False))
+        armed = bool(getattr(cfg, "is_armed", False))
+        load_status = str(getattr(app, "_glossary_last_load_status", "unchecked") if app is not None else "unchecked")
+        if cfg is not None and callable(getattr(cfg, "runtime_state", None)):
+            status_text = cfg.runtime_state(load_status)
+        else:
+            status_text = "Dormant"
+
+        self._glossary_syncing = True
+        try:
+            if self._var_glossary_enabled is not None:
+                self._var_glossary_enabled.set(enabled)
+        except Exception:
+            pass
+        finally:
+            self._glossary_syncing = False
+
+        if self.lbl_glossary_status is not None:
+            try:
+                if self.lbl_glossary_status.winfo_exists():
+                    self.lbl_glossary_status.configure(text=status_text)
+            except Exception:
+                pass
+        if self.btn_paste_glossary is not None:
+            try:
+                if self.btn_paste_glossary.winfo_exists():
+                    self.btn_paste_glossary.configure(state="normal" if armed else "disabled")
+            except Exception:
+                pass
+
     def _open_quick_launch_options(self) -> None:
         if self._is_app_tearing_down():
             return
@@ -798,13 +958,30 @@ class AIPromptPanel:
         except Exception:
             pass
 
-        for frm in (self.frame, self.preset_row, self.quick_launch_frame, self.ql_header, self.ql_grid):
+        for frm in (
+            self.frame,
+            self.preset_row,
+            self.quick_launch_frame,
+            self.ql_header,
+            self.ql_grid,
+            self.glossary_frame,
+            self.glossary_header_row,
+            self.glossary_actions_row,
+        ):
             if frm is not None:
                 try:
                     if frm.winfo_exists():
                         frm.configure(bg=panel_bg)
                 except Exception:
                     pass
+
+        if self.lbl_glossary_status is not None:
+            try:
+                if self.lbl_glossary_status.winfo_exists():
+                    g_fg = _wcag_muted_fg(t["fg_muted"], panel_bg, panel_fg, min_ratio=4.6)
+                    self.lbl_glossary_status.configure(bg=panel_bg, fg=g_fg, font=("Segoe UI", max(8, u_sz - 1)))
+            except Exception:
+                pass
 
         for box in (self.editor_wrap, self.tip_wrap):
             if box is not None:
@@ -910,6 +1087,15 @@ class AIPromptPanel:
         self.quick_launch_frame = None
         self.ql_header = None
         self.ql_grid = None
+        self.glossary_frame = None
+        self.glossary_header_row = None
+        self.glossary_actions_row = None
+        self.chk_glossary_enable = None
+        self.lbl_glossary_status = None
+        self.btn_paste_glossary = None
+        self.btn_paste_ordinary = None
+        self.btn_copy_ordinary = None
+        self._var_glossary_enabled = None
         self.preset_row = None
         self.frame = None
         self.app = None
