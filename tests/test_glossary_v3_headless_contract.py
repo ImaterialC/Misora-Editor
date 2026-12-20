@@ -1672,7 +1672,7 @@ class Test16ConfigCancellationTeardownAndGovernanceLocks(unittest.TestCase):
             app._teardown_app_resources()
             self.assertEqual(app._glossary_store.active_document_ids(), ())
 
-        # Governance locks: version, 5 Options categories, 55/26/13 mixin callables, 37 CI suites
+        # Governance locks: version, 5 Options categories, 55/26/13 mixin callables, 38 CI suites
         self.assertIn('__version__ = "1.4.15.38"', _read_repo_text("__init__.py"))
         self.assertEqual(
             CATEGORIES,
@@ -1702,7 +1702,7 @@ class Test16ConfigCancellationTeardownAndGovernanceLocks(unittest.TestCase):
             for ln in ci.splitlines()
             if ln.strip().startswith("tests.test_")
         ]
-        self.assertEqual(len(ci_suites), 37)
+        self.assertEqual(len(ci_suites), 38)
         self.assertIn("tests.test_glossary_v3_headless_contract", ci_suites)
 
 
