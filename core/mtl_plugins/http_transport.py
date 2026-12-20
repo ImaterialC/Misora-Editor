@@ -31,6 +31,14 @@ _shared_ssl_ctx: Optional[ssl.SSLContext] = None
 _shared_ssl_lock = threading.Lock()
 
 
+class OfflineHTTPError(ValueError):
+    """HTTP error raised by offline loopback transport carrying the status code."""
+
+    def __init__(self, status_code: int, message: str) -> None:
+        super().__init__(message)
+        self.status_code = int(status_code)
+
+
 def _get_ssl_context(ssl_ctx: Optional[ssl.SSLContext] = None) -> ssl.SSLContext:
     if ssl_ctx is not None:
         return ssl_ctx
@@ -170,6 +178,7 @@ def post_offline_raw(
     *,
     headers: Optional[Dict[str, str]] = None,
     timeout_sec: float = 12.0,
+    deadline: Optional[float] = None,
     ssl_ctx: Optional[ssl.SSLContext] = None,
     cancel_event: Optional[threading.Event] = None,
     consent_checker: Optional[Callable[[], None]] = None,
@@ -183,8 +192,11 @@ def post_offline_raw(
     if cancel_event is not None and cancel_event.is_set():
         raise RequestCancelledError("Translation request cancelled.")
 
-    budget = max(0.5, float(timeout_sec or 12.0))
-    deadline = time.monotonic() + budget
+    if deadline is not None:
+        active_deadline = float(deadline)
+    else:
+        budget = max(0.5, float(timeout_sec or 12.0))
+        active_deadline = time.monotonic() + budget
     req_headers = dict(headers or {})
     req = urllib.request.Request(validated_url, data=body, headers=req_headers, method="POST")
 
@@ -199,10 +211,10 @@ def post_offline_raw(
             raise RequestCancelledError("Translation request cancelled.")
         if consent_checker is not None:
             consent_checker()
-        remaining = deadline - time.monotonic()
+        remaining = active_deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Offline HTTP request timed out before connecting.")
-        with opener.open(req, timeout=remaining) as resp:
+        with opener.open(req, timeout=max(0.001, remaining)) as resp:
             if hasattr(resp, "geturl"):
                 validate_offline_loopback_url(resp.geturl())
             read_fn = getattr(resp, "read1", None)
@@ -213,19 +225,21 @@ def post_offline_raw(
             while True:
                 if cancel_event is not None and cancel_event.is_set():
                     raise RequestCancelledError("Translation request cancelled.")
-                rem = deadline - time.monotonic()
+                rem = active_deadline - time.monotonic()
                 if rem <= 0:
                     raise TimeoutError("Offline HTTP request exceeded deadline while reading response.")
-                _set_response_socket_timeout(resp, rem)
+                _set_response_socket_timeout(resp, max(0.001, rem))
                 chunk = read_fn(_READ_CHUNK_BYTES)
                 if not chunk:
                     break
-                if time.monotonic() > deadline:
+                if time.monotonic() > active_deadline:
                     raise TimeoutError("Offline HTTP request exceeded deadline while reading response.")
                 total += len(chunk)
                 if total > max_response_bytes:
                     raise ValueError(f"Offline HTTP response exceeded {max_response_bytes} byte limit.")
                 chunks.append(chunk)
+            if time.monotonic() > active_deadline:
+                raise TimeoutError("Offline HTTP request exceeded deadline before completion.")
             return b"".join(chunks)
     except ValueError:
         raise
@@ -234,9 +248,12 @@ def post_offline_raw(
     except urllib.error.HTTPError as exc:
         detail = ""
         try:
-            err_body = exc.read(512)
-            if err_body:
-                detail = f": {err_body.decode('utf-8', errors='replace').strip()}"
+            rem = active_deadline - time.monotonic()
+            if rem > 0.005:
+                _set_response_socket_timeout(exc, rem)
+                err_body = exc.read(512)
+                if err_body:
+                    detail = f": {err_body.decode('utf-8', errors='replace').strip()}"
         except Exception:
             pass
         finally:
@@ -244,7 +261,10 @@ def post_offline_raw(
                 exc.close()
             except Exception:
                 pass
-        raise ValueError(scrub_secrets(f"Offline HTTP error {exc.code}{detail}", known_secrets)) from None
+        raise OfflineHTTPError(
+            exc.code,
+            scrub_secrets(f"Offline HTTP error {exc.code}{detail}", known_secrets),
+        ) from None
     except urllib.error.URLError as exc:
         if isinstance(exc.reason, TimeoutError):
             raise TimeoutError("Offline HTTP request timed out.") from None

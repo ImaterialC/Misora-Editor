@@ -48,6 +48,14 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class TestSugoiResponseFormatting(unittest.TestCase):
+    def test_response_values_and_invalid_output(self):
+        self.assertEqual(sugoi_plugin._parse_sugoi_response(b'{"error":false,"translation":"ok"}'), "ok")
+        for raw in (b'{"error":0,"translation":"ok"}', b"", b"  ", b"<html>error</html>", b'{"translation":" "}'):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                sugoi_plugin._parse_sugoi_response(raw)
+
+
 class TestRegistryAndFailClosedRouting(unittest.TestCase):
     def test_static_registry_and_no_module_scope_misora_import(self):
         self.assertEqual(OFFLINE_ENGINES, ("Local / Sugoi", "Custom Offline HTTP", "ATLAS V14 (32-bit Bridge)"))

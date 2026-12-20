@@ -24,7 +24,13 @@ from core.mtl_engine import (
     translate_async as _core_translate_async,
 )
 from core.mtl_plugins import OFFLINE_ENGINES, canonical_atlas_identity
-from core.mtl_plugins.atlas_supervisor import RequestCancelledError
+from core.mtl_plugins.atlas_supervisor import (
+    RequestCancelledError,
+    detect_atlas_candidates,
+    normalize_atlas_python_path,
+    validate_atlas_draft_inline,
+)
+from core.mtl_plugins.http_transport import validate_offline_loopback_url
 from core.story_ast import game_to_xuat
 from core.undo_journal import BoxEditDelta
 from core.xuat_index import CacheMatch, XuatEntry
@@ -191,6 +197,160 @@ def _diff_affected_engines(prev_cfg: MTLConfig, new_cfg: MTLConfig) -> set[str]:
     return changed
 
 
+def run_atlas_detect_worker(out_queue: queue.Queue, seq: int) -> None:
+    """Pure-Python Tk-free background worker for ATLAS V14 candidate discovery."""
+    try:
+        py_cands, dir_cands = detect_atlas_candidates()
+        out_queue.put(("atlas_detect_result", seq, py_cands, dir_cands, ""))
+    except Exception as exc:
+        out_queue.put(("atlas_detect_result", seq, [], [], str(exc)))
+
+
+def _sync_drawer_cards_readiness(app: Any, engines: set[str]) -> None:
+    """Update open MTL drawer card readiness indicators without wiping scratchpads/undo."""
+    cards = _safe_inst_get(app, "_mtl_drawer_cards", None)
+    if not isinstance(cards, dict) or not engines:
+        return
+    runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
+    cfg = _safe_inst_get(app, "mtl_config", None)
+    for eng in engines:
+        if eng == xuat_cache.ENGINE:
+            continue
+        card = cards.get(eng)
+        if not isinstance(card, dict):
+            continue
+        scratch = card.get("scratchpad")
+        has_text = False
+        if scratch is not None:
+            try:
+                has_text = bool((not hasattr(scratch, "winfo_exists") or scratch.winfo_exists()) and scratch.get("1.0", "end-1c"))
+            except Exception:
+                has_text = False
+        if eng in OFFLINE_ENGINES and runtime is not None and cfg is not None:
+            try:
+                runtime.require_consent(eng, cfg)
+            except Exception as exc:
+                detail = str(exc)
+                low = detail.lower()
+                short = "Not configured" if ("not configured" in low or "not set" in low) else "Consent required"
+                xuat_cache.set_card_status(card, short, detail, show_error_bar=True, error_detail=detail)
+                continue
+        if not has_text and not card.get("stale", False):
+            xuat_cache.set_card_status(card, "Ready", "Ready", show_error_bar=False)
+
+
+def commit_mtl_config_transaction(
+    app: Any,
+    prev_cfg: MTLConfig,
+    draft: MTLConfig,
+    *,
+    on_persisted: Optional[Callable[[], None]] = None,
+) -> Tuple[bool, set[str]]:
+    """Shared transactional commit for MTL settings across MTLSettingsDialog and OptionsSettingsModal."""
+    if app is None:
+        return False, set()
+
+    save_fn = getattr(app, "_save_user_prefs", None)
+    if not callable(save_fn):
+        return False, set()
+
+    import inspect
+    supports_override = False
+    try:
+        sig = inspect.signature(save_fn)
+        supports_override = "mtl_config_override" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        supports_override = False
+
+    try:
+        if supports_override:
+            ok = save_fn(mtl_config_override=draft)
+        else:
+            app.mtl_config = draft
+            ok = save_fn()
+            if ok is False:
+                app.mtl_config = prev_cfg
+    except Exception:
+        app.mtl_config = prev_cfg
+        return False, set()
+
+    if ok is False:
+        app.mtl_config = prev_cfg
+        return False, set()
+
+    app.mtl_config = draft
+
+    if callable(on_persisted):
+        on_persisted()
+
+    runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
+    if runtime is not None:
+        runtime.sync_from_config(draft)
+
+    changed_engines = _diff_affected_engines(prev_cfg, draft)
+    if (
+        changed_engines
+        or prev_cfg.active_engine != draft.active_engine
+        or prev_cfg.use_xuat_cache != draft.use_xuat_cache
+    ):
+        app._mtl_provider_rev = int(_safe_inst_get(app, "_mtl_provider_rev", 0) or 0) + 1
+
+    cur_seq = _safe_inst_get(app, "_mtl_request_seq", None)
+    if (not prev_cfg.use_xuat_cache and draft.use_xuat_cache) or (
+        prev_cfg.active_engine != draft.active_engine or prev_cfg.active_engine in changed_engines
+    ):
+        if isinstance(cur_seq, int) and not isinstance(cur_seq, bool):
+            app._mtl_request_seq = cur_seq + 1
+            app._mtl_min_request_seq = app._mtl_request_seq
+        box_ev = _safe_inst_get(app, "_mtl_box_cancel_event", None)
+        if box_ev is not None:
+            try:
+                box_ev.set()
+            except Exception:
+                pass
+
+    drawer_min = _safe_inst_get(app, "_mtl_drawer_min_seq", None)
+    drawer_req_seq = _safe_inst_get(app, "_mtl_drawer_req_seq", 0)
+    drawer_evs = _safe_inst_get(app, "_mtl_drawer_cancel_events", None)
+    if isinstance(drawer_min, dict):
+        for eng in changed_engines:
+            drawer_min[eng] = int(drawer_req_seq) + 1
+    if isinstance(drawer_evs, dict):
+        for eng in changed_engines:
+            ev = drawer_evs.pop(eng, None)
+            if ev is not None:
+                try:
+                    ev.set()
+                except Exception:
+                    pass
+
+    if not prev_cfg.use_xuat_cache and draft.use_xuat_cache:
+        xuat_cache.invalidate_external(app)
+    elif changed_engines:
+        xuat_cache.invalidate_engines(app, changed_engines)
+
+    all_eng_var = _safe_inst_get(app, "var_mtl_all_engine", None)
+    all_eng = all_eng_var.get() if all_eng_var is not None else None
+    cancel_batch_fn = getattr(app, "_cancel_mtl_all_batch", None)
+    if (prev_cfg.active_engine != draft.active_engine or all_eng in changed_engines) and callable(cancel_batch_fn):
+        cancel_batch_fn()
+
+    if draft.use_xuat_cache and _safe_inst_get(app, "xuat_index", None) is None:
+        refresh_xuat_fn = getattr(app, "_refresh_xuat_index_async", None)
+        if callable(refresh_xuat_fn):
+            refresh_xuat_fn()
+
+    _sync_drawer_cards_readiness(app, changed_engines)
+
+    toast_fn = getattr(app, "show_toast", None)
+    if callable(toast_fn):
+        toast_fn(f"✓ Saved MTL preferences ({draft.active_engine})")
+
+    return True, changed_engines
+
+
 class MTLSettingsDialog(tk.Toplevel):
     """Configuration dialog for Machine Translation providers, API keys, endpoints and options."""
     def __init__(self, parent: "MisoraApp"):
@@ -217,6 +377,10 @@ class MTLSettingsDialog(tk.Toplevel):
         self._test_seq: int = 0
         self._test_cancel_event: Optional[threading.Event] = None
         self._poll_job: Optional[str] = None
+        self._atlas_detect_seq: int = 0
+        self._atlas_detect_poll_job: Optional[str] = None
+        self._atlas_detect_running: bool = False
+        self._atlas_validate_job: Optional[str] = None
         self._closed: bool = False
         self._trace_ids: List[Tuple[Any, str]] = []
         self._suppress_auto_clear: bool = True
@@ -470,15 +634,33 @@ class MTLSettingsDialog(tk.Toplevel):
         r_at1.pack(fill="x", pady=2)
         tk.Label(r_at1, text="32-bit Python (.exe):", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
         self.var_atlas_python32 = tk.StringVar(master=self, value=getattr(saved_cfg, "atlas_python32_path", ""))
-        tk.Entry(r_at1, textvariable=self.var_atlas_python32, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.ent_atlas_python32 = tk.Entry(r_at1, textvariable=self.var_atlas_python32, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
+        self.ent_atlas_python32.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.ent_atlas_python32.bind("<FocusOut>", lambda _e: self._normalize_and_validate_atlas(apply_norm=True))
         ttk.Button(r_at1, text="Browse...", style="Small.TButton", command=self._browse_atlas_python).pack(side="left")
 
         r_at2 = tk.Frame(sec_atlas, bg=t["bg_panel"])
         r_at2.pack(fill="x", pady=2)
         tk.Label(r_at2, text="ATLAS Folder:", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
         self.var_atlas_dll_dir = tk.StringVar(master=self, value=getattr(saved_cfg, "atlas_dll_dir", ""))
-        tk.Entry(r_at2, textvariable=self.var_atlas_dll_dir, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", fill="x", expand=True, padx=(0, 4))
-        ttk.Button(r_at2, text="Browse...", style="Small.TButton", command=self._browse_atlas_dir).pack(side="left")
+        self.ent_atlas_dll_dir = tk.Entry(r_at2, textvariable=self.var_atlas_dll_dir, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
+        self.ent_atlas_dll_dir.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.ent_atlas_dll_dir.bind("<FocusOut>", lambda _e: self._normalize_and_validate_atlas(apply_norm=True))
+        ttk.Button(r_at2, text="Browse...", style="Small.TButton", command=self._browse_atlas_dir).pack(side="left", padx=(0, 4))
+        self.btn_atlas_detect = ttk.Button(r_at2, text="Auto-Detect", style="Small.TButton", command=self._on_atlas_auto_detect)
+        self.btn_atlas_detect.pack(side="left")
+
+        self.lbl_atlas_validation = tk.Label(
+            sec_atlas,
+            text="",
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            anchor="w",
+            justify="left",
+            wraplength=500,
+        )
+        self.lbl_atlas_validation.pack(anchor="w", pady=(2, 2))
 
         cur_atlas_ident = canonical_atlas_identity(
             getattr(saved_cfg, "atlas_python32_path", ""),
@@ -591,6 +773,7 @@ class MTLSettingsDialog(tk.Toplevel):
                 self._last_atlas_ident = cur
                 if self.var_atlas_trusted.get():
                     self.var_atlas_trusted.set(False)
+            self._schedule_atlas_validation()
             self._sync_test_button_state()
 
         def _on_custom_tok_edit(*_a: Any) -> None:
@@ -615,6 +798,7 @@ class MTLSettingsDialog(tk.Toplevel):
 
         self._suppress_auto_clear = False
         self._sync_test_button_state()
+        self._normalize_and_validate_atlas(apply_norm=False)
 
     def _bind_scoped_mousewheel(self, canvas: tk.Canvas, root_widget: tk.Widget) -> None:
         """Bind vertical scrolling locally without mutating Combobox/Spinbox values."""
@@ -651,6 +835,7 @@ class MTLSettingsDialog(tk.Toplevel):
         )
         if chosen:
             self.var_atlas_python32.set(chosen)
+            self._normalize_and_validate_atlas(apply_norm=True)
 
     def _browse_atlas_dir(self) -> None:
         chosen = filedialog.askdirectory(
@@ -659,6 +844,140 @@ class MTLSettingsDialog(tk.Toplevel):
         )
         if chosen:
             self.var_atlas_dll_dir.set(chosen)
+            self._normalize_and_validate_atlas(apply_norm=True)
+
+    def _schedule_atlas_validation(self) -> None:
+        if _safe_inst_get(self, "_closed", False):
+            return
+        job = _safe_inst_get(self, "_atlas_validate_job", None)
+        if job is not None:
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+            self._atlas_validate_job = None
+        try:
+            if self.winfo_exists():
+                self._atlas_validate_job = self.after(150, lambda: self._normalize_and_validate_atlas(apply_norm=False))
+        except Exception:
+            pass
+
+    def _normalize_and_validate_atlas(self, *, apply_norm: bool = True) -> Tuple[bool, bool]:
+        """Return (is_valid, identity_changed_by_normalization)."""
+        if _safe_inst_get(self, "_closed", False):
+            return False, False
+        self._atlas_validate_job = None
+        raw_py = self.var_atlas_python32.get()
+        raw_dir = self.var_atlas_dll_dir.get()
+        norm_changed = False
+        if apply_norm:
+            norm_py, was_norm = normalize_atlas_python_path(raw_py)
+            if was_norm and norm_py != raw_py:
+                old_ident = canonical_atlas_identity(raw_py, raw_dir)
+                new_ident = canonical_atlas_identity(norm_py, raw_dir)
+                norm_changed = (old_ident != new_ident)
+                self.var_atlas_python32.set(norm_py)
+                raw_py = norm_py
+                if norm_changed and self.var_atlas_trusted.get():
+                    self.var_atlas_trusted.set(False)
+        ok, _norm_py, msg = validate_atlas_draft_inline(raw_py, raw_dir)
+        lbl = _safe_inst_get(self, "lbl_atlas_validation", None)
+        if lbl is not None and _safe_inst_get(self, "app", None) is not None:
+            try:
+                if lbl.winfo_exists():
+                    t = self.app.theme
+                    col = t.get("accent_green", "#2e7d32") if ok else t.get("accent_yellow", "#f57c00")
+                    lbl.config(text=msg, fg=col)
+            except Exception:
+                pass
+        return ok, norm_changed
+
+    def _on_atlas_auto_detect(self) -> None:
+        if _safe_inst_get(self, "_closed", False) or _safe_inst_get(self, "_atlas_detect_running", False):
+            return
+        self._atlas_detect_seq += 1
+        seq = self._atlas_detect_seq
+        self._atlas_detect_running = True
+        btn = _safe_inst_get(self, "btn_atlas_detect", None)
+        if btn is not None:
+            try:
+                btn.config(state="disabled")
+            except Exception:
+                pass
+        lbl = _safe_inst_get(self, "lbl_atlas_validation", None)
+        if lbl is not None and _safe_inst_get(self, "app", None) is not None:
+            try:
+                lbl.config(text="Scanning for 32-bit Python & ATLAS V14...", fg=self.app.theme["fg_muted"])
+            except Exception:
+                pass
+        q = self.worker_queue
+        threading.Thread(target=run_atlas_detect_worker, args=(q, seq), daemon=True).start()
+        self._schedule_atlas_detect_poll(seq)
+
+    def _schedule_atlas_detect_poll(self, seq: int) -> None:
+        prev = _safe_inst_get(self, "_atlas_detect_poll_job", None)
+        if prev is not None:
+            try:
+                self.after_cancel(prev)
+            except Exception:
+                pass
+            self._atlas_detect_poll_job = None
+        if not _safe_inst_get(self, "_closed", False) and self.winfo_exists():
+            self._atlas_detect_poll_job = self.after(50, lambda: self._poll_atlas_detect(seq))
+
+    def _poll_atlas_detect(self, seq: int) -> None:
+        self._atlas_detect_poll_job = None
+        if _safe_inst_get(self, "_closed", False) or seq != self._atlas_detect_seq or not self.winfo_exists():
+            return
+        got = None
+        deferred = []
+        try:
+            while True:
+                msg = self.worker_queue.get_nowait()
+                if msg[0] == "atlas_detect_result":
+                    if msg[1] == seq:
+                        got = msg
+                else:
+                    deferred.append(msg)
+        except queue.Empty:
+            pass
+        for item in deferred:
+            self.worker_queue.put(item)
+        if got is None:
+            self._schedule_atlas_detect_poll(seq)
+            return
+        self._atlas_detect_running = False
+        btn = _safe_inst_get(self, "btn_atlas_detect", None)
+        if btn is not None:
+            try:
+                if btn.winfo_exists():
+                    btn.config(state="normal")
+            except Exception:
+                pass
+        _, _, py_cands, dir_cands, err = got
+        if err:
+            lbl = _safe_inst_get(self, "lbl_atlas_validation", None)
+            if lbl is not None and _safe_inst_get(self, "app", None) is not None:
+                lbl.config(text=f"Auto-Detect failed: {err}", fg=self.app.theme.get("accent_yellow", "#f57c00"))
+            return
+        if py_cands:
+            self.var_atlas_python32.set(py_cands[0])
+        if dir_cands:
+            self.var_atlas_dll_dir.set(dir_cands[0])
+        # Strict S1 invariant: Auto-Detect NEVER auto-grants trust.
+        if py_cands or dir_cands:
+            self._normalize_and_validate_atlas(apply_norm=True)
+            lbl = _safe_inst_get(self, "lbl_atlas_validation", None)
+            if lbl is not None and _safe_inst_get(self, "app", None) is not None:
+                cur_txt = lbl.cget("text")
+                lbl.config(text=f"{cur_txt} Confirm Trust before saving or testing.")
+        else:
+            lbl = _safe_inst_get(self, "lbl_atlas_validation", None)
+            if lbl is not None and _safe_inst_get(self, "app", None) is not None:
+                lbl.config(
+                    text="No valid 32-bit Python or ATLAS V14 installation detected.",
+                    fg=self.app.theme.get("accent_yellow", "#f57c00"),
+                )
 
     def _cancel_in_flight_test(self) -> None:
         """Cancel any active Test Connection worker and invalidate its sequence."""
@@ -684,6 +1003,16 @@ class MTLSettingsDialog(tk.Toplevel):
         if _safe_inst_get(self, "_closed", False):
             return
         self._closed = True
+        self._atlas_detect_seq = int(_safe_inst_get(self, "_atlas_detect_seq", 0) or 0) + 1
+        self._atlas_detect_running = False
+        for job_attr in ("_atlas_detect_poll_job", "_atlas_validate_job"):
+            job_id = _safe_inst_get(self, job_attr, None)
+            if job_id is not None:
+                try:
+                    self.after_cancel(job_id)
+                except Exception:
+                    pass
+                setattr(self, job_attr, None)
         self._cancel_in_flight_test()
         trace_ids = _safe_inst_get(self, "_trace_ids", None)
         if trace_ids:
@@ -772,6 +1101,22 @@ class MTLSettingsDialog(tk.Toplevel):
         if self._has_unsaved_edits():
             return "Click Apply or Save before testing unsaved changes."
         cfg = self._get_draft_config()
+        if cfg.active_engine == "DeepL" and self._deepl_unresolved and not self.var_deepl_key.get().strip():
+            return "Stored DeepL DPAPI key cannot be decrypted here. Enter a new key before testing."
+        if cfg.active_engine == "LLM / OpenAI" and self._llm_unresolved and not self.var_llm_key.get().strip():
+            return "Stored LLM DPAPI key cannot be decrypted here. Enter a new key before testing."
+        if cfg.active_engine == "Custom Offline HTTP" and self._custom_unresolved and not self.var_custom_http_token.get().strip():
+            return "Stored Custom Offline HTTP DPAPI token cannot be decrypted here. Enter a new token or click Clear."
+        if cfg.active_engine == "Local / Sugoi":
+            try:
+                validate_offline_loopback_url(self.var_local_url.get())
+            except ValueError as exc:
+                return str(exc)
+        if cfg.active_engine == "Custom Offline HTTP":
+            try:
+                validate_offline_loopback_url(self.var_custom_http_url.get())
+            except ValueError as exc:
+                return str(exc)
         if cfg.active_engine in OFFLINE_ENGINES:
             runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
             if runtime is None:
@@ -882,30 +1227,18 @@ class MTLSettingsDialog(tk.Toplevel):
         app = _safe_inst_get(self, "app", None)
         if app is None:
             return False
+        if hasattr(self, "var_atlas_python32") and hasattr(self, "var_atlas_dll_dir"):
+            self._normalize_and_validate_atlas(apply_norm=True)
         prev_cfg = app.mtl_config
         draft = self._get_draft_config()
 
-        save_fn = app._save_user_prefs
-        import inspect
-        supports_override = False
-        try:
-            sig = inspect.signature(save_fn)
-            supports_override = "mtl_config_override" in sig.parameters or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-            )
-        except (TypeError, ValueError):
-            supports_override = False
-
-        if supports_override:
-            ok = save_fn(mtl_config_override=draft)
-        else:
-            app.mtl_config = draft
-            ok = save_fn()
-            if ok is False:
-                app.mtl_config = prev_cfg
-
-        if ok is False:
-            app.mtl_config = prev_cfg
+        ok, _changed_engines = commit_mtl_config_transaction(
+            app,
+            prev_cfg,
+            draft,
+            on_persisted=getattr(self, "_cancel_in_flight_test", None),
+        )
+        if not ok:
             lbl = _safe_inst_get(self, "lbl_tst_result", None)
             if lbl is not None:
                 try:
@@ -917,7 +1250,6 @@ class MTLSettingsDialog(tk.Toplevel):
                     pass
             return False
 
-        app.mtl_config = draft
         self._saved_snapshot_cfg = MTLConfig.from_dict(draft.to_dict())
 
         # Refresh preserved DPAPI state after in-place Apply so clearing a replaced secret never resurrects old blobs.
@@ -945,65 +1277,6 @@ class MTLSettingsDialog(tk.Toplevel):
                     except Exception:
                         pass
 
-        # Cancel any in-flight Test Connection and invalidate its sequence before syncing runtime.
-        self._cancel_in_flight_test()
-
-        runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
-        if runtime is not None:
-            runtime.sync_from_config(draft)
-
-        changed_engines = _diff_affected_engines(prev_cfg, draft)
-        if (
-            changed_engines
-            or prev_cfg.active_engine != draft.active_engine
-            or prev_cfg.use_xuat_cache != draft.use_xuat_cache
-        ):
-            app._mtl_provider_rev = int(_safe_inst_get(app, "_mtl_provider_rev", 0) or 0) + 1
-
-        cur_seq = _safe_inst_get(app, "_mtl_request_seq", None)
-        if (not prev_cfg.use_xuat_cache and draft.use_xuat_cache) or (
-            prev_cfg.active_engine != draft.active_engine or prev_cfg.active_engine in changed_engines
-        ):
-            if isinstance(cur_seq, int) and not isinstance(cur_seq, bool):
-                app._mtl_request_seq = cur_seq + 1
-                app._mtl_min_request_seq = app._mtl_request_seq
-            box_ev = _safe_inst_get(app, "_mtl_box_cancel_event", None)
-            if box_ev is not None:
-                try:
-                    box_ev.set()
-                except Exception:
-                    pass
-
-        drawer_min = _safe_inst_get(app, "_mtl_drawer_min_seq", None)
-        drawer_req_seq = _safe_inst_get(app, "_mtl_drawer_req_seq", 0)
-        drawer_evs = _safe_inst_get(app, "_mtl_drawer_cancel_events", None)
-        if isinstance(drawer_min, dict):
-            for eng in changed_engines:
-                drawer_min[eng] = int(drawer_req_seq) + 1
-        if isinstance(drawer_evs, dict):
-            for eng in changed_engines:
-                ev = drawer_evs.pop(eng, None)
-                if ev is not None:
-                    try:
-                        ev.set()
-                    except Exception:
-                        pass
-
-        if not prev_cfg.use_xuat_cache and draft.use_xuat_cache:
-            xuat_cache.invalidate_external(app)
-        elif changed_engines:
-            xuat_cache.invalidate_engines(app, changed_engines)
-
-        all_eng_var = _safe_inst_get(app, "var_mtl_all_engine", None)
-        all_eng = all_eng_var.get() if all_eng_var is not None else None
-        if (prev_cfg.active_engine != draft.active_engine or all_eng in changed_engines) and hasattr(app, "_cancel_mtl_all_batch"):
-            app._cancel_mtl_all_batch()
-
-        if draft.use_xuat_cache and _safe_inst_get(app, "xuat_index", None) is None:
-            if hasattr(app, "_refresh_xuat_index_async"):
-                app._refresh_xuat_index_async()
-
-        app.show_toast(f"✓ Saved MTL preferences ({draft.active_engine})")
         if close_after:
             parent_app = app
             self._cleanup_and_close()
@@ -1037,16 +1310,30 @@ class MTLSettingsDialog(tk.Toplevel):
 
 class AIPromptSettingsDialog(tk.Toplevel):
     """Configuration dialog for AI Prompt Header, Instructions, and Script Exporter."""
-    def __init__(self, parent: "MisoraApp"):
+    def __init__(
+        self,
+        parent: Any,
+        *,
+        draft_prompt: Optional[str] = None,
+        on_save_prompt: Optional[Callable[[str], None]] = None,
+    ):
         super().__init__(parent)
         self.app = parent
-        self.title("AI / LLM Prompt & Script Settings")
+        self._on_save_prompt = on_save_prompt
+        self._draft_only = on_save_prompt is not None
+        self._prev_grab = None
+        try:
+            self._prev_grab = parent.grab_current()
+        except Exception:
+            self._prev_grab = None
+        self.title("LLM System Prompt (Draft)" if self._draft_only else "AI / LLM Prompt & Script Settings")
         self.geometry("680x560")
         self.minsize(580, 480)
         self.transient(parent)
         self.grab_set()
 
-        t = self.app.theme
+        owner = getattr(parent, "app", parent)
+        t = owner.theme if hasattr(owner, "theme") else parent.theme
         self.configure(bg=t["bg_panel"])
         apply_window_icon(self)
 
@@ -1058,7 +1345,7 @@ class AIPromptSettingsDialog(tk.Toplevel):
 
         tk.Label(
             content,
-            text="AI Translation Prompt Header & Rules",
+            text="LLM System Prompt (Unsaved Draft)" if self._draft_only else "AI Translation Prompt Header & Rules",
             font=("Segoe UI", 12, "bold"),
             bg=t["bg_panel"],
             fg=t["misora_pink"],
@@ -1067,7 +1354,9 @@ class AIPromptSettingsDialog(tk.Toplevel):
         tk.Label(
             content,
             text=(
-                "Customize the system rules and context given to AI translation models (ChatGPT, Claude, Ollama, etc.).\n"
+                "Edits apply to the current MTL Settings draft only. Click 'Save MTL Settings' in Options to persist."
+                if self._draft_only
+                else "Customize the system rules and context given to AI translation models (ChatGPT, Claude, Ollama, etc.).\n"
                 "The header will be prepended when you copy the entire script using 'Copy AI Translation Prompt'."
             ),
             font=("Segoe UI", 9),
@@ -1076,31 +1365,31 @@ class AIPromptSettingsDialog(tk.Toplevel):
             justify="left",
         ).pack(anchor="w", pady=(0, 8))
 
-        # Checkboxes
-        opts_frame = tk.Frame(content, bg=t["bg_panel"])
-        opts_frame.pack(fill="x", pady=4)
-
-        self.var_include_hdr = tk.BooleanVar(master=self, value=self.app.mtl_config.ai_prompt_include_header)
-        tk.Checkbutton(
-            opts_frame,
-            text="Include Prompt Header & Rules when copying script",
-            variable=self.var_include_hdr,
-            bg=t["bg_panel"],
-            fg=fg_panel,
-            selectcolor=t["bg_dark"],
-            font=("Segoe UI", 9, "bold"),
-        ).pack(anchor="w")
-
-        self.var_include_spk = tk.BooleanVar(master=self, value=self.app.mtl_config.ai_prompt_include_speaker)
-        tk.Checkbutton(
-            opts_frame,
-            text="Include Speaker Names in CSIF headers (@@Speaker / @@_)",
-            variable=self.var_include_spk,
-            bg=t["bg_panel"],
-            fg=fg_panel,
-            selectcolor=t["bg_dark"],
-            font=("Segoe UI", 9),
-        ).pack(anchor="w")
+        # Checkboxes (only in standalone live mode)
+        mtl_cfg = owner.mtl_config
+        self.var_include_hdr = tk.BooleanVar(master=self, value=mtl_cfg.ai_prompt_include_header)
+        self.var_include_spk = tk.BooleanVar(master=self, value=mtl_cfg.ai_prompt_include_speaker)
+        if not self._draft_only:
+            opts_frame = tk.Frame(content, bg=t["bg_panel"])
+            opts_frame.pack(fill="x", pady=4)
+            tk.Checkbutton(
+                opts_frame,
+                text="Include Prompt Header & Rules when copying script",
+                variable=self.var_include_hdr,
+                bg=t["bg_panel"],
+                fg=fg_panel,
+                selectcolor=t["bg_dark"],
+                font=("Segoe UI", 9, "bold"),
+            ).pack(anchor="w")
+            tk.Checkbutton(
+                opts_frame,
+                text="Include Speaker Names in CSIF headers (@@Speaker / @@_)",
+                variable=self.var_include_spk,
+                bg=t["bg_panel"],
+                fg=fg_panel,
+                selectcolor=t["bg_dark"],
+                font=("Segoe UI", 9),
+            ).pack(anchor="w")
 
         # Multi-line text for header
         txt_frame = tk.Frame(content, bg=t["bg_editor"], bd=1, relief="solid")
@@ -1122,7 +1411,8 @@ class AIPromptSettingsDialog(tk.Toplevel):
         self.txt_prompt.pack(side="left", fill="both", expand=True)
         self.txt_prompt.config(yscrollcommand=sb.set)
 
-        self.txt_prompt.insert("1.0", self.app.mtl_config.llm_system_prompt)
+        initial_text = draft_prompt if draft_prompt is not None else mtl_cfg.llm_system_prompt
+        self.txt_prompt.insert("1.0", initial_text)
 
         # Bottom buttons
         btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
@@ -1132,13 +1422,30 @@ class AIPromptSettingsDialog(tk.Toplevel):
         self.bind("<Escape>", lambda _e=None: self._on_cancel())
 
         ttk.Button(btn_bar, text="Reset to Recommended Default", style="Small.TButton", command=self._reset_default).pack(side="left")
-        ttk.Button(btn_bar, text="📋 Copy Script with Prompt Now", style="Small.TButton", command=self._copy_prompt_now).pack(side="left", padx=8)
+        if not self._draft_only:
+            ttk.Button(btn_bar, text="📋 Copy Script with Prompt Now", style="Small.TButton", command=self._copy_prompt_now).pack(side="left", padx=8)
 
         ttk.Button(btn_bar, text="Cancel", style="TButton", command=self._on_cancel).pack(side="right", padx=4)
-        ttk.Button(btn_bar, text="Save & Close", style="Pink.TButton", command=self._save_and_close).pack(side="right", padx=4)
+        ttk.Button(
+            btn_bar,
+            text="Apply to Draft" if self._draft_only else "Save & Close",
+            style="Pink.TButton",
+            command=self._save_and_close,
+        ).pack(side="right", padx=4)
+
+    def _restore_prev_grab(self) -> None:
+        safe_grab_release(self)
+        prev = getattr(self, "_prev_grab", None)
+        self._prev_grab = None
+        if prev is not None:
+            try:
+                if prev.winfo_exists():
+                    prev.grab_set()
+            except Exception:
+                pass
 
     def _on_cancel(self) -> None:
-        safe_grab_release(self)
+        self._restore_prev_grab()
         self.destroy()
 
     def _reset_default(self):
@@ -1146,6 +1453,8 @@ class AIPromptSettingsDialog(tk.Toplevel):
         self.txt_prompt.insert("1.0", DEFAULT_LLM_PROMPT)
 
     def _copy_prompt_now(self):
+        if self._draft_only:
+            return
         self._apply_settings_to_app()
         self.app.on_copy_ai_prompt()
 
@@ -1156,9 +1465,17 @@ class AIPromptSettingsDialog(tk.Toplevel):
         self.app._save_user_prefs(silent=True)
 
     def _save_and_close(self):
+        if self._draft_only and callable(self._on_save_prompt):
+            edited = self.txt_prompt.get("1.0", tk.END).strip()
+            cb = self._on_save_prompt
+            self._on_save_prompt = None
+            self._restore_prev_grab()
+            self.destroy()
+            cb(edited)
+            return
         self._apply_settings_to_app()
         self.app.show_toast("✓ Saved AI prompt configuration")
-        safe_grab_release(self)
+        self._restore_prev_grab()
         self.destroy()
         messagebox.showinfo(
             "Settings Saved",
