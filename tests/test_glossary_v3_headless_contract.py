@@ -1704,6 +1704,7 @@ class Test16ConfigCancellationTeardownAndGovernanceLocks(unittest.TestCase):
         ]
         self.assertEqual(len(ci_suites), 38)
         self.assertIn("tests.test_glossary_v3_headless_contract", ci_suites)
+        self.assertIn("tests.test_glossary_v3_dynamic_prompt_contract", ci_suites)
 
 
 if __name__ == "__main__":
