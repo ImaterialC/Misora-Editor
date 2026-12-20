@@ -23,6 +23,7 @@ from .models import (
     ActiveUnmaskedTerm,
     CONTRACT_REVISION,
     CONSUMER_PROFILE,
+    GlossaryDiagnostic,
     GlossaryLimitError,
     GlossarySessionError,
     ImmutableCatalogue,
@@ -43,13 +44,19 @@ from .models import (
 )
 from .spans import validate_protected_output
 
-_OUTER_FENCE_START_RE = re.compile(r"^\s*(?:```|~~~)[a-zA-Z0-9_-]*\s*$")
-_OUTER_FENCE_END_RE = re.compile(r"^\s*(?:```|~~~)\s*$")
+_OUTER_FENCE_START_RE = re.compile(r"^\s*(`{3,}|~{3,})[a-zA-Z0-9_-]*\s*$")
+_OUTER_FENCE_END_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*$")
 _ENVELOPE_HEADER_RE = re.compile(r"^GLOSS-SESSION:\s*([A-Za-z0-9_-]{22,128})\s*$")
 _ENVELOPE_DETECT_RE = re.compile(r"^GLOSS-SESSION\s*:", re.IGNORECASE)
 _SPARSE_ASCII_HEADER_RE = re.compile(r"^@@#([0-9]+)\|(.*)$")
 _META_DIRECTIVE_RE = re.compile(r"^@@!(?:title|subtitle|summary)\b", re.IGNORECASE)
+_STRICT_META_DIRECTIVE_RE = re.compile(r"^@@!(title|subtitle|summary)$")
 _CSIF_BODY_UNESCAPE_RE = re.compile(r"^\\+@@")
+
+METADATA_DIRECTIVE_ORDER: Tuple[str, ...] = ("title", "subtitle", "summary")
+_METADATA_ORDER_RANK: Mapping[str, int] = {
+    name: idx for idx, name in enumerate(METADATA_DIRECTIVE_ORDER)
+}
 
 
 def generate_session_nonce() -> str:
@@ -62,19 +69,48 @@ def compute_text_sha256(text: str) -> str:
     return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
 
 
-def _strip_optional_outer_fence(text: str) -> Tuple[str, bool]:
+def _try_unwrap_fence_lines(lines: List[str], *, strict: bool) -> Optional[str]:
+    if len(lines) < 2:
+        return None
+    m_open = _OUTER_FENCE_START_RE.match(lines[0])
+    m_close = _OUTER_FENCE_END_RE.match(lines[-1])
+    if not m_open or not m_close:
+        return None
+    open_seq = m_open.group(1)
+    close_seq = m_close.group(1)
+    fence_char = open_seq[0]
+    fence_len = len(open_seq)
+    if close_seq[0] != fence_char or len(close_seq) < fence_len:
+        if strict:
+            raise GlossarySessionError(
+                "Mismatched Markdown code fence delimiters in glossary response."
+            )
+        return None
+    interior = lines[1:-1]
+    same_fence_re = re.compile(
+        rf"^\s*{re.escape(fence_char)}{{{fence_len},}}(?:[a-zA-Z0-9_-]*)?\s*$"
+    )
+    for inner_line in interior:
+        if same_fence_re.match(inner_line):
+            if strict:
+                raise GlossarySessionError(
+                    "Multiple Markdown code fences are forbidden in glossary responses."
+                )
+            return None
+    return "\n".join(interior)
+
+
+def _strip_optional_outer_fence(text: str, *, strict: bool = False) -> Tuple[str, bool]:
     normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
     lines = normalized.split("\n")
-    if len(lines) >= 2 and _OUTER_FENCE_START_RE.match(lines[0]) and _OUTER_FENCE_END_RE.match(lines[-1]):
-        return "\n".join(lines[1:-1]), True
-    # Also tolerate leading/trailing empty lines around outer fence
+    unwrapped = _try_unwrap_fence_lines(lines, strict=strict)
+    if unwrapped is not None:
+        return unwrapped, True
+    # Also tolerate leading/trailing empty lines around a single clean outer fence
     stripped_lines = normalized.strip().split("\n")
-    if (
-        len(stripped_lines) >= 2
-        and _OUTER_FENCE_START_RE.match(stripped_lines[0])
-        and _OUTER_FENCE_END_RE.match(stripped_lines[-1])
-    ):
-        return "\n".join(stripped_lines[1:-1]), True
+    unwrapped = _try_unwrap_fence_lines(stripped_lines, strict=strict)
+    if unwrapped is not None:
+        return unwrapped, True
     return normalized, False
 
 
@@ -82,7 +118,7 @@ def has_glossary_envelope(text: str) -> bool:
     """Return True if clipboard/import text carries a GLOSS-SESSION envelope marker."""
     if not text:
         return False
-    body, _ = _strip_optional_outer_fence(text)
+    body, _ = _strip_optional_outer_fence(text, strict=False)
     for raw_line in body.split("\n"):
         s = raw_line.strip()
         if not s:
@@ -110,7 +146,7 @@ def extract_glossary_envelope(text: str) -> Tuple[str, str]:
             f"Glossary response payload ({raw_bytes} bytes) exceeds {MAX_AGGREGATE_RESPONSE_BYTES} byte limit."
         )
 
-    unwrapped, _ = _strip_optional_outer_fence(text)
+    unwrapped, _ = _strip_optional_outer_fence(text, strict=True)
     lines = unwrapped.split("\n")
     if not lines:
         raise GlossarySessionError("Glossary response is empty.")
@@ -139,23 +175,69 @@ class ParsedSparseBlock:
     raw_header: str
 
 
-def parse_canonical_sparse_csif(csif_body: str) -> Tuple[ParsedSparseBlock, ...]:
-    """Parse strict canonical sparse CSIF without preamble or metadata directives."""
+@dataclass(frozen=True)
+class ParsedSparseDocument:
+    """Canonical sparse CSIF response with optional leading Box 0 metadata directives."""
+
+    metadata: Mapping[str, str]
+    metadata_order: Tuple[str, ...] = ()
+    blocks: Tuple[ParsedSparseBlock, ...] = ()
+
+
+def parse_canonical_sparse_csif_with_metadata(
+    csif_body: str,
+    *,
+    allow_metadata: bool = False,
+    allow_metadata_only: bool = False,
+    allowed_metadata_fields: Optional[Sequence[str]] = None,
+) -> ParsedSparseDocument:
+    """Parse strict canonical sparse CSIF with optional leading Box 0 metadata directives.
+
+    When `allow_metadata=False` (GUI GLOSS-01 default), all `@@!title`/`@@!subtitle`/
+    `@@!summary` directives are hard-rejected. When `allow_metadata=True`, only exact
+    standalone lowercase directives in canonical order (`title` -> `subtitle` -> `summary`)
+    strictly before the first `@@#N|...` block are accepted.
+    """
+    allowed_meta_set: FrozenSet[str]
+    if allowed_metadata_fields is not None:
+        unknown = [f for f in allowed_metadata_fields if f not in _METADATA_ORDER_RANK]
+        if unknown:
+            raise GlossarySessionError(f"Unsupported allowed metadata field(s): {unknown!r}")
+        allowed_meta_set = frozenset(allowed_metadata_fields)
+    else:
+        allowed_meta_set = frozenset(METADATA_DIRECTIVE_ORDER)
+
     normalized = (csif_body or "").replace("\r\n", "\n").replace("\r", "\n")
     if normalized.endswith("\n"):
         normalized = normalized[:-1]
     lines = normalized.split("\n")
 
+    metadata: Dict[str, str] = {}
+    metadata_order: List[str] = []
+    last_meta_rank = -1
+    seen_dialogue = False
+
     blocks: List[ParsedSparseBlock] = []
     seen_addresses: Set[int] = set()
+    current_meta_key: Optional[str] = None
     current_addr: Optional[int] = None
     current_header_suffix: str = ""
     current_raw_header: str = ""
     current_body: List[str] = []
 
     def _flush() -> None:
-        nonlocal current_addr, current_header_suffix, current_raw_header, current_body
-        if current_addr is not None:
+        nonlocal current_meta_key, current_addr, current_header_suffix, current_raw_header, current_body
+        if current_meta_key is not None:
+            body_text = "\n".join(current_body)
+            if len(body_text) > MAX_RESPONSE_BODY_CHARS:
+                raise GlossaryLimitError(
+                    f"Response body for metadata @@!{current_meta_key} exceeds {MAX_RESPONSE_BODY_CHARS} characters."
+                )
+            metadata[current_meta_key] = body_text
+            metadata_order.append(current_meta_key)
+            current_meta_key = None
+            current_body = []
+        elif current_addr is not None:
             body_text = "\n".join(current_body)
             if len(body_text) > MAX_RESPONSE_BODY_CHARS:
                 raise GlossaryLimitError(
@@ -181,6 +263,43 @@ def parse_canonical_sparse_csif(csif_body: str) -> Tuple[ParsedSparseBlock, ...]
                 raise GlossarySessionError(
                     f"Indented CSIF header is forbidden in canonical glossary responses: {line!r}"
                 )
+            if line.startswith("@@!"):
+                if not allow_metadata:
+                    if _META_DIRECTIVE_RE.match(line):
+                        raise GlossarySessionError(
+                            "Metadata directives (@@!title/@@!subtitle/@@!summary) are forbidden in glossary responses."
+                        )
+                    raise GlossarySessionError(
+                        f"Non-sparse or non-canonical CSIF header in glossary response: {line!r}"
+                    )
+                if seen_dialogue:
+                    raise GlossarySessionError(
+                        f"Metadata directive {line!r} must appear strictly before the first sparse @@#N|... block."
+                    )
+                m_meta = _STRICT_META_DIRECTIVE_RE.fullmatch(line)
+                if not m_meta:
+                    raise GlossarySessionError(
+                        f"Malformed or inline metadata directive is forbidden in canonical glossary responses: {line!r}"
+                    )
+                field_name = m_meta.group(1)
+                if field_name not in allowed_meta_set:
+                    raise GlossarySessionError(
+                        f"Unrequested metadata directive @@!{field_name} in glossary response."
+                    )
+                if field_name in metadata or current_meta_key == field_name:
+                    raise GlossarySessionError(
+                        f"Duplicate metadata directive @@!{field_name} in glossary response."
+                    )
+                rank = _METADATA_ORDER_RANK[field_name]
+                if rank <= last_meta_rank:
+                    raise GlossarySessionError(
+                        f"Out-of-order metadata directive @@!{field_name}; expected canonical order title -> subtitle -> summary."
+                    )
+                _flush()
+                last_meta_rank = rank
+                current_meta_key = field_name
+                continue
+
             if _META_DIRECTIVE_RE.match(line):
                 raise GlossarySessionError(
                     "Metadata directives (@@!title/@@!subtitle/@@!summary) are forbidden in glossary responses."
@@ -200,12 +319,13 @@ def parse_canonical_sparse_csif(csif_body: str) -> Tuple[ParsedSparseBlock, ...]
                 raise GlossarySessionError(f"Duplicate sparse address #{addr} in glossary response.")
             seen_addresses.add(addr)
             _flush()
+            seen_dialogue = True
             current_addr = addr
             current_header_suffix = suffix
             current_raw_header = line
             continue
 
-        if current_addr is None:
+        if current_addr is None and current_meta_key is None:
             if line.strip() == "":
                 continue
             raise GlossarySessionError(
@@ -219,12 +339,31 @@ def parse_canonical_sparse_csif(csif_body: str) -> Tuple[ParsedSparseBlock, ...]
 
     _flush()
     if not blocks:
+        if allow_metadata and allow_metadata_only and metadata_order:
+            return ParsedSparseDocument(
+                metadata=freeze_mapping(metadata),
+                metadata_order=tuple(metadata_order),
+                blocks=(),
+            )
         raise GlossarySessionError("Glossary response contains no sparse dialogue blocks.")
     if len(blocks) > MAX_EXPORT_TARGETS:
         raise GlossaryLimitError(
             f"Glossary response block count ({len(blocks)}) exceeds {MAX_EXPORT_TARGETS}."
         )
-    return tuple(blocks)
+    return ParsedSparseDocument(
+        metadata=freeze_mapping(metadata),
+        metadata_order=tuple(metadata_order),
+        blocks=tuple(blocks),
+    )
+
+
+def parse_canonical_sparse_csif(csif_body: str) -> Tuple[ParsedSparseBlock, ...]:
+    """Parse strict canonical sparse CSIF without preamble or metadata directives."""
+    return parse_canonical_sparse_csif_with_metadata(
+        csif_body,
+        allow_metadata=False,
+        allow_metadata_only=False,
+    ).blocks
 
 
 @dataclass(frozen=True)
@@ -499,10 +638,11 @@ class ResponseVerificationResult:
     changed_candidates: Tuple[RestoredTargetCandidate, ...] = ()
     noop_candidates: Tuple[RestoredTargetCandidate, ...] = ()
     generation: Optional[ExportGeneration] = None
+    diagnostics: Tuple[GlossaryDiagnostic, ...] = ()
 
 
-def verify_and_restore_response(
-    response_text: str,
+def verify_and_restore_sparse_blocks(
+    blocks: Sequence[ParsedSparseBlock],
     *,
     generation: Optional[ExportGeneration],
     active_document_lifetime_id: str,
@@ -511,7 +651,7 @@ def verify_and_restore_response(
     live_box_count: int,
     wrap_fn: Optional[Callable[[str], str]] = None,
 ) -> ResponseVerificationResult:
-    """Verify envelope, session identity, sparse CSIF, live state, placeholders, markup, and guardrails."""
+    """Verify parsed sparse CSIF blocks against an ExportGeneration and live document state."""
     if generation is None:
         return ResponseVerificationResult(
             ok=False,
@@ -533,29 +673,10 @@ def verify_and_restore_response(
             generation=generation,
         )
 
-    try:
-        nonce, csif_body = extract_glossary_envelope(response_text)
-        if nonce != generation.generation_nonce:
-            return ResponseVerificationResult(
-                ok=False,
-                requires_review=False,
-                hard_errors=(
-                    "Glossary session nonce mismatch (stale or foreign response); re-export or paste the matching response.",
-                ),
-                generation=generation,
-            )
-        blocks = parse_canonical_sparse_csif(csif_body)
-    except (GlossarySessionError, GlossaryLimitError) as exc:
-        return ResponseVerificationResult(
-            ok=False,
-            requires_review=False,
-            hard_errors=(str(exc),),
-            generation=generation,
-        )
-
     hard_errors: List[str] = []
     soft_flags: List[str] = []
     avoid_warnings: List[str] = []
+    diagnostics: List[GlossaryDiagnostic] = []
     candidates: List[RestoredTargetCandidate] = []
     work_units = 0
 
@@ -563,6 +684,7 @@ def verify_and_restore_response(
 
     for blk in blocks:
         addr = blk.sparse_address
+        box_idx = addr - 1
         target = generation.targets_by_address.get(addr)
         if target is None:
             hard_errors.append(
@@ -650,6 +772,16 @@ def verify_and_restore_response(
             soft_flags.append(f"Box #{addr}: {sf}")
         for aw in report.avoid_warnings:
             avoid_warnings.append(f"Box #{addr}: {aw}")
+        for diag in report.diagnostics:
+            diagnostics.append(
+                GlossaryDiagnostic(
+                    code=diag.code,
+                    severity=diag.severity,
+                    message=diag.message,
+                    box_index=box_idx,
+                    detail=diag.detail or f"box #{addr}",
+                )
+            )
 
         if report.status == "hard_reject" or report.restored_en is None:
             continue
@@ -661,17 +793,45 @@ def verify_and_restore_response(
             # Step 10: rescan wrapped candidate
             post_wrap_leaks = XU003_LEAK_RE.findall(final_text)
             if post_wrap_leaks:
-                hard_errors.append(f"Box #{addr}: placeholder leak after wrapping: {post_wrap_leaks[0]!r}")
+                msg = f"placeholder leak after wrapping: {post_wrap_leaks[0]!r}"
+                hard_errors.append(f"Box #{addr}: {msg}")
+                diagnostics.append(
+                    GlossaryDiagnostic(
+                        code="POST_WRAP_LEAK",
+                        severity="error",
+                        message=msg,
+                        box_index=box_idx,
+                        detail=f"box #{addr}",
+                    )
+                )
                 continue
             prot_errs = validate_protected_output(target.protected_signature, final_text)
             if prot_errs:
                 for pe in prot_errs:
                     hard_errors.append(f"Box #{addr} (post-wrap): {pe}")
+                    diagnostics.append(
+                        GlossaryDiagnostic(
+                            code="PROTECTED_MARKUP_DRIFT",
+                            severity="error",
+                            message=pe,
+                            box_index=box_idx,
+                            detail=f"box #{addr} (post-wrap)",
+                        )
+                    )
                 continue
             norm_final = normalize_for_inspection(final_text)
             tl_err = check_tl_note_leak(norm_final)
             if tl_err is not None:
                 hard_errors.append(f"Box #{addr} (post-wrap): {tl_err}")
+                diagnostics.append(
+                    GlossaryDiagnostic(
+                        code="TL_NOTE_LEAK",
+                        severity="error",
+                        message=tl_err,
+                        box_index=box_idx,
+                        detail=f"box #{addr} (post-wrap)",
+                    )
+                )
                 continue
             # Also audit active unmasked/stutter avoid rules on wrapped text
             av_hard, av_soft, _av_warn = check_avoid_terms(
@@ -682,11 +842,29 @@ def verify_and_restore_response(
             if av_hard:
                 for h in av_hard:
                     hard_errors.append(f"Box #{addr} (post-wrap): {h}")
+                    diagnostics.append(
+                        GlossaryDiagnostic(
+                            code="AVOID_ERROR",
+                            severity="error",
+                            message=h,
+                            box_index=box_idx,
+                            detail=f"box #{addr} (post-wrap)",
+                        )
+                    )
                 continue
             for sf in av_soft:
                 msg = f"Box #{addr} (post-wrap): {sf}"
                 if msg not in soft_flags:
                     soft_flags.append(msg)
+                    diagnostics.append(
+                        GlossaryDiagnostic(
+                            code="AVOID_WARNING",
+                            severity="soft_flag",
+                            message=sf,
+                            box_index=box_idx,
+                            detail=f"box #{addr} (post-wrap)",
+                        )
+                    )
 
         is_noop = (final_text == target.original_clean_text)
         candidates.append(
@@ -714,6 +892,7 @@ def verify_and_restore_response(
             changed_candidates=(),
             noop_candidates=(),
             generation=generation,
+            diagnostics=tuple(diagnostics),
         )
 
     changed = tuple(c for c in candidates if not c.is_noop)
@@ -729,4 +908,68 @@ def verify_and_restore_response(
         changed_candidates=changed,
         noop_candidates=noops,
         generation=generation,
+        diagnostics=tuple(diagnostics),
+    )
+
+
+def verify_and_restore_response(
+    response_text: str,
+    *,
+    generation: Optional[ExportGeneration],
+    active_document_lifetime_id: str,
+    active_configuration_epoch: int,
+    live_targets_by_uid: Mapping[int, LiveTargetSnapshot],
+    live_box_count: int,
+    wrap_fn: Optional[Callable[[str], str]] = None,
+) -> ResponseVerificationResult:
+    """Verify envelope, session identity, sparse CSIF, live state, placeholders, markup, and guardrails."""
+    if generation is None:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=("No active glossary export session exists for this document.",),
+        )
+    if generation.document_lifetime_id != active_document_lifetime_id:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=("Glossary session belongs to a different document lifetime.",),
+            generation=generation,
+        )
+    if generation.configuration_epoch != active_configuration_epoch:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=("Glossary configuration changed since export; re-export required.",),
+            generation=generation,
+        )
+
+    try:
+        nonce, csif_body = extract_glossary_envelope(response_text)
+        if nonce != generation.generation_nonce:
+            return ResponseVerificationResult(
+                ok=False,
+                requires_review=False,
+                hard_errors=(
+                    "Glossary session nonce mismatch (stale or foreign response); re-export or paste the matching response.",
+                ),
+                generation=generation,
+            )
+        blocks = parse_canonical_sparse_csif(csif_body)
+    except (GlossarySessionError, GlossaryLimitError) as exc:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=(str(exc),),
+            generation=generation,
+        )
+
+    return verify_and_restore_sparse_blocks(
+        blocks,
+        generation=generation,
+        active_document_lifetime_id=active_document_lifetime_id,
+        active_configuration_epoch=active_configuration_epoch,
+        live_targets_by_uid=live_targets_by_uid,
+        live_box_count=live_box_count,
+        wrap_fn=wrap_fn,
     )
