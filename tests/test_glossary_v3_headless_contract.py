@@ -832,7 +832,7 @@ class Test02IndependentPackageImport(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         res = json.loads(proc.stdout.strip())
-        self.assertEqual(res["exports"], 80)
+        self.assertEqual(res["exports"], 85)
         self.assertEqual(res["forbidden"], [])
 
     def test_no_module_scope_misora_imports_in_plugin_or_ui(self) -> None:
