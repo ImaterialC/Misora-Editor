@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Immutable export generations, envelope validation, session budget, and response verification.
+
+Pure Python standard library only. Zero Tk or Misora host dependencies.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import re
+import secrets
+from typing import Callable, Dict, FrozenSet, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+
+from .engine import GlossaryEngine
+from .guardrails import (
+    XU003_LEAK_RE,
+    check_avoid_terms,
+    check_tl_note_leak,
+    normalize_for_inspection,
+)
+from .models import (
+    ActiveUnmaskedTerm,
+    CONTRACT_REVISION,
+    CONSUMER_PROFILE,
+    GlossaryLimitError,
+    GlossarySessionError,
+    ImmutableCatalogue,
+    IntegrityReport,
+    LedgerItem,
+    MAX_AGGREGATE_RESPONSE_BYTES,
+    MAX_AGGREGATE_SOURCE_BYTES,
+    MAX_EXPORT_TARGETS,
+    MAX_RESPONSE_BODY_CHARS,
+    MAX_SESSION_PAYLOAD_BYTES,
+    MAX_WORK_CHAR_INSPECTIONS,
+    ProtectedSignature,
+    ReferentEvidence,
+    SCHEMA_VERSION,
+    SpeakerEvidence,
+    StutterSkip,
+    freeze_mapping,
+)
+from .spans import validate_protected_output
+
+_OUTER_FENCE_START_RE = re.compile(r"^\s*(?:```|~~~)[a-zA-Z0-9_-]*\s*$")
+_OUTER_FENCE_END_RE = re.compile(r"^\s*(?:```|~~~)\s*$")
+_ENVELOPE_HEADER_RE = re.compile(r"^GLOSS-SESSION:\s*([A-Za-z0-9_-]{22,128})\s*$")
+_ENVELOPE_DETECT_RE = re.compile(r"^GLOSS-SESSION\s*:", re.IGNORECASE)
+_SPARSE_ASCII_HEADER_RE = re.compile(r"^@@#([0-9]+)\|(.*)$")
+_META_DIRECTIVE_RE = re.compile(r"^@@!(?:title|subtitle|summary)\b", re.IGNORECASE)
+_CSIF_BODY_UNESCAPE_RE = re.compile(r"^\\+@@")
+
+
+def generate_session_nonce() -> str:
+    """Generate a CSPRNG session nonce (>= 128 bits entropy, URL-safe ASCII)."""
+    return secrets.token_urlsafe(24)
+
+
+def compute_text_sha256(text: str) -> str:
+    """Compute canonical UTF-8 SHA-256 digest of a source text."""
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()
+
+
+def _strip_optional_outer_fence(text: str) -> Tuple[str, bool]:
+    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+    lines = normalized.split("\n")
+    if len(lines) >= 2 and _OUTER_FENCE_START_RE.match(lines[0]) and _OUTER_FENCE_END_RE.match(lines[-1]):
+        return "\n".join(lines[1:-1]), True
+    # Also tolerate leading/trailing empty lines around outer fence
+    stripped_lines = normalized.strip().split("\n")
+    if (
+        len(stripped_lines) >= 2
+        and _OUTER_FENCE_START_RE.match(stripped_lines[0])
+        and _OUTER_FENCE_END_RE.match(stripped_lines[-1])
+    ):
+        return "\n".join(stripped_lines[1:-1]), True
+    return normalized, False
+
+
+def has_glossary_envelope(text: str) -> bool:
+    """Return True if clipboard/import text carries a GLOSS-SESSION envelope marker."""
+    if not text:
+        return False
+    body, _ = _strip_optional_outer_fence(text)
+    for raw_line in body.split("\n"):
+        s = raw_line.strip()
+        if not s:
+            continue
+        if _ENVELOPE_DETECT_RE.match(s):
+            return True
+        if s.startswith("@@"):
+            # Stop at first CSIF header if no envelope preceded it
+            break
+    # Also check anywhere at line start in case of preamble before GLOSS-SESSION:
+    for raw_line in body.split("\n"):
+        if _ENVELOPE_DETECT_RE.match(raw_line.lstrip()):
+            return True
+    return False
+
+
+def extract_glossary_envelope(text: str) -> Tuple[str, str]:
+    """Validate and remove the GLOSS-SESSION envelope; reject unsolicited preamble."""
+    if not isinstance(text, str) or not text.strip():
+        raise GlossarySessionError("Glossary response is empty.")
+
+    raw_bytes = len(text.encode("utf-8"))
+    if raw_bytes > MAX_AGGREGATE_RESPONSE_BYTES:
+        raise GlossaryLimitError(
+            f"Glossary response payload ({raw_bytes} bytes) exceeds {MAX_AGGREGATE_RESPONSE_BYTES} byte limit."
+        )
+
+    unwrapped, _ = _strip_optional_outer_fence(text)
+    lines = unwrapped.split("\n")
+    if not lines:
+        raise GlossarySessionError("Glossary response is empty.")
+
+    first_line = lines[0].rstrip("\r")
+    m = _ENVELOPE_HEADER_RE.fullmatch(first_line)
+    if not m:
+        if any(_ENVELOPE_DETECT_RE.match(l.lstrip()) for l in lines):
+            raise GlossarySessionError(
+                "Malformed GLOSS-SESSION envelope or unsolicited preamble before GLOSS-SESSION header."
+            )
+        raise GlossarySessionError("Missing required 'GLOSS-SESSION: <nonce>' header on line 1.")
+
+    nonce = m.group(1)
+    csif_body = "\n".join(lines[1:])
+    return nonce, csif_body
+
+
+@dataclass(frozen=True)
+class ParsedSparseBlock:
+    """Canonical sparse CSIF block parsed from a glossary response."""
+
+    sparse_address: int
+    normalized_header: str
+    text: str
+    raw_header: str
+
+
+def parse_canonical_sparse_csif(csif_body: str) -> Tuple[ParsedSparseBlock, ...]:
+    """Parse strict canonical sparse CSIF without preamble or metadata directives."""
+    normalized = (csif_body or "").replace("\r\n", "\n").replace("\r", "\n")
+    if normalized.endswith("\n"):
+        normalized = normalized[:-1]
+    lines = normalized.split("\n")
+
+    blocks: List[ParsedSparseBlock] = []
+    seen_addresses: Set[int] = set()
+    current_addr: Optional[int] = None
+    current_header_suffix: str = ""
+    current_raw_header: str = ""
+    current_body: List[str] = []
+
+    def _flush() -> None:
+        nonlocal current_addr, current_header_suffix, current_raw_header, current_body
+        if current_addr is not None:
+            body_text = "\n".join(current_body)
+            if len(body_text) > MAX_RESPONSE_BODY_CHARS:
+                raise GlossaryLimitError(
+                    f"Response body for Box #{current_addr} exceeds {MAX_RESPONSE_BODY_CHARS} characters."
+                )
+            blocks.append(
+                ParsedSparseBlock(
+                    sparse_address=current_addr,
+                    normalized_header=current_header_suffix,
+                    text=body_text,
+                    raw_header=current_raw_header,
+                )
+            )
+            current_addr = None
+            current_header_suffix = ""
+            current_raw_header = ""
+            current_body = []
+
+    for line in lines:
+        stripped_ws = line.lstrip(" \t")
+        if stripped_ws.startswith("@@"):
+            if line != stripped_ws:
+                raise GlossarySessionError(
+                    f"Indented CSIF header is forbidden in canonical glossary responses: {line!r}"
+                )
+            if _META_DIRECTIVE_RE.match(line):
+                raise GlossarySessionError(
+                    "Metadata directives (@@!title/@@!subtitle/@@!summary) are forbidden in glossary responses."
+                )
+            m = _SPARSE_ASCII_HEADER_RE.fullmatch(line)
+            if not m:
+                raise GlossarySessionError(
+                    f"Non-sparse or non-canonical CSIF header in glossary response: {line!r}"
+                )
+            idx_str, suffix = m.group(1), m.group(2)
+            if not idx_str.isascii() or not idx_str.isdigit():
+                raise GlossarySessionError(f"Non-ASCII sparse address in header: {line!r}")
+            addr = int(idx_str)
+            if addr < 1:
+                raise GlossarySessionError(f"Sparse address must be >= 1, got #{addr}.")
+            if addr in seen_addresses:
+                raise GlossarySessionError(f"Duplicate sparse address #{addr} in glossary response.")
+            seen_addresses.add(addr)
+            _flush()
+            current_addr = addr
+            current_header_suffix = suffix
+            current_raw_header = line
+            continue
+
+        if current_addr is None:
+            if line.strip() == "":
+                continue
+            raise GlossarySessionError(
+                f"Unsolicited preamble before first sparse CSIF header: {line!r}"
+            )
+
+        if _CSIF_BODY_UNESCAPE_RE.match(line):
+            current_body.append(line[1:])
+        else:
+            current_body.append(line)
+
+    _flush()
+    if not blocks:
+        raise GlossarySessionError("Glossary response contains no sparse dialogue blocks.")
+    if len(blocks) > MAX_EXPORT_TARGETS:
+        raise GlossaryLimitError(
+            f"Glossary response block count ({len(blocks)}) exceeds {MAX_EXPORT_TARGETS}."
+        )
+    return tuple(blocks)
+
+
+@dataclass(frozen=True)
+class ExportTarget:
+    """Immutable snapshot of one eligible exported dialogue/narration box."""
+
+    sparse_address: int
+    primary_record_uid: int
+    source_sha256: str
+    original_clean_text: str
+    normalized_header: str
+    original_speaker: str
+    kind: str
+    segment_signature: Tuple[int, Tuple[int, ...]]
+    eligibility: str
+    speaker_evidence: SpeakerEvidence
+    referent_evidence: ReferentEvidence
+    masked_text: str
+    occurrence_ledger: Tuple[LedgerItem, ...]
+    active_unmasked_terms: Tuple[ActiveUnmaskedTerm, ...]
+    stutter_skips: Tuple[StutterSkip, ...]
+    protected_signature: ProtectedSignature
+    ambiguous_abstentions: Tuple[str, ...] = ()
+
+    def estimate_bytes(self) -> int:
+        size = (
+            len(self.original_clean_text) * 2
+            + len(self.masked_text) * 2
+            + len(self.normalized_header) * 2
+            + len(self.original_speaker) * 2
+            + 256
+        )
+        size += len(self.occurrence_ledger) * 192
+        size += len(self.active_unmasked_terms) * 128
+        size += len(self.stutter_skips) * 96
+        return size
+
+
+@dataclass(frozen=True)
+class ExportGeneration:
+    """Immutable export session bound to one document lifetime and catalogue digest."""
+
+    document_lifetime_id: str
+    generation_nonce: str
+    configuration_epoch: int
+    schema_version: int
+    contract_revision: int
+    profile: str
+    catalogue_sha256: str
+    immutable_catalogue: ImmutableCatalogue
+    exported_targets: Tuple[ExportTarget, ...]
+    targets_by_uid: Mapping[int, ExportTarget]
+    targets_by_address: Mapping[int, ExportTarget]
+    remaining_target_uids: FrozenSet[int]
+    consumed_target_uids: FrozenSet[int]
+    estimated_bytes: int
+
+    def with_consumed_uids(self, newly_consumed: Iterable[int]) -> "ExportGeneration":
+        added = frozenset(int(u) for u in newly_consumed) & self.remaining_target_uids
+        if not added:
+            return self
+        return ExportGeneration(
+            document_lifetime_id=self.document_lifetime_id,
+            generation_nonce=self.generation_nonce,
+            configuration_epoch=self.configuration_epoch,
+            schema_version=self.schema_version,
+            contract_revision=self.contract_revision,
+            profile=self.profile,
+            catalogue_sha256=self.catalogue_sha256,
+            immutable_catalogue=self.immutable_catalogue,
+            exported_targets=self.exported_targets,
+            targets_by_uid=self.targets_by_uid,
+            targets_by_address=self.targets_by_address,
+            remaining_target_uids=self.remaining_target_uids - added,
+            consumed_target_uids=self.consumed_target_uids | added,
+            estimated_bytes=self.estimated_bytes,
+        )
+
+
+def build_export_generation(
+    *,
+    document_lifetime_id: str,
+    configuration_epoch: int,
+    catalogue: ImmutableCatalogue,
+    targets: Sequence[ExportTarget],
+    generation_nonce: Optional[str] = None,
+) -> ExportGeneration:
+    """Construct a privately owned immutable ExportGeneration from validated ExportTargets."""
+    if not targets:
+        raise GlossarySessionError("Cannot publish an ExportGeneration with zero eligible targets.")
+    if len(targets) > MAX_EXPORT_TARGETS:
+        raise GlossaryLimitError(f"Export target count ({len(targets)}) exceeds {MAX_EXPORT_TARGETS}.")
+
+    agg_source_bytes = sum(len(t.original_clean_text.encode("utf-8")) for t in targets)
+    if agg_source_bytes > MAX_AGGREGATE_SOURCE_BYTES:
+        raise GlossaryLimitError(
+            f"Aggregate source payload ({agg_source_bytes} bytes) exceeds {MAX_AGGREGATE_SOURCE_BYTES} limit."
+        )
+
+    total_ledger = sum(len(t.occurrence_ledger) for t in targets)
+    if total_ledger > 16_384:
+        raise GlossaryLimitError(
+            f"Aggregate generation ledger occurrences ({total_ledger}) exceeds 16384 limit."
+        )
+
+    targets_by_uid: Dict[int, ExportTarget] = {}
+    targets_by_address: Dict[int, ExportTarget] = {}
+    for t in targets:
+        if t.primary_record_uid in targets_by_uid:
+            raise GlossarySessionError(f"Ambiguous duplicate target record UID {t.primary_record_uid}.")
+        if t.sparse_address in targets_by_address:
+            raise GlossarySessionError(f"Duplicate sparse address #{t.sparse_address}.")
+        targets_by_uid[t.primary_record_uid] = t
+        targets_by_address[t.sparse_address] = t
+
+    nonce = generation_nonce if generation_nonce is not None else generate_session_nonce()
+    est_bytes = sum(t.estimate_bytes() for t in targets) + 1024
+
+    return ExportGeneration(
+        document_lifetime_id=document_lifetime_id,
+        generation_nonce=nonce,
+        configuration_epoch=configuration_epoch,
+        schema_version=SCHEMA_VERSION,
+        contract_revision=CONTRACT_REVISION,
+        profile=CONSUMER_PROFILE,
+        catalogue_sha256=catalogue.sha256,
+        immutable_catalogue=catalogue,
+        exported_targets=tuple(targets),
+        targets_by_uid=freeze_mapping(targets_by_uid),
+        targets_by_address=freeze_mapping(targets_by_address),
+        remaining_target_uids=frozenset(targets_by_uid.keys()),
+        consumed_target_uids=frozenset(),
+        estimated_bytes=est_bytes,
+    )
+
+

@@ -1,0 +1,486 @@
+    def _switch_bottom_tab(self, tab_name: str, flush: bool = True) -> None:
+        """Switch among Raw Commands, Raw Text, Quick Edit, and Debug Console."""
+        dual = getattr(self, "_dual_view_controller", None)
+        if tab_name == "raw_text" and dual is not None and getattr(dual, "active", False):
+            tab_name = "raw"
+        allowed = {"raw", "raw_text", "quick_edit", "debug_console"}
+        target = tab_name if tab_name in allowed else "raw"
+        previous = getattr(self, "_bottom_tab", "raw")
+        if flush and previous == "quick_edit" and target != "quick_edit":
+            self._flush_quick_edit_session()
+        if previous == "raw" and target != "raw" and getattr(self, "_raw_edit_mode", False):
+            self._exit_raw_edit_mode(refresh=True)
+
+        self._bottom_tab = target
+        if getattr(self, "_bottom_dock_collapsed", False):
+            self._toggle_bottom_dock()
+        frames = {
+            "raw": getattr(self, "tab_raw_frame", None),
+            "raw_text": getattr(self, "tab_raw_text_frame", None),
+            "quick_edit": getattr(self, "tab_quick_edit_frame", None),
+            "debug_console": getattr(self, "tab_debug_console_frame", None),
+        }
+        for key, frame in frames.items():
+            if frame is None:
+                continue
+            try:
+                if key == target:
+                    if not self._is_widget_packed(frame):
+                        frame.pack(fill="both", expand=True)
+                elif self._is_widget_packed(frame):
+                    frame.pack_forget()
+            except Exception:
+                pass
+        if target == "quick_edit":
+            self._refresh_quick_edit_pane(force=True)
+        elif target == "raw_text":
+            self._refresh_raw_text_panel()
+        elif target == "debug_console":
+            controller = getattr(self, "_debug_console_controller", None)
+            if controller is not None:
+                controller._broadcast()
+        self._update_bottom_tab_styles()
+        self._suppress_qe_mode_sync = True
+        try:
+            self._update_quick_edit_tab_visibility()
+        finally:
+            self._suppress_qe_mode_sync = False
+        sync_right = getattr(self, "_sync_bottom_dock_right_controls", None)
+        if callable(sync_right):
+            sync_right()
+
+    def _update_quick_edit_tab_visibility(self) -> None:
+        """Hide Quick Edit tab in Dialogue mode; when leaving All Script, switch away from orphaned Quick Edit."""
+        button = getattr(self, "btn_tab_quick_edit", None)
+        if button is None:
+            return
+        continuous = bool(getattr(getattr(self, "var_continuous_view", None), "get", lambda: False)())
+        hid_visible_tab = False
+        try:
+            manager = button.winfo_manager()
+            if continuous and not manager:
+                debug_button = getattr(self, "btn_tab_debug_console", None)
+                if debug_button is not None and debug_button.winfo_manager():
+                    button.pack(side="left", padx=(0, 4), before=debug_button)
+                else:
+                    button.pack(side="left", padx=(0, 4))
+            elif not continuous and manager:
+                button.pack_forget()
+                hid_visible_tab = True
+        except Exception:
+            pass
+        if (
+            hid_visible_tab
+            and not getattr(self, "_suppress_qe_mode_sync", False)
+            and getattr(self, "_bottom_tab", "raw") == "quick_edit"
+        ):
+            switch = getattr(self, "_switch_bottom_tab", None)
+            if callable(switch):
+                switch("raw", flush=True)
+
+    def _toggle_bottom_dock(self) -> None:
+        """Collapse/reopen dock content while keeping its tab bar and toggle reachable."""
+        paned = getattr(self, "v_paned", None)
+        dock = getattr(self, "bottom_view", None)
+        if paned is None or dock is None:
+            return
+        collapsed = not bool(getattr(self, "_bottom_dock_collapsed", False))
+        frames = (
+            getattr(self, "tab_raw_frame", None),
+            getattr(self, "tab_raw_text_frame", None),
+            getattr(self, "tab_quick_edit_frame", None),
+            getattr(self, "tab_debug_console_frame", None),
+        )
+        try:
+            if collapsed:
+                for frame in frames:
+                    if frame is not None and self._is_widget_packed(frame):
+                        frame.pack_forget()
+                # Keep bottom_view (and bottom_tab_bar) in the PanedWindow so
+                # the same button remains available to expand the dock again.
+                paned.paneconfigure(dock, minsize=32, height=32, stretch="never")
+                self.btn_bottom_collapse.configure(text="^")
+            else:
+                paned.paneconfigure(dock, minsize=80, height=200, stretch="never")
+                active_frame = {
+                    "raw": getattr(self, "tab_raw_frame", None),
+                    "raw_text": getattr(self, "tab_raw_text_frame", None),
+                    "quick_edit": getattr(self, "tab_quick_edit_frame", None),
+                    "debug_console": getattr(self, "tab_debug_console_frame", None),
+                }.get(getattr(self, "_bottom_tab", "raw"))
+                if active_frame is not None and not self._is_widget_packed(active_frame):
+                    active_frame.pack(fill="both", expand=True)
+                self.btn_bottom_collapse.configure(text="v")
+            self._bottom_dock_collapsed = collapsed
+            tooltip = getattr(self.btn_bottom_collapse, "_tooltip", None) or getattr(
+                self, "_bottom_collapse_tooltip", None
+            )
+            if tooltip is not None and hasattr(tooltip, "set_text"):
+                tooltip.set_text("Expand Bottom Dock" if collapsed else "Collapse Bottom Dock")
+            sync_right = getattr(self, "_sync_bottom_dock_right_controls", None)
+            if callable(sync_right):
+                sync_right()
+            if not collapsed and getattr(self, "_bottom_tab", "raw") == "raw_text":
+                self._refresh_raw_text_panel()
+        except Exception:
+            self._bottom_dock_collapsed = not collapsed
+
+    def _open_debug_console_popout(self) -> Any:
+        """Open or focus the Debug Console's detachable view."""
+        controller = getattr(self, "_debug_console_controller", None)
+        if controller is None:
+            return None
+        try:
+            return controller.open_popout(self.winfo_toplevel())
+        except Exception:
+            return None
+
+    def _current_raw_text_original(self):
+        if not getattr(self, "current_doc", None) or getattr(self, "is_box0_active", False):
+            return None
+        path = getattr(self, "current_file_path", None)
+        if path is None:
+            return None
+        key = self._find_open_doc_key(path) if hasattr(self, "_find_open_doc_key") else Path(path).resolve()
+        entry = getattr(self, "open_documents", {}).get(key)
+        if not isinstance(entry, dict):
+            return None
+        snapshot = entry.get("raw_text_snapshot")
+        if snapshot is None:
+            return None
+        return original_for_current_index(snapshot, self.current_doc, int(getattr(self, "current_box_idx", -1)))
+
+    def _set_raw_text_body_mode(self, mode: str) -> None:
+        """Switch Raw Text body safely between 'text' (txt_raw_text) and 'ruby' (RubyCanvasView)."""
+        txt = getattr(self, "txt_raw_text", None)
+        scroll = getattr(self, "_raw_text_scroll", None)
+        ruby = getattr(self, "raw_text_ruby_view", None)
+        try:
+            if mode == "ruby" and ruby is not None and ruby.winfo_exists():
+                if txt is not None and txt.winfo_exists() and txt.winfo_manager() == "pack":
+                    txt.pack_forget()
+                if scroll is not None and scroll.winfo_exists() and scroll.winfo_manager() == "pack":
+                    scroll.pack_forget()
+                if ruby.winfo_manager() != "pack":
+                    ruby.pack(fill="both", expand=True)
+            else:
+                if ruby is not None and ruby.winfo_exists() and ruby.winfo_manager() == "pack":
+                    ruby.pack_forget()
+                if txt is not None and txt.winfo_exists() and txt.winfo_manager() != "pack":
+                    txt.pack(side="left", fill="both", expand=True)
+                if scroll is not None and scroll.winfo_exists() and scroll.winfo_manager() != "pack":
+                    scroll.pack(side="right", fill="y")
+        except Exception:
+            pass
+
+    def _apply_raw_text_ruby_theme(self) -> None:
+        ruby = getattr(self, "raw_text_ruby_view", None)
+        if ruby is None:
+            return
+        try:
+            if not ruby.winfo_exists():
+                return
+            theme = getattr(self, "theme", {}) or {}
+            legacy_best = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+            readonly_bg = _compute_readonly_tint(theme.get("bg_editor", "#faf8fe"))
+            fg = legacy_best(readonly_bg, theme.get("fg_text", "#221833"), "#ffffff")
+            sel_bg = theme.get("highlight_bg", "#e8dbfa")
+            sel_fg = legacy_best(sel_bg, theme.get("fg_text", "#221833"), "#ffffff")
+            raw_txt = getattr(self, "txt_raw_text", None)
+            get_font = getattr(self, "_get_dialogue_font_tuple", None)
+            if callable(get_font):
+                font_spec = get_font(getattr(self, "dialogue_font_size", 10))
+            elif raw_txt is not None and raw_txt.winfo_exists():
+                font_spec = raw_txt.cget("font")
+            else:
+                font_spec = ("Segoe UI", 11)
+            ruby.apply_theme(
+                bg=readonly_bg,
+                fg=fg,
+                ruby_fg=theme.get("fg_muted", fg),
+                select_bg=sel_bg,
+                select_fg=sel_fg,
+                border_col=theme.get("border", "#d4c4ec"),
+                base_font_spec=font_spec,
+            )
+        except Exception:
+            pass
+
+    def _refresh_raw_text_panel(self) -> None:
+        widget = getattr(self, "txt_raw_text", None)
+        if widget is None:
+            return
+        try:
+            if not widget.winfo_exists():
+                return
+        except Exception:
+            return
+        original = self._current_raw_text_original()
+        self._raw_text_current_original = original
+        runtime = getattr(self, "_mecab_runtime", None)
+        transform = str(
+            getattr(self, "var_raw_text_transform", None).get()
+            if getattr(self, "var_raw_text_transform", None) is not None else "Original"
+        )
+        is_mecab = transform.strip().lower() == "mecab"
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+        raw_source_text = ""
+        cached = None
+
+        if is_box0:
+            title_text = "Raw Text — Meta (Box 0)"
+            text = "Meta (Box 0) is metadata, not a dialogue box. Restore is disabled."
+        elif original is None:
+            title_text = "Raw Text — Original Dialogue Box Snapshot"
+            text = "No unambiguous original snapshot is available for this Dialogue Box.\nRestore is disabled (fail-closed)."
+        else:
+            actor_name = str(getattr(original, "speaker", "") or "").strip() or "(Narration)"
+            title_text = f"Raw Text — Original · Actor: {actor_name}"
+            raw_source_text = format_snapshot_clean_text(original)
+            context = {
+                "file_path": str(getattr(self, "current_file_path", "") or ""),
+                "box_index": int(getattr(self, "current_box_idx", -1)),
+                "speaker": original.speaker,
+                "voice_cue": original.voice_cue,
+                "mecab_runtime": runtime,
+            }
+            display = raw_source_text
+            if is_mecab and runtime is not None and callable(getattr(runtime, "get_cached", None)):
+                cached = runtime.get_cached(raw_source_text)
+            if transform.strip().lower() != "original":
+                display = transform_raw_text(display, context=context, transform=transform)
+            text = display
+
+        lbl_title = getattr(self, "lbl_raw_text_title", None)
+        if lbl_title is not None:
+            try:
+                if lbl_title.winfo_exists():
+                    lbl_title.configure(text=title_text)
+            except Exception:
+                pass
+        try:
+            widget.configure(state="normal")
+            widget.delete("1.0", "end")
+            widget.insert("1.0", text)
+            widget.configure(state="disabled")
+        except Exception:
+            pass
+
+        # Display-mode & fallback transitions (guarantee zero stale Ruby on miss/error/Box0/Wakati)
+        ruby_view = getattr(self, "raw_text_ruby_view", None)
+        cfg = runtime.config if runtime is not None else None
+        want_ruby = bool(
+            is_mecab
+            and cfg is not None
+            and cfg.render_style == "ruby"
+            and cfg.reading_target != "wakati"
+        )
+        if not is_box0 and original is not None and is_mecab and cached is not None and getattr(cached, "error", None) is None:
+            self._mecab_raw_text_inflight = None
+            self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+            if want_ruby and getattr(cached, "reading_target", "") != "wakati" and ruby_view is not None:
+                self._apply_raw_text_ruby_theme()
+                ruby_view.set_tokens(cached.tokens)
+                self._set_raw_text_body_mode("ruby")
+            else:
+                self._set_raw_text_body_mode("text")
+        else:
+            self._set_raw_text_body_mode("text")
+            if is_box0 or original is None or not is_mecab:
+                self._mecab_raw_text_inflight = None
+                self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+                if ruby_view is not None:
+                    ruby_view.clear()
+            else:
+                dual = getattr(self, "_dual_view_controller", None)
+                dual_active = bool(dual is not None and getattr(dual, "active", False))
+                raw_tab_visible = (
+                    getattr(self, "_bottom_tab", "raw") == "raw_text"
+                    and not getattr(self, "_bottom_dock_collapsed", False)
+                    and not dual_active
+                )
+                if runtime is not None and raw_tab_visible and raw_source_text:
+                    expected_doc = getattr(self, "current_doc", None)
+                    expected_box_idx = int(getattr(self, "current_box_idx", -1))
+                    dispatch_epoch = getattr(runtime, "dispatch_epoch", runtime.config_epoch)
+                    req_key = (
+                        raw_source_text,
+                        runtime.config_signature,
+                        dispatch_epoch,
+                        id(expected_doc),
+                        expected_box_idx,
+                    )
+                    if getattr(self, "_mecab_raw_text_inflight", None) != req_key:
+                        self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+                        gen = self._mecab_raw_text_gen
+                        self._mecab_raw_text_inflight = req_key
+                        epoch = runtime.config_epoch
+                        app_ref = weakref.ref(self)
+
+                        def _on_raw_mecab_done(result: Any) -> None:
+                            app = app_ref()
+                            if app is None or getattr(app, "_destroyed", False):
+                                return
+                            rt = getattr(app, "_mecab_runtime", None)
+                            if rt is None:
+                                return
+                            if getattr(app, "_mecab_raw_text_gen", 0) != gen:
+                                return
+                            if getattr(app, "_mecab_raw_text_inflight", None) == req_key:
+                                app._mecab_raw_text_inflight = None
+                            if rt.config_epoch != epoch:
+                                return
+                            if getattr(app, "current_doc", None) is not expected_doc:
+                                return
+                            if int(getattr(app, "current_box_idx", -1)) != expected_box_idx:
+                                return
+                            if getattr(app, "is_box0_active", False):
+                                return
+                            cur_tr = str(
+                                getattr(app, "var_raw_text_transform", None).get()
+                                if getattr(app, "var_raw_text_transform", None) is not None else "Original"
+                            )
+                            if cur_tr.strip().lower() != "mecab":
+                                return
+                            cur_dual = getattr(app, "_dual_view_controller", None)
+                            if (
+                                getattr(app, "_bottom_tab", "raw") != "raw_text"
+                                or getattr(app, "_bottom_dock_collapsed", False)
+                                or bool(cur_dual is not None and getattr(cur_dual, "active", False))
+                            ):
+                                return
+                            if getattr(result, "error", None):
+                                app._set_raw_text_body_mode("text")
+                                return
+                            txt_w = getattr(app, "txt_raw_text", None)
+                            if txt_w is not None and txt_w.winfo_exists():
+                                try:
+                                    txt_w.configure(state="normal")
+                                    txt_w.delete("1.0", "end")
+                                    txt_w.insert("1.0", result.inline_text)
+                                    txt_w.configure(state="disabled")
+                                except Exception:
+                                    pass
+                            rv = getattr(app, "raw_text_ruby_view", None)
+                            cur_cfg = rt.config
+                            if (
+                                cur_cfg.render_style == "ruby"
+                                and getattr(result, "reading_target", "") != "wakati"
+                                and rv is not None
+                                and rv.winfo_exists()
+                            ):
+                                app._apply_raw_text_ruby_theme()
+                                rv.set_tokens(result.tokens)
+                                app._set_raw_text_body_mode("ruby")
+                            else:
+                                app._set_raw_text_body_mode("text")
+
+                        runtime.request_async("raw_text", raw_source_text, _on_raw_mecab_done)
+                        sched = getattr(self, "_schedule_mecab_poll", None)
+                        if callable(sched):
+                            sched()
+                else:
+                    self._mecab_raw_text_inflight = None
+                    self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+
+        button = getattr(self, "btn_restore_dialogue_box", None)
+        if button is not None:
+            enabled = original is not None and not bool(getattr(self, "is_box0_active", False))
+            try:
+                button.configure(state="normal" if enabled else "disabled")
+            except Exception:
+                pass
+            tip = (
+                "Restore Dialogue Box — Restore its original actor and dialogue (one Undo operation)"
+                if enabled else
+                "Restore Dialogue Box — Unavailable for Meta (Box 0) or ambiguous/unmatched Dialogue Boxes"
+            )
+            tooltip = getattr(button, "_tooltip", None) or getattr(self, "_raw_text_restore_tooltip", None)
+            if tooltip is not None and hasattr(tooltip, "set_text"):
+                tooltip.set_text(tip)
+
+        self._sync_raw_text_mecab_button()
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            dual.refresh_source()
+
+
+    def _restore_raw_text_dialogue_box(self) -> bool:
+        """Restore the selected box through BoxSnapshotReplaceDelta and canonical _apply_delta."""
+        if getattr(self, "is_box0_active", False) or not getattr(self, "current_doc", None):
+            if hasattr(self, "show_toast"):
+                self.show_toast("Meta (Box 0) is not a restorable Dialogue Box.")
+            return False
+        index = int(getattr(self, "current_box_idx", -1))
+        # Flush both active editor surfaces before the current AST is snapshotted.
+        for flush_name in ("_flush_active_widget", "_flush_quick_edit_session"):
+            flush = getattr(self, flush_name, None)
+            if callable(flush):
+                try:
+                    flush()
+                except Exception as exc:
+                    if hasattr(self, "show_toast"):
+                        self.show_toast(f"Dialogue Box restore was blocked because pending edits could not be flushed: {exc}")
+                    return False
+        original = self._current_raw_text_original()
+        if original is None or not (0 <= index < len(self.current_doc.boxes)):
+            if hasattr(self, "show_toast"):
+                self.show_toast("This Dialogue Box has no unambiguous original snapshot; restore was blocked.")
+            return False
+
+        from core.story_ast import BoxSnapshot
+        box = self.current_doc.boxes[index]
+        current = BoxSnapshot.from_box(box)
+        box_uid = getattr(box, "uid", None)
+        modified_uids = getattr(self, "_modified_box_uids", set()) or set()
+        is_dirty_box = (
+            (box_uid is not None and box_uid in modified_uids)
+            or current.speaker != original.speaker
+            or tuple(current.seg_texts) != tuple(original.seg_texts)
+        )
+        if is_dirty_box:
+            mb = resolve_legacy_symbol("messagebox", messagebox)
+            ask_kwargs: dict[str, Any] = {}
+            if isinstance(self, tk.Misc):
+                ask_kwargs["parent"] = self
+            confirmed = mb.askyesno(
+                "Restore Dialogue Box",
+                f"Dialogue Box #{index + 1} has been modified.\n\nRestore its original Actor and Dialogue?",
+                **ask_kwargs,
+            )
+            if not confirmed:
+                return False
+        try:
+            replacement = build_restore_snapshot(current, original)
+        except Exception as exc:
+            if hasattr(self, "show_toast"):
+                self.show_toast(f"Dialogue Box restore was blocked: {exc}")
+            return False
+
+        file_path = str(getattr(self, "current_file_path", "") or "")
+        delta = BoxSnapshotReplaceDelta(
+            box_index=index,
+            old_snapshot=current,
+            new_snapshot=replacement,
+            file_path=file_path,
+            box_uid=box_uid,
+            source="raw_text_restore",
+        )
+        if not self._apply_delta(delta, reverse=False, refresh_ui=True):
+            if hasattr(self, "show_toast"):
+                self.show_toast("Dialogue Box restore failed safely; no Undo operation was recorded.")
+            return False
+        self.undo_journal.record(delta, label=f"Restore Dialogue Box #{index + 1}")
+        if hasattr(self, "show_toast"):
+            self.show_toast(f"Restored Dialogue Box #{index + 1}. Undo is available.")
+        return True
+
+    def _start_debug_console(self) -> None:
+        controller = getattr(self, "_debug_console_controller", None)
+        if controller is not None:
+            controller.start()
+
+    def _shutdown_debug_console(self) -> None:
+        controller = getattr(self, "_debug_console_controller", None)
+        if controller is not None:
+            controller.shutdown()
