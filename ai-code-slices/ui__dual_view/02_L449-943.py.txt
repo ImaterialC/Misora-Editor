@@ -1,0 +1,495 @@
+    def _set_active(self, enabled: bool) -> None:
+        app = self.app
+        if app is None or self.destroyed:
+            return
+        enabled = bool(enabled)
+        if enabled == self.active:
+            self._update_button_state()
+            self._sync_bottom_dock_controls()
+            return
+        if enabled:
+            try:
+                self.split.add(
+                    self.source_frame,
+                    before=self.target_frame,
+                    minsize=240,
+                    stretch="always",
+                )
+                self.split.paneconfigure(self.target_frame, minsize=320, stretch="always")
+                self.split.paneconfigure(self.source_frame, minsize=240, stretch="always")
+            except Exception:
+                enabled = False
+        else:
+            try:
+                pane_names = {str(pane) for pane in self.split.panes()}
+                if str(self.source_frame) in pane_names:
+                    self.split.forget(self.source_frame)
+            except Exception:
+                try:
+                    self.split.forget(self.source_frame)
+                except Exception:
+                    pass
+        self.active = enabled
+        target_header = getattr(app, "lbl_dual_target", None)
+        if target_header is not None:
+            try:
+                if enabled:
+                    target_frame = getattr(app, "dual_target_frame", self.target_frame)
+                    first_packed = next(
+                        (child for child in target_frame.winfo_children()
+                         if child is not target_header and child.winfo_manager() == "pack"),
+                        None,
+                    )
+                    pack_options = {"fill": "x", "padx": 8, "pady": (4, 2)}
+                    if first_packed is not None:
+                        pack_options["before"] = first_packed
+                    target_header.pack(**pack_options)
+                else:
+                    target_header.pack_forget()
+            except Exception:
+                pass
+        if enabled:
+            self._hide_raw_tab()
+            self.refresh_source()
+        else:
+            self._restore_raw_tab_visibility()
+            resize = getattr(app, "_auto_resize_dialogue_box", None)
+            if callable(resize):
+                try:
+                    resize()
+                except Exception:
+                    pass
+        self._update_button_state()
+        self._sync_bottom_dock_controls()
+        sched = getattr(app, "_schedule_pixel_ruler_redraw", None)
+        if callable(sched):
+            sched()
+
+    def _update_button_state(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        button = getattr(app, "btn_dual_view", None)
+        if button is None:
+            return
+        try:
+            button.configure(
+                relief="sunken" if self.active else "flat",
+                bg=app.theme["misora_pink"] if self.active else app.theme["bg_panel"],
+                fg=best_contrast_fg(app.theme["misora_pink"] if self.active else app.theme["bg_panel"]),
+            )
+        except Exception:
+            pass
+
+    def _hide_raw_tab(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        if getattr(app, "_bottom_tab", "raw") == "raw_text":
+            switch = getattr(app, "_switch_bottom_tab", None)
+            if callable(switch):
+                switch("raw", flush=False)
+        button = getattr(app, "btn_tab_raw_text", None)
+        if button is not None:
+            try:
+                if button.winfo_exists() and button.winfo_manager():
+                    button.pack_forget()
+            except Exception:
+                pass
+
+    def _restore_raw_tab_visibility(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        button = getattr(app, "btn_tab_raw_text", None)
+        quick_edit = getattr(app, "btn_tab_quick_edit", None)
+        debug_console = getattr(app, "btn_tab_debug_console", None)
+        if button is None:
+            return
+        try:
+            if button.winfo_exists() and not button.winfo_manager():
+                # Preserve the dock's canonical Raw Commands → Raw Text → Quick Edit → Log order.
+                anchor = (
+                    quick_edit if quick_edit is not None and quick_edit.winfo_manager()
+                    else debug_console
+                )
+                if anchor is not None and anchor.winfo_manager():
+                    button.pack(side="left", padx=(0, 4), before=anchor)
+                else:
+                    button.pack(side="left", padx=(0, 4))
+        except Exception:
+            pass
+
+    def _snapshot_for_index(self, box_index: int) -> Any:
+        app = self.app
+        if app is None or getattr(app, "current_doc", None) is None:
+            return None
+        path = getattr(app, "current_file_path", None)
+        if path is None:
+            return None
+        try:
+            key = app._find_open_doc_key(path) if hasattr(app, "_find_open_doc_key") else path
+            entry = getattr(app, "open_documents", {}).get(key)
+            snapshot = entry.get("raw_text_snapshot") if isinstance(entry, dict) else None
+            if snapshot is None:
+                return None
+            doc = app.current_doc
+            boxes = tuple(getattr(doc, "boxes", ()) or ())
+            cache_key = (
+                id(snapshot),
+                id(doc),
+                len(boxes),
+                tuple(
+                    (
+                        getattr(b, "uid", None),
+                        getattr(b, "speaker", ""),
+                        getattr(b, "kind", ""),
+                        getattr(b, "voice_cue", ""),
+                        tuple(
+                            (
+                                getattr(s, "text", ""),
+                                tuple(str(v) for v in (getattr(getattr(s, "record", None), "args", ()) or ())),
+                                bool(getattr(getattr(s, "record", None), "_pa04_continuation", False)),
+                            )
+                            for s in (getattr(b, "segs", ()) or ())
+                        ),
+                    )
+                    for b in boxes
+                ),
+            )
+            if cache_key != getattr(self, "_snapshot_cache_key", None):
+                resolved = resolve_raw_text_snapshot(snapshot, doc)
+                resolved_map: dict[int, Any] = {}
+                for item in resolved:
+                    if item.restorable and item.current_index is not None:
+                        resolved_map[item.current_index] = snapshot.boxes[item.original_index]
+                self._snapshot_cache_key = cache_key
+                self._snapshot_cache_map = resolved_map
+            return self._snapshot_cache_map.get(int(box_index))
+        except Exception:
+            try:
+                key = app._find_open_doc_key(path) if hasattr(app, "_find_open_doc_key") else path
+                entry = getattr(app, "open_documents", {}).get(key)
+                snapshot = entry.get("raw_text_snapshot") if isinstance(entry, dict) else None
+                if snapshot is None:
+                    return None
+                return original_for_current_index(snapshot, app.current_doc, int(box_index))
+            except Exception:
+                return None
+
+    def _format_original(self, original: Any, box_index: int) -> str:
+        """Format snapshot dialogue body identically to Box.clean_text (no speaker prefix)."""
+        app = self.app
+        if app is None or original is None:
+            return ""
+        display = format_snapshot_clean_text(original)
+        transform = str(
+            getattr(app, "var_raw_text_transform", None).get()
+            if getattr(app, "var_raw_text_transform", None) is not None else "Original"
+        )
+        if transform.strip().lower() != "original":
+            context = {
+                "file_path": str(getattr(app, "current_file_path", "") or ""),
+                "box_index": int(box_index),
+                "speaker": original.speaker,
+                "voice_cue": original.voice_cue,
+                "mecab_runtime": getattr(app, "_mecab_runtime", None),
+            }
+            display = transform_raw_text(display, context=context, transform=transform)
+        return display
+
+    def _original_box0_metadata(self) -> dict[str, str]:
+        """Resolve original Box 0 metadata from _original_metadata_by_path with safe current fallback."""
+        app = self.app
+        doc = getattr(app, "current_doc", None) if app is not None else None
+        if doc is None or not callable(getattr(doc, "has_metadata", None)) or not doc.has_metadata():
+            return {"title": "", "subtitle": "", "summary": ""}
+        cur = dict(doc.get_metadata() or {})
+        path = getattr(app, "current_file_path", None)
+        orig: Any = None
+        if path is not None:
+            norm_fn = getattr(app, "_norm_meta_path_key", None)
+            meta_key = norm_fn(path) if callable(norm_fn) else str(path)
+            orig_map = getattr(app, "_original_metadata_by_path", None)
+            if isinstance(orig_map, dict) and meta_key in orig_map:
+                orig = orig_map.get(meta_key)
+            if not isinstance(orig, dict):
+                find_fn = getattr(app, "_find_open_doc_key", None)
+                open_key = find_fn(path) if callable(find_fn) else path
+                entry = (getattr(app, "open_documents", None) or {}).get(open_key)
+                if isinstance(entry, dict):
+                    orig = entry.get("original_metadata")
+        src = orig if isinstance(orig, dict) else cur
+        return {
+            "title": str(src.get("title", "") or ""),
+            "subtitle": str(src.get("subtitle", "") or ""),
+            "summary": str(src.get("summary", "") or ""),
+        }
+
+    @staticmethod
+    def _set_readonly_entry_text(entry: Any, text: str) -> None:
+        if entry is None:
+            return
+        try:
+            if not entry.winfo_exists():
+                return
+            entry.configure(state="normal")
+            entry.delete(0, "end")
+            entry.insert(0, text)
+            entry.configure(state="readonly")
+        except Exception:
+            pass
+
+    def _set_source_body_mode(self, mode: str) -> None:
+        """Switch Dialogue Source body safely across 'box0', 'ruby', and 'text' without pack(before=unpacked)."""
+        ruby = getattr(self, "source_ruby_view", None)
+        scroll_x = getattr(self, "source_scroll_x", None)
+        src_txt = getattr(self, "source_text", None)
+        body_row = getattr(self, "source_body_row", None)
+        if src_txt is None or body_row is None:
+            return
+        try:
+            if mode == "box0":
+                if ruby is not None and ruby.winfo_exists() and ruby.winfo_manager() == "pack":
+                    ruby.pack_forget()
+                if scroll_x is not None and scroll_x.winfo_exists() and scroll_x.winfo_manager() == "pack":
+                    scroll_x.pack_forget()
+                if src_txt.winfo_manager() != "pack":
+                    src_txt.pack(side="left", fill="both", expand=True)
+                src_txt.configure(wrap="word")
+                body_row.pack_configure(padx=(8, 4), pady=(0, 4))
+            elif mode == "ruby" and ruby is not None and ruby.winfo_exists():
+                if src_txt.winfo_manager() == "pack":
+                    src_txt.pack_forget()
+                if scroll_x is not None and scroll_x.winfo_exists() and scroll_x.winfo_manager() == "pack":
+                    scroll_x.pack_forget()
+                if ruby.winfo_manager() != "pack":
+                    ruby.pack(fill="both", expand=True)
+                body_row.pack_configure(padx=(8, 4), pady=0)
+            else:
+                if ruby is not None and ruby.winfo_exists() and ruby.winfo_manager() == "pack":
+                    ruby.pack_forget()
+                if scroll_x is not None and scroll_x.winfo_exists() and scroll_x.winfo_manager() != "pack":
+                    if src_txt.winfo_manager() == "pack":
+                        src_txt.pack_forget()
+                    scroll_x.pack(side="bottom", fill="x")
+                if src_txt.winfo_manager() != "pack":
+                    src_txt.pack(side="left", fill="both", expand=True)
+                src_txt.configure(wrap="none")
+                body_row.pack_configure(padx=(8, 4), pady=0)
+        except Exception:
+            pass
+
+    def _apply_source_ruby_theme(self) -> None:
+        app = self.app
+        ruby = getattr(self, "source_ruby_view", None)
+        if app is None or ruby is None:
+            return
+        try:
+            if not ruby.winfo_exists():
+                return
+            theme = app.theme
+            bg, fg, font = self._resolve_source_palette()
+            sel_bg = theme["highlight_bg"]
+            sel_fg = best_contrast_fg(sel_bg, theme["fg_text"], "#ffffff")
+            ruby.apply_theme(
+                bg=bg,
+                fg=fg,
+                ruby_fg=theme["fg_muted"],
+                select_bg=sel_bg,
+                select_fg=sel_fg,
+                border_col=theme["border"],
+                base_font_spec=font,
+            )
+        except Exception:
+            pass
+
+    def refresh_source(self) -> None:
+        app = self.app
+        if app is None or self.destroyed:
+            return
+        doc = getattr(app, "current_doc", None)
+        is_box0 = bool(getattr(app, "is_box0_active", False))
+        cur_speaker = ""
+        orig_meta: Optional[dict[str, str]] = None
+        raw_source_text = ""
+        runtime = getattr(app, "_mecab_runtime", None)
+        transform = str(
+            getattr(app, "var_raw_text_transform", None).get()
+            if getattr(app, "var_raw_text_transform", None) is not None else "Original"
+        )
+        is_mecab = transform.strip().lower() == "mecab"
+        cached = None
+        index = int(getattr(app, "current_box_idx", -1))
+
+        if is_box0:
+            orig_meta = self._original_box0_metadata()
+            text = orig_meta["summary"]
+            original = None
+        elif not doc:
+            text = "Open a story file to view its original Dialogue Box snapshot."
+            original = None
+        else:
+            original = self._snapshot_for_index(index)
+            if 0 <= index < len(getattr(doc, "boxes", ()) or ()):
+                cur_speaker = str(getattr(doc.boxes[index], "speaker", "") or "")
+            else:
+                speaker_var = getattr(app, "speaker_var", None)
+                cur_speaker = str(speaker_var.get() if speaker_var is not None else "")
+            if original is not None:
+                raw_source_text = format_snapshot_clean_text(original)
+                if is_mecab and runtime is not None and callable(getattr(runtime, "get_cached", None)):
+                    cached = runtime.get_cached(raw_source_text)
+                text = self._format_original(original, index)
+            else:
+                text = "No unambiguous original snapshot is available for this Dialogue Box.\nRestore is disabled (fail-closed)."
+
+        src_header_text = format_dual_actor_label(
+            "Source",
+            getattr(original, "speaker", "") if original is not None else "",
+            has_doc=bool(doc),
+            is_box0=is_box0,
+            snapshot_available=original is not None,
+        )
+        tgt_header_text = format_dual_actor_label(
+            "Target",
+            cur_speaker,
+            has_doc=bool(doc),
+            is_box0=is_box0,
+            snapshot_available=True,
+        )
+        try:
+            self.source_title.configure(text=src_header_text)
+            target_header = getattr(app, "lbl_dual_target", None)
+            if target_header is not None and target_header.winfo_exists():
+                target_header.configure(text=tgt_header_text)
+
+            box0_meta = getattr(self, "source_box0_meta", None)
+            if is_box0 and orig_meta is not None:
+                self._set_readonly_entry_text(getattr(self, "source_box0_title", None), orig_meta["title"])
+                self._set_readonly_entry_text(getattr(self, "source_box0_subtitle", None), orig_meta["subtitle"])
+                if box0_meta is not None and box0_meta.winfo_manager() != "pack":
+                    box0_meta.pack(fill="x", padx=(8, 4), pady=0, before=self.source_body_row)
+            elif box0_meta is not None and box0_meta.winfo_manager() == "pack":
+                box0_meta.pack_forget()
+
+            self.source_text.configure(state="normal")
+            self.source_text.delete("1.0", "end")
+            self.source_text.insert("1.0", text)
+            self.source_text.configure(state="disabled")
+        except Exception:
+            pass
+
+        self.apply_theme(sync_pool=False)
+
+        # Display-mode & fallback transitions (Box 0, cache hit, cache miss, Wakati, error)
+        ruby_view = getattr(self, "source_ruby_view", None)
+        all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+        cfg = runtime.config if runtime is not None else None
+        want_ruby = bool(
+            is_mecab
+            and cfg is not None
+            and cfg.render_style == "ruby"
+            and cfg.reading_target != "wakati"
+        )
+
+        if is_box0 and orig_meta is not None:
+            self._dual_source_inflight = None
+            self._dual_source_gen += 1
+            if ruby_view is not None:
+                ruby_view.clear()
+            self._set_source_body_mode("box0")
+        elif original is not None and is_mecab and cached is not None and getattr(cached, "error", None) is None:
+            self._dual_source_inflight = None
+            self._dual_source_gen += 1
+            if want_ruby and getattr(cached, "reading_target", "") != "wakati" and ruby_view is not None:
+                self._apply_source_ruby_theme()
+                ruby_view.set_tokens(cached.tokens)
+                self._set_source_body_mode("ruby")
+            else:
+                self._set_source_body_mode("text")
+        else:
+            self._set_source_body_mode("text")
+            if not doc or original is None or not is_mecab:
+                self._dual_source_inflight = None
+                self._dual_source_gen += 1
+                if ruby_view is not None:
+                    ruby_view.clear()
+            elif self.active and not all_script and runtime is not None and raw_source_text:
+                dispatch_epoch = getattr(runtime, "dispatch_epoch", runtime.config_epoch)
+                req_key = (raw_source_text, runtime.config_signature, dispatch_epoch, id(doc), index)
+                if self._dual_source_inflight != req_key:
+                    self._dual_source_gen += 1
+                    gen = self._dual_source_gen
+                    self._dual_source_inflight = req_key
+                    epoch = runtime.config_epoch
+                    ctrl_ref = weakref.ref(self)
+
+                    def _on_dual_source_done(result: Any) -> None:
+                        ctrl = ctrl_ref()
+                        if ctrl is None or ctrl.destroyed:
+                            return
+                        host = ctrl.app
+                        if host is None or getattr(host, "_destroyed", False):
+                            return
+                        rt = getattr(host, "_mecab_runtime", None)
+                        if rt is None:
+                            return
+                        if ctrl._dual_source_gen != gen:
+                            return
+                        if ctrl._dual_source_inflight == req_key:
+                            ctrl._dual_source_inflight = None
+                        if rt.config_epoch != epoch:
+                            return
+                        if not ctrl.active:
+                            return
+                        if bool(getattr(getattr(host, "var_continuous_view", None), "get", lambda: False)()):
+                            return
+                        if getattr(host, "current_doc", None) is not doc:
+                            return
+                        if int(getattr(host, "current_box_idx", -1)) != index:
+                            return
+                        if getattr(host, "is_box0_active", False):
+                            return
+                        cur_tr = str(
+                            getattr(host, "var_raw_text_transform", None).get()
+                            if getattr(host, "var_raw_text_transform", None) is not None else "Original"
+                        )
+                        if cur_tr.strip().lower() != "mecab":
+                            return
+                        if getattr(result, "error", None):
+                            ctrl._set_source_body_mode("text")
+                            return
+                        try:
+                            if ctrl.source_text is not None and ctrl.source_text.winfo_exists():
+                                ctrl.source_text.configure(state="normal")
+                                ctrl.source_text.delete("1.0", "end")
+                                ctrl.source_text.insert("1.0", result.inline_text)
+                                ctrl.source_text.configure(state="disabled")
+                        except Exception:
+                            pass
+                        rv = getattr(ctrl, "source_ruby_view", None)
+                        cur_cfg = rt.config
+                        if (
+                            cur_cfg.render_style == "ruby"
+                            and getattr(result, "reading_target", "") != "wakati"
+                            and rv is not None
+                            and rv.winfo_exists()
+                        ):
+                            ctrl._apply_source_ruby_theme()
+                            rv.set_tokens(result.tokens)
+                            ctrl._set_source_body_mode("ruby")
+                        else:
+                            ctrl._set_source_body_mode("text")
+                        ctrl._sync_geometry_parity()
+
+                    runtime.request_async("dual_source", raw_source_text, _on_dual_source_done)
+                    sched = getattr(app, "_schedule_mecab_poll", None)
+                    if callable(sched):
+                        sched()
+            else:
+                self._dual_source_inflight = None
+                self._dual_source_gen += 1
+
+        self._sync_geometry_parity()
+

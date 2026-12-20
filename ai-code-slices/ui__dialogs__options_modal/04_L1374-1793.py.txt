@@ -1,0 +1,420 @@
+    def _build_mtl_providers_section(self, body: tk.Frame) -> None:
+        """Build unified inline MTL engine configuration notebook inside scrollable Options."""
+        app = self.app
+        if app is None:
+            return
+        theme = app.theme
+        fg_panel = best_contrast_fg(theme["bg_panel"], theme["fg_text"], "#ffffff")
+        fg_editor = best_contrast_fg(theme["bg_editor"], theme["fg_text"], "#ffffff")
+
+        saved_cfg = _safe_opt_get(app, "mtl_config", None)
+        if not isinstance(saved_cfg, MTLConfig):
+            saved_cfg = MTLConfig()
+        self._mtl_saved_snapshot_cfg = MTLConfig.from_dict(saved_cfg.to_dict())
+
+        def _split_dpapi(val: str) -> tuple[str, str, bool]:
+            raw = val or ""
+            if raw.startswith("dpapi:"):
+                return "", raw, True
+            return raw, "", False
+
+        deepl_disp, self._mtl_preserved_deepl_dpapi, self._mtl_deepl_unresolved = _split_dpapi(saved_cfg.deepl_api_key)
+        llm_disp, self._mtl_preserved_llm_dpapi, self._mtl_llm_unresolved = _split_dpapi(saved_cfg.llm_api_key)
+        custom_disp, self._mtl_preserved_custom_dpapi, self._mtl_custom_unresolved = _split_dpapi(
+            getattr(saved_cfg, "custom_offline_http_token", "")
+        )
+        self._mtl_custom_token_cleared = False
+        self._mtl_llm_system_prompt_draft = getattr(saved_cfg, "llm_system_prompt", DEFAULT_LLM_PROMPT)
+        self._mtl_suppress_auto_clear = True
+
+        sec = ttk.LabelFrame(body, text="MTL Engines & Providers", padding=(8, 6))
+        sec.pack(fill="x", pady=(8, 6))
+
+        # Shared controls row
+        row_shared = self._role(tk.Frame(sec, bg=theme["bg_panel"]), "panel")
+        row_shared.pack(fill="x", pady=(0, 4))
+        self._role(
+            tk.Label(row_shared, text="Active Engine:", bg=theme["bg_panel"], fg=fg_panel, font=("Segoe UI", 9, "bold")),
+            "fg_text",
+        ).pack(side="left")
+        self._mtl_vars["active_engine"] = tk.StringVar(master=self.window, value=saved_cfg.active_engine)
+        ttk.Combobox(
+            row_shared,
+            textvariable=self._mtl_vars["active_engine"],
+            values=MTL_ENGINES,
+            state="readonly",
+            width=22,
+        ).pack(side="left", padx=(4, 10))
+        self._role(tk.Label(row_shared, text="From:", bg=theme["bg_panel"], fg=theme["fg_muted"]), "fg_muted").pack(side="left")
+        self._mtl_vars["src_lang"] = tk.StringVar(master=self.window, value=saved_cfg.src_lang)
+        tk.Entry(row_shared, textvariable=self._mtl_vars["src_lang"], width=5, bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", padx=(2, 6))
+        self._role(tk.Label(row_shared, text="To:", bg=theme["bg_panel"], fg=theme["fg_muted"]), "fg_muted").pack(side="left")
+        self._mtl_vars["tgt_lang"] = tk.StringVar(master=self.window, value=saved_cfg.tgt_lang)
+        tk.Entry(row_shared, textvariable=self._mtl_vars["tgt_lang"], width=5, bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", padx=(2, 10))
+        self._role(tk.Label(row_shared, text="Timeout (s):", bg=theme["bg_panel"], fg=theme["fg_muted"]), "fg_muted").pack(side="left")
+        self._mtl_vars["timeout_sec"] = tk.StringVar(master=self.window, value=str(saved_cfg.timeout_sec))
+        ttk.Spinbox(row_shared, from_=3.0, to=60.0, increment=1.0, textvariable=self._mtl_vars["timeout_sec"], width=5).pack(side="left", padx=(2, 0))
+
+        row_flags = self._role(tk.Frame(sec, bg=theme["bg_panel"]), "panel")
+        row_flags.pack(fill="x", pady=(0, 6))
+        self._mtl_vars["protect_tags"] = tk.BooleanVar(master=self.window, value=bool(saved_cfg.protect_tags))
+        ttk.Checkbutton(
+            row_flags,
+            text="Shield NGUI / Ruby tags & {playername}",
+            variable=self._mtl_vars["protect_tags"],
+        ).pack(side="left", padx=(0, 12))
+        self._mtl_vars["use_xuat_cache"] = tk.BooleanVar(master=self.window, value=bool(saved_cfg.use_xuat_cache))
+        ttk.Checkbutton(
+            row_flags,
+            text="Use XUAT Cache lookup before external MTL",
+            variable=self._mtl_vars["use_xuat_cache"],
+        ).pack(side="left")
+
+        nb = ttk.Notebook(sec)
+        nb.pack(fill="x", pady=(2, 2))
+        self._mtl_engine_notebook = nb
+        self._mtl_tab_frames = {}
+        for tab_label, _eng_id in _MTL_TAB_SPECS:
+            tf = self._role(tk.Frame(nb, bg=theme["bg_panel"], padx=8, pady=8), "panel")
+            nb.add(tf, text=tab_label)
+            self._mtl_tab_frames[tab_label] = tf
+
+        # Google tab
+        tf_g = self._mtl_tab_frames["Google"]
+        self._role(
+            tk.Label(
+                tf_g,
+                text="Free Google Translate endpoint (no API key required).",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                anchor="w",
+            ),
+            "fg_muted",
+        ).pack(anchor="w")
+
+        # DeepL tab
+        tf_d = self._mtl_tab_frames["DeepL"]
+        r_dp = self._role(tk.Frame(tf_d, bg=theme["bg_panel"]), "panel")
+        r_dp.pack(fill="x", pady=2)
+        self._role(tk.Label(r_dp, text="Auth Key:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
+        self._mtl_vars["deepl_api_key"] = tk.StringVar(master=self.window, value=deepl_disp)
+        ent_dp = tk.Entry(r_dp, textvariable=self._mtl_vars["deepl_api_key"], bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid", show="*")
+        ent_dp.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._mtl_vars["show_deepl_key"] = tk.BooleanVar(master=self.window, value=False)
+        ttk.Checkbutton(
+            r_dp,
+            text="Show",
+            variable=self._mtl_vars["show_deepl_key"],
+            command=lambda: ent_dp.configure(show="" if self._mtl_vars["show_deepl_key"].get() else "*"),
+        ).pack(side="left")
+        if self._mtl_deepl_unresolved:
+            self._role(
+                tk.Label(
+                    tf_d,
+                    text="Stored DPAPI DeepL key cannot be decrypted here. Enter a new key to replace (existing ciphertext preserved).",
+                    bg=theme["bg_panel"],
+                    fg=theme.get("accent_yellow", "#f57c00"),
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                    wraplength=500,
+                    justify="left",
+                ),
+                "fg_muted",
+            ).pack(anchor="w", pady=(2, 0))
+        self._mtl_vars["deepl_use_pro"] = tk.BooleanVar(master=self.window, value=bool(saved_cfg.deepl_use_pro))
+        ttk.Checkbutton(
+            tf_d,
+            text="Use DeepL Pro endpoint (api.deepl.com)",
+            variable=self._mtl_vars["deepl_use_pro"],
+        ).pack(anchor="w", pady=(4, 0))
+
+        # Local / Sugoi tab
+        tf_s = self._mtl_tab_frames["Local / Sugoi"]
+        r_s = self._role(tk.Frame(tf_s, bg=theme["bg_panel"]), "panel")
+        r_s.pack(fill="x", pady=2)
+        self._role(tk.Label(r_s, text="Server URL:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
+        self._mtl_vars["local_mtl_url"] = tk.StringVar(master=self.window, value=saved_cfg.local_mtl_url)
+        tk.Entry(r_s, textvariable=self._mtl_vars["local_mtl_url"], bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", fill="x", expand=True)
+        self._role(
+            tk.Label(
+                tf_s,
+                text="Sugoi v4 / YOJET: http://127.0.0.1:14366 | LibreTranslate: http://127.0.0.1:5000/translate (loopback IP only).",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+                wraplength=520,
+                justify="left",
+            ),
+            "fg_muted",
+        ).pack(anchor="w", pady=(2, 2))
+        self._mtl_vars["local_mtl_trusted"] = tk.BooleanVar(
+            master=self.window,
+            value=bool(saved_cfg.local_mtl_trusted and saved_cfg.local_mtl_trusted_url.strip() == saved_cfg.local_mtl_url.strip()),
+        )
+        ttk.Checkbutton(
+            tf_s,
+            text="Trust this loopback endpoint (required S1 consent before Local / Sugoi I/O)",
+            variable=self._mtl_vars["local_mtl_trusted"],
+        ).pack(anchor="w")
+
+        # Custom HTTP tab
+        tf_c = self._mtl_tab_frames["Custom HTTP"]
+        r_c1 = self._role(tk.Frame(tf_c, bg=theme["bg_panel"]), "panel")
+        r_c1.pack(fill="x", pady=2)
+        self._role(tk.Label(r_c1, text="Endpoint URL:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
+        self._mtl_vars["custom_offline_http_url"] = tk.StringVar(
+            master=self.window,
+            value=getattr(saved_cfg, "custom_offline_http_url", "http://127.0.0.1:8080/translate"),
+        )
+        tk.Entry(r_c1, textvariable=self._mtl_vars["custom_offline_http_url"], bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", fill="x", expand=True)
+        r_c2 = self._role(tk.Frame(tf_c, bg=theme["bg_panel"]), "panel")
+        r_c2.pack(fill="x", pady=2)
+        self._role(tk.Label(r_c2, text="Bearer Token:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
+        self._mtl_vars["custom_offline_http_token"] = tk.StringVar(master=self.window, value=custom_disp)
+        ent_ct = tk.Entry(r_c2, textvariable=self._mtl_vars["custom_offline_http_token"], bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid", show="*")
+        ent_ct.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self._mtl_vars["show_custom_token"] = tk.BooleanVar(master=self.window, value=False)
+        ttk.Checkbutton(
+            r_c2,
+            text="Show",
+            variable=self._mtl_vars["show_custom_token"],
+            command=lambda: ent_ct.configure(show="" if self._mtl_vars["show_custom_token"].get() else "*"),
+        ).pack(side="left")
+        if self._mtl_custom_unresolved:
+            def _clear_custom_dpapi() -> None:
+                self._mtl_custom_token_cleared = True
+                self._mtl_preserved_custom_dpapi = ""
+                self._mtl_custom_unresolved = False
+                self._mtl_vars["custom_offline_http_token"].set("")
+                self._sync_mtl_action_bar()
+
+            self._mtl_btn_clear_custom_dpapi = ttk.Button(r_c2, text="Clear", style="Small.TButton", command=_clear_custom_dpapi)
+            self._mtl_btn_clear_custom_dpapi.pack(side="left", padx=(4, 0))
+            self._mtl_lbl_custom_dpapi_warn = self._role(
+                tk.Label(
+                    tf_c,
+                    text="Stored DPAPI bearer token cannot be decrypted here. Enter a new token or click Clear.",
+                    bg=theme["bg_panel"],
+                    fg=theme.get("accent_yellow", "#f57c00"),
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                    wraplength=520,
+                    justify="left",
+                ),
+                "fg_muted",
+            )
+            self._mtl_lbl_custom_dpapi_warn.pack(anchor="w", pady=(2, 0))
+        elif sys.platform != "win32":
+            self._role(
+                tk.Label(
+                    tf_c,
+                    text="Non-Windows: bearer token is kept in memory for this session only.",
+                    bg=theme["bg_panel"],
+                    fg=theme["fg_muted"],
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                ),
+                "fg_muted",
+            ).pack(anchor="w", pady=(2, 0))
+        self._mtl_vars["custom_offline_http_trusted"] = tk.BooleanVar(
+            master=self.window,
+            value=bool(
+                getattr(saved_cfg, "custom_offline_http_trusted", False)
+                and getattr(saved_cfg, "custom_offline_http_trusted_url", "").strip()
+                == getattr(saved_cfg, "custom_offline_http_url", "").strip()
+            ),
+        )
+        ttk.Checkbutton(
+            tf_c,
+            text="Trust this Custom Offline HTTP loopback endpoint (required S1 consent)",
+            variable=self._mtl_vars["custom_offline_http_trusted"],
+        ).pack(anchor="w", pady=(4, 0))
+
+        # ATLAS V14 tab
+        tf_a = self._mtl_tab_frames["ATLAS V14"]
+        r_a1 = self._role(tk.Frame(tf_a, bg=theme["bg_panel"]), "panel")
+        r_a1.pack(fill="x", pady=2)
+        self._role(tk.Label(r_a1, text="32-bit Python:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
+        self._mtl_vars["atlas_python32_path"] = tk.StringVar(master=self.window, value=getattr(saved_cfg, "atlas_python32_path", ""))
+        ent_ap = tk.Entry(r_a1, textvariable=self._mtl_vars["atlas_python32_path"], bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid")
+        ent_ap.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ent_ap.bind("<FocusOut>", lambda _e: self._normalize_and_validate_mtl_atlas(apply_norm=True))
+        ttk.Button(r_a1, text="Browse...", style="Small.TButton", command=self._on_mtl_browse_atlas_py).pack(side="left")
+
+        r_a2 = self._role(tk.Frame(tf_a, bg=theme["bg_panel"]), "panel")
+        r_a2.pack(fill="x", pady=2)
+        self._role(tk.Label(r_a2, text="ATLAS Folder:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
+        self._mtl_vars["atlas_dll_dir"] = tk.StringVar(master=self.window, value=getattr(saved_cfg, "atlas_dll_dir", ""))
+        ent_ad = tk.Entry(r_a2, textvariable=self._mtl_vars["atlas_dll_dir"], bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid")
+        ent_ad.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ent_ad.bind("<FocusOut>", lambda _e: self._normalize_and_validate_mtl_atlas(apply_norm=True))
+        ttk.Button(r_a2, text="Browse...", style="Small.TButton", command=self._on_mtl_browse_atlas_dir).pack(side="left", padx=(0, 4))
+        self._mtl_atlas_detect_btn = ttk.Button(r_a2, text="Auto-Detect", style="Small.TButton", command=self._on_mtl_atlas_auto_detect)
+        self._mtl_atlas_detect_btn.pack(side="left")
+
+        self._mtl_atlas_val_label = self._role(
+            tk.Label(
+                tf_a,
+                text="",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=520,
+            ),
+            "fg_muted",
+        )
+        self._mtl_atlas_val_label.pack(anchor="w", pady=(2, 2))
+        cur_atlas_ident = canonical_atlas_identity(
+            getattr(saved_cfg, "atlas_python32_path", ""),
+            getattr(saved_cfg, "atlas_dll_dir", ""),
+        )
+        self._mtl_vars["atlas_trusted"] = tk.BooleanVar(
+            master=self.window,
+            value=bool(
+                getattr(saved_cfg, "atlas_trusted", False)
+                and cur_atlas_ident
+                and getattr(saved_cfg, "atlas_trusted_identity", "").strip() == cur_atlas_ident
+            ),
+        )
+        ttk.Checkbutton(
+            tf_a,
+            text="Trust and authorize launching this 32-bit ATLAS V14 bridge worker",
+            variable=self._mtl_vars["atlas_trusted"],
+        ).pack(anchor="w", pady=(2, 2))
+        self._role(
+            tk.Label(
+                tf_a,
+                text="Disclosure: Unsandboxed 32-bit Python worker under your Windows user account (stdio pipes, Job Object kill-on-close, 300s idle timeout).",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=520,
+            ),
+            "fg_muted",
+        ).pack(anchor="w")
+
+        # LLM / OpenAI tab
+        tf_l = self._mtl_tab_frames["LLM / OpenAI"]
+        r_l1 = self._role(tk.Frame(tf_l, bg=theme["bg_panel"]), "panel")
+        r_l1.pack(fill="x", pady=2)
+        self._role(tk.Label(r_l1, text="Base URL:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
+        self._mtl_vars["llm_base_url"] = tk.StringVar(master=self.window, value=saved_cfg.llm_base_url)
+        tk.Entry(r_l1, textvariable=self._mtl_vars["llm_base_url"], bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", fill="x", expand=True)
+        r_l2 = self._role(tk.Frame(tf_l, bg=theme["bg_panel"]), "panel")
+        r_l2.pack(fill="x", pady=2)
+        self._role(tk.Label(r_l2, text="Model:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
+        self._mtl_vars["llm_model"] = tk.StringVar(master=self.window, value=saved_cfg.llm_model)
+        tk.Entry(r_l2, textvariable=self._mtl_vars["llm_model"], width=22, bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", padx=(0, 8))
+        self._role(tk.Label(r_l2, text="API Key:", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
+        self._mtl_vars["llm_api_key"] = tk.StringVar(master=self.window, value=llm_disp)
+        tk.Entry(r_l2, textvariable=self._mtl_vars["llm_api_key"], bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid", show="*").pack(side="left", fill="x", expand=True, padx=(4, 0))
+        if self._mtl_llm_unresolved:
+            self._role(
+                tk.Label(
+                    tf_l,
+                    text="Stored DPAPI LLM key cannot be decrypted here. Enter a new key to replace (existing ciphertext preserved).",
+                    bg=theme["bg_panel"],
+                    fg=theme.get("accent_yellow", "#f57c00"),
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                    wraplength=520,
+                    justify="left",
+                ),
+                "fg_muted",
+            ).pack(anchor="w", pady=(2, 0))
+        r_l3 = self._role(tk.Frame(tf_l, bg=theme["bg_panel"]), "panel")
+        r_l3.pack(fill="x", pady=(4, 0))
+        ttk.Button(
+            r_l3,
+            text="Edit LLM System Prompt...",
+            style="Small.TButton",
+            command=self._on_edit_mtl_llm_prompt,
+        ).pack(side="left")
+        self._role(
+            tk.Label(
+                r_l3,
+                text="Note: Test Connection sends the configured system prompt.",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+            ),
+            "fg_muted",
+        ).pack(side="left", padx=(8, 0))
+
+        self._mtl_last_local_url = self._mtl_vars["local_mtl_url"].get().strip()
+        self._mtl_last_custom_url = self._mtl_vars["custom_offline_http_url"].get().strip()
+        self._mtl_last_atlas_ident = canonical_atlas_identity(
+            self._mtl_vars["atlas_python32_path"].get(),
+            self._mtl_vars["atlas_dll_dir"].get(),
+        )
+
+        def _on_local_edit(*_a: Any) -> None:
+            if self._mtl_suppress_auto_clear or self._closing or not self._mtl_vars:
+                return
+            cur = self._mtl_vars["local_mtl_url"].get().strip()
+            if cur != self._mtl_last_local_url:
+                self._mtl_last_local_url = cur
+                if self._mtl_vars["local_mtl_trusted"].get():
+                    self._mtl_vars["local_mtl_trusted"].set(False)
+            self._sync_mtl_action_bar()
+
+        def _on_custom_edit(*_a: Any) -> None:
+            if self._mtl_suppress_auto_clear or self._closing or not self._mtl_vars:
+                return
+            cur = self._mtl_vars["custom_offline_http_url"].get().strip()
+            if cur != self._mtl_last_custom_url:
+                self._mtl_last_custom_url = cur
+                if self._mtl_vars["custom_offline_http_trusted"].get():
+                    self._mtl_vars["custom_offline_http_trusted"].set(False)
+            self._sync_mtl_action_bar()
+
+        def _on_custom_tok(*_a: Any) -> None:
+            if self._mtl_suppress_auto_clear or self._closing or not self._mtl_vars:
+                return
+            if self._mtl_vars["custom_offline_http_token"].get().strip():
+                self._mtl_custom_token_cleared = False
+            self._sync_mtl_action_bar()
+
+        def _on_atlas_edit(*_a: Any) -> None:
+            if self._mtl_suppress_auto_clear or self._closing or not self._mtl_vars:
+                return
+            cur = canonical_atlas_identity(
+                self._mtl_vars["atlas_python32_path"].get(),
+                self._mtl_vars["atlas_dll_dir"].get(),
+            )
+            if cur != self._mtl_last_atlas_ident:
+                self._mtl_last_atlas_ident = cur
+                if self._mtl_vars["atlas_trusted"].get():
+                    self._mtl_vars["atlas_trusted"].set(False)
+            self._schedule_mtl_atlas_validation()
+            self._sync_mtl_action_bar()
+
+        self._track_trace(self._mtl_vars["local_mtl_url"], _on_local_edit)
+        self._track_trace(self._mtl_vars["custom_offline_http_url"], _on_custom_edit)
+        self._track_trace(self._mtl_vars["custom_offline_http_token"], _on_custom_tok)
+        self._track_trace(self._mtl_vars["atlas_python32_path"], _on_atlas_edit)
+        self._track_trace(self._mtl_vars["atlas_dll_dir"], _on_atlas_edit)
+        for key in (
+            "active_engine", "src_lang", "tgt_lang", "timeout_sec", "protect_tags", "use_xuat_cache",
+            "deepl_api_key", "deepl_use_pro", "local_mtl_trusted", "custom_offline_http_trusted",
+            "atlas_trusted", "llm_base_url", "llm_model", "llm_api_key",
+        ):
+            self._track_trace(self._mtl_vars[key], lambda *_a: self._sync_mtl_action_bar())
+
+        nb.bind("<<NotebookTabChanged>>", lambda _e: self._on_mtl_tab_changed())
+        init_tab = _MTL_ENGINE_TO_TAB.get(saved_cfg.active_engine)
+        if init_tab and init_tab in self._mtl_tab_frames:
+            try:
+                nb.select(self._mtl_tab_frames[init_tab])
+            except Exception:
+                pass
+        self._mtl_suppress_auto_clear = False
+        self._normalize_and_validate_mtl_atlas(apply_norm=False)
+        self._sync_mtl_action_bar()
+

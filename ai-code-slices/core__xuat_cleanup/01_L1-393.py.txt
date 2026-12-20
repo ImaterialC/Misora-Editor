@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+misora.core.xuat_cleanup — Pure-Python per-file transactional XUAT cleanup & archival engine (U01).
+
+Zero Tkinter dependencies and zero imports from misora.py.
+Provides:
+  - SHA-256 stale source fingerprint verification (StaleSourceError)
+  - Conservative, auditable 3-tier classification (applied / duplicate / already_translated_unique / uncertain)
+  - Mandatory archive-first execution with two explicit encoding contracts:
+      * per_source_file: raw byte-for-byte original encoding, BOM, and newline preservation (no mid-file BOM on append)
+      * combined: canonical UTF-8 (no BOM) + LF with structured original encoding/bom/newline metadata headers
+  - Atomic per-file transactions (.tmp -> strict reopen & verify -> os.replace)
+  - Non-auto-deleting meaningfully-empty file detection and explicit confirmation-gated deletion
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
+
+from .story_ast import game_to_xuat
+from .text_encoding import (
+    BOM_UTF8,
+    BOM_UTF16_BE,
+    BOM_UTF16_LE,
+    DecodedText,
+    detect_encoding_and_decode,
+    encode_with_metadata,
+    split_lines_preserve_eol,
+)
+from .xuat_index import (
+    XuatEntry,
+    XuatIndex,
+    _to_long_path,
+    compute_file_sha256,
+    normalize_xuat_key,
+)
+from .xunity_sync import split_xuat_line
+
+DEFAULT_ARCHIVE_EXT = ".xuat.old"
+VALID_ARCHIVE_STRATEGIES = ("combined", "per_source_file")
+VALID_LINEBREAK_POLICIES = ("remove_line_break", "keep_blank_line")
+VALID_DUPLICATE_SCOPES = ("selected_only", "all_duplicates")
+MIN_UNIQUE_RIGHT_SIDE_CHARS = 6
+
+
+class StaleSourceError(RuntimeError):
+    """Raised when one or more targeted XUAT source files changed on disk since import/preview."""
+
+    def __init__(
+        self,
+        changed_files: List[Tuple[Path, str, Optional[str]]],
+        message: str = "",
+    ) -> None:
+        self.changed_files = changed_files
+        if not message:
+            names = ", ".join(p.name for p, _, _ in changed_files)
+            message = (
+                f"XUAT source file(s) changed on disk since import/preview: {names}. "
+                "Refresh preview before cleaning."
+            )
+        super().__init__(message)
+
+
+class ArchiveTargetError(ValueError):
+    """Raised when an archive destination is invalid or collides with a source file."""
+
+
+@dataclass(frozen=True)
+class AppliedXuatRecord:
+    """Exact (file_path, line_number) entry confirmed applied during Import from XUAT."""
+    file_path: Path
+    line_number: int
+    raw_key: str
+    value: str
+    box_index: int = -1
+
+
+@dataclass
+class CleanupCandidate:
+    """Single classified XUAT dictionary line candidate for cleanup/archival."""
+    file_path: Path
+    rel_path: str
+    line_number: int
+    raw_key: str
+    raw_value: str
+    value: str
+    tier: str  # "applied", "duplicate", "already_translated_unique", "uncertain"
+    selected: bool
+    reason: str
+    norm_key: str = ""
+    matched_box_indices: Tuple[int, ...] = ()
+
+
+@dataclass
+class CleanupAnalysis:
+    """Result of classifying XUAT entries against an active story / import run."""
+    candidates: List[CleanupCandidate]
+    source_fingerprints: Dict[Path, str]
+    has_duplicates: bool
+    counts_by_tier: Dict[str, int] = field(default_factory=dict)
+
+    def selected_candidates(self) -> List[CleanupCandidate]:
+        return [c for c in self.candidates if c.selected]
+
+
+@dataclass(frozen=True)
+class ArchiveTargetValidation:
+    """Validation result for archive directory, extension, and target paths."""
+    is_valid: bool
+    errors: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+    resolved_targets: List[Path] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class EmptyFileInfo:
+    """Metadata for a modified XUAT file that contains no remaining meaningful entries."""
+    file_path: Path
+    safety_backup_path: Optional[Path]
+
+
+@dataclass
+class CleanupReport:
+    """Granular per-file execution outcome for XUAT cleanup & archival."""
+    operation_id: str
+    archived_files: List[Path] = field(default_factory=list)
+    modified_files: List[Path] = field(default_factory=list)
+    rolled_back_files: List[Path] = field(default_factory=list)
+    untouched_files: List[Path] = field(default_factory=list)
+    safety_backups: Dict[Path, Optional[Path]] = field(default_factory=dict)
+    empty_files: List[EmptyFileInfo] = field(default_factory=list)
+    removed_count: int = 0
+    errors: List[Tuple[Path, str]] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
+    unarchived: bool = False
+
+
+def _norm_path_key(path: Union[str, Path]) -> str:
+    p = Path(path)
+    try:
+        return os.path.normcase(os.path.normpath(str(p.resolve())))
+    except Exception:
+        return os.path.normcase(os.path.normpath(os.path.abspath(str(p))))
+
+
+def _default_backup_path(source_path: Path, backup_dir: Path, tag: str = "xuat_cleanup") -> Path:
+    """Pure-Python collision-resistant backup path generator."""
+    src_p = Path(source_path)
+    b_dir = Path(backup_dir)
+    b_dir.mkdir(parents=True, exist_ok=True)
+    norm_str = _norm_path_key(src_p)
+    path_hash = hashlib.sha256(norm_str.encode("utf-8")).hexdigest()[:8]
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    candidate = b_dir / f"{src_p.stem}.{tag}_{ts}_{path_hash}{src_p.suffix}"
+    counter = 1
+    while candidate.exists():
+        candidate = b_dir / f"{src_p.stem}.{tag}_{ts}_{path_hash}_{counter}{src_p.suffix}"
+        counter += 1
+    return candidate
+
+
+def default_archive_dir(base_dir: Union[str, Path]) -> Path:
+    """Return default XUAT archive folder outside BepInEx\\Translation\\en\\Text."""
+    return Path(base_dir) / "backups" / "xuat_archive"
+
+
+def _eol_label(nl: str) -> str:
+    if nl == "\r\n":
+        return "CRLF"
+    if nl == "\r":
+        return "CR"
+    return "LF"
+
+
+def _bom_prefix_for_encoding(encoding: str, has_bom: bool) -> bytes:
+    if not has_bom:
+        return b""
+    norm_enc = encoding.lower().replace("_", "-")
+    if norm_enc in ("utf-8", "utf-8-sig"):
+        return BOM_UTF8
+    if norm_enc == "utf-16-le":
+        return BOM_UTF16_LE
+    if norm_enc == "utf-16-be":
+        return BOM_UTF16_BE
+    return b""
+
+
+def capture_source_fingerprints(paths: Iterable[Union[str, Path]]) -> Dict[Path, str]:
+    """Capture SHA-256 hex digests for all existing source paths."""
+    fps: Dict[Path, str] = {}
+    seen: Set[str] = set()
+    for raw_p in paths:
+        if not raw_p:
+            continue
+        p = Path(raw_p)
+        key = _norm_path_key(p)
+        if key in seen:
+            continue
+        seen.add(key)
+        if _to_long_path(p).is_file():
+            fps[p] = compute_file_sha256(p)
+    return fps
+
+
+def verify_source_fingerprints(
+    target_files: Iterable[Path],
+    expected_fingerprints: Dict[Path, str],
+) -> None:
+    """Verify every targeted XUAT file still matches its captured SHA-256 fingerprint."""
+    norm_expected: Dict[str, str] = {
+        _norm_path_key(p): digest for p, digest in (expected_fingerprints or {}).items()
+    }
+    changed: List[Tuple[Path, str, Optional[str]]] = []
+    seen: Set[str] = set()
+    for p in target_files:
+        key = _norm_path_key(p)
+        if key in seen:
+            continue
+        seen.add(key)
+        expected = norm_expected.get(key)
+        if expected is None:
+            changed.append((p, "<missing-fingerprint>", None))
+            continue
+        lp = _to_long_path(p)
+        if not lp.is_file():
+            changed.append((p, expected, None))
+            continue
+        actual = compute_file_sha256(p)
+        if actual != expected:
+            changed.append((p, expected, actual))
+    if changed:
+        raise StaleSourceError(changed)
+
+
+def _normalize_ext(ext: str) -> str:
+    cleaned = (ext or "").strip()
+    if not cleaned:
+        return DEFAULT_ARCHIVE_EXT
+    if not cleaned.startswith("."):
+        cleaned = "." + cleaned
+    return cleaned
+
+
+def _resolve_per_file_archive_targets(
+    archive_dir: Path,
+    archive_ext: str,
+    source_paths: Sequence[Path],
+) -> Dict[Path, Path]:
+    """Resolve <archive_dir>/<source_stem><ext> per source file, disambiguating only stem collisions."""
+    ext = _normalize_ext(archive_ext)
+    stem_groups: Dict[str, List[Path]] = {}
+    unique_sources: List[Path] = []
+    seen: Set[str] = set()
+    for sp in source_paths:
+        k = _norm_path_key(sp)
+        if k not in seen:
+            seen.add(k)
+            unique_sources.append(sp)
+            stem_groups.setdefault(sp.stem.lower(), []).append(sp)
+
+    mapping: Dict[Path, Path] = {}
+    for sp in unique_sources:
+        group = stem_groups[sp.stem.lower()]
+        if len(group) == 1:
+            mapping[sp] = archive_dir / f"{sp.stem}{ext}"
+        else:
+            short_hash = hashlib.sha256(_norm_path_key(sp).encode("utf-8")).hexdigest()[:6]
+            mapping[sp] = archive_dir / f"{sp.stem}_{short_hash}{ext}"
+    return mapping
+
+
+def _is_path_inside(candidate: Path, parent: Path) -> bool:
+    c_key = _norm_path_key(candidate)
+    p_key = _norm_path_key(parent)
+    if c_key == p_key:
+        return True
+    p_prefix = p_key.rstrip("\\/") + os.sep
+    return c_key.startswith(p_prefix)
+
+
+def validate_archive_target(
+    archive_dir: Union[str, Path],
+    archive_ext: str,
+    strategy: str,
+    source_paths: Sequence[Union[str, Path]],
+    xuat_roots: Optional[Sequence[Union[str, Path]]] = None,
+) -> ArchiveTargetValidation:
+    """Validate archive destination against source files and BepInEx\\Translation\\en\\Text roots."""
+    errors: List[str] = []
+    warnings: List[str] = []
+
+    if strategy not in VALID_ARCHIVE_STRATEGIES:
+        errors.append(f"Unsupported archive strategy: {strategy!r}")
+
+    dir_str = str(archive_dir or "").strip()
+    if not dir_str:
+        errors.append("Archive directory must not be empty.")
+        return ArchiveTargetValidation(is_valid=False, errors=errors, warnings=warnings)
+
+    arch_dir = Path(dir_str)
+    ext = _normalize_ext(archive_ext)
+    src_list = [Path(p) for p in source_paths]
+    src_keys = {_norm_path_key(p) for p in src_list}
+
+    resolved_targets: List[Path] = []
+    if strategy == "per_source_file":
+        per_map = _resolve_per_file_archive_targets(arch_dir, ext, src_list)
+        resolved_targets = list(per_map.values())
+    else:
+        resolved_targets = [arch_dir / f"xuat_removed_archive{ext}"]
+
+    for tgt in resolved_targets:
+        if _norm_path_key(tgt) in src_keys:
+            errors.append(
+                f"Archive target '{tgt}' resolves to an active XUAT source file; "
+                "choose a different archive directory or extension."
+            )
+
+    if ext.lower() == ".txt":
+        warnings.append(
+            "Archive extension '.txt' can be re-scanned by XUnity.AutoTranslator! "
+            "Use '.xuat.old' (recommended) so archived lines are not loaded back."
+        )
+
+    in_xuat_tree = False
+    for root in xuat_roots or ():
+        if _is_path_inside(arch_dir, Path(root)):
+            in_xuat_tree = True
+            break
+    if not in_xuat_tree:
+        parts_lower = [part.lower() for part in arch_dir.parts]
+        for idx in range(len(parts_lower) - 3):
+            if parts_lower[idx : idx + 4] == ["bepinex", "translation", "en", "text"]:
+                in_xuat_tree = True
+                break
+        if not in_xuat_tree and len(parts_lower) >= 2 and parts_lower[-2:] == ["en", "text"]:
+            in_xuat_tree = True
+
+    if in_xuat_tree:
+        warnings.append(
+            "Archive folder is inside a BepInEx\\Translation\\en\\Text folder; "
+            "move archives outside Text/ (e.g., backups/xuat_archive) to prevent XUAT scanning."
+        )
+
+    return ArchiveTargetValidation(
+        is_valid=(len(errors) == 0),
+        errors=errors,
+        warnings=warnings,
+        resolved_targets=resolved_targets,
+    )
+
+
+def is_xuat_file_meaningfully_empty(path_or_text: Union[str, Path]) -> bool:
+    """Return True if an XUAT file contains no meaningful key=value entries.
+
+    Blank lines, whitespace, comments (#, //, ;), and regex directives (r:, sr:)
+    do NOT count as meaningful entries.
+    """
+    if isinstance(path_or_text, Path):
+        raw_bytes = _to_long_path(path_or_text).read_bytes()
+        decoded = detect_encoding_and_decode(raw_bytes)
+        text = decoded.text
+    else:
+        text = str(path_or_text)
+
+    for line, _eol in split_lines_preserve_eol(text):
+        pair = split_xuat_line(line)
+        if pair and pair[0].strip():
+            return False
+    return True
+
+
+def _non_space_len(text: str) -> int:
+    return len(re.sub(r"\s+", "", text or ""))
+
+
+def apply_duplicate_scope(candidates: Sequence[CleanupCandidate], duplicate_scope: str) -> None:
+    """Update selection state of 'duplicate' candidates according to duplicate_scope."""
+    select_dups = (duplicate_scope == "all_duplicates")
+    for cand in candidates:
+        if cand.tier == "duplicate":
+            cand.selected = select_dups
+
+
