@@ -66,15 +66,70 @@ def _engine_display_label(engine_name: str) -> str:
     return _MTL_ENGINE_DISPLAY_LABELS.get(engine_name, engine_name)
 
 
-def _set_card_status(card: Optional[Dict[str, Any]], text: str, tooltip: Optional[str] = None) -> None:
+def _open_engine_config(app: Any, engine_name: str) -> None:
+    """Jump straight to Options & Settings -> MTL & XUAT Settings -> matching engine tab."""
+    opener = getattr(app, "_open_options_dialog", None)
+    if callable(opener):
+        modal = opener(category="mtl")
+        selector = getattr(modal, "select_mtl_engine", None) if modal is not None else None
+        if callable(selector):
+            selector(engine_name)
+        return
+    fallback = getattr(app, "on_open_mtl_settings", None)
+    if callable(fallback):
+        fallback()
+
+
+def _set_card_status(
+    card: Optional[Dict[str, Any]],
+    text: str,
+    tooltip: Optional[str] = None,
+    *,
+    show_error_bar: bool = False,
+    error_detail: str = "",
+) -> None:
     if not isinstance(card, dict):
         return
-    lbl = card.get("lbl_status")
-    if lbl is not None and lbl.winfo_exists():
-        lbl.config(text=text)
-    tip = card.get("status_tooltip")
-    if tip is not None and hasattr(tip, "set_text"):
-        tip.set_text(tooltip if tooltip is not None else text)
+    xuat_cache.set_card_status(
+        card,
+        text,
+        tooltip if tooltip is not None else text,
+        show_error_bar=show_error_bar,
+        error_detail=error_detail,
+    )
+
+
+def _resize_drawer_err_bars(cards: Any, bar_width: int) -> None:
+    if not isinstance(cards, dict):
+        return
+    for card in cards.values():
+        xuat_cache.update_err_bar_wrap(card, bar_width)
+
+
+def _format_card_error(error_text: str) -> Tuple[str, str]:
+    """Return crisp non-truncated (short_status, scrubbed_full_detail) for an engine card error."""
+    import re
+    raw = str(error_text or "Translation failed").strip()
+    detail = xuat_cache.sanitize_card_error_text(raw)
+    low = detail.lower()
+    if "requires saved user consent" in low or "saved user consent" in low or "active plugin runtime" in low:
+        return ("Consent required", detail)
+    if "not configured" in low or "not set" in low:
+        return ("Not configured", detail)
+    http_m = re.search(r"\bhttp(?:\s+error)?\s+(\d{3})\b", low)
+    if http_m:
+        return (f"HTTP {http_m.group(1)}", detail)
+    if "http error" in low or "offline http error" in low:
+        return ("HTTP error", detail)
+    if "connection refused" in low or "winerror 10061" in low or "actively refused" in low:
+        return ("Connection refused", detail)
+    if "timed out" in low or "timeout" in low or "deadline" in low:
+        return ("Timed out", detail)
+    if "not found" in low or "invalid pe" in low or "reparse" in low or "invalid path" in low or "not 32-bit" in low:
+        return ("Invalid path", detail)
+    if "invalid" in low and "response" in low:
+        return ("Invalid response", detail)
+    return ("Error", detail)
 
 
 def _check_offline_engine_readiness(app: Any, engine_name: str) -> Optional[Tuple[str, str]]:
@@ -112,18 +167,6 @@ def _check_offline_engine_readiness(app: Any, engine_name: str) -> Optional[Tupl
             if not (getattr(cfg, "custom_offline_http_url", "") or "").strip():
                 return ("Not configured", "Custom Offline HTTP URL is not set. Configure and save in MTL Settings.")
         return ("Consent required", detail)
-
-
-def _format_card_error(error_text: str) -> Tuple[str, str]:
-    """Return compact (short_status, full_tooltip) for an engine card error."""
-    raw = str(error_text or "Translation failed").strip()
-    low = raw.lower()
-    if "requires saved user consent" in low or "saved user consent" in low:
-        return ("Consent required", raw)
-    if "not configured" in low or "not set" in low:
-        return ("Not configured", raw)
-    short = raw if len(raw) <= 28 else raw[:27] + "…"
-    return (f"Error: {short}", raw)
 
 
 class MtlDrawerMixin:
@@ -248,6 +291,7 @@ class MtlDrawerMixin:
                 self.lbl_mtl_source_preview.configure(wraplength=max(160, e.width - 12))
                 if hasattr(self, "lbl_mtl_source_preview") and self.lbl_mtl_source_preview.winfo_exists()
                 else None,
+                _resize_drawer_err_bars(_safe_inst_get(self, "_mtl_drawer_cards", None), max(168, e.width - 12)),
             ),
         )
 
@@ -602,6 +646,31 @@ class MtlDrawerMixin:
                     "status_tooltip": status_tooltip,
                 }
 
+            err_bar = self._tag_role(tk.Frame(card, bg=t["bg_panel"]), "panel")
+            btn_err_config = ttk.Button(
+                err_bar,
+                text="Config",
+                style="Small.TButton",
+                command=lambda e=eng: _open_engine_config(self, e),
+            )
+            btn_err_config.pack(side="right", padx=(4, 0))
+            _legacy_create_tooltip(btn_err_config, f"Open settings for {display_eng}")
+            lbl_error = self._tag_role(
+                tk.Label(
+                    err_bar,
+                    text="",
+                    bg=t["bg_panel"],
+                    fg=t.get("accent_yellow", "#f57c00"),
+                    anchor="w",
+                    justify="left",
+                    wraplength=160,
+                    font=("Segoe UI", 8),
+                ),
+                "label_muted",
+            )
+            lbl_error.pack(side="left", fill="x", expand=True)
+            _legacy_create_tooltip(lbl_error, "", delay_ms=350)
+
             scratch = self._tag_role(
                 tk.Text(
                     card,
@@ -649,12 +718,18 @@ class MtlDrawerMixin:
                 **controls,
                 "btn_apply": btn_apply,
                 "scratchpad": scratch,
+                "err_bar": err_bar,
+                "lbl_error": lbl_error,
+                "btn_err_config": btn_err_config,
+                "err_bar_visible": False,
+                "err_bar_detail": "",
                 "provider_text": None,
                 "provenance": None,
                 "stale": False,
             }
             if btn_globe is not None:
                 card_entry["btn_globe"] = btn_globe
+            err_bar.bind("<Configure>", lambda e, ce=card_entry: xuat_cache.update_err_bar_wrap(ce, e.width))
             self._mtl_drawer_cards[eng] = card_entry
 
         self._mtl_drawer_active_context = None
@@ -772,7 +847,16 @@ class MtlDrawerMixin:
                 card["provider_text"] = None
                 card["provenance"] = None
                 card["stale"] = False
-                _set_card_status(card, "Ready")
+                readiness = (
+                    _check_offline_engine_readiness(self, eng)
+                    if _safe_inst_get(self, "_mtl_plugin_runtime", None) is not None
+                    else None
+                )
+                if readiness is not None:
+                    short_st, detail = readiness
+                    _set_card_status(card, short_st, detail, show_error_bar=True, error_detail=detail)
+                else:
+                    _set_card_status(card, "Ready")
             w.edit_reset()
 
     def _mtl_drawer_cache_put(self, engine_name: str, src_hash: str, result: str) -> None:
@@ -820,8 +904,8 @@ class MtlDrawerMixin:
         for eng in enabled:
             if eng in self._MTL_DRAWER_PAID_ENGINES and xuat_cache.cached_external(self, eng, src_hash, box) is None and not allow_paid:
                 card = self._mtl_drawer_cards.get(eng)
-                if card and card["lbl_status"].winfo_exists():
-                    card["lbl_status"].config(text="Skipped (paid)")
+                if card:
+                    _set_card_status(card, "Skipped (paid)", show_error_bar=False)
                 continue
             requested.append(eng)
         if active == self._get_mtl_drawer_active_box() and box.clean_text == orig_text:
@@ -867,7 +951,7 @@ class MtlDrawerMixin:
                 card["provider_text"] = None
                 card["provenance"] = None
                 card["stale"] = False
-                _set_card_status(card, short_st, detail)
+                _set_card_status(card, short_st, detail, show_error_bar=True, error_detail=detail)
             if bypass_cache:
                 self.show_toast(f"{_engine_display_label(engine_name)}: {short_st} — configure and save in MTL Settings.")
             return
@@ -994,7 +1078,7 @@ class MtlDrawerMixin:
                     ):
                         card = self._mtl_drawer_cards.get(eng)
                         if card and card["lbl_status"].winfo_exists() and card["lbl_status"].cget("text") == "Translating...":
-                            card["lbl_status"].config(text="Cancelled")
+                            _set_card_status(card, "Cancelled", show_error_bar=False)
                     elif mode_tag == "all_script" and self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
                         ctx_key = (file_p, doc_id, b_uid, eng)
                         if self._mtl_all_statuses.get(ctx_key) == "translating":
@@ -1013,7 +1097,7 @@ class MtlDrawerMixin:
                     ):
                         card = self._mtl_drawer_cards.get(eng)
                         if card and card["lbl_status"].winfo_exists() and card["lbl_status"].cget("text") == "Translating...":
-                            card["lbl_status"].config(text="Refresh required")
+                            _set_card_status(card, "Refresh required", show_error_bar=False)
                     elif mode_tag == "all_script" and self._mtl_all_req_seqs.get((b_uid, eng)) == req_seq:
                         ctx_key = (file_p, doc_id, b_uid, eng)
                         if self._mtl_all_statuses.get(ctx_key) == "translating":
@@ -1167,8 +1251,16 @@ class MtlDrawerMixin:
                         else:
                             _set_card_status(card, "✓ Ready")
                 elif kind == "error":
-                    short_err, full_err = _format_card_error(str(payload))
-                    _set_card_status(card, short_err, full_err)
+                    raw_err = str(payload)
+                    logger = _safe_inst_get(self, "logger", None)
+                    if logger is not None and hasattr(logger, "warning"):
+                        try:
+                            from core.mtl_plugins import scrub_secrets
+                            logger.warning("MTL Drawer", f"[{eng}] {scrub_secrets(raw_err)}")
+                        except Exception:
+                            pass
+                    short_err, full_err = _format_card_error(raw_err)
+                    _set_card_status(card, short_err, full_err, show_error_bar=True, error_detail=full_err)
         except queue.Empty:
             pass
 

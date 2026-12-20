@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import queue
+import re
 import threading
 import tkinter as tk
 from tkinter import ttk
@@ -21,6 +23,151 @@ PILLS = {
     ARCHIVE: ("XUAT Archive", "#FEF3C7", "#92400E"),
     None: ("No match", "#F1F5F9", "#627188"),
 }
+WARN_PILL = ("#FEF3C7", "#92400E")
+MAX_CARD_ERROR_CHARS = 450
+_TRUNC_SUFFIX = "… (see Log)"
+_CONTROL_BIDI_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_HTML_SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+_HTML_TAG_RE = re.compile(r"<[^>]*>")
+_WS_RE = re.compile(r"\s+")
+
+
+def _scrub_card_secrets(text: str) -> str:
+    try:
+        from core.mtl_plugins.http_transport import scrub_secrets
+        return scrub_secrets(text)
+    except Exception:
+        return text
+
+
+def sanitize_card_error_text(text: str, *, max_chars: int = MAX_CARD_ERROR_CHARS) -> str:
+    """Scrub secrets, strip HTML/control/bidi chars, collapse whitespace, and cap length."""
+    raw = str(text or "")
+    scrubbed = _scrub_card_secrets(raw)
+    if "<" in scrubbed and ">" in scrubbed:
+        scrubbed = _HTML_SCRIPT_STYLE_RE.sub(" ", scrubbed)
+        scrubbed = _HTML_TAG_RE.sub(" ", scrubbed)
+        scrubbed = html.unescape(scrubbed)
+    cleaned = _CONTROL_BIDI_RE.sub("", scrubbed)
+    cleaned = _WS_RE.sub(" ", cleaned).strip()
+    if max_chars > 0 and len(cleaned) > max_chars:
+        cut = max(1, max_chars - len(_TRUNC_SUFFIX))
+        cleaned = cleaned[:cut].rstrip() + _TRUNC_SUFFIX
+    return cleaned
+
+
+def update_err_bar_wrap(card, bar_width: int = 0) -> None:
+    """Compute narrow-drawer-safe wraplength for card err_bar lbl_error."""
+    if not isinstance(card, dict):
+        return
+    err_bar = card.get("err_bar")
+    lbl_error = card.get("lbl_error")
+    btn_err = card.get("btn_err_config")
+    if lbl_error is None:
+        return
+    try:
+        if hasattr(lbl_error, "winfo_exists") and not lbl_error.winfo_exists():
+            return
+        width = int(bar_width or 0)
+        if width <= 1 and err_bar is not None and hasattr(err_bar, "winfo_width"):
+            width = int(err_bar.winfo_width() or 0)
+        if width <= 1 and err_bar is not None and hasattr(err_bar, "master") and hasattr(err_bar.master, "winfo_width"):
+            width = int(err_bar.master.winfo_width() or 0) - 12
+        btn_w = 0
+        if btn_err is not None and hasattr(btn_err, "winfo_reqwidth"):
+            try:
+                btn_w = int(btn_err.winfo_reqwidth() or 0)
+            except Exception:
+                btn_w = 0
+        if btn_w <= 0:
+            btn_w = 56
+        wrap = max(90, width - btn_w - 18) if width > 1 else 160
+        lbl_error.configure(wraplength=wrap)
+    except (tk.TclError, AttributeError, ValueError):
+        pass
+
+
+def sync_err_bar(card, *, show: bool = False, detail: str = "", tooltip: str = "") -> None:
+    """Show/hide a card's collapsible error bar using explicit state (never label substring matching)."""
+    if not isinstance(card, dict):
+        return
+    clean_detail = sanitize_card_error_text(detail) if show else ""
+    clean_tip = sanitize_card_error_text(tooltip or detail) if show else ""
+    card["err_bar_visible"] = bool(show)
+    card["err_bar_detail"] = clean_detail
+    err_bar = card.get("err_bar")
+    lbl_error = card.get("lbl_error")
+    if err_bar is None:
+        return
+    try:
+        if hasattr(err_bar, "winfo_exists") and not err_bar.winfo_exists():
+            return
+    except tk.TclError:
+        return
+    if not show:
+        try:
+            err_bar.pack_forget()
+        except (tk.TclError, AttributeError):
+            pass
+        if lbl_error is not None:
+            tip = getattr(lbl_error, "_tooltip", None)
+            if tip is not None and hasattr(tip, "set_text"):
+                tip.set_text("")
+        return
+    if lbl_error is not None:
+        try:
+            if not hasattr(lbl_error, "winfo_exists") or lbl_error.winfo_exists():
+                lbl_error.configure(text=clean_detail)
+            tip = getattr(lbl_error, "_tooltip", None)
+            if tip is not None and hasattr(tip, "set_text"):
+                tip.set_text(clean_tip)
+        except (tk.TclError, AttributeError):
+            pass
+    try:
+        scratch = card.get("scratchpad")
+        pack_kw = {"fill": "x", "padx": 6, "pady": (0, 3)}
+        if scratch is not None and (not hasattr(scratch, "winfo_exists") or scratch.winfo_exists()):
+            pack_kw["before"] = scratch
+        err_bar.pack(**pack_kw)
+    except (tk.TclError, AttributeError):
+        try:
+            err_bar.pack(fill="x", padx=6, pady=(0, 3))
+        except (tk.TclError, AttributeError):
+            pass
+    update_err_bar_wrap(card)
+
+
+def set_card_status(
+    card,
+    text: str,
+    tooltip: str = "",
+    *,
+    show_error_bar: bool = False,
+    error_detail: str = "",
+    full_tooltip: str = "",
+) -> None:
+    """Single shared card status + err_bar renderer for all drawer/cache status writers."""
+    if not isinstance(card, dict):
+        return
+    lbl = card.get("lbl_status")
+    if lbl is not None:
+        try:
+            if not hasattr(lbl, "winfo_exists") or lbl.winfo_exists():
+                lbl.config(text=text)
+        except (tk.TclError, AttributeError):
+            pass
+    tip_text = (full_tooltip or tooltip or text)
+    if show_error_bar:
+        tip_text = sanitize_card_error_text(tip_text)
+    tip = card.get("status_tooltip")
+    if tip is not None and hasattr(tip, "set_text"):
+        tip.set_text(tip_text)
+    sync_err_bar(
+        card,
+        show=show_error_bar,
+        detail=(error_detail or tooltip or text) if show_error_bar else "",
+        tooltip=tip_text if show_error_bar else "",
+    )
 
 
 def _uid(box):
@@ -277,9 +424,10 @@ def invalidate_external(app, *, force: bool = False) -> None:
             card["provider_text"] = None
             card["provenance"] = ("stale",) if had_content else None
             card["stale"] = had_content
-            lbl = card.get("lbl_status")
-            if had_content and lbl is not None and lbl.winfo_exists():
-                lbl.config(text="Refresh required")
+            if had_content:
+                set_card_status(card, "Refresh required", "Refresh required", show_error_bar=False)
+            else:
+                sync_err_bar(card, show=False)
 
 
 def invalidate_engines(app, engines) -> None:
@@ -354,14 +502,61 @@ def invalidate_engines(app, engines) -> None:
                 card["provider_text"] = None
                 card["provenance"] = ("stale",)
                 card["stale"] = True
-                lbl = card.get("lbl_status")
-                if lbl is not None and lbl.winfo_exists():
-                    lbl.config(text="Refresh required")
+                set_card_status(card, "Refresh required", "Refresh required", show_error_bar=False)
             else:
                 # Preserve manual user-edited scratchpad text; detach stale provider metadata.
                 card["provider_text"] = None
                 card["provenance"] = None
                 card["stale"] = False
+                sync_err_bar(card, show=False)
+
+
+def _set_warn_banner(card, show: bool, text: str = "", tooltip: str = "") -> None:
+    banner = card.get("warn_banner")
+    if banner is None:
+        return
+    try:
+        if hasattr(banner, "winfo_exists") and not banner.winfo_exists():
+            return
+    except tk.TclError:
+        return
+    if not show:
+        try:
+            banner.pack_forget()
+        except (tk.TclError, AttributeError):
+            pass
+        return
+    try:
+        banner.configure(text=text)
+        tip = getattr(banner, "_tooltip", None)
+        if tip is not None and hasattr(tip, "set_text"):
+            tip.set_text(tooltip)
+        scratch = card.get("scratchpad")
+        pack_kw = {"fill": "x", "padx": 6, "pady": (0, 3)}
+        if scratch is not None and (not hasattr(scratch, "winfo_exists") or scratch.winfo_exists()):
+            pack_kw["before"] = scratch
+        banner.pack(**pack_kw)
+    except (tk.TclError, AttributeError):
+        pass
+
+
+def _snapshot_warn_count(snapshot) -> int:
+    if snapshot is not None and hasattr(snapshot, "decode_warning_count"):
+        try:
+            return int(snapshot.decode_warning_count() or 0)
+        except Exception:
+            return 0
+    return 0
+
+
+def _snapshot_warn_tooltip(snapshot, n_warn: int) -> str:
+    warn_lines = snapshot.warning_diagnostic_lines(max_items=3) if hasattr(snapshot, "warning_diagnostic_lines") else []
+    diag_block = ("\n" + "\n".join(warn_lines)) if warn_lines else ""
+    plural = "s" if n_warn != 1 else ""
+    return (
+        f"{n_warn} corrupt file{plural} skipped; missing entries may fall back to external MTL."
+        f"{diag_block}\nClick to inspect Scan Report."
+    )
 
 
 def sync_card(app):
@@ -370,33 +565,58 @@ def sync_card(app):
         return
     active = app._get_mtl_drawer_active_box()
     match = lookup(app, active[1]) if active else None
+    snapshot = app.xuat_entries
     row = None
-    if match and usable(app):
+    is_usable = usable(app)
+    if match and is_usable:
         row = _selection(app, match) or match.preferred
     conflict = bool(match and match.conflict and not row)
+    n_warn = _snapshot_warn_count(snapshot) if is_usable else 0
     text, bg, fg = PILLS[row.category if row else None]
     text = text or row.file_path.name
     hint = _describe(row) if row else "No matching translation"
+    show_banner = False
+    banner_text = ""
+    banner_tip = ""
     if app._xuat_loading:
         text, hint = "Checking sources", "Waiting for the current XUAT scan."
-    elif app.xuat_entries is not None and app.xuat_entries.problem:
+    elif snapshot is not None and snapshot.problem:
         text = "Scan incomplete"
-        diag_lines = app.xuat_entries.diagnostic_lines(max_items=3) if hasattr(app.xuat_entries, "diagnostic_lines") else []
+        diag_lines = snapshot.diagnostic_lines(max_items=3) if hasattr(snapshot, "diagnostic_lines") else []
         diag_block = ("\n" + "\n".join(diag_lines)) if diag_lines else ""
-        hint = f"{app.xuat_entries.problem}.{diag_block}\nClick to inspect available rows or fix/disable the failing source and refresh."
-    elif not usable(app):
+        hint = f"{snapshot.problem}.{diag_block}\nClick to inspect available rows or fix/disable the failing source and refresh."
+    elif not is_usable:
         text, hint = "Refresh required", "Check enabled XUAT sources before applying."
     elif conflict:
         text = "Review conflicts"
         hint = "Click to review all conflicting translations and their sources."
+        if n_warn > 0:
+            plural = "s" if n_warn != 1 else ""
+            banner_text = f"⚠ {n_warn} corrupt file{plural} skipped · View report"
+            banner_tip = _snapshot_warn_tooltip(snapshot, n_warn)
+            hint += "\n" + banner_tip
+            show_banner = True
+    elif n_warn > 0:
+        plural = "s" if n_warn != 1 else ""
+        banner_text = f"⚠ {n_warn} corrupt file{plural} skipped · View report"
+        banner_tip = _snapshot_warn_tooltip(snapshot, n_warn)
+        show_banner = True
+        if row is not None:
+            hint += "\n" + banner_tip
+        else:
+            text = f"⚠ {n_warn} corrupt skipped"
+            bg, fg = WARN_PILL
+            hint = banner_tip
     if match and not match.registered:
         text += " *"
         hint += "\n* Using current text. No registered Japanese key."
     if match and len(match.rows) > 1:
         hint += f"\n{len(match.rows)} source rows · click to inspect"
-    card["pill"].configure(text=text, bg=bg, fg=fg, cursor="hand2" if match and (match.rows or match.problem) else "")
+    clickable = bool((match and (match.rows or match.problem)) or n_warn > 0)
+    card["pill"].configure(text=text, bg=bg, fg=fg, cursor="hand2" if clickable else "")
     for name in ("pill", "btn_open"):
         card[name]._tooltip.set_text(hint)
+    _set_warn_banner(card, show_banner, banner_text, banner_tip)
     card["btn_open"].configure(state="normal" if row else "disabled")
     card["btn_apply"].configure(state="normal" if row else "disabled")
     card["source"] = row
@@ -484,13 +704,170 @@ def _viewer(app, row, lines):
     view.see(f"{row.line_number}.0")
 
 
+class ScanReportDialog(tk.Toplevel):
+    """Unbounded read-only XUAT scan report showing blocking failures, decode warnings, and exclusions."""
+
+    def __init__(self, parent, app, *, previous_grab=None):
+        super().__init__(parent)
+        self._app = app
+        self._parent = parent
+        self._previous_grab = previous_grab
+        self._destroyed = False
+        self.transient(parent)
+        colors = _style_window(self, app)
+        self.title("XUAT Scan Report")
+        self.geometry("780x500")
+        self.minsize(560, 360)
+
+        snapshot = getattr(app, "xuat_entries", None)
+        n_fail = snapshot.total_failure_count() if snapshot is not None and hasattr(snapshot, "total_failure_count") else 0
+        n_warn = _snapshot_warn_count(snapshot)
+        excluded_rows = (
+            [
+                (cat_name, ex_path)
+                for cat_name, idx in snapshot.enabled.items()
+                for ex_path in getattr(idx, "excluded_paths", ())
+            ]
+            if snapshot is not None and hasattr(snapshot, "enabled")
+            else []
+        )
+
+        hdr = ttk.Label(
+            self,
+            text=f"XUAT Scan Report — {n_fail} blocking failure(s), {n_warn} corrupt file(s) skipped, {len(excluded_rows)} excluded path(s)",
+            font=("Segoe UI", 10, "bold"),
+            padding=(14, 12, 14, 4),
+        )
+        hdr.pack(anchor="w")
+
+        if n_warn > 0:
+            plural = "s" if n_warn != 1 else ""
+            note = tk.Label(
+                self,
+                text=f"⚠ {n_warn} corrupt file{plural} skipped; missing entries may fall back to external MTL.",
+                bg=WARN_PILL[0],
+                fg=WARN_PILL[1],
+                anchor="w",
+                justify="left",
+                padx=10,
+                pady=6,
+                font=("Segoe UI", 9, "bold"),
+            )
+            note.pack(fill="x", padx=14, pady=(0, 6))
+
+        btn_bar = ttk.Frame(self, padding=(14, 8))
+        btn_bar.pack(side="bottom", fill="x")
+        ttk.Button(btn_bar, text="Refresh XUAT", command=self._on_refresh).pack(side="left")
+        ttk.Button(btn_bar, text="Close", command=self.destroy).pack(side="right")
+
+        body = tk.Frame(self, bg=app.theme["bg_panel"])
+        body.pack(fill="both", expand=True, padx=14, pady=(0, 4))
+        text = tk.Text(body, wrap="none", font=("Consolas", 9), padx=8, pady=6, **colors)
+        ybar = ttk.Scrollbar(body, orient="vertical", command=text.yview)
+        xbar = ttk.Scrollbar(body, orient="horizontal", command=text.xview)
+        text.configure(yscrollcommand=ybar.set, xscrollcommand=xbar.set)
+        ybar.pack(side="right", fill="y")
+        xbar.pack(side="bottom", fill="x")
+        text.pack(fill="both", expand=True)
+
+        lines = []
+        if snapshot is None:
+            lines.append("No XUAT snapshot available.")
+        else:
+            lines.append(snapshot.summary())
+            lines.append("")
+            blocking = snapshot.failure_details(max_items=0) if hasattr(snapshot, "failure_details") else []
+            lines.append(f"=== Blocking Failures ({len(blocking)}) ===")
+            if blocking:
+                for cat_name, path, reason in blocking:
+                    lines.append(f"[{cat_name}] {path} — {reason}" if path is not None else f"[{cat_name}] {reason}")
+            else:
+                lines.append("(none)")
+            lines.append("")
+
+            warnings = snapshot.decode_warning_details(max_items=0) if hasattr(snapshot, "decode_warning_details") else []
+            lines.append(f"=== Corrupt Files Skipped — Decode Warnings ({len(warnings)}) ===")
+            if warnings:
+                for cat_name, path, reason in warnings:
+                    lines.append(f"[{cat_name}] {path} — {reason}" if path is not None else f"[{cat_name}] {reason}")
+            else:
+                lines.append("(none)")
+            lines.append("")
+
+            lines.append(f"=== Excluded Unsafe Paths ({len(excluded_rows)}) ===")
+            if excluded_rows:
+                for cat_name, ex_path in excluded_rows:
+                    lines.append(f"[{cat_name}] {ex_path}")
+            else:
+                lines.append("(none)")
+
+        text.insert("1.0", "\n".join(lines))
+        text.configure(state="disabled")
+
+        self.bind("<Escape>", lambda _: self.destroy())
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        try:
+            self.grab_set()
+        except tk.TclError:
+            pass
+
+    def _on_refresh(self):
+        app = self._app
+        self.destroy()
+        if app is not None and not getattr(app, "_destroyed", False):
+            refresh_dialogue(app)
+
+    def destroy(self):
+        if self._destroyed:
+            return
+        self._destroyed = True
+        parent = self._parent
+        previous = self._previous_grab
+        self._app = None
+        self._parent = None
+        self._previous_grab = None
+        super().destroy()
+        try:
+            if previous is not None and previous.winfo_exists():
+                cur = parent.grab_current() if parent is not None and parent.winfo_exists() else None
+                if cur is None:
+                    previous.grab_set()
+        except (tk.TclError, AttributeError):
+            pass
+
+
+def open_scan_report(app, parent=None):
+    """Open the unbounded XUAT Scan Report dialog, safely preserving any prior modal grab."""
+    owner = parent or app
+    previous = None
+    try:
+        previous = owner.grab_current() if owner is not None and hasattr(owner, "grab_current") else None
+    except (tk.TclError, AttributeError):
+        previous = None
+    return ScanReportDialog(owner, app, previous_grab=previous)
+
+
 def build_header(app, frame, header):
     pill = tk.Label(header, anchor="w", padx=4, pady=2, width=1, font=("Segoe UI", 8, "bold"))
     pill.pack(side="left", padx=(4, 0), fill="x", expand=True)
     pill.bind("<Button-1>", lambda _: refresh_dialogue(app, inspect=True))
     actions = tk.Frame(frame, bg=app.theme["bg_panel"])
     actions.pack(fill="x", padx=6, pady=(2, 5))
-    controls = {"pill": pill}
+    warn_banner = tk.Label(
+        frame,
+        text="",
+        bg=WARN_PILL[0],
+        fg=WARN_PILL[1],
+        anchor="w",
+        justify="left",
+        padx=6,
+        pady=2,
+        cursor="hand2",
+        font=("Segoe UI", 8, "bold"),
+    )
+    warn_banner.bind("<Button-1>", lambda _: open_scan_report(app))
+    create_tooltip(warn_banner, "Click to inspect XUAT Scan Report.", delay_ms=350)
+    controls = {"pill": pill, "warn_banner": warn_banner}
     for col, (key, label, callback) in enumerate((
         ("btn_open", "Open File", lambda: _open_file(app)),
         ("btn_config", "Config", lambda: app._open_options_dialog(category="mtl")),
@@ -541,6 +918,13 @@ class Review(tk.Toplevel):
         else:
             ttk.Button(nav, text="Done", command=self.finish).pack(side="right", padx=3)
             ttk.Button(nav, text="Cancel", command=self.destroy).pack(side="right")
+            n_warn = _snapshot_warn_count(snapshot)
+            if n_warn > 0:
+                ttk.Button(
+                    nav,
+                    text=f"Scan Report (⚠ {n_warn})",
+                    command=lambda: open_scan_report(owner, parent=self),
+                ).pack(side="left", padx=(10, 0))
         tools = ttk.Frame(self, padding=(14, 6))
         tools.pack(side="bottom", fill="x")
         self.one = ttk.Button(tools, text="Choose for this box", command=lambda: self.pick(False))
@@ -644,7 +1028,16 @@ def review_matches(parent, items, *, inspect=False):
     return review.choices if review.accepted else None
 
 
-def _set_external_cards_status(app, engines, text: str, tooltip: str = "", *, preserve_ready: bool = False) -> None:
+def _set_external_cards_status(
+    app,
+    engines,
+    text: str,
+    tooltip: str = "",
+    *,
+    preserve_ready: bool = False,
+    show_error_bar: bool = False,
+    error_detail: str = "",
+) -> None:
     cards = vars(app).get("_mtl_drawer_cards") if hasattr(app, "__dict__") else None
     if not isinstance(cards, dict):
         return
@@ -655,18 +1048,20 @@ def _set_external_cards_status(app, engines, text: str, tooltip: str = "", *, pr
         if not isinstance(card, dict):
             continue
         lbl = card.get("lbl_status")
-        if lbl is not None and lbl.winfo_exists():
-            if preserve_ready:
-                try:
-                    cur = lbl.cget("text")
-                except Exception:
-                    cur = ""
-                if cur in ("Cached", "✓ Ready", "✓ Ready (Direct)"):
-                    continue
-            lbl.config(text=text)
-        tip = card.get("status_tooltip")
-        if tip is not None and hasattr(tip, "set_text"):
-            tip.set_text(tooltip or text)
+        if preserve_ready and lbl is not None and lbl.winfo_exists():
+            try:
+                cur = lbl.cget("text")
+            except Exception:
+                cur = ""
+            if cur in ("Cached", "✓ Ready", "✓ Ready (Direct)"):
+                continue
+        set_card_status(
+            card,
+            text,
+            tooltip or text,
+            show_error_bar=show_error_bar,
+            error_detail=error_detail,
+        )
 
 
 def refresh_engines(app, engines, bypass_cache):
@@ -686,16 +1081,20 @@ def refresh_engines(app, engines, bypass_cache):
             if status == "cancelled":
                 card_text = "Cancelled"
                 card_tip = f"{message}\nClick ↻ on this card to translate directly."
+                show_err = False
             elif status == "superseded":
                 card_text = "Refresh required"
                 card_tip = f"{message}\nClick ↻ on this card to translate directly."
+                show_err = False
             elif not usable(app) and (vars(app).get("xuat_entries") if hasattr(app, "__dict__") else getattr(app, "xuat_entries", None)) is not None:
                 card_text = "Blocked (XUAT)"
                 card_tip = f"{message}\nClick ↻ on this card to translate directly, or fix/disable the failing XUAT source."
+                show_err = True
             else:
                 card_text = "XUAT error"
                 card_tip = f"{message}\nClick ↻ on this card to translate directly."
-            _set_external_cards_status(app, engines, card_text, card_tip)
+                show_err = True
+            _set_external_cards_status(app, engines, card_text, card_tip, show_error_bar=show_err, error_detail=message if show_err else "")
             return
         if decisions[active[0]][0].rows:
             app.show_toast("XUAT matched. Review the source in the XUAT Cache card.")
@@ -782,7 +1181,12 @@ def refresh(app, targets, *, batch=None, inspect=False, parent=None, on_terminal
             finish("failed", f"XUAT incomplete: {detail}. Refresh to retry.")
             return
         if inspect:
-            choices = review_matches(parent or app, items, inspect=True)
+            has_any_rows_or_problem = any(m.rows or m.problem for _, m in items)
+            if not has_any_rows_or_problem and _snapshot_warn_count(snapshot) > 0:
+                open_scan_report(app, parent=parent or app)
+                choices = ConflictChoices()
+            else:
+                choices = review_matches(parent or app, items, inspect=True)
         else:
             choices = review_matches(parent or app, items)
         if (not current() or not usable(app)

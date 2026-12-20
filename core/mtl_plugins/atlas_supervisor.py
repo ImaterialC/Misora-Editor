@@ -929,3 +929,372 @@ class AtlasSupervisor:
                 if active_worker is not None and active_worker is not to_kill:
                     active_worker.terminate()
             self._release_slot()
+
+
+def _strip_outer_quotes(raw_path: str) -> str:
+    s = (raw_path or "").strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
+        s = s[1:-1].strip()
+    return s
+
+
+def _is_safe_local_abs_path(raw: str) -> bool:
+    """Lexically reject relative, device, UNC, or control-char paths before filesystem access."""
+    if not isinstance(raw, str) or not raw:
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        return False
+    if raw.startswith("\\\\"):
+        return False
+    # Accept standard Windows drive paths (C:\...) or POSIX absolute paths.
+    if len(raw) >= 3 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":" and raw[2] in ("\\", "/"):
+        return True
+    if sys.platform != "win32" and raw.startswith("/"):
+        return True
+    return False
+
+
+def _precheck_inline_path(path: Path, label: str) -> Optional[str]:
+    """Walk root-first distinguishing missing/unreadable paths from actual reparse points."""
+    for part in (*reversed(path.parents), path):
+        try:
+            st = os.lstat(part)
+        except FileNotFoundError:
+            return f"{label} not found: '{path}'."
+        except OSError as exc:
+            return f"{label} is unreadable ('{part}'): {exc}"
+        attrs = getattr(st, "st_file_attributes", 0)
+        try:
+            if part.is_symlink():
+                return f"{label} path component '{part}' is a symlink or reparse point (rejected by DEC-25 S2)."
+        except OSError as exc:
+            return f"{label} is unreadable ('{part}'): {exc}"
+        if attrs & _FILE_ATTRIBUTE_REPARSE_POINT:
+            return f"{label} path component '{part}' is a symlink or reparse point (rejected by DEC-25 S2)."
+    return None
+
+
+def _is_dir_reparse_safe(path: Path) -> bool:
+    """Validate parent chain root-first before globbing or descending."""
+    if not _is_safe_local_abs_path(str(path)):
+        return False
+    try:
+        for part in (*reversed(path.parents), path):
+            st = os.lstat(part)
+            if (getattr(st, "st_file_attributes", 0) & _FILE_ATTRIBUTE_REPARSE_POINT) or (
+                part.is_symlink()
+            ):
+                return False
+        return path.is_dir()
+    except OSError:
+        return False
+
+
+def normalize_atlas_python_path(raw_path: str) -> Tuple[str, bool]:
+    """Normalize outer quotes/whitespace and resolve a non-reparse Python dir to dir\\python.exe."""
+    cleaned = _strip_outer_quotes(raw_path)
+    if not cleaned or not _is_safe_local_abs_path(cleaned):
+        return (cleaned, False)
+    p = Path(cleaned)
+    try:
+        if not _is_dir_reparse_safe(p):
+            return (cleaned, False)
+        py_exe = p / "python.exe"
+        validate_no_reparse_points(py_exe, "ATLAS 32-bit Python")
+        if py_exe.is_file():
+            return (str(py_exe), True)
+    except (OSError, ValueError):
+        return (cleaned, False)
+    return (cleaned, False)
+
+
+def validate_atlas_draft_inline(python32_path: str, dll_dir: str) -> Tuple[bool, str, str]:
+    """Validate draft ATLAS paths inline without spawning a worker or mutating S1 consent."""
+    norm_py, was_norm = normalize_atlas_python_path(python32_path)
+    norm_dir = _strip_outer_quotes(dll_dir)
+    if not norm_py and not norm_dir:
+        return (False, norm_py, "Select or Auto-Detect 32-bit Python and ATLAS V14 directory.")
+    if not norm_py:
+        return (False, norm_py, "32-bit Python (.exe) path is required.")
+    if not norm_dir:
+        return (False, norm_py, "ATLAS V14 folder path is required.")
+
+    if not _is_safe_local_abs_path(norm_py):
+        return (False, norm_py, "ATLAS 32-bit Python must be a local absolute path (no relative/UNC/device paths).")
+    if not _is_safe_local_abs_path(norm_dir):
+        return (False, norm_py, "ATLAS DLL directory must be a local absolute path (no relative/UNC/device paths).")
+
+    py_path = Path(norm_py)
+    dir_path = Path(norm_dir)
+    err = _precheck_inline_path(py_path, "ATLAS 32-bit Python")
+    if err:
+        return (False, norm_py, err)
+    err = _precheck_inline_path(dir_path, "ATLAS DLL directory")
+    if err:
+        return (False, norm_py, err)
+    err = _precheck_inline_path(dir_path / "AtleCont.dll", "AtleCont.dll")
+    if err:
+        return (False, norm_py, err)
+
+    try:
+        validate_atlas_paths(norm_py, norm_dir)
+    except ValueError as exc:
+        return (False, norm_py, str(exc))
+
+    msg = "Valid PE32 x86 Python & AtleCont.dll verified."
+    if was_norm:
+        msg += " (normalized directory to python.exe)"
+    return (True, norm_py, msg)
+
+
+def _norm_dedup_key(path_str: str) -> str:
+    return os.path.normcase(os.path.normpath(path_str))
+
+
+def detect_atlas_candidates(*, py_launcher_timeout: float = 2.0) -> Tuple[List[str], List[str]]:
+    """Discover PE32 x86 Python and ATLAS V14 candidates (read-only; never grants S1 trust)."""
+    if sys.platform != "win32":
+        return ([], [])
+
+    import winreg
+
+    create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    raw_py_candidates: List[Tuple[int, str]] = []
+    raw_dir_candidates: List[str] = []
+
+    def _expand_str(val: Any) -> str:
+        if not isinstance(val, str):
+            return ""
+        return _strip_outer_quotes(os.path.expandvars(val))
+
+    def _read_reg_python_keys(root_hive: Any, subkey: str, access_flags: int) -> None:
+        try:
+            with winreg.OpenKey(root_hive, subkey, 0, access_flags) as base_key:
+                idx = 0
+                while True:
+                    try:
+                        ver_name = winreg.EnumKey(base_key, idx)
+                    except OSError:
+                        break
+                    idx += 1
+                    is_32_hint = "-32" in ver_name.lower() or "wow6432node" in subkey.lower()
+                    rank = 1 if is_32_hint else 2
+                    install_sub = f"{subkey}\\{ver_name}\\InstallPath"
+                    try:
+                        with winreg.OpenKey(root_hive, install_sub, 0, access_flags) as ik:
+                            for val_name in ("ExecutablePath", ""):
+                                try:
+                                    val, _vtype = winreg.QueryValueEx(ik, val_name)
+                                except OSError:
+                                    continue
+                                expanded = _expand_str(val)
+                                if not expanded:
+                                    continue
+                                if val_name == "":
+                                    cand = str(Path(expanded) / "python.exe")
+                                else:
+                                    cand = expanded
+                                raw_py_candidates.append((rank, cand))
+                    except OSError:
+                        continue
+        except OSError:
+            return
+
+    wow32 = getattr(winreg, "KEY_WOW64_32KEY", 0)
+    read_flag = winreg.KEY_READ
+
+    # 1. Read-only registry lookup for 32-bit Python (first, zero subprocess spawn).
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for subkey in (
+            r"SOFTWARE\Python\PythonCore",
+            r"SOFTWARE\WOW6432Node\Python\PythonCore",
+        ):
+            _read_reg_python_keys(hive, subkey, read_flag)
+            if wow32:
+                _read_reg_python_keys(hive, subkey, read_flag | wow32)
+
+    # 2. Standard local filesystem locations with pre-descent root-first reparse validation.
+    local_app = _expand_str(os.environ.get("LOCALAPPDATA", ""))
+    std_py_globs: List[Tuple[Path, str]] = []
+    if local_app:
+        std_py_globs.append((Path(local_app) / "Python", "pythoncore-*-32"))
+        std_py_globs.append((Path(local_app) / "Programs" / "Python", "Python3*-32"))
+    std_py_globs.append((Path("C:\\"), "Python3*-32"))
+    std_py_globs.append((Path("C:\\Program Files (x86)"), "Python3*"))
+    for base_dir, pattern in std_py_globs:
+        if not _is_dir_reparse_safe(base_dir):
+            continue
+        try:
+            for child in sorted(base_dir.glob(pattern)):
+                if _is_dir_reparse_safe(child):
+                    raw_py_candidates.append((1 if "-32" in child.name.lower() else 2, str(child / "python.exe")))
+        except OSError:
+            continue
+
+    # 3. Verified absolute non-reparse Python Launcher ONLY (never bare "py").
+    sys_root = _expand_str(os.environ.get("SystemRoot", ""))
+    launcher_paths: List[Path] = []
+    if sys_root:
+        launcher_paths.append(Path(sys_root) / "py.exe")
+    if local_app:
+        launcher_paths.append(Path(local_app) / "Programs" / "Python" / "Launcher" / "py.exe")
+    for launcher in launcher_paths:
+        launcher_str = str(launcher)
+        if not _is_safe_local_abs_path(launcher_str):
+            continue
+        try:
+            validate_no_reparse_points(launcher, "Python Launcher")
+            if not launcher.is_file():
+                continue
+        except (OSError, ValueError):
+            continue
+        try:
+            proc = subprocess.run(
+                [launcher_str, "-0p"],
+                shell=False,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=max(0.5, float(py_launcher_timeout)),
+                creationflags=create_no_window,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if proc.returncode != 0 or not proc.stdout:
+            continue
+        for line in proc.stdout.splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            parts = stripped.split(None, 1)
+            if len(parts) < 2:
+                continue
+            tag, path_part = parts[0], _strip_outer_quotes(parts[1])
+            if not path_part:
+                continue
+            rank = 0 if ("*" in tag and "-32" in tag) else (0 if "-32" in tag else (1 if "*" in tag else 2))
+            raw_py_candidates.append((rank, path_part))
+
+    # Validate and deduplicate 32-bit Python candidates (PE32 x86 + CUI + non-reparse).
+    valid_py: List[str] = []
+    seen_py = set()
+    for _rank, cand in sorted(raw_py_candidates, key=lambda item: (item[0], item[1].lower())):
+        if not _is_safe_local_abs_path(cand):
+            continue
+        key = _norm_dedup_key(cand)
+        if key in seen_py:
+            continue
+        try:
+            p = validate_no_reparse_points(Path(cand), "ATLAS 32-bit Python")
+            if not p.is_file():
+                continue
+            inspect_pe32_x86(p, expect_dll=False, require_cui=True)
+        except (OSError, ValueError):
+            continue
+        seen_py.add(key)
+        valid_py.append(str(p))
+
+    # 4. Read-only registry lookup for ATLAS V14 directory.
+    def _read_reg_atlas_path(root_hive: Any, subkey: str, access_flags: int) -> None:
+        try:
+            with winreg.OpenKey(root_hive, subkey, 0, access_flags) as key:
+                for val_name in ("InstallLocation", "InstallDir", "Path", ""):
+                    try:
+                        val, _vtype = winreg.QueryValueEx(key, val_name)
+                    except OSError:
+                        continue
+                    expanded = _expand_str(val)
+                    if expanded:
+                        raw_dir_candidates.append(expanded)
+        except OSError:
+            return
+
+    def _read_reg_uninstall_atlas(root_hive: Any, subkey: str, access_flags: int) -> None:
+        try:
+            with winreg.OpenKey(root_hive, subkey, 0, access_flags) as base_key:
+                idx = 0
+                while True:
+                    try:
+                        entry_name = winreg.EnumKey(base_key, idx)
+                    except OSError:
+                        break
+                    idx += 1
+                    try:
+                        with winreg.OpenKey(base_key, entry_name, 0, access_flags) as ek:
+                            try:
+                                disp, _ = winreg.QueryValueEx(ek, "DisplayName")
+                            except OSError:
+                                disp = ""
+                            disp_s = str(disp or "").upper()
+                            if "ATLAS" not in disp_s and "ATLAS" not in entry_name.upper():
+                                continue
+                            if "V14" not in disp_s and "V14" not in entry_name.upper():
+                                continue
+                            try:
+                                loc, _ = winreg.QueryValueEx(ek, "InstallLocation")
+                            except OSError:
+                                continue
+                            expanded = _expand_str(loc)
+                            if expanded:
+                                raw_dir_candidates.append(expanded)
+                    except OSError:
+                        continue
+        except OSError:
+            return
+
+    for hive, subkey in (
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\FUJITSU\ATLAS\V14"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\FUJITSU\ATLAS\V14"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\FUJITSU\ATLAS\V14"),
+    ):
+        _read_reg_atlas_path(hive, subkey, read_flag)
+        if wow32:
+            _read_reg_atlas_path(hive, subkey, read_flag | wow32)
+
+    for hive, subkey in (
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ):
+        _read_reg_uninstall_atlas(hive, subkey, read_flag)
+        if wow32:
+            _read_reg_uninstall_atlas(hive, subkey, read_flag | wow32)
+
+    # 5. Standard ATLAS V14 directories.
+    pf86 = _expand_str(os.environ.get("ProgramFiles(x86)", ""))
+    pf = _expand_str(os.environ.get("ProgramFiles", ""))
+    for cand in (
+        str(Path(pf86) / "ATLAS V14") if pf86 else "",
+        str(Path(pf) / "ATLAS V14") if pf else "",
+        r"C:\Program Files (x86)\ATLAS V14",
+        r"C:\Program Files\ATLAS V14",
+        r"D:\ATLAS V14",
+    ):
+        if cand:
+            raw_dir_candidates.append(cand)
+
+    # Validate and deduplicate ATLAS V14 directories (non-reparse dir + AtleCont.dll PE32 x86 DLL).
+    valid_dirs: List[str] = []
+    seen_dirs = set()
+    for cand in raw_dir_candidates:
+        if not _is_safe_local_abs_path(cand):
+            continue
+        key = _norm_dedup_key(cand)
+        if key in seen_dirs:
+            continue
+        try:
+            d = validate_no_reparse_points(Path(cand), "ATLAS DLL directory")
+            if not d.is_dir():
+                continue
+            dll_path = validate_no_reparse_points(d / "AtleCont.dll", "AtleCont.dll")
+            if not dll_path.is_file():
+                continue
+            inspect_pe32_x86(dll_path, expect_dll=True, require_cui=False)
+        except (OSError, ValueError):
+            continue
+        seen_dirs.add(key)
+        valid_dirs.append(str(d))
+
+    return (valid_py, valid_dirs)

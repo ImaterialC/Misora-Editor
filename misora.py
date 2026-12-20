@@ -14993,9 +14993,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     latest_applied = True
                     # Report all enabled categories before legacy Import receives game only.
                     if snapshot is not None:
+                        total_fail = snapshot.total_failure_count() if hasattr(snapshot, "total_failure_count") else 0
+                        n_warn = snapshot.decode_warning_count() if hasattr(snapshot, "decode_warning_count") else 0
                         logger = vars(self).get("logger") if hasattr(self, "__dict__") else getattr(self, "logger", None)
                         if logger is not None:
-                            total_fail = snapshot.total_failure_count() if hasattr(snapshot, "total_failure_count") else 0
                             if not snapshot.complete or total_fail > 0:
                                 logger.warning(
                                     "XUAT Index",
@@ -15003,6 +15004,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                                 )
                                 for diag_line in snapshot.diagnostic_lines(max_items=20):
                                     logger.warning("XUAT Index", f"  {diag_line}")
+                            if n_warn > 0:
+                                logger.warning(
+                                    "XUAT Index",
+                                    f"XUAT scan skipped {n_warn} corrupt file(s); healthy files remain active (missing entries may fall back to external MTL).",
+                                )
+                                if hasattr(snapshot, "warning_diagnostic_lines"):
+                                    for warn_line in snapshot.warning_diagnostic_lines(max_items=20):
+                                        logger.warning("XUAT Index", f"  {warn_line}")
                             excluded_rows = [
                                 (cat_name, ex_path)
                                 for cat_name, idx in snapshot.enabled.items()
@@ -15016,7 +15025,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                                 )
                         if mgr is not None:
                             if snapshot.complete:
-                                mgr.complete("reload_xuat", seq, snapshot.summary())
+                                if n_warn > 0:
+                                    first_warn = snapshot.first_warning_summary() if hasattr(snapshot, "first_warning_summary") else ""
+                                    warn_msg = f"{snapshot.summary()} — {first_warn}" if first_warn else snapshot.summary()
+                                    mgr.complete("reload_xuat", seq, warn_msg)
+                                else:
+                                    mgr.complete("reload_xuat", seq, snapshot.summary())
                             else:
                                 first_diag = snapshot.first_failure_summary() if hasattr(snapshot, "first_failure_summary") else ""
                                 fail_msg = f"{snapshot.summary()} — {first_diag}" if first_diag else snapshot.summary()
