@@ -323,8 +323,34 @@ class IntegrityReport:
 
 
 @dataclass(frozen=True)
+class CastBriefingItem:
+    """Compact immutable character profile for active speakers and referenced cast."""
+
+    entity_id: int
+    jp: str
+    en: str
+    pronoun: Optional[str] = None
+    number: str = "singular"
+    self_ref_style: str = "first_person"
+    has_explicit_self_ref_style: bool = False
+    avoid: Tuple[str, ...] = ()
+    notes: str = ""
+    role: str = "referenced"  # "speaker" | "referenced"
+    occurrences: int = 1
+
+
+@dataclass(frozen=True)
+class WithheldSpeakerNote:
+    """Diagnostic record for a speaker whose identity or voice was intentionally withheld."""
+
+    speaker_label: str
+    reason: str
+    entity_id: Optional[int] = None
+
+
+@dataclass(frozen=True)
 class PromptBuildResult:
-    """Bounded micro-prompt text with visible omission accounting."""
+    """Bounded micro-prompt text with visible per-tier omission accounting."""
 
     text: str
     included_hints: int = 0
@@ -332,3 +358,7 @@ class PromptBuildResult:
     included_voices: int = 0
     omitted_voices: int = 0
     truncated: bool = False
+    included_cast: int = 0
+    omitted_cast: int = 0
+    resolved_speaker_ids: Tuple[int, ...] = ()
+    withheld_speakers: Tuple[WithheldSpeakerNote, ...] = ()

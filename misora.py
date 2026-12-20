@@ -141,7 +141,41 @@ try:
     )
     from misora.core.continuation_box import (
         insert_continuation_box,
+        is_continuation_record,
         scan_continuation_hazards,
+    )
+    from misora.core.glossary_plugin import (
+        GlossaryConfig,
+        GlossaryEngine,
+        GlossaryError,
+        GlossarySessionStore,
+        ExportTarget,
+        LiveTargetSnapshot,
+        build_export_generation,
+        build_glossary_micro_prompt,
+        compute_source_signature,
+        compute_text_sha256,
+        format_xu003_summary,
+        has_glossary_envelope,
+        load_glossary_file,
+        parse_canonical_sparse_csif,
+        resolve_referent_evidence,
+        resolve_speaker_evidence,
+        scan_plain_text_xu003,
+        scan_story_doc_xu003,
+        scan_xuat_batch_targets_xu003,
+        scan_xu003_text,
+        verify_and_restore_response,
+    )
+    from misora.core.glossary_plugin.models import (
+        MAX_CANDIDATES_PER_OPERATION,
+        MAX_WORK_CHAR_INSPECTIONS,
+    )
+    from misora.core.story_glossary import (
+        MULTISEGMENT_POLICY_FLAT_FIRST,
+        build_live_target_snapshots,
+        prepare_story_glossary_export,
+        stage_glossary_candidates,
     )
     from misora.core.mtl_engine import _call_with_supported_kwargs
     from misora.core.mecab import MecabConfig, MecabRuntime
@@ -230,6 +264,12 @@ except ImportError:
     from core.glossary_plugin.models import (
         MAX_CANDIDATES_PER_OPERATION,
         MAX_WORK_CHAR_INSPECTIONS,
+    )
+    from core.story_glossary import (
+        MULTISEGMENT_POLICY_FLAT_FIRST,
+        build_live_target_snapshots,
+        prepare_story_glossary_export,
+        stage_glossary_candidates,
     )
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
@@ -13596,27 +13636,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return False
 
     def _build_live_glossary_snapshots(self, doc: Any) -> Dict[int, LiveTargetSnapshot]:
-        snapshots: Dict[int, LiveTargetSnapshot] = {}
         if doc is None or not getattr(doc, "boxes", None):
-            return snapshots
-        for idx, box in enumerate(doc.boxes):
-            uid = _get_box_uid(box)
-            if uid is None:
-                continue
-            segs = getattr(box, "segs", ()) or ()
-            seg_sig = (len(segs), tuple(int(s.record.cmd_id) for s in segs))
-            is_cont = any(is_continuation_record(s.record) for s in segs if getattr(s, "record", None) is not None)
-            snapshots[uid] = LiveTargetSnapshot(
-                sparse_address=idx + 1,
-                primary_record_uid=uid,
-                current_clean_text=box.clean_text,
-                current_speaker=box.speaker,
-                current_kind=box.kind,
-                segment_signature=seg_sig,
-                is_locked=bool(self.is_box_locked(idx)),
-                is_continuation=is_cont,
-            )
-        return snapshots
+            return {}
+        locked_indices = {i for i in range(len(doc.boxes)) if self.is_box_locked(i)}
+        return build_live_target_snapshots(doc, locked_indices=locked_indices)
 
     def on_copy_ordinary_script(self) -> None:
         """Export active story in ordinary CSIF format with active AI Prompt preset header."""
@@ -13756,43 +13779,30 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._glossary_last_error = ""
         self._refresh_glossary_ui_surfaces()
 
-        # Partition boxes into eligible vs excluded by reason
-        eligible_items: List[Tuple[int, Any, int]] = []
+        # Quick pre-check for zero eligible targets so users get the ordinary-copy fallback prompt
+        locked_indices: Set[int] = set()
         excluded_locked = 0
         excluded_continuation = 0
-        excluded_multiseg = 0
-        seen_uids: Set[int] = set()
+        has_eligible = False
 
         for idx, box in enumerate(doc.boxes):
             segs = getattr(box, "segs", ()) or ()
             if self.is_box_locked(idx):
+                locked_indices.add(idx)
                 excluded_locked += 1
                 continue
             if any(is_continuation_record(s.record) for s in segs if getattr(s, "record", None) is not None):
                 excluded_continuation += 1
                 continue
-            if len(segs) != 1:
-                excluded_multiseg += 1
-                continue
-            uid = _get_box_uid(box)
-            if uid is None or uid in seen_uids:
-                messagebox.showerror(
-                    "Unsafe Glossary Target",
-                    f"Box #{idx + 1} has a missing or ambiguous record UID; Glossary export aborted.",
-                    parent=self,
-                )
-                return
-            seen_uids.add(uid)
-            eligible_items.append((idx, box, uid))
+            has_eligible = True
 
         excluded_summary = (
-            f"Excluded: {excluded_locked} locked, {excluded_continuation} continuation, "
-            f"{excluded_multiseg} multi-segment."
+            f"Excluded: {excluded_locked} locked, {excluded_continuation} continuation."
         )
-        if not eligible_items:
+        if not has_eligible:
             if messagebox.askyesno(
                 "No Eligible Glossary Targets",
-                f"No eligible single-segment unlocked dialogue boxes were found.\n{excluded_summary}\n\n"
+                f"No eligible unlocked dialogue boxes were found.\n{excluded_summary}\n\n"
                 "Copy ordinary unmasked CSIF instead?",
                 parent=self,
             ):
@@ -13803,75 +13813,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     MisoraApp.on_copy_ordinary_script(self)
             return
 
-        engine = GlossaryEngine(catalogue)
-        work_remaining = MAX_WORK_CHAR_INSPECTIONS
-        total_candidates = 0
-        export_targets: List[ExportTarget] = []
-        masked_body_by_idx: Dict[int, str] = {}
-        all_ledger_items: List[Any] = []
-        all_unmasked_terms: List[Any] = []
-        all_stutters: List[Any] = []
-        all_speakers: List[Any] = []
+        if ai_panel is not None and callable(getattr(ai_panel, "get_current_prompt_text", None)):
+            header_text = ai_panel.get_current_prompt_text()
+        else:
+            header_text = get_active_preset_text(_safe_host_attr(self, "_ai_prompt_presets", None))
 
         try:
-            for idx, box, uid in eligible_items:
-                clean_text = box.clean_text
-                is_narr = (box.kind == "tag" or not box.speaker.strip())
-                sp_ev = resolve_speaker_evidence(
-                    catalogue,
-                    speaker_label=box.speaker,
-                    is_narration=is_narr,
-                )
-                ref_ev = resolve_referent_evidence(authority="none")
-                sub = engine.substitute(
-                    clean_text,
-                    context="dialogue",
-                    referent_evidence=ref_ev,
-                    work_budget_remaining=work_remaining,
-                )
-                work_remaining -= sub.work_units
-                total_candidates += len(sub.ledger) + len(sub.active_unmasked_terms)
-                if total_candidates > MAX_CANDIDATES_PER_OPERATION:
-                    raise GlossaryError(
-                        f"Total candidate count ({total_candidates}) exceeds operation limit ({MAX_CANDIDATES_PER_OPERATION})."
-                    )
-
-                if is_narr:
-                    norm_hdr = "_"
-                else:
-                    sp_norm = PLAYER_PLACEHOLDER_RE.sub("{playername}", box.speaker)
-                    norm_hdr = sanitize_speaker(sp_norm) or "_"
-
-                segs = getattr(box, "segs", ()) or ()
-                seg_sig = (len(segs), tuple(int(s.record.cmd_id) for s in segs))
-                prot_sig = compute_source_signature(clean_text)
-
-                target = ExportTarget(
-                    sparse_address=idx + 1,
-                    primary_record_uid=uid,
-                    source_sha256=compute_text_sha256(clean_text),
-                    original_clean_text=clean_text,
-                    normalized_header=norm_hdr,
-                    original_speaker=box.speaker,
-                    kind=box.kind,
-                    segment_signature=seg_sig,
-                    eligibility="eligible",
-                    speaker_evidence=sp_ev,
-                    referent_evidence=ref_ev,
-                    masked_text=sub.masked_jp,
-                    occurrence_ledger=sub.ledger,
-                    active_unmasked_terms=sub.active_unmasked_terms,
-                    stutter_skips=sub.stutter_skips,
-                    protected_signature=prot_sig,
-                    ambiguous_abstentions=sub.ambiguous_abstentions,
-                )
-                export_targets.append(target)
-                masked_body_by_idx[idx] = sub.masked_jp
-                all_ledger_items.extend(sub.ledger)
-                all_unmasked_terms.extend(sub.active_unmasked_terms)
-                all_stutters.extend(sub.stutter_skips)
-                all_speakers.append(sp_ev)
-
             if not _safe_host_attr(self, "_active_doc_lifetime_id", ""):
                 self._active_doc_lifetime_id = self._new_doc_lifetime_id()
                 cur_fp = _safe_host_attr(self, "current_file_path", None)
@@ -13883,12 +13830,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         open_docs[ok_key]["glossary_lifetime_id"] = self._active_doc_lifetime_id
 
             doc_lifetime_id = self._active_doc_lifetime_id
-            gen = build_export_generation(
+            plan = prepare_story_glossary_export(
+                doc,
+                catalogue,
                 document_lifetime_id=doc_lifetime_id,
                 configuration_epoch=store.configuration_epoch,
-                catalogue=catalogue,
-                targets=export_targets,
+                locked_indices=locked_indices,
+                allow_multisegment=True,
+                header_text=header_text,
             )
+            gen = plan.generation
+            micro = plan.prompt_result
+            export_targets = gen.exported_targets
             # Check aggregate session payload budget BEFORE clipboard publication
             projected = store.total_retained_bytes(
                 replacing_doc_id=doc_lifetime_id,
@@ -13898,55 +13851,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 raise GlossaryError(
                     f"Session payload budget exceeded ({projected} > {store._max_payload_bytes} bytes)."
                 )
-
-            eligible_indices = [idx for idx, _b, _u in eligible_items]
-            sparse_csif = serialize(
-                doc,
-                scope="dialogue",
-                box_indices=eligible_indices,
-                include_metadata=False,
-                explicit_sparse=True,
-                body_overrides=masked_body_by_idx,
-            )
-            # Round-trip preflight through existing CSIF parser AND canonical sparse parser
-            rt_parsed = parse(sparse_csif, format="csif")
-            rt_canonical = parse_canonical_sparse_csif(sparse_csif)
-            if not rt_parsed.is_sparse or len(rt_parsed.blocks) != len(export_targets) or len(rt_canonical) != len(export_targets):
-                raise GlossaryError("CSIF sparse round-trip preflight failed block-count check.")
-            for blk_p, blk_c, tgt in zip(rt_parsed.blocks, rt_canonical, export_targets):
-                if (
-                    blk_p.index != tgt.sparse_address
-                    or blk_c.sparse_address != tgt.sparse_address
-                    or blk_c.normalized_header != tgt.normalized_header
-                    or blk_p.text != tgt.masked_text
-                    or blk_c.text != tgt.masked_text
-                ):
-                    raise GlossaryError(
-                        f"CSIF round-trip preflight mismatch at Box #{tgt.sparse_address}."
-                    )
         except Exception as exc:
             self.logger.error("Glossary", f"Glossary export aborted: {exc}")
             messagebox.showerror("Glossary Copy Failed", f"Cannot export Glossary prompt:\n\n{exc}", parent=self)
             return
 
-        if ai_panel is not None and callable(getattr(ai_panel, "get_current_prompt_text", None)):
-            header_text = ai_panel.get_current_prompt_text()
-        else:
-            header_text = get_active_preset_text(_safe_host_attr(self, "_ai_prompt_presets", None))
-
-        micro = build_glossary_micro_prompt(
-            catalogue,
-            nonce=gen.generation_nonce,
-            ledger_items=all_ledger_items,
-            active_unmasked_terms=all_unmasked_terms,
-            stutter_skips=all_stutters,
-            authorized_speakers=all_speakers,
-        )
-        envelope_payload = f"GLOSS-SESSION: {gen.generation_nonce}\n{sparse_csif}"
-        if isinstance(header_text, str) and header_text.strip():
-            full_payload = f"{header_text.rstrip()}\n\n{micro.text}\n\n{envelope_payload}"
-        else:
-            full_payload = f"{micro.text}\n\n{envelope_payload}"
+        full_payload = plan.full_payload
 
         # Publish to clipboard: require explicit Boolean True (never mocked None)
         clip_res = self.safe_clipboard_set(full_payload)
@@ -13999,9 +13909,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             messagebox.showerror("Glossary Session Error", f"Could not publish glossary session:\n{exc}", parent=self)
             return
 
-        omitted_total = micro.omitted_hints + micro.omitted_voices
-        omit_note = f", omitted {omitted_total} optional hint(s)" if omitted_total else ""
-        msg = f"Copied Glossary prompt ({len(export_targets)} box(es), {excluded_summary}{omit_note})"
+        omitted_total = micro.omitted_hints + micro.omitted_voices + micro.omitted_cast
+        omit_note = f", omitted {omitted_total} optional item(s)" if omitted_total else ""
+        brief_note = f"voices={micro.included_voices}, cast={micro.included_cast}, hints={micro.included_hints}"
+        ms_note = (
+            f", {plan.multisegment_count} multi-seg ({MULTISEGMENT_POLICY_FLAT_FIRST}: text placed in first nonblank segment)"
+            if plan.multisegment_count
+            else ""
+        )
+        msg = f"Copied Glossary prompt ({len(export_targets)} box(es), {brief_note}{ms_note}, {excluded_summary}{omit_note})"
         self.show_toast(f"📋 {msg}")
         lbl_status = _safe_host_attr(self, "lbl_status", None)
         if lbl_status is not None:
@@ -14210,62 +14126,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         hook = _safe_host_attr(self, "_glossary_test_hook", None)
 
         try:
-            # Stage all mutations on a private StoryDocument copy
-            staged_doc = StoryDocument(copy.deepcopy(doc.records))
-            staged_doc.removed_records = set(doc.removed_records)
-            staged_doc._rebuild_boxes()
-            if len(staged_doc.boxes) != len(doc.boxes):
-                raise RuntimeError("Staged StoryDocument box projection mismatch.")
-
-            pre_meta = doc.get_metadata()
-            pre_box_snapshots = [
-                (
-                    _get_box_uid(b),
-                    b.kind,
-                    b.speaker,
-                    len(b.segs),
-                    b.clean_text,
-                )
-                for b in doc.boxes
-            ]
-
-            changed_by_uid = {c.primary_record_uid: c for c in vres.changed_candidates}
-            committed_uids: Set[int] = set()
-
-            for c_idx, cand in enumerate(vres.changed_candidates):
-                # Strict UID resolution (no positional fallback)
-                matched_idx = None
-                for b_idx, box in enumerate(staged_doc.boxes):
-                    if _get_box_uid(box) == cand.primary_record_uid:
-                        matched_idx = b_idx
-                        break
-                if matched_idx is None or matched_idx + 1 != cand.sparse_address:
-                    raise RuntimeError(
-                        f"Strict UID resolution failed for Box #{cand.sparse_address} (uid={cand.primary_record_uid})."
-                    )
-                t_box = staged_doc.boxes[matched_idx]
-                if len(t_box.segs) != 1:
-                    raise RuntimeError(f"Target Box #{cand.sparse_address} is no longer single-segment.")
-                if self.is_box_locked(matched_idx):
-                    raise RuntimeError(f"Target Box #{cand.sparse_address} is locked.")
-                staged_doc.inject_box(matched_idx, new_speaker=None, new_text=cand.wrapped_text)
-                committed_uids.add(cand.primary_record_uid)
-                if callable(hook):
-                    hook("after_target_mutate", c_idx, cand, staged_doc)
-
-            # Verify post-stage structural invariants
-            if len(staged_doc.boxes) != len(pre_box_snapshots):
-                raise RuntimeError("Glossary apply altered dialogue box count.")
-            if staged_doc.get_metadata() != pre_meta:
-                raise RuntimeError("Glossary apply unexpectedly altered Box 0 metadata.")
-
-            for idx, (pre_uid, pre_kind, pre_spk, pre_segs, pre_txt) in enumerate(pre_box_snapshots):
-                post_b = staged_doc.boxes[idx]
-                post_uid = _get_box_uid(post_b)
-                if post_uid != pre_uid or post_b.kind != pre_kind or post_b.speaker != pre_spk or len(post_b.segs) != pre_segs:
-                    raise RuntimeError(f"Box #{idx + 1} identity/kind/speaker/segment structure changed unexpectedly.")
-                if pre_uid not in changed_by_uid and post_b.clean_text != pre_txt:
-                    raise RuntimeError(f"Untargeted Box #{idx + 1} was mutated during staged apply.")
+            # Stage all mutations on a private StoryDocument copy via shared bridge
+            locked_indices = {i for i in range(len(doc.boxes)) if self.is_box_locked(i)}
+            after_hook = (
+                (lambda c_idx, cand, sdoc: hook("after_target_mutate", c_idx, cand, sdoc))
+                if callable(hook)
+                else None
+            )
+            staged_doc, committed_uids = stage_glossary_candidates(
+                doc,
+                vres.changed_candidates,
+                locked_indices=locked_indices,
+                allow_multisegment=True,
+                after_target_hook=after_hook,
+            )
 
             new_records = copy.deepcopy(staged_doc.records)
             new_removed = set(staged_doc.removed_records)
