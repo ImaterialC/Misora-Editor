@@ -156,6 +156,7 @@ jobs:
             tests.test_pa05a_headless_contract \
             tests.test_pa05b_headless_contract \
             tests.test_mecab_ruby_headless_contract \
+            tests.test_glossary_v3_dynamic_prompt_contract \
             tests.test_glossary_v3_headless_contract
 
       - name: Step E — post-run zero-bytecode assertion
