@@ -8,27 +8,42 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
+import struct
 import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import zipfile
 
+from core.glossary_plugin.models import MAX_AGGREGATE_RESPONSE_BYTES
 from core.story_batch.models import (
     BATCH_MANIFEST_SCHEMA_VERSION,
     MULTISEGMENT_POLICY,
     WORKPACK_SCHEMA_VERSION,
+    StoryBatchError,
     make_bundle_slug,
 )
 from core.story_workflow import (
     _all_dialogue_masked_unchanged,
+    _build_prompt_zip,
     _episode_header,
+    _import_responses,
+    _infer_web_repo,
+    _inspect_pack,
     _install,
     _latest_manifest,
+    _manifest,
+    _publish_web_prompts,
+    _read_response_zip,
+    _read_web_responses,
     _record_install,
+    _resolve_zip_out,
     _run_episodes,
     _send,
+    _validate_web_repo,
     main,
     scan,
 )
@@ -570,6 +585,264 @@ class StoryWorkflowContract(unittest.TestCase):
             text = (REPO_ROOT / name).read_text(encoding="utf-8").casefold()
             for token in forbidden:
                 self.assertNotIn(token, text, f"{name} contains forbidden path token {token!r}")
+
+    def test_prompt_zip_is_leak_free_and_zip_out_validated(self) -> None:
+        pack = _write_workpack(self.work, "0000005", part_count=1, present_parts=0, write_prompt_files=True)
+        _, _, parts = _inspect_pack(pack)
+        out_zip = self.work / "zips" / "0000005.prompts.zip"
+        with patch("sys.stdout", io.StringIO()):
+            _build_prompt_zip([("0000005", parts)], out_zip)
+        with zipfile.ZipFile(out_zip, "r") as zf:
+            self.assertEqual(sorted(zf.namelist()), ["0000005/part_001.prompt.md", "INSTRUCTIONS.txt"])
+            instructions = zf.read("INSTRUCTIONS.txt").decode("utf-8")
+            self.assertNotIn(str(self.root), instructions)
+            self.assertNotIn(str(self.work), instructions)
+            self.assertIn("0000005/part_001.prompt.md", instructions)
+            self.assertIn("0000005/responses/part_001.response.txt", instructions)
+
+        protected = ((self.cdn, "cdn-root"), (self.repo, "translation-root"))
+        with self.assertRaisesRegex(ValueError, r"\.zip"):
+            _resolve_zip_out(self.work, ["0000005"], self.root / "bad.txt", protected)
+        dir_zip = self.root / "dir.zip"
+        dir_zip.mkdir()
+        with self.assertRaisesRegex(ValueError, "directory"):
+            _resolve_zip_out(self.work, ["0000005"], dir_zip, protected)
+        with self.assertRaisesRegex(ValueError, "overlaps cdn-root"):
+            _resolve_zip_out(self.work, ["0000005"], self.cdn / "out.zip", protected)
+        with self.assertRaisesRegex(ValueError, "overlaps translation-root"):
+            _resolve_zip_out(self.work, ["0000005"], self.repo / "out.zip", protected)
+        with self.assertRaisesRegex(ValueError, "inside episode workpack 0000005"):
+            _resolve_zip_out(self.work, ["0000005"], self.work / "0000005" / "out.zip", protected)
+
+    def test_read_response_zip_rejects_unsafe_duplicate_extra_encrypted_and_oversized(self) -> None:
+        expected = {"0000005/responses/part_001.response.txt": ("0000005", 1)}
+
+        def make_zip(path: Path, entries: list[tuple[zipfile.ZipInfo, bytes]]) -> Path:
+            with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for info, data in entries:
+                    zf.writestr(info, data)
+            return path
+
+        # Traversal, backslash, and absolute paths.
+        for bad_name in (
+            "../0000005/responses/part_001.response.txt",
+            "/0000005/responses/part_001.response.txt",
+        ):
+            zp = make_zip(self.root / "bad_path.zip", [(zipfile.ZipInfo(bad_name), b"x")])
+            with self.assertRaises(ValueError, msg=bad_name):
+                _read_response_zip(zp, expected)
+        bs_zip = make_zip(
+            self.root / "backslash.zip",
+            [(zipfile.ZipInfo("0000005/responses/part_001.response.txt"), b"x")],
+        )
+        bs_raw = bs_zip.read_bytes().replace(
+            b"0000005/responses/part_001.response.txt",
+            b"0000005\\responses\\part_001.response.txt",
+        )
+        bs_zip.write_bytes(bs_raw)
+        with self.assertRaises(ValueError, msg="backslash"):
+            _read_response_zip(bs_zip, expected)
+
+        # Unix symlink entry.
+        sym = zipfile.ZipInfo("0000005/responses/part_001.response.txt")
+        sym.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zp = make_zip(self.root / "sym.zip", [(sym, b"/etc/passwd")])
+        with self.assertRaisesRegex(ValueError, "Symlink"):
+            _read_response_zip(zp, expected)
+
+        # Duplicate central-directory entry.
+        zp = make_zip(self.root / "dup.zip", [
+            (zipfile.ZipInfo("0000005/responses/part_001.response.txt"), b"a"),
+            (zipfile.ZipInfo("0000005/responses/part_001.response.txt"), b"b"),
+        ])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            _read_response_zip(zp, expected)
+
+        # Unexpected file and unexpected directory.
+        zp = make_zip(self.root / "extra.zip", [
+            (zipfile.ZipInfo("0000005/responses/part_001.response.txt"), b"ok"),
+            (zipfile.ZipInfo("0000005/manifest.json"), b"{}"),
+        ])
+        with self.assertRaisesRegex(ValueError, "Unexpected ZIP entry"):
+            _read_response_zip(zp, expected)
+        zp = make_zip(self.root / "extra_dir.zip", [(zipfile.ZipInfo("other/"), b"")])
+        with self.assertRaisesRegex(ValueError, "Unexpected ZIP directory"):
+            _read_response_zip(zp, expected)
+
+        # Non-empty directory entry.
+        zp = make_zip(self.root / "nonempty_dir.zip", [(zipfile.ZipInfo("0000005/"), b"payload")])
+        with self.assertRaisesRegex(ValueError, "Non-empty ZIP directory"):
+            _read_response_zip(zp, expected)
+
+        # Encrypted entry (flag_bits bit 0 set in local + central header).
+        enc = zipfile.ZipInfo("0000005/responses/part_001.response.txt")
+        enc.flag_bits = 0x1
+        zp_enc = self.root / "enc.zip"
+        with zipfile.ZipFile(zp_enc, "w") as zf:
+            zf.writestr(zipfile.ZipInfo("0000005/responses/part_001.response.txt"), b"ok")
+        raw = bytearray(zp_enc.read_bytes())
+        # Flip bit 0 in central directory general purpose bit flag (PK\x01\x02 + 8 bytes).
+        cd_pos = raw.index(b"PK\x01\x02")
+        flags = struct.unpack_from("<H", raw, cd_pos + 8)[0]
+        struct.pack_into("<H", raw, cd_pos + 8, flags | 0x1)
+        zp_enc.write_bytes(bytes(raw))
+        with self.assertRaisesRegex(ValueError, "Encrypted"):
+            _read_response_zip(zp_enc, expected)
+
+        # Header-oversized entry.
+        big_bytes = b"A" * (MAX_AGGREGATE_RESPONSE_BYTES + 1)
+        zp_big = make_zip(self.root / "big.zip", [
+            (zipfile.ZipInfo("0000005/responses/part_001.response.txt"), big_bytes),
+        ])
+        with self.assertRaisesRegex(ValueError, "exceeds"):
+            _read_response_zip(zp_big, expected)
+
+        # Spoofed-header streamed-oversized entry (deflated payload > limit, header lies as 1 byte).
+        zp_spoof = self.root / "spoof.zip"
+        with zipfile.ZipFile(zp_spoof, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("0000005/responses/part_001.response.txt", big_bytes)
+        raw_spoof = bytearray(zp_spoof.read_bytes())
+        lf_pos = raw_spoof.index(b"PK\x03\x04")
+        cd_pos = raw_spoof.index(b"PK\x01\x02")
+        struct.pack_into("<I", raw_spoof, lf_pos + 22, 1)
+        struct.pack_into("<I", raw_spoof, cd_pos + 24, 1)
+        zp_spoof.write_bytes(bytes(raw_spoof))
+        with self.assertRaisesRegex(ValueError, r"exceeds|Bad CRC-32"):
+            _read_response_zip(zp_spoof, expected)
+
+        # Incomplete multi-part ZIP leaves local workpack untouched.
+        pack = _write_workpack(self.work, "0000005", part_count=2, present_parts=0, write_prompt_files=True)
+        folder, bundle = _manifest(pack)
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            _import_responses("0000005", folder, bundle, {1: b"part1"}, "ZIP test.zip")
+        self.assertFalse((folder / "responses/part_001.response.txt").exists())
+        self.assertFalse((folder / "responses/part_002.response.txt").exists())
+
+    def test_web_bare_git_repo_lifecycle_and_guardrails(self) -> None:
+        def git(*args: str, cwd: Path) -> str:
+            proc = subprocess.run(
+                ["git", *args],
+                cwd=str(cwd),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            )
+            return proc.stdout.strip()
+
+        bare = self.root / "exchange.git"
+        bare.mkdir()
+        git("init", "--bare", "--initial-branch=main", cwd=bare)
+        clone = self.root / "web_clone"
+        git("clone", str(bare), str(clone), cwd=self.root)
+        git("config", "user.email", "test@example.invalid", cwd=clone)
+        git("config", "user.name", "Test User", cwd=clone)
+        git("checkout", "-b", "main", cwd=clone)
+        (clone / "README.md").write_text("exchange\n", encoding="utf-8")
+        git("add", "README.md", cwd=clone)
+        git("commit", "-m", "init", cwd=clone)
+        git("push", "-u", "origin", "main", cwd=clone)
+
+        self.assertEqual(_infer_web_repo("https://github.com/org/repo.git"), "org/repo")
+        self.assertEqual(_infer_web_repo("git@github.com:org/repo.git"), "org/repo")
+        self.assertIsNone(_infer_web_repo(str(bare)))
+
+        protected = ((self.cdn, "cdn-root"), (self.repo, "translation-root"), (self.work, "work-dir"))
+        web_dir, slug = _validate_web_repo(clone, "org/repo", protected)
+        self.assertEqual(slug, "org/repo")
+
+        # Publish prompts to Misora/<ID>/part_001.prompt.md on main.
+        pack = _write_workpack(self.work, "0000005", part_count=1, present_parts=0, write_prompt_files=True)
+        folder, bundle, parts = _inspect_pack(pack)
+        with patch("sys.stdout", io.StringIO()):
+            _publish_web_prompts(web_dir, slug, [("0000005", parts)])
+        first_commit = git("rev-parse", "main", cwd=bare)
+        self.assertTrue((web_dir / "Misora/0000005/part_001.prompt.md").is_file())
+
+        # Idempotent re-send produces no duplicate commit.
+        with patch("sys.stdout", io.StringIO()):
+            _publish_web_prompts(web_dir, slug, [("0000005", parts)])
+        self.assertEqual(git("rev-parse", "main", cwd=bare), first_commit)
+
+        # Remote prompt conflict rejection without overwriting.
+        (folder / "part_001.prompt.md").write_text("changed prompt", encoding="utf-8")
+        _, _, changed_parts = _inspect_pack(pack)
+        with self.assertRaisesRegex(ValueError, "different contents"):
+            _publish_web_prompts(web_dir, slug, [("0000005", changed_parts)])
+        self.assertEqual((web_dir / "Misora/0000005/part_001.prompt.md").read_text(encoding="utf-8"), "prompt")
+
+        # Missing/unexpected/oversized web responses.
+        with self.assertRaisesRegex(ValueError, "No Web responses found"):
+            _read_web_responses(web_dir, "0000005", bundle)
+        resp_dir = web_dir / "Misora/0000005/responses"
+        resp_dir.mkdir(parents=True)
+        (resp_dir / "extra.txt").write_text("bad", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "Unexpected file"):
+            _read_web_responses(web_dir, "0000005", bundle)
+        (resp_dir / "extra.txt").unlink()
+        (resp_dir / "part_001.response.txt").write_bytes(b"X" * (MAX_AGGREGATE_RESPONSE_BYTES + 1))
+        with self.assertRaisesRegex(StoryBatchError, "exceeds"):
+            _read_web_responses(web_dir, "0000005", bundle)
+        (resp_dir / "part_001.response.txt").unlink()
+
+        # Dirty worktree rejected.
+        dirty_file = web_dir / "dirty.tmp"
+        dirty_file.write_text("dirty", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "uncommitted changes"):
+            _validate_web_repo(clone, "org/repo", protected)
+        dirty_file.unlink()
+        resp_dir.rmdir()
+
+        # Non-main branch rejected.
+        git("checkout", "-b", "other", cwd=clone)
+        with self.assertRaisesRegex(ValueError, "branch 'main'"):
+            _validate_web_repo(clone, "org/repo", protected)
+        git("checkout", "main", cwd=clone)
+
+        # Overlapping --web-repo-dir rejected.
+        with self.assertRaisesRegex(ValueError, "overlaps"):
+            _validate_web_repo(clone, "org/repo", ((clone, "work-dir"),))
+
+        # Unreachable remote leaves local workpack reusable.
+        git("remote", "set-url", "origin", str(self.root / "does_not_exist.git"), cwd=clone)
+        with self.assertRaisesRegex(ValueError, "failed"):
+            _publish_web_prompts(web_dir, slug, [("0000005", parts)])
+        self.assertFalse((folder / "responses/part_001.response.txt").exists())
+
+        # scan stays strictly offline (zero git invocations even with MISORA_STORY_WEB_DIR set).
+        with (
+            patch.dict(os.environ, {"MISORA_STORY_WEB_DIR": str(clone)}),
+            patch("core.story_workflow._git", side_effect=AssertionError("scan must not call git")),
+        ):
+            rc = main([
+                "scan",
+                "--cdn-root", str(self.cdn),
+                "--translation-root", str(self.repo),
+                "--manifest", str(self.manifest),
+                "--summary",
+            ])
+        self.assertEqual(rc, 0)
+
+    def test_cli_route_flag_mutual_exclusion(self) -> None:
+        base = ["--cdn-root", str(self.cdn), "--translation-root", str(self.repo), "--work-dir", str(self.work)]
+        invalid_cases = [
+            ["scan", "--via", "local", *base],
+            ["scan", "--zip", "a.zip", *base],
+            ["scan", "--zip-out", "a.zip", *base],
+            ["send", "0000005", *base],
+            ["send", "0000005", "--via", "local", "--zip", "a.zip", *base],
+            ["send", "0000005", "--via", "local", "--zip-out", "a.zip", *base],
+            ["send", "0000005", "--via", "web", *base],
+            ["install", "0000005", "--via", "zip", *base],
+            ["install", "0000005", "--zip", "a.zip", "--via", "web", *base],
+            ["install", "0000005", "--zip-out", "a.zip", *base],
+            ["install", "0000005", "--via", "web", *base],
+        ]
+        with patch.dict(os.environ, {}, clear=True):
+            for argv in invalid_cases:
+                with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit, msg=argv) as ctx:
+                    main(argv)
+                self.assertEqual(ctx.exception.code, 2, argv)
 
 
 if __name__ == "__main__":

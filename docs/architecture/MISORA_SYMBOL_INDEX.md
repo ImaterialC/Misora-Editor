@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `95bc2caf24023f8e6cccbbf7349e4ee3b99f73f6`
+- Indexed Source Revision: `006f3ba68b793ee49a83a8376c3a3387ea62fb81`
 - Indexed Python files: 58
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -32,7 +32,7 @@
 | `core/security.py` | `7b6f7f7b6a0315104797b9e437679cb790265c940e87e4c7d9fafcac93e4e670` | 4 |
 | `core/story_ast.py` | `e1058c7b83cb454131b21168d82acf99e6c32fef5b11a4a0ac9f3ea20c25d729` | 44 |
 | `core/story_glossary.py` | `e0f4e4cc0c6d63e80b025fa6116835f8b4167dac1cec40a1c1c2b9f7e9d2663b` | 10 |
-| `core/story_workflow.py` | `63d9bc16e3c4d11da6bfe5bad1e1b1c4067d39b1f9a434184de68cb98b8606b7` | 19 |
+| `core/story_workflow.py` | `c052a1ecdc33449badb2966bea61b1264df7b6e15e5495f515d935d3c297d51d` | 34 |
 | `core/text_encoding.py` | `16f5fa9894ccdcd6fb3b95c43e8e6930b8c576f2cbcda94018fabf0ffaf38bf0` | 7 |
 | `core/undo_journal.py` | `3c5fc360399cf5e85a9746d2d5061c7759ffdc5f7e519c8e2aa8ba4298ca29a9` | 37 |
 | `core/word_wrap.py` | `00f1b172ed99078463a0e25ded03005598eda79a7213fa2f456cccf124be371a` | 15 |
@@ -303,25 +303,40 @@
 | Other / unclassified | `core/story_glossary.py` | 166 | function | `build_live_target_snapshots` | `doc: Optional[StoryDocument], *, locked_indices: Optional[Iterable[int]]=None` |
 | Other / unclassified | `core/story_glossary.py` | 209 | function | `prepare_story_glossary_export` | `doc: StoryDocument, catalogue: ImmutableCatalogue, *, document_lifetime_id: str, configuration_epoch: int, box_indices: Optional[Sequence[int]]=None, locked_indices: Optional[Iterable[int]]=None, allow_multisegment: bool=True, header_text: str='', generation_nonce: Optional[str]=None, max_prompt_chars: int=MAX_MICRO_PROMPT_CHARS, speaker_unit_ids: Optional[Mapping[int, int]]=None, verified_speaker_ids: Optional[Mapping[int, int]]=None, extra_ledger_items: Sequence[LedgerItem]=(), extra_unmasked_terms: Sequence[ActiveUnmaskedTerm]=(), extra_stutters: Sequence[StutterSkip]=(), include_metadata_directives: bool=False, metadata_fields: Sequence[str]=()` |
 | NGUI / CSIF | `core/story_glossary.py` | 482 | function | `stage_glossary_candidates` | `doc: StoryDocument, candidates: Sequence[Any], *, locked_indices: Optional[Iterable[int]]=None, allow_multisegment: bool=True, after_target_hook: Optional[Callable[[int, Any, StoryDocument], None]]=None` |
-| Other / unclassified | `core/story_workflow.py` | 34 | class | `Story` | `` |
-| Other / unclassified | `core/story_workflow.py` | 43 | class | `Inventory` | `` |
-| Other / unclassified | `core/story_workflow.py` | 49 | function | `_latest_manifest` | `cdn: Path` |
-| Other / unclassified | `core/story_workflow.py` | 60 | function | `_read` | `path: Path` |
-| Other / unclassified | `core/story_workflow.py` | 69 | function | `_global_ids` | `path: Path` |
-| Other / unclassified | `core/story_workflow.py` | 84 | function | `_completed` | `text: str, path: Path` |
-| Other / unclassified | `core/story_workflow.py` | 95 | function | `_files` | `directory: Path, pattern: re.Pattern[str]` |
-| Other / unclassified | `core/story_workflow.py` | 99 | function | `_manifest` | `pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 123 | function | `_progress` | `pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 131 | function | `scan` | `cdn_root: Path, translation_root: Path, *, manifest: Path \| None=None, work_dir: Path \| None=None` |
-| Other / unclassified | `core/story_workflow.py` | 174 | function | `_eligible` | `source: Path, repo: Path, target: Path` |
-| Other / unclassified | `core/story_workflow.py` | 194 | function | `_episode_header` | `source: Path` |
-| Other / unclassified | `core/story_workflow.py` | 214 | function | `_instructions` | `pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 241 | function | `_send` | `source: Path, repo: Path, target: Path, pack: Path` |
-| AST / serialization | `core/story_workflow.py` | 259 | function | `_record_install` | `index: Path, sid: str, marker: str` |
-| UI / Tk | `core/story_workflow.py` | 285 | function | `_all_dialogue_masked_unchanged` | `folder: Path, bundle: StoryWorkpackManifest, expected_dialogue_count: int` |
-| Other / unclassified | `core/story_workflow.py` | 343 | function | `_install` | `source: Path, repo: Path, target: Path, pack: Path, args: argparse.Namespace` |
-| Other / unclassified | `core/story_workflow.py` | 387 | function | `_run_episodes` | `args: argparse.Namespace` |
-| Other / unclassified | `core/story_workflow.py` | 416 | function | `main` | `argv: list[str] \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 47 | class | `Story` | `` |
+| Other / unclassified | `core/story_workflow.py` | 56 | class | `Inventory` | `` |
+| Other / unclassified | `core/story_workflow.py` | 62 | function | `_latest_manifest` | `cdn: Path` |
+| Other / unclassified | `core/story_workflow.py` | 73 | function | `_read` | `path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 82 | function | `_global_ids` | `path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 97 | function | `_completed` | `text: str, path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 108 | function | `_files` | `directory: Path, pattern: re.Pattern[str]` |
+| Other / unclassified | `core/story_workflow.py` | 112 | function | `_manifest` | `pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 136 | function | `_progress` | `pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 144 | function | `scan` | `cdn_root: Path, translation_root: Path, *, manifest: Path \| None=None, work_dir: Path \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 187 | function | `_eligible` | `source: Path, repo: Path, target: Path` |
+| Other / unclassified | `core/story_workflow.py` | 207 | function | `_episode_header` | `source: Path` |
+| Other / unclassified | `core/story_workflow.py` | 228 | class | `_PartInfo` | `` |
+| Other / unclassified | `core/story_workflow.py` | 237 | function | `_paths_overlap_resolved` | `path_a: Path, path_b: Path` |
+| Other / unclassified | `core/story_workflow.py` | 243 | function | `_inspect_pack` | `pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 268 | function | `_instructions` | `pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 282 | function | `_prepare_pack` | `source: Path, repo: Path, target: Path, pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 305 | function | `_send` | `source: Path, repo: Path, target: Path, pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 314 | function | `_resolve_zip_out` | `work: Path, sids: list[str], zip_out: Path \| None, protected_roots: tuple[tuple[Path, str], ...]` |
+| Other / unclassified | `core/story_workflow.py` | 340 | function | `_zip_instructions` | `prepared: list[tuple[str, tuple[_PartInfo, ...]]]` |
+| Other / unclassified | `core/story_workflow.py` | 363 | function | `_build_prompt_zip` | `prepared: list[tuple[str, tuple[_PartInfo, ...]]], zip_path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 390 | function | `_read_response_zip` | `zip_path: Path, expected: dict[str, tuple[str, int]]` |
+| Other / unclassified | `core/story_workflow.py` | 469 | function | `_git` | `web_dir: Path, *git_args: str, timeout: int=30` |
+| Other / unclassified | `core/story_workflow.py` | 493 | function | `_infer_web_repo` | `remote_url: str` |
+| Other / unclassified | `core/story_workflow.py` | 501 | function | `_validate_web_repo` | `web_repo_dir: Path, web_repo: str \| None, protected_roots: tuple[tuple[Path, str], ...]` |
+| Other / unclassified | `core/story_workflow.py` | 542 | function | `_sync_web_repo` | `web_dir: Path` |
+| Other / unclassified | `core/story_workflow.py` | 547 | function | `_publish_web_prompts` | `web_dir: Path, web_slug: str, prepared: list[tuple[str, tuple[_PartInfo, ...]]]` |
+| Other / unclassified | `core/story_workflow.py` | 640 | function | `_read_web_responses` | `web_dir: Path, sid: str, bundle: StoryWorkpackManifest` |
+| Other / unclassified | `core/story_workflow.py` | 674 | function | `_import_responses` | `sid: str, folder: Path, bundle: StoryWorkpackManifest, incoming: dict[int, bytes], source_label: str` |
+| AST / serialization | `core/story_workflow.py` | 696 | function | `_record_install` | `index: Path, sid: str, marker: str` |
+| UI / Tk | `core/story_workflow.py` | 722 | function | `_all_dialogue_masked_unchanged` | `folder: Path, bundle: StoryWorkpackManifest, expected_dialogue_count: int` |
+| Other / unclassified | `core/story_workflow.py` | 780 | function | `_install` | `source: Path, repo: Path, target: Path, pack: Path, args: argparse.Namespace` |
+| Other / unclassified | `core/story_workflow.py` | 824 | function | `_run_episodes` | `args: argparse.Namespace` |
+| Other / unclassified | `core/story_workflow.py` | 946 | function | `main` | `argv: list[str] \| None=None` |
 | XUAT / text IO | `core/text_encoding.py` | 32 | class | `DecodedText` | `` |
 | XUAT / text IO | `core/text_encoding.py` | 41 | function | `split_lines_preserve_eol` | `text: str` |
 | XUAT / text IO | `core/text_encoding.py` | 58 | function | `_is_plausible_cp932` | `text: str` |
