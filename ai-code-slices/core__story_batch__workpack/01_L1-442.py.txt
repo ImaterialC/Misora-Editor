@@ -1,0 +1,442 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Workpack exporter: glossary snapshot pinning, sparse locks, Box 0 metadata, chunking, and manifests.
+
+Zero Tk imports; lazy UnityPy only via `extract.open_bundle_story()`.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple, Union
+
+import core.bundle_io as bundle_io
+from core.continuation_box import is_continuation_record
+from core.glossary_plugin.context import collect_active_cast_briefing
+from core.glossary_plugin.engine import GlossaryEngine, compute_source_signature
+from core.glossary_plugin.loader import acquire_glossary_bytes, decode_strict_json_bytes
+from core.glossary_plugin.models import (
+    ActiveUnmaskedTerm,
+    GlossaryError,
+    ImmutableCatalogue,
+    LedgerItem,
+    MAX_AGGREGATE_SOURCE_BYTES,
+    MAX_CANDIDATES_PER_OPERATION,
+    MAX_EXPORT_TARGETS,
+    MAX_LEDGER_PER_GENERATION,
+    MAX_MICRO_PROMPT_CHARS,
+    MAX_WORK_CHAR_INSPECTIONS,
+    ProtectedSignature,
+    StutterSkip,
+)
+from core.glossary_plugin.prompt_builder import build_glossary_micro_prompt
+from core.glossary_plugin.session import (
+    METADATA_DIRECTIVE_ORDER,
+    compute_text_sha256,
+    extract_glossary_envelope,
+    generate_session_nonce,
+    parse_canonical_sparse_csif_with_metadata,
+)
+from core.glossary_plugin.validation import build_validated_catalogue
+from core.glossary_plugin.context import resolve_referent_evidence
+from core.script_codec import CSIF_BODY_ESCAPE_RE
+from core.story_ast import StoryDocument
+from core.story_glossary import (
+    _normalize_csif_header_for_box,
+    prepare_story_glossary_export,
+)
+
+from .extract import (
+    METADATA_FIELD_TO_CMD_ID,
+    discover_unity3d_bundles,
+    inspect_metadata_records,
+    open_bundle_story,
+)
+from .models import (
+    BATCH_MANIFEST_SCHEMA_VERSION,
+    BatchBundleEntry,
+    BatchWorkpackManifest,
+    LOCK_SCHEMA_VERSION,
+    MAX_LOCK_FILE_BYTES,
+    MULTISEGMENT_POLICY,
+    StoryBatchValidationError,
+    StoryWorkpackManifest,
+    WORKPACK_SCHEMA_VERSION,
+    WorkpackBoxTarget,
+    WorkpackMetadataTarget,
+    WorkpackPartManifest,
+    assert_non_overlapping_paths,
+    compute_binding_sha256,
+    ensure_safe_directory,
+    make_bundle_slug,
+    normalize_cli_absolute_path,
+    read_bounded_bytes,
+    read_strict_json_file,
+    require_dict_keys,
+    require_int,
+    require_sha256,
+    require_signed_int_str,
+    require_str,
+    validate_safe_relative_path,
+    write_bytes_atomic,
+    write_json_atomic,
+    write_text_atomic,
+)
+
+
+@dataclass(frozen=True)
+class LockedBundleSpec:
+    """Validated per-bundle entry from a sparse `--locked-boxes` JSON sidecar."""
+
+    relative_path: str
+    source_bundle_sha256: str
+    asset_name: str
+    asset_path_id: str
+    locked_addresses: Tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class PreparedMetadataTarget:
+    """In-memory masked Box 0 metadata field used by both `workpack.py` and `verify.py`."""
+
+    descriptor: WorkpackMetadataTarget
+    original_text: str
+    masked_text: str
+    occurrence_ledger: Tuple[LedgerItem, ...]
+    active_unmasked_terms: Tuple[ActiveUnmaskedTerm, ...]
+    stutter_skips: Tuple[StutterSkip, ...]
+    protected_signature: ProtectedSignature
+
+
+def prepare_metadata_targets(
+    doc: StoryDocument,
+    catalogue: ImmutableCatalogue,
+) -> Tuple[PreparedMetadataTarget, ...]:
+    """Validate unique active Box 0 metadata (`cmd_id` 0/32/1) and mask non-blank fields.
+
+    Uses `context="dialogue"` and `ReferentEvidence(authority="none")` consistently across
+    `title`, `subtitle`, and `summary`. Accounts for `story_ast.get_metadata()` where
+    `summary` (`cmd_id=1`) is normalized via `game_to_xuat` while `title`/`subtitle` are raw.
+    """
+    meta = inspect_metadata_records(doc, require_unique=True)
+    engine = GlossaryEngine(catalogue)
+    ref_ev = resolve_referent_evidence(authority="none")
+    work_remaining = MAX_WORK_CHAR_INSPECTIONS
+
+    prepared: List[PreparedMetadataTarget] = []
+    for field_name in METADATA_DIRECTIVE_ORDER:
+        raw_val = meta.get(field_name, "")
+        if not isinstance(raw_val, str) or not raw_val.strip():
+            continue
+        try:
+            sub = engine.substitute(
+                raw_val,
+                context="dialogue",
+                referent_evidence=ref_ev,
+                work_budget_remaining=work_remaining,
+            )
+        except GlossaryError as exc:
+            raise StoryBatchValidationError(
+                f"Failed masking Box 0 metadata field {field_name!r}: {exc}"
+            ) from exc
+        work_remaining -= sub.work_units
+        desc = WorkpackMetadataTarget(
+            field=field_name,
+            cmd_id=METADATA_FIELD_TO_CMD_ID[field_name],
+            source_sha256=compute_text_sha256(raw_val),
+            masked_sha256=compute_text_sha256(sub.masked_jp),
+            source_chars=len(raw_val),
+            masked_chars=len(sub.masked_jp),
+        )
+        prepared.append(
+            PreparedMetadataTarget(
+                descriptor=desc,
+                original_text=raw_val,
+                masked_text=sub.masked_jp,
+                occurrence_ledger=sub.ledger,
+                active_unmasked_terms=sub.active_unmasked_terms,
+                stutter_skips=sub.stutter_skips,
+                protected_signature=compute_source_signature(raw_val),
+            )
+        )
+    return tuple(prepared)
+
+
+def serialize_metadata_csif(prepared_meta: Sequence[PreparedMetadataTarget]) -> str:
+    """Serialize masked Box 0 metadata directives in canonical order with LF and `\\@@` escaping."""
+    if not prepared_meta:
+        return ""
+    lines: List[str] = []
+    for item in prepared_meta:
+        lines.append(f"@@!{item.descriptor.field}")
+        norm = item.masked_text.replace("\r\n", "\n").replace("\r", "\n")
+        for body_line in norm.split("\n"):
+            if CSIF_BODY_ESCAPE_RE.match(body_line):
+                lines.append(f"\\{body_line}")
+            else:
+                lines.append(body_line)
+    return "\n".join(lines) + "\n"
+
+
+def build_part_binding_payload(
+    *,
+    bundle_id: str,
+    relative_path: str,
+    source_bundle_sha256: str,
+    asset_name: str,
+    asset_path_id: str,
+    raw_script_sha256: str,
+    glossary_sha256: str,
+    include_metadata: bool,
+    locked_addresses: Sequence[int],
+    part_index: int,
+    part_count: int,
+    generation_nonce: str,
+    metadata_targets: Sequence[WorkpackMetadataTarget],
+    box_targets: Sequence[WorkpackBoxTarget],
+) -> Dict[str, Any]:
+    """Build canonical payload dictionary for `compute_binding_sha256()` (shared by export & verify)."""
+    return {
+        "schema_version": WORKPACK_SCHEMA_VERSION,
+        "bundle_id": bundle_id,
+        "relative_path": relative_path,
+        "source_bundle_sha256": source_bundle_sha256.lower(),
+        "asset_name": asset_name,
+        "asset_path_id": asset_path_id,
+        "raw_script_sha256": raw_script_sha256.lower(),
+        "glossary_sha256": glossary_sha256.lower(),
+        "multisegment_policy": MULTISEGMENT_POLICY,
+        "include_metadata": bool(include_metadata),
+        "locked_addresses": sorted(int(a) for a in locked_addresses),
+        "part_index": int(part_index),
+        "part_count": int(part_count),
+        "generation_nonce": generation_nonce,
+        "metadata_targets": [m.to_dict() for m in metadata_targets],
+        "box_targets": [b.to_dict() for b in box_targets],
+    }
+
+
+def load_locked_boxes_file(
+    locked_boxes_path: Union[str, Path],
+    *,
+    discovered_rel_paths: Iterable[str],
+    require_all_rows: bool = False,
+) -> Dict[str, LockedBundleSpec]:
+    """Load and strictly validate a sparse `--locked-boxes` JSON sidecar (schema v1)."""
+    abs_path = normalize_cli_absolute_path(
+        locked_boxes_path, allow_relative=True, must_exist=True, field_name="locked_boxes_path"
+    )
+    raw_obj = read_strict_json_file(abs_path, max_bytes=MAX_LOCK_FILE_BYTES, label="locked-boxes file")
+    root = require_dict_keys(
+        raw_obj,
+        required=("schema_version", "files"),
+        context="locked-boxes sidecar",
+    )
+    ver = require_int(root["schema_version"], "schema_version", minimum=1)
+    if ver != LOCK_SCHEMA_VERSION:
+        raise StoryBatchValidationError(
+            f"Unsupported locked-boxes schema_version {ver} (expected {LOCK_SCHEMA_VERSION})."
+        )
+    files_map = root["files"]
+    if not isinstance(files_map, dict):
+        raise StoryBatchValidationError("locked-boxes 'files' must be a JSON object mapping relative_path -> row.")
+
+    discovered_set = set(discovered_rel_paths)
+    specs: Dict[str, LockedBundleSpec] = {}
+
+    for raw_rel, row_obj in files_map.items():
+        rel = validate_safe_relative_path(raw_rel, field_name="locked-boxes relative_path")
+        if rel not in discovered_set:
+            raise StoryBatchValidationError(
+                f"locked-boxes sidecar contains unmatched/extra file row {rel!r} not in input bundle set."
+            )
+        if rel in specs:
+            raise StoryBatchValidationError(f"Duplicate relative_path row {rel!r} in locked-boxes sidecar.")
+        row = require_dict_keys(
+            row_obj,
+            required=("source_bundle_sha256", "asset_name", "asset_path_id", "locked_addresses"),
+            context=f"locked-boxes row {rel!r}",
+        )
+        addrs_raw = row["locked_addresses"]
+        if not isinstance(addrs_raw, list):
+            raise StoryBatchValidationError(f"locked_addresses for {rel!r} must be a list of integers.")
+        seen_addrs: Set[int] = set()
+        clean_addrs: List[int] = []
+        for a in addrs_raw:
+            addr = require_int(a, f"locked_addresses[{rel}]", minimum=1)
+            if addr in seen_addrs:
+                raise StoryBatchValidationError(
+                    f"Duplicate locked box address #{addr} in locked-boxes row {rel!r}."
+                )
+            seen_addrs.add(addr)
+            clean_addrs.append(addr)
+        clean_addrs.sort()
+        specs[rel] = LockedBundleSpec(
+            relative_path=rel,
+            source_bundle_sha256=require_sha256(row["source_bundle_sha256"], "source_bundle_sha256"),
+            asset_name=require_str(row["asset_name"], "asset_name", allow_empty=True),
+            asset_path_id=require_signed_int_str(row["asset_path_id"], "asset_path_id"),
+            locked_addresses=tuple(clean_addrs),
+        )
+
+    if require_all_rows:
+        missing = sorted(discovered_set - set(specs.keys()))
+        if missing:
+            raise StoryBatchValidationError(
+                f"--require-all-locked-rows failed; missing bundle row(s): {missing}."
+            )
+
+    return specs
+
+
+@dataclass(frozen=True)
+class _BoxBudgetMeasure:
+    box_index: int
+    csif_chars: int
+    source_bytes: int
+    ledger_count: int
+    candidate_count: int
+
+
+def _measure_eligible_boxes(
+    doc: StoryDocument,
+    catalogue: ImmutableCatalogue,
+    *,
+    locked_indices: Set[int],
+) -> Tuple[List[_BoxBudgetMeasure], int, int]:
+    """Pre-measure eligible boxes for deterministic chunking and plugin limit compliance."""
+    engine = GlossaryEngine(catalogue)
+    ref_ev = resolve_referent_evidence(authority="none")
+    measures: List[_BoxBudgetMeasure] = []
+    excluded_locked = 0
+    excluded_continuation = 0
+
+    for idx, box in enumerate(doc.boxes):
+        if idx in locked_indices:
+            excluded_locked += 1
+            continue
+        segs = getattr(box, "segs", ()) or ()
+        if any(is_continuation_record(s.record) for s in segs if getattr(s, "record", None) is not None):
+            excluded_continuation += 1
+            continue
+        if not segs:
+            raise StoryBatchValidationError(f"Box #{idx + 1} has zero underlying segment records.")
+
+        try:
+            sub = engine.substitute(
+                box.clean_text,
+                context="dialogue",
+                referent_evidence=ref_ev,
+                work_budget_remaining=MAX_WORK_CHAR_INSPECTIONS,
+            )
+        except GlossaryError as exc:
+            raise StoryBatchValidationError(f"Box #{idx + 1} glossary masking failed: {exc}") from exc
+
+        norm_hdr, _is_narr = _normalize_csif_header_for_box(box)
+        header_line = f"@@#{idx + 1}|{norm_hdr}"
+        body_len = len(sub.masked_jp)
+        csif_chars = len(header_line) + 1 + body_len + 1
+        src_bytes = len(box.clean_text.encode("utf-8"))
+        if src_bytes > MAX_AGGREGATE_SOURCE_BYTES:
+            raise StoryBatchValidationError(
+                f"Box #{idx + 1} alone ({src_bytes} bytes) exceeds plugin source byte limit ({MAX_AGGREGATE_SOURCE_BYTES})."
+            )
+        measures.append(
+            _BoxBudgetMeasure(
+                box_index=idx,
+                csif_chars=csif_chars,
+                source_bytes=src_bytes,
+                ledger_count=len(sub.ledger),
+                candidate_count=len(sub.ledger) + len(sub.active_unmasked_terms),
+            )
+        )
+
+    return measures, excluded_locked, excluded_continuation
+
+
+def _chunk_targets(
+    measures: Sequence[_BoxBudgetMeasure],
+    prepared_meta: Sequence[PreparedMetadataTarget],
+    *,
+    max_boxes: int,
+    max_chars: int,
+) -> List[Tuple[Tuple[PreparedMetadataTarget, ...], Tuple[int, ...]]]:
+    """Deterministically partition metadata (Part 1 only) + eligible dialogue boxes into parts.
+
+    Enforces `max_boxes`, `max_chars`, and all `core.glossary_plugin` per-part bounds across
+    dialogue + metadata combined. Emits a metadata-only Part 1 when needed (including bundles
+    with zero eligible dialogue boxes and non-blank Box 0 metadata).
+    """
+    meta_tuple = tuple(prepared_meta)
+    meta_csif_chars = len(serialize_metadata_csif(meta_tuple)) if meta_tuple else 0
+    meta_src_bytes = sum(len(m.original_text.encode("utf-8")) for m in meta_tuple)
+    meta_ledger = sum(len(m.occurrence_ledger) for m in meta_tuple)
+    meta_cands = sum(len(m.occurrence_ledger) + len(m.active_unmasked_terms) for m in meta_tuple)
+
+    if meta_src_bytes > MAX_AGGREGATE_SOURCE_BYTES:
+        raise StoryBatchValidationError(
+            f"Box 0 metadata ({meta_src_bytes} bytes) exceeds plugin source limit ({MAX_AGGREGATE_SOURCE_BYTES})."
+        )
+    if meta_ledger > MAX_LEDGER_PER_GENERATION:
+        raise StoryBatchValidationError(
+            f"Box 0 metadata ledger count ({meta_ledger}) exceeds plugin limit ({MAX_LEDGER_PER_GENERATION})."
+        )
+    if meta_cands > MAX_CANDIDATES_PER_OPERATION:
+        raise StoryBatchValidationError(
+            f"Box 0 metadata candidate count ({meta_cands}) exceeds plugin limit ({MAX_CANDIDATES_PER_OPERATION})."
+        )
+
+    if not measures and not meta_tuple:
+        raise StoryBatchValidationError(
+            "No eligible dialogue boxes or Box 0 metadata fields were found for workpack export."
+        )
+
+    if not measures:
+        return [(meta_tuple, ())]
+
+    parts: List[Tuple[Tuple[PreparedMetadataTarget, ...], Tuple[int, ...]]] = []
+    eff_max_boxes = min(max_boxes, MAX_EXPORT_TARGETS)
+
+    cur_meta: Tuple[PreparedMetadataTarget, ...] = meta_tuple
+    cur_boxes: List[int] = []
+    cur_chars = meta_csif_chars
+    cur_bytes = meta_src_bytes
+    cur_ledger = meta_ledger
+    cur_cands = meta_cands
+
+    for m in measures:
+        would_exceed_boxes = (len(cur_boxes) + 1) > eff_max_boxes
+        would_exceed_chars = (cur_chars + m.csif_chars) > max_chars
+        would_exceed_bytes = (cur_bytes + m.source_bytes) > MAX_AGGREGATE_SOURCE_BYTES
+        would_exceed_ledger = (cur_ledger + m.ledger_count) > MAX_LEDGER_PER_GENERATION
+        would_exceed_cands = (cur_cands + m.candidate_count) > MAX_CANDIDATES_PER_OPERATION
+
+        has_existing_content = bool(cur_boxes or cur_meta)
+        if has_existing_content and (
+            would_exceed_boxes
+            or would_exceed_chars
+            or would_exceed_bytes
+            or would_exceed_ledger
+            or would_exceed_cands
+        ):
+            parts.append((cur_meta, tuple(cur_boxes)))
+            cur_meta = ()
+            cur_boxes = []
+            cur_chars = 0
+            cur_bytes = 0
+            cur_ledger = 0
+            cur_cands = 0
+
+        cur_boxes.append(m.box_index)
+        cur_chars += m.csif_chars
+        cur_bytes += m.source_bytes
+        cur_ledger += m.ledger_count
+        cur_cands += m.candidate_count
+
+    if cur_boxes or cur_meta:
+        parts.append((cur_meta, tuple(cur_boxes)))
+
+    return parts
+
+

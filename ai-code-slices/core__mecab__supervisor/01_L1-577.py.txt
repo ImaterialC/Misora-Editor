@@ -1,0 +1,577 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+misora.core.mecab.supervisor — Supervised persistent Win32 mecab.exe host (DEC-26).
+
+Self-contained (zero imports from core/mtl_plugins/atlas_supervisor.py).
+Enforces DEC-26 S1/S2/S3:
+- Live S1 consent_checker re-verification across all 4 probe/spawn/write boundaries.
+- S2 non-reparse path validation (raw pre-normalization on user paths; segment-by-segment
+  before '..' on -D filename outputs) + x86/x64 PE validation (mecab.exe CUI + adjacent
+  libmecab.dll matching architecture).
+- S3 native Win32 suspended CreateProcessW + STARTUPINFOEXW (HANDLE_LIST + JOB_LIST) +
+  IsProcessInJob verification + 64 KiB CreatePipe buffers.
+- Tracked cancellable -D metadata probe with immediate stdin close and WaitForSingleObject
+  before reading exit code (accepting exit 0 or 1 when valid charset metadata is present).
+- 16 KiB chunked stdout reads (no BufferedReader cross-thread close race), continuous
+  bounded stderr drain, Tier-1 queued-only cancellation, and 120 s guarded idle timer.
+"""
+from __future__ import annotations
+
+from collections import deque
+import ctypes
+from dataclasses import dataclass
+import os
+import queue
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Deque, List, Optional, Tuple
+
+from core.mecab.config import canonical_mecab_identity
+from core.mecab.formatter import extract_reading_from_features, parse_feature_csv
+
+DEFAULT_IDLE_TIMEOUT_SEC = 120.0
+DEFAULT_WARM_TIMEOUT_SEC = 2.0
+DEFAULT_COLD_TIMEOUT_SEC = 5.0
+DEFAULT_PROBE_TIMEOUT_SEC = 5.0
+
+MECAB_BUFFER_SIZE = 65536
+PIPE_BUFFER_SIZE = 65536
+STDOUT_READ_CHUNK_SIZE = 16384
+
+MAX_INPUT_BYTES = 32768
+MAX_LINE_BYTES = 65536
+MAX_TOKENS_PER_LINE = 16384
+MAX_FRAME_BYTES = 2 * 1024 * 1024
+MAX_STDERR_BYTES = 16384
+MAX_PROBE_STDOUT_BYTES = 65536
+
+_IMAGE_FILE_MACHINE_I386 = 0x014C
+_IMAGE_FILE_MACHINE_AMD64 = 0x8664
+_IMAGE_NT_OPTIONAL_HDR32_MAGIC = 0x010B
+_IMAGE_NT_OPTIONAL_HDR64_MAGIC = 0x020B
+_IMAGE_FILE_DLL = 0x2000
+_IMAGE_SUBSYSTEM_WINDOWS_GUI = 2
+_IMAGE_SUBSYSTEM_WINDOWS_CUI = 3
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x0400
+
+
+class RequestCancelledError(ValueError):
+    """Raised when a queued MeCab request or probe is cancelled."""
+
+
+@dataclass(frozen=True)
+class MecabProbeMetadata:
+    """Validated metadata returned by mecab.exe -D."""
+
+    charset: str
+    effective_dic_identity: str
+    dic_filenames: Tuple[str, ...] = ()
+
+
+def normalize_mecab_charset(raw_charset: str) -> str:
+    """Map MeCab -D charset name to canonical Python codec name."""
+    norm = (raw_charset or "").strip().lower().replace("_", "-")
+    if norm in ("utf-8", "utf8"):
+        return "utf-8"
+    if norm in ("shift-jis", "sjis", "cp932", "ms932", "shiftjis"):
+        return "cp932"
+    if norm in ("euc-jp", "eucjp"):
+        return "euc-jp"
+    raise ValueError(f"Unsupported MeCab dictionary charset: {raw_charset!r}")
+
+
+def _is_reparse_point(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _split_raw_path_parts(raw_str: str) -> Tuple[str, List[str]]:
+    """Split an absolute path into (anchor, raw_segments) without collapsing '..'."""
+    s = raw_str.replace("/", os.sep)
+    drive, tail = os.path.splitdrive(s)
+    if drive:
+        anchor = drive + (os.sep if tail.startswith(os.sep) else "")
+        rest = tail.lstrip(os.sep)
+    elif s.startswith(os.sep):
+        anchor = os.sep
+        rest = s.lstrip(os.sep)
+    else:
+        anchor = ""
+        rest = s
+    segments = [seg for seg in rest.split(os.sep) if seg and seg != "."]
+    return anchor, segments
+
+
+def _validate_win32_local_drive_path(raw_str: str, label: str) -> None:
+    """Require a local drive-letter root (X:\\...) on Windows; reject UNC, device, and drive-relative paths."""
+    s = raw_str.replace("/", "\\")
+    if s.startswith("\\\\"):
+        raise ValueError(
+            f"{label} must be a local drive-letter path (UNC and device paths are rejected by DEC-26 S2)."
+        )
+    if not (len(s) >= 3 and s[0].isascii() and s[0].isalpha() and s[1] == ":" and s[2] == "\\"):
+        raise ValueError(
+            f"{label} must use an absolute local drive-letter root (e.g. C:\\...); drive-relative paths are rejected."
+        )
+
+
+def validate_raw_user_path_no_reparse(raw_path: str | Path, label: str) -> Path:
+    """Validate a user-supplied path strictly before any normalization (DEC-26 S2).
+
+    Rejects relative paths, raw '..' traversal segments, symlinks, and NTFS reparse points
+    across every prefix component.
+    """
+    raw_str = str(raw_path or "").strip()
+    if not raw_str:
+        raise ValueError(f"{label} path is empty.")
+    if "\x00" in raw_str:
+        raise ValueError(f"{label} path contains NUL byte.")
+    if sys.platform == "win32":
+        _validate_win32_local_drive_path(raw_str, label)
+    if not os.path.isabs(raw_str):
+        raise ValueError(f"{label} must be an absolute path.")
+
+    anchor, segments = _split_raw_path_parts(raw_str)
+    if ".." in segments:
+        raise ValueError(f"{label} must not contain '..' path traversal components (rejected by DEC-26 S2).")
+
+    cur = Path(anchor) if anchor else Path(raw_str)
+    if anchor and _is_reparse_point(cur):
+        raise ValueError(f"{label} root '{cur}' is a symlink or reparse point (rejected by DEC-26 S2).")
+    for seg in segments:
+        cur = cur / seg
+        if _is_reparse_point(cur):
+            raise ValueError(
+                f"{label} path component '{cur}' is a symlink or reparse point (rejected by DEC-26 S2)."
+            )
+    return cur
+
+
+def validate_resolved_path_with_dotdot_no_reparse(raw_path: str | Path, label: str) -> Path:
+    """Validate a -D filename path that may contain legitimate '..' segments (e.g. bin\\..\\dic).
+
+    Validates every prefix component BEFORE stepping over any '..' segment (blocking
+    symlink\\..\\real escapes), and validates the final normalized target and all ancestors.
+    """
+    raw_str = str(raw_path or "").strip()
+    if not raw_str:
+        raise ValueError(f"{label} path is empty.")
+    if "\x00" in raw_str:
+        raise ValueError(f"{label} path contains NUL byte.")
+    if sys.platform == "win32":
+        _validate_win32_local_drive_path(raw_str, label)
+    if not os.path.isabs(raw_str):
+        raise ValueError(f"{label} must be an absolute path: {raw_str!r}")
+
+    anchor, segments = _split_raw_path_parts(raw_str)
+    if not anchor:
+        raise ValueError(f"{label} must have an absolute root: {raw_str!r}")
+
+    root_p = Path(anchor)
+    if _is_reparse_point(root_p):
+        raise ValueError(f"{label} root '{root_p}' is a symlink or reparse point (rejected by DEC-26 S2).")
+
+    stack: List[str] = []
+    for seg in segments:
+        if seg == "..":
+            # Verify the directory we are stepping out of is not a symlink/reparse point.
+            prefix = root_p.joinpath(*stack) if stack else root_p
+            if _is_reparse_point(prefix):
+                raise ValueError(
+                    f"{label} path component '{prefix}' before '..' is a symlink or reparse point (rejected by DEC-26 S2)."
+                )
+            if not stack:
+                raise ValueError(f"{label} path escapes filesystem root via '..': {raw_str!r}")
+            stack.pop()
+        else:
+            stack.append(seg)
+            prefix = root_p.joinpath(*stack)
+            if _is_reparse_point(prefix):
+                raise ValueError(
+                    f"{label} path component '{prefix}' is a symlink or reparse point (rejected by DEC-26 S2)."
+                )
+
+    resolved = root_p.joinpath(*stack) if stack else root_p
+    for part in (resolved, *resolved.parents):
+        if _is_reparse_point(part):
+            raise ValueError(
+                f"{label} resolved component '{part}' is a symlink or reparse point (rejected by DEC-26 S2)."
+            )
+    return resolved
+
+
+def inspect_pe_binary(path: Path, *, expect_dll: bool, require_cui: bool) -> int:
+    """Validate that path is an x86 (0x014C) or x64 (0x8664) PE binary and return its machine code."""
+    try:
+        with path.open("rb") as fh:
+            header = fh.read(4096)
+    except OSError as exc:
+        raise ValueError(f"Cannot read PE binary '{path}': {exc}") from None
+
+    if len(header) < 64 or header[:2] != b"MZ":
+        raise ValueError(f"'{path}' is not a valid PE binary (missing MZ header).")
+    e_lfanew = struct.unpack_from("<I", header, 0x3C)[0]
+    if e_lfanew + 96 > len(header):
+        try:
+            with path.open("rb") as fh:
+                fh.seek(e_lfanew)
+                nt_hdr = fh.read(96)
+        except OSError as exc:
+            raise ValueError(f"Cannot read PE header of '{path}': {exc}") from None
+    else:
+        nt_hdr = header[e_lfanew : e_lfanew + 96]
+
+    if len(nt_hdr) < 94 or nt_hdr[:4] != b"PE\x00\x00":
+        raise ValueError(f"'{path}' has invalid PE signature.")
+
+    machine, _num_sec, _ts, _sym_ptr, _num_sym, opt_size, characteristics = struct.unpack_from(
+        "<HHIIIHH", nt_hdr, 4
+    )
+    if machine not in (_IMAGE_FILE_MACHINE_I386, _IMAGE_FILE_MACHINE_AMD64):
+        raise ValueError(
+            f"'{path}' has unsupported PE architecture 0x{machine:04X} (expected x86 0x014C or x64 0x8664)."
+        )
+    if expect_dll and not (characteristics & _IMAGE_FILE_DLL):
+        raise ValueError(f"'{path}' is missing PE DLL characteristic flag.")
+    if not expect_dll and (characteristics & _IMAGE_FILE_DLL):
+        raise ValueError(f"'{path}' is a DLL, expected an executable.")
+
+    if opt_size < 70:
+        raise ValueError(f"'{path}' has truncated PE optional header.")
+    opt_magic = struct.unpack_from("<H", nt_hdr, 24)[0]
+    expected_magic = (
+        _IMAGE_NT_OPTIONAL_HDR32_MAGIC
+        if machine == _IMAGE_FILE_MACHINE_I386
+        else _IMAGE_NT_OPTIONAL_HDR64_MAGIC
+    )
+    if opt_magic != expected_magic:
+        raise ValueError(
+            f"'{path}' optional header magic 0x{opt_magic:04X} does not match architecture 0x{machine:04X}."
+        )
+
+    subsystem = struct.unpack_from("<H", nt_hdr, 24 + 68)[0]
+    if require_cui and subsystem != _IMAGE_SUBSYSTEM_WINDOWS_CUI:
+        if subsystem == _IMAGE_SUBSYSTEM_WINDOWS_GUI:
+            raise ValueError(f"'{path}' is a Windows GUI executable; console CUI mecab.exe is required.")
+        raise ValueError(f"'{path}' has unsupported PE subsystem {subsystem}; console CUI (3) is required.")
+
+    return machine
+
+
+def validate_mecab_paths(exe_path: str, dic_dir: str = "") -> Tuple[Path, Optional[Path], str]:
+    """Validate mecab.exe, adjacent libmecab.dll, and explicit dic_dir or discovered mecabrc."""
+    exe_str = (exe_path or "").strip()
+    dic_str = (dic_dir or "").strip()
+    if not exe_str:
+        raise ValueError("mecab.exe path is not configured.")
+
+    exe_p = validate_raw_user_path_no_reparse(exe_str, "mecab.exe")
+    if not exe_p.is_file():
+        raise ValueError(f"mecab.exe not found: '{exe_p}'.")
+
+    exe_machine = inspect_pe_binary(exe_p, expect_dll=False, require_cui=True)
+
+    # Validate adjacent libmecab.dll when present (may have GUI subsystem header; require matching machine + DLL flag).
+    adj_dll = exe_p.parent / "libmecab.dll"
+    if os.path.lexists(adj_dll):
+        validate_raw_user_path_no_reparse(adj_dll, "libmecab.dll")
+        if not adj_dll.is_file():
+            raise ValueError(f"Adjacent libmecab.dll is not a regular file: '{adj_dll}'.")
+        dll_machine = inspect_pe_binary(adj_dll, expect_dll=True, require_cui=False)
+        if dll_machine != exe_machine:
+            raise ValueError(
+                f"Adjacent libmecab.dll architecture 0x{dll_machine:04X} does not match "
+                f"mecab.exe architecture 0x{exe_machine:04X}."
+            )
+
+    if dic_str:
+        dic_p = validate_raw_user_path_no_reparse(dic_str, "MeCab dictionary directory")
+        if not dic_p.is_dir():
+            raise ValueError(f"MeCab dictionary directory not found: '{dic_p}'.")
+        sys_dic = dic_p / "sys.dic"
+        validate_raw_user_path_no_reparse(sys_dic, "MeCab sys.dic")
+        if not sys_dic.is_file():
+            raise ValueError(f"sys.dic was not found inside '{dic_p}'.")
+        return exe_p, dic_p, "NUL"
+
+    # Empty dic_dir: probe bin\mecabrc then ..\etc\mecabrc without using '..' in user path validation.
+    candidates = [exe_p.parent / "mecabrc"]
+    if exe_p.parent.parent != exe_p.parent:
+        candidates.append(exe_p.parent.parent / "etc" / "mecabrc")
+    for cand in candidates:
+        if os.path.lexists(cand):
+            rc_p = validate_raw_user_path_no_reparse(cand, "mecabrc")
+            if rc_p.is_file():
+                return exe_p, None, str(rc_p)
+
+    raise ValueError(
+        "No MeCab dictionary directory configured and no mecabrc found next to mecab.exe or in ../etc/mecabrc."
+    )
+
+
+def parse_probe_output(
+    raw_lines: List[bytes],
+    exit_code: Optional[int],
+    stderr_tail: str = "",
+) -> MecabProbeMetadata:
+    """Parse raw bytes from mecab.exe -D, validating charset, exit code (0/1), and all filenames."""
+    raw_charset: Optional[str] = None
+    raw_filename_bytes: List[bytes] = []
+
+    for raw_line in raw_lines:
+        stripped = raw_line.strip(b"\r\n")
+        if not stripped:
+            continue
+        low = stripped.lower()
+        if low.startswith(b"charset:"):
+            val = stripped.split(b":", 1)[1].strip()
+            raw_charset = val.decode("ascii", errors="strict")
+        elif low.startswith(b"filename:"):
+            val = stripped.split(b":", 1)[1].strip()
+            if val:
+                raw_filename_bytes.append(val)
+
+    if not raw_charset:
+        suffix = f" ({stderr_tail[:200]})" if stderr_tail else ""
+        raise ValueError(f"mecab.exe -D did not report a valid charset (exit={exit_code}){suffix}.")
+
+    charset = normalize_mecab_charset(raw_charset)
+    if exit_code is not None and exit_code not in (0, 1):
+        suffix = f" ({stderr_tail[:200]})" if stderr_tail else ""
+        raise ValueError(f"mecab.exe -D exited with unexpected code {exit_code}{suffix}.")
+
+    validated_paths: List[str] = []
+    decode_order: List[str] = ["utf-8"]
+    if charset not in decode_order:
+        decode_order.append(charset)
+    if sys.platform == "win32":
+        decode_order.append("mbcs")
+    if "cp932" not in decode_order:
+        decode_order.append("cp932")
+
+    for fn_bytes in raw_filename_bytes:
+        decoded_str: Optional[str] = None
+        for enc in decode_order:
+            try:
+                cand = fn_bytes.decode(enc, errors="strict").strip()
+            except Exception:
+                continue
+            if cand:
+                # Prefer a decoding that exists on disk if multiple codecs succeed
+                if decoded_str is None:
+                    decoded_str = cand
+                try:
+                    if os.path.lexists(cand):
+                        decoded_str = cand
+                        break
+                except Exception:
+                    pass
+        if not decoded_str:
+            raise ValueError("mecab.exe -D emitted an undecodable dictionary filename.")
+        resolved = validate_resolved_path_with_dotdot_no_reparse(decoded_str, "MeCab dictionary file")
+        if not resolved.is_file():
+            raise ValueError(f"MeCab dictionary file reported by -D does not exist: '{resolved}'.")
+        validated_paths.append(os.path.normcase(str(resolved)))
+
+    if not validated_paths:
+        raise ValueError("mecab.exe -D did not report any dictionary filename.")
+
+    eff_dic_identity = "|".join(validated_paths)
+    return MecabProbeMetadata(
+        charset=charset,
+        effective_dic_identity=eff_dic_identity,
+        dic_filenames=tuple(validated_paths),
+    )
+
+
+if sys.platform == "win32":
+    from ctypes import wintypes
+    import msvcrt
+
+    _HANDLE_FLAG_INHERIT = 0x00000001
+    _STARTF_USESTDHANDLES = 0x00000100
+    _CREATE_SUSPENDED = 0x00000004
+    _CREATE_UNICODE_ENVIRONMENT = 0x00000400
+    _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+    _CREATE_NO_WINDOW = 0x08000000
+    _PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
+    _PROC_THREAD_ATTRIBUTE_JOB_LIST = 0x0002000D
+    _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+    _JobObjectExtendedLimitInformation = 9
+    _WAIT_OBJECT_0 = 0x00000000
+    _WAIT_TIMEOUT = 0x00000102
+    _STILL_ACTIVE = 259
+
+    class _SECURITY_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [
+            ("nLength", wintypes.DWORD),
+            ("lpSecurityDescriptor", ctypes.c_void_p),
+            ("bInheritHandle", wintypes.BOOL),
+        ]
+
+    class _STARTUPINFOW(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("lpReserved", wintypes.LPWSTR),
+            ("lpDesktop", wintypes.LPWSTR),
+            ("lpTitle", wintypes.LPWSTR),
+            ("dwX", wintypes.DWORD),
+            ("dwY", wintypes.DWORD),
+            ("dwXSize", wintypes.DWORD),
+            ("dwYSize", wintypes.DWORD),
+            ("dwXCountChars", wintypes.DWORD),
+            ("dwYCountChars", wintypes.DWORD),
+            ("dwFillAttribute", wintypes.DWORD),
+            ("dwFlags", wintypes.DWORD),
+            ("wShowWindow", wintypes.WORD),
+            ("cbReserved2", wintypes.WORD),
+            ("lpReserved2", ctypes.POINTER(ctypes.c_byte)),
+            ("hStdInput", wintypes.HANDLE),
+            ("hStdOutput", wintypes.HANDLE),
+            ("hStdError", wintypes.HANDLE),
+        ]
+
+    class _STARTUPINFOEXW(ctypes.Structure):
+        _fields_ = [
+            ("StartupInfo", _STARTUPINFOW),
+            ("lpAttributeList", ctypes.c_void_p),
+        ]
+
+    class _PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("hProcess", wintypes.HANDLE),
+            ("hThread", wintypes.HANDLE),
+            ("dwProcessId", wintypes.DWORD),
+            ("dwThreadId", wintypes.DWORD),
+        ]
+
+    class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class _IO_COUNTERS(ctypes.Structure):
+        _fields_ = [
+            ("ReadOperationCount", ctypes.c_uint64),
+            ("WriteOperationCount", ctypes.c_uint64),
+            ("OtherOperationCount", ctypes.c_uint64),
+            ("ReadTransferCount", ctypes.c_uint64),
+            ("WriteTransferCount", ctypes.c_uint64),
+            ("OtherTransferCount", ctypes.c_uint64),
+        ]
+
+    class _JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _JOBOBJECT_BASIC_LIMIT_INFORMATION),
+            ("IoInfo", _IO_COUNTERS),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    def _load_kernel32() -> ctypes.WinDLL:
+        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        k32.CreatePipe.argtypes = [
+            ctypes.POINTER(wintypes.HANDLE),
+            ctypes.POINTER(wintypes.HANDLE),
+            ctypes.POINTER(_SECURITY_ATTRIBUTES),
+            wintypes.DWORD,
+        ]
+        k32.CreatePipe.restype = wintypes.BOOL
+
+        k32.SetHandleInformation.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD]
+        k32.SetHandleInformation.restype = wintypes.BOOL
+
+        k32.CreateJobObjectW.argtypes = [ctypes.POINTER(_SECURITY_ATTRIBUTES), wintypes.LPCWSTR]
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+
+        k32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        k32.SetInformationJobObject.restype = wintypes.BOOL
+
+        k32.InitializeProcThreadAttributeList.argtypes = [
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        k32.InitializeProcThreadAttributeList.restype = wintypes.BOOL
+
+        k32.UpdateProcThreadAttribute.argtypes = [
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.c_size_t,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+        ]
+        k32.UpdateProcThreadAttribute.restype = wintypes.BOOL
+
+        k32.DeleteProcThreadAttributeList.argtypes = [ctypes.c_void_p]
+        k32.DeleteProcThreadAttributeList.restype = None
+
+        k32.CreateProcessW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.LPWSTR,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.BOOL,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.LPCWSTR,
+            ctypes.POINTER(_STARTUPINFOEXW),
+            ctypes.POINTER(_PROCESS_INFORMATION),
+        ]
+        k32.CreateProcessW.restype = wintypes.BOOL
+
+        k32.IsProcessInJob.argtypes = [
+            wintypes.HANDLE,
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.BOOL),
+        ]
+        k32.IsProcessInJob.restype = wintypes.BOOL
+
+        k32.ResumeThread.argtypes = [wintypes.HANDLE]
+        k32.ResumeThread.restype = wintypes.DWORD
+
+        k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        k32.WaitForSingleObject.restype = wintypes.DWORD
+
+        k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k32.GetExitCodeProcess.restype = wintypes.BOOL
+
+        k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k32.TerminateProcess.restype = wintypes.BOOL
+
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        return k32
+else:
+    msvcrt = None  # type: ignore[assignment]
+
+
