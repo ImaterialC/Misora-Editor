@@ -4,8 +4,8 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `0a292a381dd3cd0120455cd12f5a7ea859775dd7`
-- Indexed Python files: 57
+- Indexed Source Revision: `fdac26750b474fe0de8b7254fb86609f58e7370a`
+- Indexed Python files: 58
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
 ## Source fingerprints
@@ -32,6 +32,7 @@
 | `core/security.py` | `7b6f7f7b6a0315104797b9e437679cb790265c940e87e4c7d9fafcac93e4e670` | 4 |
 | `core/story_ast.py` | `e1058c7b83cb454131b21168d82acf99e6c32fef5b11a4a0ac9f3ea20c25d729` | 44 |
 | `core/story_glossary.py` | `e0f4e4cc0c6d63e80b025fa6116835f8b4167dac1cec40a1c1c2b9f7e9d2663b` | 10 |
+| `core/story_workflow.py` | `992943ad51ab345f3484d87d5976d2616789d239cc36040bded7524082702f7a` | 10 |
 | `core/text_encoding.py` | `16f5fa9894ccdcd6fb3b95c43e8e6930b8c576f2cbcda94018fabf0ffaf38bf0` | 7 |
 | `core/undo_journal.py` | `3c5fc360399cf5e85a9746d2d5061c7759ffdc5f7e519c8e2aa8ba4298ca29a9` | 37 |
 | `core/word_wrap.py` | `00f1b172ed99078463a0e25ded03005598eda79a7213fa2f456cccf124be371a` | 15 |
@@ -302,6 +303,16 @@
 | Other / unclassified | `core/story_glossary.py` | 166 | function | `build_live_target_snapshots` | `doc: Optional[StoryDocument], *, locked_indices: Optional[Iterable[int]]=None` |
 | Other / unclassified | `core/story_glossary.py` | 209 | function | `prepare_story_glossary_export` | `doc: StoryDocument, catalogue: ImmutableCatalogue, *, document_lifetime_id: str, configuration_epoch: int, box_indices: Optional[Sequence[int]]=None, locked_indices: Optional[Iterable[int]]=None, allow_multisegment: bool=True, header_text: str='', generation_nonce: Optional[str]=None, max_prompt_chars: int=MAX_MICRO_PROMPT_CHARS, speaker_unit_ids: Optional[Mapping[int, int]]=None, verified_speaker_ids: Optional[Mapping[int, int]]=None, extra_ledger_items: Sequence[LedgerItem]=(), extra_unmasked_terms: Sequence[ActiveUnmaskedTerm]=(), extra_stutters: Sequence[StutterSkip]=(), include_metadata_directives: bool=False, metadata_fields: Sequence[str]=()` |
 | NGUI / CSIF | `core/story_glossary.py` | 482 | function | `stage_glossary_candidates` | `doc: StoryDocument, candidates: Sequence[Any], *, locked_indices: Optional[Iterable[int]]=None, allow_multisegment: bool=True, after_target_hook: Optional[Callable[[int, Any, StoryDocument], None]]=None` |
+| Other / unclassified | `core/story_workflow.py` | 29 | class | `Story` | `` |
+| Other / unclassified | `core/story_workflow.py` | 38 | class | `Inventory` | `` |
+| Other / unclassified | `core/story_workflow.py` | 44 | function | `_latest_manifest` | `cdn: Path` |
+| Other / unclassified | `core/story_workflow.py` | 55 | function | `_read` | `path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 64 | function | `_global_ids` | `path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 79 | function | `_completed` | `path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 90 | function | `_files` | `directory: Path, pattern: re.Pattern[str]` |
+| Other / unclassified | `core/story_workflow.py` | 94 | function | `_progress` | `pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 122 | function | `scan` | `cdn_root: Path, translation_root: Path, *, manifest: Path \| None=None, work_dir: Path \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 164 | function | `main` | `argv: list[str] \| None=None` |
 | XUAT / text IO | `core/text_encoding.py` | 32 | class | `DecodedText` | `` |
 | XUAT / text IO | `core/text_encoding.py` | 41 | function | `split_lines_preserve_eol` | `text: str` |
 | XUAT / text IO | `core/text_encoding.py` | 58 | function | `_is_plausible_cp932` | `text: str` |
