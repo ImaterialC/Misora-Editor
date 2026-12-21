@@ -1,0 +1,496 @@
+    def restore_current(self) -> bool:
+        app = self.app
+        if app is None or self.destroyed:
+            return False
+        restore = getattr(app, "_restore_raw_text_dialogue_box", None)
+        if not callable(restore):
+            return False
+        result = bool(restore())
+        self.refresh_source()
+        return result
+
+    def _resolve_source_palette(self) -> tuple[str, str, Any]:
+        app = self.app
+        theme = app.theme
+        raw_widget = getattr(app, "txt_raw_text", None)
+        if raw_widget is not None and raw_widget.winfo_exists():
+            bg = raw_widget.cget("bg")
+            fg = raw_widget.cget("fg")
+            font = raw_widget.cget("font")
+        else:
+            bg = _compute_readonly_tint(theme["bg_editor"])
+            fg = best_contrast_fg(bg, theme["fg_text"], "#ffffff")
+            font = app._get_dialogue_font_tuple(app.dialogue_font_size)
+        return bg, fg, font
+
+    def apply_theme(self, *, sync_pool: bool = True) -> None:
+        app = self.app
+        if app is None or not hasattr(self, "source_text"):
+            return
+        try:
+            theme = app.theme
+            bg, fg, font = self._resolve_source_palette()
+            panel_bg = theme["bg_panel"]
+            border_col = theme["border"]
+            u_sz = int(getattr(app, "prefs", {}).get("ui_font_size", 9) or 9)
+            self.split.configure(bg=panel_bg)
+            self.target_frame.configure(bg=panel_bg)
+            self.source_frame.configure(bg=panel_bg)
+            self.header.configure(bg=panel_bg)
+            self.source_body_row.configure(bg=panel_bg)
+            self.source_title.configure(bg=panel_bg, fg=theme["fg_text"])
+            target_header = getattr(app, "lbl_dual_target", None)
+            if target_header is not None:
+                target_header.configure(bg=panel_bg, fg=theme["fg_text"])
+            self.source_text.configure(
+                bg=bg,
+                fg=fg,
+                insertbackground=theme["misora_pink"],
+                selectbackground=theme["highlight_bg"],
+                selectforeground=best_contrast_fg(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
+                highlightbackground=border_col,
+                highlightcolor=border_col,
+                font=font,
+            )
+            self._apply_source_ruby_theme()
+            box0_meta = getattr(self, "source_box0_meta", None)
+            if box0_meta is not None:
+                box0_meta.configure(bg=panel_bg)
+                for row in (self._src_box0_row_title, self._src_box0_row_sub, self._src_box0_row_sum_hdr):
+                    row.configure(bg=panel_bg)
+                for lbl in (self._src_box0_lbl_title, self._src_box0_lbl_sub, self._src_box0_lbl_sum):
+                    lbl.configure(bg=panel_bg, fg=theme["fg_text"], font=("Segoe UI", u_sz, "bold"))
+                self._src_box0_lbl_ro.configure(bg=panel_bg, fg=theme["fg_muted"], font=("Segoe UI", max(8, u_sz - 1)))
+                for ent in (self.source_box0_title, self.source_box0_subtitle):
+                    ent.configure(
+                        readonlybackground=bg,
+                        bg=bg,
+                        fg=fg,
+                        font=font,
+                        highlightbackground=border_col,
+                        highlightcolor=border_col,
+                    )
+            self._sync_source_ruler_alignment()
+        except Exception:
+            pass
+        self._update_button_state()
+        if sync_pool:
+            all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+            if self.active and all_script:
+                self._sync_pool_cards()
+
+    def _apply_pool_card_dual_layout(self, card: Any, dual_active: bool) -> None:
+        app = self.app
+        if app is None:
+            return
+        source = getattr(card, "txt_source", None)
+        target = getattr(card, "txt_body", None)
+        body_wrap = getattr(card, "body_wrap", None)
+        dual_hdr = getattr(card, "dual_hdr", None)
+        lbl_speaker = getattr(card, "lbl_speaker", None)
+        if source is None or target is None:
+            return
+        as_body_w = int(getattr(app, "_as_body_w", 480) or 480)
+        as_body_h = int(getattr(app, "_as_body_h", 70) or 70)
+        if dual_active:
+            if lbl_speaker is not None:
+                try:
+                    if lbl_speaker.winfo_manager() == "pack":
+                        lbl_speaker.pack_forget()
+                except Exception:
+                    pass
+            if dual_hdr is not None and body_wrap is not None:
+                try:
+                    if dual_hdr.winfo_manager() != "pack":
+                        dual_hdr.pack(fill="x", padx=(4, 6), pady=(0, 2), before=body_wrap)
+                except Exception:
+                    pass
+            if body_wrap is not None:
+                card_w = int(getattr(app, "_as_current_card_w", 0) or 0)
+                if card_w <= 1:
+                    try:
+                        card_w = int(card.winfo_width() or 0)
+                    except Exception:
+                        card_w = 0
+                # Account for ~24px left rail + tight outer/inner padding.
+                dual_w = max(as_body_w, card_w - 40) if card_w > 40 else as_body_w
+                body_wrap.configure(width=dual_w, height=as_body_h)
+                body_wrap.pack_configure(fill="x", anchor="w", padx=(4, 6), pady=(0, 5))
+            source.pack(side="left", fill="both", expand=True, before=target)
+            source.pack_configure(padx=(0, 6))
+            target.pack_configure(side="left", fill="both", expand=True)
+        else:
+            source.pack_forget()
+            if dual_hdr is not None:
+                try:
+                    if dual_hdr.winfo_manager() == "pack":
+                        dual_hdr.pack_forget()
+                except Exception:
+                    pass
+            if lbl_speaker is not None:
+                try:
+                    if lbl_speaker.winfo_manager() != "pack":
+                        badge = getattr(card, "lbl_badge", None)
+                        if badge is not None and badge.winfo_manager() == "pack":
+                            lbl_speaker.pack(side="left", padx=(0, 6), after=badge)
+                        else:
+                            lbl_speaker.pack(side="left", padx=(0, 6))
+                except Exception:
+                    pass
+            if body_wrap is not None:
+                body_wrap.configure(width=as_body_w, height=as_body_h)
+                body_wrap.pack_configure(fill="none", anchor="w", padx=(4, 6), pady=(0, 5))
+            target.pack_configure(side="top", fill="both", expand=True)
+
+    @staticmethod
+    def _pool_slot_key(card: Any) -> str:
+        win_id = getattr(card, "win_id", None)
+        return f"as_slot:{win_id if win_id is not None else id(card)}"
+
+    def populate_pool_card_source(self, card: Any, box_index: int) -> None:
+        """Populate one recycled card's source cell (strictly Inline Parentheses in All Script v1)."""
+        app = self.app
+        source = getattr(card, "txt_source", None)
+        if app is None or source is None:
+            return
+        original = self._snapshot_for_index(box_index)
+        raw_source_text = format_snapshot_clean_text(original) if original is not None else ""
+        text = self._format_original(original, box_index) if original is not None else (
+            "Original snapshot unavailable (ambiguous or unmatched)."
+        )
+        doc = getattr(app, "current_doc", None)
+        cur_speaker = ""
+        if doc is not None and 0 <= box_index < len(getattr(doc, "boxes", ()) or ()):
+            cur_speaker = str(getattr(doc.boxes[box_index], "speaker", "") or "")
+        src_actor = format_dual_actor_label(
+            "Source",
+            getattr(original, "speaker", "") if original is not None else "",
+            has_doc=bool(doc),
+            is_box0=False,
+            snapshot_available=original is not None,
+        )
+        tgt_actor = format_dual_actor_label(
+            "Target",
+            cur_speaker,
+            has_doc=bool(doc),
+            is_box0=False,
+            snapshot_available=True,
+        )
+        all_script = bool(
+            getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)()
+        )
+        try:
+            theme = app.theme
+            source_bg, source_fg, source_font = self._resolve_source_palette()
+            border_col = theme["border"]
+            source.configure(
+                state="normal",
+                bg=source_bg,
+                fg=source_fg,
+                highlightbackground=border_col,
+                highlightcolor=border_col,
+                font=source_font,
+                wrap="none",
+            )
+            source.delete("1.0", "end")
+            source.insert("1.0", text)
+            source.configure(state="disabled")
+            lbl_src = getattr(card, "lbl_dual_src_actor", None)
+            lbl_tgt = getattr(card, "lbl_dual_tgt_actor", None)
+            if lbl_src is not None and lbl_src.winfo_exists():
+                lbl_src.configure(text=src_actor)
+            if lbl_tgt is not None and lbl_tgt.winfo_exists():
+                lbl_tgt.configure(text=tgt_actor)
+            self._apply_pool_card_dual_layout(card, self.active and all_script)
+        except Exception:
+            pass
+
+        # Async MeCab dispatch for All Script + Dual cache misses (Inline Parentheses only).
+        # Note: all_script_view._layout_as_visible_cards() binds card.bound_box_idx BEFORE unhiding
+        # recycled cards, so bound_box_idx == box_index is the authoritative visibility binding here.
+        slot_key = self._pool_slot_key(card)
+        runtime = getattr(app, "_mecab_runtime", None)
+        transform = str(
+            getattr(app, "var_raw_text_transform", None).get()
+            if getattr(app, "var_raw_text_transform", None) is not None else "Original"
+        )
+        is_mecab = transform.strip().lower() == "mecab"
+        cached = (
+            runtime.get_cached(raw_source_text)
+            if (is_mecab and runtime is not None and raw_source_text and callable(getattr(runtime, "get_cached", None)))
+            else None
+        )
+        card_bound = (
+            bool(getattr(card, "winfo_exists", lambda: False)())
+            and getattr(card, "bound_box_idx", None) == box_index
+        )
+        if (
+            self.active
+            and all_script
+            and is_mecab
+            and runtime is not None
+            and original is not None
+            and raw_source_text
+            and cached is None
+            and card_bound
+        ):
+            expected_uid = getattr(card, "bound_box_uid", None)
+            dispatch_epoch = getattr(runtime, "dispatch_epoch", runtime.config_epoch)
+            req_key = (raw_source_text, runtime.config_signature, dispatch_epoch, id(doc), box_index, expected_uid)
+            if self._as_slot_inflight.get(slot_key) != req_key:
+                gen = self._as_slot_gens.get(slot_key, 0) + 1
+                self._as_slot_gens[slot_key] = gen
+                self._as_slot_inflight[slot_key] = req_key
+                epoch = runtime.config_epoch
+                ctrl_ref = weakref.ref(self)
+                card_ref = weakref.ref(card)
+
+                def _on_pool_card_done(result: Any) -> None:
+                    ctrl = ctrl_ref()
+                    c = card_ref()
+                    if ctrl is None or ctrl.destroyed or c is None:
+                        return
+                    host = ctrl.app
+                    if host is None or getattr(host, "_destroyed", False):
+                        return
+                    rt = getattr(host, "_mecab_runtime", None)
+                    if rt is None:
+                        return
+                    if ctrl._as_slot_gens.get(slot_key) != gen:
+                        return
+                    if ctrl._as_slot_inflight.get(slot_key) == req_key:
+                        ctrl._as_slot_inflight.pop(slot_key, None)
+                    if rt.config_epoch != epoch:
+                        return
+                    if not ctrl.active:
+                        return
+                    if not bool(getattr(getattr(host, "var_continuous_view", None), "get", lambda: False)()):
+                        return
+                    cur_tr = str(
+                        getattr(host, "var_raw_text_transform", None).get()
+                        if getattr(host, "var_raw_text_transform", None) is not None else "Original"
+                    )
+                    if cur_tr.strip().lower() != "mecab":
+                        return
+                    if getattr(host, "current_doc", None) is not doc:
+                        return
+                    try:
+                        if not c.winfo_exists():
+                            return
+                    except Exception:
+                        return
+                    if getattr(c, "bound_box_idx", None) != box_index:
+                        return
+                    if getattr(c, "bound_box_uid", None) != expected_uid:
+                        return
+                    if getattr(result, "error", None):
+                        return
+                    src_w = getattr(c, "txt_source", None)
+                    if src_w is not None:
+                        try:
+                            if src_w.winfo_exists():
+                                src_w.configure(state="normal")
+                                src_w.delete("1.0", "end")
+                                src_w.insert("1.0", result.inline_text)
+                                src_w.configure(state="disabled")
+                        except Exception:
+                            pass
+
+                runtime.request_async(slot_key, raw_source_text, _on_pool_card_done)
+                sched = getattr(app, "_schedule_mecab_poll", None)
+                if callable(sched):
+                    sched()
+        else:
+            self._as_slot_inflight.pop(slot_key, None)
+            self._as_slot_gens[slot_key] = self._as_slot_gens.get(slot_key, 0) + 1
+
+    def _apply_box0_card_dual_layout(self, box0: Any, dual_active: bool) -> None:
+        app = self.app
+        if app is None or box0 is None:
+            return
+        split = getattr(box0, "box0_split", None)
+        src_col = getattr(box0, "src_col", None)
+        tgt_col = getattr(box0, "tgt_col", None)
+        lbl_meta = getattr(box0, "lbl_meta", None)
+        lbl_src_meta = getattr(box0, "lbl_src_meta", None)
+        if split is None or src_col is None or tgt_col is None:
+            return
+        card_w = int(getattr(app, "_as_current_card_w", 0) or 0)
+        if card_w <= 1:
+            try:
+                card_w = int(box0.winfo_width() or 0)
+            except Exception:
+                card_w = 0
+        if dual_active:
+            split.grid_columnconfigure(0, weight=1, uniform="box0_dual")
+            split.grid_columnconfigure(1, weight=1, uniform="box0_dual")
+            src_col.grid(row=0, column=0, sticky="nsew", padx=(4, 6), pady=(2, 6))
+            tgt_col.grid(row=0, column=1, columnspan=1, sticky="nsew", padx=(6, 6), pady=(2, 6))
+            wrap_w = max(140, ((card_w - 64) // 2) - 12) if card_w > 120 else 280
+            if lbl_src_meta is not None:
+                _sync_box0_meta_widget_height(lbl_src_meta, avail_w=wrap_w)
+            if lbl_meta is not None:
+                _sync_box0_meta_widget_height(lbl_meta, avail_w=wrap_w)
+        else:
+            src_col.grid_remove()
+            split.grid_columnconfigure(0, weight=0, uniform="")
+            split.grid_columnconfigure(1, weight=1, uniform="")
+            tgt_col.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=(4, 6), pady=(2, 6))
+            wrap_w = max(240, card_w - 52) if card_w > 120 else 560
+            if lbl_meta is not None:
+                _sync_box0_meta_widget_height(lbl_meta, avail_w=wrap_w)
+
+    def populate_box0_card_source(self, box0: Any) -> None:
+        """Populate and lay out Box 0 overview card left/right split for All Script + Dual."""
+        app = self.app
+        if app is None or box0 is None:
+            return
+        src_txt = getattr(box0, "txt_source_summary", None)
+        src_meta_lbl = getattr(box0, "lbl_src_meta", None)
+        src_col = getattr(box0, "src_col", None)
+        tgt_col = getattr(box0, "tgt_col", None)
+        split = getattr(box0, "box0_split", None)
+        if src_txt is None or src_meta_lbl is None:
+            return
+        try:
+            theme = app.theme
+            card_bg = theme["bg_panel"]
+            border_col = theme["border"]
+            d_sz = int(getattr(app, "dialogue_font_size", getattr(app, "prefs", {}).get("dialogue_font_size", 11)))
+            source_bg, source_fg, source_font = self._resolve_source_palette()
+            orig_meta = self._original_box0_metadata()
+            if split is not None:
+                split.configure(bg=card_bg)
+            if src_col is not None:
+                src_col.configure(bg=card_bg)
+            if tgt_col is not None:
+                tgt_col.configure(bg=card_bg)
+            _set_box0_meta_header_widget(
+                src_meta_lbl,
+                orig_meta.get("title", ""),
+                orig_meta.get("subtitle", ""),
+                theme,
+                ("Segoe UI", max(8, d_sz - 2), "bold"),
+            )
+            src_txt.configure(
+                state="normal",
+                font=source_font,
+                bg=source_bg,
+                fg=source_fg,
+                selectbackground=theme["highlight_bg"],
+                selectforeground=theme["misora_pink"],
+                highlightbackground=border_col,
+                highlightcolor=border_col,
+                wrap="word",
+            )
+            src_txt.delete("1.0", "end")
+            src_txt.insert("1.0", orig_meta["summary"])
+            src_txt.configure(state="disabled")
+            all_script = bool(
+                getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)()
+            )
+            self._apply_box0_card_dual_layout(box0, self.active and all_script)
+        except Exception:
+            pass
+
+    def _sync_pool_cards(self) -> None:
+        app = self.app
+        if app is None:
+            return
+        all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
+        box0 = getattr(app, "_as_box0_card", None)
+        if box0 is not None and hasattr(box0, "txt_source_summary"):
+            try:
+                if box0.winfo_exists():
+                    if self.active and all_script and getattr(app, "current_doc", None) and app.current_doc.has_metadata():
+                        self.populate_box0_card_source(box0)
+                    else:
+                        self._apply_box0_card_dual_layout(box0, False)
+            except Exception:
+                pass
+        cards = list(getattr(app, "_as_card_pool", ()) or ())
+        active_slot_keys = {self._pool_slot_key(c) for c in cards}
+        for stale_key in list(self._as_slot_gens.keys()):
+            if stale_key not in active_slot_keys:
+                self._as_slot_gens.pop(stale_key, None)
+                self._as_slot_inflight.pop(stale_key, None)
+        for card in cards:
+            source = getattr(card, "txt_source", None)
+            target = getattr(card, "txt_body", None)
+            if source is None or target is None:
+                continue
+            try:
+                if self.active and all_script and getattr(card, "bound_box_idx", None) is not None:
+                    self.populate_pool_card_source(card, int(card.bound_box_idx))
+                else:
+                    self._apply_pool_card_dual_layout(card, False)
+            except Exception:
+                pass
+        sched = getattr(app, "_schedule_pixel_ruler_redraw", None)
+        if callable(sched):
+            sched()
+
+    def destroy(self) -> None:
+        if self.destroyed:
+            return
+        self.destroyed = True
+        app = self.app
+        for widget, seq, func_id in self._widget_bindings:
+            try:
+                if widget is not None and widget.winfo_exists():
+                    widget.unbind(seq, func_id)
+            except Exception:
+                pass
+        self._widget_bindings.clear()
+        for variable, trace_id in self._trace_ids:
+            try:
+                variable.trace_remove("write", trace_id)
+            except Exception:
+                pass
+        self._trace_ids.clear()
+        for tooltip in self._tooltip_refs:
+            try:
+                tooltip.on_destroy()
+            except Exception:
+                pass
+        self._tooltip_refs.clear()
+        if app is not None:
+            self._restore_raw_tab_visibility()
+            if getattr(app, "_dual_view_controller", None) is self:
+                app._dual_view_controller = None
+        self._snapshot_cache_key = None
+        self._snapshot_cache_map = {}
+        self._dual_source_inflight = None
+        self._as_slot_gens.clear()
+        self._as_slot_inflight.clear()
+        ruby_view = getattr(self, "source_ruby_view", None)
+        if ruby_view is not None:
+            try:
+                ruby_view.destroy()
+            except Exception:
+                pass
+        self.source_ruby_view = None
+        self.app = None
+        self.split = None
+        self.source_frame = None
+        self.target_frame = None
+        self.header = None
+        self.source_title = None
+        self.source_ruler_spacer = None
+        self.source_box0_meta = None
+        self._src_box0_row_title = None
+        self._src_box0_row_sub = None
+        self._src_box0_row_sum_hdr = None
+        self._src_box0_lbl_title = None
+        self._src_box0_lbl_sub = None
+        self._src_box0_lbl_sum = None
+        self._src_box0_lbl_ro = None
+        self.source_box0_title = None
+        self.source_box0_subtitle = None
+        self.source_body_row = None
+        self.source_scroll_x = None
+        self.restore_button = None
+        self.restore_tooltip = None
+        self.button_tooltip = None
+        self.transform = None
+        self.source_text = None

@@ -1,0 +1,540 @@
+def _validate_web_repo(
+    web_repo_dir: Path,
+    web_repo: str | None,
+    protected_roots: tuple[tuple[Path, str], ...],
+) -> tuple[Path, str]:
+    web_dir = assert_no_reparse_in_path(os.path.abspath(web_repo_dir), must_exist=True)
+    if not web_dir.is_dir():
+        raise ValueError(f"web-repo-dir is not a directory: {web_dir}")
+    for root, label in protected_roots:
+        if _paths_overlap_resolved(web_dir, root):
+            raise ValueError(f"web-repo-dir overlaps {label}")
+
+    toplevel = assert_no_reparse_in_path(
+        os.path.abspath(_git(web_dir, "rev-parse", "--show-toplevel").strip()),
+        must_exist=True,
+    )
+    if toplevel.resolve() != web_dir.resolve():
+        raise ValueError(f"web-repo-dir must be the git repository root ({toplevel}), not {web_dir}")
+    for root, label in protected_roots:
+        if _paths_overlap_resolved(toplevel, root):
+            raise ValueError(f"web-repo-dir git root overlaps {label}")
+
+    _git(web_dir, "rev-parse", "--verify", "HEAD")
+    branch = _git(web_dir, "symbolic-ref", "--short", "HEAD").strip()
+    if branch != "main":
+        raise ValueError(f"Web exchange repo must be checked out on branch 'main', got {branch!r}")
+    if _git(web_dir, "status", "--porcelain").strip():
+        raise ValueError(f"Web exchange repo has uncommitted changes: {web_dir}")
+    remote_url = _git(web_dir, "remote", "get-url", "origin").strip()
+    if not remote_url:
+        raise ValueError(f"Web exchange repo has no 'origin' remote: {web_dir}")
+
+    if web_repo:
+        slug = web_repo.strip()
+        if not _WEB_REPO_SLUG.fullmatch(slug):
+            raise ValueError(f"Invalid --web-repo slug (expected owner/repo): {slug!r}")
+    else:
+        slug = _infer_web_repo(remote_url) or "<configured-web-repo>"
+    return web_dir, slug
+
+
+def _sync_web_repo(web_dir: Path) -> None:
+    _git(web_dir, "fetch", "origin", "main", timeout=60)
+    _git(web_dir, "pull", "--ff-only", "origin", "main", timeout=60)
+
+
+def _publish_web_prompts(
+    web_dir: Path,
+    web_slug: str,
+    prepared: list[tuple[str, tuple[_PartInfo, ...]]],
+) -> None:
+    from .glossary_plugin.models import MAX_SESSION_PAYLOAD_BYTES
+
+    _sync_web_repo(web_dir)
+    _git(web_dir, "push", "--dry-run", "origin", "main", timeout=60)
+
+    to_write: list[tuple[str, Path, bytes]] = []
+    for sid, parts in prepared:
+        for part in parts:
+            rel = f"{_WEB_PREFIX}/{sid}/{part.tag}.prompt.md"
+            dest = resolve_contained_path(web_dir, rel)
+            raw, _ = read_bounded_bytes(
+                part.prompt_path,
+                max_bytes=MAX_SESSION_PAYLOAD_BYTES,
+                label=f"prompt ({sid}/{part.tag})",
+            )
+            if dest.exists():
+                if not dest.is_file():
+                    raise ValueError(f"Remote prompt path is not a regular file: {rel}")
+                existing_raw, _ = read_bounded_bytes(
+                    dest,
+                    max_bytes=MAX_SESSION_PAYLOAD_BYTES,
+                    label=f"remote prompt ({rel})",
+                )
+                if existing_raw != raw:
+                    raise ValueError(f"Remote prompt already exists with different contents: {rel}")
+            else:
+                to_write.append((rel, dest, raw))
+
+    written_files: list[Path] = []
+    written_rels: list[str] = []
+    staged = False
+    try:
+        for rel, dest, raw in to_write:
+            write_bytes_atomic(dest, raw, overwrite=False)
+            written_files.append(dest)
+            written_rels.append(rel)
+        if written_rels:
+            _git(web_dir, "add", "--", *written_rels)
+            staged = True
+            summary_ids = ", ".join(sid for sid, _ in prepared)
+            _git(web_dir, "commit", "-m", f"Misora: publish prompts for {summary_ids}", "--", *written_rels)
+            staged = False
+    except Exception:
+        if staged and written_rels:
+            try:
+                _git(web_dir, "reset", "-q", "--", *written_rels)
+            except Exception:
+                pass
+        for path in reversed(written_files):
+            try:
+                if path.is_file():
+                    path.unlink()
+            except OSError:
+                pass
+            for parent in (path.parent, path.parent.parent):
+                if parent != web_dir:
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        pass
+        raise
+
+    ahead = int((_git(web_dir, "rev-list", "--count", "FETCH_HEAD..HEAD").strip() or "0"))
+    if written_rels or ahead > 0:
+        _git(web_dir, "push", "origin", "main", timeout=60)
+        print(f"Web published {len(written_rels)} prompt file(s) to {web_slug} (branch main)")
+    else:
+        print(f"Web prompts already published on {web_slug} (branch main)")
+
+    sids = " ".join(sid for sid, _ in prepared)
+    lines = [
+        f"Web Worker (GitHub MCP, repo {web_slug}, branch main): follow each prompt.",
+        "Commit ONLY the requested UTF-8 response files directly to main under Misora/<ID>/responses/.",
+        "Do not open PRs/branches or modify existing prompts or responses.",
+    ]
+    for sid, parts in prepared:
+        for part in parts:
+            remote_resp = resolve_contained_path(web_dir, f"{_WEB_PREFIX}/{sid}/responses/{part.tag}.response.txt")
+            action = "Keep" if (part.has_local_response or remote_resp.is_file()) else "Write"
+            lines.extend([
+                f"{sid} {part.tag} included/omitted: {part.coverage}",
+                f"Read  {_WEB_PREFIX}/{sid}/{part.tag}.prompt.md",
+                f"{action} {_WEB_PREFIX}/{sid}/responses/{part.tag}.response.txt",
+            ])
+    lines.append(f"After worker commits, run: install {sids} --via web")
+    print("\n".join(lines))
+
+
+def _read_web_responses(
+    web_dir: Path,
+    sid: str,
+    bundle: StoryWorkpackManifest,
+) -> dict[int, bytes]:
+    from .glossary_plugin.models import MAX_AGGREGATE_RESPONSE_BYTES
+
+    resp_dir_rel = f"{_WEB_PREFIX}/{sid}/responses"
+    resp_dir = resolve_contained_path(web_dir, resp_dir_rel)
+    if not resp_dir.exists():
+        raise ValueError(f"No Web responses found at {resp_dir_rel}")
+    if not resp_dir.is_dir():
+        raise ValueError(f"Expected Web response directory at {resp_dir_rel}")
+
+    expected_files = {f"part_{part.part_index:03d}.response.txt": part.part_index for part in bundle.parts}
+    found: dict[int, bytes] = {}
+    for entry in sorted(resp_dir.iterdir(), key=lambda p: p.name):
+        st = os.lstat(entry)
+        if is_reparse_or_symlink(st):
+            raise ValueError(f"Symlink or reparse point rejected in Web responses: {resp_dir_rel}/{entry.name}")
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Unexpected non-regular entry in Web responses: {resp_dir_rel}/{entry.name}")
+        if entry.name not in expected_files:
+            raise ValueError(f"Unexpected file in Web responses: {resp_dir_rel}/{entry.name}")
+        part_idx = expected_files[entry.name]
+        raw, _ = read_bounded_bytes(
+            entry,
+            max_bytes=MAX_AGGREGATE_RESPONSE_BYTES,
+            label=f"web response ({sid}/{entry.name})",
+        )
+        found[part_idx] = raw
+    return found
+
+
+def _import_responses(
+    sid: str,
+    folder: Path,
+    bundle: StoryWorkpackManifest,
+    incoming: dict[int, bytes],
+    source_label: str,
+) -> None:
+    if not incoming:
+        raise ValueError(f"No response files for {sid} in {source_label}")
+    missing = [
+        f"responses/part_{part.part_index:03d}.response.txt"
+        for part in bundle.parts
+        if part.part_index not in incoming and not (folder / part.default_response_file).is_file()
+    ]
+    if missing:
+        raise ValueError(f"Incomplete {source_label} for {sid}: missing {', '.join(missing)}")
+    for part in bundle.parts:
+        if part.part_index in incoming:
+            dest = resolve_contained_path(folder, part.default_response_file)
+            write_bytes_atomic(dest, incoming[part.part_index], overwrite=True)
+
+
+def _record_install(index: Path, sid: str, marker: str) -> None:
+    """Splice a single line without normalizing the existing UTF-8 file."""
+    assert_no_reparse_in_path(index, must_exist=True)
+    raw = index.read_bytes()
+    text = raw.decode("utf-8-sig")
+    existing = _completed(text, index).get(sid)
+    if existing == "Misora":
+        return
+    if existing:
+        raise ValueError(f"Already indexed as {existing}")
+    first = re.search(r"\r\n?|\n", text)
+    nl = first[0] if first else "\n"
+    lines = text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        if line.strip() == "## Misora":
+            prefix = "" if line.endswith(("\r", "\n")) else nl
+            lines.insert(i + 1, prefix + marker + nl)
+            break
+    else:
+        if text and not text.endswith(("\r", "\n")):
+            lines.append(nl)
+        lines.append(f"## Misora{nl}{marker}{nl}")
+    encoding = "utf-8-sig" if raw.startswith(BOM_UTF8) else "utf-8"
+    write_bytes_atomic(index, "".join(lines).encode(encoding), overwrite=True)
+
+
+def _all_dialogue_masked_unchanged(
+    folder: Path,
+    bundle: StoryWorkpackManifest,
+    expected_dialogue_count: int,
+) -> bool:
+    """Return True when every dialogue box still matches its pre-unmasking masked input."""
+    from .glossary_plugin.models import MAX_AGGREGATE_RESPONSE_BYTES
+    from .glossary_plugin.session import (
+        compute_text_sha256,
+        extract_glossary_envelope,
+        parse_canonical_sparse_csif_with_metadata,
+    )
+
+    total_targets = sum(len(part.box_targets) for part in bundle.parts)
+    if total_targets != expected_dialogue_count:
+        raise ValueError(
+            f"Dialogue target count mismatch between manifest ({total_targets}) "
+            f"and verification ({expected_dialogue_count})"
+        )
+    if total_targets == 0:
+        return False
+
+    for part in bundle.parts:
+        if not part.box_targets:
+            continue
+        part_tag = f"part_{part.part_index:03d}"
+        resp_path = resolve_contained_path(folder, part.default_response_file, must_exist=True)
+        resp_raw, _ = read_bounded_bytes(
+            resp_path,
+            max_bytes=MAX_AGGREGATE_RESPONSE_BYTES,
+            label=f"response ({part_tag})",
+        )
+        try:
+            resp_text = resp_raw.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{part_tag}: response file is not valid UTF-8: {exc}") from exc
+        nonce, csif_body = extract_glossary_envelope(resp_text)
+        if nonce != part.generation_nonce:
+            raise ValueError(f"{part_tag}: GLOSS-SESSION nonce changed during install")
+        parsed = parse_canonical_sparse_csif_with_metadata(
+            csif_body,
+            allow_metadata=bool(part.metadata_targets),
+            allow_metadata_only=False,
+            allowed_metadata_fields=[m.field for m in part.metadata_targets]
+            if part.metadata_targets
+            else None,
+        )
+        if [blk.sparse_address for blk in parsed.blocks] != [bt.sparse_address for bt in part.box_targets]:
+            raise ValueError(f"{part_tag}: response dialogue addresses changed during install")
+        for blk, bt in zip(parsed.blocks, part.box_targets):
+            if (
+                compute_text_sha256(blk.text) != bt.masked_sha256
+                and compute_text_sha256(blk.text.strip()) != bt.masked_sha256
+            ):
+                return False
+    return True
+
+
+def _install(source: Path, repo: Path, target: Path, pack: Path, args: argparse.Namespace) -> None:
+    from .story_batch.rebuild import rebuild_bundles
+    from .story_batch.verify import verify_workpacks
+
+    folder, bundle = _manifest(pack)  # Bind this directory to the requested ID before opening responses.
+    verified, = verify_workpacks(pack, source_path=source).bundles
+    if verified.status not in ("pass", "soft_flag") or verified.hard_errors:
+        raise ValueError(f"{verified.status}: " + "; ".join(verified.hard_errors))
+
+    unchanged = verified.verified_dialogue_count > 0 and (
+        verified.changed_dialogue_count == 0
+        or _all_dialogue_masked_unchanged(folder, bundle, verified.verified_dialogue_count)
+    )
+    codes = sorted({flag.code for flag in verified.soft_flags})
+    accepted = {code.strip() for code in args.accept_soft_flag_codes.split(",") if code.strip()}
+    if unchanged and not args.allow_unchanged:
+        print(f"{pack.name}: All {verified.verified_dialogue_count} dialogue boxes unchanged.")
+    if (unchanged and not args.allow_unchanged) or accepted != set(codes) or (
+        codes and args.review_sha256 != verified.review_sha256
+    ):
+        flags = "--allow-unchanged" if unchanged else ""
+        for flag in verified.soft_flags:
+            print(f"{pack.name} part {flag.part_index} {flag.target_id}: {flag.code} {flag.message}")
+        if codes:
+            flags += f" --accept-soft-flag-codes {','.join(codes)} --review-sha256 {verified.review_sha256}"
+        raise ValueError(f"Review required. After review retry install {pack.name} {flags.strip()}")
+
+    if not _eligible(source, repo, target):
+        return
+    result, = rebuild_bundles(pack, source_path=source, out_path=target, overwrite=False,
+                              accept_soft_flag_codes=sorted(accepted), review_sha256=args.review_sha256).bundles
+    if result.status != "rebuilt":
+        raise ValueError(f"{result.status}: " + "; ".join(result.errors))
+
+    index = target.parent / "!!Index.md"
+    marker = f"- storydata_{pack.name} (Misora)"
+    try:
+        _record_install(index, pack.name, marker)
+    except Exception as exc:
+        raise ValueError(f"Bundle installed and protected at {target}. Index update failed: {exc}\n"
+                         f"Add this line under ## Misora in {index}:\n{marker}") from exc
+    print(f"{pack.name}: Installed [Misora] {target}")
+
+
+def _run_episodes(args: argparse.Namespace) -> int:
+    cdn = Path(os.path.abspath(args.cdn_root))
+    repo = Path(os.path.abspath(args.translation_root))
+    work = assert_no_reparse_in_path(os.path.abspath(args.work_dir))
+    for root, label in ((cdn, "cdn-root"), (repo, "translation-root")):
+        if _paths_overlap_resolved(work, root):
+            raise ValueError(f"work-dir overlaps {label}")
+
+    via = getattr(args, "via", None)
+    zip_in = getattr(args, "zip", None)
+    zip_out = getattr(args, "zip_out", None)
+    web_repo_dir = getattr(args, "web_repo_dir", None)
+    web_repo = getattr(args, "web_repo", None)
+
+    if args.command == "send" and via == "zip" and zip_out is not None:
+        _resolve_zip_out(work, list(args.ids), zip_out, ((cdn, "cdn-root"), (repo, "translation-root")))
+
+    web_dir: Path | None = None
+    web_slug = ""
+    if via == "web":
+        if web_repo_dir is None:
+            raise ValueError("Set --web-repo-dir or MISORA_STORY_WEB_DIR for --via web")
+        web_dir, web_slug = _validate_web_repo(
+            web_repo_dir,
+            web_repo,
+            ((cdn, "cdn-root"), (repo, "translation-root"), (work, "work-dir")),
+        )
+        if args.command == "install":
+            _sync_web_repo(web_dir)
+
+    failed = False
+    if args.command == "send" and via in ("zip", "web"):
+        prepared: list[tuple[str, tuple[_PartInfo, ...]]] = []
+        seen_sids: set[str] = set()
+        for sid in args.ids:
+            if sid in seen_sids:
+                continue
+            seen_sids.add(sid)
+            source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
+            target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
+            try:
+                if not _eligible(source, repo, target):
+                    continue
+                pack = assert_no_reparse_in_path(work / sid)
+                res = _prepare_pack(source, repo, target, pack)
+                if res is None:
+                    continue
+                existing, _, _, parts = res
+                print(f"{pack.name}: {'Reusing' if existing else 'Exported'} {pack}")
+                prepared.append((sid, parts))
+            except Exception as exc:
+                print(f"{sid}: {exc}", file=sys.stderr)
+                failed = True
+        if prepared:
+            if via == "zip":
+                resolved_zip = _resolve_zip_out(
+                    work,
+                    [sid for sid, _ in prepared],
+                    zip_out,
+                    ((cdn, "cdn-root"), (repo, "translation-root")),
+                )
+                _build_prompt_zip(prepared, resolved_zip)
+            else:
+                assert web_dir is not None
+                _publish_web_prompts(web_dir, web_slug, prepared)
+        return int(failed)
+
+    if args.command == "install" and zip_in is not None:
+        targets: list[tuple[str, Path, Path, Path, Path, StoryWorkpackManifest]] = []
+        expected: dict[str, tuple[str, int]] = {}
+        seen_sids = set()
+        for sid in args.ids:
+            if sid in seen_sids:
+                continue
+            seen_sids.add(sid)
+            source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
+            target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
+            try:
+                if not _eligible(source, repo, target):
+                    continue
+                pack = assert_no_reparse_in_path(work / sid)
+                folder, bundle = _manifest(pack)
+                for part in bundle.parts:
+                    expected[f"{sid}/responses/part_{part.part_index:03d}.response.txt"] = (sid, part.part_index)
+                targets.append((sid, source, target, pack, folder, bundle))
+            except Exception as exc:
+                print(f"{sid}: {exc}", file=sys.stderr)
+                failed = True
+        if targets:
+            zip_payloads = _read_response_zip(zip_in, expected)
+            for sid, source, target, pack, folder, bundle in targets:
+                try:
+                    _import_responses(sid, folder, bundle, zip_payloads.get(sid, {}), f"ZIP {zip_in}")
+                    _install(source, repo, target, pack, args)
+                except Exception as exc:
+                    print(f"{sid}: {exc}", file=sys.stderr)
+                    failed = True
+        return int(failed)
+
+    for sid in args.ids:
+        source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
+        target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
+        try:
+            if not _eligible(source, repo, target):
+                continue
+            pack = assert_no_reparse_in_path(work / sid)
+            if args.command == "send":
+                _send(source, repo, target, pack)
+            else:
+                if via == "web":
+                    assert web_dir is not None
+                    folder, bundle = _manifest(pack)
+                    incoming = _read_web_responses(web_dir, sid, bundle)
+                    _import_responses(sid, folder, bundle, incoming, f"Web repo ({web_slug})")
+                _install(source, repo, target, pack, args)
+        except Exception as exc:
+            # A failed episode never rolls back or prevents another independent install.
+            print(f"{sid}: {exc}", file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Scan stories, send via Local Agent, ZIP, or Web, or verify and install."
+    )
+    parser.add_argument("command", choices=["scan", "send", "install"], nargs="?", default="scan")
+    parser.add_argument("ids", nargs="*", metavar="ID", help="Seven-digit episode IDs in processing order")
+    parser.add_argument("--via", choices=["local", "zip", "web"],
+                        help="Worker route (required for send; local or web for install)")
+    parser.add_argument("--zip", type=Path, help="Returned response ZIP for install")
+    parser.add_argument("--zip-out", type=Path, help="Output .zip path for send --via zip")
+    parser.add_argument("--allow-unchanged", action="store_true", help="Approve unchanged dialogue after review")
+    parser.add_argument("--accept-soft-flag-codes", default="", help="Comma-separated reviewed codes")
+    parser.add_argument("--review-sha256", help="Option A review digest for these codes")
+    for flag, env, description in (
+        ("--cdn-root", "MISORA_CDN_ROOT", "CDN directory containing a/ and manifests/"),
+        ("--translation-root", "MISORA_TRANSLATION_ROOT", "Translation repository containing src/"),
+        ("--manifest", "MISORA_STORY_MANIFEST", "Override the latest storydata2_assetmanifest"),
+        ("--work-dir", "MISORA_STORY_WORK_DIR", "Workpack directory, required for send and install"),
+        ("--web-repo-dir", "MISORA_STORY_WEB_DIR", "Local git checkout of the private Web exchange repository"),
+    ):
+        default = (os.environ.get(env) or "").strip() or None
+        parser.add_argument(flag, type=Path, default=default,
+                            required=not default and flag in ("--cdn-root", "--translation-root"),
+                            help=f"{description} (or set {env})")
+    web_repo_default = (os.environ.get("MISORA_STORY_WEB_REPO") or "").strip() or None
+    parser.add_argument("--web-repo", default=web_repo_default,
+                        help="Optional owner/repo label for Web MCP instructions (or set MISORA_STORY_WEB_REPO)")
+    parser.add_argument("--summary", action="store_true", help="Only show totals")
+    args = parser.parse_intermixed_args(argv)
+    if args.command == "scan":
+        if args.via or args.zip or args.zip_out:
+            parser.error("--via, --zip, and --zip-out are not valid for scan")
+    elif args.command == "send":
+        if not args.via:
+            parser.error("--via {local,zip,web} is required for send")
+        if args.zip:
+            parser.error("--zip is only valid for install")
+        if args.zip_out and args.via != "zip":
+            parser.error("--zip-out is only valid with send --via zip")
+        if args.via == "web" and args.web_repo_dir is None:
+            parser.error("Set --web-repo-dir or MISORA_STORY_WEB_DIR for --via web")
+    else:
+        if args.zip_out:
+            parser.error("--zip-out is only valid with send --via zip")
+        if args.via == "zip":
+            parser.error("Use --zip <path> (without --via) for ZIP install")
+        if args.zip and args.via:
+            parser.error("Cannot combine --zip with --via on install")
+        if args.via == "web" and args.web_repo_dir is None:
+            parser.error("Set --web-repo-dir or MISORA_STORY_WEB_DIR for --via web")
+    if args.allow_unchanged or args.accept_soft_flag_codes or args.review_sha256:
+        if args.command != "install" or len(args.ids) != 1:
+            parser.error("Review options require install with exactly one ID")
+        if bool(args.accept_soft_flag_codes) != bool(args.review_sha256):
+            parser.error("Supply --accept-soft-flag-codes and --review-sha256 together")
+    if args.command != "scan":
+        if not args.ids or not all(re.fullmatch(_ID, sid) for sid in args.ids):
+            parser.error("Provide one or more seven-digit episode IDs")
+        if args.work_dir is None:
+            parser.error("Set --work-dir or MISORA_STORY_WORK_DIR")
+        if args.summary:
+            parser.error("--summary is only valid for scan")
+        try:
+            return _run_episodes(args)
+        except (StoryBatchError, OSError, ValueError) as exc:
+            print(f"Cannot {args.command}: {exc}", file=sys.stderr)
+            return 1
+    if args.ids:
+        parser.error("scan takes no episode IDs")
+    try:
+        inventory = scan(args.cdn_root, args.translation_root,
+                         manifest=args.manifest, work_dir=args.work_dir)
+    except (OSError, ValueError) as exc:
+        print(f"Cannot scan: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Manifest: {inventory.manifest}")
+    print(f"CDN sources: {args.cdn_root / 'a/storydata/assetbundle'}")
+    if inventory.work_dir is None:
+        print("Workpacks not checked. Set --work-dir to include queued and ready stories.", file=sys.stderr)
+    if not args.summary:
+        print("ID\tStatus\tOrigin\tCDN\tParts / issue")
+        for row in inventory.rows:
+            source = "present" if row.source_available else "missing"
+            print(row.story_id, row.status, row.origin, source, row.detail, sep="\t")
+    print(f"Total: {len(inventory.rows)}")
+    print("Local sources:", sum(row.source_available for row in inventory.rows))
+    counts = Counter((row.status, row.origin) for row in inventory.rows)
+    for (status, origin), count in sorted(counts.items()):
+        print(f"{status} [{origin}]: {count}")
+    return int(any(row.status == "Broken workpack" for row in inventory.rows))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
