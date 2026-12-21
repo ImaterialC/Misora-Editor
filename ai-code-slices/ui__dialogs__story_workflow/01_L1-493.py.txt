@@ -1,0 +1,493 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Parented modeless dialog for Option B story translation workflow.
+
+Backed directly by ``core.story_workflow`` so CLI and Tools share one source of truth.
+Zero module-scope ``import misora``; resolves legacy host symbols via ``ui.legacy_seam``.
+"""
+from __future__ import annotations
+
+from collections import Counter
+import os
+from pathlib import Path
+import queue
+import threading
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+from typing import Any, Callable, Optional
+
+from assets.icon import THEME, apply_window_icon
+from core.story_workflow import (
+    STORY_WORKFLOW_ENV_VARS,
+    BatchOutcome,
+    EpisodeOutcome,
+    EpisodeReviewRequired,
+    Inventory,
+    Story,
+    WorkflowPaths,
+    install_stories,
+    normalize_workflow_config,
+    resolve_workflow_paths,
+    scan,
+    send_stories,
+)
+from ui.dialogs.common import safe_grab_release
+from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.theme_utils import (
+    _ensure_wcag_fg,
+    _wcag_muted_fg,
+    best_contrast_fg,
+    wcag_relative_luminance,
+)
+
+_STATUS_FILTER_OPTIONS: tuple[str, ...] = (
+    "All",
+    "Untranslated",
+    "Queued",
+    "Ready to verify",
+    "Installed",
+    "Translated / Not installed",
+    "Source missing",
+    "Broken workpack",
+)
+_ORIGIN_FILTER_OPTIONS: tuple[str, ...] = ("All", "Global", "Misora", "Manual", "-")
+_SEND_ROUTE_LABELS: tuple[tuple[str, str], ...] = (
+    ("Local Agent", "local"),
+    ("ZIP", "zip"),
+    ("Web (GitHub MCP)", "web"),
+)
+_INSTALL_ROUTE_LABELS: tuple[tuple[str, Optional[str]], ...] = (
+    ("Local", None),
+    ("ZIP", "zip"),
+    ("Web (GitHub MCP)", "web"),
+)
+_PATH_FIELDS: tuple[tuple[str, str, str], ...] = (
+    ("cdn_root", "CDN Root", "dir"),
+    ("translation_root", "Translation Root", "dir"),
+    ("manifest", "Manifest (opt.)", "file"),
+    ("work_dir", "Work Dir", "dir"),
+    ("web_repo_dir", "Web Repo Dir", "dir"),
+    ("web_repo", "Web Repo (opt.)", "text"),
+)
+
+
+def _compute_palette(theme: dict[str, str]) -> dict[str, str]:
+    """Build WCAG >= 4.5 contrast colors for Light and Dark themes."""
+    _best = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+    bg_main = theme.get("bg_dark", "#14141a")
+    bg_panel = theme.get("bg_panel", "#1e1e26")
+    bg_editor = theme.get("bg_editor", "#181820")
+    border = theme.get("border", "#30303e")
+    accent = theme.get("misora_pink", "#ff7da7")
+    is_light = wcag_relative_luminance(bg_main) >= 0.5
+
+    fg_main = _ensure_wcag_fg(theme.get("fg_text", "#f0f0f5"), bg_main, min_ratio=4.5)
+    fg_panel = _ensure_wcag_fg(theme.get("fg_text", "#f0f0f5"), bg_panel, min_ratio=4.5)
+    fg_editor = _ensure_wcag_fg(theme.get("fg_text", "#f0f0f5"), bg_editor, min_ratio=4.5)
+    fg_muted = _wcag_muted_fg(
+        theme.get("fg_muted", "#9898a8"), bg_panel, fg_panel, min_ratio=4.5
+    )
+
+    if is_light:
+        btn_bg = "#e8e3f2"
+        btn_active = "#dcd3ec"
+        primary_bg = theme.get("accent_blue", "#3d5afe")
+        primary_active = "#304ffe"
+        warn_bg = "#fff3e0"
+        warn_fg = _ensure_wcag_fg("#8a3b00", warn_bg, min_ratio=4.5)
+        err_bg = "#ffebee"
+        err_fg = _ensure_wcag_fg("#b71c1c", err_bg, min_ratio=4.5)
+        ok_bg = "#eef6f0"
+        ok_fg = _ensure_wcag_fg("#1b5e20", ok_bg, min_ratio=4.5)
+        ready_bg = "#e8f0fe"
+        ready_fg = _ensure_wcag_fg("#174ea6", ready_bg, min_ratio=4.5)
+        queued_bg = "#f3e5f5"
+        queued_fg = _ensure_wcag_fg("#6a1b9a", queued_bg, min_ratio=4.5)
+        muted_row_fg = _wcag_muted_fg("#6b5a88", bg_editor, fg_editor, min_ratio=4.5)
+    else:
+        btn_bg = "#2b2b38"
+        btn_active = "#383848"
+        primary_bg = accent
+        primary_active = theme.get("misora_pink_active", "#e05a87")
+        warn_bg = "#2c2016"
+        warn_fg = _ensure_wcag_fg("#ffd180", warn_bg, min_ratio=4.5)
+        err_bg = "#331a1e"
+        err_fg = _ensure_wcag_fg("#ff9aa2", err_bg, min_ratio=4.5)
+        ok_bg = "#192820"
+        ok_fg = _ensure_wcag_fg("#9be8b4", ok_bg, min_ratio=4.5)
+        ready_bg = "#1a2538"
+        ready_fg = _ensure_wcag_fg("#9ec5ff", ready_bg, min_ratio=4.5)
+        queued_bg = "#2a1f36"
+        queued_fg = _ensure_wcag_fg("#e1bee7", queued_bg, min_ratio=4.5)
+        muted_row_fg = _wcag_muted_fg("#9898a8", bg_editor, fg_editor, min_ratio=4.5)
+
+    return {
+        "bg_main": bg_main,
+        "bg_panel": bg_panel,
+        "bg_editor": bg_editor,
+        "border": border,
+        "accent": accent,
+        "fg_main": fg_main,
+        "fg_panel": fg_panel,
+        "fg_editor": fg_editor,
+        "fg_muted": fg_muted,
+        "btn_bg": btn_bg,
+        "btn_active": btn_active,
+        "btn_fg": _best(btn_bg, "#14141a", "#ffffff"),
+        "primary_bg": primary_bg,
+        "primary_active": primary_active,
+        "primary_fg": _best(primary_bg, "#14141a", "#ffffff"),
+        "warn_bg": warn_bg,
+        "warn_fg": warn_fg,
+        "err_bg": err_bg,
+        "err_fg": err_fg,
+        "ok_bg": ok_bg,
+        "ok_fg": ok_fg,
+        "ready_bg": ready_bg,
+        "ready_fg": ready_fg,
+        "queued_bg": queued_bg,
+        "queued_fg": queued_fg,
+        "muted_row_fg": muted_row_fg,
+    }
+
+
+def _center_on_parent(win: tk.Toplevel, parent: tk.Misc) -> None:
+    try:
+        win.update_idletasks()
+        px = parent.winfo_rootx() + (parent.winfo_width() - win.winfo_width()) // 2
+        py = parent.winfo_rooty() + (parent.winfo_height() - win.winfo_height()) // 2
+        win.geometry(f"+{max(0, px)}+{max(0, py)}")
+    except Exception:
+        pass
+
+
+class _StoryReviewConfirmDialog(tk.Toplevel):
+    """Explicit operator confirmation modal for flagged or unchanged installs."""
+
+    def __init__(
+        self,
+        parent: tk.Toplevel,
+        review: EpisodeReviewRequired,
+        palette: dict[str, str],
+        on_decision: Callable[[bool], None],
+    ) -> None:
+        super().__init__(parent)
+        self._on_decision = on_decision
+        self._decided = False
+        self._palette = palette
+        self.title(f"Review Required — Story {review.story_id}")
+        self.geometry("680x440")
+        self.minsize(540, 340)
+        self.transient(parent)
+        self.configure(bg=palette["bg_main"])
+        try:
+            resolve_legacy_callable("apply_window_icon", apply_window_icon)(self)
+        except Exception:
+            pass
+
+        self.var_ack = tk.BooleanVar(master=self, value=False)
+        self._build_ui(review)
+        _center_on_parent(self, parent)
+        try:
+            self.grab_set()
+        except Exception:
+            pass
+        self.protocol("WM_DELETE_WINDOW", self._on_cancel)
+        self.bind("<Escape>", lambda _e=None: self._on_cancel())
+
+    def _build_ui(self, review: EpisodeReviewRequired) -> None:
+        p = self._palette
+        header = tk.Frame(
+            self,
+            bg=p["warn_bg"],
+            padx=12,
+            pady=10,
+            highlightthickness=1,
+            highlightbackground=p["border"],
+        )
+        header.pack(fill="x", padx=12, pady=(12, 8))
+
+        tk.Label(
+            header,
+            text=f"Explicit Review Required — Story {review.story_id}",
+            bg=p["warn_bg"],
+            fg=p["warn_fg"],
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+
+        reasons: list[str] = []
+        if review.unchanged:
+            reasons.append(f"All {review.dialogue_count} dialogue box(es) are unchanged from the masked source.")
+        if review.soft_flag_codes:
+            reasons.append(f"Option A soft flags: {', '.join(review.soft_flag_codes)}")
+        tk.Label(
+            header,
+            text="\n".join(reasons) or "Review required before install.",
+            bg=p["warn_bg"],
+            fg=p["warn_fg"],
+            font=("Segoe UI", 9),
+            justify="left",
+            anchor="w",
+            wraplength=620,
+        ).pack(fill="x", pady=(4, 0))
+
+        if review.review_sha256:
+            digest_row = tk.Frame(self, bg=p["bg_main"])
+            digest_row.pack(fill="x", padx=12, pady=(0, 6))
+            tk.Label(
+                digest_row,
+                text="review_sha256:",
+                bg=p["bg_main"],
+                fg=p["fg_muted"],
+                font=("Segoe UI", 9, "bold"),
+            ).pack(side="left")
+            ent = tk.Entry(
+                digest_row,
+                bg=p["bg_editor"],
+                fg=p["fg_editor"],
+                readonlybackground=p["bg_editor"],
+                relief="solid",
+                bd=1,
+                font=("Consolas", 9),
+            )
+            ent.insert(0, review.review_sha256)
+            ent.configure(state="readonly")
+            ent.pack(side="left", fill="x", expand=True, padx=(6, 0))
+
+        body = tk.Frame(self, bg=p["bg_panel"], highlightthickness=1, highlightbackground=p["border"])
+        body.pack(fill="both", expand=True, padx=12, pady=(0, 8))
+
+        txt = tk.Text(
+            body,
+            bg=p["bg_editor"],
+            fg=p["fg_editor"],
+            font=("Consolas", 9),
+            wrap="word",
+            bd=0,
+            padx=8,
+            pady=6,
+        )
+        sb = ttk.Scrollbar(body, orient="vertical", command=txt.yview)
+        txt.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        txt.pack(side="left", fill="both", expand=True)
+
+        lines: list[str] = []
+        if review.unchanged:
+            lines.append(f"[UNCHANGED] {review.dialogue_count} dialogue box(es) still match source.")
+        for flag in review.flags:
+            lines.append(f"part {flag.part_index} | {flag.target_id} | {flag.code}: {flag.message}")
+        if not lines:
+            lines.append(review.message)
+        txt.insert("1.0", "\n".join(lines))
+        txt.configure(state="disabled")
+
+        ack_frame = tk.Frame(self, bg=p["bg_main"])
+        ack_frame.pack(fill="x", padx=12, pady=(0, 8))
+        cb = tk.Checkbutton(
+            ack_frame,
+            text=f"I reviewed these findings and approve installing story {review.story_id}.",
+            variable=self.var_ack,
+            command=self._sync_approve_state,
+            bg=p["bg_main"],
+            fg=p["fg_main"],
+            activebackground=p["bg_main"],
+            activeforeground=p["fg_main"],
+            selectcolor=p["bg_editor"],
+            font=("Segoe UI", 9),
+            anchor="w",
+        )
+        cb.pack(fill="x")
+
+        btns = tk.Frame(self, bg=p["bg_main"])
+        btns.pack(fill="x", padx=12, pady=(0, 12))
+        self._btn_approve = tk.Button(
+            btns,
+            text="Approve & Install",
+            command=self._on_approve,
+            bg=p["primary_bg"],
+            fg=p["primary_fg"],
+            activebackground=p["primary_active"],
+            activeforeground=p["primary_fg"],
+            relief="flat",
+            padx=12,
+            pady=5,
+            font=("Segoe UI", 9, "bold"),
+            state="disabled",
+            cursor="hand2",
+        )
+        self._btn_approve.pack(side="right", padx=(8, 0))
+        tk.Button(
+            btns,
+            text="Skip Story",
+            command=self._on_cancel,
+            bg=p["btn_bg"],
+            fg=p["btn_fg"],
+            activebackground=p["btn_active"],
+            activeforeground=p["btn_fg"],
+            relief="flat",
+            padx=12,
+            pady=5,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        ).pack(side="right")
+
+    def _sync_approve_state(self) -> None:
+        try:
+            self._btn_approve.configure(state="normal" if self.var_ack.get() else "disabled")
+        except Exception:
+            pass
+
+    def _finish(self, approved: bool) -> None:
+        if self._decided:
+            return
+        self._decided = True
+        try:
+            safe_grab_release(self)
+        except Exception:
+            pass
+        try:
+            self.var_ack = None  # type: ignore[assignment]
+        except Exception:
+            pass
+        try:
+            if self.winfo_exists():
+                self.destroy()
+        except Exception:
+            pass
+        self._on_decision(approved)
+
+    def _on_approve(self) -> None:
+        if self.var_ack is not None and self.var_ack.get():
+            self._finish(True)
+
+    def _on_cancel(self) -> None:
+        self._finish(False)
+
+    def force_close(self) -> None:
+        self._finish(False)
+
+
+class StoryWorkflowDialog(tk.Toplevel):
+    """Modeless parented dialog backed directly by ``core.story_workflow``."""
+
+    def __init__(self, parent: Any) -> None:
+        super().__init__(parent)
+        self._app = parent
+        self._closed = False
+        self._busy = False
+        self._req_seq = 0
+        self._active_req_id = 0
+        self._worker_queue: "queue.Queue[tuple[int, str, Any]]" = queue.Queue()
+        self._poll_job: Optional[str] = None
+        self._worker_thread: Optional[threading.Thread] = None
+        self._review_dialog: Optional[_StoryReviewConfirmDialog] = None
+        self._pending_reviews: list[tuple[EpisodeOutcome, Optional[str], Optional[Path]]] = []
+        self._pending_rescan_after_reviews = False
+
+        self._last_inventory: Optional[Inventory] = None
+        self._rows_by_id: dict[str, Story] = {}
+        self._row_issues: dict[str, str] = {}
+        self._visible_ids: list[str] = []
+        self._tk_vars: list[tk.Variable] = []
+        self._action_widgets: list[Any] = []
+
+        self.title("Story Translation Workflow")
+        self.geometry("1020x700")
+        self.minsize(780, 540)
+        self.transient(parent)
+
+        default_theme = resolve_legacy_symbol("THEME", THEME)
+        self._theme = dict(getattr(parent, "theme", None) or default_theme)
+        self._palette = _compute_palette(self._theme)
+        self.configure(bg=self._palette["bg_main"])
+        try:
+            resolve_legacy_callable("apply_window_icon", apply_window_icon)(self)
+        except Exception:
+            pass
+
+        saved_cfg = self._read_saved_config()
+        self._path_vars: dict[str, tk.StringVar] = {}
+        for key, _label, _kind in _PATH_FIELDS:
+            var = tk.StringVar(master=self, value=saved_cfg.get(key, ""))
+            self._path_vars[key] = var
+            self._tk_vars.append(var)
+
+        self.var_status_filter = tk.StringVar(master=self, value="All")
+        self.var_origin_filter = tk.StringVar(master=self, value="All")
+        self.var_search = tk.StringVar(master=self, value="")
+        self.var_send_route = tk.StringVar(master=self, value=_SEND_ROUTE_LABELS[0][0])
+        self.var_install_route = tk.StringVar(master=self, value=_INSTALL_ROUTE_LABELS[0][0])
+        self.var_manifest_label = tk.StringVar(master=self, value="Manifest: (not scanned)")
+        self.var_summary = tk.StringVar(master=self, value="Ready.")
+        self.var_busy = tk.StringVar(master=self, value="Idle")
+        self.var_env_note = tk.StringVar(master=self, value="")
+        self._tk_vars.extend([
+            self.var_status_filter,
+            self.var_origin_filter,
+            self.var_search,
+            self.var_send_route,
+            self.var_install_route,
+            self.var_manifest_label,
+            self.var_summary,
+            self.var_busy,
+            self.var_env_note,
+        ])
+
+        self._paths_visible = False
+        self._header_frame: Optional[tk.Frame] = None
+        self._paths_frame: Optional[tk.Frame] = None
+        self._btn_toggle_paths: Optional[tk.Button] = None
+        self.tree: Optional[ttk.Treeview] = None
+        self._txt_output: Optional[tk.Text] = None
+
+        self._build_ui()
+        self._update_env_note()
+
+        self.protocol("WM_DELETE_WINDOW", lambda: self.close(from_app=False))
+        self.bind("<Escape>", self._on_escape)
+        _center_on_parent(self, parent)
+
+        paths = self._current_paths()
+        if paths.cdn_root is None or paths.translation_root is None:
+            self._toggle_paths_panel(force=True)
+            self._set_output(
+                "Set CDN Root and Translation Root (or define MISORA_CDN_ROOT / "
+                "MISORA_TRANSLATION_ROOT), then click Refresh."
+            )
+            self.var_summary.set("Paths required before scanning.")
+        else:
+            self._start_scan()
+
+    # ------------------------------------------------------------------
+    # Config helpers
+    # ------------------------------------------------------------------
+    def _read_saved_config(self) -> dict[str, str]:
+        return normalize_workflow_config(getattr(self._app, "_story_workflow_config", None))
+
+    def _current_form_config(self) -> dict[str, str]:
+        raw = {key: var.get() for key, var in self._path_vars.items()}
+        return normalize_workflow_config(raw)
+
+    def _current_paths(self) -> WorkflowPaths:
+        paths, _sources = resolve_workflow_paths(self._current_form_config())
+        return paths
+
+    def _update_env_note(self) -> None:
+        _paths, sources = resolve_workflow_paths(self._current_form_config())
+        env_keys = [STORY_WORKFLOW_ENV_VARS[k] for k, src in sources.items() if src == "env"]
+        unset_req = [
+            STORY_WORKFLOW_ENV_VARS[k]
+            for k in ("cdn_root", "translation_root")
+            if sources.get(k) == "unset"
+        ]
+        parts: list[str] = []
+        if env_keys:
+            parts.append(f"Using env: {', '.join(env_keys)}")
+        if unset_req:
+            parts.append(f"Unset required: {', '.join(unset_req)}")
+        if not parts:
+            parts.append("Empty fields fall back to MISORA_* environment variables.")
+        self.var_env_note.set(" | ".join(parts))
+
