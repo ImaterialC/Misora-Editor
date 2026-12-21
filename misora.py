@@ -177,6 +177,7 @@ try:
         prepare_story_glossary_export,
         stage_glossary_candidates,
     )
+    from misora.core.story_workflow import normalize_workflow_config
     from misora.core.mtl_engine import _call_with_supported_kwargs
     from misora.core.mecab import MecabConfig, MecabRuntime
     from misora.core.mtl_plugins import OfflinePluginRuntime
@@ -271,6 +272,7 @@ except ImportError:
         prepare_story_glossary_export,
         stage_glossary_candidates,
     )
+    from core.story_workflow import normalize_workflow_config
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
     from core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget, escape_xuat_value
@@ -771,6 +773,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._side_drawer_visible: bool = False
         self._side_drawer_tab: str = "mtl"
         self._options_modal = None
+        self._story_workflow_dialog = None
+        if not isinstance(getattr(self, "_story_workflow_config", None), dict):
+            self._story_workflow_config: Dict[str, str] = {}
         self._dual_view_controller = None
         self._glossary_line_map: Dict[int, int] = {}
         self._selected_glossary_idx: int = 0
@@ -1237,6 +1242,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             except Exception:
                 pass
             self._options_modal = None
+        story_dlg = getattr(self, "_story_workflow_dialog", None)
+        if story_dlg is not None:
+            try:
+                story_dlg.close(from_app=True)
+            except Exception:
+                pass
+            self._story_workflow_dialog = None
         dual = getattr(self, "_dual_view_controller", None)
         if dual is not None:
             try:
@@ -1713,6 +1725,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         _rt.sync_from_config(self.mtl_config)
                 self.mecab_config = MecabConfig.from_dict(raw.get("mecab"))
                 self.glossary_config = GlossaryConfig.from_dict(raw.get("glossary"))
+                self._story_workflow_config = normalize_workflow_config(raw.get("story_workflow"))
                 _mecab_rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
                 if _mecab_rt is not None:
                     _mecab_rt.sync_from_config(self.mecab_config)
@@ -1949,6 +1962,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     if glossary_config_override is not None
                     else MisoraApp._get_glossary_config(self).to_dict()
                 ),
+                # Option B story workflow paths (persisted locally only; never committed with personal paths)
+                "story_workflow": normalize_workflow_config(getattr(self, "_story_workflow_config", None)),
                 # PA-03 AI Prompt presets & Quick Launch URLs (strictly separate from MTLConfig.llm_system_prompt)
                 "ai_prompt_presets": copy.deepcopy(getattr(self, "_ai_prompt_presets", default_preset_store())),
                 "ai_quick_launch_urls": dict(getattr(self, "_ai_quick_launch_urls", DEFAULT_QUICK_LAUNCH_TARGETS)),
@@ -13433,6 +13448,30 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
             return
         BatchTranslateDialog(self)
+
+    def on_open_story_workflow(self) -> Optional[Any]:
+        """Open or focus the Option B Story Translation workflow dialog (no document required)."""
+        if getattr(self, "_destroyed", False):
+            return None
+        dlg = getattr(self, "_story_workflow_dialog", None)
+        if dlg is not None:
+            try:
+                if dlg.winfo_exists():
+                    dlg.deiconify()
+                    dlg.lift()
+                    dlg.focus_force()
+                    return dlg
+            except Exception:
+                try:
+                    dlg.close(from_app=True)
+                except Exception:
+                    pass
+                self._story_workflow_dialog = None
+        from ui.dialogs.story_workflow import StoryWorkflowDialog
+
+        dlg = StoryWorkflowDialog(self)
+        self._story_workflow_dialog = dlg
+        return dlg
 
     # -------------------------------------------------------------------------
     # GLOSS-01 Canonical Glossary v3 Host Integration (Default-OFF)
