@@ -720,14 +720,30 @@ class StoryWorkflowContract(unittest.TestCase):
 
     def test_web_bare_git_repo_lifecycle_and_guardrails(self) -> None:
         def git(*args: str, cwd: Path) -> str:
+            env = os.environ.copy()
+            for name in tuple(env):
+                if name.startswith("GIT_CONFIG_"):
+                    env.pop(name)
             proc = subprocess.run(
                 ["git", *args],
                 cwd=str(cwd),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
-                check=True,
+                env=env,
             )
+            if proc.returncode:
+                relevant_env = {
+                    name: value
+                    for name, value in env.items()
+                    if name.startswith("GIT_")
+                    or name in {"TMP", "TEMP", "TMPDIR", "HOME", "USERPROFILE"}
+                }
+                raise AssertionError(
+                    f"git {' '.join(args)} failed with return code {proc.returncode}; "
+                    f"cwd={cwd}; process_cwd={os.getcwd()}; "
+                    f"stdout={proc.stdout!r}; stderr={proc.stderr!r}; env={relevant_env!r}"
+                )
             return proc.stdout.strip()
 
         bare = self.root / "exchange.git"
