@@ -1,0 +1,100 @@
+### S02 (v1.4.2) — Font Policy & Custom Loader (`U16`–`U18`), Constant Ruler & Overlap Fix (`U19`), Gutter Sync (`U20`), Fast Metrics & Char Indicator (`U06`, `U15`)
+- **Font Manager & Win32 Private Loader (`core/font_manager.py`, `core/__init__.py`, `.gitignore`):**
+  - Added pure-Python `FontManager` (stdlib `ctypes`/`struct`/`pathlib`, zero implicit Tk root) supporting strictly 2 built-in dialogue font presets: `Global — Nunito Bold` (resolving `Nunito Bold` / `Nunito` bold / `Segoe UI` fallback) and `Japanese — nintendoP_Humming-E_002pr` (resolving `nintendoP_Humming-E_002pr` / `Yu Gothic UI` / `Meiryo UI` fallback).
+  - Scans `assets/fonts/` for `.ttf`/`.otf` (loading privately on Windows via `AddFontResourceExW(..., 0x10, 0)` without Admin rights and unloading on `MisoraApp.destroy()`) plus optional `custom_fonts.txt`, logging invalid/corrupt files cleanly without crashing startup.
+  - Updated `.gitignore` to exclude proprietary Japanese font binaries (`assets/fonts/*nintendoP*`, `assets/fonts/*Humming*`, `assets/fonts/*.otf`). Font choice is editor-display-only and never alters game files.
+- **Customize UI & Legacy Migration (`misora.py`):**
+  - Replaced legacy 5-font list with the 2 official presets + tooltip/help label + separated `Custom Fonts (Advanced)` subsection (`Refresh Fonts`, `Open Fonts Folder`).
+  - Migrates legacy `misora_config.json` `dialogue_font_family` values (e.g. `Consolas`, `Segoe UI`) cleanly to `Global — Nunito Bold`.
+- **Fast Metrics, Constant Ruler & Overlap Fix, Gutter Sync & Char Indicator (`misora.py`, `tests/test_p3_s17_pixel_rulers.py`):**
+  - Exposed `@property` + `@setter` for `dialogue_font_family` and `dialogue_font_size` backed by `self.prefs`, fixing `_get_dialogue_measure_font()` and `_apply_gutter_overflow_tag()` falling back to `Consolas` 11pt.
+  - Optimized `_measure_dialogue_metrics()` with an $O(1)$ full-line fast-path and $O(\log L)$ binary search for overflowing lines.
+  - Added `_get_ruler_measure_font()` locked to `Nunito Bold` so the `50d` horizontal boundary stays constant across Global/Japanese font switches, and placed `50d` left of `ov_x` (`anchor="ne"`) and `>50d` right of `ov_x` (`anchor="nw"`) to eliminate label overlap.
+  - Synchronized `gutter_clean` font/size/spacing (`pady=8`, `spacing1=3`, `spacing3=3`) with `txt_dialogue` in `_apply_theme_and_fonts_live()`.
+  - Restored `lbl_char_overflow` (`N/50d · M/3L`, no `(max)` label, red on `50 x 3` overflow, Box 0 unmeasured per `DEF-04`) and updated `tests/test_p3_s17_pixel_rulers.py` per `AMD-02`.
+- **Tests:** Added `tests/test_v15_s02_fonts_ruler_metrics.py` (6 failing-first probes + 2 regression guards).
+
+### S01 (v1.4.1) — Baseline Reconciliation, Stability & Memory Remediation (`BUG-01..06`, `BONUS-01..03`), Version Policy (`U00`) & Product Rebrand (`U04`)
+- **Baseline & Session-State Reconciliation:**
+  - Pinned starting snapshot at `main` / `origin/main` commit `32ad313376343e1e6a2f46970f8081b949f8e0d8` plus pre-existing local S24 working-tree state (`CHANGELOG.md`, `PROJECT_STATE.md`, `tests/test_phase4_import_export_preview.py`, `D misora_config.default.json`, and existing untracked files preserved intact).
+- **Stability & Memory Remediation (`core/bundle_io.py`, `core/logger.py`, `core/mtl_engine.py`, `core/search_engine.py`, `core/xunity_sync.py`, `misora.py`):**
+  - **`BUG-01`:** Replaced shared mutable `search_cancel_flag` race with per-job `threading.Event` (`_search_cancel_event`) captured per search closure; bounded `search_queue(maxsize=2048)` with cancellation-aware `_put_queue_cancellable()`; enforced 5-stage cancellation across `os.walk()`, directory/file loops, `search_file()`, queue submission, and app shutdown (`_on_root_destroy()`, `destroy()`).
+  - **`BUG-02` & `BONUS-02`:** Cached one thread-safe module-level SSL context (`_get_shared_ssl_context()`) in `core/mtl_engine.py`; replaced unbounded per-box thread spawning in `All Script` `Translate All` with a background dispatcher feeding a bounded `ThreadPoolExecutor(max_workers=3)` gated by `threading.Semaphore(8)` pending backpressure, per-batch `threading.Event` cancellation, automatic cancellation on document close/reload/engine switch/shutdown, interruptible `rate_limit_delay`, stale `batch_gen` rejection, and clean `executor.shutdown(wait=False, cancel_futures=True)` teardown. Documented cooperative cancellation guarantee for blocking `urllib` socket reads.
+  - **`BUG-03` & `BONUS-01`:** Added `_prune_document_caches()` and `XUnitySyncManager.unregister_jp_keys()` invoked on `close_file()`, `_close_all_documents_without_prompt()`, and `open_file(..., reload_from_disk=True)` to prune document-scoped `_mtl_all_*`, `_latest_applied_mtl_seq`, and `jp_source_cache` entries without affecting other open documents, and guarded `_poll_mtl_drawer_queue()` against late repopulation.
+  - **`BUG-04`:** Wrapped post-load TextAsset discovery, extraction, and `StoryDocument.from_binary()` in `load_bundle_story()` with `try ... except Exception: dispose_unity_env(env); raise` while keeping live `env` intact on success.
+  - **`BUG-05`:** Added `_stop_event` and `_closed` to `MisoraLogger` so post-close `log()` neither enqueues nor restarts `_writer_thread`; updated `_file_writer_loop()` to exit cleanly on `_stop_event` even when `_file_queue` is full; made `close()` idempotent and cleared `_writer_thread` only after confirming the thread is no longer alive.
+  - **`BUG-06`:** Moved `out_path.parent.mkdir()` and `tmp_path` initialization inside `try:` in `save_bundle_story()` so `_is_saving` is always reset to `False` in `finally:`.
+  - **`BONUS-03`:** Switched `_search_poll_job` and `_mtl_poll_job` to on-demand polling while work is active/queued, and eliminated the redundant second `load_bundle_story()` call in `_apply_delta(BulkFileDelta)` by completing in-loop cache/checkpoint/JP-key/UI synchronization.
+- **Version Policy (`U00`) & Product Rebrand (`U04`):**
+  - Bumped root `__init__.py` `__version__` to `"1.4.1"` (sole version source of truth; removed `"1.4.0"` fallback literals in `misora.py`, `core/mtl_engine.py`, `assets/splash.py`; updated `tests/test_p3_s02_hygiene.py::test_guard_1_root_version_untouched` to dynamic parity).
+  - Rebranded user-visible titles, `assets/splash.py`, `on_about()`, `README.md`, `AGENTS.md`, `PROJECT_STATE.md`, and `CHANGELOG.md` to **`Misora: Story Editor`** while preserving internal namespaces (`misora`, `MisoraApp`), `.misora`, `misora_config.json`, `misora.bat`, and ProgID `Misora.Unity3dBundle`.
+- **Tests:** Added `tests/test_v15_s01_stability_remediation.py` (8 failing-first Defect Probes + 3 Regression Guards; 11/11 pass post-patch). Full suite: `Ran 355 tests` (`313 pass`, `35 skipped` missing fixture, `5 failures`, `2 errors` — 0 S01 regressions).
+
+### S24 — Final Acceptance Audit & Release Gate (Hold at v1.4.0)
+- **Session Scope:** Final Acceptance Audit (All 63 Active IDs + `DEF-01..10` + `NO-01..12`) & Release Gate (`MF-S24`, `GPT-1`, `GPT-2`).
+- **Single-Source Version Test (`MF-S24`):**
+  - Updated `tests/test_phase4_import_export_preview.py::test_01_version_unification` to derive `expected_version` dynamically from root `__init__.__version__` while preserving all cross-module consistency assertions (`root == misora.__version__ == _get_app_version() == splash._load_app_version() == splash._VERSION == About "Version X"`).
+- **85-ID Acceptance Audit Summary (`PROJECT_STATE.md`):**
+  - **63 Active IDs (`BUG-01..41`, `FEAT-01..14`, `HYG-01..08`):** `62 PASS` (all automated probes/guards green at `1.4.0`); `BUG-09` synthetic non-target verification `PASS`, real production `.unity3d` bundle check **`BLOCKED`** (missing `storydata_1001005.unity3d`).
+  - **`DEF-01..10` (Deferred/Untouched):** `5 DEFERRED` (`DEF-01`, `DEF-03`, `DEF-04`, `DEF-06`, `DEF-10` verified preserved/untouched); `5 BLOCKED` (`DEF-02` real production `.unity3d` check missing fixture; `DEF-05`, `DEF-07..09` missing `Phase_2.5_Canonical_Ledger_LOCKED.md` on disk/git).
+  - **`NO-01..12` (Non-Goals):** `6 PASS` (0 violations across `NO-01`, `NO-02`, `NO-03`, `NO-07`, `NO-09`, `NO-12`); `6 BLOCKED` (`NO-04..06`, `NO-08`, `NO-10..11` missing `Phase_2.5_Canonical_Ledger_LOCKED.md` on disk/git).
+- **Release Gate Hold Decision (`__version__` remains `"1.4.0"`):**
+  - Per Part 2B Release Gate, `## [Unreleased] (Target: v1.4.1)` is **NOT** promoted to `## [1.4.1]` and `__init__.__version__` remains `"1.4.0"` because: (1) `BUG-09` real `.unity3d` bundle verification (`test_s8b2_memory_guards` 3 failures/2 errors + 35 fixture skips) remains `BLOCKED` without fixture or Project Lead risk waiver; (2) mandatory manual Windows QA (`AGENTS.md` §29 Ribbon Cut, Paste Box in both Dialogue & All Script views, DPI/snapped layout, `Import from XUAT`) is not yet confirmed; (3) `tests/test_p3_s02_hygiene.py::test_guard_1_root_version_untouched` hardcodes `"1.4.0"` outside S24 Allowed Files; and (4) `Phase_2.5_Canonical_Ledger_LOCKED.md` is absent on disk for `DEF-05,07..09` and `NO-04..06,08,10..11`.
+- **Tests:** `tests/test_phase4_import_export_preview.py` (5/5 pass). Zero edits to `core/*.py`, `misora.py`, `assets/splash.py`, `__init__.py`, or `README.md`.
+
+### S23 — Final Grep-Proven Dead Code & Misleading Label Cleanup (`HYG-08`)
+- **Session Scope:** `HYG-08` (Track 2 · Final Hygiene — standalone per Grok R1/R2; `RF-5`).
+- **Dead Code & Label Cleanup (`misora.py`):**
+  - Removed grep-proven zero-caller `MisoraApp._update_gutter_cont()` (keeping `_update_gutter_clean()` intact) and `BatchTranslateDialog._toggle_pin_top()` (keeping `TranslatorAssistantDialog._toggle_pin_top()` intact).
+  - Updated `NguiColorPickerPopup` gradient button label to canonical hyphen syntax `[{c0_code}-{c1_code}]` (`AGENTS.md` §19) and removed CWD `picker_error.log` write (errors continue logging via `self.app.logger.exception()`).
+  - Updated `AIPromptSettingsDialog` speaker-header checkbox wording from legacy `=== [BOX:0|...] ===` to CSIF (`@@Speaker / @@_`).
+  - Left `_is_speaker_pinned` (`DEF-06`) and `__version__ = "1.4.0"` untouched.
+- **Tests:** Added `tests/test_p3_s23_dead_code_cleanup.py` (3 failing-first Defect Probes + 1 Regression Guard).
+
+### S22 — Unified `core/xuat_index.py` & Separate Floating `Import from XUAT` Resolver (`FEAT-14`)
+- **Session Scope:** `FEAT-14` (`U-B34`, `CLAUDE-N07`, `QW-E03`, `RF-3`, `GEM-R01`, `GEM-R02`, `GEM-R04`, `NO-09`) — Track 2 · Group G7 (post-`DEP-2`, `DEP-7`).
+- **Unified XUAT Dictionary Indexer (`core/xuat_index.py`, `core/__init__.py`, `core/mtl_engine.py`):**
+  - Added single shared background-safe `XuatIndex` scanning strictly `BepInEx\Translation\en\Text` (excluding `.missing.txt`, `.report.txt`, `_SUMMARY.txt`, `_warnings.txt`, and `.bak_` files) using strict decoding (`read_text_file_strictly`), `split_xuat_line()`, and symmetric backslash-parity `unescape_xuat_value()` (literal `\n` → real Enter while preserving `\\n`).
+  - Implemented NGUI-tag and `{playername}`/`{0}`-aware O(1) normalization (`normalize_xuat_key`) that canonicalizes placeholders before `strip_tags()`, eliminating the `QW-E03` `O(N)` linear scan in `core/mtl_engine.py` and unifying `var_xuat_cache` / `self.xuat_entries` (`D11`).
+  - Avoided all `advscript.py` (`GEM-R01`), `priconne_tool.py` (`GEM-R02`), and `asset_registry.py` (`GEM-R04`) traps with typed `XuatLookupResult`, separate dialogue vs speaker match counts, and ZERO `conflict_manager` / global XUAT pruning (`NO-09`).
+- **Floating `ImportFromXUATDialog` Resolver (`misora.py`):**
+  - Added `File -> Import from XUAT...` (auto-closes docked MTL drawer on open; not placed inside MTL drawer).
+  - Single outer scrollable list of paired rows (Left = Story JP/current, Right = XUAT match) where **both** boxes are strictly read-only (`state="disabled"`), fixed `3 lines × 50 digit-widths` via S17 `_measure_dialogue_metrics()`, with ZERO per-box `Scrollbar` widgets, subtle `▼`/`▶` overflow indicators, and focus-gated inner wheel + `Shift+Wheel`/drag horizontal panning.
+  - Added duplicate `◀ 1/N ▶` stepper + `filename:line` provenance + 3-tier conflict scope (`This Box` / `This Story` / `Global` in-memory opt-in), per-box `Skip` checkbox + auto-skip/gray-out for locked boxes (`🔒`), top filter chips (`All | Duplicates | Missing | Matched`), and optional speaker translation.
+  - Added Pre-Apply confirmation prompt enumerating imported box numbers, lock-skipped (`🔒`) box numbers, user-skipped box numbers, and missing count; commits via mutate-before-undo single batch (`BoxEditDelta(..., source="xuat_import")`) preserving immutable `_original_jp_by_uid` keys and leaving XUAT `.txt` files untouched.
+- **Tests:** Added `tests/test_p3_s22_import_xuat.py` (3 failing-first Defect Probes + 1 Regression Guard).
+
+### S21 — Docked Right-Side MTL Drawer: `All Script` Mode (Exact 2 `tk.Text` Widgets + 5 Static Status Tags)
+- **Session Scope:** FEAT-13 (`U-B33` — Track 2 · Group G6b, post-S20; Lead Ruling #8, `NO-03`).
+- **`All Script` Mode UI & Mode Switching (`misora.py`):**
+  - Synced `_on_toggle_continuous_view()` with `_set_mtl_drawer_mode("all_script" if self.var_continuous_view.get() else "dialogue")` alongside the `Dialogue` / `All Script` mode toggle buttons.
+  - When `All Script` mode is active, hides Dialogue containers and clears `mtl_cards_body` so `tab_mtl_frame` contains ONE single-engine `ttk.Combobox` selector (`cmb_mtl_all_engine`) + **EXACTLY 2 `tk.Text` widgets** (`txt_mtl_all_list` read-only multi-line block list + `txt_mtl_all_scratchpad` shared bottom editable scratchpad), ZERO `ttk.Treeview`, and ZERO per-box `tk.Text` editors (`NO-03`).
+  - Configured **5 shared static theme-aware status tags** (`mtl_status_ready` `✓`, `mtl_status_translating` `⏳`, `mtl_status_error` `⚠`, `mtl_status_locked` `🔒` via `fg_muted`, `mtl_status_empty` `-` via `fg_muted`) refreshed live in `_apply_theme_and_fonts_live()`.
+  - Preserves full multi-line (2–3 line) dialogue/translation blocks without single-line truncation, with click-to-select block syncing and document-scoped `(file_path, doc_id, box_uid, engine)` scratchpad caching (`tk.TclError`-safe local `Ctrl+Z`/`Ctrl+Y`).
+- **Batch Pipeline & Lock Enforcement (`misora.py`):**
+  - Added `Refresh Selected`, `Apply Selected`, `Translate All`, and `Apply All` reusing `_mtl_drawer_queue` + `_poll_mtl_drawer_queue()` with monotonic per-`(box_uid, engine)` `req_seq` tracking, `TagMasker` protection, LRU cache reuse on `Translate All` (cache bypass on `Refresh Selected`), paid-API confirmation, model-layer `is_box_locked()` skipping, `box.uid` targeting, exact whitespace preservation (no `.strip()`), and single-batch `BoxEditDelta(source="mtl")` Undo.
+- **Tests:** Added `tests/test_p3_s21_mtl_drawer_all_script.py` (2 failing-first Defect Probes + 1 Regression Guard).
+
+### S20 — Docked Right-Side MTL Drawer: Tab Infrastructure & `Dialogue` Multi-Engine Stack
+- **Session Scope:** FEAT-12 (`U-B9`, `U-B32` — Track 2 · Group G6a, post-`DEP-6`).
+- **Right-Side Drawer `'MTL'` Tab (`misora.py`):**
+  - Added **`MTL`** as the 3rd tab in the right-side drawer (`Customize` | `NGUI Glossary` | `MTL`) via `_build_side_drawer()` and `_switch_side_drawer_tab()`, and routed `Translator -> Translator Assistant...` (`Ctrl+T`) and the `MTL` toolbar button (`on_open_translator_assistant()`) to toggle the docked `'mtl'` drawer tab (retiring the floating `TranslatorAssistantDialog` entry point while keeping the class intact for backward-compatible test guards).
+- **`Dialogue` (1-Box) Multi-Engine Stack (`misora.py`):**
+  - Vertically stacks engine cards **only** for user-enabled engines (default: `XUAT Cache` + `Google`; opt-in toggles for `DeepL`, `Local / Sugoi`, `LLM / OpenAI` persisted in `misora_config.json`).
+  - Each card features an editable scratchpad isolated from `"MisoraShortcuts"` story-widget routing with local `Ctrl+Z` / `Ctrl+Y` (`tk.TclError`-safe), per-card `↻` Refresh (bypasses session cache), and per-card `→` Apply (enforces model-level Translation Lock, preserves whitespace with zero `.strip()`, mutates AST before recording `BoxEditDelta(source="mtl")` with `old_seg_texts`/`new_seg_texts`).
+  - Top `Refresh All` refreshes enabled engines only, uses a 256-entry LRU `OrderedDict` session cache, and prompts `messagebox.askyesno` confirmation before batch-calling paid APIs (`DeepL`, `LLM / OpenAI`).
+  - All async worker calls run `TagMasker`-protected `translate_async()` via `queue.Queue` and main-thread on-demand `_poll_mtl_drawer_queue()` (`after(50, ...)` cancelled on teardown) with `(file_path, doc_id, box_uid, src_hash, req_seq, engine)` stale guards (`BUG-27`, `BUG-32`).
+- **Tests:** Added `tests/test_p3_s20_mtl_drawer_dialogue.py` (2 failing-first Defect Probes + 1 Regression Guard).
+
+### S19 — Whole-File Editable `Raw Commands` (Lossless v2, Confirm, `DocumentRecordsDelta` Undo & Lock/JP Remap)
+- **Session Scope:** FEAT-11 (`U-B31` — Track 2 · Group G5, post-`DEP-5`).
+- **Undo Journal (`core/undo_journal.py`, `core/__init__.py`):**
+  - Added `DocumentRecordsDelta` holding before/after deep `Record` list snapshots, `removed_records`, cursor bounds, and lock/JP-key state, with `"Edit Raw Commands"` auto-labeling.
+- **Whole-File Raw Commands v2 Editor (`misora.py`):**
+  - Added explicit `Edit Raw (v2)` / `Apply Raw` / `Revert / Cancel` controls in the `Raw Commands` header (`raw_header`) with 350ms tooltips and theme role styling; kept `txt_raw` strictly read-only (`state="disabled"`) outside Edit Raw mode (`BUG-37`).
+  - Flushes pending Dialogue/All Script edits before entering Edit Raw mode, prevents `_update_raw_view()` from clobbering unsaved v2 text while editing, and exits cleanly on file switch or cancel.
+  - Validates v2 text via `_parse_and_validate_raw_v2()` (strict header/ID/b64 checks + `to_binary()` / `from_binary()` record count, `cmd_id`, and argument parity round-trip; ZERO command-specific arity checks `NO-07`; preserves `cmd_id` 35 & 32 `DEF-02`).
+  - On `Yes` confirmation, atomically replaces `current_doc.records`, rebuilds `boxes`, remaps Translation Locks and immutable JP keys via `get_document_stable_locks()` / `restore_stable_locks()` (`CLAUDE-N02`) + `XUnitySyncManager.register_jp_key()`, records ONE `DocumentRecordsDelta`, marks dirty, and refreshes all views. On `No` or validation error, aborts with zero mutation.
+  - Added `DocumentRecordsDelta` handling in `_apply_delta()` with safe `current_box_idx` / `is_box0_active` bounds clamping and full lock/JP-key restoration.
+- **Tests:** Added `tests/test_p3_s19_raw_commands_edit.py` (3 failing-first Defect Probes + 1 Regression Guard).
+

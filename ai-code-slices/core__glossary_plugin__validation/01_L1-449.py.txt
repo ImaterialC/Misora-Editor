@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Full schema, semantic, reference, conflict, and fixed-rule validation for GLOSS-01 (DL-02).
+
+Pure Python standard library only. Never compiles external regexes.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+
+from .context import normalize_variant_jp
+from .guardrails import (
+    SUPPORTED_LEAK_REGEX_STR,
+    SUPPORTED_PLACEHOLDER_TEMPLATE,
+    SUPPORTED_RULE_ID,
+    SUPPORTED_RULE_PATTERN,
+    SUPPORTED_SLOTTED_TEMPLATE,
+    SUPPORTED_TOKEN_REGEX_STR,
+)
+from .models import (
+    ALLOWED_CONTEXTS,
+    ALLOWED_TAGS,
+    CharacterVoice,
+    GlossaryEntry,
+    GlossaryLimitError,
+    GlossaryValidationError,
+    HonorificSuffix,
+    ImmutableCatalogue,
+    MAX_ALIASES_PER_ENTRY,
+    MAX_ENTRIES,
+    MAX_EXCLUDES_OR_AVOID_PER_ENTRY,
+    MAX_INDEXED_SURFACES,
+    MAX_JP_SUFFIX_SPELLINGS,
+    MAX_MATCHING_LITERAL_CHARS,
+    MAX_PROSE_STRING_CHARS,
+    MAX_UNIT_DISPLAY_RECORDS,
+    MAX_VOICES,
+    NonPlayableUnitRecord,
+    SCHEMA_VERSION,
+    CONTRACT_REVISION,
+    CONSUMER_PROFILE,
+    SUPPORTED_HONORIFIC_SLOTS,
+    UnitOverrideRecord,
+    freeze_mapping,
+)
+
+# ---------------------------------------------------------------------------
+# Constants matching glossary.schema.json
+# ---------------------------------------------------------------------------
+ALLOWED_CATEGORIES: Set[str] = {"character", "nickname", "guild", "term", "variant"}
+ALLOWED_STATUS: Set[str] = {"active", "deprecated"}
+ALLOWED_SURFACE_ROLES: Set[str] = {"alias", "nickname"}
+ALLOWED_GENDERS: Set[str] = {"F", "M", "U", "N"}
+ALLOWED_PRONOUNS: Set[str] = {"she", "he", "they", "it"}
+ALLOWED_NUMBERS: Set[str] = {"singular", "plural"}
+ALLOWED_GENDER_STATUS: Set[str] = {"verified", "unverified"}
+ALLOWED_SELF_REF: Set[str] = {"first_person", "third_person_name", "mixed"}
+ALLOWED_MODES: Set[str] = {"auto", "context_gated", "scoped", "prompt_only"}
+ALLOWED_CONTEXT_SET: Set[str] = set(ALLOWED_CONTEXTS)
+ALLOWED_BOUNDARIES: Set[str] = {"katakana_word", "none"}
+ALLOWED_ENFORCE: Set[str] = {"error", "warning", "advisory", "none"}
+ALLOWED_TAG_SET: Set[str] = set(ALLOWED_TAGS)
+
+IDENTITY_FIELDS: Set[str] = {
+    "gender",
+    "pronoun",
+    "number",
+    "gender_status",
+    "self_ref_style",
+    "members",
+    "db_ref",
+    "voice_id",
+}
+FORBIDDEN_TOOL_KEYS: Set[str] = {"files_glob", "file_glob", "repo_path", "repo_paths"}
+
+ALLOWED_TOP_KEYS: Set[str] = {
+    "$schema",
+    "schema_version",
+    "meta",
+    "entries",
+    "unit_overrides",
+    "non_playable_units",
+    "honorifics",
+    "character_voices",
+    "guardrails",
+}
+REQUIRED_TOP_KEYS: Set[str] = {
+    "schema_version",
+    "meta",
+    "entries",
+    "unit_overrides",
+    "honorifics",
+    "character_voices",
+    "guardrails",
+}
+ALLOWED_META_KEYS: Set[str] = {"role", "updated_at", "policy", "id_ranges", "placeholder"}
+ALLOWED_ID_RANGE_KEYS: Set[str] = {"character", "nickname_or_title", "guild", "term_or_location", "variant"}
+ALLOWED_PLACEHOLDER_KEYS: Set[str] = {"template", "slotted_template", "regex", "leak_regex", "tags"}
+ALLOWED_ENTRY_KEYS: Set[str] = {
+    "id", "status", "replaced_by", "category", "subtype", "jp", "aliases_jp",
+    "en", "plural_en", "entity_id", "surface_role", "gender", "pronoun",
+    "number", "gender_status", "self_ref_style", "members", "db_ref", "voice_id",
+    "mode", "contexts", "boundary_override", "allow_honorific_slot",
+    "jp_exclude", "enforce", "avoid", "speaker_hint", "target_hint",
+    "provenance", "notes",
+}
+ALLOWED_OVERRIDE_KEYS: Set[str] = {"entry_id", "variant_entry_id", "display_en", "base_en", "variant_en", "notes"}
+ALLOWED_NPU_KEYS: Set[str] = {"display_en", "entry_id", "notes"}
+ALLOWED_HONORIFICS_KEYS: Set[str] = {"policy", "suffixes", "suffix_lexeme_excludes", "standalone_or_kinship"}
+ALLOWED_SUFFIX_KEYS: Set[str] = {"slot", "jp", "en"}
+ALLOWED_VOICE_KEYS: Set[str] = {
+    "voice_id", "entity_id", "exclude_unit_ids", "first_person_jp",
+    "calls_yuuki", "speech_markers_jp", "tone", "tl_guidance",
+}
+ALLOWED_GUARDRAILS_KEYS: Set[str] = {"forbidden_rhs_patterns", "protected_contexts"}
+ALLOWED_RULE_KEYS: Set[str] = {"id", "pattern", "reason"}
+
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_VOICE_ID_RE = re.compile(r"^[a-z0-9_]+$")
+_SLOT_RE = re.compile(r"^[a-z0-9_]+$")
+_EN_SUFFIX_RE = re.compile(r"^-[a-z]+$")
+_SIX_DIGIT_RE = re.compile(r"^\d{6}$")
+
+_SUPPORTED_PLACEHOLDER = {
+    "template": SUPPORTED_PLACEHOLDER_TEMPLATE,
+    "slotted_template": SUPPORTED_SLOTTED_TEMPLATE,
+    "regex": SUPPORTED_TOKEN_REGEX_STR,
+    "leak_regex": SUPPORTED_LEAK_REGEX_STR,
+}
+
+
+def _is_int(val: Any) -> bool:
+    return type(val) is int
+
+
+def _is_pos_int(val: Any) -> bool:
+    return type(val) is int and val >= 1
+
+
+def _is_unit_id(val: Any) -> bool:
+    return type(val) is int and 100000 <= val <= 999999
+
+
+def _is_nonempty_str(val: Any, *, max_chars: int = MAX_PROSE_STRING_CHARS) -> bool:
+    return isinstance(val, str) and len(val) >= 1 and len(val) <= max_chars
+
+
+def _check_str_array(
+    arr: Any,
+    *,
+    label: str,
+    errors: List[str],
+    unique: bool = False,
+    min_items: int = 0,
+    max_items: Optional[int] = None,
+    max_item_chars: int = MAX_PROSE_STRING_CHARS,
+    require_nonempty: bool = True,
+) -> Tuple[str, ...]:
+    if not isinstance(arr, list):
+        errors.append(f"{label} must be an array.")
+        return ()
+    if len(arr) < min_items:
+        errors.append(f"{label} must contain at least {min_items} item(s).")
+    if max_items is not None and len(arr) > max_items:
+        raise GlossaryLimitError(f"{label} exceeds maximum of {max_items} item(s).")
+    out: List[str] = []
+    seen: Set[str] = set()
+    for idx, item in enumerate(arr):
+        if not isinstance(item, str):
+            errors.append(f"{label}[{idx}] must be a string.")
+            continue
+        if require_nonempty and len(item) < 1:
+            errors.append(f"{label}[{idx}] must be a non-empty string.")
+            continue
+        if len(item) > max_item_chars:
+            raise GlossaryLimitError(f"{label}[{idx}] exceeds {max_item_chars} character limit.")
+        if unique and item in seen:
+            errors.append(f"{label} contains duplicate item {item!r}.")
+        seen.add(item)
+        out.append(item)
+    return tuple(out)
+
+
+def _scan_forbidden_keys(obj: Any, path: str, errors: List[str]) -> None:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in FORBIDDEN_TOOL_KEYS:
+                errors.append(f"{path}.{k}: forbidden repo-specific key.")
+            _scan_forbidden_keys(v, f"{path}.{k}", errors)
+    elif isinstance(obj, list):
+        for i, item in enumerate(obj):
+            _scan_forbidden_keys(item, f"{path}[{i}]", errors)
+
+
+def _validate_meta(data: Mapping[str, Any], errors: List[str]) -> Tuple[str, str]:
+    meta = data.get("meta")
+    if not isinstance(meta, dict):
+        errors.append("meta must be an object.")
+        return "", ""
+    extra = set(meta.keys()) - ALLOWED_META_KEYS
+    if extra:
+        errors.append(f"meta has unexpected keys: {sorted(extra)}")
+    for req in ALLOWED_META_KEYS:
+        if req not in meta:
+            errors.append(f"meta missing required key {req!r}.")
+
+    role = meta.get("role", "")
+    if not _is_nonempty_str(role):
+        errors.append("meta.role must be a bounded non-empty string.")
+    updated_at = meta.get("updated_at", "")
+    if not isinstance(updated_at, str) or not _DATE_RE.fullmatch(updated_at):
+        errors.append("meta.updated_at must be a YYYY-MM-DD date string.")
+
+    policy = meta.get("policy")
+    if not isinstance(policy, dict):
+        errors.append("meta.policy must be an object.")
+    else:
+        for pk, pv in policy.items():
+            if not isinstance(pv, str) or len(pv) > MAX_PROSE_STRING_CHARS:
+                errors.append(f"meta.policy[{pk!r}] must be a bounded string.")
+
+    id_ranges = meta.get("id_ranges")
+    if not isinstance(id_ranges, dict):
+        errors.append("meta.id_ranges must be an object.")
+    else:
+        extra_r = set(id_ranges.keys()) - ALLOWED_ID_RANGE_KEYS
+        if extra_r:
+            errors.append(f"meta.id_ranges has unexpected keys: {sorted(extra_r)}")
+        for rk in ALLOWED_ID_RANGE_KEYS:
+            if rk not in id_ranges:
+                errors.append(f"meta.id_ranges missing {rk!r}.")
+                continue
+            rng = id_ranges[rk]
+            if not isinstance(rng, list) or len(rng) != 2 or not all(_is_pos_int(x) for x in rng) or rng[0] > rng[1]:
+                errors.append(f"meta.id_ranges.{rk} must be [min, max] positive integers.")
+
+    ph = meta.get("placeholder")
+    if not isinstance(ph, dict):
+        errors.append("meta.placeholder must be an object.")
+    else:
+        extra_p = set(ph.keys()) - ALLOWED_PLACEHOLDER_KEYS
+        if extra_p:
+            errors.append(f"meta.placeholder has unexpected keys: {sorted(extra_p)}")
+        for k, expected in _SUPPORTED_PLACEHOLDER.items():
+            if ph.get(k) != expected:
+                errors.append(f"Unsupported meta.placeholder.{k} declaration.")
+        tags = ph.get("tags")
+        if (
+            not isinstance(tags, list)
+            or len(tags) != len(ALLOWED_TAG_SET)
+            or any(not isinstance(t, str) for t in tags)
+            or set(tags) != ALLOWED_TAG_SET
+        ):
+            errors.append("Unsupported meta.placeholder.tags declaration.")
+
+    return str(role) if isinstance(role, str) else "", str(updated_at) if isinstance(updated_at, str) else ""
+
+
+def _validate_guardrails(data: Mapping[str, Any], errors: List[str]) -> Tuple[str, ...]:
+    guardrails = data.get("guardrails")
+    if not isinstance(guardrails, dict):
+        errors.append("guardrails must be an object.")
+        return ()
+    extra = set(guardrails.keys()) - ALLOWED_GUARDRAILS_KEYS
+    if extra:
+        errors.append(f"guardrails has unexpected keys: {sorted(extra)}")
+    for req in ALLOWED_GUARDRAILS_KEYS:
+        if req not in guardrails:
+            errors.append(f"guardrails missing required key {req!r}.")
+
+    rules = guardrails.get("forbidden_rhs_patterns")
+    if (
+        not isinstance(rules, list)
+        or len(rules) != 1
+        or not isinstance(rules[0], dict)
+        or set(rules[0].keys()) != ALLOWED_RULE_KEYS
+        or rules[0].get("id") != SUPPORTED_RULE_ID
+        or rules[0].get("pattern") != SUPPORTED_RULE_PATTERN
+        or not _is_nonempty_str(rules[0].get("reason"))
+    ):
+        errors.append(
+            "Unsupported guardrails.forbidden_rhs_patterns: expected exactly the fixed TL_NOTE_LEAK declaration."
+        )
+
+    return _check_str_array(
+        guardrails.get("protected_contexts"),
+        label="guardrails.protected_contexts",
+        errors=errors,
+        max_item_chars=MAX_PROSE_STRING_CHARS,
+    )
+
+
+def _validate_honorifics(
+    data: Mapping[str, Any],
+    errors: List[str],
+) -> Tuple[Tuple[HonorificSuffix, ...], Dict[str, str], Tuple[str, ...], Tuple[str, ...]]:
+    hon = data.get("honorifics")
+    if not isinstance(hon, dict):
+        errors.append("honorifics must be an object.")
+        return (), {}, (), ()
+    extra = set(hon.keys()) - ALLOWED_HONORIFICS_KEYS
+    if extra:
+        errors.append(f"honorifics has unexpected keys: {sorted(extra)}")
+    for req in ALLOWED_HONORIFICS_KEYS:
+        if req not in hon:
+            errors.append(f"honorifics missing required key {req!r}.")
+
+    if not _is_nonempty_str(hon.get("policy")):
+        errors.append("honorifics.policy must be a non-empty bounded string.")
+
+    raw_suffixes = hon.get("suffixes")
+    suffix_objs: List[HonorificSuffix] = []
+    slot_to_en: Dict[str, str] = {}
+    seen_slots: Set[str] = set()
+    seen_jp: Set[str] = set()
+    total_jp = 0
+
+    if not isinstance(raw_suffixes, list) or len(raw_suffixes) != SUPPORTED_HONORIFIC_SLOTS:
+        errors.append(
+            f"honorifics.suffixes must define exactly {SUPPORTED_HONORIFIC_SLOTS} supported slots."
+        )
+    else:
+        for idx, item in enumerate(raw_suffixes):
+            if not isinstance(item, dict):
+                errors.append(f"honorifics.suffixes[{idx}] must be an object.")
+                continue
+            extra_s = set(item.keys()) - ALLOWED_SUFFIX_KEYS
+            if extra_s:
+                errors.append(f"honorifics.suffixes[{idx}] unexpected keys: {sorted(extra_s)}")
+            slot = item.get("slot")
+            en_suf = item.get("en")
+            if not isinstance(slot, str) or not _SLOT_RE.fullmatch(slot):
+                errors.append(f"honorifics.suffixes[{idx}].slot invalid: {slot!r}")
+                continue
+            if slot in seen_slots:
+                errors.append(f"Duplicate honorific slot {slot!r}.")
+                continue
+            seen_slots.add(slot)
+            if not isinstance(en_suf, str) or not _EN_SUFFIX_RE.fullmatch(en_suf):
+                errors.append(f"honorifics.suffixes[{idx}].en invalid: {en_suf!r}")
+                continue
+            jps = _check_str_array(
+                item.get("jp"),
+                label=f"honorifics.suffixes[{idx}].jp",
+                errors=errors,
+                unique=True,
+                min_items=1,
+                max_item_chars=MAX_MATCHING_LITERAL_CHARS,
+            )
+            total_jp += len(jps)
+            if total_jp > MAX_JP_SUFFIX_SPELLINGS:
+                raise GlossaryLimitError(
+                    f"honorifics.suffixes JP spellings exceed {MAX_JP_SUFFIX_SPELLINGS}."
+                )
+            for sjp in jps:
+                if sjp in seen_jp:
+                    errors.append(f"Duplicate honorific JP suffix {sjp!r}.")
+                seen_jp.add(sjp)
+            slot_to_en[slot] = en_suf
+            suffix_objs.append(HonorificSuffix(slot=slot, jp=jps, en=en_suf))
+
+    lex_excl = _check_str_array(
+        hon.get("suffix_lexeme_excludes"),
+        label="honorifics.suffix_lexeme_excludes",
+        errors=errors,
+        unique=True,
+        max_item_chars=MAX_MATCHING_LITERAL_CHARS,
+    )
+    standalone = _check_str_array(
+        hon.get("standalone_or_kinship"),
+        label="honorifics.standalone_or_kinship",
+        errors=errors,
+        unique=True,
+        max_item_chars=MAX_MATCHING_LITERAL_CHARS,
+    )
+    return tuple(suffix_objs), slot_to_en, lex_excl, standalone
+
+
+def _validate_replacement_chains(by_id: Mapping[int, GlossaryEntry], errors: List[str]) -> None:
+    resolved: Dict[int, Optional[str]] = {}
+    for eid, entry in by_id.items():
+        if entry.replaced_by is None:
+            continue
+        if entry.status != "deprecated":
+            errors.append(f"Entry {eid}: replaced_by is only allowed when status == 'deprecated'.")
+            continue
+        path: Set[int] = set()
+        current: int = eid
+        reason: Optional[str] = None
+        while True:
+            if current in resolved:
+                reason = resolved[current]
+                break
+            if current in path:
+                reason = "replacement cycle"
+                break
+            path.add(current)
+            node = by_id[current]
+            if node.status == "active":
+                if node.replaced_by is not None:
+                    reason = "active terminal declares replaced_by"
+                break
+            if node.replaced_by is None:
+                reason = "replacement chain ends at non-active entry"
+                break
+            succ = node.replaced_by
+            if succ not in by_id:
+                reason = "invalid or missing replaced_by target"
+                break
+            current = succ
+        for visited in path:
+            resolved[visited] = reason
+        if reason is not None:
+            errors.append(f"Entry {eid}: {reason}.")
+
+
+def _validate_candidate_and_display_conflicts(entries: Sequence[GlossaryEntry], errors: List[str]) -> None:
+    seen_candidates: Dict[Tuple[str, bool], List[Tuple[int, Set[str]]]] = {}
+    seen_display: Dict[Tuple[str, str], Tuple[int, str]] = {}
+
+    for entry in entries:
+        if entry.status != "active":
+            continue
+        if entry.category in ("character", "variant"):
+            for surf in entry.surfaces:
+                d_key = (entry.category, normalize_variant_jp(surf))
+                prev_disp = seen_display.setdefault(d_key, (entry.id, entry.en))
+                if prev_disp[1] != entry.en:
+                    errors.append(
+                        f"Conflicting normalized display values for {d_key!r}: entries {prev_disp[0]} and {entry.id}."
+                    )
+        if entry.category in ("character", "nickname") and entry.mode in ("auto", "context_gated"):
+            ctxs = set(entry.contexts)
+            for surf in dict.fromkeys(entry.surfaces):
+                c_key = (surf, entry.category == "nickname")
+                prev_list = seen_candidates.setdefault(c_key, [])
+                for other_id, other_ctxs in prev_list:
+                    if entry.id != other_id and (
+                        "all" in ctxs or "all" in other_ctxs or bool(ctxs & other_ctxs)
+                    ):
+                        errors.append(
+                            f"Conflicting equal-priority candidates {other_id} and {entry.id} for {surf!r}."
+                        )
+                prev_list.append((entry.id, ctxs))
+
+

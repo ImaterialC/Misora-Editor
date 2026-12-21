@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Workpack verifier: pinned snapshot loading, live anti-drift, fresh UID rebinding, and review digests.
+
+Zero Tk imports; lazy UnityPy only via `extract.open_bundle_story()`.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, FrozenSet, List, Mapping, Optional, Sequence, Set, Tuple, Union
+
+import core.bundle_io as bundle_io
+from core.glossary_plugin.engine import GlossaryEngine
+from core.glossary_plugin.loader import load_glossary_file
+from core.glossary_plugin.models import (
+    GlossaryError,
+    ImmutableCatalogue,
+    MAX_AGGREGATE_RESPONSE_BYTES,
+    SpeakerEvidence,
+)
+from core.glossary_plugin.session import (
+    RestoredTargetCandidate,
+    compute_text_sha256,
+    extract_glossary_envelope,
+    parse_canonical_sparse_csif_with_metadata,
+    verify_and_restore_sparse_blocks,
+)
+from core.story_ast import StoryDocument
+from core.story_glossary import (
+    build_live_target_snapshots,
+    prepare_story_glossary_export,
+)
+
+from .extract import open_bundle_story
+from .models import (
+    BatchVerifyReport,
+    BatchWorkpackManifest,
+    BundleVerifyReport,
+    SoftFlagFinding,
+    StoryBatchError,
+    StoryBatchIOError,
+    StoryBatchValidationError,
+    StoryWorkpackManifest,
+    VERIFY_SCHEMA_VERSION,
+    compute_binding_sha256,
+    compute_review_sha256,
+    normalize_cli_absolute_path,
+    read_bounded_bytes,
+    read_strict_json_file,
+    resolve_contained_path,
+    validate_safe_basename,
+)
+from .workpack import (
+    PreparedMetadataTarget,
+    build_part_binding_payload,
+    prepare_metadata_targets,
+)
+
+
+@dataclass(frozen=True)
+class LoadedPackBundle:
+    """Resolved bundle manifest + pack/bundle directory coordinates."""
+
+    pack_root: Path
+    bundle_dir: Path
+    manifest: StoryWorkpackManifest
+
+
+@dataclass(frozen=True)
+class VerifiedBundleState:
+    """In-process verification state consumed directly by `rebuild.py` (never serialized as trust)."""
+
+    report: BundleVerifyReport
+    manifest: StoryWorkpackManifest
+    source_bundle_path: Path
+    doc: Optional[StoryDocument]
+    locked_indices: FrozenSet[int]
+    dialogue_candidates: Tuple[RestoredTargetCandidate, ...]
+    restored_metadata: Mapping[str, str]
+    original_metadata: Mapping[str, str]
+
+
+def load_pack_bundles(
+    pack_dir: Union[str, Path],
+    *,
+    only: Optional[str] = None,
+) -> Tuple[Path, bool, Tuple[LoadedPackBundle, ...]]:
+    """Load `batch_manifest.json` (or single-bundle `manifest.json`) from `pack_dir`.
+
+    Returns `(pack_root, is_batch_pack, selected_bundles)`.
+    """
+    pack_root = normalize_cli_absolute_path(
+        pack_dir, allow_relative=True, must_exist=True, field_name="pack_dir"
+    )
+    if not pack_root.is_dir():
+        raise StoryBatchValidationError(f"Workpack path '{pack_root}' is not a directory.")
+
+    batch_manifest_path = pack_root / "batch_manifest.json"
+    single_manifest_path = pack_root / "manifest.json"
+
+    loaded_bundles: List[LoadedPackBundle] = []
+    is_batch = False
+
+    if batch_manifest_path.is_file():
+        is_batch = True
+        raw_batch = read_strict_json_file(batch_manifest_path, label="batch_manifest.json")
+        batch = BatchWorkpackManifest.from_dict(raw_batch)
+        for entry in batch.bundles:
+            m_path = resolve_contained_path(
+                pack_root, entry.manifest_file, must_exist=True, field_name="manifest_file"
+            )
+            raw_m = read_strict_json_file(m_path, label=f"manifest ({entry.bundle_id})")
+            manifest = StoryWorkpackManifest.from_dict(raw_m)
+            if (
+                manifest.bundle_id != entry.bundle_id
+                or manifest.relative_path != entry.relative_path
+                or manifest.source_bundle_sha256 != entry.source_bundle_sha256
+                or manifest.asset_name != entry.asset_name
+                or manifest.asset_path_id != entry.asset_path_id
+                or manifest.glossary_sha256 != batch.glossary_sha256
+                or manifest.glossary_snapshot_file != batch.glossary_snapshot_file
+            ):
+                raise StoryBatchValidationError(
+                    f"Bundle manifest '{entry.manifest_file}' disagrees with root batch_manifest.json."
+                )
+            loaded_bundles.append(
+                LoadedPackBundle(pack_root=pack_root, bundle_dir=m_path.parent, manifest=manifest)
+            )
+    elif single_manifest_path.is_file():
+        raw_m = read_strict_json_file(single_manifest_path, label="manifest.json")
+        manifest = StoryWorkpackManifest.from_dict(raw_m)
+        loaded_bundles.append(
+            LoadedPackBundle(pack_root=pack_root, bundle_dir=pack_root, manifest=manifest)
+        )
+    else:
+        raise StoryBatchValidationError(
+            f"Neither batch_manifest.json nor manifest.json found in workpack directory '{pack_root}'."
+        )
+
+    if only is not None:
+        only_norm = only.strip().replace("\\", "/")
+        matched = [
+            lb for lb in loaded_bundles
+            if lb.manifest.bundle_id == only_norm or lb.manifest.relative_path == only_norm
+        ]
+        if not matched:
+            raise StoryBatchValidationError(
+                f"--only {only!r} did not match any bundle_id or relative_path in '{pack_root}'."
+            )
+        loaded_bundles = matched
+
+    return pack_root, is_batch, tuple(loaded_bundles)
+
+
+def _resolve_bundle_source_path(
+    source_root: Path,
+    *,
+    is_single_file_source: bool,
+    total_selected: int,
+    manifest: StoryWorkpackManifest,
+) -> Path:
+    if is_single_file_source:
+        if total_selected != 1:
+            raise StoryBatchValidationError(
+                f"Single source file '{source_root}' cannot be used for a {total_selected}-bundle pack (pass a directory or --only)."
+            )
+        return source_root
+    return resolve_contained_path(
+        source_root, manifest.relative_path, must_exist=True, field_name="relative_path"
+    )
+
+
+def _resolve_part_response_path(
+    bundle_dir: Path,
+    manifest: StoryWorkpackManifest,
+    default_response_file: str,
+    *,
+    responses_root: Optional[Path],
+    is_multi_bundle_pack: bool,
+) -> Path:
+    if responses_root is None:
+        return resolve_contained_path(
+            bundle_dir, default_response_file, must_exist=True, field_name="default_response_file"
+        )
+    resp_name = validate_safe_basename(Path(default_response_file).name, field_name="response_file")
+    if is_multi_bundle_pack:
+        return resolve_contained_path(
+            responses_root,
+            f"{manifest.bundle_id}/{resp_name}",
+            must_exist=True,
+            field_name="response_file",
+        )
+    # Single-bundle convenience: accept either <responses_dir>/<resp_name> or <responses_dir>/<bundle_id>/<resp_name>
+    direct = responses_root / resp_name
+    if direct.exists():
+        return resolve_contained_path(responses_root, resp_name, must_exist=True, field_name="response_file")
+    return resolve_contained_path(
+        responses_root,
+        f"{manifest.bundle_id}/{resp_name}",
+        must_exist=True,
+        field_name="response_file",
+    )
+
+
+def _load_pinned_catalogue(
+    pack_root: Path,
+    manifest: StoryWorkpackManifest,
+    *,
+    explicit_glossary_abs: Optional[Path],
+    cache: Dict[str, ImmutableCatalogue],
+) -> ImmutableCatalogue:
+    if explicit_glossary_abs is not None:
+        g_path = explicit_glossary_abs
+    else:
+        snap_name = validate_safe_basename(
+            manifest.glossary_snapshot_file, field_name="glossary_snapshot_file"
+        )
+        g_path = resolve_contained_path(
+            pack_root, snap_name, must_exist=True, field_name="glossary_snapshot_file"
+        )
+
+    cache_key = f"{g_path}|{manifest.glossary_sha256}"
+    if cache_key in cache:
+        return cache[cache_key]
+
+    try:
+        cat = load_glossary_file(g_path)
+    except GlossaryError as exc:
+        raise StoryBatchValidationError(
+            f"Failed loading pinned glossary '{g_path}': {exc}"
+        ) from exc
+
+    if cat.sha256 != manifest.glossary_sha256:
+        raise StoryBatchValidationError(
+            f"Glossary SHA-256 mismatch for '{g_path}': expected {manifest.glossary_sha256}, "
+            f"got {cat.sha256} (refusing drifted glossary)."
+        )
+    cache[cache_key] = cat
+    return cat
+
+

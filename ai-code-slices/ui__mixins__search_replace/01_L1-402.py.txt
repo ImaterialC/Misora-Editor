@@ -1,0 +1,402 @@
+"""Search & Find/Replace presentation, search execution, and result navigation."""
+
+from __future__ import annotations
+
+import os
+import queue
+import re
+import threading
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from core.search_engine import SearchOptions, SearchResult
+from core.story_ast import Record, StoryDocument
+from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+
+
+_DEFAULT_SCRIPT_DIR = Path(__file__).resolve().parents[2]
+
+
+def _normalized_path_key(path: Any) -> str:
+    """Return a resolved, platform-normalized path key for search-result identity."""
+    try:
+        normalized = Path(path).resolve()
+    except (OSError, RuntimeError, TypeError, ValueError):
+        normalized = Path(os.path.abspath(os.fspath(path)))
+    return os.path.normcase(os.path.normpath(str(normalized)))
+
+
+def _fallback_put_queue_cancellable(
+    q: queue.Queue,
+    item: Any,
+    cancel_event: Optional[threading.Event] = None,
+    legacy_flag_getter: Optional[Callable[[], bool]] = None,
+) -> bool:
+    """Put item into a bounded queue with cooperative cancellation on queue.Full (BUG-01)."""
+    while True:
+        cancelled = (cancel_event is not None and cancel_event.is_set()) or (
+            legacy_flag_getter is not None and legacy_flag_getter()
+        )
+        try:
+            q.put(item, timeout=0.05)
+            return True
+        except queue.Full:
+            cancelled = (cancel_event is not None and cancel_event.is_set()) or (
+                legacy_flag_getter is not None and legacy_flag_getter()
+            )
+            if cancelled:
+                return False
+
+
+class SearchReplaceMixin:
+    """Search UI and read-only search worker orchestration for MisoraApp."""
+
+    def _resolve_project_search_roots(self, proj_dir: Optional[Path]) -> List[Path]:
+        """
+        Resolve Project Search cleanly into explicit bounded (Text, RedirectedResources) directories.
+        Uses OR condition so if only Text exists, it returns [Text] without falling through to [proj_dir].
+        CRITICAL INVARIANT: Strictly excludes BepInEx/plugins/ and BepInEx/config/.
+        """
+        if not proj_dir or not Path(proj_dir).exists():
+            return []
+        p = Path(proj_dir)
+
+        # Check candidate locations for Text and RedirectedResources (OR condition per Guard 1)
+        sub_bases = [
+            p / "BepInEx" / "Translation" / "en",
+            p / "Translation" / "en",
+            p,
+        ]
+        for base in sub_bases:
+            if base.is_dir():
+                t_dir = base / "Text"
+                r_dir = base / "RedirectedResources"
+                roots = []
+                if t_dir.is_dir():
+                    roots.append(t_dir)
+                if r_dir.is_dir():
+                    roots.append(r_dir)
+                if roots:
+                    return roots
+
+        # If base is itself Text or RedirectedResources
+        if p.name.lower() in ("text", "redirectedresources") and p.is_dir():
+            return [p]
+
+        # Plain directory without BepInEx structure: return p, but never plugins or config
+        if p.is_dir() and p.name.lower() not in ("plugins", "config"):
+            return [p]
+        return []
+
+    def _get_project_display_path(self) -> str:
+        """Return the effective project directory path (BepInEx, MelonLoader, XUAT, etc.)."""
+        _legacy_script_dir = resolve_legacy_symbol("SCRIPT_DIR", _DEFAULT_SCRIPT_DIR)
+        p = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        if p and Path(p).exists():
+            return str(p)
+        if getattr(self, "xuat_search_roots", None) and self.xuat_search_roots:
+            first_root = self.xuat_search_roots[0]
+            if first_root.exists():
+                self.project_folder = first_root
+                self.bepinex_project_folder = first_root
+                return str(first_root)
+        parent_dir = _legacy_script_dir.parent
+        self.project_folder = parent_dir
+        self.bepinex_project_folder = parent_dir
+        return str(parent_dir)
+
+    def _on_folder_path_var_trace(self) -> None:
+        """Synchronize project_folder or selected_search_folder when user edits folder_path_var."""
+        if getattr(self, "_syncing_folder_path_var", False):
+            return
+        scope_v = getattr(self, "scope_var", None)
+        if not scope_v:
+            return
+        s = scope_v.get()
+        val = self.folder_path_var.get().strip()
+        if s == "project":
+            if val:
+                p = Path(val)
+                current_project = getattr(self, "project_folder", None)
+                if current_project is None:
+                    current_project = getattr(self, "bepinex_project_folder", None)
+                if p.is_dir() and (
+                    current_project is None
+                    or _normalized_path_key(p) != _normalized_path_key(current_project)
+                ):
+                    self._set_project_folder(p)
+        elif s == "folder":
+            if val:
+                self.selected_search_folder = Path(val)
+
+    def _sync_scope_widgets(self) -> None:
+        """Update folder/project path entry and browse button based on scope selection."""
+        if not (hasattr(self, "folder_path_entry") and hasattr(self, "btn_browse_search_folder")):
+            return
+        scope = self.scope_var.get()
+        self._syncing_folder_path_var = True
+        try:
+            if scope == "folder":
+                if not self.btn_browse_search_folder.winfo_manager():
+                    self.btn_browse_search_folder.pack(side="left", padx=(0, 2))
+                if not self.folder_path_entry.winfo_manager():
+                    self.folder_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 2))
+                self.folder_path_entry.config(state="normal")
+                self.btn_browse_search_folder.config(state="normal")
+                if getattr(self, "selected_search_folder", None):
+                    self.folder_path_var.set(str(self.selected_search_folder))
+                else:
+                    self.folder_path_var.set("")
+            elif scope == "project":
+                if not self.btn_browse_search_folder.winfo_manager():
+                    self.btn_browse_search_folder.pack(side="left", padx=(0, 2))
+                if not self.folder_path_entry.winfo_manager():
+                    self.folder_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 2))
+                self.folder_path_entry.config(state="normal")
+                self.btn_browse_search_folder.config(state="normal")
+                self.folder_path_var.set(self._get_project_display_path())
+            else:  # "current"
+                self.btn_browse_search_folder.pack_forget()
+                self.folder_path_entry.pack_forget()
+                self.folder_path_entry.config(state="readonly")
+                self.btn_browse_search_folder.config(state="disabled")
+        finally:
+            self._syncing_folder_path_var = False
+
+    def on_browse_scope_path(self) -> None:
+        """Browse button handler for the active search scope ([...] on left of directory entry)."""
+        scope = self.scope_var.get()
+        if scope == "project":
+            self.on_browse_project_folder()
+        elif scope == "folder":
+            self.on_open_folder()
+
+    def on_browse_project_folder(self) -> None:
+        """Browse and configure the Project Root / Mod Translation Folder."""
+        _legacy_filedialog = resolve_legacy_symbol("filedialog", filedialog)
+        init_dir = self._get_project_display_path()
+        d = _legacy_filedialog.askdirectory(initialdir=init_dir, title="Select Project Root / Mod Folder (BepInEx, MelonLoader, etc.)")
+        if d:
+            p = Path(d)
+            self._set_project_folder(p)
+            self.folder_path_var.set(str(p))
+            self._save_user_prefs(silent=True)
+            self.lbl_status.config(text=f"Project folder set to: {p}")
+            self.show_toast(f"Project folder set to: {p.name}")
+
+    def on_show_find(self) -> None:
+        if not getattr(self, "_search_bar_visible", False):
+            # search_frame and h_paned are both direct children of self (root)
+            self.search_frame.pack(before=self.h_paned, fill="x", padx=8, pady=(6, 4))
+            self._search_bar_visible = True
+        self._sync_scope_widgets()
+        if getattr(self, "_replace_row_visible", False):
+            self._hide_replace_row()
+        self.search_entry.focus_set()
+        self.search_entry.select_range(0, tk.END)
+
+    def on_show_find_in_files(self) -> None:
+        self.scope_var.set("project")
+        self.on_show_find()
+
+    def on_show_replace(self) -> None:
+        if not getattr(self, "_search_bar_visible", False):
+            self.search_frame.pack(before=self.h_paned, fill="x", padx=8, pady=(6, 4))
+            self._search_bar_visible = True
+        self._sync_scope_widgets()
+        if not getattr(self, "_replace_row_visible", False):
+            self._show_replace_row()
+        self.search_entry.focus_set()
+        self.search_entry.select_range(0, tk.END)
+
+    def on_start_search(self) -> None:
+        _legacy_filedialog = resolve_legacy_symbol("filedialog", filedialog)
+        _legacy_messagebox = resolve_legacy_symbol("messagebox", messagebox)
+        if getattr(self, "_is_searching", False) and getattr(self, "_search_thread", None) and self._search_thread.is_alive():
+            return
+
+        query = self.search_var.get().strip()
+        if not query:
+            self._is_searching = False
+            return
+
+        if self.var_regex.get():
+            try:
+                flags = 0 if self.var_case.get() else re.IGNORECASE
+                re.compile(query, flags)
+            except re.error as e:
+                self._is_searching = False
+                _legacy_messagebox.showerror("Search", f"Invalid regular expression:\n{e}")
+                return
+
+        opts = SearchOptions(
+            query=query,
+            match_case=self.var_case.get(),
+            use_regex=self.var_regex.get(),
+            ignore_whitespace=self.var_ignore_ws.get(),
+            include_bundles=self.var_inc_bundles.get(),
+            include_text=self.var_inc_text.get()
+        )
+        self.active_search_options = opts
+        self._search_highlights_active = True
+
+        scope = self.scope_var.get()
+        target_paths: List[Path] = []
+
+        if scope == "current":
+            if getattr(self, "open_documents", None):
+                target_paths = list(self.open_documents.keys())
+            elif self.current_file_path:
+                target_paths = [self.current_file_path]
+            else:
+                self._is_searching = False
+                _legacy_messagebox.showinfo("Search", "No file is currently open.")
+                return
+        elif scope == "folder":
+            ent_val = self.folder_path_var.get().strip() if hasattr(self, "folder_path_var") else ""
+            if ent_val and Path(ent_val).is_dir():
+                self.selected_search_folder = Path(ent_val)
+            if self.selected_search_folder and self.selected_search_folder.is_dir():
+                target_paths = [self.selected_search_folder]
+            else:
+                fld = _legacy_filedialog.askdirectory(title="Select Folder to Search In")
+                if not fld:
+                    self._is_searching = False
+                    return
+                self.selected_search_folder = Path(fld)
+                self.folder_path_var.set(str(fld))
+                target_paths = [self.selected_search_folder]
+        else:
+            ent_val = self.folder_path_var.get().strip() if hasattr(self, "folder_path_var") else ""
+            if ent_val and Path(ent_val).is_dir():
+                self._set_project_folder(Path(ent_val))
+            active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+            target_paths = self._resolve_project_search_roots(active_proj)
+
+        self._reset_search_results_state()
+        self._switch_dock_tab("search")
+        self.lbl_results_title.config(text="Searching...")
+        self.btn_find.config(state="disabled")
+        self.btn_cancel.config(state="normal")
+        cancel_event = threading.Event()
+        self._search_cancel_event = cancel_event
+        self.search_cancel_flag = False
+        self._search_seq = getattr(self, "_search_seq", 0) + 1
+        current_seq = self._search_seq
+        self._is_searching = True
+        if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+            self._progress_mgr.start("search", current_seq, f"Searching '{query}'...", cancel_event=cancel_event)
+        self.logger.info("Search", f"Started search query='{query}' scope={scope} roots={len(target_paths)}")
+
+        # Commit pending editor state before making worker-thread snapshots. A withdrawn
+        # shell has no user-editable widget contents to flush (headless/hidden host parity).
+        if hasattr(self, "_flush_active_widget"):
+            try:
+                editor_is_viewable = bool(self.winfo_viewable())
+            except Exception:
+                editor_is_viewable = True
+            if editor_is_viewable:
+                self._flush_active_widget()
+        if hasattr(self, "_save_active_document_state"):
+            self._save_active_document_state()
+
+        mem_docs: Dict[Path, Any] = {}
+        skip_paths: set = set()
+        initial_skipped: List[Tuple[Path, str]] = []
+
+        if getattr(self, "open_documents", None):
+            for fp, entry in self.open_documents.items():
+                resolved_fp = Path(fp).resolve()
+                if isinstance(entry, dict):
+                    if entry.get("doc"):
+                        orig_doc = entry["doc"]
+                        # Capture immutable snapshot on UI thread before thread start (Rule 15 / SEARCH-RACE)
+                        try:
+                            removed_uids = getattr(orig_doc, "removed_records", ())
+                            snap_records = [
+                                Record(cmd_id=r.cmd_id, cmd_name=r.cmd_name, args=list(r.args), category=r.category)
+                                for r in orig_doc.records
+                                if r.uid not in removed_uids
+                            ]
+                            mem_docs[resolved_fp] = StoryDocument(snap_records)
+                        except Exception as ex:
+                            self.logger.warning("Search", f"Failed to snapshot open document {fp}: {ex}")
+                            # Grok-E02: NEVER pass live orig_doc; isolate and skip
+                            skip_paths.add(resolved_fp)
+                            skip_paths.add(Path(fp))
+                            initial_skipped.append((Path(fp), f"Snapshot error: {ex}"))
+                    elif entry.get("plain_text") is not None:
+                        txt_val = str(entry["plain_text"])
+                        mem_docs[resolved_fp] = txt_val
+
+        target_fn = self._run_background_search
+        try:
+            import inspect
+            eff = getattr(target_fn, "side_effect", None)
+            fn_to_check = eff if callable(eff) else target_fn
+            sig = inspect.signature(fn_to_check)
+            params = list(sig.parameters.values())
+            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+
+            if has_varargs or len(params) >= 7:
+                t_args = (target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped, cancel_event)
+                t_kwargs = {}
+            elif len(params) == 6:
+                t_args = (target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped)
+                t_kwargs = {"cancel_event": cancel_event} if has_varkw else {}
+            elif has_varkw:
+                t_args = (target_paths, opts, mem_docs)
+                t_kwargs = {
+                    "search_seq": current_seq,
+                    "skip_paths": skip_paths,
+                    "initial_skipped": initial_skipped,
+                    "cancel_event": cancel_event,
+                }
+            else:
+                avail_args = [target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped, cancel_event]
+                t_args = tuple(avail_args[:len(params)])
+                t_kwargs = {}
+        except Exception:
+            t_args = (target_paths, opts, mem_docs, current_seq, skip_paths, initial_skipped, cancel_event)
+            t_kwargs = {}
+
+        t = threading.Thread(
+            target=target_fn,
+            args=t_args,
+            kwargs=t_kwargs,
+            daemon=True
+        )
+        self._search_thread = t
+        t.start()
+        if getattr(self, "_search_poll_job", None) is None and self.winfo_exists():
+            self._search_poll_job = self.after(100, self._process_search_queue)
+
+    def _reset_search_results_state(self) -> None:
+        self.active_search_results.clear()
+        self.search_file_groups.clear()
+        self._file_group_lookup.clear()
+        self._result_line_map.clear()
+        self._result_idx_to_line.clear()
+        self._selected_result_idx = None
+
+        self.txt_results.config(state="normal")
+        self.txt_results.delete("1.0", tk.END)
+        self.txt_results.config(state="disabled")
+
+    def on_cancel_search(self) -> None:
+        self.search_cancel_flag = True
+        if hasattr(self, "_search_cancel_event") and self._search_cancel_event is not None:
+            self._search_cancel_event.set()
+        self._is_searching = False
+        if hasattr(self, "btn_find"):
+            self.btn_find.config(state="normal")
+        self.btn_cancel.config(state="disabled")
+        if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+            self._progress_mgr.cancel("search", getattr(self, "_search_seq", 0), "Cancelling search...")
+        else:
+            self.lbl_status.config(text="Cancelling search...")
+        self.logger.info("Search", "Search cancelled by user.")
+

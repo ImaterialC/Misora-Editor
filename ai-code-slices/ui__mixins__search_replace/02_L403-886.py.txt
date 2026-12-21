@@ -1,0 +1,484 @@
+    def _run_background_search(
+        self,
+        paths: List[Path],
+        options: SearchOptions,
+        mem_docs: Optional[Dict[Path, Any]] = None,
+        search_seq: int = 1,
+        skip_paths: Optional[set] = None,
+        initial_skipped: Optional[List[Tuple[Path, str]]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> None:
+        """Executed inside a background daemon thread (Rule 15, Part B.8, BUG-01)."""
+        _legacy_put_queue_cancellable = resolve_legacy_callable("_put_queue_cancellable", _fallback_put_queue_cancellable)
+        total_found = 0
+        skipped_entries: List[Tuple[Path, str]] = list(initial_skipped or [])
+
+        if cancel_event is not None:
+            def _is_cancelled() -> bool:
+                return cancel_event.is_set() or bool(getattr(self, "_destroyed", False))
+        else:
+            def _is_cancelled() -> bool:
+                ev = getattr(self, "_search_cancel_event", None)
+                return (
+                    (ev is not None and ev.is_set())
+                    or bool(getattr(self, "search_cancel_flag", False))
+                    or bool(getattr(self, "_destroyed", False))
+                )
+
+        def on_prog(cur, tot, filename):
+            if _is_cancelled():
+                return
+            if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+                frac = (cur / tot) if tot > 0 else -1.0
+                self._progress_mgr.post_progress("search", search_seq, frac, f"Searching ({cur}/{tot}): {filename}")
+                return
+            _legacy_put_queue_cancellable(
+                self.search_queue,
+                ("progress", cur, tot, filename, search_seq),
+                cancel_event=cancel_event,
+                legacy_flag_getter=_is_cancelled if cancel_event is None else None,
+            )
+
+        def on_err(fp, reason):
+            skipped_entries.append((Path(fp), str(reason)))
+
+        try:
+            for target in paths:
+                if _is_cancelled():
+                    break
+                try:
+                    if not target.exists():
+                        skipped_entries.append((Path(target), "Path not found"))
+                        continue
+                    if target.is_file():
+                        resolved_target = target.resolve()
+                        if skip_paths and (target in skip_paths or resolved_target in skip_paths):
+                            continue
+                        mem_doc = None
+                        if mem_docs:
+                            mem_doc = mem_docs.get(target)
+                            if mem_doc is None:
+                                mem_doc = mem_docs.get(resolved_target)
+                        results = self.search_engine.search_file(
+                            target,
+                            options,
+                            doc=mem_doc,
+                            on_error=on_err,
+                            should_cancel=_is_cancelled,
+                        )
+                    else:
+                        results = self.search_engine.search_directory(
+                            target, options, recursive=True,
+                            on_progress=on_prog,
+                            should_cancel=_is_cancelled,
+                            in_memory_docs=mem_docs,
+                            on_error=on_err,
+                            skip_paths=skip_paths,
+                        )
+                    total_found += len(results)
+                    if not _legacy_put_queue_cancellable(
+                        self.search_queue,
+                        ("batch", results, search_seq),
+                        cancel_event=cancel_event,
+                        legacy_flag_getter=_is_cancelled if cancel_event is None else None,
+                    ):
+                        break
+                except Exception as ex:
+                    skipped_entries.append((Path(target), str(ex)))
+        finally:
+            _legacy_put_queue_cancellable(
+                self.search_queue,
+                ("finished", total_found, skipped_entries, search_seq),
+                cancel_event=cancel_event,
+                legacy_flag_getter=_is_cancelled if cancel_event is None else None,
+            )
+
+    def _process_search_queue(self) -> None:
+        """Polls results from background worker thread and renders highlighted hits."""
+        try:
+            try:
+                while True:
+                    msg = self.search_queue.get_nowait()
+                    kind = msg[0]
+                    # Drop stale search messages (BUG-22)
+                    seq = None
+                    if kind == "batch" and len(msg) >= 3:
+                        seq = msg[2]
+                    elif kind == "progress" and len(msg) >= 5:
+                        seq = msg[4]
+                    elif kind == "finished" and len(msg) >= 4:
+                        seq = msg[3]
+                    if seq is not None and hasattr(self, "_search_seq") and seq != self._search_seq:
+                        continue
+                    if kind == "progress":
+                        _, cur, tot, fname, *_ = msg
+                        if tot > 0 and hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+                            self._progress_mgr.update("search", seq or getattr(self, "_search_seq", 0), cur / tot, f"Searching ({cur}/{tot}): {fname}")
+                    elif kind == "batch":
+                        batch_results: List[SearchResult] = msg[1]
+                        if batch_results:
+                            for r in batch_results:
+                                res_idx = len(self.active_search_results)
+                                self.active_search_results.append(r)
+                                fkey = str(r.file_path)
+                                grp = self._file_group_lookup.get(fkey)
+                                if grp is None:
+                                    grp = {
+                                        "key": fkey,
+                                        "path": r.file_path,
+                                        "collapsed": False,
+                                        "indices": [],
+                                    }
+                                    self._file_group_lookup[fkey] = grp
+                                    self.search_file_groups.append(grp)
+                                grp["indices"].append(res_idx)
+                            self._render_search_results()
+                    elif kind == "finished":
+                        self._is_searching = False
+                        total = len(self.active_search_results)
+                        skipped = msg[2] if len(msg) > 2 else []
+                        skip_count = len(skipped)
+                        cancel_ev = getattr(self, "_search_cancel_event", None)
+                        is_cancelled = (cancel_ev is not None and cancel_ev.is_set()) or bool(getattr(self, "search_cancel_flag", False))
+                        if is_cancelled:
+                            skip_info = f" ({skip_count} skipped)" if skip_count else ""
+                            self.lbl_results_title.config(text=f"Search Cancelled ({total} matches{skip_info})")
+                            status_msg = f"Search cancelled. Found {total} matches{skip_info}."
+                        elif total == 0:
+                            if skip_count:
+                                self.lbl_results_title.config(text=f"Search Results (0 matches, {skip_count} skipped)")
+                                status_msg = f"Search complete. 0 matches ({skip_count} skipped)."
+                            else:
+                                self.lbl_results_title.config(text="Search Results (0 matches)")
+                                status_msg = "Search complete. No matches found."
+                        else:
+                            skip_info = f" ({skip_count} skipped)" if skip_count else ""
+                            self.lbl_results_title.config(text=f"Search Results ({total} matches{skip_info})")
+                            status_msg = f"Search complete. Found {total} matches{skip_info}."
+                        self.btn_find.config(state="normal")
+                        self.btn_cancel.config(state="disabled")
+                        if hasattr(self, "_progress_mgr") and self._progress_mgr is not None:
+                            msg_seq = seq if seq is not None else getattr(self, "_search_seq", 0)
+                            if is_cancelled:
+                                self._progress_mgr.cancel("search", msg_seq, status_msg)
+                            else:
+                                self._progress_mgr.complete("search", msg_seq, status_msg)
+                        else:
+                            self.progress_bar.pack_forget()
+                            self.lbl_status.config(text=status_msg)
+                        if skipped:
+                            formatted_skipped = [
+                                f"{p.name if isinstance(p, Path) else p} ({reason})"
+                                if isinstance(item, tuple) and len(item) == 2 and (p := item[0], reason := item[1])
+                                else str(item)
+                                for item in skipped
+                            ]
+                            self.logger.warning("Search", f"Skipped inaccessible paths: {', '.join(formatted_skipped)}")
+                        self.logger.info("Search", f"Search finished. Total matches={total}, skipped={skip_count}")
+                        if not self.var_preview_compiled.get():
+                            if self.var_continuous_view.get():
+                                self._highlight_continuous_matches()
+                            else:
+                                self._highlight_dialogue_matches()
+            except queue.Empty:
+                pass
+            except Exception as ex:
+                try:
+                    self.logger.warning("Search", f"Search queue polling error: {ex}")
+                except Exception:
+                    pass
+        finally:
+            self._search_poll_job = None
+            try:
+                if getattr(self, "_destroyed", False) or not self.winfo_exists():
+                    return
+                search_th = getattr(self, "_search_thread", None)
+                keep_polling = (
+                    bool(getattr(self, "_is_searching", False))
+                    or (search_th is not None and search_th.is_alive())
+                    or (not self.search_queue.empty())
+                )
+                if not keep_polling:
+                    cancel_ev = getattr(self, "_search_cancel_event", None)
+                    was_cancelled = bool(getattr(self, "search_cancel_flag", False)) or (
+                        cancel_ev is not None and cancel_ev.is_set()
+                    )
+                    try:
+                        find_is_disabled = self.btn_find.cget("state") == "disabled"
+                    except Exception:
+                        find_is_disabled = False
+                    if find_is_disabled or was_cancelled:
+                        self.btn_find.config(state="normal")
+                        self.btn_cancel.config(state="disabled")
+                else:
+                    self._search_poll_job = self.after(100, self._process_search_queue)
+            except Exception:
+                pass
+
+    def _render_search_results(self) -> None:
+        """Render grouped search hits with WCAG contrast-safe inline keyword highlighting."""
+        y_frac = self.txt_results.yview()[0]
+        self._result_line_map.clear()
+        self._result_idx_to_line.clear()
+
+        self.txt_results.config(state="normal")
+        self.txt_results.delete("1.0", tk.END)
+
+        line_no = 1
+        for grp in self.search_file_groups:
+            fp: Path = grp["path"]
+            indices: List[int] = grp["indices"]
+            collapsed: bool = grp["collapsed"]
+            arrow = "▶" if collapsed else "▼"
+            count_word = "match" if len(indices) == 1 else "matches"
+            header_text = f"{arrow} {fp.name} ({len(indices)} {count_word})\n"
+
+            self.txt_results.insert(f"{line_no}.0", header_text, ("file_header",))
+            self._result_line_map[line_no] = ("header", grp["key"])
+            line_no += 1
+
+            if collapsed:
+                continue
+
+            for res_idx in indices:
+                r = self.active_search_results[res_idx]
+                box_str = f"[Box #{r.box_index + 1}]" if r.box_index is not None else f"[Line {r.line_number}]"
+                prefix_indent = "  "
+                speaker_prefix = f" {r.speaker}: " if r.speaker else " "
+                snippet = r.match_snippet
+
+                row_tags = ("selected_row",) if res_idx == self._selected_result_idx else ()
+
+                self.txt_results.insert(f"{line_no}.0", prefix_indent, row_tags)
+                self.txt_results.insert(f"{line_no}.end", box_str, ("box_badge",) + row_tags)
+                if r.speaker:
+                    self.txt_results.insert(f"{line_no}.end", speaker_prefix, ("speaker_tag",) + row_tags)
+                else:
+                    self.txt_results.insert(f"{line_no}.end", speaker_prefix, row_tags)
+
+                snip_col_start = len(prefix_indent) + len(box_str) + len(speaker_prefix)
+                self.txt_results.insert(f"{line_no}.end", snippet + "\n", row_tags)
+
+                if r.match_in_speaker and r.speaker:
+                    sp_offset = len(prefix_indent) + len(box_str) + 1
+                    hs = sp_offset + max(0, r.snippet_start)
+                    he = sp_offset + max(r.snippet_start, r.snippet_end)
+                    if he > hs:
+                        self.txt_results.tag_add("match_hl", f"{line_no}.{hs}", f"{line_no}.{he}")
+                else:
+                    hs = snip_col_start + max(0, r.snippet_start)
+                    he = snip_col_start + max(r.snippet_start, r.snippet_end)
+                    if he > hs:
+                        self.txt_results.tag_add("match_hl", f"{line_no}.{hs}", f"{line_no}.{he}")
+
+                self._result_line_map[line_no] = ("item", res_idx)
+                self._result_idx_to_line[res_idx] = line_no
+                line_no += 1
+
+        self.txt_results.config(state="disabled")
+        self.txt_results.yview_moveto(y_frac)
+
+    def _on_results_click(self, event: tk.Event) -> str:
+        """Handle clicking a file header (collapse/expand) or a match row (jump & highlight)."""
+        self.txt_results.focus_set()
+        idx_str = self.txt_results.index(f"@{event.x},{event.y}")
+        line_no = int(idx_str.split(".")[0])
+        entry = self._result_line_map.get(line_no)
+        if not entry:
+            return "break"
+
+        kind, payload = entry
+        if kind == "header":
+            grp = self._file_group_lookup.get(payload)
+            if grp is not None:
+                grp["collapsed"] = not grp["collapsed"]
+                self._render_search_results()
+        elif kind == "item":
+            self._select_result_index(int(payload), jump=True)
+        return "break"
+
+    def _on_results_step(self, delta: int) -> str:
+        """Navigate up/down through visible search hits using keyboard arrow keys."""
+        if not self.active_search_results:
+            return "break"
+
+        if self._selected_result_idx is None:
+            next_idx = 0
+        else:
+            next_idx = max(0, min(len(self.active_search_results) - 1, self._selected_result_idx + delta))
+
+        self._select_result_index(next_idx, jump=True)
+        return "break"
+
+    def _select_result_index(self, idx: int, jump: bool = True) -> None:
+        """Highlight selected search row and jump to the matching file/box."""
+        if not (0 <= idx < len(self.active_search_results)):
+            return
+
+        self._selected_result_idx = idx
+        res = self.active_search_results[idx]
+
+        grp = self._file_group_lookup.get(str(res.file_path))
+        if grp and grp["collapsed"]:
+            grp["collapsed"] = False
+            self._render_search_results()
+        else:
+            self.txt_results.config(state="normal")
+            self.txt_results.tag_remove("selected_row", "1.0", tk.END)
+            target_line = self._result_idx_to_line.get(idx)
+            if target_line is not None:
+                self.txt_results.tag_add("selected_row", f"{target_line}.0", f"{target_line}.end")
+                self.txt_results.see(f"{target_line}.0")
+            self.txt_results.config(state="disabled")
+
+        if not jump:
+            return
+
+        self._search_highlights_active = True
+        self._flush_quick_edit_session()
+        if self.var_preview_compiled.get():
+            self.var_preview_compiled.set(False)
+
+        if (
+            not self.current_file_path
+            or _normalized_path_key(self.current_file_path) != _normalized_path_key(res.file_path)
+        ):
+            opened = self.open_file(res.file_path)
+            if opened is False:
+                return
+        if (
+            not self.current_file_path
+            or _normalized_path_key(self.current_file_path) != _normalized_path_key(res.file_path)
+        ):
+            return
+
+        if (res.box_index == -1 or res.line_number == 0) and self.current_doc and self.current_doc.has_metadata():
+            self.is_box0_active = True
+            if self.var_continuous_view.get():
+                self._update_views()
+                self._focus_continuous_box(-1, move_cursor=True, char_offset=res.start_pos)
+            else:
+                self._update_views()
+                if "Title" in res.speaker:
+                    self.entry_box0_title.focus_set()
+                    self.entry_box0_title.selection_range(res.start_pos, res.end_pos)
+                elif "Subtitle" in res.speaker:
+                    self.entry_box0_subtitle.focus_set()
+                    self.entry_box0_subtitle.selection_range(res.start_pos, res.end_pos)
+                else:
+                    self.txt_box0_summary.focus_set()
+                    self.txt_box0_summary.tag_remove("search_hit", "1.0", tk.END)
+                    self.txt_box0_summary.tag_add(
+                        "search_hit",
+                        f"1.0 + {res.start_pos}c",
+                        f"1.0 + {res.end_pos}c"
+                    )
+            return
+
+        self.is_box0_active = False
+        if res.box_index is not None and self.current_doc:
+            if not (0 <= res.box_index < len(self.current_doc.boxes)):
+                return
+            self.current_box_idx = res.box_index
+            if self.var_continuous_view.get():
+                self._update_views()
+                if res.match_in_speaker:
+                    self._focus_continuous_box(res.box_index, move_cursor=True)
+                    self.entry_speaker.focus_set()
+                    self.entry_speaker.selection_range(res.start_pos, res.end_pos)
+                else:
+                    self._focus_continuous_box(
+                        res.box_index,
+                        move_cursor=True,
+                        char_offset=res.start_pos,
+                        explicit_span=(res.start_pos, res.end_pos),
+                    )
+            else:
+                self._update_views()
+                if res.match_in_speaker:
+                    self.entry_speaker.focus_set()
+                    self.entry_speaker.selection_range(res.start_pos, res.end_pos)
+                else:
+                    self._highlight_dialogue_matches((res.start_pos, res.end_pos))
+                    self.txt_dialogue.focus_set()
+        elif not self.current_doc and res.line_number > 0:
+            self._update_views()
+            target_widget = self.txt_continuous if self.var_continuous_view.get() else self.txt_dialogue
+            target_widget.tag_remove("search_hit", "1.0", tk.END)
+            s_idx = f"{res.line_number}.{res.start_pos}"
+            e_idx = f"{res.line_number}.{res.end_pos}"
+            target_widget.tag_add("search_hit", s_idx, e_idx)
+            target_widget.see(s_idx)
+            target_widget.focus_set()
+
+    def on_clear_search(self) -> None:
+        self._is_searching = False
+        self.active_search_options = None
+        self._reset_search_results_state()
+        clear_hl = getattr(self, "on_clear_search_highlights", None)
+        if callable(clear_hl):
+            clear_hl(silent=True)
+        else:
+            self.txt_dialogue.tag_remove("search_hit", "1.0", tk.END)
+            self.txt_continuous.tag_remove("search_hit", "1.0", tk.END)
+        if hasattr(self, "_highlight_continuous_matches"):
+            self._highlight_continuous_matches()
+        self.lbl_results_title.config(text="Search Results (0 matches)")
+
+    def _apply_compiled_replacement(
+        self,
+        text: str,
+        matcher: Callable[[str], List[Any]],
+        replacement: str,
+        is_regex: bool = False,
+        ignore_ws: bool = False,
+        count: int = 0,
+        regex_pattern: Optional[re.Pattern] = None,
+    ) -> Tuple[str, int]:
+        """Apply replacement across text honoring Match Case, Regex, and Ignore Whitespace (BUG-24 / QW-R06).
+
+        Replaces non-overlapping spans returned by matcher in reverse order to preserve indexing.
+        When is_regex is True, supports group backreferences via regex substitution.
+        Returns (new_text, occurrences_replaced).
+        """
+        if not text:
+            return text, 0
+
+        if is_regex:
+            rx = regex_pattern
+            if rx is None:
+                if hasattr(matcher, "__closure__") and matcher.__closure__:
+                    for cell in matcher.__closure__:
+                        if isinstance(cell.cell_contents, re.Pattern):
+                            rx = cell.cell_contents
+                            break
+            if rx is None:
+                q = getattr(self, "search_var", None).get() if getattr(self, "search_var", None) else ""
+                flags = 0 if getattr(self, "var_case", None) and self.var_case.get() else re.IGNORECASE
+                rx = re.compile(q, flags)
+            matches = [m for m in rx.finditer(text) if m.end() > m.start()]
+            if count > 0:
+                matches = matches[:count]
+            if not matches:
+                return text, 0
+            result = text
+            for match in reversed(matches):
+                result = (
+                    result[:match.start()]
+                    + match.expand(replacement)
+                    + result[match.end():]
+                )
+            return result, len(matches)
+
+        matches = matcher(text)
+        if not matches:
+            return text, 0
+
+        if count > 0:
+            matches = matches[:count]
+
+        res = text
+        for item in reversed(matches):
+            start, end = item[0], item[1]
+            res = res[:start] + replacement + res[end:]
+        return res, len(matches)

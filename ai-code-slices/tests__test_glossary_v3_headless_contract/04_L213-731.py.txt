@@ -1,0 +1,519 @@
+def _clone_fixture(
+    name: str,
+    *,
+    reverse_entries: bool = False,
+    entry_patch: dict | None = None,
+) -> dict:
+    if name == "base":
+        fix = copy.deepcopy(PINNED_MANIFEST["fixtures"]["base"])
+    elif name == "gated_conflict":
+        fix = copy.deepcopy(PINNED_MANIFEST["fixtures"]["base"])
+        fix["entries"].extend(copy.deepcopy(PINNED_MANIFEST["fixtures"]["gated_conflict"]["append_entries"]))
+    else:
+        raise KeyError(f"Unknown fixture: {name!r}")
+    if reverse_entries:
+        fix["entries"] = list(reversed(fix["entries"]))
+    if entry_patch:
+        pid = entry_patch["id"]
+        for entry in fix["entries"]:
+            if entry["id"] == pid:
+                for k, v in entry_patch.items():
+                    if k != "id":
+                        entry[k] = copy.deepcopy(v)
+    return fix
+
+
+def _ledger_dicts(ledger) -> list[dict]:
+    return [
+        {
+            "token": item.token,
+            "tag": item.tag,
+            "token_id": item.token_id,
+            "entity_id": item.entity_id,
+            "source_entry_id": item.source_entry_id,
+            "en": item.en,
+            "slot": item.slot,
+            "slot_en": item.slot_en,
+            "matched_jp": item.matched_jp,
+        }
+        for item in ledger
+    ]
+
+
+def evaluate_pinned_conformance() -> list[dict]:
+    """Independently execute and account for all 134 pinned profile/case expectations.
+
+    Returns one record per (profile, case_id) expectation with status in
+    {'PASS', 'FAIL', 'SUPERSEDED', 'SKIPPED', 'UNSUPPORTED'}.
+    """
+    records: list[dict] = []
+
+    for case in PINNED_MANIFEST["cases"]:
+        cid = case["id"]
+        op = case["op"]
+        inp = case["input"]
+        exp_map = case["expected"]
+
+        if "misora-gloss01-1" in exp_map:
+            active_profile = "misora-gloss01-1"
+        elif "v3-safe-external-1" in exp_map:
+            active_profile = "v3-safe-external-1"
+        else:
+            active_profile = "v3-reference-1"
+
+        # Record superseded reference/parent expectations explicitly without hiding them
+        for prof in exp_map:
+            if prof != active_profile:
+                records.append(
+                    {
+                        "profile": prof,
+                        "case_id": cid,
+                        "op": op,
+                        "status": "SUPERSEDED",
+                        "reason": f"Overridden by more specific active profile {active_profile}",
+                        "active_profile": active_profile,
+                    }
+                )
+
+        exp = exp_map[active_profile]
+        fix = _clone_fixture(
+            case["fixture"],
+            reverse_entries=bool(inp.get("reverse_entries", False)),
+            entry_patch=inp.get("entry_patch"),
+        )
+
+        if exp.get("load_reject"):
+            try:
+                gp.build_validated_catalogue(fix)
+                records.append(
+                    {
+                        "profile": active_profile,
+                        "case_id": cid,
+                        "op": op,
+                        "status": "FAIL",
+                        "reason": "Expected load rejection under safe profile, but catalogue validated",
+                        "active_profile": active_profile,
+                    }
+                )
+            except (gp.GlossaryValidationError, gp.GlossaryLoadError) as exc:
+                records.append(
+                    {
+                        "profile": active_profile,
+                        "case_id": cid,
+                        "op": op,
+                        "status": "PASS",
+                        "reason": f"Rejected at load as required: {exc}",
+                        "active_profile": active_profile,
+                    }
+                )
+            continue
+
+        cat = gp.build_validated_catalogue(fix)
+        eng = gp.GlossaryEngine(cat)
+
+        if op == "substitute":
+            active_ids = inp.get("active_entity_ids")
+            ref_ev = (
+                gp.resolve_referent_evidence(verified_active_entity_ids=active_ids, authority="verified")
+                if active_ids is not None
+                else None
+            )
+            if "error" in exp:
+                try:
+                    eng.substitute(
+                        inp["source"],
+                        context=inp.get("context", "dialogue"),
+                        referent_evidence=ref_ev,
+                        is_regex_line=bool(inp.get("is_regex_line", False)),
+                    )
+                    status, reason = "FAIL", f"Expected {exp['error']}, got success"
+                except ValueError as exc:
+                    status, reason = "PASS", f"Raised ValueError as expected: {exc}"
+            else:
+                sub = eng.substitute(
+                    inp["source"],
+                    context=inp.get("context", "dialogue"),
+                    referent_evidence=ref_ev,
+                    is_regex_line=bool(inp.get("is_regex_line", False)),
+                )
+                ok = (sub.masked_jp == exp["masked_jp"]) and (_ledger_dicts(sub.ledger) == exp["ledger"])
+                if ok and "stutter_skips" in exp:
+                    ok = [[s.snippet, s.surface] for s in sub.stutter_skips] == exp["stutter_skips"]
+                if ok and "active_unmasked_ids" in exp:
+                    ok = [str(t.entry_id) for t in sub.active_unmasked_terms] == exp["active_unmasked_ids"]
+                status = "PASS" if ok else "FAIL"
+                reason = "Matched pinned substitute expectation" if ok else f"Got {sub!r} != {exp!r}"
+            records.append(
+                {
+                    "profile": active_profile,
+                    "case_id": cid,
+                    "op": op,
+                    "status": status,
+                    "reason": reason,
+                    "active_profile": active_profile,
+                }
+            )
+
+        elif op == "verify":
+            sub = eng.substitute(inp["source"], context=inp.get("context", "dialogue"))
+            exp_sub = case["expected_substitution"]
+            prereq_ok = (
+                _ledger_dicts(sub.ledger) == exp_sub["ledger"]
+                and [str(t.entry_id) for t in sub.active_unmasked_terms] == exp_sub["active_unmasked_ids"]
+            )
+            if not prereq_ok:
+                records.append(
+                    {
+                        "profile": active_profile,
+                        "case_id": cid,
+                        "op": op,
+                        "status": "FAIL",
+                        "reason": f"Substitution prerequisite mismatch: {sub!r} != {exp_sub!r}",
+                        "active_profile": active_profile,
+                    }
+                )
+                continue
+
+            sp_id = inp.get("speaker_id")
+            sp_ev = (
+                gp.resolve_speaker_evidence(
+                    cat,
+                    speaker_label="speaker",
+                    verified_speaker_entity_id=sp_id,
+                    evidence_kind="verified",
+                )
+                if sp_id is not None
+                else None
+            )
+            rep = eng.verify_and_restore(
+                inp["output"],
+                sub.ledger,
+                context=inp.get("context", "dialogue"),
+                speaker_evidence=sp_ev,
+                active_unmasked_terms=sub.active_unmasked_terms,
+                stutter_skips=sub.stutter_skips,
+            )
+            if active_profile == "misora-gloss01-1" and cid == "bracket-adjacency":
+                # DL-07 / Plan §11: review_required strengthened to hard_reject on unexplained token bracket adjacency
+                ok = (rep.status == "hard_reject") and (rep.restored_en is None)
+                reason = (
+                    "Strengthened review_required -> hard_reject under DL-07"
+                    if ok
+                    else f"Expected hard_reject under DL-07, got {rep!r}"
+                )
+            else:
+                ok = (rep.status == exp["status"]) and (rep.restored_en == exp["restored_en"])
+                if ok and "avoid_warning_count" in exp:
+                    ok = len(rep.avoid_warnings) == exp["avoid_warning_count"]
+                reason = "Matched pinned verify expectation + substitution prereq" if ok else f"Got {rep!r} != {exp!r}"
+            records.append(
+                {
+                    "profile": active_profile,
+                    "case_id": cid,
+                    "op": op,
+                    "status": "PASS" if ok else "FAIL",
+                    "reason": reason,
+                    "active_profile": active_profile,
+                }
+            )
+
+        elif op == "scan":
+            findings = gp.scan_xuat_mapping_lines(inp["line"])
+            ok = len(findings) == exp["xu003_count"]
+            records.append(
+                {
+                    "profile": active_profile,
+                    "case_id": cid,
+                    "op": op,
+                    "status": "PASS" if ok else "FAIL",
+                    "reason": f"xu003_count={len(findings)} (expected {exp['xu003_count']})",
+                    "active_profile": active_profile,
+                }
+            )
+
+        elif op == "compose":
+            composer = gp.UnitNameComposer(cat)
+            out = composer.compose(inp["jp"], unit_id=inp.get("unit_id"))
+            ok = out == exp["display_en"]
+            records.append(
+                {
+                    "profile": active_profile,
+                    "case_id": cid,
+                    "op": op,
+                    "status": "PASS" if ok else "FAIL",
+                    "reason": f"display_en={out!r} (expected {exp['display_en']!r})",
+                    "active_profile": active_profile,
+                }
+            )
+
+    for pc in PINNED_MANIFEST["policy_cases"]:
+        pid = pc["id"]
+        prof = pc["profile"]
+        inp = pc["input"]
+        exp = pc["expected"]
+        fix = _clone_fixture(pc["fixture"]) if pc.get("fixture") else None
+
+        if pid == "occurrence-abstain":
+            cat = gp.build_validated_catalogue(fix)
+            eng = gp.GlossaryEngine(cat)
+            ref_ev = gp.resolve_referent_evidence(
+                chapter_roster_ids=inp["chapter_roster"],
+                authority=inp["referent_evidence"],
+            )
+            sub = eng.substitute(inp["source"], referent_evidence=ref_ev)
+            hint_ids = {t.entry_id for t in sub.active_unmasked_terms} | {it.entity_id for it in sub.ledger}
+            ok = sub.masked_jp == exp["masked_jp"] and exp["no_identity_hint_for"] not in hint_ids
+            reason = f"masked_jp={sub.masked_jp!r}, hint_ids={sorted(hint_ids)}"
+
+        elif pid == "display-is-not-identity":
+            cat = gp.build_validated_catalogue(fix)
+            sp_ev = gp.resolve_speaker_evidence(
+                cat,
+                speaker_label=inp["speaker_label"],
+                unit_id=inp["unit_id"],
+                evidence_kind="display_only",
+            )
+            ok = sp_ev.speaker_entity_id is None and sp_ev.voice_allowed is False
+            reason = f"speaker_entity_id={sp_ev.speaker_entity_id!r}, voice_allowed={sp_ev.voice_allowed!r}"
+
+        elif pid in ("unknown-rule", "changed-rule", "missing-rule"):
+            fix["guardrails"]["forbidden_rhs_patterns"] = copy.deepcopy(inp["replace_rules"])
+            try:
+                gp.build_validated_catalogue(fix)
+                ok, reason = False, "Expected load_reject"
+            except gp.GlossaryValidationError as exc:
+                ok, reason = True, f"Rejected: {exc}"
+
+        elif pid == "duplicate-rule":
+            rule = copy.deepcopy(fix["guardrails"]["forbidden_rhs_patterns"][0])
+            fix["guardrails"]["forbidden_rhs_patterns"].append(rule)
+            try:
+                gp.build_validated_catalogue(fix)
+                ok, reason = False, "Expected load_reject"
+            except gp.GlossaryValidationError as exc:
+                ok, reason = True, f"Rejected: {exc}"
+
+        elif pid == "changed-meta":
+            fix["meta"]["placeholder"]["leak_regex"] = inp["replace_meta_leak_regex"]
+            try:
+                gp.build_validated_catalogue(fix)
+                ok, reason = False, "Expected load_reject"
+            except gp.GlossaryValidationError as exc:
+                ok, reason = True, f"Rejected: {exc}"
+
+        elif pid == "duplicate-key":
+            try:
+                gp.decode_strict_json_bytes(inp["raw_json"].encode("utf-8"))
+                ok, reason = False, "Expected load_reject on duplicate JSON key"
+            except gp.GlossaryLoadError as exc:
+                ok, reason = True, f"Rejected: {exc}"
+
+        elif pid == "snapshot-drift":
+            cat1 = gp.build_validated_catalogue(fix, sha256="snap1")
+            eng1 = gp.GlossaryEngine(cat1)
+            sub = eng1.substitute(inp["source"])
+            sp_ev = gp.resolve_speaker_evidence(
+                cat1,
+                speaker_label="Mira",
+                verified_speaker_entity_id=inp["speaker_id"],
+                evidence_kind="verified",
+            )
+            rep1 = eng1.verify_and_restore(inp["output"], sub.ledger, speaker_evidence=sp_ev)
+            fix2 = copy.deepcopy(fix)
+            for entry in fix2["entries"]:
+                if entry["id"] == inp["reload_patch"]["id"]:
+                    entry["self_ref_style"] = inp["reload_patch"]["self_ref_style"]
+            cat2 = gp.build_validated_catalogue(fix2, sha256="snap2")
+            ok = rep1.status == exp["original_status"] and cat1.sha256 != cat2.sha256
+            reason = f"original_status={rep1.status!r}, digest_changed={cat1.sha256 != cat2.sha256}"
+
+        elif pid == "token-free-session-mismatch":
+            cat = gp.build_validated_catalogue(fix)
+            eng = gp.GlossaryEngine(cat)
+            sub = eng.substitute(inp["source"])
+            tgt = gp.ExportTarget(
+                sparse_address=1,
+                primary_record_uid=101,
+                source_sha256=gp.compute_text_sha256(inp["source"]),
+                original_clean_text=inp["source"],
+                normalized_header="Mira",
+                original_speaker="ミラ",
+                kind="dialogue",
+                segment_signature=(1, (6,)),
+                eligibility="eligible",
+                speaker_evidence=gp.SpeakerEvidence(speaker_entity_id=1901, source="verified"),
+                referent_evidence=gp.ReferentEvidence(),
+                masked_text=sub.masked_jp,
+                occurrence_ledger=sub.ledger,
+                active_unmasked_terms=sub.active_unmasked_terms,
+                stutter_skips=sub.stutter_skips,
+                protected_signature=gp.compute_source_signature(inp["source"]),
+            )
+            gen = gp.build_export_generation(
+                document_lifetime_id="doc-1",
+                configuration_epoch=1,
+                catalogue=cat,
+                targets=[tgt],
+                generation_nonce="old_nonce_0123456789abcdef",
+            )
+            resp = f"GLOSS-SESSION: new_nonce_0123456789abcdef\n@@#1|Mira\n{inp['output']}"
+            live = {
+                101: gp.LiveTargetSnapshot(
+                    1, 101, inp["source"], "ミラ", "dialogue", (1, (6,)), False, False
+                )
+            }
+            vres = gp.verify_and_restore_response(
+                resp,
+                generation=gen,
+                active_document_lifetime_id="doc-1",
+                active_configuration_epoch=1,
+                live_targets_by_uid=live,
+                live_box_count=1,
+            )
+            ok = not vres.ok
+            reason = f"session_reject={not vres.ok}, errors={vres.hard_errors}"
+
+        elif pid == "bracket-skip":
+            cat = gp.build_validated_catalogue(fix)
+            eng = gp.GlossaryEngine(cat)
+            sub = eng.substitute(inp["source"])
+            ok = sub.masked_jp == exp["masked_jp"] and _ledger_dicts(sub.ledger) == exp["ledger"]
+            reason = f"masked_jp={sub.masked_jp!r}, ledger_len={len(sub.ledger)}"
+
+        elif pid == "replacement-cycle":
+            fix["entries"].extend(copy.deepcopy(inp["append_entries"]))
+            try:
+                gp.build_validated_catalogue(fix)
+                ok, reason = False, "Expected validation_reject on replacement cycle"
+            except gp.GlossaryValidationError as exc:
+                ok, reason = True, f"Rejected: {exc}"
+
+        else:
+            ok, reason = False, f"Unknown policy case {pid!r}"
+
+        records.append(
+            {
+                "profile": prof,
+                "case_id": pid,
+                "op": "policy",
+                "status": "PASS" if ok else "FAIL",
+                "reason": reason,
+                "active_profile": prof,
+            }
+        )
+
+    return records
+
+
+class _DummyVar:
+    def __init__(self, value=None):
+        self._value = value
+
+    def get(self):
+        return self._value
+
+    def set(self, value):
+        self._value = value
+
+
+class _DummyWidget:
+    def __init__(self, text=""):
+        self._text = text
+
+    def winfo_exists(self):
+        return True
+
+    def get(self, *_args):
+        return self._text
+
+    def config(self, **_kwargs):
+        pass
+
+    def cget(self, key):
+        return self._text if key == "text" else ""
+
+
+def _make_headless_host(root: Path, *, glossary_cfg: gp.GlossaryConfig | None = None):
+    app = misora.MisoraApp.__new__(misora.MisoraApp)
+    app.tk = Mock()
+    app._teardown_done = False
+    app._box_clipboard = None
+    app._box_clipboard_text = None
+    app._box_clipboard_jp_keys = None
+    app._window_destroyed = False
+    app.glossary_config = glossary_cfg or gp.GlossaryConfig()
+    app._glossary_store = gp.GlossarySessionStore()
+    app._glossary_last_load_status = "unchecked"
+    app._glossary_last_error = ""
+    app._active_doc_lifetime_id = "doc-1"
+    app._destroyed = False
+    app._raw_edit_mode = False
+    app._test_bypass_dialogs = True
+    app._glossary_test_hook = None
+    app._ai_prompt_panel = None
+    app._options_modal = None
+    app._ai_prompt_presets = {"active_slot": "0", "slots": {"0": "Translate cleanly."}}
+
+    app.current_file_path = None
+    app.current_doc = None
+    app.current_unity_env = None
+    app.current_text_obj = None
+    app.is_bundle_file = False
+    app.is_dirty = False
+    app.is_box0_active = False
+    app.current_box_idx = 0
+    app._plain_text_content = ""
+    app.open_documents = {}
+    app.project_folder = None
+    app.bepinex_project_folder = None
+    app.xuat_search_roots = []
+    app._modified_boxes = set()
+    app._modified_box_uids = set()
+    app._locked_boxes = set()
+    app._locked_box_uids = set()
+    app._selected_boxes = set()
+    app._original_jp_by_uid = {}
+    app._original_metadata_by_path = {}
+    app._saved_state_checkpoints = {}
+    app.undo_journal = MasterUndoJournal()
+    app.sync_manager = XUnitySyncManager()
+
+    app.var_preview_compiled = _DummyVar(False)
+    app.var_continuous_view = _DummyVar(False)
+    app.var_sync_xuat = _DummyVar(False)
+    app.speaker_var = _DummyVar("")
+    app.txt_dialogue = _DummyWidget("")
+    app.txt_continuous = _DummyWidget("")
+    app.lbl_status = _DummyWidget("")
+
+    app.logger = Mock()
+    app.show_toast = Mock()
+    app.set_status = Mock()
+    app._flush_quick_edit_session = Mock()
+    app._commit_widget_edit = Mock()
+    app._dirty_state_changed = Mock()
+    app._update_views = Mock()
+    app._sync_clean_view_to_current_box = Mock()
+    app._sync_edit_menu_states = Mock()
+    app._sync_continuous_box_from_widget = Mock()
+    app._record_saved_checkpoint = Mock()
+    app._save_active_document_state = Mock()
+    app._get_backup_dir = Mock(return_value=root / "backups")
+    app._handle_stale_disk_diverged_before_save = Mock(return_value=(True, False))
+    app._check_external_bundle_conflict_before_save = Mock(return_value=(True, None))
+    app._prompt_external_bundle_conflict = Mock(return_value=True)
+    app._refresh_entry_source_fingerprint = Mock()
+    app._save_user_prefs = Mock(return_value=True)
+    app.safe_clipboard_set = Mock(return_value=True)
+    app.safe_clipboard_get = Mock(return_value="")
+    app.is_box_locked = lambda idx: (
+        app.current_doc is not None
+        and 0 <= idx < len(app.current_doc.boxes)
+        and misora._get_box_uid(app.current_doc.boxes[idx]) in app._locked_box_uids
+    )
+    app._sync_modified_uids_from_indices = lambda: None
+    app._track_modified_box_uid = lambda idx: None
+    app._mark_document_dirty = lambda fp=None: _mark_dirty(app, fp)
+    return app
+
+
