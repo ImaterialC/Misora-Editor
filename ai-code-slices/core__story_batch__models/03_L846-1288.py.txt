@@ -1,0 +1,443 @@
+@dataclass(frozen=True)
+class WorkpackPartManifest:
+    """Durable manifest for one exported prompt/input part of a story bundle."""
+
+    part_index: int
+    part_count: int
+    generation_nonce: str
+    binding_sha256: str
+    prompt_file: str
+    input_file: str
+    default_response_file: str
+    metadata_targets: Tuple[WorkpackMetadataTarget, ...]
+    box_targets: Tuple[WorkpackBoxTarget, ...]
+    prompt_stats: Mapping[str, Any]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "part_index": self.part_index,
+            "part_count": self.part_count,
+            "generation_nonce": self.generation_nonce,
+            "binding_sha256": self.binding_sha256,
+            "prompt_file": self.prompt_file,
+            "input_file": self.input_file,
+            "default_response_file": self.default_response_file,
+            "metadata_targets": [m.to_dict() for m in self.metadata_targets],
+            "box_targets": [b.to_dict() for b in self.box_targets],
+            "prompt_stats": dict(self.prompt_stats),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "WorkpackPartManifest":
+        d = require_dict_keys(
+            data,
+            required=(
+                "part_index",
+                "part_count",
+                "generation_nonce",
+                "binding_sha256",
+                "prompt_file",
+                "input_file",
+                "default_response_file",
+                "metadata_targets",
+                "box_targets",
+                "prompt_stats",
+            ),
+            context="WorkpackPartManifest",
+        )
+        p_idx = require_int(d["part_index"], "part_index", minimum=1)
+        p_cnt = require_int(d["part_count"], "part_count", minimum=1)
+        if p_idx > p_cnt:
+            raise StoryBatchValidationError(f"part_index {p_idx} exceeds part_count {p_cnt}.")
+        if not isinstance(d["metadata_targets"], list) or not isinstance(d["box_targets"], list):
+            raise StoryBatchValidationError("metadata_targets and box_targets must be lists.")
+        if not isinstance(d["prompt_stats"], dict):
+            raise StoryBatchValidationError("prompt_stats must be a JSON object.")
+        return cls(
+            part_index=p_idx,
+            part_count=p_cnt,
+            generation_nonce=require_str(d["generation_nonce"], "generation_nonce", allow_empty=False),
+            binding_sha256=require_sha256(d["binding_sha256"], "binding_sha256"),
+            prompt_file=validate_safe_relative_path(d["prompt_file"], field_name="prompt_file"),
+            input_file=validate_safe_relative_path(d["input_file"], field_name="input_file"),
+            default_response_file=validate_safe_relative_path(
+                d["default_response_file"], field_name="default_response_file"
+            ),
+            metadata_targets=tuple(WorkpackMetadataTarget.from_dict(x) for x in d["metadata_targets"]),
+            box_targets=tuple(WorkpackBoxTarget.from_dict(x) for x in d["box_targets"]),
+            prompt_stats=dict(d["prompt_stats"]),
+        )
+
+
+@dataclass(frozen=True)
+class StoryWorkpackManifest:
+    """Durable per-bundle workpack manifest (schema v1)."""
+
+    schema_version: int
+    bundle_id: str
+    relative_path: str
+    source_bundle_sha256: str
+    asset_name: str
+    asset_path_id: str
+    raw_script_sha256: str
+    glossary_snapshot_file: str
+    glossary_sha256: str
+    multisegment_policy: str
+    include_metadata: bool
+    locked_addresses: Tuple[int, ...]
+    excluded_locked: int
+    excluded_continuation: int
+    multisegment_count: int
+    parts: Tuple[WorkpackPartManifest, ...]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "bundle_id": self.bundle_id,
+            "relative_path": self.relative_path,
+            "source_bundle_sha256": self.source_bundle_sha256,
+            "asset_name": self.asset_name,
+            "asset_path_id": self.asset_path_id,
+            "raw_script_sha256": self.raw_script_sha256,
+            "glossary_snapshot_file": self.glossary_snapshot_file,
+            "glossary_sha256": self.glossary_sha256,
+            "multisegment_policy": self.multisegment_policy,
+            "include_metadata": self.include_metadata,
+            "locked_addresses": list(self.locked_addresses),
+            "excluded_locked": self.excluded_locked,
+            "excluded_continuation": self.excluded_continuation,
+            "multisegment_count": self.multisegment_count,
+            "parts": [p.to_dict() for p in self.parts],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "StoryWorkpackManifest":
+        d = require_dict_keys(
+            data,
+            required=(
+                "schema_version",
+                "bundle_id",
+                "relative_path",
+                "source_bundle_sha256",
+                "asset_name",
+                "asset_path_id",
+                "raw_script_sha256",
+                "glossary_snapshot_file",
+                "glossary_sha256",
+                "multisegment_policy",
+                "include_metadata",
+                "locked_addresses",
+                "excluded_locked",
+                "excluded_continuation",
+                "multisegment_count",
+                "parts",
+            ),
+            context="StoryWorkpackManifest",
+        )
+        ver = require_int(d["schema_version"], "schema_version", minimum=1)
+        if ver != WORKPACK_SCHEMA_VERSION:
+            raise StoryBatchValidationError(
+                f"Unsupported workpack schema_version {ver} (expected {WORKPACK_SCHEMA_VERSION})."
+            )
+        policy = require_str(d["multisegment_policy"], "multisegment_policy", allow_empty=False)
+        if policy != MULTISEGMENT_POLICY:
+            raise StoryBatchValidationError(
+                f"Unsupported multisegment_policy {policy!r} (expected {MULTISEGMENT_POLICY!r})."
+            )
+        if not isinstance(d["locked_addresses"], list):
+            raise StoryBatchValidationError("locked_addresses must be a list of integers.")
+        locked = tuple(require_int(a, "locked_addresses[i]", minimum=1) for a in d["locked_addresses"])
+        if len(set(locked)) != len(locked):
+            raise StoryBatchValidationError("Duplicate addresses in manifest locked_addresses.")
+        if not isinstance(d["parts"], list) or not d["parts"]:
+            raise StoryBatchValidationError("StoryWorkpackManifest must contain at least one part.")
+        parts = tuple(WorkpackPartManifest.from_dict(p) for p in d["parts"])
+        if [p.part_index for p in parts] != list(range(1, len(parts) + 1)):
+            raise StoryBatchValidationError("Manifest parts must be numbered sequentially 1..N.")
+        if any(p.part_count != len(parts) for p in parts):
+            raise StoryBatchValidationError("Manifest part_count mismatch across parts.")
+        return cls(
+            schema_version=ver,
+            bundle_id=validate_safe_basename(d["bundle_id"], field_name="bundle_id"),
+            relative_path=validate_safe_relative_path(d["relative_path"], field_name="relative_path"),
+            source_bundle_sha256=require_sha256(d["source_bundle_sha256"], "source_bundle_sha256"),
+            asset_name=require_str(d["asset_name"], "asset_name", allow_empty=True),
+            asset_path_id=require_signed_int_str(d["asset_path_id"], "asset_path_id"),
+            raw_script_sha256=require_sha256(d["raw_script_sha256"], "raw_script_sha256"),
+            glossary_snapshot_file=validate_safe_basename(
+                d["glossary_snapshot_file"], field_name="glossary_snapshot_file"
+            ),
+            glossary_sha256=require_sha256(d["glossary_sha256"], "glossary_sha256"),
+            multisegment_policy=policy,
+            include_metadata=require_bool(d["include_metadata"], "include_metadata"),
+            locked_addresses=locked,
+            excluded_locked=require_int(d["excluded_locked"], "excluded_locked", minimum=0),
+            excluded_continuation=require_int(d["excluded_continuation"], "excluded_continuation", minimum=0),
+            multisegment_count=require_int(d["multisegment_count"], "multisegment_count", minimum=0),
+            parts=parts,
+        )
+
+
+@dataclass(frozen=True)
+class BatchBundleEntry:
+    """One bundle entry inside root `batch_manifest.json`."""
+
+    bundle_id: str
+    relative_path: str
+    source_bundle_sha256: str
+    asset_name: str
+    asset_path_id: str
+    manifest_file: str
+    part_count: int
+    dialogue_target_count: int
+    metadata_field_count: int
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "bundle_id": self.bundle_id,
+            "relative_path": self.relative_path,
+            "source_bundle_sha256": self.source_bundle_sha256,
+            "asset_name": self.asset_name,
+            "asset_path_id": self.asset_path_id,
+            "manifest_file": self.manifest_file,
+            "part_count": self.part_count,
+            "dialogue_target_count": self.dialogue_target_count,
+            "metadata_field_count": self.metadata_field_count,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "BatchBundleEntry":
+        d = require_dict_keys(
+            data,
+            required=(
+                "bundle_id",
+                "relative_path",
+                "source_bundle_sha256",
+                "asset_name",
+                "asset_path_id",
+                "manifest_file",
+                "part_count",
+                "dialogue_target_count",
+                "metadata_field_count",
+            ),
+            context="BatchBundleEntry",
+        )
+        return cls(
+            bundle_id=validate_safe_basename(d["bundle_id"], field_name="bundle_id"),
+            relative_path=validate_safe_relative_path(d["relative_path"], field_name="relative_path"),
+            source_bundle_sha256=require_sha256(d["source_bundle_sha256"], "source_bundle_sha256"),
+            asset_name=require_str(d["asset_name"], "asset_name", allow_empty=True),
+            asset_path_id=require_signed_int_str(d["asset_path_id"], "asset_path_id"),
+            manifest_file=validate_safe_relative_path(d["manifest_file"], field_name="manifest_file"),
+            part_count=require_int(d["part_count"], "part_count", minimum=1),
+            dialogue_target_count=require_int(d["dialogue_target_count"], "dialogue_target_count", minimum=0),
+            metadata_field_count=require_int(d["metadata_field_count"], "metadata_field_count", minimum=0),
+        )
+
+
+@dataclass(frozen=True)
+class BatchWorkpackManifest:
+    """Root `batch_manifest.json` published last after all bundle workpacks succeed."""
+
+    schema_version: int
+    glossary_snapshot_file: str
+    glossary_sha256: str
+    multisegment_policy: str
+    include_metadata: bool
+    max_boxes: int
+    max_chars: int
+    bundles: Tuple[BatchBundleEntry, ...]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "glossary_snapshot_file": self.glossary_snapshot_file,
+            "glossary_sha256": self.glossary_sha256,
+            "multisegment_policy": self.multisegment_policy,
+            "include_metadata": self.include_metadata,
+            "max_boxes": self.max_boxes,
+            "max_chars": self.max_chars,
+            "bundles": [b.to_dict() for b in self.bundles],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "BatchWorkpackManifest":
+        d = require_dict_keys(
+            data,
+            required=(
+                "schema_version",
+                "glossary_snapshot_file",
+                "glossary_sha256",
+                "multisegment_policy",
+                "include_metadata",
+                "max_boxes",
+                "max_chars",
+                "bundles",
+            ),
+            context="BatchWorkpackManifest",
+        )
+        ver = require_int(d["schema_version"], "schema_version", minimum=1)
+        if ver != BATCH_MANIFEST_SCHEMA_VERSION:
+            raise StoryBatchValidationError(
+                f"Unsupported batch manifest schema_version {ver} (expected {BATCH_MANIFEST_SCHEMA_VERSION})."
+            )
+        policy = require_str(d["multisegment_policy"], "multisegment_policy", allow_empty=False)
+        if policy != MULTISEGMENT_POLICY:
+            raise StoryBatchValidationError(
+                f"Unsupported multisegment_policy {policy!r} (expected {MULTISEGMENT_POLICY!r})."
+            )
+        if not isinstance(d["bundles"], list) or not d["bundles"]:
+            raise StoryBatchValidationError("BatchWorkpackManifest must contain at least one bundle.")
+        bundles = tuple(BatchBundleEntry.from_dict(b) for b in d["bundles"])
+        if len({b.bundle_id for b in bundles}) != len(bundles):
+            raise StoryBatchValidationError("Duplicate bundle_id in batch_manifest.json.")
+        if len({b.relative_path for b in bundles}) != len(bundles):
+            raise StoryBatchValidationError("Duplicate relative_path in batch_manifest.json.")
+        return cls(
+            schema_version=ver,
+            glossary_snapshot_file=validate_safe_basename(
+                d["glossary_snapshot_file"], field_name="glossary_snapshot_file"
+            ),
+            glossary_sha256=require_sha256(d["glossary_sha256"], "glossary_sha256"),
+            multisegment_policy=policy,
+            include_metadata=require_bool(d["include_metadata"], "include_metadata"),
+            max_boxes=require_int(d["max_boxes"], "max_boxes", minimum=1),
+            max_chars=require_int(d["max_chars"], "max_chars", minimum=1),
+            bundles=bundles,
+        )
+
+
+@dataclass(frozen=True)
+class SoftFlagFinding:
+    """Typed soft-flag finding sourced strictly from GlossaryDiagnostic(severity='soft_flag')."""
+
+    part_index: int
+    target_kind: str  # "box" | "metadata"
+    target_id: str    # "#12" | "title" | "subtitle" | "summary"
+    code: str
+    message: str
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "part_index": self.part_index,
+            "target_kind": self.target_kind,
+            "target_id": self.target_id,
+            "code": self.code,
+            "message": self.message,
+        }
+
+
+@dataclass(frozen=True)
+class BundleVerifyReport:
+    """Verification result for one story bundle."""
+
+    bundle_id: str
+    relative_path: str
+    status: str  # "pass" | "soft_flag" | "hard_reject" | "io_error"
+    source_bundle_sha256: str
+    asset_name: str
+    asset_path_id: str
+    glossary_sha256: str
+    part_count: int
+    verified_dialogue_count: int
+    changed_dialogue_count: int
+    verified_metadata_count: int
+    changed_metadata_count: int
+    hard_errors: Tuple[str, ...] = ()
+    soft_flags: Tuple[SoftFlagFinding, ...] = ()
+    avoid_warnings: Tuple[str, ...] = ()
+    review_sha256: str = ""
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "bundle_id": self.bundle_id,
+            "relative_path": self.relative_path,
+            "status": self.status,
+            "source_bundle_sha256": self.source_bundle_sha256,
+            "asset_name": self.asset_name,
+            "asset_path_id": self.asset_path_id,
+            "glossary_sha256": self.glossary_sha256,
+            "part_count": self.part_count,
+            "verified_dialogue_count": self.verified_dialogue_count,
+            "changed_dialogue_count": self.changed_dialogue_count,
+            "verified_metadata_count": self.verified_metadata_count,
+            "changed_metadata_count": self.changed_metadata_count,
+            "hard_errors": list(self.hard_errors),
+            "soft_flags": [f.to_dict() for f in self.soft_flags],
+            "avoid_warnings": list(self.avoid_warnings),
+            "review_sha256": self.review_sha256,
+        }
+
+
+@dataclass(frozen=True)
+class BatchVerifyReport:
+    """Aggregated verification result across one or more bundles."""
+
+    schema_version: int
+    ok: bool
+    exit_code: int
+    bundles: Tuple[BundleVerifyReport, ...]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "ok": self.ok,
+            "exit_code": self.exit_code,
+            "bundles": [b.to_dict() for b in self.bundles],
+        }
+
+
+@dataclass(frozen=True)
+class BundleRebuildReport:
+    """Rebuild outcome for one story bundle."""
+
+    bundle_id: str
+    relative_path: str
+    status: str  # "rebuilt" | "rejected" | "io_error"
+    source_bundle_sha256: str
+    output_path: str
+    output_bundle_sha256: str = ""
+    output_bundle_size: int = 0
+    changed_dialogue_count: int = 0
+    changed_metadata_count: int = 0
+    xu003_clean: bool = False
+    reopen_verified: bool = False
+    accepted_soft_flags: Tuple[SoftFlagFinding, ...] = ()
+    review_sha256: str = ""
+    errors: Tuple[str, ...] = ()
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "bundle_id": self.bundle_id,
+            "relative_path": self.relative_path,
+            "status": self.status,
+            "source_bundle_sha256": self.source_bundle_sha256,
+            "output_path": self.output_path,
+            "output_bundle_sha256": self.output_bundle_sha256,
+            "output_bundle_size": self.output_bundle_size,
+            "changed_dialogue_count": self.changed_dialogue_count,
+            "changed_metadata_count": self.changed_metadata_count,
+            "xu003_clean": self.xu003_clean,
+            "reopen_verified": self.reopen_verified,
+            "accepted_soft_flags": [f.to_dict() for f in self.accepted_soft_flags],
+            "review_sha256": self.review_sha256,
+            "errors": list(self.errors),
+        }
+
+
+@dataclass(frozen=True)
+class BatchRebuildReport:
+    """Aggregated rebuild result across one or more bundles."""
+
+    schema_version: int
+    ok: bool
+    exit_code: int
+    bundles: Tuple[BundleRebuildReport, ...]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "ok": self.ok,
+            "exit_code": self.exit_code,
+            "bundles": [b.to_dict() for b in self.bundles],
+        }

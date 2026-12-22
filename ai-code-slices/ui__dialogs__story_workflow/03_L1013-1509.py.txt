@@ -1,0 +1,497 @@
+    # ------------------------------------------------------------------
+    # Filtering & Table updates
+    # ------------------------------------------------------------------
+    def _row_display_detail(self, row: Story) -> str:
+        cdn_tag = "present" if row.source_available else "missing"
+        base = f"CDN: {cdn_tag}"
+        if row.detail:
+            base = f"{base} | {row.detail}"
+        issue = self._row_issues.get(row.story_id, "")
+        if issue:
+            return f"{base} | {issue}" if base else issue
+        return base
+
+    def _row_tag(self, row: Story) -> tuple[str, ...]:
+        if row.story_id in self._row_issues:
+            return ("issue",)
+        if row.origin == "Global":
+            return ("global",)
+        if row.status == "Installed":
+            return ("installed",)
+        if row.status == "Ready to verify":
+            return ("ready",)
+        if row.status == "Queued":
+            return ("queued",)
+        if row.status == "Broken workpack":
+            return ("broken",)
+        if row.status == "Source missing":
+            return ("missing",)
+        return ()
+
+    def _update_summary_label(self) -> None:
+        inv = self._last_inventory
+        if inv is None:
+            return
+        counts = Counter(r.status for r in inv.rows)
+        local_src = sum(r.source_available for r in inv.rows)
+        shown = len(self._visible_ids)
+        parts = [
+            f"Showing {shown}/{len(inv.rows)}",
+            f"Local CDN: {local_src}",
+            f"Untranslated: {counts['Untranslated']}",
+            f"Queued: {counts['Queued']}",
+            f"Ready: {counts['Ready to verify']}",
+            f"Installed: {counts['Installed']}",
+            f"Missing: {counts['Source missing']}",
+        ]
+        if inv.duplicate_count:
+            parts.append(f"Duplicates: {inv.duplicate_count}")
+        if inv.zero_byte_warnings:
+            parts.append(f"0-byte: {len(inv.zero_byte_warnings)}")
+        if counts["Broken workpack"]:
+            parts.append(f"Broken: {counts['Broken workpack']}")
+        if inv.work_dir is None:
+            parts.append("(Work Dir unset)")
+        self.var_summary.set(" | ".join(parts))
+
+    def _apply_filters(self) -> None:
+        if self.tree is None or self._closed:
+            return
+        inv = self._last_inventory
+        if inv is None:
+            return
+        status_f = self.var_status_filter.get()
+        origin_f = self.var_origin_filter.get()
+        query = self.var_search.get().strip().lower()
+
+        selected_before = set(self.tree.selection())
+        existing = self.tree.get_children()
+        if existing:
+            self.tree.delete(*existing)
+
+        visible: list[str] = []
+        to_reselect: list[str] = []
+        for row in inv.rows:
+            if status_f != "All" and row.status != status_f:
+                continue
+            if origin_f != "All" and row.origin != origin_f:
+                continue
+            detail_text = self._row_display_detail(row)
+            if query and query not in row.story_id.lower() and query not in detail_text.lower():
+                continue
+            self.tree.insert(
+                "",
+                "end",
+                iid=row.story_id,
+                values=(row.story_id, row.status, row.origin, detail_text),
+                tags=self._row_tag(row),
+            )
+            visible.append(row.story_id)
+            if row.story_id in selected_before:
+                to_reselect.append(row.story_id)
+        self._visible_ids = visible
+        if to_reselect:
+            try:
+                self.tree.selection_set(to_reselect)
+            except Exception:
+                pass
+        self._update_summary_label()
+
+    def _patch_row_in_tree(self, sid: str, status: Optional[str] = None, origin: Optional[str] = None) -> None:
+        if self.tree is None or self._closed:
+            return
+        row = self._rows_by_id.get(sid)
+        if row is not None and (status is not None or origin is not None):
+            row = Story(
+                story_id=row.story_id,
+                status=status if status is not None else row.status,
+                origin=origin if origin is not None else row.origin,
+                source_available=row.source_available,
+                detail=row.detail,
+            )
+            self._rows_by_id[sid] = row
+        if row is not None and self.tree.exists(sid):
+            self.tree.item(
+                sid,
+                values=(row.story_id, row.status, row.origin, self._row_display_detail(row)),
+                tags=self._row_tag(row),
+            )
+
+    def _selected_ids(self) -> tuple[str, ...]:
+        if self.tree is None:
+            return ()
+        return tuple(str(iid) for iid in self.tree.selection())
+
+    # ------------------------------------------------------------------
+    # Background worker + queue polling
+    # ------------------------------------------------------------------
+    def _spawn_worker(self, kind: str, fn: Callable[[], Any], busy_label: str) -> None:
+        if self._closed or self._busy:
+            return
+        self._req_seq += 1
+        req_id = self._req_seq
+        self._active_req_id = req_id
+        self._set_busy(True, busy_label)
+
+        def _runner() -> None:
+            try:
+                result = fn()
+                self._worker_queue.put((req_id, kind, ("ok", result)))
+            except Exception as exc:
+                self._worker_queue.put((req_id, kind, ("err", str(exc))))
+
+        thread = threading.Thread(target=_runner, name=f"misora-story-{kind}", daemon=True)
+        self._worker_thread = thread
+        thread.start()
+        self._ensure_poll()
+
+    def _ensure_poll(self) -> None:
+        if self._closed or self._poll_job is not None:
+            return
+        try:
+            if self.winfo_exists():
+                self._poll_job = self.after(50, self._poll_queue)
+        except Exception:
+            self._poll_job = None
+
+    def _poll_queue(self) -> None:
+        self._poll_job = None
+        if self._closed:
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+
+        drained = False
+        while True:
+            try:
+                req_id, kind, (state, payload) = self._worker_queue.get_nowait()
+            except queue.Empty:
+                break
+            if req_id != self._active_req_id:
+                continue
+            drained = True
+            self._set_busy(False)
+            if state == "err":
+                self._handle_error(kind, str(payload))
+            elif kind == "scan":
+                self._handle_scan_ok(payload)
+            elif kind == "send":
+                self._handle_send_ok(payload)
+            elif kind == "install":
+                self._handle_install_ok(payload, is_review_retry=False)
+            elif kind == "install_review":
+                self._handle_install_ok(payload, is_review_retry=True)
+
+        if self._busy and not drained and not self._closed:
+            self._ensure_poll()
+
+    # ------------------------------------------------------------------
+    # Handlers & actions
+    # ------------------------------------------------------------------
+    def _on_refresh(self) -> None:
+        self._row_issues.clear()
+        self._start_scan()
+
+    def _start_scan(self) -> None:
+        paths = self._current_paths()
+        self._update_env_note()
+        if paths.cdn_root is None or paths.translation_root is None:
+            self._toggle_paths_panel(force=True)
+            self._set_output(
+                "Set CDN Root and Translation Root (or MISORA_CDN_ROOT / MISORA_TRANSLATION_ROOT) "
+                "before scanning."
+            )
+            self.var_summary.set("Paths required before scanning.")
+            return
+        cdn_root = paths.cdn_root
+        translation_root = paths.translation_root
+        manifest = paths.manifest
+        work_dir = paths.work_dir
+        output_subdir = paths.output_subdir
+        self._spawn_worker(
+            "scan",
+            lambda: scan(
+                cdn_root,
+                translation_root,
+                manifest=manifest,
+                work_dir=work_dir,
+                output_subdir=output_subdir,
+            ),
+            "Scanning…",
+        )
+
+    def _selected_send_route(self) -> str:
+        chosen = self.var_send_route.get()
+        for label, value in _SEND_ROUTE_LABELS:
+            if label == chosen:
+                return value
+        return "local"
+
+    def _selected_install_route(self) -> Optional[str]:
+        chosen = self.var_install_route.get()
+        for label, value in _INSTALL_ROUTE_LABELS:
+            if label == chosen:
+                return value
+        return None
+
+    def _on_send(self) -> None:
+        sids = self._selected_ids()
+        if not sids:
+            self._set_output("Select one or more stories in the table first.")
+            return
+        paths = self._current_paths()
+        if paths.cdn_root is None or paths.translation_root is None or paths.work_dir is None:
+            self._toggle_paths_panel(force=True)
+            self._set_output("Set CDN Root, Translation Root, and Work Dir before sending.")
+            return
+        via = self._selected_send_route()
+        if via == "web" and paths.web_repo_dir is None:
+            self._toggle_paths_panel(force=True)
+            self._set_output("Set Web Repo Dir (or MISORA_STORY_WEB_DIR) for Web (GitHub MCP).")
+            return
+        zip_out: Optional[Path] = None
+        if via == "zip":
+            default_dir = paths.work_dir / "zips"
+            default_name = f"{sids[0]}.prompts.zip" if len(sids) == 1 else f"{sids[0]}_{len(sids)}ep.prompts.zip"
+            chosen = filedialog.asksaveasfilename(
+                parent=self,
+                title="Save Prompt ZIP",
+                initialdir=str(default_dir if default_dir.is_dir() else paths.work_dir),
+                initialfile=default_name,
+                defaultextension=".zip",
+                filetypes=[("ZIP archives", "*.zip")],
+            )
+            if not chosen:
+                return
+            zip_out = Path(chosen)
+        self._spawn_worker(
+            "send",
+            lambda: send_stories(paths, sids, via=via, zip_out=zip_out),
+            f"Sending ({via})…",
+        )
+
+    def _on_install(self) -> None:
+        sids = self._selected_ids()
+        if not sids:
+            self._set_output("Select one or more stories in the table first.")
+            return
+        paths = self._current_paths()
+        if paths.cdn_root is None or paths.translation_root is None or paths.work_dir is None:
+            self._toggle_paths_panel(force=True)
+            self._set_output("Set CDN Root, Translation Root, and Work Dir before installing.")
+            return
+        via = self._selected_install_route()
+        zip_path: Optional[Path] = None
+        if via == "zip":
+            chosen = filedialog.askopenfilename(
+                parent=self,
+                title="Select Returned Response ZIP",
+                initialdir=str(paths.work_dir if paths.work_dir.is_dir() else paths.translation_root),
+                filetypes=[("ZIP archives", "*.zip")],
+            )
+            if not chosen:
+                return
+            zip_path = Path(chosen)
+            via = None
+        elif via == "web" and paths.web_repo_dir is None:
+            self._toggle_paths_panel(force=True)
+            self._set_output("Set Web Repo Dir (or MISORA_STORY_WEB_DIR) for Web (GitHub MCP).")
+            return
+        self._spawn_worker(
+            "install",
+            lambda: install_stories(paths, sids, via=via, zip_path=zip_path),
+            "Verifying & Installing…",
+        )
+
+    def _handle_error(self, kind: str, message: str) -> None:
+        self.var_busy.set(f"{kind} failed")
+        self._set_output(f"Cannot {kind}: {message}")
+        if kind == "scan":
+            self.var_summary.set(f"Scan failed: {message}")
+
+    def _handle_scan_ok(self, inventory: Inventory) -> None:
+        self._last_inventory = inventory
+        self._rows_by_id = {row.story_id: row for row in inventory.rows}
+        self.var_manifest_label.set(f"Manifest: {inventory.manifest}")
+        self._apply_filters()
+        broken = sum(r.status == "Broken workpack" for r in inventory.rows)
+        if broken:
+            self.var_busy.set(f"Scanned ({broken} broken)")
+        else:
+            self.var_busy.set("Scanned")
+
+    def _handle_send_ok(self, outcome: BatchOutcome) -> None:
+        lines: list[str] = []
+        mutated = False
+        if outcome.error:
+            lines.append(f"ERROR: {outcome.error}")
+        for item in outcome.outcomes:
+            lines.append(f"{item.story_id} [{item.status}]: {item.message}")
+            if item.status in ("exported", "reused", "published"):
+                self._row_issues.pop(item.story_id, None)
+                mutated = True
+                if item.status == "exported":
+                    self._patch_row_in_tree(item.story_id, status="Queued")
+                else:
+                    self._patch_row_in_tree(item.story_id)
+            elif item.status in ("error", "skipped"):
+                self._row_issues[item.story_id] = item.message
+                self._patch_row_in_tree(item.story_id)
+        if outcome.instructions:
+            if lines:
+                lines.append("")
+            lines.append(outcome.instructions)
+        self._set_output("\n".join(lines) or "Done.")
+        self.var_busy.set("Send completed with errors" if outcome.has_failure else "Send completed")
+        if mutated:
+            self._start_scan()
+
+    def _handle_install_ok(self, outcome: BatchOutcome, *, is_review_retry: bool) -> None:
+        lines: list[str] = []
+        mutated = False
+        new_reviews: list[tuple[EpisodeOutcome, Optional[str], Optional[Path]]] = []
+        if outcome.error:
+            lines.append(f"ERROR: {outcome.error}")
+        for item in outcome.outcomes:
+            lines.append(f"{item.story_id} [{item.status}]: {item.message}")
+            if item.status == "installed":
+                self._row_issues.pop(item.story_id, None)
+                mutated = True
+                self._patch_row_in_tree(item.story_id, status="Installed", origin="Misora")
+            elif item.status == "review_required" and item.review is not None:
+                self._row_issues[item.story_id] = item.detail or "Review required"
+                self._patch_row_in_tree(item.story_id)
+                if not is_review_retry:
+                    new_reviews.append((item, outcome.via, outcome.zip_path))
+            elif item.status in ("error", "skipped"):
+                self._row_issues[item.story_id] = item.message
+                self._patch_row_in_tree(item.story_id)
+        self._set_output("\n".join(lines) or "Done.")
+        self.var_busy.set("Install finished (review/errors)" if outcome.has_failure else "Install complete")
+
+        if new_reviews:
+            self._pending_reviews.extend(new_reviews)
+            self._pending_rescan_after_reviews = self._pending_rescan_after_reviews or mutated
+            self._open_next_review()
+            return
+        if is_review_retry and self._pending_reviews:
+            self._pending_rescan_after_reviews = self._pending_rescan_after_reviews or mutated
+            self._open_next_review()
+            return
+        should_rescan = mutated or self._pending_rescan_after_reviews
+        self._pending_rescan_after_reviews = False
+        if should_rescan:
+            self._start_scan()
+
+    def _open_next_review(self) -> None:
+        if self._closed or self._review_dialog is not None or not self._pending_reviews:
+            if not self._pending_reviews and self._pending_rescan_after_reviews and not self._closed:
+                self._pending_rescan_after_reviews = False
+                self._start_scan()
+            return
+        item, _via, _zip_path = self._pending_reviews.pop(0)
+        review = item.review
+        if review is None:
+            self._open_next_review()
+            return
+
+        def _on_decision(approved: bool) -> None:
+            self._review_dialog = None
+            if self._closed:
+                return
+            if not approved:
+                self._row_issues[item.story_id] = "Review skipped by user"
+                self._patch_row_in_tree(item.story_id)
+                self._open_next_review()
+                return
+            # Re-verify & install locally (ZIP/Web answers were already imported into the workpack).
+            paths = self._current_paths()
+            sid = item.story_id
+            allow_unchanged = bool(review.unchanged)
+            codes = review.soft_flag_codes
+            digest = review.review_sha256
+            self._spawn_worker(
+                "install_review",
+                lambda: install_stories(
+                    paths,
+                    (sid,),
+                    via=None,
+                    allow_unchanged=allow_unchanged,
+                    accept_soft_flag_codes=codes,
+                    review_sha256=digest,
+                ),
+                f"Installing reviewed {sid}…",
+            )
+
+        self._review_dialog = _StoryReviewConfirmDialog(self, review, self._palette, _on_decision)
+
+    def _on_escape(self, _event: Any = None) -> None:
+        if self._review_dialog is None:
+            self.close(from_app=False)
+
+    # ------------------------------------------------------------------
+    # Teardown
+    # ------------------------------------------------------------------
+    def close(self, *, from_app: bool = False) -> None:
+        """Idempotently cancel polling, detach refs, and destroy this dialog."""
+        if self._closed:
+            return
+        self._closed = True
+        self._pending_reviews.clear()
+        self._pending_rescan_after_reviews = False
+
+        if self._poll_job is not None:
+            try:
+                self.after_cancel(self._poll_job)
+            except Exception:
+                pass
+            self._poll_job = None
+
+        review_dlg = self._review_dialog
+        self._review_dialog = None
+        if review_dlg is not None:
+            try:
+                review_dlg.force_close()
+            except Exception:
+                pass
+
+        if getattr(self._app, "_story_workflow_dialog", None) is self:
+            try:
+                self._app._story_workflow_dialog = None
+            except Exception:
+                pass
+
+        try:
+            if self.winfo_exists():
+                self.destroy()
+        except Exception:
+            pass
+
+        self._tk_vars.clear()
+        self._path_vars.clear()
+        self._action_widgets.clear()
+        self._rows_by_id.clear()
+        self._row_issues.clear()
+        self._visible_ids.clear()
+        self._last_inventory = None
+        for attr in (
+            "var_status_filter",
+            "var_origin_filter",
+            "var_search",
+            "var_send_route",
+            "var_install_route",
+            "var_manifest_label",
+            "var_summary",
+            "var_busy",
+            "var_env_note",
+        ):
+            setattr(self, attr, None)
+        self._worker_thread = None
+        self._header_frame = None
+        self._paths_frame = None
+        self._btn_toggle_paths = None
+        self.tree = None
+        self._txt_output = None
