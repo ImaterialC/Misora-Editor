@@ -22,10 +22,35 @@ from .lipsync_others import (
     inspect_lipsync_bundle, load_bundle_lipsync_with_fingerprint,
     load_bundle_lipsync, save_bundle_lipsync,
 )
+from .subtitle_doc import (
+    SUBTITLE_NAMESPACE, SUBTITLE_CLASS_NAME, SUBTITLE_SCRIPT,
+    MAX_SUBTITLE_RECORDS, MAX_SUBTITLE_TEXT_LENGTH,
+    SubtitleBundleMeta, SubtitleRow, SubtitleRowSnapshot, SubtitleLoadSnapshot,
+    RowDiagnostics, SubtitleDocument,
+    canonical_f32, f32_bytes, parse_movie_id, capture_subtitle_snapshot,
+)
+from .subtitle_io import (
+    INSPECT_SUBTITLE, INSPECT_NOT_SUBTITLE, INSPECT_ERROR,
+    LoadedSubtitleBundle, SubtitleInspection,
+    verify_subtitle_typetree, inspect_subtitle_bundle,
+    load_bundle_subtitle_with_fingerprint, load_bundle_subtitle,
+    open_bundle_subtitle, opened_subtitle, save_bundle_subtitle,
+)
+from .subtitle_codec import (
+    SUBTITLE_SCHEMA_VERSION,
+    format_timecode, parse_timecode,
+    export_srt, parse_srt,
+    export_subtitle_json, parse_subtitle_json,
+    serialize_subtitle_prompt_script, parse_subtitle_prompt_script,
+)
 from .search_engine import ProjectSearchEngine, SearchOptions, SearchResult
 from .xunity_sync import XUnitySyncManager, SyncMatch
 from .logger import MisoraLogger, LogEntry, LOG_CATEGORIES, LOG_LEVELS, ALWAYS_ON_CATEGORY
-from .undo_journal import MasterUndoJournal, UndoOperation, BoxEditDelta, BoxStructuralDelta, BoxSnapshotReplaceDelta, PlainTextDelta, BulkFileDelta, MetadataDelta, DocumentRecordsDelta
+from .undo_journal import (
+    MasterUndoJournal, UndoOperation, BoxEditDelta, BoxStructuralDelta,
+    BoxSnapshotReplaceDelta, PlainTextDelta, BulkFileDelta, MetadataDelta,
+    DocumentRecordsDelta, SubtitleEditDelta, SubtitleRowsDelta,
+)
 from .mtl_engine import MTLConfig, MTLEngine, TagMasker, translate_async, MTL_ENGINES, DEFAULT_LLM_PROMPT
 from .script_codec import serialize, parse, sniff_format, apply_to_document, sanitize_speaker, DialogueBlock, MetadataBlock, ParseResult
 from .ngui_tags import (
@@ -76,10 +101,25 @@ __all__ = [
     "UnsupportedLipSyncBundleError", "DummyLipSyncBundleError", "EmptyLipSyncBundleError",
     "inspect_lipsync_bundle", "load_bundle_lipsync_with_fingerprint",
     "load_bundle_lipsync", "save_bundle_lipsync",
+    "SUBTITLE_NAMESPACE", "SUBTITLE_CLASS_NAME", "SUBTITLE_SCRIPT",
+    "MAX_SUBTITLE_RECORDS", "MAX_SUBTITLE_TEXT_LENGTH",
+    "SubtitleBundleMeta", "SubtitleRow", "SubtitleRowSnapshot", "SubtitleLoadSnapshot",
+    "RowDiagnostics", "SubtitleDocument",
+    "canonical_f32", "f32_bytes", "parse_movie_id", "capture_subtitle_snapshot",
+    "INSPECT_SUBTITLE", "INSPECT_NOT_SUBTITLE", "INSPECT_ERROR",
+    "LoadedSubtitleBundle", "SubtitleInspection",
+    "verify_subtitle_typetree", "inspect_subtitle_bundle",
+    "load_bundle_subtitle_with_fingerprint", "load_bundle_subtitle",
+    "open_bundle_subtitle", "opened_subtitle", "save_bundle_subtitle",
+    "SUBTITLE_SCHEMA_VERSION",
+    "format_timecode", "parse_timecode",
+    "export_srt", "parse_srt",
+    "export_subtitle_json", "parse_subtitle_json",
+    "serialize_subtitle_prompt_script", "parse_subtitle_prompt_script",
     "ProjectSearchEngine", "SearchOptions", "SearchResult",
     "XUnitySyncManager", "SyncMatch",
     "MisoraLogger", "LogEntry", "LOG_CATEGORIES", "LOG_LEVELS", "ALWAYS_ON_CATEGORY",
-    "MasterUndoJournal", "UndoOperation", "BoxEditDelta", "BoxStructuralDelta", "BoxSnapshotReplaceDelta", "PlainTextDelta", "BulkFileDelta", "MetadataDelta", "DocumentRecordsDelta",
+    "MasterUndoJournal", "UndoOperation", "BoxEditDelta", "BoxStructuralDelta", "BoxSnapshotReplaceDelta", "PlainTextDelta", "BulkFileDelta", "MetadataDelta", "DocumentRecordsDelta", "SubtitleEditDelta", "SubtitleRowsDelta",
     "MTLConfig", "MTLEngine", "TagMasker", "translate_async", "MTL_ENGINES", "DEFAULT_LLM_PROMPT",
     "serialize", "parse", "sniff_format", "apply_to_document", "sanitize_speaker", "DialogueBlock", "MetadataBlock", "ParseResult",
     "NGUI_TAG_RE", "NGUI_TOKEN_RE", "RUBY_RE", "SIZE_RE", "STYLE_RE", "COLOR_HEX_RE", "GRADIENT_RE",

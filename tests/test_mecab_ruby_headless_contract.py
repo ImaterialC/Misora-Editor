@@ -1225,12 +1225,12 @@ class TestMecabIntegrationAndGovernance(unittest.TestCase):
         ci = self.read(".github/workflows/ci-headless.yml")
         ci_suites = [line.strip().rstrip("\\").strip()
                      for line in ci.splitlines() if line.strip().startswith("tests.test_")]
-        self.assertEqual(len(ci_suites), 40)
+        self.assertEqual(len(ci_suites), 42)
         self.assertIn("tests.test_mecab_ruby_headless_contract", ci_suites)
         self.assertIn("tests.test_pa05b_headless_contract", ci_suites)
         self.assertNotIn("upload-artifact", ci)
         pa04 = self.read("tests/test_pa04_headless_contract.py")
-        self.assertIn("len(registered), 40", pa04)
+        self.assertIn("len(registered), 42", pa04)
         opts = self.read("ui/dialogs/options_modal.py")
         from ui.dialogs.options_modal import CATEGORIES
         self.assertEqual(CATEGORIES, (("appearance", "Appearance & Customize"),

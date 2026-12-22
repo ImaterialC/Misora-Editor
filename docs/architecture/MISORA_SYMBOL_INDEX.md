@@ -4,8 +4,8 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `6bfd50afea49aecd01fd32801fd8fc0647ab5c71`
-- Indexed Python files: 63
+- Indexed Source Revision: `355dbc51c84c4f0e436d839d295cc6b74681fa3c`
+- Indexed Python files: 66
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
 ## Source fingerprints
@@ -17,7 +17,7 @@
 | `assets/icon.py` | `cfa7081e5560f99a127a3cb759e3a935efca0d364f9e30fca696f4ab8b810ce9` | 8 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
 | `assets/splash.py` | `64800c3afdc0ad2e938c049ee157a2f1d65394f12cd438f6c53e558663789f27` | 8 |
-| `core/__init__.py` | `0f63262beb14ab26ae0a5801a19c0a9a10fe6dba417f26d6ed27eea8a5f888cd` | 0 |
+| `core/__init__.py` | `229daaa8e916e4fad6a15859790e49dee5b7ade6d127c33c64076f177ebcd7fc` | 0 |
 | `core/ai_prompt_presets.py` | `455ab9193dadbbd297be3c8578abdf999e1dfb38f6bcd503be0031da1909a542` | 12 |
 | `core/boot_guard.py` | `9b09a9e8a1597d420f726a4abaaa604c131ec3fe18afd2c13edb2e1389f70a57` | 16 |
 | `core/bundle_io.py` | `3bc7b1b7cfa1247e5dd68739e1e367539d0c119d50008897ea0497d1365ae966` | 18 |
@@ -30,7 +30,7 @@
 | `core/ngui_tags.py` | `24d8bf08ff14b32b8028494292ac095957a4a4dd3ffb7012ae72dbd4c0ae7743` | 7 |
 | `core/raw_text_snapshot.py` | `f521970f3086ce22481a84556392d05d37d965090eee585b6bbcb795d51d3dce` | 17 |
 | `core/script_codec.py` | `8f9a1e22da53e929e0f5cd0a87368ddd681f58f4f13c7dd6e70515ed2e15ead0` | 14 |
-| `core/search_engine.py` | `32b1443f3a52c9c678b268779715e213bab4cd9bc27c93cbf573165b6b7b86da` | 9 |
+| `core/search_engine.py` | `faa5be54d008b9805bcb50ff2288a50aaed913380e7880a3ff3783e7b2d3c9c1` | 10 |
 | `core/security.py` | `7b6f7f7b6a0315104797b9e437679cb790265c940e87e4c7d9fafcac93e4e670` | 4 |
 | `core/story_apply.py` | `bfc6bd459644c54cfebf876b8bcbcd761d16a3d9e4bad291f4b0a5f8da6d86f9` | 5 |
 | `core/story_ast.py` | `e1058c7b83cb454131b21168d82acf99e6c32fef5b11a4a0ac9f3ea20c25d729` | 44 |
@@ -38,8 +38,11 @@
 | `core/story_packet.py` | `05099c0d061f62413b3d4cc221f0816834348c5f4f034cd89130742d391e0c30` | 7 |
 | `core/story_worker.py` | `8f306424e065f64a13b9f389da87f4f40577e32bc5a4fa22a139ab7d6037989d` | 12 |
 | `core/story_workflow.py` | `2b2f6489f8074fc0bc7c09a17fb182980aca3c8e2bdd993e0a7edcbd586d653f` | 45 |
+| `core/subtitle_codec.py` | `1f0f84f219b5de2abb04a2aa64698b929d57198282c94e8190f653c900386ae7` | 9 |
+| `core/subtitle_doc.py` | `521fecb6d82eced356acf6d06ba5dcfa400bc28c4649f2e57e9dcfa8391d3222` | 36 |
+| `core/subtitle_io.py` | `39610739a19919c89b5aa4aa477d4c4f6971c811a0d3f539993064a376a44153` | 9 |
 | `core/text_encoding.py` | `16f5fa9894ccdcd6fb3b95c43e8e6930b8c576f2cbcda94018fabf0ffaf38bf0` | 7 |
-| `core/undo_journal.py` | `3c5fc360399cf5e85a9746d2d5061c7759ffdc5f7e519c8e2aa8ba4298ca29a9` | 37 |
+| `core/undo_journal.py` | `fb59f81693ca4940f50b017dc75da9006f974987e26b08283ae990a113e19296` | 39 |
 | `core/word_wrap.py` | `00f1b172ed99078463a0e25ded03005598eda79a7213fa2f456cccf124be371a` | 15 |
 | `core/workspace.py` | `b8ce1863c3975d1ee45a0269dc8d7deb4197de7a59a48b46df6bf1cddf64de7f` | 17 |
 | `core/xuat_cleanup.py` | `0b3b020a7102f68ca8a82d73a5d076fd3f3dc00b75fbc6bd812347961a0b4521` | 32 |
@@ -311,15 +314,16 @@
 | AST / serialization | `core/script_codec.py` | 333 | function | `_parse_plain` | `text: str, result: ParseResult` |
 | AST / serialization | `core/script_codec.py` | 343 | function | `serialize` | `doc: StoryDocument, *, scope: str='all', box_indices: Optional[List[int]]=None, include_metadata: Union[str, bool]='auto', explicit_sparse: bool=False, body_overrides: Optional[Dict[int, str]]=None` |
 | AST / serialization | `core/script_codec.py` | 455 | function | `apply_to_document` | `doc: StoryDocument, result: ParseResult, *, mode: str='insert', start_box_index: int=0, overflow: str='create', apply_speakers: bool=True, apply_metadata: bool=True, locked_indices: Optional[Set[int]]=None` |
-| Search | `core/search_engine.py` | 35 | class | `SearchOptions` | `` |
-| Search | `core/search_engine.py` | 45 | class | `SearchResult` | `` |
-| Search | `core/search_engine.py` | 60 | class | `ProjectSearchEngine` | `` |
-| Search | `core/search_engine.py` | 66 | method | `ProjectSearchEngine._norm_search_with_spans` | `text: str, match_case: bool=False` |
-| Search | `core/search_engine.py` | 122 | method | `ProjectSearchEngine._build_highlighted_snippet` | `source_text: str, start: int, end: int, max_len: int=84` |
-| Search | `core/search_engine.py` | 177 | method | `ProjectSearchEngine._compile_matcher` | `cls, options: SearchOptions` |
-| Search | `core/search_engine.py` | 248 | method | `ProjectSearchEngine._build_raw_to_clean_map` | `raw_text: str` |
-| Search | `core/search_engine.py` | 277 | method | `ProjectSearchEngine.search_file` | `self, file_path: Union[str, Path], options: SearchOptions, doc: Optional[Union[StoryDocument, str]]=None, on_error: Optional[Callable[[Path, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None` |
-| Search | `core/search_engine.py` | 431 | method | `ProjectSearchEngine.search_directory` | `self, directory: Union[str, Path], options: SearchOptions, recursive: bool=True, on_progress: Optional[Callable[[int, int, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, in_memory_docs: Optional[Dict[Path, Any]]=None, on_error: Optional[Callable[[Path, str], None]]=None, skip_paths: Optional[set]=None` |
+| Search | `core/search_engine.py` | 39 | class | `SearchOptions` | `` |
+| Search | `core/search_engine.py` | 49 | class | `SearchResult` | `` |
+| Search | `core/search_engine.py` | 64 | class | `ProjectSearchEngine` | `` |
+| Search | `core/search_engine.py` | 70 | method | `ProjectSearchEngine._norm_search_with_spans` | `text: str, match_case: bool=False` |
+| Search | `core/search_engine.py` | 126 | method | `ProjectSearchEngine._build_highlighted_snippet` | `source_text: str, start: int, end: int, max_len: int=84` |
+| Search | `core/search_engine.py` | 181 | method | `ProjectSearchEngine._compile_matcher` | `cls, options: SearchOptions` |
+| Search | `core/search_engine.py` | 252 | method | `ProjectSearchEngine._build_raw_to_clean_map` | `raw_text: str` |
+| Search | `core/search_engine.py` | 281 | method | `ProjectSearchEngine._search_subtitle_document` | `self, subtitle_doc: SubtitleDocument, file_path: Path, matcher: Callable[[str], List[Tuple[int, int, str]]], results: List[SearchResult], should_cancel: Optional[Callable[[], bool]]=None` |
+| Search | `core/search_engine.py` | 314 | method | `ProjectSearchEngine.search_file` | `self, file_path: Union[str, Path], options: SearchOptions, doc: Optional[Union[StoryDocument, SubtitleDocument, str]]=None, on_error: Optional[Callable[[Path, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None` |
+| Search | `core/search_engine.py` | 487 | method | `ProjectSearchEngine.search_directory` | `self, directory: Union[str, Path], options: SearchOptions, recursive: bool=True, on_progress: Optional[Callable[[int, int, str], None]]=None, should_cancel: Optional[Callable[[], bool]]=None, in_memory_docs: Optional[Dict[Path, Any]]=None, on_error: Optional[Callable[[Path, str], None]]=None, skip_paths: Optional[set]=None` |
 | MTL / network | `core/security.py` | 15 | class | `DPAPISecurityError` | `` |
 | MTL / network | `core/security.py` | 33 | function | `protect_secret` | `plaintext: str` |
 | MTL / network | `core/security.py` | 80 | function | `unprotect_secret` | `ciphertext: str` |
@@ -447,6 +451,60 @@
 | Other / unclassified | `core/story_workflow.py` | 1011 | function | `sum_counts` | `groups` |
 | Other / unclassified | `core/story_workflow.py` | 1018 | function | `choose` | `message, options` |
 | Other / unclassified | `core/story_workflow.py` | 1029 | function | `main` | `argv=None` |
+| AST / serialization | `core/subtitle_codec.py` | 40 | function | `format_timecode` | `seconds: float, mode: str='mmss_cc'` |
+| AST / serialization | `core/subtitle_codec.py` | 80 | function | `_parse_frac_seconds` | `frac_str: Optional[str]` |
+| AST / serialization | `core/subtitle_codec.py` | 86 | function | `parse_timecode` | `raw: str` |
+| AST / serialization | `core/subtitle_codec.py` | 116 | function | `export_srt` | `doc: SubtitleDocument` |
+| AST / serialization | `core/subtitle_codec.py` | 142 | function | `parse_srt` | `text: str` |
+| AST / serialization | `core/subtitle_codec.py` | 184 | function | `export_subtitle_json` | `doc: SubtitleDocument, source_bundle: str=''` |
+| AST / serialization | `core/subtitle_codec.py` | 212 | function | `parse_subtitle_json` | `payload: Union[str, Mapping[str, Any]]` |
+| AST / serialization | `core/subtitle_codec.py` | 273 | function | `serialize_subtitle_prompt_script` | `doc: SubtitleDocument, indices: Optional[Sequence[int]]=None` |
+| AST / serialization | `core/subtitle_codec.py` | 296 | function | `parse_subtitle_prompt_script` | `raw: str, expected_count: int` |
+| Other / unclassified | `core/subtitle_doc.py` | 68 | function | `canonical_f32` | `value: Any` |
+| Other / unclassified | `core/subtitle_doc.py` | 88 | function | `f32_bytes` | `value: Any` |
+| Other / unclassified | `core/subtitle_doc.py` | 93 | function | `contains_japanese` | `text: str` |
+| AST / serialization | `core/subtitle_doc.py` | 98 | function | `parse_movie_id` | `asset_name: str='', filename: str=''` |
+| Other / unclassified | `core/subtitle_doc.py` | 109 | function | `_validate_text_str` | `text: Any, *, field_label: str='text'` |
+| Other / unclassified | `core/subtitle_doc.py` | 120 | function | `_next_uid` | `` |
+| Bundle / persistence | `core/subtitle_doc.py` | 128 | class | `SubtitleBundleMeta` | `` |
+| Other / unclassified | `core/subtitle_doc.py` | 140 | class | `SubtitleRow` | `` |
+| Other / unclassified | `core/subtitle_doc.py` | 150 | method | `SubtitleRow.duration` | `self` |
+| Other / unclassified | `core/subtitle_doc.py` | 154 | method | `SubtitleRow.is_non_jp` | `self` |
+| Other / unclassified | `core/subtitle_doc.py` | 158 | method | `SubtitleRow.char_count` | `self` |
+| Other / unclassified | `core/subtitle_doc.py` | 162 | method | `SubtitleRow.cps` | `self` |
+| Other / unclassified | `core/subtitle_doc.py` | 168 | method | `SubtitleRow.clone` | `self, *, preserve_uid: bool=True` |
+| Other / unclassified | `core/subtitle_doc.py` | 179 | class | `SubtitleRowSnapshot` | `` |
+| Bundle / persistence | `core/subtitle_doc.py` | 190 | class | `SubtitleLoadSnapshot` | `` |
+| Other / unclassified | `core/subtitle_doc.py` | 199 | class | `RowDiagnostics` | `` |
+| Other / unclassified | `core/subtitle_doc.py` | 211 | function | `capture_subtitle_snapshot` | `doc: 'SubtitleDocument'` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 235 | class | `SubtitleDocument` | `` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 245 | method | `SubtitleDocument.__init__` | `self, *, asset_name: str, rows: List[SubtitleRow], raw_header: Dict[str, Any], raw_typetree: Dict[str, Any], meta: SubtitleBundleMeta` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 262 | method | `SubtitleDocument.from_typetree` | `cls, tree: Mapping[str, Any], *, asset_name: str='', filename: str='', path_id: int=0, serialized_file: str=''` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 336 | method | `SubtitleDocument.to_typetree` | `self` |
+| Bundle / persistence | `core/subtitle_doc.py` | 356 | method | `SubtitleDocument.mark_saved_baseline` | `self, patched_tree: Mapping[str, Any]` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 371 | method | `SubtitleDocument._check_index` | `self, index: int` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 376 | method | `SubtitleDocument.set_row_text` | `self, index: int, new_text: str` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 381 | method | `SubtitleDocument.set_row_timing` | `self, index: int, start_time: float, end_time: float` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 391 | method | `SubtitleDocument.insert_row` | `self, index: int, start_time: float, end_time: float, text: str=''` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 414 | method | `SubtitleDocument.delete_row` | `self, index: int` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 419 | method | `SubtitleDocument.sort_by_start_time` | `self` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 423 | method | `SubtitleDocument.shift_timings` | `self, delta_seconds: float, indices: Optional[Iterable[int]]=None, *, clamp_zero: bool=False` |
+| Search | `core/subtitle_doc.py` | 467 | method | `SubtitleDocument.replace_rows` | `self, new_rows: Sequence[SubtitleRow]` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 492 | method | `SubtitleDocument._repeat_key_for_row` | `self, row: SubtitleRow, snapshot: Optional[SubtitleLoadSnapshot]` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 501 | method | `SubtitleDocument.repeat_sibling_indices` | `self, index: int, snapshot: Optional[SubtitleLoadSnapshot]=None` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 514 | method | `SubtitleDocument.analyze_row_diagnostics` | `self, snapshot: Optional[SubtitleLoadSnapshot]=None, *, high_cps_threshold: float=DEFAULT_HIGH_CPS_THRESHOLD, long_text_threshold: int=DEFAULT_LONG_TEXT_THRESHOLD, overlap_epsilon: float=DEFAULT_OVERLAP_EPSILON` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 584 | method | `SubtitleDocument.canonical_checkpoint_digest` | `self` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 596 | method | `SubtitleDocument.to_translation_slots` | `self` |
+| Undo / document lifecycle | `core/subtitle_doc.py` | 616 | method | `SubtitleDocument.apply_translation_slots` | `self, translations: Mapping[int, str], *, locked_indices: AbstractSet[int]=frozenset(), require_complete: bool=False` |
+| Bundle / persistence | `core/subtitle_io.py` | 43 | class | `LoadedSubtitleBundle` | `` |
+| Other / unclassified | `core/subtitle_io.py` | 56 | class | `SubtitleInspection` | `` |
+| Other / unclassified | `core/subtitle_io.py` | 69 | function | `verify_subtitle_typetree` | `patched: Dict[str, Any], reopened: Dict[str, Any]` |
+| Bundle / persistence | `core/subtitle_io.py` | 150 | function | `load_bundle_subtitle_with_fingerprint` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/subtitle_io.py` | 184 | function | `load_bundle_subtitle` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/subtitle_io.py` | 195 | function | `open_bundle_subtitle` | `path: Union[str, Path]` |
+| Other / unclassified | `core/subtitle_io.py` | 210 | function | `opened_subtitle` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/subtitle_io.py` | 219 | function | `inspect_subtitle_bundle` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/subtitle_io.py` | 249 | function | `save_bundle_subtitle` | `env: Any, mb_obj: Any, doc: SubtitleDocument, out_path: Union[str, Path], *, backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
 | XUAT / text IO | `core/text_encoding.py` | 32 | class | `DecodedText` | `` |
 | XUAT / text IO | `core/text_encoding.py` | 41 | function | `split_lines_preserve_eol` | `text: str` |
 | XUAT / text IO | `core/text_encoding.py` | 58 | function | `_is_plausible_cp932` | `text: str` |
@@ -462,35 +520,37 @@
 | Undo / document lifecycle | `core/undo_journal.py` | 83 | class | `BulkFileDelta` | `` |
 | Undo / document lifecycle | `core/undo_journal.py` | 90 | class | `MetadataDelta` | `` |
 | AST / serialization | `core/undo_journal.py` | 102 | class | `DocumentRecordsDelta` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 122 | class | `UndoOperation` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 131 | class | `_FileJournalState` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 139 | class | `MasterUndoJournal` | `` |
-| Undo / document lifecycle | `core/undo_journal.py` | 149 | method | `MasterUndoJournal.__init__` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 158 | method | `MasterUndoJournal._get_key` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 168 | method | `MasterUndoJournal._get_state` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 175 | method | `MasterUndoJournal.set_active_file` | `self, file_path: Optional[Any]` |
-| Undo / document lifecycle | `core/undo_journal.py` | 185 | method | `MasterUndoJournal.begin_batch` | `self, label: str, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 192 | method | `MasterUndoJournal.end_batch` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 213 | method | `MasterUndoJournal.batch` | `self, label: str, file_path: Optional[Any]=None` |
-| AST / serialization | `core/undo_journal.py` | 224 | method | `MasterUndoJournal.record` | `self, delta: Any, label: str=''` |
-| Undo / document lifecycle | `core/undo_journal.py` | 275 | method | `MasterUndoJournal._push_to_state` | `self, state: _FileJournalState, op: UndoOperation, key: str` |
-| Undo / document lifecycle | `core/undo_journal.py` | 288 | method | `MasterUndoJournal.can_undo` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 293 | method | `MasterUndoJournal.can_redo` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 298 | method | `MasterUndoJournal.undo_label` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 303 | method | `MasterUndoJournal.redo_label` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 308 | method | `MasterUndoJournal.pop_undo` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 318 | method | `MasterUndoJournal.pop_redo` | `self, file_path: Optional[Any]=None` |
-| Bundle / persistence | `core/undo_journal.py` | 328 | method | `MasterUndoJournal.mark_saved` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 334 | method | `MasterUndoJournal.is_clean` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 340 | method | `MasterUndoJournal.prune_file` | `self, file_path: str` |
-| Undo / document lifecycle | `core/undo_journal.py` | 351 | method | `MasterUndoJournal.clear` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 366 | method | `MasterUndoJournal.undo_depth` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 370 | method | `MasterUndoJournal.redo_depth` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 373 | method | `MasterUndoJournal.get_undo_depth` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 378 | method | `MasterUndoJournal.get_redo_depth` | `self, file_path: Optional[Any]=None` |
-| Undo / document lifecycle | `core/undo_journal.py` | 384 | method | `MasterUndoJournal._revision` | `self` |
-| Bundle / persistence | `core/undo_journal.py` | 389 | method | `MasterUndoJournal._saved_revision` | `self` |
-| Undo / document lifecycle | `core/undo_journal.py` | 394 | function | `_auto_label` | `delta: Any` |
+| Undo / document lifecycle | `core/undo_journal.py` | 122 | class | `SubtitleEditDelta` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 137 | class | `SubtitleRowsDelta` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 152 | class | `UndoOperation` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 161 | class | `_FileJournalState` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 169 | class | `MasterUndoJournal` | `` |
+| Undo / document lifecycle | `core/undo_journal.py` | 179 | method | `MasterUndoJournal.__init__` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 188 | method | `MasterUndoJournal._get_key` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 198 | method | `MasterUndoJournal._get_state` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 205 | method | `MasterUndoJournal.set_active_file` | `self, file_path: Optional[Any]` |
+| Undo / document lifecycle | `core/undo_journal.py` | 215 | method | `MasterUndoJournal.begin_batch` | `self, label: str, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 222 | method | `MasterUndoJournal.end_batch` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 243 | method | `MasterUndoJournal.batch` | `self, label: str, file_path: Optional[Any]=None` |
+| AST / serialization | `core/undo_journal.py` | 254 | method | `MasterUndoJournal.record` | `self, delta: Any, label: str=''` |
+| Undo / document lifecycle | `core/undo_journal.py` | 329 | method | `MasterUndoJournal._push_to_state` | `self, state: _FileJournalState, op: UndoOperation, key: str` |
+| Undo / document lifecycle | `core/undo_journal.py` | 342 | method | `MasterUndoJournal.can_undo` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 347 | method | `MasterUndoJournal.can_redo` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 352 | method | `MasterUndoJournal.undo_label` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 357 | method | `MasterUndoJournal.redo_label` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 362 | method | `MasterUndoJournal.pop_undo` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 372 | method | `MasterUndoJournal.pop_redo` | `self, file_path: Optional[Any]=None` |
+| Bundle / persistence | `core/undo_journal.py` | 382 | method | `MasterUndoJournal.mark_saved` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 388 | method | `MasterUndoJournal.is_clean` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 394 | method | `MasterUndoJournal.prune_file` | `self, file_path: str` |
+| Undo / document lifecycle | `core/undo_journal.py` | 405 | method | `MasterUndoJournal.clear` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 420 | method | `MasterUndoJournal.undo_depth` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 424 | method | `MasterUndoJournal.redo_depth` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 427 | method | `MasterUndoJournal.get_undo_depth` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 432 | method | `MasterUndoJournal.get_redo_depth` | `self, file_path: Optional[Any]=None` |
+| Undo / document lifecycle | `core/undo_journal.py` | 438 | method | `MasterUndoJournal._revision` | `self` |
+| Bundle / persistence | `core/undo_journal.py` | 443 | method | `MasterUndoJournal._saved_revision` | `self` |
+| Undo / document lifecycle | `core/undo_journal.py` | 448 | function | `_auto_label` | `delta: Any` |
 | Other / unclassified | `core/word_wrap.py` | 30 | class | `WrapResult` | `` |
 | Other / unclassified | `core/word_wrap.py` | 42 | class | `_Token` | `` |
 | Other / unclassified | `core/word_wrap.py` | 48 | function | `_is_extending_codepoint` | `ch: str, cp: int` |
