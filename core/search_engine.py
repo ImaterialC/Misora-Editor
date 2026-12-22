@@ -14,7 +14,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
-from .bundle_io import load_bundle_story, dispose_unity_env
+from .bundle_io import NoTextAssetBundleError, load_bundle_story, dispose_unity_env
+from .monobehaviour_io import MonoBehaviourNotFoundError
+from .subtitle_codec import format_timecode
+from .subtitle_doc import SubtitleDocument
+from .subtitle_io import load_bundle_subtitle
 from .text_encoding import read_text_file_strictly, split_lines_preserve_eol
 from .story_ast import (
     ALL_WS_RE,
@@ -274,15 +278,48 @@ class ProjectSearchEngine:
         mapping[len(raw_text)] = clean_idx
         return mapping
 
+    def _search_subtitle_document(
+        self,
+        subtitle_doc: SubtitleDocument,
+        file_path: Path,
+        matcher: Callable[[str], List[Tuple[int, int, str]]],
+        results: List[SearchResult],
+        should_cancel: Optional[Callable[[], bool]] = None,
+    ) -> None:
+        """Append matches from an ``Elements.SubtitleData`` SubtitleDocument."""
+        for row_idx, row in enumerate(subtitle_doc.rows):
+            if should_cancel and should_cancel():
+                break
+            matches = matcher(row.text)
+            if not matches:
+                continue
+            tc_label = f"[{format_timecode(row.start_time)}–{format_timecode(row.end_time)}]"
+            for start, end, _match_text in matches:
+                snippet, hs, he = self._build_highlighted_snippet(row.text, start, end)
+                results.append(SearchResult(
+                    file_path=file_path,
+                    file_type="subtitle_bundle",
+                    line_number=row_idx + 1,
+                    box_index=row_idx,
+                    speaker=tc_label,
+                    full_text=row.text,
+                    match_snippet=snippet,
+                    start_pos=start,
+                    end_pos=end,
+                    snippet_start=hs,
+                    snippet_end=he,
+                    match_in_speaker=False,
+                ))
+
     def search_file(
         self,
         file_path: Union[str, Path],
         options: SearchOptions,
-        doc: Optional[Union[StoryDocument, str]] = None,
+        doc: Optional[Union[StoryDocument, SubtitleDocument, str]] = None,
         on_error: Optional[Callable[[Path, str], None]] = None,
         should_cancel: Optional[Callable[[], bool]] = None,
     ) -> List[SearchResult]:
-        """Search inside a single file (.unity3d bundle or plain text), optionally using in-memory StoryDocument or text."""
+        """Search inside a single file (.unity3d bundle or plain text), optionally using in-memory StoryDocument, SubtitleDocument, or text."""
         if should_cancel and should_cancel():
             return []
         file_path = Path(file_path)
@@ -292,6 +329,12 @@ class ProjectSearchEngine:
         matcher = self._compile_matcher(options)
         results: List[SearchResult] = []
         ext = file_path.suffix.lower()
+
+        # 0. In-memory open SubtitleDocument snapshot.
+        if isinstance(doc, SubtitleDocument):
+            if options.include_bundles:
+                self._search_subtitle_document(doc, file_path, matcher, results, should_cancel)
+            return results
 
         # 1. Search in Unity3D bundles and open v2 StoryDocument snapshots.
         story_text_snapshot = (
@@ -306,8 +349,21 @@ class ProjectSearchEngine:
             try:
                 story_doc = doc if isinstance(doc, StoryDocument) else None
                 if story_doc is None:
-                    story_doc, env_to_free, _, _ = load_bundle_story(file_path)
-                    dispose_unity_env(env_to_free)
+                    try:
+                        story_doc, env_to_free, _, _ = load_bundle_story(file_path)
+                        dispose_unity_env(env_to_free)
+                    except NoTextAssetBundleError:
+                        sub_env = None
+                        try:
+                            sub_doc, sub_env, _, _ = load_bundle_subtitle(file_path)
+                        except MonoBehaviourNotFoundError:
+                            # Non-subtitle MonoBehaviour bundle (e.g. LipSyncOthers/UIAtlas); ignore cleanly.
+                            return results
+                        finally:
+                            if sub_env is not None:
+                                dispose_unity_env(sub_env)
+                        self._search_subtitle_document(sub_doc, file_path, matcher, results, should_cancel)
+                        return results
 
                 # Check Story Metadata (Box 0: Title, Subtitle, Summary)
                 if story_doc.has_metadata():

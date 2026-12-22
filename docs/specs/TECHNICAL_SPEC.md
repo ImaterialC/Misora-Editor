@@ -97,6 +97,7 @@ This section records the implementation currently present in the local dirty wor
 ## Bundle and workspace persistence
 - Bundle save uses a same-directory temporary file; reopen and verify target TextAsset, object count, non-target bytes and source fingerprint before `os.replace`. Guard re-entry.
 - LipSyncOthersData (LIPSYNC-01) uses a verified MonoBehaviour TypeTree inspection and atomic-save layer (`core/monobehaviour_io.py`) that enforces field-level TypeTree identity and m_Script parity across the save-reopen loop, verifying non-target object raw-byte immutability.
+- Movie SubtitleData (SUB-01: `core/subtitle_doc.py`, `core/subtitle_io.py`, `core/subtitle_codec.py`) reuses `core/monobehaviour_io.py:save_monobehaviour_typetree()` verbatim with `expected_script=("Elements", "SubtitleData")`, `verify_raw_noop=True`, and `verify_subtitle_typetree()` enforcing exact header, row count, UTF-8 text, and 4-byte IEEE-754 `float32` bit-pattern parity across repack; `ProjectSearchEngine.search_file()` falls back from `load_bundle_story()` strictly on `NoTextAssetBundleError` and ignores non-subtitle `MonoBehaviourNotFoundError` bundles cleanly.
 - External modification and stale-disk-divergence guards follow DEC-18 / DEC-21 precedence.
 - Persist per-document view/selection/lock/JP state. Closing prunes undo; undo must not reopen a closed file.
 - Dirty close/exit prompts Save/Discard/Cancel; failed save aborts close. Reload/Revert reads disk.

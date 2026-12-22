@@ -159,7 +159,9 @@ jobs:
             tests.test_glossary_v3_dynamic_prompt_contract \
             tests.test_story_batch_headless_contract \
             tests.test_story_workflow_headless_contract \
-            tests.test_glossary_v3_headless_contract
+            tests.test_glossary_v3_headless_contract \
+            tests.test_sub01_subtitle_model_and_codecs \
+            tests.test_sub01_subtitle_io_and_search
 
       - name: Step E — post-run zero-bytecode assertion
         shell: bash

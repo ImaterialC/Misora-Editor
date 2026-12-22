@@ -119,6 +119,36 @@ class DocumentRecordsDelta:
 
 
 @dataclass
+class SubtitleEditDelta:
+    """Single movie subtitle cue text/timing change with stable row identity and source tracking."""
+    row_index: int
+    old_text: str
+    new_text: str
+    old_start_time: float
+    new_start_time: float
+    old_end_time: float
+    new_end_time: float
+    file_path: str = ""
+    row_uid: Optional[int] = None
+    source: str = "keyboard"  # "keyboard", "timing", "paste", "mtl"
+
+
+@dataclass
+class SubtitleRowsDelta:
+    """Whole-document movie subtitle row list replacement (structural/import/batch/shift edits)."""
+    file_path: str
+    old_rows: List[Any]
+    new_rows: List[Any]
+    old_selected_idx: int = 0
+    new_selected_idx: int = 0
+    old_locked_uids: Set[int] = field(default_factory=set)
+    new_locked_uids: Set[int] = field(default_factory=set)
+    old_modified_uids: Set[int] = field(default_factory=set)
+    new_modified_uids: Set[int] = field(default_factory=set)
+    label: str = "Edit Subtitle Rows"
+
+
+@dataclass
 class UndoOperation:
     """One undoable unit that may contain multiple deltas."""
     label: str                    # shown in Edit > Undo <label>
@@ -261,6 +291,30 @@ class MasterUndoJournal:
                     prev_delta.new_speaker = delta.new_speaker
                     if delta.new_seg_texts is not None:
                         prev_delta.new_seg_texts = delta.new_seg_texts
+                    state.undo_stack[-1].timestamp = now
+                    state.undo_stack[-1].coalesced = True
+                    return
+
+            if (
+                isinstance(delta, SubtitleEditDelta)
+                and state.undo_stack
+                and state.revision != state.saved_revision
+                and not state.redo_stack
+                and len(state.undo_stack[-1].deltas) == 1
+                and isinstance(state.undo_stack[-1].deltas[0], SubtitleEditDelta)
+            ):
+                prev_sub = state.undo_stack[-1].deltas[0]
+                if prev_sub.row_uid is not None and delta.row_uid is not None:
+                    same_row = (prev_sub.row_uid == delta.row_uid)
+                else:
+                    same_row = (prev_sub.row_index == delta.row_index)
+                same_source = (prev_sub.source == delta.source)
+                same_file = (prev_sub.file_path == delta.file_path)
+
+                if same_row and same_source and same_file and (now - state.undo_stack[-1].timestamp) <= COALESCE_WINDOW_SECS:
+                    prev_sub.new_text = delta.new_text
+                    prev_sub.new_start_time = delta.new_start_time
+                    prev_sub.new_end_time = delta.new_end_time
                     state.undo_stack[-1].timestamp = now
                     state.undo_stack[-1].coalesced = True
                     return
@@ -412,4 +466,8 @@ def _auto_label(delta: Any) -> str:
         return "Edit Story Metadata"
     if isinstance(delta, DocumentRecordsDelta):
         return "Edit Raw Commands"
+    if isinstance(delta, SubtitleEditDelta):
+        return f"Edit cue #{delta.row_index + 1}"
+    if isinstance(delta, SubtitleRowsDelta):
+        return delta.label or "Edit Subtitle Rows"
     return "Edit"
