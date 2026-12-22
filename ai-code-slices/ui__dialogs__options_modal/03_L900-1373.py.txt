@@ -1,0 +1,474 @@
+    def _button_grid(
+        self,
+        parent: tk.Widget,
+        heading: str,
+        specs: tuple[tuple[str, Any], ...],
+        *,
+        columns: int = 2,
+        pady_top: int = 10,
+    ) -> tk.Frame:
+        """Render a categorized uniform-width grid of ttk.Buttons (eliminating vertical button staircases)."""
+        app = self.app
+        panel_bg = app.theme["bg_panel"] if app is not None else "#ffffff"
+        accent_fg = app.theme["misora_pink"] if app is not None else "#7b42bc"
+        if heading:
+            self._role(
+                tk.Label(
+                    parent,
+                    text=heading,
+                    bg=panel_bg,
+                    fg=accent_fg,
+                    font=("Segoe UI", 9, "bold"),
+                    anchor="w",
+                ),
+                "accent",
+            ).pack(fill="x", pady=(pady_top, 4))
+        grid_frame = self._role(tk.Frame(parent, bg=panel_bg), "panel")
+        grid_frame.pack(fill="x", pady=(0, 4))
+        cols = max(1, int(columns))
+        uniform_key = f"opt_grid_{cols}"
+        for col in range(cols):
+            grid_frame.grid_columnconfigure(col, weight=1, uniform=uniform_key)
+        for idx, (label, command) in enumerate(specs):
+            row_i, col_i = divmod(idx, cols)
+            btn = ttk.Button(grid_frame, text=label, command=command)
+            btn.grid(
+                row=row_i,
+                column=col_i,
+                sticky="ew",
+                padx=3,
+                pady=3,
+            )
+        return grid_frame
+
+    def _build_paths(self, parent: tk.Frame) -> None:
+        app = self.app
+        if app is None:
+            return
+        self._section_title(parent, "Paths & Folders", "Project, Game Folder, Translation Root, and Backups remain distinct path roles.")
+        workspace = getattr(app, "_current_project_path", None)
+        opened = getattr(app, "open_documents", {}) or {}
+        current_file = getattr(app, "current_file_path", None)
+        active_state = "dirty" if bool(getattr(app, "is_dirty", False)) else "clean"
+        if workspace:
+            project = f"{workspace} · {len(opened)} opened file(s)"
+        else:
+            project = f"No saved .misora workspace · {len(opened)} opened file(s)"
+        if current_file:
+            project += f" · active {Path(current_file).name} ({active_state})"
+
+        # project_folder is the configured Game / Mod root; do not relabel it Project.
+        game = getattr(app, "project_folder", None) or getattr(app, "bepinex_project_folder", None)
+        roots = getattr(app, "xuat_search_roots", None) or []
+        translation = roots[0] if roots else "Not resolved"
+        backups = getattr(app, "backup_folder", None)
+        if not backups:
+            get_backup_dir = getattr(app, "_get_backup_dir", None)
+            if callable(get_backup_dir):
+                try:
+                    backups = get_backup_dir()
+                except Exception:
+                    backups = None
+        if not backups:
+            backups = Path(resolve_legacy_symbol("SCRIPT_DIR", Path(__file__).resolve().parents[2])) / "backups"
+
+        self._path_row(parent, "Project", project)
+        self._path_row(parent, "Game Folder", game or "Not configured")
+        self._path_row(parent, "Translation Root", translation)
+        self._path_row(parent, "Backups", backups)
+
+        ttk.Separator(parent, orient="horizontal").pack(fill="x", pady=(10, 4))
+        self._button_grid(
+            parent,
+            "WORKSPACE & CONFIGURATION",
+            (
+                ("Open Project (.misora)...", lambda: app.on_open_project()),
+                ("Save Project (.misora)", lambda: app.on_save_project()),
+                ("Configure Paths & Backups...", lambda: app.on_open_paths_dialog()),
+                ("Register .unity3d Association (Current User)...", app.on_register_unity3d_association),
+            ),
+            columns=2,
+            pady_top=6,
+        )
+        self._button_grid(
+            parent,
+            "OPEN FOLDERS",
+            (
+                ("Open Game Folder", lambda: app.on_open_project_folder()),
+                ("Open Translation Root", lambda: app.on_open_xuat_text_folder()),
+                ("Open Backups Folder", lambda: app.on_open_backups_folder()),
+                ("Open Redirected Resources Folder", app.on_open_redirected_resources_folder),
+                ("Open Misora Program Folder", app.on_open_program_folder),
+            ),
+            columns=2,
+            pady_top=10,
+        )
+
+        theme = app.theme
+        self._role(
+            tk.Label(
+                parent,
+                text="EXTERNAL EDITOR",
+                bg=theme["bg_panel"],
+                fg=theme["misora_pink"],
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ),
+            "accent",
+        ).pack(fill="x", pady=(10, 4))
+        ext_row = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        ext_row.pack(fill="x", pady=(0, 4))
+        self._ext_editor_var = tk.StringVar(master=self.window, value="")
+        self._ext_editor_entry = ttk.Entry(
+            ext_row,
+            textvariable=self._ext_editor_var,
+            state="readonly",
+        )
+        self._ext_editor_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self._ext_editor_browse_btn = ttk.Button(
+            ext_row,
+            text="Browse...",
+            style="Small.TButton",
+            command=self._on_browse_external_editor,
+        )
+        self._ext_editor_browse_btn.pack(side="left", padx=(0, 4))
+        self._ext_editor_clear_btn = ttk.Button(
+            ext_row,
+            text="Clear",
+            style="Small.TButton",
+            command=self._on_clear_external_editor,
+        )
+        self._ext_editor_clear_btn.pack(side="left")
+        self._ext_editor_tooltip = create_tooltip(
+            self._ext_editor_entry,
+            "External Editor — (System Default)",
+            delay_ms=350,
+        )
+        self._tooltips.append(self._ext_editor_tooltip)
+        self._sync_external_editor_row()
+
+    def _sync_external_editor_row(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        editor_path = getattr(app, "external_editor_path", None)
+        has_custom = bool(editor_path)
+        display_val = str(editor_path) if has_custom else "(System Default)"
+        tip_val = f"External Editor — {editor_path}" if has_custom else "External Editor — (System Default)"
+        if self._ext_editor_var is not None:
+            try:
+                self._ext_editor_var.set(display_val)
+            except Exception:
+                pass
+        if self._ext_editor_clear_btn is not None:
+            try:
+                if self._ext_editor_clear_btn.winfo_exists():
+                    self._ext_editor_clear_btn.configure(state="normal" if has_custom else "disabled")
+            except Exception:
+                pass
+        if self._ext_editor_tooltip is not None and hasattr(self._ext_editor_tooltip, "set_text"):
+            try:
+                self._ext_editor_tooltip.set_text(tip_val)
+            except Exception:
+                pass
+
+    def _on_browse_external_editor(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        app.on_set_external_editor()
+        self._sync_external_editor_row()
+        if self.window is not None:
+            try:
+                if self.window.winfo_exists():
+                    self.window.lift()
+            except Exception:
+                pass
+
+    def _on_clear_external_editor(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        app.on_clear_external_editor()
+        self._sync_external_editor_row()
+
+    def _path_row(self, parent: tk.Widget, label: str, value: Any) -> None:
+        app = self.app
+        if app is None:
+            return
+        theme = app.theme
+        row = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        row.pack(fill="x", pady=5)
+        self._role(
+            tk.Label(row, text=label, width=18, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"], font=("Segoe UI", 9, "bold")),
+            "fg_text",
+        ).pack(side="left")
+        text = str(value or "Not configured")
+        self._role(
+            tk.Label(row, text=text, anchor="w", justify="left", wraplength=520, bg=theme["bg_panel"], fg=theme["fg_muted"]),
+            "fg_muted",
+        ).pack(side="left", fill="x", expand=True)
+
+    def _bind_scoped_mousewheel(self, canvas: tk.Canvas, root_widget: tk.Widget) -> None:
+        """Bind vertical scrolling locally without mutating Combobox/Spinbox values."""
+        def _on_wheel(event: tk.Event) -> str:
+            try:
+                if canvas.winfo_exists():
+                    delta = int(-1 * (event.delta / 120)) if getattr(event, "delta", 0) else 0
+                    if delta:
+                        canvas.yview_scroll(delta, "units")
+            except tk.TclError:
+                pass
+            return "break"
+
+        def _ignore_wheel(_event: tk.Event) -> str:
+            return "break"
+
+        def _walk(w: tk.Misc) -> None:
+            cls = w.winfo_class()
+            if cls in ("TCombobox", "Combobox", "TSpinbox", "Spinbox"):
+                w.bind("<MouseWheel>", _ignore_wheel)
+            else:
+                w.bind("<MouseWheel>", _on_wheel)
+            for child in w.winfo_children():
+                _walk(child)
+
+        canvas.bind("<MouseWheel>", _on_wheel)
+        _walk(root_widget)
+
+    def _cancel_mtl_background_tasks(self) -> None:
+        """Guard-safe cancellation of MTL test, ATLAS detect, and debounce timers for stubs and teardown."""
+        win = _safe_opt_get(self, "window", None)
+        self._mtl_test_seq = int(_safe_opt_get(self, "_mtl_test_seq", 0) or 0) + 1
+        self._mtl_test_running = False
+        ev = _safe_opt_get(self, "_mtl_test_cancel", None)
+        self._mtl_test_cancel = None
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+        self._mtl_atlas_detect_seq = int(_safe_opt_get(self, "_mtl_atlas_detect_seq", 0) or 0) + 1
+        self._mtl_atlas_detect_running = False
+        for attr in ("_mtl_test_after_id", "_mtl_atlas_detect_after_id", "_mtl_atlas_validate_after_id"):
+            aid = _safe_opt_get(self, attr, None)
+            setattr(self, attr, None)
+            if aid is not None and win is not None:
+                try:
+                    win.after_cancel(aid)
+                except Exception:
+                    pass
+
+    def _reset_mtl_page_refs(self) -> None:
+        """Clear category-local MTL widget/state references safely (stub-tolerant)."""
+        mtl_vars = _safe_opt_get(self, "_mtl_vars", None)
+        if isinstance(mtl_vars, dict):
+            mtl_vars.clear()
+        tab_frames = _safe_opt_get(self, "_mtl_tab_frames", None)
+        if isinstance(tab_frames, dict):
+            tab_frames.clear()
+        for attr in (
+            "_mtl_engine_notebook",
+            "_mtl_xuat_frame",
+            "_mtl_save_btn",
+            "_mtl_test_btn",
+            "_mtl_status_label",
+            "_mtl_atlas_val_label",
+            "_mtl_atlas_detect_btn",
+            "_mtl_btn_clear_custom_dpapi",
+            "_mtl_lbl_custom_dpapi_warn",
+        ):
+            setattr(self, attr, None)
+
+    def select_mtl_engine(self, engine_name: str) -> None:
+        """Idempotently switch to MTL & XUAT Settings and focus the matching engine tab or XUAT section."""
+        if _safe_opt_get(self, "_closing", False):
+            return
+        self.show_category("mtl")
+        if engine_name == "XUAT Cache":
+            canvas = _safe_opt_get(self, "_mtl_scroll_canvas", None)
+            if canvas is not None:
+                try:
+                    if canvas.winfo_exists():
+                        canvas.yview_moveto(0.0)
+                except Exception:
+                    pass
+            return
+        tab_label = _MTL_ENGINE_TO_TAB.get(engine_name)
+        nb = _safe_opt_get(self, "_mtl_engine_notebook", None)
+        tab_frames = _safe_opt_get(self, "_mtl_tab_frames", {})
+        if tab_label and nb is not None and isinstance(tab_frames, dict) and tab_label in tab_frames:
+            try:
+                if nb.winfo_exists():
+                    nb.select(tab_frames[tab_label])
+            except Exception:
+                pass
+        self._sync_mtl_action_bar()
+
+    def _current_mtl_tab_engine_id(self) -> str:
+        nb = _safe_opt_get(self, "_mtl_engine_notebook", None)
+        if nb is not None:
+            try:
+                if nb.winfo_exists():
+                    tab_text = str(nb.tab(nb.select(), "text") or "")
+                    if tab_text in _MTL_TAB_TO_ENGINE:
+                        return _MTL_TAB_TO_ENGINE[tab_text]
+            except Exception:
+                pass
+        mtl_vars = _safe_opt_get(self, "_mtl_vars", {})
+        if isinstance(mtl_vars, dict) and "active_engine" in mtl_vars:
+            return str(mtl_vars["active_engine"].get() or "Google")
+        return "Google"
+
+    def _build_mtl_xuat(self, parent: tk.Frame) -> None:
+        app = self.app
+        if app is None:
+            return
+        theme = app.theme
+        self._section_title(parent, "MTL & XUAT Settings")
+
+        # Pack unified MTL bottom action bar BEFORE the scroll canvas so it never clips at 125%/150% DPI.
+        action_bar = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        action_bar.pack(side="bottom", fill="x", pady=(6, 0))
+        self._mtl_save_btn = ttk.Button(
+            action_bar,
+            text="Save MTL Settings",
+            style="Pink.TButton",
+            command=self._save_mtl_settings,
+        )
+        self._mtl_save_btn.pack(side="left", padx=(0, 6))
+        self._mtl_test_btn = ttk.Button(
+            action_bar,
+            text="Test Connection",
+            style="Small.TButton",
+            command=self._on_mtl_save_or_test,
+        )
+        self._mtl_test_btn.pack(side="left", padx=(0, 8))
+        self._track_tooltip(
+            self._mtl_test_btn,
+            "Tests the currently selected engine tab using a detached clone (LLM probe sends the configured system prompt).",
+        )
+        self._mtl_status_label = self._role(
+            tk.Label(
+                action_bar,
+                text="",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=390,
+            ),
+            "fg_muted",
+        )
+        self._mtl_status_label.pack(side="left", fill="x", expand=True)
+
+        scroll_wrap = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        scroll_wrap.pack(fill="both", expand=True)
+        canvas = self._role(tk.Canvas(scroll_wrap, bg=theme["bg_panel"], highlightthickness=0, bd=0), "panel")
+        self._mtl_scroll_canvas = canvas
+        vscroll = ttk.Scrollbar(scroll_wrap, orient="vertical", command=canvas.yview)
+        vscroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        canvas.configure(yscrollcommand=vscroll.set)
+
+        body = self._role(tk.Frame(canvas, bg=theme["bg_panel"]), "panel")
+        win_id = canvas.create_window((0, 0), window=body, anchor="nw")
+        body.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=max(320, e.width)))
+
+        sources = ttk.LabelFrame(body, text="XUAT Cache Source", padding=(8, 5))
+        sources.pack(fill="x", pady=(4, 8))
+        self._mtl_xuat_frame = sources
+        paths = app._cache_sources(include_disabled=True)
+        active = ", ".join(map(str, app._get_xuat_index_roots())) or "Set the game folder in Paths & Folders"
+        for i, (key, title, path) in enumerate((
+            ("active", "Active Game", active),
+            ("backup", "BackUp Translation", str(paths.backup)),
+            ("archive", "XUAT Cleanup Archive", str(paths.archive)),
+        )):
+            var = tk.BooleanVar(master=self.window, value=app.xuat_cache_enabled[key])
+            check = ttk.Checkbutton(sources, text=title, variable=var)
+            check.grid(row=i, column=0, sticky="w", pady=2)
+            short_path = "…" + path[-48:] if len(path) > 49 else path
+            location = ttk.Label(sources, text=short_path, width=1, anchor="w")
+            location.grid(row=i, column=1, sticky="ew", padx=(10, 0))
+            self._track_tooltip(location, path)
+            self._track_tooltip(check, "Include this read-only source in XUAT Cache lookup")
+
+            def changed(*_args, option=key, enabled=var):
+                app.xuat_cache_enabled[option] = enabled.get()
+                app._save_user_prefs(silent=True)
+                app._refresh_xuat_index_async()
+
+            self._track_trace(var, changed)
+        sources.columnconfigure(1, weight=1)
+
+        snap = _safe_opt_get(app, "xuat_entries", None)
+        n_warn = (
+            int(snap.decode_warning_count() or 0)
+            if snap is not None and hasattr(snap, "decode_warning_count")
+            else 0
+        )
+        incomplete = bool(snap is not None and not getattr(snap, "complete", True))
+        if n_warn > 0 or incomplete:
+            ttk.Button(
+                sources,
+                text=(f"⚠ View Scan Report ({n_warn} corrupt skipped)" if n_warn > 0 else "⚠ View Scan Report"),
+                style="Small.TButton",
+                command=lambda: xuat_cache.open_scan_report(app, parent=self.window),
+            ).grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+        self._button_grid(
+            body,
+            "TRANSLATION & XUAT TOOLS",
+            (
+                ("Open MTL Drawer", lambda: app._open_side_drawer("mtl")),
+                ("Open AI Prompt Drawer", lambda: app._open_side_drawer("ai_prompt")),
+                ("XUAT Cleanup & Archive Settings...", app._on_xuat_cleanup_settings_dialog),
+                ("Apply Translation from Clipboard...", app.on_apply_translation_clipboard),
+                ("Copy AI Translation Prompt", app.on_copy_ai_prompt),
+            ),
+            columns=2,
+            pady_top=4,
+        )
+        ttk.Separator(body, orient="horizontal").pack(fill="x", pady=10)
+        self._role(
+            tk.Label(body, text="ENABLED MTL ENGINES (MTL Drawer Card Visibility)", bg=theme["bg_panel"], fg=theme["misora_pink"], font=("Segoe UI", 9, "bold")),
+            "accent",
+        ).pack(anchor="w", pady=(0, 2))
+        self._role(
+            tk.Label(
+                body,
+                text="Controls which cards appear in the right MTL Drawer. Provider endpoints and S1 consent are configured below.",
+                bg=theme["bg_panel"],
+                fg=theme["fg_muted"],
+                font=("Segoe UI", 8),
+                anchor="w",
+                justify="left",
+                wraplength=540,
+            ),
+            "fg_muted",
+        ).pack(fill="x", pady=(0, 4))
+        eng_grid = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
+        eng_grid.pack(fill="x", pady=(0, 6))
+        for col in range(2):
+            eng_grid.grid_columnconfigure(col, weight=1, uniform="mtl_eng")
+        for idx, (name, variable) in enumerate(getattr(app, "_mtl_drawer_engine_vars", {}).items()):
+            r, c = divmod(idx, 2)
+            ttk.Checkbutton(
+                eng_grid, text=name, variable=variable,
+                command=lambda key=name: app._on_mtl_drawer_engine_toggled(key),
+            ).grid(row=r, column=c, sticky="w", padx=(0 if c == 0 else 8, 4), pady=2)
+        safety = getattr(app, "var_xuat_safety_backup", None)
+        if safety is not None:
+            ttk.Checkbutton(
+                body, text="Automatically back up XUAT files before cleanup edits",
+                variable=safety, command=app._on_toggle_xuat_safety_backup,
+            ).pack(anchor="w", pady=(6, 4))
+
+        self._build_mtl_providers_section(body)
+        self._build_mecab_section(body)
+        self._build_glossary_section(body)
+        self._bind_scoped_mousewheel(canvas, body)
+
