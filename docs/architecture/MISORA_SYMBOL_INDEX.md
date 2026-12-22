@@ -4,8 +4,8 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `6c84e5b21c6e9a81d643693bb0042942ada71806`
-- Indexed Python files: 61
+- Indexed Source Revision: `6bfd50afea49aecd01fd32801fd8fc0647ab5c71`
+- Indexed Python files: 63
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
 ## Source fingerprints
@@ -17,13 +17,15 @@
 | `assets/icon.py` | `cfa7081e5560f99a127a3cb759e3a935efca0d364f9e30fca696f4ab8b810ce9` | 8 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
 | `assets/splash.py` | `64800c3afdc0ad2e938c049ee157a2f1d65394f12cd438f6c53e558663789f27` | 8 |
-| `core/__init__.py` | `184079c34269ab454c0c3c22c5c96b2ffa8e3dd10ce0933b962d9adf01ae2f23` | 0 |
+| `core/__init__.py` | `0f63262beb14ab26ae0a5801a19c0a9a10fe6dba417f26d6ed27eea8a5f888cd` | 0 |
 | `core/ai_prompt_presets.py` | `455ab9193dadbbd297be3c8578abdf999e1dfb38f6bcd503be0031da1909a542` | 12 |
 | `core/boot_guard.py` | `9b09a9e8a1597d420f726a4abaaa604c131ec3fe18afd2c13edb2e1389f70a57` | 16 |
-| `core/bundle_io.py` | `70d4b505f5eaacce203939454acf7c77ba147dd0f5237aa42bc9de8ff3be6926` | 14 |
+| `core/bundle_io.py` | `3bc7b1b7cfa1247e5dd68739e1e367539d0c119d50008897ea0497d1365ae966` | 18 |
 | `core/continuation_box.py` | `65b7a0717819012e22e179764db1fd3f00fa292068b32a99bcafceb84cf9f4fc` | 3 |
 | `core/font_manager.py` | `bbf899669cea67735faedfc319a7905192a5f87e24e5a3069bdb31db7f4d9965` | 10 |
+| `core/lipsync_others.py` | `1a8792aac1e3feee6f74141b2a02aee658def0759d8bc0c62a6054de98bcce58` | 54 |
 | `core/logger.py` | `aac6300bd05cc5a67d91e8af7e9d7a03af97c89e73eb6479f1665a5285d855cb` | 22 |
+| `core/monobehaviour_io.py` | `fccdbe738790ea466351c1cbc318787869d48704c1cece1a527b05f48d76aefd` | 12 |
 | `core/mtl_engine.py` | `8f8bd55733fc7646373bd78c59c42878592b7beb05cd38f77a4f03cf543a6333` | 17 |
 | `core/ngui_tags.py` | `24d8bf08ff14b32b8028494292ac095957a4a4dd3ffb7012ae72dbd4c0ae7743` | 7 |
 | `core/raw_text_snapshot.py` | `f521970f3086ce22481a84556392d05d37d965090eee585b6bbcb795d51d3dce` | 17 |
@@ -135,20 +137,24 @@
 | Other / unclassified | `core/boot_guard.py` | 95 | function | `guard_null_streams` | `crash_log_path: Path, stdout: Any=..., stderr: Any=...` |
 | Other / unclassified | `core/boot_guard.py` | 111 | function | `write_early_crash` | `crash_log_path: Path, exc_type: Any, exc_value: Any, exc_tb: Any` |
 | Other / unclassified | `core/boot_guard.py` | 125 | function | `install_boot_guard` | `script_dir: Optional[Path]=None, argv: Optional[Iterable[str]]=None` |
-| Bundle / persistence | `core/bundle_io.py` | 24 | function | `get_unitypy` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 46 | class | `BundleIOError` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 50 | class | `FileFingerprint` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 58 | class | `ExternalBundleModifiedError` | `` |
-| Bundle / persistence | `core/bundle_io.py` | 61 | method | `ExternalBundleModifiedError.__init__` | `self, message: str, path: Optional[Union[str, Path]]=None, expected_sha256: Optional[str]=None, actual_sha256: Optional[str]=None` |
-| Bundle / persistence | `core/bundle_io.py` | 74 | function | `compute_file_fingerprint` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/bundle_io.py` | 101 | function | `dispose_unity_env` | `env: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 140 | function | `_script_attr_of` | `asset_data: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 149 | function | `extract_raw_story_bytes` | `text_asset_obj: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 158 | function | `load_bundle_story_with_fingerprint` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/bundle_io.py` | 228 | function | `load_bundle_story` | `path: Union[str, Path]` |
-| Bundle / persistence | `core/bundle_io.py` | 239 | function | `_obj_key` | `o: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 247 | function | `_get_raw_bytes` | `o: Any` |
-| Bundle / persistence | `core/bundle_io.py` | 285 | function | `save_bundle_story` | `env: Any, text_asset_obj: Any, doc: StoryDocument, out_path: Union[str, Path], backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
+| Bundle / persistence | `core/bundle_io.py` | 30 | function | `get_unitypy` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 52 | class | `BundleIOError` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 56 | class | `NoTextAssetBundleError` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 65 | function | `acquire_save_slot` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 83 | function | `read_bundle_bytes_with_fingerprint` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/bundle_io.py` | 106 | function | `replace_file_with_retry` | `tmp_path: Path, out_path: Path, source_fingerprint: Optional[Tuple[int, int]]` |
+| Bundle / persistence | `core/bundle_io.py` | 133 | class | `FileFingerprint` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 141 | class | `ExternalBundleModifiedError` | `` |
+| Bundle / persistence | `core/bundle_io.py` | 144 | method | `ExternalBundleModifiedError.__init__` | `self, message: str, path: Optional[Union[str, Path]]=None, expected_sha256: Optional[str]=None, actual_sha256: Optional[str]=None` |
+| Bundle / persistence | `core/bundle_io.py` | 157 | function | `compute_file_fingerprint` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/bundle_io.py` | 184 | function | `dispose_unity_env` | `env: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 223 | function | `_script_attr_of` | `asset_data: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 232 | function | `extract_raw_story_bytes` | `text_asset_obj: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 241 | function | `load_bundle_story_with_fingerprint` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/bundle_io.py` | 292 | function | `load_bundle_story` | `path: Union[str, Path]` |
+| Bundle / persistence | `core/bundle_io.py` | 303 | function | `_obj_key` | `o: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 311 | function | `_get_raw_bytes` | `o: Any` |
+| Bundle / persistence | `core/bundle_io.py` | 349 | function | `save_bundle_story` | `env: Any, text_asset_obj: Any, doc: StoryDocument, out_path: Union[str, Path], backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
 | AST / serialization | `core/continuation_box.py` | 34 | function | `is_continuation_record` | `record: Any` |
 | AST / serialization | `core/continuation_box.py` | 39 | function | `scan_continuation_hazards` | `doc: Any, source_box_idx: int` |
 | AST / serialization | `core/continuation_box.py` | 79 | function | `insert_continuation_box` | `doc: StoryDocument, source_box_idx: int, *, is_box0: bool=False` |
@@ -162,6 +168,60 @@
 | Other / unclassified | `core/font_manager.py` | 171 | method | `FontManager.resolve_font_parts` | `self, selection: Optional[str], available_families: Optional[Iterable[str]]=None` |
 | Other / unclassified | `core/font_manager.py` | 223 | method | `FontManager.resolve_font_family` | `self, selection: Optional[str], available_families: Optional[Iterable[str]]=None` |
 | Other / unclassified | `core/font_manager.py` | 232 | method | `FontManager.migrate_legacy_font` | `self, saved_value: Optional[str]` |
+| Bundle / persistence | `core/lipsync_others.py` | 78 | class | `UnsupportedLipSyncBundleError` | `` |
+| Bundle / persistence | `core/lipsync_others.py` | 82 | class | `DummyLipSyncBundleError` | `` |
+| Bundle / persistence | `core/lipsync_others.py` | 86 | class | `EmptyLipSyncBundleError` | `` |
+| AST / serialization | `core/lipsync_others.py` | 93 | function | `parse_lipsync_identity` | `m_name: str, filename: str=''` |
+| Other / unclassified | `core/lipsync_others.py` | 106 | function | `is_placeholder_lines` | `text: str` |
+| Other / unclassified | `core/lipsync_others.py` | 112 | function | `contains_japanese` | `text: str` |
+| Other / unclassified | `core/lipsync_others.py` | 116 | function | `detect_newline_style` | `raw: str` |
+| Other / unclassified | `core/lipsync_others.py` | 131 | function | `lipsync_raw_to_display` | `raw: str` |
+| Other / unclassified | `core/lipsync_others.py` | 137 | function | `display_to_lipsync_raw` | `display_text: str, *, original_raw: str, newline_style: str` |
+| Other / unclassified | `core/lipsync_others.py` | 152 | function | `_is_disabled` | `value: Any` |
+| Other / unclassified | `core/lipsync_others.py` | 164 | class | `LipSyncFaceCue` | `` |
+| Bundle / persistence | `core/lipsync_others.py` | 170 | class | `LipSyncBundleMeta` | `` |
+| Bundle / persistence | `core/lipsync_others.py` | 186 | method | `LipSyncBundleMeta.is_translatable_category` | `self` |
+| Other / unclassified | `core/lipsync_others.py` | 191 | class | `LipSyncInspection` | `` |
+| AST / serialization | `core/lipsync_others.py` | 200 | class | `LipSyncRecord` | `` |
+| AST / serialization | `core/lipsync_others.py` | 217 | method | `LipSyncRecord.args` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 222 | method | `LipSyncRecord.is_modified` | `self` |
+| Other / unclassified | `core/lipsync_others.py` | 226 | class | `LipSyncSeg` | `` |
+| Other / unclassified | `core/lipsync_others.py` | 231 | method | `LipSyncSeg.__init__` | `self, record: LipSyncRecord` |
+| Other / unclassified | `core/lipsync_others.py` | 235 | method | `LipSyncSeg.text` | `self` |
+| Other / unclassified | `core/lipsync_others.py` | 239 | method | `LipSyncSeg.raw` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 243 | class | `LipSyncBox` | `` |
+| AST / serialization | `core/lipsync_others.py` | 250 | method | `LipSyncBox.__init__` | `self, record: LipSyncRecord` |
+| AST / serialization | `core/lipsync_others.py` | 255 | method | `LipSyncBox.uid` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 259 | method | `LipSyncBox.record_index` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 263 | method | `LipSyncBox.voice_cue` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 267 | method | `LipSyncBox.text` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 271 | method | `LipSyncBox.raw` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 275 | method | `LipSyncBox.clean_text` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 279 | method | `LipSyncBox.face_summary` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 286 | method | `LipSyncBox.snapshot` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 296 | method | `LipSyncBox.__deepcopy__` | `self, memo: Any` |
+| AST / serialization | `core/lipsync_others.py` | 300 | function | `_parse_faces` | `raw_face: Any` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 313 | class | `LipSyncOthersDocument` | `` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 326 | method | `LipSyncOthersDocument.__init__` | `self, raw_typetree: Dict[str, Any], meta: LipSyncBundleMeta, all_records: List[LipSyncRecord], *, require_japanese: bool` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 343 | method | `LipSyncOthersDocument.from_typetree` | `cls, tree: Mapping[str, Any], *, asset_name: str='', filename: str='', path_id: int=0, serialized_file: str='', require_japanese: bool=False, enforce_category: bool=True` |
+| AST / serialization | `core/lipsync_others.py` | 428 | method | `LipSyncOthersDocument.records` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 433 | method | `LipSyncOthersDocument.removed_records` | `self` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 436 | method | `LipSyncOthersDocument.has_metadata` | `self` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 439 | method | `LipSyncOthersDocument.get_metadata` | `self` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 442 | method | `LipSyncOthersDocument.actors` | `self` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 446 | method | `LipSyncOthersDocument.is_modified` | `self` |
+| AST / serialization | `core/lipsync_others.py` | 450 | method | `LipSyncOthersDocument.inject_box` | `self, box_index: int, new_speaker: Optional[str], new_text: str, fill: str='', seg_texts: Optional[Sequence[str]]=None` |
+| AST / serialization | `core/lipsync_others.py` | 479 | method | `LipSyncOthersDocument.replace_box` | `self, box_index: int, snapshot: Union[BoxSnapshot, Mapping[str, Any]]` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 488 | method | `LipSyncOthersDocument.snapshot_state` | `self` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 491 | method | `LipSyncOthersDocument.restore_state` | `self, state: Sequence[Tuple[int, str]]` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 501 | method | `LipSyncOthersDocument.to_typetree` | `self` |
+| Bundle / persistence | `core/lipsync_others.py` | 512 | method | `LipSyncOthersDocument.mark_saved_baseline` | `self, saved_tree: Mapping[str, Any]` |
+| Undo / document lifecycle | `core/lipsync_others.py` | 518 | method | `LipSyncOthersDocument.to_checkpoint_text` | `self` |
+| UI / Tk | `core/lipsync_others.py` | 526 | method | `LipSyncOthersDocument.render_raw_view_lines` | `self, active_box_idx: Optional[int]=None` |
+| Bundle / persistence | `core/lipsync_others.py` | 561 | function | `load_bundle_lipsync_with_fingerprint` | `path: Union[str, Path], *, require_japanese: bool=False, allow_empty: bool=False` |
+| Bundle / persistence | `core/lipsync_others.py` | 600 | function | `load_bundle_lipsync` | `path: Union[str, Path], *, require_japanese: bool=False, allow_empty: bool=False` |
+| Bundle / persistence | `core/lipsync_others.py` | 612 | function | `inspect_lipsync_bundle` | `path: Union[str, Path], *, require_japanese: bool=True` |
+| Bundle / persistence | `core/lipsync_others.py` | 647 | function | `save_bundle_lipsync` | `env: Any, mb_obj: Any, doc: LipSyncOthersDocument, out_path: Union[str, Path], *, backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None` |
 | Other / unclassified | `core/logger.py` | 40 | class | `LogEntry` | `` |
 | Other / unclassified | `core/logger.py` | 46 | method | `LogEntry.format_line` | `self` |
 | Other / unclassified | `core/logger.py` | 50 | class | `MisoraLogger` | `` |
@@ -184,6 +244,18 @@
 | Other / unclassified | `core/logger.py` | 270 | method | `MisoraLogger.get_history` | `self` |
 | Other / unclassified | `core/logger.py` | 274 | method | `MisoraLogger.clear_history` | `self` |
 | Other / unclassified | `core/logger.py` | 279 | method | `MisoraLogger.clear_log_file` | `self` |
+| Other / unclassified | `core/monobehaviour_io.py` | 44 | class | `MonoBehaviourNotFoundError` | `` |
+| Other / unclassified | `core/monobehaviour_io.py` | 51 | function | `_node_attr` | `node: Any, *names: str` |
+| Other / unclassified | `core/monobehaviour_io.py` | 63 | function | `_top_level_field_names` | `node: Any` |
+| Other / unclassified | `core/monobehaviour_io.py` | 96 | function | `has_embedded_game_typetree` | `obj: Any` |
+| Other / unclassified | `core/monobehaviour_io.py` | 108 | function | `read_monobehaviour_header_safe` | `obj: Any` |
+| Other / unclassified | `core/monobehaviour_io.py` | 119 | function | `read_monoscript_metadata` | `mb_obj: Any, *, head: Any=None` |
+| Other / unclassified | `core/monobehaviour_io.py` | 156 | function | `validate_finite_typetree` | `value: Any, *, path: str='$'` |
+| Bundle / persistence | `core/monobehaviour_io.py` | 178 | function | `load_unity_env_with_fingerprint` | `path: Union[str, Path]` |
+| Other / unclassified | `core/monobehaviour_io.py` | 196 | function | `find_unique_monobehaviour` | `env: Any, *, namespace: str, class_name: str, bundle_name: str=''` |
+| Other / unclassified | `core/monobehaviour_io.py` | 245 | function | `_rollback_target` | `mb_obj: Any, orig_raw: bytes, original_tree: Optional[Dict[str, Any]]` |
+| Other / unclassified | `core/monobehaviour_io.py` | 260 | function | `_find_check_target` | `env_check: Any, target_key: Any, target_path_id: Any` |
+| Bundle / persistence | `core/monobehaviour_io.py` | 270 | function | `save_monobehaviour_typetree` | `env: Any, mb_obj: Any, patched_tree: Dict[str, Any], out_path: Union[str, Path], *, original_tree: Optional[Dict[str, Any]]=None, expected_script: Optional[Tuple[str, str]]=None, verify_tree_fn: Optional[VerifyTreeFn]=None, backup_dir: Optional[Path]=None, expected_source_sha256: Optional[str]=None, verify_raw_noop: bool=False` |
 | MTL / network | `core/mtl_engine.py` | 48 | function | `_call_with_supported_kwargs` | `fn: Callable[..., Any], *args: Any, **kwargs: Any` |
 | MTL / network | `core/mtl_engine.py` | 60 | function | `_get_app_version` | `` |
 | MTL / network | `core/mtl_engine.py` | 81 | function | `_get_shared_ssl_context` | `` |
