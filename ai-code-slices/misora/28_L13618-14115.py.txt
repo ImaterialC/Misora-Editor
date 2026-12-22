@@ -1,0 +1,498 @@
+    def _on_toggle_glossary_from_panel(self, desired_enabled: bool) -> bool:
+        prev = self._get_glossary_config()
+        if desired_enabled and not prev.glossary_path.strip():
+            messagebox.showinfo(
+                "Glossary Path Required",
+                "Select an external glossary.json file in Options -> MTL & XUAT Settings before enabling.",
+                parent=self,
+            )
+            self._refresh_glossary_ui_surfaces()
+            return False
+        candidate = GlossaryConfig(enabled=bool(desired_enabled), glossary_path=prev.glossary_path)
+        return self._commit_glossary_config(candidate)
+
+    def _guard_save_plain_text_xu003(self, content: str, file_path: Path) -> bool:
+        if not self._is_glossary_armed():
+            return True
+        findings = scan_plain_text_xu003(content or "")
+        if not findings:
+            return True
+        summary = format_xu003_summary(findings)
+        logger = _safe_host_attr(self, "logger", None)
+        if logger is not None:
+            logger.error("Save Guard", f"Blocked plain-text save for '{file_path.name}' (XU003):\n{summary}")
+        messagebox.showerror(
+            "Save Blocked — Placeholder Leak (XU003)",
+            f"Cannot save '{file_path.name}': unresolved glossary placeholder token(s) detected:\n\n{summary}",
+            parent=self,
+        )
+        set_status_fn = _safe_host_attr(self, "set_status", None)
+        if callable(set_status_fn):
+            set_status_fn(f"Save blocked ({file_path.name}): leaked [[G_...]] placeholder token.", is_error=True)
+        return False
+
+    def _guard_save_story_xu003(
+        self,
+        doc: Any,
+        file_path: Path,
+        *,
+        serialized_v2_text: Optional[str] = None,
+    ) -> bool:
+        if not self._is_glossary_armed():
+            return True
+        findings = scan_story_doc_xu003(doc, serialized_v2_text=serialized_v2_text)
+        if not findings:
+            return True
+        summary = format_xu003_summary(findings)
+        logger = _safe_host_attr(self, "logger", None)
+        if logger is not None:
+            logger.error("Save Guard", f"Blocked story save for '{file_path.name}' (XU003):\n{summary}")
+        messagebox.showerror(
+            "Save Blocked — Placeholder Leak (XU003)",
+            f"Cannot save '{file_path.name}': unresolved glossary placeholder token(s) detected:\n\n{summary}",
+            parent=self,
+        )
+        set_status_fn = _safe_host_attr(self, "set_status", None)
+        if callable(set_status_fn):
+            set_status_fn(f"Save blocked ({file_path.name}): leaked [[G_...]] placeholder token.", is_error=True)
+        return False
+
+    def _build_live_glossary_snapshots(self, doc: Any) -> Dict[int, LiveTargetSnapshot]:
+        if doc is None or not getattr(doc, "boxes", None):
+            return {}
+        locked_indices = {i for i in range(len(doc.boxes)) if self.is_box_locked(i)}
+        return build_live_target_snapshots(doc, locked_indices=locked_indices)
+
+    def on_copy_ordinary_script(self) -> None:
+        """Export active story in ordinary CSIF format with active AI Prompt preset header."""
+        current_doc = _safe_host_attr(self, "current_doc", None)
+        if not current_doc:
+            self.show_toast("No story document loaded")
+            return
+
+        flush_qe = _safe_host_attr(self, "_flush_quick_edit_session", None)
+        if callable(flush_qe):
+            flush_qe()
+        commit_edit = _safe_host_attr(self, "_commit_widget_edit", None)
+        if callable(commit_edit):
+            commit_edit()
+
+        ai_panel = _safe_host_attr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None and callable(getattr(ai_panel, "flush_edits", None)):
+            ai_panel.flush_edits(save=True)
+
+        has_boxes = bool(getattr(current_doc, "boxes", None))
+        has_meta = bool(
+            callable(getattr(current_doc, "has_metadata", None))
+            and current_doc.has_metadata()
+        )
+        if not has_boxes and not has_meta:
+            self.show_toast("No story document loaded")
+            return
+
+        csif_body = serialize(current_doc, scope="all", include_metadata="auto")
+        if not csif_body:
+            self.show_toast("No story document loaded")
+            return
+
+        if ai_panel is not None and callable(getattr(ai_panel, "get_current_prompt_text", None)):
+            header_text = ai_panel.get_current_prompt_text()
+        else:
+            header_text = get_active_preset_text(_safe_host_attr(self, "_ai_prompt_presets", None))
+
+        full_prompt = compose_ai_prompt_payload(header_text, csif_body)
+        if self.safe_clipboard_set(full_prompt) is False:
+            self.show_toast("Failed to copy AI prompt to clipboard", is_error=True)
+            set_status_fn = _safe_host_attr(self, "set_status", None)
+            if callable(set_status_fn):
+                set_status_fn("Failed to copy AI prompt to clipboard (OS clipboard busy).", is_error=True)
+            return
+
+        box_count = len(getattr(current_doc, "boxes", ()))
+        if box_count > 0:
+            self.show_toast(f"📋 Copied AI prompt for {box_count} boxes (CSIF)")
+            status_msg = f"Copied AI prompt ({box_count} boxes in CSIF) to clipboard"
+        else:
+            self.show_toast("📋 Copied AI prompt for story metadata (CSIF)")
+            status_msg = "Copied AI prompt (Box 0 metadata in CSIF) to clipboard"
+        lbl_status = _safe_host_attr(self, "lbl_status", None)
+        if lbl_status is not None:
+            lbl_status.config(text=status_msg)
+
+    def on_copy_ai_prompt(self) -> None:
+        """Export active story in CSIF format (or Glossary v3 masked sparse export when armed)."""
+        is_armed_fn = _safe_host_attr(self, "_is_glossary_armed", None)
+        armed = bool(is_armed_fn()) if callable(is_armed_fn) else MisoraApp._is_glossary_armed(self)
+        if not armed:
+            ordinary_fn = _safe_host_attr(self, "on_copy_ordinary_script", None)
+            if callable(ordinary_fn):
+                ordinary_fn()
+            else:
+                MisoraApp.on_copy_ordinary_script(self)
+            return
+
+        doc = _safe_host_attr(self, "current_doc", None)
+        if not doc:
+            self.show_toast("No story document loaded")
+            return
+
+        flush_qe = _safe_host_attr(self, "_flush_quick_edit_session", None)
+        if callable(flush_qe):
+            flush_qe()
+        commit_edit = _safe_host_attr(self, "_commit_widget_edit", None)
+        if callable(commit_edit):
+            commit_edit()
+
+        ai_panel = _safe_host_attr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None and callable(getattr(ai_panel, "flush_edits", None)):
+            ai_panel.flush_edits(save=True)
+
+        if _safe_host_attr(self, "_raw_edit_mode", False):
+            messagebox.showwarning(
+                "Raw Commands Edit Active",
+                "Apply or cancel pending Raw Commands edits before Glossary Copy.",
+                parent=self,
+            )
+            return
+
+        if not getattr(doc, "boxes", None):
+            if callable(getattr(doc, "has_metadata", None)) and doc.has_metadata():
+                if messagebox.askyesno(
+                    "Metadata Only",
+                    "This story has Box 0 metadata only and no eligible dialogue boxes for Glossary masking.\n\n"
+                    "Copy ordinary unmasked CSIF instead?",
+                    parent=self,
+                ):
+                    ordinary_fn = _safe_host_attr(self, "on_copy_ordinary_script", None)
+                    if callable(ordinary_fn):
+                        ordinary_fn()
+                    else:
+                        MisoraApp.on_copy_ordinary_script(self)
+            else:
+                self.show_toast("No story document loaded")
+            return
+
+        store = self._get_glossary_store()
+        if store is None:
+            store = GlossarySessionStore()
+            self._glossary_store = store
+
+        cfg = self._get_glossary_config()
+        try:
+            catalogue = load_glossary_file(
+                cfg.glossary_path,
+                cached_catalogue=store.last_catalogue,
+            )
+        except Exception as exc:
+            self._glossary_last_load_status = "unavailable"
+            self._glossary_last_error = str(exc)
+            self._refresh_glossary_ui_surfaces()
+            self.logger.error("Glossary", f"External glossary unavailable: {exc}")
+            messagebox.showerror(
+                "Glossary Unavailable",
+                f"Could not load external glossary.json:\n\n{exc}\n\n"
+                "Any existing active glossary session remains preserved.",
+                parent=self,
+            )
+            return
+
+        store.set_last_catalogue(catalogue)
+        self._glossary_last_load_status = "ready"
+        self._glossary_last_error = ""
+        self._refresh_glossary_ui_surfaces()
+
+        # Quick pre-check for zero eligible targets so users get the ordinary-copy fallback prompt
+        locked_indices: Set[int] = set()
+        excluded_locked = 0
+        excluded_continuation = 0
+        has_eligible = False
+
+        for idx, box in enumerate(doc.boxes):
+            segs = getattr(box, "segs", ()) or ()
+            if self.is_box_locked(idx):
+                locked_indices.add(idx)
+                excluded_locked += 1
+                continue
+            if any(is_continuation_record(s.record) for s in segs if getattr(s, "record", None) is not None):
+                excluded_continuation += 1
+                continue
+            has_eligible = True
+
+        excluded_summary = (
+            f"Excluded: {excluded_locked} locked, {excluded_continuation} continuation."
+        )
+        if not has_eligible:
+            if messagebox.askyesno(
+                "No Eligible Glossary Targets",
+                f"No eligible unlocked dialogue boxes were found.\n{excluded_summary}\n\n"
+                "Copy ordinary unmasked CSIF instead?",
+                parent=self,
+            ):
+                ordinary_fn = _safe_host_attr(self, "on_copy_ordinary_script", None)
+                if callable(ordinary_fn):
+                    ordinary_fn()
+                else:
+                    MisoraApp.on_copy_ordinary_script(self)
+            return
+
+        if ai_panel is not None and callable(getattr(ai_panel, "get_current_prompt_text", None)):
+            header_text = ai_panel.get_current_prompt_text()
+        else:
+            header_text = get_active_preset_text(_safe_host_attr(self, "_ai_prompt_presets", None))
+
+        try:
+            if not _safe_host_attr(self, "_active_doc_lifetime_id", ""):
+                self._active_doc_lifetime_id = self._new_doc_lifetime_id()
+                cur_fp = _safe_host_attr(self, "current_file_path", None)
+                open_docs = _safe_host_attr(self, "open_documents", None)
+                if cur_fp and isinstance(open_docs, dict):
+                    find_key = _safe_host_attr(self, "_find_open_doc_key", None)
+                    ok_key = find_key(cur_fp) if callable(find_key) else None
+                    if ok_key and ok_key in open_docs and isinstance(open_docs[ok_key], dict):
+                        open_docs[ok_key]["glossary_lifetime_id"] = self._active_doc_lifetime_id
+
+            doc_lifetime_id = self._active_doc_lifetime_id
+            plan = prepare_story_glossary_export(
+                doc,
+                catalogue,
+                document_lifetime_id=doc_lifetime_id,
+                configuration_epoch=store.configuration_epoch,
+                locked_indices=locked_indices,
+                allow_multisegment=True,
+                header_text=header_text,
+            )
+            gen = plan.generation
+            micro = plan.prompt_result
+            export_targets = gen.exported_targets
+            # Check aggregate session payload budget BEFORE clipboard publication
+            projected = store.total_retained_bytes(
+                replacing_doc_id=doc_lifetime_id,
+                candidate_generation=gen,
+            )
+            if projected > store._max_payload_bytes:
+                raise GlossaryError(
+                    f"Session payload budget exceeded ({projected} > {store._max_payload_bytes} bytes)."
+                )
+        except Exception as exc:
+            self.logger.error("Glossary", f"Glossary export aborted: {exc}")
+            messagebox.showerror("Glossary Copy Failed", f"Cannot export Glossary prompt:\n\n{exc}", parent=self)
+            return
+
+        full_payload = plan.full_payload
+
+        # Publish to clipboard: require explicit Boolean True (never mocked None)
+        clip_res = self.safe_clipboard_set(full_payload)
+        if clip_res is not True:
+            self.show_toast("Failed to copy Glossary prompt to clipboard", is_error=True)
+            set_status_fn = _safe_host_attr(self, "set_status", None)
+            if callable(set_status_fn):
+                set_status_fn("Glossary Copy failed (OS clipboard did not confirm publication); retry.", is_error=True)
+            return
+
+        # Test hook for post-clipboard publication drift injection
+        hook = _safe_host_attr(self, "_glossary_test_hook", None)
+        if callable(hook):
+            hook("after_clipboard_set", gen)
+
+        # Post-publication revalidation after safe_clipboard_set()'s update_idletasks()
+        reval_ok = (
+            not _safe_host_attr(self, "_destroyed", False)
+            and self._is_glossary_armed()
+            and store.configuration_epoch == gen.configuration_epoch
+            and _safe_host_attr(self, "current_doc", None) is doc
+            and _safe_host_attr(self, "_active_doc_lifetime_id", "") == doc_lifetime_id
+        )
+        if reval_ok:
+            live_snaps = self._build_live_glossary_snapshots(doc)
+            for tgt in gen.exported_targets:
+                live = live_snaps.get(tgt.primary_record_uid)
+                if (
+                    live is None
+                    or live.sparse_address != tgt.sparse_address
+                    or live.is_locked
+                    or live.is_continuation
+                    or live.current_kind != tgt.kind
+                    or live.current_speaker != tgt.original_speaker
+                    or live.segment_signature != tgt.segment_signature
+                    or compute_text_sha256(live.current_clean_text) != tgt.source_sha256
+                ):
+                    reval_ok = False
+                    break
+        if not reval_ok:
+            self.show_toast("Glossary Copy invalidated during clipboard publication; please retry.", is_error=True)
+            set_status_fn = _safe_host_attr(self, "set_status", None)
+            if callable(set_status_fn):
+                set_status_fn("Glossary Copy aborted: document or config changed during clipboard write.", is_error=True)
+            return
+
+        try:
+            store.publish_generation(gen)
+        except Exception as exc:
+            messagebox.showerror("Glossary Session Error", f"Could not publish glossary session:\n{exc}", parent=self)
+            return
+
+        omitted_total = micro.omitted_hints + micro.omitted_voices + micro.omitted_cast
+        omit_note = f", omitted {omitted_total} optional item(s)" if omitted_total else ""
+        brief_note = f"voices={micro.included_voices}, cast={micro.included_cast}, hints={micro.included_hints}"
+        ms_note = (
+            f", {plan.multisegment_count} multi-seg ({MULTISEGMENT_POLICY_FLAT_FIRST}: text placed in first nonblank segment)"
+            if plan.multisegment_count
+            else ""
+        )
+        msg = f"Copied Glossary prompt ({len(export_targets)} box(es), {brief_note}{ms_note}, {excluded_summary}{omit_note})"
+        self.show_toast(f"📋 {msg}")
+        lbl_status = _safe_host_attr(self, "lbl_status", None)
+        if lbl_status is not None:
+            lbl_status.config(text=msg)
+
+    def on_paste_ordinary_script(self, confirm: bool = True) -> None:
+        """Explicitly paste an ordinary CSIF/text script from clipboard."""
+        self._flush_quick_edit_session()
+        if not self.current_doc or not self.current_doc.boxes:
+            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
+            return
+        clip = self.safe_clipboard_get()
+        if not clip.strip():
+            messagebox.showwarning("Clipboard Empty", "Clipboard does not contain any readable text.")
+            return
+        if self._is_glossary_armed() and has_glossary_envelope(clip):
+            if messagebox.askyesno(
+                "Glossary Response Detected",
+                "The clipboard contains a GLOSS-SESSION glossary response envelope.\n\n"
+                "Open in Glossary Response Review instead?",
+                parent=self,
+            ):
+                self.on_paste_glossary_response(script_text=clip, source_label="Clipboard", confirm=confirm)
+            return
+        self._show_paste_preview_and_apply(
+            clip,
+            source_label="Ordinary Clipboard Paste",
+            confirm=confirm,
+            _force_ordinary=True,
+        )
+
+    def on_paste_glossary_response(
+        self,
+        script_text: Optional[str] = None,
+        *,
+        source_label: str = "Glossary Clipboard",
+        confirm: bool = True,
+        auto_word_wrap: bool = False,
+    ) -> bool:
+        """Validate, review, and atomically apply a Glossary v3 sparse response (DL-04/DL-07)."""
+        if not self._is_glossary_armed():
+            messagebox.showwarning(
+                "Glossary Disabled",
+                "Enable Canonical Glossary v3 in Options -> MTL & XUAT Settings first.",
+                parent=self,
+            )
+            return False
+
+        self._flush_quick_edit_session()
+        commit_edit = _safe_host_attr(self, "_commit_widget_edit", None)
+        if callable(commit_edit):
+            commit_edit()
+
+        if not self.current_doc or not self.current_doc.boxes:
+            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
+            return False
+
+        if _safe_host_attr(self, "_raw_edit_mode", False):
+            messagebox.showwarning(
+                "Raw Commands Edit Active",
+                "Apply or cancel pending Raw Commands edits before applying a Glossary response.",
+                parent=self,
+            )
+            return False
+
+        if script_text is None:
+            script_text = self.safe_clipboard_get()
+        if not script_text or not script_text.strip():
+            messagebox.showwarning("Clipboard Empty", "No glossary response text provided.", parent=self)
+            return False
+
+        store = self._get_glossary_store()
+        lt_id = _safe_host_attr(self, "_active_doc_lifetime_id", "")
+        gen = store.get_generation(lt_id) if (store is not None and lt_id) else None
+        config_epoch = store.configuration_epoch if store is not None else 0
+
+        def _make_wrap_fn(enabled: bool):
+            if not enabled:
+                return None
+            measure_fn, safe_w = self._get_word_wrap_params()
+            return lambda txt: wrap_text(txt, measure_fn, safe_w, reflow_existing_breaks=False).wrapped_text
+
+        def _run_verify(wrap_enabled: bool):
+            snaps = self._build_live_glossary_snapshots(self.current_doc)
+            return verify_and_restore_response(
+                script_text,
+                generation=gen,
+                active_document_lifetime_id=lt_id,
+                active_configuration_epoch=config_epoch,
+                live_targets_by_uid=snaps,
+                live_box_count=len(self.current_doc.boxes),
+                wrap_fn=_make_wrap_fn(wrap_enabled),
+            )
+
+        vres = _run_verify(bool(auto_word_wrap))
+        if not vres.ok:
+            err_msg = "\n".join(vres.hard_errors[:12])
+            if len(vres.hard_errors) > 12:
+                err_msg += f"\n...and {len(vres.hard_errors) - 12} more error(s)."
+            logger = _safe_host_attr(self, "logger", None)
+            if logger is not None:
+                logger.warning("Glossary", f"Glossary response rejected: {err_msg}")
+            set_status_fn = _safe_host_attr(self, "set_status", None)
+            if callable(set_status_fn):
+                set_status_fn("Glossary response rejected (hard validation failure).", is_error=True)
+            messagebox.showerror("Glossary Response Rejected", err_msg, parent=self)
+            return False
+
+        # Soft flags ALWAYS require affirmative review even when confirm=False or headless
+        if confirm or vres.requires_review:
+            if messagebox.askyesno.__module__ != "tkinter.messagebox" or _safe_host_attr(self, "_test_bypass_dialogs", False):
+                summary_parts = [
+                    f"Changed: {len(vres.changed_candidates)}, No-op (kept): {len(vres.noop_candidates)}"
+                ]
+                if vres.soft_flags:
+                    summary_parts.append("Review flags:\n" + "\n".join(f"- {s}" for s in vres.soft_flags[:6]))
+                if vres.avoid_warnings:
+                    summary_parts.append("Advisories:\n" + "\n".join(f"- {w}" for w in vres.avoid_warnings[:6]))
+                summary_parts.append("Apply verified glossary response?")
+                if not messagebox.askyesno("Glossary Response Review", "\n\n".join(summary_parts), parent=self):
+                    return False
+            else:
+                dlg = GlossaryResponsePreviewDialog(
+                    self,
+                    vres,
+                    source_label=source_label,
+                    auto_word_wrap=auto_word_wrap,
+                    reverify_fn=_run_verify,
+                )
+                self.wait_window(dlg)
+                if not dlg.confirmed:
+                    return False
+                vres = dlg.verification
+                auto_word_wrap = dlg.auto_word_wrap
+
+        # Step 12: Repeat live-state verification immediately before commit
+        store = self._get_glossary_store()
+        lt_id = _safe_host_attr(self, "_active_doc_lifetime_id", "")
+        gen = store.get_generation(lt_id) if (store is not None and lt_id) else None
+        config_epoch = store.configuration_epoch if store is not None else 0
+        vres = _run_verify(bool(auto_word_wrap))
+        if not vres.ok:
+            err_msg = "\n".join(vres.hard_errors[:12])
+            messagebox.showerror("Glossary Response Rejected (Pre-Commit)", err_msg, parent=self)
+            return False
+
+        if not vres.changed_candidates:
+            msg = f"Glossary response verified with {len(vres.noop_candidates)} unchanged box(es); no Undo entry created."
+            self.show_toast(msg)
+            set_status_fn = _safe_host_attr(self, "set_status", None)
+            if callable(set_status_fn):
+                set_status_fn(msg)
+            return False
+
+        return self._apply_glossary_candidates_atomically(vres, gen)
+

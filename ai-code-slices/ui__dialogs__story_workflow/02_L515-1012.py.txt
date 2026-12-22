@@ -1,0 +1,498 @@
+    def _on_save_paths(self) -> None:
+        cfg = self._current_form_config()
+        self._app._story_workflow_config = dict(cfg)
+        saver = getattr(self._app, "_save_user_prefs", None)
+        ok = False
+        if callable(saver):
+            try:
+                ok = bool(saver(silent=True))
+            except TypeError:
+                ok = bool(saver())
+            except Exception as exc:
+                messagebox.showerror("Save Failed", f"Could not save misora_config.json:\n{exc}", parent=self)
+                return
+        self._update_env_note()
+        if ok:
+            self._set_output("Saved story workflow paths to local misora_config.json.")
+            self.var_busy.set("Paths saved")
+        else:
+            self._set_output("Updated story workflow paths for this session (config save did not succeed).")
+
+    def _on_clear_saved_paths(self) -> None:
+        for var in self._path_vars.values():
+            var.set("")
+        self._app._story_workflow_config = {}
+        saver = getattr(self._app, "_save_user_prefs", None)
+        if callable(saver):
+            try:
+                saver(silent=True)
+            except Exception:
+                pass
+        self._update_env_note()
+        self._set_output("Cleared saved paths. Falling back to MISORA_* environment variables.")
+
+    def _browse_path(self, key: str, kind: str) -> None:
+        var = self._path_vars[key]
+        current = var.get().strip()
+        initial_dir = current if current and os.path.isdir(current) else (
+            os.path.dirname(current) if current and os.path.exists(os.path.dirname(current)) else ""
+        )
+        if kind == "dir":
+            chosen = filedialog.askdirectory(
+                parent=self,
+                title=f"Select {key}",
+                initialdir=initial_dir or None,
+            )
+        else:
+            chosen = filedialog.askopenfilename(
+                parent=self,
+                title=f"Select {key}",
+                initialdir=initial_dir or None,
+            )
+        if chosen:
+            var.set(chosen)
+            self._update_env_note()
+
+    # ------------------------------------------------------------------
+    # UI construction
+    # ------------------------------------------------------------------
+    def _build_ui(self) -> None:
+        p = self._palette
+
+        # Header
+        hdr = tk.Frame(
+            self,
+            bg=p["bg_panel"],
+            padx=12,
+            pady=8,
+            highlightthickness=1,
+            highlightbackground=p["border"],
+        )
+        hdr.pack(fill="x", padx=10, pady=(10, 6))
+        self._header_frame = hdr
+
+        top_row = tk.Frame(hdr, bg=p["bg_panel"])
+        top_row.pack(fill="x")
+        tk.Label(
+            top_row,
+            text="Story Translation Workflow",
+            bg=p["bg_panel"],
+            fg=p["accent"],
+            font=("Segoe UI", 12, "bold"),
+            anchor="w",
+        ).pack(side="left")
+
+        tk.Label(
+            top_row,
+            textvariable=self.var_busy,
+            bg=p["bg_panel"],
+            fg=p["fg_muted"],
+            font=("Segoe UI", 9, "bold"),
+            anchor="e",
+        ).pack(side="right", padx=(8, 0))
+
+        self._btn_toggle_paths = tk.Button(
+            top_row,
+            text="Paths ▸",
+            command=self._toggle_paths_panel,
+            bg=p["btn_bg"],
+            fg=p["btn_fg"],
+            activebackground=p["btn_active"],
+            activeforeground=p["btn_fg"],
+            relief="flat",
+            padx=10,
+            pady=2,
+            font=("Segoe UI", 9),
+            cursor="hand2",
+        )
+        self._btn_toggle_paths.pack(side="right", padx=(8, 8))
+
+        tk.Label(
+            hdr,
+            textvariable=self.var_manifest_label,
+            bg=p["bg_panel"],
+            fg=p["fg_muted"],
+            font=("Segoe UI", 8),
+            anchor="w",
+        ).pack(fill="x", pady=(2, 0))
+
+        # Collapsible Paths panel
+        self._paths_frame = tk.Frame(
+            self,
+            bg=p["bg_panel"],
+            padx=12,
+            pady=8,
+            highlightthickness=1,
+            highlightbackground=p["border"],
+        )
+        self._paths_frame.columnconfigure(1, weight=1)
+        self._paths_frame.columnconfigure(4, weight=1)
+        for idx, (key, label, kind) in enumerate(_PATH_FIELDS):
+            row = idx // 2
+            col_base = (idx % 2) * 3
+            tk.Label(
+                self._paths_frame,
+                text=f"{label}:",
+                bg=p["bg_panel"],
+                fg=p["fg_panel"],
+                font=("Segoe UI", 8, "bold"),
+                anchor="w",
+            ).grid(row=row, column=col_base, sticky="w", padx=(0 if col_base == 0 else 12, 4), pady=2)
+
+            ent = tk.Entry(
+                self._paths_frame,
+                textvariable=self._path_vars[key],
+                bg=p["bg_editor"],
+                fg=p["fg_editor"],
+                insertbackground=p["fg_editor"],
+                relief="solid",
+                bd=1,
+                font=("Consolas", 8),
+            )
+            ent.grid(row=row, column=col_base + 1, sticky="ew", pady=2)
+            ent.bind("<FocusOut>", lambda _e=None: self._update_env_note())
+
+            if kind in ("dir", "file"):
+                b = tk.Button(
+                    self._paths_frame,
+                    text="…",
+                    width=3,
+                    command=lambda k=key, kd=kind: self._browse_path(k, kd),
+                    bg=p["btn_bg"],
+                    fg=p["btn_fg"],
+                    activebackground=p["btn_active"],
+                    activeforeground=p["btn_fg"],
+                    relief="flat",
+                    cursor="hand2",
+                )
+                b.grid(row=row, column=col_base + 2, padx=(3, 0), pady=2)
+
+        path_footer = tk.Frame(self._paths_frame, bg=p["bg_panel"])
+        path_footer.grid(row=3, column=0, columnspan=6, sticky="ew", pady=(6, 0))
+        tk.Label(
+            path_footer,
+            textvariable=self.var_env_note,
+            bg=p["bg_panel"],
+            fg=p["fg_muted"],
+            font=("Segoe UI", 8),
+            anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+        btn_clear_paths = tk.Button(
+            path_footer,
+            text="Clear Saved",
+            command=self._on_clear_saved_paths,
+            bg=p["btn_bg"],
+            fg=p["btn_fg"],
+            activebackground=p["btn_active"],
+            activeforeground=p["btn_fg"],
+            relief="flat",
+            padx=8,
+            pady=2,
+            font=("Segoe UI", 8),
+            cursor="hand2",
+        )
+        btn_clear_paths.pack(side="right", padx=(6, 0))
+        btn_save_paths = tk.Button(
+            path_footer,
+            text="Save Paths",
+            command=self._on_save_paths,
+            bg=p["primary_bg"],
+            fg=p["primary_fg"],
+            activebackground=p["primary_active"],
+            activeforeground=p["primary_fg"],
+            relief="flat",
+            padx=10,
+            pady=2,
+            font=("Segoe UI", 8, "bold"),
+            cursor="hand2",
+        )
+        btn_save_paths.pack(side="right")
+
+        # Summary + Filters bar
+        filt = tk.Frame(self, bg=p["bg_panel"], padx=10, pady=6, highlightthickness=1, highlightbackground=p["border"])
+        filt.pack(fill="x", padx=10, pady=(0, 6))
+
+        tk.Label(
+            filt,
+            textvariable=self.var_summary,
+            bg=p["bg_panel"],
+            fg=p["fg_panel"],
+            font=("Segoe UI", 8),
+            anchor="w",
+            justify="left",
+        ).pack(fill="x", pady=(0, 4))
+
+        frow = tk.Frame(filt, bg=p["bg_panel"])
+        frow.pack(fill="x")
+
+        tk.Label(frow, text="Status:", bg=p["bg_panel"], fg=p["fg_muted"], font=("Segoe UI", 8)).pack(side="left")
+        cb_status = ttk.Combobox(
+            frow,
+            textvariable=self.var_status_filter,
+            values=_STATUS_FILTER_OPTIONS,
+            state="readonly",
+            width=22,
+        )
+        cb_status.pack(side="left", padx=(4, 10))
+        cb_status.bind("<<ComboboxSelected>>", lambda _e=None: self._apply_filters())
+
+        tk.Label(frow, text="Origin:", bg=p["bg_panel"], fg=p["fg_muted"], font=("Segoe UI", 8)).pack(side="left")
+        cb_origin = ttk.Combobox(
+            frow,
+            textvariable=self.var_origin_filter,
+            values=_ORIGIN_FILTER_OPTIONS,
+            state="readonly",
+            width=10,
+        )
+        cb_origin.pack(side="left", padx=(4, 10))
+        cb_origin.bind("<<ComboboxSelected>>", lambda _e=None: self._apply_filters())
+
+        tk.Label(frow, text="ID / Filter:", bg=p["bg_panel"], fg=p["fg_muted"], font=("Segoe UI", 8)).pack(side="left")
+        ent_search = tk.Entry(
+            frow,
+            textvariable=self.var_search,
+            bg=p["bg_editor"],
+            fg=p["fg_editor"],
+            insertbackground=p["fg_editor"],
+            relief="solid",
+            bd=1,
+            width=18,
+            font=("Consolas", 9),
+        )
+        ent_search.pack(side="left", padx=(4, 10))
+        ent_search.bind("<KeyRelease>", lambda _e=None: self._apply_filters())
+
+        btn_refresh = tk.Button(
+            frow,
+            text="Refresh",
+            command=self._on_refresh,
+            bg=p["btn_bg"],
+            fg=p["btn_fg"],
+            activebackground=p["btn_active"],
+            activeforeground=p["btn_fg"],
+            relief="flat",
+            padx=12,
+            pady=3,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        btn_refresh.pack(side="right")
+        self._action_widgets.append(btn_refresh)
+
+        # Single Treeview table
+        table_wrap = tk.Frame(self, bg=p["bg_panel"], highlightthickness=1, highlightbackground=p["border"])
+        table_wrap.pack(fill="both", expand=True, padx=10, pady=(0, 6))
+
+        style = ttk.Style(self)
+        try:
+            style.configure(
+                "StoryWorkflow.Treeview",
+                background=p["bg_editor"],
+                fieldbackground=p["bg_editor"],
+                foreground=p["fg_editor"],
+                rowheight=22,
+            )
+            style.configure(
+                "StoryWorkflow.Treeview.Heading",
+                background=p["bg_panel"],
+                foreground=p["fg_panel"],
+                font=("Segoe UI", 9, "bold"),
+            )
+        except Exception:
+            pass
+
+        self.tree = ttk.Treeview(
+            table_wrap,
+            columns=("id", "status", "origin", "detail"),
+            show="headings",
+            selectmode="extended",
+            style="StoryWorkflow.Treeview",
+        )
+        self.tree.heading("id", text="ID", anchor="w")
+        self.tree.heading("status", text="Status", anchor="w")
+        self.tree.heading("origin", text="Origin", anchor="w")
+        self.tree.heading("detail", text="CDN / Parts or issue", anchor="w")
+
+        self.tree.column("id", width=95, minwidth=80, stretch=False, anchor="w")
+        self.tree.column("status", width=190, minwidth=130, stretch=False, anchor="w")
+        self.tree.column("origin", width=90, minwidth=70, stretch=False, anchor="w")
+        self.tree.column("detail", width=560, minwidth=240, stretch=True, anchor="w")
+
+        self.tree.tag_configure("global", foreground=p["muted_row_fg"])
+        self.tree.tag_configure("installed", background=p["ok_bg"], foreground=p["ok_fg"])
+        self.tree.tag_configure("ready", background=p["ready_bg"], foreground=p["ready_fg"])
+        self.tree.tag_configure("queued", background=p["queued_bg"], foreground=p["queued_fg"])
+        self.tree.tag_configure("broken", background=p["err_bg"], foreground=p["err_fg"])
+        self.tree.tag_configure("issue", background=p["warn_bg"], foreground=p["warn_fg"])
+        self.tree.tag_configure("missing", foreground=p["muted_row_fg"])
+
+        ysb = ttk.Scrollbar(table_wrap, orient="vertical", command=self.tree.yview)
+        xsb = ttk.Scrollbar(table_wrap, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=ysb.set, xscrollcommand=xsb.set)
+        ysb.pack(side="right", fill="y")
+        xsb.pack(side="bottom", fill="x")
+        self.tree.pack(side="left", fill="both", expand=True)
+
+        # Action Bar
+        actions = tk.Frame(self, bg=p["bg_panel"], padx=10, pady=8, highlightthickness=1, highlightbackground=p["border"])
+        actions.pack(fill="x", padx=10, pady=(0, 6))
+
+        send_grp = tk.Frame(actions, bg=p["bg_panel"])
+        send_grp.pack(side="left")
+        tk.Label(send_grp, text="Send via:", bg=p["bg_panel"], fg=p["fg_muted"], font=("Segoe UI", 9)).pack(side="left")
+        cb_send = ttk.Combobox(
+            send_grp,
+            textvariable=self.var_send_route,
+            values=[lbl for lbl, _ in _SEND_ROUTE_LABELS],
+            state="readonly",
+            width=18,
+        )
+        cb_send.pack(side="left", padx=(4, 6))
+        btn_send = tk.Button(
+            send_grp,
+            text="Send Selected",
+            command=self._on_send,
+            bg=p["primary_bg"],
+            fg=p["primary_fg"],
+            activebackground=p["primary_active"],
+            activeforeground=p["primary_fg"],
+            relief="flat",
+            padx=12,
+            pady=4,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        btn_send.pack(side="left")
+        self._action_widgets.extend([cb_send, btn_send])
+
+        inst_grp = tk.Frame(actions, bg=p["bg_panel"])
+        inst_grp.pack(side="right")
+        tk.Label(inst_grp, text="Install from:", bg=p["bg_panel"], fg=p["fg_muted"], font=("Segoe UI", 9)).pack(side="left")
+        cb_inst = ttk.Combobox(
+            inst_grp,
+            textvariable=self.var_install_route,
+            values=[lbl for lbl, _ in _INSTALL_ROUTE_LABELS],
+            state="readonly",
+            width=18,
+        )
+        cb_inst.pack(side="left", padx=(4, 6))
+        btn_install = tk.Button(
+            inst_grp,
+            text="Verify & Install",
+            command=self._on_install,
+            bg=p["btn_bg"],
+            fg=p["btn_fg"],
+            activebackground=p["btn_active"],
+            activeforeground=p["btn_fg"],
+            relief="flat",
+            padx=12,
+            pady=4,
+            font=("Segoe UI", 9, "bold"),
+            cursor="hand2",
+        )
+        btn_install.pack(side="left")
+        self._action_widgets.extend([cb_inst, btn_install])
+
+        # Output / Worker instructions
+        out_hdr = tk.Frame(self, bg=p["bg_main"])
+        out_hdr.pack(fill="x", padx=10)
+        tk.Label(
+            out_hdr,
+            text="Worker Instructions / Output",
+            bg=p["bg_main"],
+            fg=p["fg_muted"],
+            font=("Segoe UI", 8, "bold"),
+            anchor="w",
+        ).pack(side="left")
+        tk.Button(
+            out_hdr,
+            text="Copy Instructions",
+            command=self._on_copy_output,
+            bg=p["btn_bg"],
+            fg=p["btn_fg"],
+            activebackground=p["btn_active"],
+            activeforeground=p["btn_fg"],
+            relief="flat",
+            padx=8,
+            pady=1,
+            font=("Segoe UI", 8),
+            cursor="hand2",
+        ).pack(side="right", pady=(0, 2))
+
+        out_wrap = tk.Frame(self, bg=p["bg_panel"], highlightthickness=1, highlightbackground=p["border"])
+        out_wrap.pack(fill="x", padx=10, pady=(2, 10))
+        self._txt_output = tk.Text(
+            out_wrap,
+            height=7,
+            bg=p["bg_editor"],
+            fg=p["fg_editor"],
+            font=("Consolas", 8),
+            wrap="word",
+            bd=0,
+            padx=8,
+            pady=5,
+        )
+        out_sb = ttk.Scrollbar(out_wrap, orient="vertical", command=self._txt_output.yview)
+        self._txt_output.configure(yscrollcommand=out_sb.set)
+        out_sb.pack(side="right", fill="y")
+        self._txt_output.pack(side="left", fill="both", expand=True)
+        self._txt_output.configure(state="disabled")
+
+    def _toggle_paths_panel(self, force: Optional[bool] = None) -> None:
+        if self._paths_frame is None or self._btn_toggle_paths is None:
+            return
+        target = (not self._paths_visible) if force is None else bool(force)
+        if target == self._paths_visible:
+            return
+        self._paths_visible = target
+        if target:
+            if self._header_frame is not None:
+                self._paths_frame.pack(fill="x", padx=10, pady=(0, 6), after=self._header_frame)
+            else:
+                self._paths_frame.pack(fill="x", padx=10, pady=(0, 6))
+            self._btn_toggle_paths.configure(text="Paths ▾")
+        else:
+            self._paths_frame.pack_forget()
+            self._btn_toggle_paths.configure(text="Paths ▸")
+
+    def _set_output(self, text: str) -> None:
+        if self._txt_output is None or self._closed:
+            return
+        try:
+            self._txt_output.configure(state="normal")
+            self._txt_output.delete("1.0", "end")
+            self._txt_output.insert("1.0", text)
+            self._txt_output.configure(state="disabled")
+        except Exception:
+            pass
+
+    def _on_copy_output(self) -> None:
+        if self._txt_output is None or self._closed:
+            return
+        try:
+            text = self._txt_output.get("1.0", "end-1c")
+            if not text:
+                return
+            self.clipboard_clear()
+            self.clipboard_append(text)
+            self.var_busy.set("Copied instructions")
+        except Exception:
+            pass
+
+    def _set_busy(self, busy: bool, label: str = "") -> None:
+        self._busy = busy
+        for widget in self._action_widgets:
+            try:
+                if busy:
+                    widget.configure(state="disabled")
+                elif isinstance(widget, ttk.Combobox):
+                    widget.configure(state="readonly")
+                else:
+                    widget.configure(state="normal")
+            except Exception:
+                pass
+        if label:
+            self.var_busy.set(label)
+        elif not busy:
+            self.var_busy.set("Idle")
+

@@ -1,0 +1,436 @@
+def _build_prompt_zip(
+    prepared: list[tuple[str, tuple[_PartInfo, ...]]],
+    zip_path: Path,
+    *,
+    emit: bool = True,
+) -> tuple[Path, str]:
+    from .glossary_plugin.models import MAX_SESSION_PAYLOAD_BYTES
+
+    instructions_text = _zip_instructions(prepared)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        info = zipfile.ZipInfo("INSTRUCTIONS.txt", date_time=(2026, 1, 1, 0, 0, 0))
+        info.external_attr = 0o100644 << 16
+        zf.writestr(info, instructions_text.encode("utf-8"))
+        for sid, parts in prepared:
+            for part in parts:
+                raw, _ = read_bounded_bytes(
+                    part.prompt_path,
+                    max_bytes=MAX_SESSION_PAYLOAD_BYTES,
+                    label=f"prompt ({sid}/{part.tag})",
+                )
+                entry_name = f"{sid}/{part.tag}.prompt.md"
+                pinfo = zipfile.ZipInfo(entry_name, date_time=(2026, 1, 1, 0, 0, 0))
+                pinfo.external_attr = 0o100644 << 16
+                zf.writestr(pinfo, raw)
+    ensure_safe_directory(zip_path.parent)
+    write_bytes_atomic(zip_path, buf.getvalue(), overwrite=True)
+    clean_instructions = instructions_text.rstrip("\n")
+    if emit:
+        print(f"ZIP written: {zip_path}")
+        print(clean_instructions)
+    return zip_path, clean_instructions
+
+
+def _read_response_zip(
+    zip_path: Path,
+    expected: dict[str, tuple[str, int]],
+) -> dict[str, dict[int, bytes]]:
+    from .glossary_plugin.models import MAX_AGGREGATE_RESPONSE_BYTES
+
+    zip_abs = assert_no_reparse_in_path(os.path.abspath(zip_path), must_exist=True)
+    st = os.lstat(zip_abs)
+    if is_reparse_or_symlink(st) or not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"ZIP path is not a regular file: {zip_abs}")
+
+    allowed_dirs = {f"{sid}/" for sid, _ in expected.values()} | {
+        f"{sid}/responses/" for sid, _ in expected.values()
+    }
+    found: dict[str, dict[int, bytes]] = {}
+    seen: set[str] = set()
+    try:
+        with zipfile.ZipFile(zip_abs, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > _MAX_ZIP_ENTRIES:
+                raise ValueError(f"ZIP archive exceeds entry limit ({_MAX_ZIP_ENTRIES}): {zip_abs}")
+            for info in infos:
+                raw_name = getattr(info, "orig_filename", info.filename)
+                if not raw_name:
+                    raise ValueError(f"Empty ZIP entry name in {zip_abs}")
+                if info.flag_bits & 0x1:
+                    raise ValueError(f"Encrypted ZIP entry rejected: {raw_name}")
+                unix_mode = info.external_attr >> 16
+                file_type = stat.S_IFMT(unix_mode)
+                if file_type == stat.S_IFLNK:
+                    raise ValueError(f"Symlink ZIP entry rejected: {raw_name}")
+                if raw_name in seen:
+                    raise ValueError(f"Duplicate ZIP entry rejected: {raw_name}")
+                seen.add(raw_name)
+
+                if raw_name.endswith("/"):
+                    if file_type not in (0, stat.S_IFDIR):
+                        raise ValueError(f"Unsupported ZIP entry type rejected: {raw_name}")
+                    clean_dir = validate_safe_relative_path(raw_name[:-1], field_name="ZIP directory entry")
+                    if f"{clean_dir}/" not in allowed_dirs:
+                        raise ValueError(f"Unexpected ZIP directory rejected: {raw_name}")
+                    if info.file_size != 0:
+                        raise ValueError(f"Non-empty ZIP directory entry rejected: {raw_name}")
+                    with zf.open(info, "r") as fh:
+                        if fh.read(1):
+                            raise ValueError(f"Non-empty ZIP directory entry rejected: {raw_name}")
+                    continue
+
+                if file_type not in (0, stat.S_IFREG):
+                    raise ValueError(f"Unsupported ZIP entry type rejected: {raw_name}")
+                clean_name = validate_safe_relative_path(raw_name, field_name="ZIP entry")
+                if clean_name not in expected:
+                    raise ValueError(f"Unexpected ZIP entry rejected: {raw_name}")
+                if info.file_size > MAX_AGGREGATE_RESPONSE_BYTES:
+                    raise ValueError(
+                        f"ZIP entry {clean_name} ({info.file_size} bytes) exceeds "
+                        f"{MAX_AGGREGATE_RESPONSE_BYTES} byte limit"
+                    )
+                chunks: list[bytes] = []
+                total = 0
+                limit_plus_one = MAX_AGGREGATE_RESPONSE_BYTES + 1
+                with zf.open(info, "r") as fh:
+                    while total < limit_plus_one:
+                        chunk = fh.read(min(65536, limit_plus_one - total))
+                        if not chunk:
+                            break
+                        chunks.append(chunk)
+                        total += len(chunk)
+                if total > MAX_AGGREGATE_RESPONSE_BYTES:
+                    raise ValueError(
+                        f"ZIP entry {clean_name} exceeds {MAX_AGGREGATE_RESPONSE_BYTES} byte limit"
+                    )
+                sid, part_idx = expected[clean_name]
+                found.setdefault(sid, {})[part_idx] = b"".join(chunks)
+    except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, StoryBatchError, OSError) as exc:
+        raise ValueError(f"Invalid ZIP archive {zip_abs}: {exc}") from exc
+    return found
+
+
+def _git(web_dir: Path, *git_args: str, timeout: int = 30) -> str:
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(web_dir), *git_args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            env=env,
+        )
+    except FileNotFoundError as exc:
+        raise ValueError("git CLI is required for --via web but was not found on PATH") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"git {' '.join(git_args)} timed out after {timeout}s") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+        detail = re.sub(r"://[^/\s@]+@", "://<redacted>@", detail)
+        raise ValueError(f"git {' '.join(git_args)} failed: {detail}")
+    return proc.stdout
+
+
+def _infer_web_repo(remote_url: str) -> str | None:
+    url = remote_url.strip()
+    for pattern in (_GITHUB_HTTPS_REMOTE, _GITHUB_SSH_REMOTE):
+        if match := pattern.fullmatch(url):
+            return match[1]
+    return None
+
+
+def _validate_web_repo(
+    web_repo_dir: Path,
+    web_repo: str | None,
+    protected_roots: tuple[tuple[Path, str], ...],
+) -> tuple[Path, str]:
+    web_dir = assert_no_reparse_in_path(os.path.abspath(web_repo_dir), must_exist=True)
+    if not web_dir.is_dir():
+        raise ValueError(f"web-repo-dir is not a directory: {web_dir}")
+    for root, label in protected_roots:
+        if _paths_overlap_resolved(web_dir, root):
+            raise ValueError(f"web-repo-dir overlaps {label}")
+
+    toplevel = assert_no_reparse_in_path(
+        os.path.abspath(_git(web_dir, "rev-parse", "--show-toplevel").strip()),
+        must_exist=True,
+    )
+    if toplevel.resolve() != web_dir.resolve():
+        raise ValueError(f"web-repo-dir must be the git repository root ({toplevel}), not {web_dir}")
+    for root, label in protected_roots:
+        if _paths_overlap_resolved(toplevel, root):
+            raise ValueError(f"web-repo-dir git root overlaps {label}")
+
+    _git(web_dir, "rev-parse", "--verify", "HEAD")
+    branch = _git(web_dir, "symbolic-ref", "--short", "HEAD").strip()
+    if branch != "main":
+        raise ValueError(f"Web exchange repo must be checked out on branch 'main', got {branch!r}")
+    if _git(web_dir, "status", "--porcelain").strip():
+        raise ValueError(f"Web exchange repo has uncommitted changes: {web_dir}")
+    remote_url = _git(web_dir, "remote", "get-url", "origin").strip()
+    if not remote_url:
+        raise ValueError(f"Web exchange repo has no 'origin' remote: {web_dir}")
+
+    if web_repo:
+        slug = web_repo.strip()
+        if not _WEB_REPO_SLUG.fullmatch(slug):
+            raise ValueError(f"Invalid --web-repo slug (expected owner/repo): {slug!r}")
+    else:
+        slug = _infer_web_repo(remote_url) or "<configured-web-repo>"
+    return web_dir, slug
+
+
+def _sync_web_repo(web_dir: Path) -> None:
+    _git(web_dir, "fetch", "origin", "main", timeout=60)
+    _git(web_dir, "pull", "--ff-only", "origin", "main", timeout=60)
+
+
+def _publish_web_prompts(
+    web_dir: Path,
+    web_slug: str,
+    prepared: list[tuple[str, tuple[_PartInfo, ...]]],
+    *,
+    emit: bool = True,
+) -> tuple[str, str]:
+    from .glossary_plugin.models import MAX_SESSION_PAYLOAD_BYTES
+
+    _sync_web_repo(web_dir)
+    _git(web_dir, "push", "--dry-run", "origin", "main", timeout=60)
+
+    to_write: list[tuple[str, Path, bytes]] = []
+    for sid, parts in prepared:
+        for part in parts:
+            rel = f"{_WEB_PREFIX}/{sid}/{part.tag}.prompt.md"
+            dest = resolve_contained_path(web_dir, rel)
+            raw, _ = read_bounded_bytes(
+                part.prompt_path,
+                max_bytes=MAX_SESSION_PAYLOAD_BYTES,
+                label=f"prompt ({sid}/{part.tag})",
+            )
+            if dest.exists():
+                if not dest.is_file():
+                    raise ValueError(f"Remote prompt path is not a regular file: {rel}")
+                existing_raw, _ = read_bounded_bytes(
+                    dest,
+                    max_bytes=MAX_SESSION_PAYLOAD_BYTES,
+                    label=f"remote prompt ({rel})",
+                )
+                if existing_raw != raw:
+                    raise ValueError(f"Remote prompt already exists with different contents: {rel}")
+            else:
+                to_write.append((rel, dest, raw))
+
+    written_files: list[Path] = []
+    written_rels: list[str] = []
+    staged = False
+    try:
+        for rel, dest, raw in to_write:
+            write_bytes_atomic(dest, raw, overwrite=False)
+            written_files.append(dest)
+            written_rels.append(rel)
+        if written_rels:
+            _git(web_dir, "add", "--", *written_rels)
+            staged = True
+            summary_ids = ", ".join(sid for sid, _ in prepared)
+            _git(web_dir, "commit", "-m", f"Misora: publish prompts for {summary_ids}", "--", *written_rels)
+            staged = False
+    except Exception:
+        if staged and written_rels:
+            try:
+                _git(web_dir, "reset", "-q", "--", *written_rels)
+            except Exception:
+                pass
+        for path in reversed(written_files):
+            try:
+                if path.is_file():
+                    path.unlink()
+            except OSError:
+                pass
+            for parent in (path.parent, path.parent.parent):
+                if parent != web_dir:
+                    try:
+                        parent.rmdir()
+                    except OSError:
+                        pass
+        raise
+
+    ahead = int((_git(web_dir, "rev-list", "--count", "FETCH_HEAD..HEAD").strip() or "0"))
+    if written_rels or ahead > 0:
+        _git(web_dir, "push", "origin", "main", timeout=60)
+        summary = f"Web published {len(written_rels)} prompt file(s) to {web_slug} (branch main)"
+    else:
+        summary = f"Web prompts already published on {web_slug} (branch main)"
+
+    sids = " ".join(sid for sid, _ in prepared)
+    lines = [
+        f"Web Worker (GitHub MCP, repo {web_slug}, branch main): follow each prompt.",
+        "Commit ONLY the requested UTF-8 response files directly to main under Misora/<ID>/responses/.",
+        "Do not open PRs/branches or modify existing prompts or responses.",
+    ]
+    for sid, parts in prepared:
+        for part in parts:
+            remote_resp = resolve_contained_path(web_dir, f"{_WEB_PREFIX}/{sid}/responses/{part.tag}.response.txt")
+            action = "Keep" if (part.has_local_response or remote_resp.is_file()) else "Write"
+            lines.extend([
+                f"{sid} {part.tag} included/omitted: {part.coverage}",
+                f"Read  {_WEB_PREFIX}/{sid}/{part.tag}.prompt.md",
+                f"{action} {_WEB_PREFIX}/{sid}/responses/{part.tag}.response.txt",
+            ])
+    lines.append(f"After worker commits, run: story.bat install {sids} --via web")
+    instructions_text = "\n".join(lines)
+    if emit:
+        print(summary)
+        print(instructions_text)
+    return summary, instructions_text
+
+
+def _read_web_responses(
+    web_dir: Path,
+    sid: str,
+    bundle: StoryWorkpackManifest,
+) -> dict[int, bytes]:
+    from .glossary_plugin.models import MAX_AGGREGATE_RESPONSE_BYTES
+
+    resp_dir_rel = f"{_WEB_PREFIX}/{sid}/responses"
+    resp_dir = resolve_contained_path(web_dir, resp_dir_rel)
+    if not resp_dir.exists():
+        raise ValueError(f"No Web responses found at {resp_dir_rel}")
+    if not resp_dir.is_dir():
+        raise ValueError(f"Expected Web response directory at {resp_dir_rel}")
+
+    expected_files = {f"part_{part.part_index:03d}.response.txt": part.part_index for part in bundle.parts}
+    found: dict[int, bytes] = {}
+    for entry in sorted(resp_dir.iterdir(), key=lambda p: p.name):
+        st = os.lstat(entry)
+        if is_reparse_or_symlink(st):
+            raise ValueError(f"Symlink or reparse point rejected in Web responses: {resp_dir_rel}/{entry.name}")
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Unexpected non-regular entry in Web responses: {resp_dir_rel}/{entry.name}")
+        if entry.name not in expected_files:
+            raise ValueError(f"Unexpected file in Web responses: {resp_dir_rel}/{entry.name}")
+        part_idx = expected_files[entry.name]
+        raw, _ = read_bounded_bytes(
+            entry,
+            max_bytes=MAX_AGGREGATE_RESPONSE_BYTES,
+            label=f"web response ({sid}/{entry.name})",
+        )
+        found[part_idx] = raw
+    return found
+
+
+def _import_responses(
+    sid: str,
+    folder: Path,
+    bundle: StoryWorkpackManifest,
+    incoming: dict[int, bytes],
+    source_label: str,
+) -> None:
+    if not incoming:
+        raise ValueError(f"No response files for {sid} in {source_label}")
+    missing = [
+        f"responses/part_{part.part_index:03d}.response.txt"
+        for part in bundle.parts
+        if part.part_index not in incoming and not (folder / part.default_response_file).is_file()
+    ]
+    if missing:
+        raise ValueError(f"Incomplete {source_label} for {sid}: missing {', '.join(missing)}")
+    for part in bundle.parts:
+        if part.part_index in incoming:
+            dest = resolve_contained_path(folder, part.default_response_file)
+            write_bytes_atomic(dest, incoming[part.part_index], overwrite=True)
+
+
+def _all_dialogue_masked_unchanged(
+    folder: Path,
+    bundle: StoryWorkpackManifest,
+    expected_dialogue_count: int,
+) -> bool:
+    """Return True when every dialogue box still matches its pre-unmasking masked input."""
+    from .glossary_plugin.models import MAX_AGGREGATE_RESPONSE_BYTES
+    from .glossary_plugin.session import (
+        compute_text_sha256,
+        extract_glossary_envelope,
+        parse_canonical_sparse_csif_with_metadata,
+    )
+
+    total_targets = sum(len(part.box_targets) for part in bundle.parts)
+    if total_targets != expected_dialogue_count:
+        raise ValueError(
+            f"Dialogue target count mismatch between manifest ({total_targets}) "
+            f"and verification ({expected_dialogue_count})"
+        )
+    if total_targets == 0:
+        return False
+
+    for part in bundle.parts:
+        if not part.box_targets:
+            continue
+        part_tag = f"part_{part.part_index:03d}"
+        resp_path = resolve_contained_path(folder, part.default_response_file, must_exist=True)
+        resp_raw, _ = read_bounded_bytes(
+            resp_path,
+            max_bytes=MAX_AGGREGATE_RESPONSE_BYTES,
+            label=f"response ({part_tag})",
+        )
+        try:
+            resp_text = resp_raw.decode("utf-8", errors="strict")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{part_tag}: response file is not valid UTF-8: {exc}") from exc
+        nonce, csif_body = extract_glossary_envelope(resp_text)
+        if nonce != part.generation_nonce:
+            raise ValueError(f"{part_tag}: GLOSS-SESSION nonce changed during install")
+        parsed = parse_canonical_sparse_csif_with_metadata(
+            csif_body,
+            allow_metadata=bool(part.metadata_targets),
+            allow_metadata_only=False,
+            allowed_metadata_fields=[m.field for m in part.metadata_targets]
+            if part.metadata_targets
+            else None,
+        )
+        if [blk.sparse_address for blk in parsed.blocks] != [bt.sparse_address for bt in part.box_targets]:
+            raise ValueError(f"{part_tag}: response dialogue addresses changed during install")
+        for blk, bt in zip(parsed.blocks, part.box_targets):
+            if (
+                compute_text_sha256(blk.text) != bt.masked_sha256
+                and compute_text_sha256(blk.text.strip()) != bt.masked_sha256
+            ):
+                return False
+    return True
+
+
+def _validate_episode_ids(ids: Sequence[str]) -> list[str]:
+    unique: list[str] = []
+    seen: set[str] = set()
+    for raw_sid in ids:
+        sid = str(raw_sid).strip()
+        if not re.fullmatch(_ID, sid):
+            raise ValueError(f"Invalid seven-digit episode ID: {raw_sid!r}")
+        if sid not in seen:
+            seen.add(sid)
+            unique.append(sid)
+    if not unique:
+        raise ValueError("Select at least one seven-digit episode ID")
+    return unique
+
+
+def _validate_work_roots(paths: WorkflowPaths) -> tuple[Path, Path, Path, str]:
+    if paths.cdn_root is None:
+        raise ValueError("Set CDN Root (--cdn-root, MISORA_CDN_ROOT, or story.bat config)")
+    if paths.translation_root is None:
+        raise ValueError("Set Translation Root (--translation-root, MISORA_TRANSLATION_ROOT, or story.bat config)")
+    if paths.work_dir is None:
+        raise ValueError("Set Work Dir (--work-dir, MISORA_STORY_WORK_DIR, or story.bat config)")
+    clean_subdir = validate_output_subdir(paths.output_subdir)
+    cdn = Path(os.path.abspath(paths.cdn_root))
+    repo = Path(os.path.abspath(paths.translation_root))
+    work = assert_no_reparse_in_path(os.path.abspath(paths.work_dir))
+    for root, label in ((cdn, "cdn-root"), (repo, "translation-root")):
+        if _paths_overlap_resolved(work, root):
+            raise ValueError(f"work-dir overlaps {label}")
+    return cdn, repo, work, clean_subdir
+
+

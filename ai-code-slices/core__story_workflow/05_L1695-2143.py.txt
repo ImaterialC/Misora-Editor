@@ -1,0 +1,449 @@
+def _print_inventory(
+    inventory: Inventory,
+    paths: WorkflowPaths,
+    *,
+    show_all: bool = False,
+    summary_only: bool = False,
+    status_filter: str | None = None,
+    origin_filter: str | None = None,
+    search: str | None = None,
+    limit: int | None = None,
+) -> int:
+    print(f"Manifest: {inventory.manifest}")
+    if paths.cdn_root is not None:
+        print(f"CDN sources: {paths.cdn_root / 'a/storydata/assetbundle'}")
+    print(f"Install target: {_RESOURCES}/{inventory.output_subdir}/")
+    if inventory.work_dir is not None:
+        note = " (not created yet)" if not inventory.work_dir.exists() else ""
+        print(f"Work dir: {inventory.work_dir}{note}")
+    else:
+        print("Workpacks not checked. Set --work-dir to include queued and ready stories.", file=sys.stderr)
+
+    print(f"Total: {len(inventory.rows)}")
+    print(f"Local sources: {sum(row.source_available for row in inventory.rows)}")
+    counts = Counter((row.status, row.origin) for row in inventory.rows)
+    for (status, origin), count in sorted(counts.items()):
+        print(f"{status} [{origin}]: {count}")
+    if inventory.duplicate_count:
+        print(f"Duplicate installed IDs: {inventory.duplicate_count}")
+    if inventory.zero_byte_warnings:
+        print(f"Zero-byte bundle warnings: {len(inventory.zero_byte_warnings)}")
+
+    explicit_filter = show_all or status_filter or origin_filter or search or (limit is not None)
+    if summary_only and not explicit_filter:
+        return int(any(row.status == "Broken workpack" for row in inventory.rows))
+
+    if explicit_filter:
+        query = (search or "").strip().casefold()
+        sf = (status_filter or "").strip().casefold()
+        of = (origin_filter or "").strip().casefold()
+        filtered: list[Story] = []
+        for row in inventory.rows:
+            if sf and row.status.casefold() != sf:
+                continue
+            if of and row.origin.casefold() != of:
+                continue
+            if query and query not in row.story_id.casefold() and query not in row.detail.casefold():
+                continue
+            filtered.append(row)
+        shown = filtered if limit is None else filtered[: max(0, limit)]
+        print("ID\tStatus\tOrigin\tCDN\tPath / Parts / Issue")
+        for row in shown:
+            source = "present" if row.source_available else "missing"
+            print(row.story_id, row.status, row.origin, source, row.detail, sep="\t")
+        if len(shown) < len(filtered):
+            print(f"... showing {len(shown)} of {len(filtered)} matching row(s); pass --all or --limit <N>")
+    else:
+        # Compact actionable summary by default instead of dumping thousands of TSV rows.
+        actionable_groups = (
+            ("Ready to verify", [r for r in inventory.rows if r.status == "Ready to verify"]),
+            ("Queued", [r for r in inventory.rows if r.status == "Queued"]),
+            ("Broken workpack", [r for r in inventory.rows if r.status == "Broken workpack"]),
+            ("Duplicate installed", [r for r in inventory.rows if "(duplicates:" in r.detail]),
+            ("Zero-byte bundles", [r for r in inventory.rows if r.story_id in inventory.zero_byte_warnings]),
+        )
+        any_shown = False
+        for label, group in actionable_groups:
+            if not group:
+                continue
+            any_shown = True
+            print(f"\n{label} ({len(group)}):")
+            for row in group[:_DEFAULT_ACTIONABLE_LIMIT]:
+                extra = f" — {row.detail}" if row.detail else ""
+                print(f"  {row.story_id} [{row.origin}]{extra}")
+            if len(group) > _DEFAULT_ACTIONABLE_LIMIT:
+                print(f"  ... and {len(group) - _DEFAULT_ACTIONABLE_LIMIT} more")
+        if not any_shown:
+            print("\nTip: pass --all, --status Untranslated --limit 20, or --search <ID> to list rows.")
+
+    return int(any(row.status == "Broken workpack" for row in inventory.rows))
+
+
+def _resolve_config_path(explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit
+    env_cfg = (os.environ.get(_CONFIG_ENV_VAR) or "").strip()
+    if env_cfg:
+        return Path(env_cfg)
+    return _REPO_ROOT / DEFAULT_CONFIG_FILENAME
+
+
+def _load_effective_paths(
+    *,
+    config_path: Path,
+    no_config: bool,
+    cli_overrides: Mapping[str, Any] | None = None,
+) -> tuple[WorkflowPaths, dict[str, str]]:
+    if no_config:
+        return resolve_workflow_paths(
+            saved=None,
+            env=os.environ,
+            cli=cli_overrides,
+            raw_config=None,
+            repo_root=None,
+            allow_auto=False,
+        )
+    raw_cfg = load_misora_config(config_path)
+    return resolve_workflow_paths(
+        saved=raw_cfg.get("story_workflow"),
+        env=os.environ,
+        cli=cli_overrides,
+        raw_config=raw_cfg,
+        repo_root=_REPO_ROOT,
+        allow_auto=True,
+    )
+
+
+def _prompt_ids(prompt_label: str) -> list[str]:
+    raw = input(prompt_label).strip()
+    if not raw:
+        return []
+    return [tok for tok in re.split(r"[\s,]+", raw) if tok]
+
+
+def _run_launcher(config_path: Path) -> int:
+    """Lightweight interactive menu invoked when double-clicking story.bat."""
+    while True:
+        try:
+            paths, sources = _load_effective_paths(config_path=config_path, no_config=False)
+        except (OSError, ValueError) as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 1
+
+        print("\n" + "=" * 68)
+        print("  Misora Story Translation Workflow (Option B CLI)")
+        print("=" * 68)
+        print(f"  CDN         : {paths.cdn_root or '(unset)'} [{sources['cdn_root']}]")
+        print(f"  Translation : {paths.translation_root or '(unset)'} [{sources['translation_root']}]")
+        print(f"  Target      : {paths.output_subdir}/ [{sources['output_subdir']}]")
+        print(f"  Work Dir    : {paths.work_dir or '(unset)'} [{sources['work_dir']}]")
+        if paths.web_repo_dir is not None:
+            print(f"  Web Repo    : {paths.web_repo_dir} [{sources['web_repo_dir']}]")
+        if paths.cdn_root is not None and paths.translation_root is not None:
+            try:
+                inv = scan(
+                    paths.cdn_root,
+                    paths.translation_root,
+                    manifest=paths.manifest,
+                    work_dir=paths.work_dir,
+                    output_subdir=paths.output_subdir,
+                )
+                counts = Counter(r.status for r in inv.rows)
+                print(
+                    f"  Inventory   : {counts['Untranslated']} untranslated | "
+                    f"{counts['Queued']} queued | {counts['Ready to verify']} ready | "
+                    f"{counts['Installed']} installed"
+                )
+            except (OSError, ValueError) as exc:
+                print(f"  [!] Scan unavailable: {exc}")
+        print("-" * 68)
+        print("  1. Send story episode(s)    (local / zip / web)")
+        print("  2. Verify & Install         (local / zip / web)")
+        print("  3. Filter / List stories")
+        print("  4. Configure paths")
+        print("  0. Exit")
+        print("=" * 68)
+        try:
+            choice = input("Select [0-4]: ").strip()
+        except EOFError:
+            return 0
+
+        if choice == "0":
+            return 0
+        if choice == "1":
+            sids = _prompt_ids("Episode ID(s) (7 digits, space/comma separated): ")
+            if not sids:
+                continue
+            print("  1. Local Agent   2. ZIP   3. Web (GitHub MCP)   0. Cancel")
+            via = {"1": "local", "2": "zip", "3": "web"}.get(input("Route [1-3]: ").strip())
+            if not via:
+                continue
+            _emit_batch_outcome(send_stories(paths, sids, via=via))
+        elif choice == "2":
+            sids = _prompt_ids("Episode ID(s) (7 digits, space/comma separated): ")
+            if not sids:
+                continue
+            print("  1. Local   2. ZIP   3. Web (GitHub MCP)   0. Cancel")
+            r_choice = input("Source [1-3]: ").strip()
+            if r_choice == "1":
+                _emit_batch_outcome(install_stories(paths, sids, via=None))
+            elif r_choice == "2":
+                zip_str = input("Returned response ZIP path: ").strip().strip('"')
+                if zip_str:
+                    _emit_batch_outcome(install_stories(paths, sids, zip_path=Path(zip_str)))
+            elif r_choice == "3":
+                _emit_batch_outcome(install_stories(paths, sids, via="web"))
+        elif choice == "3":
+            if paths.cdn_root is None or paths.translation_root is None:
+                print("Configure CDN Root and Translation Root first (Option 4).")
+                continue
+            sf = input("Status filter (Enter=All, or Untranslated/Queued/Ready to verify/Installed): ").strip()
+            q = input("ID / path search (Enter=Any): ").strip()
+            lim_raw = input("Max rows [30]: ").strip()
+            limit = int(lim_raw) if lim_raw.isdigit() else 30
+            try:
+                inv = scan(
+                    paths.cdn_root,
+                    paths.translation_root,
+                    manifest=paths.manifest,
+                    work_dir=paths.work_dir,
+                    output_subdir=paths.output_subdir,
+                )
+                _print_inventory(inv, paths, status_filter=sf or None, search=q or None, limit=limit)
+            except (OSError, ValueError) as exc:
+                print(f"Cannot scan: {exc}", file=sys.stderr)
+        elif choice == "4":
+            print(_format_config_report(paths, sources, config_path))
+            print("\nLeave blank to keep current value:")
+            updates: dict[str, str | None] = {}
+            for key in ("cdn_root", "translation_root", "work_dir", "output_subdir", "web_repo_dir", "web_repo"):
+                entered = input(f"  {key}: ").strip().strip('"')
+                if entered:
+                    updates[key] = entered
+            if updates:
+                try:
+                    save_workflow_config(config_path, updates)
+                    print(f"Saved {len(updates)} setting(s) to {config_path}")
+                except (OSError, ValueError) as exc:
+                    print(f"Cannot save config: {exc}", file=sys.stderr)
+        else:
+            print("Invalid choice. Enter 0-4.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    parser = argparse.ArgumentParser(
+        description="Scan recursive RedirectedResources/, send via Local/ZIP/Web, verify & install, or configure paths."
+    )
+    parser.add_argument("command", choices=["scan", "send", "install", "config"], nargs="?", default="scan")
+    parser.add_argument("ids", nargs="*", metavar="ID", help="Seven-digit episode IDs in processing order")
+    parser.add_argument("--config", type=Path, help=f"Path to local config JSON (or set {_CONFIG_ENV_VAR})")
+    parser.add_argument(
+        "--no-config",
+        action="store_true",
+        help="Disable reading misora_config.json and filesystem auto-discovery",
+    )
+    parser.add_argument(
+        "--via",
+        choices=["local", "zip", "web"],
+        help="Worker route (required for send; local or web for install)",
+    )
+    parser.add_argument("--zip", type=Path, help="Returned response ZIP for install")
+    parser.add_argument("--zip-out", type=Path, help="Output .zip path for send --via zip")
+    parser.add_argument("--allow-unchanged", action="store_true", help="Approve unchanged dialogue after review")
+    parser.add_argument("--accept-soft-flag-codes", default="", help="Comma-separated reviewed codes")
+    parser.add_argument("--review-sha256", help="Option A review digest for these codes")
+    for flag, key, description in (
+        ("--cdn-root", "cdn_root", "CDN directory containing a/ and manifests/"),
+        ("--translation-root", "translation_root", "Translation repository containing src/"),
+        ("--manifest", "manifest", "Override the latest storydata2_assetmanifest"),
+        ("--work-dir", "work_dir", f"Workpack directory (default: {DEFAULT_WORK_DIR_NAME}/)"),
+        ("--web-repo-dir", "web_repo_dir", "Local git checkout of the private Web exchange repository"),
+    ):
+        env = STORY_WORKFLOW_ENV_VARS[key]
+        parser.add_argument(flag, type=Path, default=None, help=f"{description} (or set {env})")
+    parser.add_argument(
+        "--output-subdir",
+        default=None,
+        help=(
+            f"Install subfolder inside RedirectedResources/ (default: {DEFAULT_OUTPUT_SUBDIR}, "
+            f"or set {STORY_WORKFLOW_ENV_VARS['output_subdir']})"
+        ),
+    )
+    parser.add_argument(
+        "--web-repo",
+        default=None,
+        help=f"Optional owner/repo label for Web MCP instructions (or set {STORY_WORKFLOW_ENV_VARS['web_repo']})",
+    )
+    # Scan display & filter options
+    parser.add_argument("--summary", action="store_true", help="Only show totals")
+    parser.add_argument("--all", action="store_true", help="List all matching inventory rows as TSV")
+    parser.add_argument("--status", default=None, help="Filter scan rows by status")
+    parser.add_argument("--origin", default=None, help="Filter scan rows by origin")
+    parser.add_argument("--search", default=None, help="Filter scan rows by ID or path substring")
+    parser.add_argument("--limit", type=int, default=None, help="Limit printed scan TSV rows")
+    # Config subcommand options
+    parser.add_argument("--show", action="store_true", help="Show resolved paths and sources (default for config)")
+    parser.add_argument("--save-detected", action="store_true", help="Persist auto-discovered roots to local config")
+    parser.add_argument("--clear", action="store_true", help="Clear saved story_workflow entries from local config")
+
+    args = parser.parse_intermixed_args(raw_argv)
+    config_path = _resolve_config_path(args.config)
+
+    # Zero-arg interactive launch mirrors Mimi's zero-friction UX on a real terminal.
+    if not raw_argv and sys.stdin.isatty() and sys.stdout.isatty():
+        return _run_launcher(config_path)
+
+    cli_overrides: dict[str, Any] = {key: getattr(args, key) for key in _WORKFLOW_PATH_KEYS}
+    try:
+        paths, sources = _load_effective_paths(
+            config_path=config_path,
+            no_config=bool(args.no_config),
+            cli_overrides=cli_overrides,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"Cannot load config: {exc}", file=sys.stderr)
+        return 1
+
+    if args.command == "config":
+        if args.ids:
+            parser.error("config takes no episode IDs")
+        if args.via or args.zip or args.zip_out:
+            parser.error("--via, --zip, and --zip-out are not valid for config")
+        if args.clear and args.save_detected:
+            parser.error("Cannot combine --clear and --save-detected")
+        explicit_updates = {
+            key: str(cli_overrides[key])
+            for key in _WORKFLOW_PATH_KEYS
+            if cli_overrides.get(key) is not None
+        }
+        try:
+            if args.clear:
+                save_workflow_config(config_path, {}, clear=True)
+                print(f"Cleared saved story_workflow settings in {config_path}")
+            elif args.save_detected or explicit_updates:
+                to_save = dict(explicit_updates)
+                if args.save_detected:
+                    for key in ("cdn_root", "translation_root"):
+                        if key not in to_save and sources.get(key) == "auto":
+                            val = getattr(paths, key)
+                            if val is not None:
+                                to_save[key] = str(val)
+                if to_save:
+                    save_workflow_config(config_path, to_save)
+                    print(f"Saved {', '.join(sorted(to_save))} to {config_path}")
+                else:
+                    print("No settings to save.")
+            paths, sources = _load_effective_paths(
+                config_path=config_path,
+                no_config=bool(args.no_config),
+                cli_overrides=cli_overrides,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"Cannot update config: {exc}", file=sys.stderr)
+            return 1
+        print(_format_config_report(paths, sources, config_path))
+        return 0
+
+    if args.save_detected or args.clear or args.show:
+        parser.error("--show, --save-detected, and --clear are only valid for config")
+
+    if args.command == "scan":
+        if args.via or args.zip or args.zip_out:
+            parser.error("--via, --zip, and --zip-out are not valid for scan")
+        if args.ids:
+            parser.error("scan takes no episode IDs")
+        if paths.cdn_root is None:
+            parser.error(
+                f"Set CDN Root (--cdn-root, {STORY_WORKFLOW_ENV_VARS['cdn_root']}, or story.bat config)"
+            )
+        if paths.translation_root is None:
+            parser.error(
+                f"Set Translation Root (--translation-root, {STORY_WORKFLOW_ENV_VARS['translation_root']}, "
+                "or story.bat config)"
+            )
+        try:
+            inventory = scan(
+                paths.cdn_root,
+                paths.translation_root,
+                manifest=paths.manifest,
+                work_dir=paths.work_dir,
+                output_subdir=paths.output_subdir,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"Cannot scan: {exc}", file=sys.stderr)
+            return 1
+        return _print_inventory(
+            inventory,
+            paths,
+            show_all=bool(args.all),
+            summary_only=bool(args.summary),
+            status_filter=args.status,
+            origin_filter=args.origin,
+            search=args.search,
+            limit=args.limit,
+        )
+
+    # send / install validation
+    if args.command == "send":
+        if not args.via:
+            parser.error("--via {local,zip,web} is required for send")
+        if args.zip:
+            parser.error("--zip is only valid for install")
+        if args.zip_out and args.via != "zip":
+            parser.error("--zip-out is only valid with send --via zip")
+        if args.via == "web" and paths.web_repo_dir is None:
+            parser.error(
+                f"Set --web-repo-dir, {STORY_WORKFLOW_ENV_VARS['web_repo_dir']}, or "
+                "run 'story.bat config --web-repo-dir <path>' for --via web"
+            )
+    else:
+        if args.zip_out:
+            parser.error("--zip-out is only valid with send --via zip")
+        if args.via == "zip":
+            parser.error("Use --zip <path> (without --via) for ZIP install")
+        if args.zip and args.via:
+            parser.error("Cannot combine --zip with --via on install")
+        if args.via == "web" and paths.web_repo_dir is None:
+            parser.error(
+                f"Set --web-repo-dir, {STORY_WORKFLOW_ENV_VARS['web_repo_dir']}, or "
+                "run 'story.bat config --web-repo-dir <path>' for --via web"
+            )
+
+    if args.allow_unchanged or args.accept_soft_flag_codes or args.review_sha256:
+        if args.command != "install" or len(args.ids) != 1:
+            parser.error("Review options require install with exactly one ID")
+        if bool(args.accept_soft_flag_codes) != bool(args.review_sha256):
+            parser.error("Supply --accept-soft-flag-codes and --review-sha256 together")
+    if not args.ids or not all(re.fullmatch(_ID, sid) for sid in args.ids):
+        parser.error("Provide one or more seven-digit episode IDs")
+    if paths.cdn_root is None:
+        parser.error(f"Set CDN Root (--cdn-root, {STORY_WORKFLOW_ENV_VARS['cdn_root']}, or story.bat config)")
+    if paths.translation_root is None:
+        parser.error(
+            f"Set Translation Root (--translation-root, {STORY_WORKFLOW_ENV_VARS['translation_root']}, "
+            "or story.bat config)"
+        )
+    if paths.work_dir is None:
+        parser.error(f"Set Work Dir (--work-dir, {STORY_WORKFLOW_ENV_VARS['work_dir']}, or story.bat config)")
+    if args.summary or args.all or args.status or args.origin or args.search or args.limit is not None:
+        parser.error("Scan display/filter flags are only valid for scan")
+
+    if args.command == "send":
+        outcome = send_stories(paths, args.ids, via=args.via, zip_out=args.zip_out)
+    else:
+        accepted = [code.strip() for code in args.accept_soft_flag_codes.split(",") if code.strip()]
+        outcome = install_stories(
+            paths,
+            args.ids,
+            via=args.via,
+            zip_path=args.zip,
+            allow_unchanged=bool(args.allow_unchanged),
+            accept_soft_flag_codes=accepted,
+            review_sha256=args.review_sha256,
+        )
+    return _emit_batch_outcome(outcome)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

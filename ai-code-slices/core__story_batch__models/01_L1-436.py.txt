@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Data models, schema serialization, canonical digests, and path/file guards for STORY-BATCH-01.
+
+Pure Python standard library + Misora core models only. Zero Tk or UnityPy imports.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import time
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+
+from core.glossary_plugin.loader import decode_strict_json_bytes
+from core.glossary_plugin.models import GlossaryError
+from core.story_glossary import MULTISEGMENT_POLICY_FLAT_FIRST
+
+# ---------------------------------------------------------------------------
+# Schema & Policy Constants
+# ---------------------------------------------------------------------------
+EXTRACT_SCHEMA_VERSION: int = 1
+WORKPACK_SCHEMA_VERSION: int = 1
+BATCH_MANIFEST_SCHEMA_VERSION: int = 1
+LOCK_SCHEMA_VERSION: int = 1
+VERIFY_SCHEMA_VERSION: int = 1
+REBUILD_SCHEMA_VERSION: int = 1
+
+MULTISEGMENT_POLICY: str = MULTISEGMENT_POLICY_FLAT_FIRST
+
+MAX_BATCH_JSON_BYTES: int = 16 * 1024 * 1024
+MAX_LOCK_FILE_BYTES: int = 2 * 1024 * 1024
+
+_FILE_ATTRIBUTE_REPARSE_POINT: int = 0x0400
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_SIGNED_INT_STR_RE = re.compile(r"^-?(?:0|[1-9][0-9]*)$")
+_SOFT_FLAG_CODE_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
+_SAFE_SLUG_CHAR_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+)
+
+
+# ---------------------------------------------------------------------------
+# Exception Hierarchy
+# ---------------------------------------------------------------------------
+class StoryBatchError(Exception):
+    """Base error for all headless story batch operations."""
+
+    exit_code: int = 1
+
+
+class StoryBatchValidationError(StoryBatchError):
+    """Validation, drift, policy, or review rejection (CLI exit code 2)."""
+
+    exit_code: int = 2
+
+
+class StoryBatchIOError(StoryBatchError):
+    """Filesystem, bundle I/O, or runtime failure (CLI exit code 1)."""
+
+    exit_code: int = 1
+
+
+# ---------------------------------------------------------------------------
+# Strict Primitive Validators
+# ---------------------------------------------------------------------------
+def require_int(value: Any, field_name: str, *, minimum: Optional[int] = None) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise StoryBatchValidationError(f"Field {field_name!r} must be an integer, got {type(value).__name__}.")
+    if minimum is not None and value < minimum:
+        raise StoryBatchValidationError(f"Field {field_name!r} must be >= {minimum}, got {value}.")
+    return value
+
+
+def require_str(value: Any, field_name: str, *, allow_empty: bool = True) -> str:
+    if not isinstance(value, str):
+        raise StoryBatchValidationError(f"Field {field_name!r} must be a string, got {type(value).__name__}.")
+    if not allow_empty and not value:
+        raise StoryBatchValidationError(f"Field {field_name!r} must be a non-empty string.")
+    return value
+
+
+def require_bool(value: Any, field_name: str) -> bool:
+    if not isinstance(value, bool):
+        raise StoryBatchValidationError(f"Field {field_name!r} must be a boolean, got {type(value).__name__}.")
+    return value
+
+
+def require_sha256(value: Any, field_name: str) -> str:
+    s = require_str(value, field_name, allow_empty=False).lower()
+    if not _SHA256_RE.fullmatch(s):
+        raise StoryBatchValidationError(f"Field {field_name!r} must be a 64-hex SHA-256 digest.")
+    return s
+
+
+def require_signed_int_str(value: Any, field_name: str) -> str:
+    """Validate canonical signed 64-bit decimal string (e.g. '-839459561337789838')."""
+    s = require_str(value, field_name, allow_empty=False)
+    if not _SIGNED_INT_STR_RE.fullmatch(s):
+        raise StoryBatchValidationError(
+            f"Field {field_name!r} must be a canonical decimal integer string, got {s!r}."
+        )
+    return s
+
+
+def require_dict_keys(
+    obj: Any,
+    *,
+    required: Iterable[str],
+    optional: Iterable[str] = (),
+    context: str,
+) -> Mapping[str, Any]:
+    if not isinstance(obj, dict):
+        raise StoryBatchValidationError(f"{context} must be a JSON object.")
+    req_set = set(required)
+    allowed_set = req_set | set(optional)
+    missing = sorted(req_set - set(obj.keys()))
+    extra = sorted(set(obj.keys()) - allowed_set)
+    if missing:
+        raise StoryBatchValidationError(f"{context} is missing required key(s): {missing}.")
+    if extra:
+        raise StoryBatchValidationError(f"{context} contains unexpected key(s): {extra}.")
+    return obj
+
+
+def validate_soft_flag_code(code: str) -> str:
+    s = require_str(code, "soft_flag_code", allow_empty=False).strip()
+    if not _SOFT_FLAG_CODE_RE.fullmatch(s):
+        raise StoryBatchValidationError(f"Invalid soft-flag code {code!r}.")
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Path, Reparse-Point, Containment & Aliasing Guards
+# ---------------------------------------------------------------------------
+def is_reparse_or_symlink(st: os.stat_result) -> bool:
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _strip_win_extended_prefix(path_str: str) -> str:
+    if os.name != "nt":
+        return path_str
+    if path_str[:8].upper() == "\\\\?\\UNC\\":
+        return "\\\\" + path_str[8:]
+    if path_str.startswith("\\\\?\\") and len(path_str) >= 7 and path_str[5] == ":":
+        return path_str[4:]
+    return path_str
+
+
+def norm_real_identity(path: Union[str, Path]) -> str:
+    real = os.path.realpath(str(path))
+    cleaned = _strip_win_extended_prefix(real)
+    return os.path.normcase(os.path.abspath(cleaned))
+
+
+def _is_windows_reserved_name(segment: str) -> bool:
+    stem = segment.split(".", 1)[0].rstrip(" ").upper()
+    return stem in _WINDOWS_RESERVED_NAMES
+
+
+def validate_safe_basename(name: str, *, field_name: str = "filename") -> str:
+    s = require_str(name, field_name, allow_empty=False)
+    if "\x00" in s or "/" in s or "\\" in s or ":" in s:
+        raise StoryBatchValidationError(f"{field_name} must be a plain filename without path separators: {s!r}")
+    if s in (".", "..") or s != s.strip() or s.endswith((" ", ".")):
+        raise StoryBatchValidationError(f"Unsafe {field_name}: {s!r}")
+    if _is_windows_reserved_name(s):
+        raise StoryBatchValidationError(f"Reserved Windows device name rejected for {field_name}: {s!r}")
+    return s
+
+
+def validate_safe_relative_path(rel_str: str, *, field_name: str = "relative_path") -> str:
+    s = require_str(rel_str, field_name, allow_empty=False)
+    if "\x00" in s or "\\" in s or ":" in s:
+        raise StoryBatchValidationError(
+            f"{field_name} must be a portable POSIX relative path without backslashes or drive letters: {s!r}"
+        )
+    if s.startswith("/") or s.endswith("/"):
+        raise StoryBatchValidationError(f"{field_name} must be relative without leading/trailing '/': {s!r}")
+    parts = s.split("/")
+    for seg in parts:
+        if not seg or seg in (".", ".."):
+            raise StoryBatchValidationError(f"Traversal or empty segment rejected in {field_name}: {s!r}")
+        if seg != seg.strip() or seg.endswith((" ", ".")):
+            raise StoryBatchValidationError(f"Ambiguous path segment rejected in {field_name}: {s!r}")
+        if _is_windows_reserved_name(seg):
+            raise StoryBatchValidationError(f"Reserved Windows device name rejected in {field_name}: {s!r}")
+    return "/".join(parts)
+
+
+def assert_no_reparse_in_path(path: Union[str, Path], *, must_exist: bool = False) -> Path:
+    """Walk every existing prefix component of `path` with `os.lstat` and reject symlinks/reparse points."""
+    p = Path(path)
+    if not p.is_absolute():
+        raise StoryBatchValidationError(f"Path must be absolute before reparse verification: {p}")
+
+    parts = p.parts
+    if not parts:
+        raise StoryBatchValidationError(f"Invalid empty path: {p}")
+
+    cur = Path(parts[0])
+    try:
+        root_st = os.lstat(cur)
+    except OSError as exc:
+        raise StoryBatchIOError(f"Cannot inspect root path '{cur}': {exc}") from exc
+    if is_reparse_or_symlink(root_st):
+        raise StoryBatchValidationError(f"Symlink or reparse point rejected at '{cur}'.")
+
+    for seg in parts[1:]:
+        cur = cur / seg
+        try:
+            st = os.lstat(cur)
+        except FileNotFoundError as exc:
+            if must_exist:
+                raise StoryBatchIOError(f"Path does not exist: '{cur}'") from exc
+            return p
+        except OSError as exc:
+            raise StoryBatchIOError(f"Cannot inspect path '{cur}': {exc}") from exc
+        if is_reparse_or_symlink(st):
+            raise StoryBatchValidationError(f"Symlink or reparse point rejected at '{cur}'.")
+    return p
+
+
+def normalize_cli_absolute_path(
+    raw_path: Union[str, Path],
+    *,
+    allow_relative: bool = True,
+    must_exist: bool = False,
+    field_name: str = "path",
+) -> Path:
+    """Normalize a CLI/API path to an absolute local path WITHOUT collapsing raw '..' over symlinks.
+
+    Rejects NUL bytes, UNC/device namespaces, NTFS alternate data streams, raw '..' traversal
+    segments, and any detectable symlink/NTFS reparse-point component along the path.
+    """
+    if isinstance(raw_path, Path):
+        raw_str = str(raw_path)
+    elif isinstance(raw_path, str):
+        raw_str = raw_path
+    else:
+        raise StoryBatchValidationError(f"{field_name} must be a string or Path.")
+
+    if not raw_str or not raw_str.strip():
+        raise StoryBatchValidationError(f"{field_name} is empty.")
+    if "\x00" in raw_str:
+        raise StoryBatchValidationError(f"{field_name} contains NUL byte.")
+
+    s = raw_str.strip()
+    if os.name == "nt":
+        s_norm = s.replace("/", "\\")
+        if s_norm.startswith("\\\\"):
+            raise StoryBatchValidationError(f"UNC and Win32 device paths are rejected for {field_name}: {s!r}")
+        has_drive = len(s_norm) >= 2 and s_norm[0].isascii() and s_norm[0].isalpha() and s_norm[1] == ":"
+        if has_drive:
+            if len(s_norm) < 3 or s_norm[2] != "\\":
+                raise StoryBatchValidationError(
+                    f"Drive-relative path rejected for {field_name} (use X:\\...): {s!r}"
+                )
+            if ":" in s_norm[2:]:
+                raise StoryBatchValidationError(f"NTFS alternate data stream rejected for {field_name}: {s!r}")
+            anchor = s_norm[:3]
+            raw_segs = [seg for seg in s_norm[3:].split("\\") if seg]
+            is_abs = True
+        else:
+            if ":" in s_norm:
+                raise StoryBatchValidationError(f"NTFS alternate data stream rejected for {field_name}: {s!r}")
+            if s_norm.startswith("\\"):
+                raise StoryBatchValidationError(
+                    f"Rooted drive-less path rejected for {field_name} (use X:\\...): {s!r}"
+                )
+            if not allow_relative:
+                raise StoryBatchValidationError(f"{field_name} must be an absolute path: {s!r}")
+            anchor = ""
+            raw_segs = [seg for seg in s_norm.split("\\") if seg]
+            is_abs = False
+    else:
+        if s.startswith("/"):
+            anchor = "/"
+            raw_segs = [seg for seg in s.lstrip("/").split("/") if seg]
+            is_abs = True
+        else:
+            if not allow_relative:
+                raise StoryBatchValidationError(f"{field_name} must be an absolute path: {s!r}")
+            anchor = ""
+            raw_segs = [seg for seg in s.split("/") if seg]
+            is_abs = False
+
+    clean_segs: List[str] = []
+    for seg in raw_segs:
+        if seg == "..":
+            raise StoryBatchValidationError(f"Parent traversal ('..') segment rejected in {field_name}: {s!r}")
+        if seg == ".":
+            continue
+        if os.name == "nt" and (":" in seg or seg.endswith((" ", "."))):
+            raise StoryBatchValidationError(f"Ambiguous Windows path segment rejected in {field_name}: {s!r}")
+        clean_segs.append(seg)
+
+    if is_abs:
+        target = Path(anchor).joinpath(*clean_segs) if clean_segs else Path(anchor)
+    else:
+        cwd = Path(os.getcwd())
+        target = cwd.joinpath(*clean_segs) if clean_segs else cwd
+
+    return assert_no_reparse_in_path(target, must_exist=must_exist)
+
+
+def resolve_contained_path(
+    root: Path,
+    rel_str: str,
+    *,
+    must_exist: bool = False,
+    field_name: str = "relative_path",
+) -> Path:
+    """Resolve a validated portable relative path strictly inside `root` without symlink escape."""
+    clean_rel = validate_safe_relative_path(rel_str, field_name=field_name)
+    root_abs = assert_no_reparse_in_path(root, must_exist=True)
+    candidate = root_abs.joinpath(*clean_rel.split("/"))
+    assert_no_reparse_in_path(candidate, must_exist=must_exist)
+
+    root_id = norm_real_identity(root_abs)
+    cand_id = norm_real_identity(candidate)
+    if cand_id != root_id and not cand_id.startswith(root_id + os.sep):
+        raise StoryBatchValidationError(f"Path {rel_str!r} escapes root '{root_abs}'.")
+    return candidate
+
+
+def _paths_overlap(path_a: Path, path_b: Path) -> bool:
+    id_a = norm_real_identity(path_a)
+    id_b = norm_real_identity(path_b)
+    if id_a == id_b:
+        return True
+    if id_a.startswith(id_b + os.sep) or id_b.startswith(id_a + os.sep):
+        return True
+    try:
+        if path_a.exists() and path_b.exists() and os.path.samefile(path_a, path_b):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def assert_non_overlapping_paths(
+    path_a: Path,
+    path_b: Path,
+    *,
+    label_a: str,
+    label_b: str,
+) -> None:
+    if _paths_overlap(path_a, path_b):
+        raise StoryBatchValidationError(
+            f"Aliased or overlapping paths rejected: {label_a} ('{path_a}') overlaps {label_b} ('{path_b}')."
+        )
+
+
+def make_bundle_slug(relative_path: str) -> str:
+    """Build a deterministic, collision-resistant, Windows-safe directory slug for a relative bundle path."""
+    clean_rel = validate_safe_relative_path(relative_path)
+    no_ext = clean_rel[:-len(".unity3d")] if clean_rel.lower().endswith(".unity3d") else clean_rel
+    base = _SAFE_SLUG_CHAR_RE.sub("_", no_ext.replace("/", "__")).strip("._-")
+    if not base or _is_windows_reserved_name(base):
+        base = "bundle"
+    if len(base) > 48:
+        base = base[:48].rstrip("._-") or "bundle"
+    short_hash = hashlib.sha256(clean_rel.encode("utf-8")).hexdigest()[:8]
+    return f"{base}_{short_hash}"
+
+
+# ---------------------------------------------------------------------------
+# Strict Bounded Reads & Atomic Same-Directory Writes
+# ---------------------------------------------------------------------------
+def read_bounded_bytes(
+    path: Path,
+    *,
+    max_bytes: int,
+    label: str = "file",
+) -> Tuple[bytes, str]:
+    """Read a regular non-reparse file from a single FD with size bound and SHA-256."""
+    target = assert_no_reparse_in_path(path, must_exist=True)
+    open_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    if nofollow:
+        open_flags |= nofollow
+
+    try:
+        fd = os.open(str(target), open_flags)
+    except OSError as exc:
+        raise StoryBatchIOError(f"Failed to open {label} '{target}': {exc}") from exc
+
+    try:
+        with os.fdopen(fd, "rb", closefd=True) as fh:
+            st_before = os.fstat(fh.fileno())
+            if not stat.S_ISREG(st_before.st_mode):
+                raise StoryBatchValidationError(f"{label} '{target}' is not a regular file.")
+            if st_before.st_size > max_bytes:
+                raise StoryBatchValidationError(
+                    f"{label} '{target}' ({st_before.st_size} bytes) exceeds {max_bytes} byte limit."
+                )
+            chunks: List[bytes] = []
+            total = 0
+            limit_plus_one = max_bytes + 1
+            while total < limit_plus_one:
+                chunk = fh.read(min(65536, limit_plus_one - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+            if total > max_bytes:
+                raise StoryBatchValidationError(f"{label} '{target}' exceeds {max_bytes} byte limit.")
+            st_after = os.fstat(fh.fileno())
+            if (st_before.st_size, st_before.st_mtime_ns) != (st_after.st_size, st_after.st_mtime_ns):
+                raise StoryBatchIOError(f"{label} '{target}' changed concurrently while reading.")
+            raw = b"".join(chunks)
+    except StoryBatchError:
+        raise
+    except OSError as exc:
+        raise StoryBatchIOError(f"Failed to read {label} '{target}': {exc}") from exc
+
+    return raw, hashlib.sha256(raw).hexdigest()
+
+
