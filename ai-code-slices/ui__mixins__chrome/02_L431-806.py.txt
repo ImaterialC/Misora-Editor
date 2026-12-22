@@ -1,0 +1,376 @@
+    def _build_search_bar(self) -> None:
+        _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
+        _legacy_replace_row_proxy = resolve_legacy_symbol("_ReplaceRowProxy", _ReplaceRowProxy)
+        t = self.theme
+        self.search_frame = self._tag_role(
+            tk.Frame(self, bg=t["bg_panel"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1),
+            "panel_box"
+        )
+        self.search_frame.pack(fill="x", padx=8, pady=(6, 4))
+        # Start collapsed — Ctrl+F will show it; build it packed then immediately hide
+        self.search_frame.pack_forget()
+        self._search_bar_visible = False
+
+        self.search_grid = self._tag_role(tk.Frame(self.search_frame, bg=t["bg_panel"]), "panel")
+        self.search_grid.pack(fill="x", padx=8, pady=4)
+
+        self.search_grid.columnconfigure(0, weight=0)
+        self.search_grid.columnconfigure(1, weight=1)
+        self.search_grid.columnconfigure(2, weight=0, uniform="search_btn")
+        self.search_grid.columnconfigure(3, weight=0, uniform="search_btn")
+        self.search_grid.columnconfigure(4, weight=0)
+        self.search_grid.rowconfigure(0, uniform="search_row", pad=2)
+        self.search_grid.rowconfigure(1, uniform="search_row", pad=2)
+
+        # Row 0: Find
+        self.lbl_find = self._tag_role(
+            tk.Label(self.search_grid, text="Find:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], width=7, anchor="w"),
+            "label_accent"
+        )
+        self.lbl_find.grid(row=0, column=0, padx=(0, 6), pady=2, sticky="w")
+
+        self.search_var = tk.StringVar(master=self)
+        self.search_entry = self._tag_role(
+            tk.Entry(
+                self.search_grid,
+                textvariable=self.search_var,
+                font=("Consolas", 10),
+                bg=t["bg_editor"],
+                fg=t["fg_text"],
+                insertbackground=t["misora_pink"],
+                bd=1,
+                relief="solid",
+                highlightthickness=1,
+                highlightcolor=t["misora_pink"]
+            ),
+            "entry_editor"
+        )
+        self.search_entry.grid(row=0, column=1, padx=(0, 8), pady=2, sticky="ew")
+        self.search_entry.bind("<Return>", lambda e: self.on_start_search())
+        self.search_entry.bind("<Escape>", lambda e: self._hide_search_bar())
+
+        self.ico_find = self.get_icon("search", (14, 14))
+        self.ico_cancel = self.get_icon("cancel", (14, 14))
+        self.btn_find = ttk.Button(self.search_grid, text=" Find in Files", image=self.ico_find, compound="left", style="SearchPink.TButton", command=self.on_start_search, width=14)
+        self.btn_find.grid(row=0, column=2, padx=4, pady=2, sticky="nsew")
+
+        self.btn_cancel = ttk.Button(self.search_grid, text=" Cancel", image=self.ico_cancel, compound="left", style="Search.TButton", command=self.on_cancel_search, state="disabled", width=14)
+        self.btn_cancel.grid(row=0, column=3, padx=4, pady=2, sticky="nsew")
+
+        self.ico_close = self.get_icon("close", (12, 12))
+        self.btn_close_search = ttk.Button(self.search_grid, text="✕", image=self.ico_close, style="Small.TButton", command=self._hide_search_bar, width=3)
+        self.btn_close_search.grid(row=0, column=4, padx=(4, 0), pady=2, sticky="e")
+        _legacy_create_tooltip(self.btn_close_search, "Close Search Bar (Esc)")
+
+        # Row 1: Replace (hidden initially until on_show_replace)
+        self.lbl_replace = self._tag_role(
+            tk.Label(self.search_grid, text="Replace:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["accent_blue"], width=7, anchor="w"),
+            "label_voice"
+        )
+
+        self.replace_var = tk.StringVar(master=self)
+        self.replace_entry = self._tag_role(
+            tk.Entry(
+                self.search_grid,
+                textvariable=self.replace_var,
+                font=("Consolas", 10),
+                bg=t["bg_editor"],
+                fg=t["fg_text"],
+                insertbackground=t["misora_pink"],
+                bd=1,
+                relief="solid",
+                highlightthickness=1,
+                highlightcolor=t["accent_blue"]
+            ),
+            "entry_editor"
+        )
+        self.replace_entry.bind("<Escape>", lambda e: self._hide_search_bar())
+        self.replace_entry.bind("<Return>", lambda e: self.on_replace_next())
+
+        self.ico_replace = self.get_icon("replace", (14, 14))
+        self.ico_replace_all = self.get_icon("replace_all", (14, 14))
+        self.btn_replace = ttk.Button(self.search_grid, text=" Replace", image=self.ico_replace, compound="left", style="Search.TButton", command=self.on_replace_next, width=14)
+        self.btn_replace_all = ttk.Button(self.search_grid, text=" Replace All", image=self.ico_replace_all, compound="left", style="Search.TButton", command=self.on_replace_all, width=14)
+        _legacy_create_tooltip(self.btn_replace, "Replace Next — Replace the current match in editor (Ctrl+H)")
+        _legacy_create_tooltip(self.btn_replace_all, "Replace All — Replace all matching occurrences across active scope")
+
+        self.replace_spacer = self._tag_role(tk.Frame(self.search_grid, bg=t["bg_panel"], width=28, height=1), "panel")
+        self.row_replace = _legacy_replace_row_proxy(self)
+        self._replace_row_visible = False
+        self._hide_replace_row()
+
+        row2 = self._tag_role(tk.Frame(self.search_frame, bg=t["bg_panel"]), "panel")
+        row2.pack(fill="x", padx=8, pady=(0, 4))
+
+        self.var_case = tk.BooleanVar(master=self, value=False)
+        self.var_regex = tk.BooleanVar(master=self, value=False)
+        self.var_ignore_ws = tk.BooleanVar(master=self, value=True)
+        self.var_inc_bundles = tk.BooleanVar(master=self, value=True)
+        self.var_inc_text = tk.BooleanVar(master=self, value=True)
+
+        self.cb_case = ttk.Checkbutton(row2, text="Match Case", variable=self.var_case, style="Panel.TCheckbutton")
+        self.cb_case.pack(side="left", padx=4)
+        _legacy_create_tooltip(self.cb_case, "Match Case — Distinguish uppercase and lowercase letters")
+
+        self.cb_rx = ttk.Checkbutton(row2, text="Regex", variable=self.var_regex, style="Panel.TCheckbutton")
+        self.cb_rx.pack(side="left", padx=4)
+        _legacy_create_tooltip(self.cb_rx, "Regex — Interpret Find query as a Python regular expression")
+
+        self.cb_ws = ttk.Checkbutton(row2, text="Ignore Whitespace & {playername}", variable=self.var_ignore_ws, style="Panel.TCheckbutton")
+        self.cb_ws.pack(side="left", padx=4)
+        _legacy_create_tooltip(self.cb_ws, "Ignore Whitespace & {playername} — Match text regardless of linebreaks or {0}/{playername}")
+
+        self._tag_role(tk.Label(row2, text="|", bg=t["bg_panel"], fg=t["border"]), "label_sep").pack(side="left", padx=6)
+
+        self._tag_role(tk.Label(row2, text="Scope:", bg=t["bg_panel"], fg=t["fg_muted"]), "label_muted").pack(side="left", padx=(0, 4))
+        self.scope_var = tk.StringVar(master=self, value="project")
+
+        self.rb_proj = ttk.Radiobutton(row2, text="Project", variable=self.scope_var, value="project", style="Panel.TRadiobutton", command=self._sync_scope_widgets)
+        self.rb_proj.pack(side="left", padx=2)
+        _legacy_create_tooltip(self.rb_proj, "Project Scope — Search across the configured project folder")
+
+        self.rb_folder = ttk.Radiobutton(row2, text="Folder", variable=self.scope_var, value="folder", style="Panel.TRadiobutton", command=self._sync_scope_widgets)
+        self.rb_folder.pack(side="left", padx=2)
+        _legacy_create_tooltip(self.rb_folder, "Folder Scope — Search inside the chosen folder path")
+
+        self.rb_cur = ttk.Radiobutton(row2, text="Current File(s)", variable=self.scope_var, value="current", style="Panel.TRadiobutton", command=self._sync_scope_widgets)
+        self.rb_cur.pack(side="left", padx=2)
+        _legacy_create_tooltip(self.rb_cur, "Current File(s) Scope — Search only across opened workspace files")
+
+        self._tag_role(tk.Label(row2, text="|", bg=t["bg_panel"], fg=t["border"]), "label_sep").pack(side="left", padx=6)
+        self.cb_bdl = ttk.Checkbutton(row2, text=".unity3d", variable=self.var_inc_bundles, style="Panel.TCheckbutton")
+        self.cb_bdl.pack(side="left", padx=2)
+        _legacy_create_tooltip(self.cb_bdl, "Include Bundles — Include .unity3d story bundles in search")
+        self.cb_txt = ttk.Checkbutton(row2, text=".txt", variable=self.var_inc_text, style="Panel.TCheckbutton")
+        self.cb_txt.pack(side="left", padx=2)
+        _legacy_create_tooltip(self.cb_txt, "Include Text — Include .txt scripts in search")
+
+        self._tag_role(tk.Label(row2, text="|", bg=t["bg_panel"], fg=t["border"]), "label_sep").pack(side="left", padx=6)
+
+        # Browse [...] button on LEFT of entry
+        self.btn_browse_search_folder = ttk.Button(row2, text="...", style="Small.TButton", command=self.on_browse_scope_path, width=3)
+        self.btn_browse_search_folder.pack(side="left", padx=(0, 2))
+        _legacy_create_tooltip(self.btn_browse_search_folder, "Browse Search Folder — Choose folder path for Folder search scope")
+
+        # Directory path entry on RIGHT of [...], expands to fill remaining space
+        self.folder_path_var = tk.StringVar(master=self, value="")
+        self.folder_path_var.trace_add("write", lambda *args: self._on_folder_path_var_trace())
+        self.folder_path_entry = self._tag_role(
+            tk.Entry(
+                row2,
+                textvariable=self.folder_path_var,
+                font=("Segoe UI", 9),
+                bg=t["bg_editor"],
+                fg=t["fg_text"],
+                bd=1,
+                relief="solid",
+            ),
+            "entry_editor"
+        )
+        self.folder_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 2))
+        self.folder_path_entry.bind("<Return>", lambda e: self.on_start_search())
+        self.folder_path_entry.bind("<FocusOut>", lambda e: self._save_user_prefs(silent=True))
+
+        # Initialize scope widgets with project path
+        self._sync_scope_widgets()
+
+    def _show_replace_row(self) -> None:
+        """Show Replace row in search bar 5-column grid (BUG-38)."""
+        if hasattr(self, "lbl_replace"):
+            self.lbl_replace.grid(row=1, column=0, padx=(0, 6), pady=2, sticky="w")
+            self.replace_entry.grid(row=1, column=1, padx=(0, 8), pady=2, sticky="ew")
+            self.btn_replace.grid(row=1, column=2, padx=4, pady=2, sticky="nsew")
+            self.btn_replace_all.grid(row=1, column=3, padx=4, pady=2, sticky="nsew")
+            if hasattr(self, "replace_spacer"):
+                self.replace_spacer.grid(row=1, column=4, padx=(4, 0), pady=2, sticky="e")
+        self._replace_row_visible = True
+
+    def _hide_replace_row(self) -> None:
+        """Hide Replace row in search bar 5-column grid (BUG-38)."""
+        if hasattr(self, "lbl_replace"):
+            self.lbl_replace.grid_remove()
+            self.replace_entry.grid_remove()
+            self.btn_replace.grid_remove()
+            self.btn_replace_all.grid_remove()
+            if hasattr(self, "replace_spacer"):
+                self.replace_spacer.grid_remove()
+        self._replace_row_visible = False
+
+    def _sync_debug_menu_states(self) -> None:
+        _legacy_debug_log_path = resolve_legacy_symbol("DEBUG_LOG_PATH", _DEFAULT_DEBUG_LOG_PATH)
+        exists_state = "normal" if _legacy_debug_log_path.is_file() else "disabled"
+        try:
+            self.debug_menu.entryconfig(self._idx_open_log, state=exists_state)
+            self.debug_menu.entryconfig(self._idx_clear_log, state=exists_state)
+        except Exception:
+            pass
+
+    def _build_status_bar(self) -> None:
+        _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
+        t = self.theme
+        action_bar = self._tag_role(
+            tk.Frame(self, bg=t["bg_panel"], bd=1, relief="solid", highlightbackground=t["border"], highlightthickness=1),
+            "panel_box"
+        )
+        self.action_bar = action_bar
+        pack_kw = {"side": "bottom", "fill": "x", "padx": 8, "pady": (0, 6)}
+        if hasattr(self, "h_paned") and self.h_paned.winfo_exists():
+            pack_kw["before"] = self.h_paned
+        action_bar.pack(**pack_kw)
+
+        self.ico_save = self.get_icon("save", (15, 15))
+        self.btn_save = ttk.Button(action_bar, text=" Save File / Patch Bundle (Ctrl+Shift+S)", image=self.ico_save, compound="left", style="Pink.TButton", command=self.on_save)
+        self.btn_save._pa01_wide_label = " Save File / Patch Bundle (Ctrl+Shift+S)"
+        self.btn_save._pa01_compact_label = "Save / Patch"
+        self.btn_save.pack(side="right", padx=4)
+        _legacy_create_tooltip(
+            self.btn_save,
+            "Save active story file / patch bundle & sync XUAT (Ctrl+Shift+S). Use Ctrl+S to save the .misora project.",
+        )
+
+        self.ico_revert = self.get_icon("revert", (15, 15))
+        self.btn_revert = ttk.Button(action_bar, text=" Revert Box", image=self.ico_revert, compound="left", style="TButton", command=self.on_revert_box)
+        self.btn_revert._pa01_wide_label = " Revert Box"
+        self.btn_revert._pa01_compact_label = "Revert"
+        self.btn_revert.pack(side="right", padx=4)
+        _legacy_create_tooltip(self.btn_revert, "Revert Dialogue Box — Discard unsaved edits on the active dialogue box")
+
+        self.var_sync_xuat = tk.BooleanVar(master=self, value=True)
+        self.cb_sync_xuat = ttk.Checkbutton(
+            action_bar,
+            text="Also update matching XUAT .txt dictionary on Save",
+            variable=self.var_sync_xuat,
+            style="Panel.TCheckbutton"
+        )
+        self.cb_sync_xuat._pa01_wide_label = "Also update matching XUAT .txt dictionary on Save"
+        self.cb_sync_xuat._pa01_compact_label = "Sync XUAT"
+        self.cb_sync_xuat.pack(side="right", padx=(8, 12))
+        _legacy_create_tooltip(self.cb_sync_xuat, "Sync XUAT on Save — Keep matching XUAT .txt translation entries updated when saving")
+
+        self.lbl_status = self._tag_role(
+            tk.Label(action_bar, text=getattr(self, "_default_status_text", "Ready. Drag & Drop or open a .unity3d bundle or folder to begin."), font=("Segoe UI", 9), bg=t["bg_panel"], fg=t["fg_muted"], width=1, anchor="w"),
+            "label_muted"
+        )
+        self.lbl_status.pack(side="left", fill="x", expand=True, padx=8, pady=6)
+
+        self.status_progress_bar = ttk.Progressbar(action_bar, mode="determinate", length=150)
+        self.status_progress_bar.pack(side="left", padx=(4, 8), pady=4)
+        self.status_progress_bar.pack_forget()
+        self.progress_bar = self.status_progress_bar
+
+    def _sync_recent_files_menu(self) -> None:
+        """Dynamically populate Recent Files submenu."""
+        _legacy_path = resolve_legacy_symbol("Path", Path)
+        if not hasattr(self, "recent_menu"):
+            return
+        self.recent_menu.delete(0, tk.END)
+        recents = getattr(self, "recent_files", [])
+        valid_recents = [p for p in recents if isinstance(p, _legacy_path) and p.exists()]
+        if not valid_recents:
+            self.recent_menu.add_command(label="(No recent files)", state="disabled")
+            return
+        for fp in valid_recents[:12]:
+            self.recent_menu.add_command(
+                label=f"{fp.name}  ({fp.parent})",
+                command=lambda p=fp: self.open_file(p),
+            )
+        self.recent_menu.add_separator()
+        self.recent_menu.add_command(
+            label="Clear Recent Files",
+            command=self._clear_recent_files,
+        )
+
+    def _clear_recent_files(self) -> None:
+        self.recent_files = []
+        self._save_user_prefs(silent=True)
+        self.show_toast("Cleared recent files history")
+
+    def _hide_search_bar(self) -> None:
+        if hasattr(self, "search_frame"):
+            self.search_frame.pack_forget()
+            self._search_bar_visible = False
+            clear_hl = getattr(self, "on_clear_search_highlights", None)
+            if callable(clear_hl):
+                clear_hl(silent=True)
+            continuous = bool(
+                getattr(self, "var_continuous_view", None)
+                and self.var_continuous_view.get()
+            )
+            current_doc = getattr(self, "current_doc", None)
+
+            if continuous and current_doc:
+                target = None
+                if not getattr(self, "is_box0_active", False):
+                    visible_cards = getattr(self, "_as_visible_cards", {})
+                    card = visible_cards.get(getattr(self, "current_box_idx", -1))
+                    card_text = getattr(card, "txt_body", None) if card is not None else None
+                    if card_text is not None:
+                        try:
+                            if card_text.winfo_exists() and card_text.winfo_viewable():
+                                target = card_text
+                        except Exception:
+                            target = None
+                if target is None:
+                    target = getattr(self, "cont_canvas", None)
+            elif current_doc and getattr(self, "is_box0_active", False):
+                target = getattr(self, "txt_box0_summary", None)
+            elif continuous:
+                # Plain-text documents use the legacy editable continuous widget.
+                target = getattr(self, "txt_continuous", None)
+            else:
+                target = getattr(self, "txt_dialogue", None)
+
+            if target is not None:
+                try:
+                    if not hasattr(target, "winfo_exists") or target.winfo_exists():
+                        target.focus_set()
+                except Exception:
+                    pass
+
+    def _sync_edit_menu_states(self) -> None:
+        """Dynamically update Undo/Redo labels and states in Edit menu."""
+        if not hasattr(self, "edit_menu"):
+            return
+        try:
+            cur_fp = str(self.current_file_path) if self.current_file_path else None
+            can_u = self.undo_journal.can_undo(cur_fp)
+            u_lbl = self.undo_journal.undo_label(cur_fp)
+            self.edit_menu.entryconfigure(0, label=f"Undo {u_lbl}" if u_lbl else "Undo", state="normal" if can_u else "disabled")
+            can_r = self.undo_journal.can_redo(cur_fp)
+            r_lbl = self.undo_journal.redo_label(cur_fp)
+            self.edit_menu.entryconfigure(1, label=f"Redo {r_lbl}" if r_lbl else "Redo", state="normal" if can_r else "disabled")
+        except Exception:
+            pass
+        try:
+            idx_cont = getattr(self, "_idx_edit_insert_continuation", None)
+            if idx_cont is not None:
+                doc = getattr(self, "current_doc", None)
+                boxes = getattr(doc, "boxes", None) if doc is not None else None
+                cur_idx = getattr(self, "current_box_idx", -1)
+                valid_idx = (
+                    isinstance(cur_idx, int)
+                    and not isinstance(cur_idx, bool)
+                    and bool(boxes)
+                    and 0 <= cur_idx < len(boxes)
+                )
+                can_insert = bool(
+                    doc is not None
+                    and valid_idx
+                    and not getattr(self, "is_box0_active", False)
+                )
+                self.edit_menu.entryconfigure(
+                    idx_cont,
+                    state="normal" if can_insert else "disabled",
+                )
+        except Exception:
+            pass
+
+    def _sync_external_editor_menu(self) -> None:
+        if not hasattr(self, "_ext_editor_menu"):
+            return
+        self._ext_editor_menu.delete(0, "end")
+        self._ext_editor_menu.add_command(label="Set / Change Editor Program...", command=self.on_set_external_editor)
+        self._ext_editor_menu.add_command(label="Clear Editor Selection", command=self.on_clear_external_editor)
+        self._ext_editor_menu.add_separator()
+        cur_desc = f"Current: {self.external_editor_path.name}" if self.external_editor_path else "Current: (None - default)"
+        self._ext_editor_menu.add_command(label=cur_desc, state="disabled")

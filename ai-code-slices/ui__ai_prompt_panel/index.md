@@ -1,0 +1,60 @@
+# `ui/ai_prompt_panel.py` — 1101L | 42.1 KB | `python_ast` (valid) | Base: `cd673f1` | sha256-lf:add29d88df71
+> Cite original lines (`orig_line = slice_start + local_line - 1`). Cross-slice: `AIPromptPanel` [1-2]
+
+## Context
+- **Imports:** `__future__`, `tkinter`, `typing`, `webbrowser`, `assets`, `core`, `ui`
+- **Classes:** `AIPromptPanel` L60-1101 [1-2]
+
+## Slices
+
+| # | Slice | Orig Lines | KB | Span |
+|---:|---|---:|---:|---|
+| 1 | [`01_L1-547.py.txt`](01_L1-547.py.txt) | 1-547 | 20.1 | module: `_shift_hex_color`..`_on_focus_out` (14) |
+| 2 | [`02_L548-1101.py.txt`](02_L548-1101.py.txt) | 548-1101 | 22.0 | AIPromptPanel: `_load_active_slot_into_widget`..`destroy` (21) |
+
+## Symbols
+
+### `module`
+- `_shift_hex_color` 51-57 [1]
+
+### `class AIPromptPanel` (60-1101) [1-2]
+- `__init__` 63-337 [1]
+- `_track_tooltip` 342-350 [1]
+- `_is_app_tearing_down` 352-370 [1]
+- `_get_store` 372-380 [1]
+- `_get_quick_launch_urls` 382-390 [1]
+- `_cancel_autosave_job` 392-402 [1]
+- `_schedule_autosave` 404-415 [1]
+- `_on_autosave_timer` 417-421 [1]
+- `_on_tip_wrap_configure` 423-436 [1]
+- `_is_alt_event` 441-444 [1]
+- `_bind_local_shortcuts` 446-517 [1]
+  - `_on_ctrl_z` 451-462 [1]
+  - `_on_ctrl_redo` 464-471 [1]
+  - `_on_ctrl_a` 473-483 [1]
+  - `_on_ctrl_shift_t` 485-489 [1]
+  - `_on_ctrl_t` 491-496 [1]
+  - `_block_story_shortcut` 498-501 [1]
+- `_on_text_modified` 519-530 [1]
+- `_on_focus_out` 532-543 [1]
+- `_load_active_slot_into_widget` 548-570 [2]
+- `_sync_preset_button_styles` 572-580 [2]
+- `sync_edits_to_memory` 582-598 [2]
+- `flush_edits` 600-608 [2]
+- `get_current_prompt_text` 610-619 [2]
+- `select_preset` 621-634 [2]
+- `on_reset_default` 636-651 [2]
+- `_on_copy_clicked` 653-659 [2]
+- `_on_copy_ordinary_clicked` 661-669 [2]
+- `_on_paste_glossary_clicked` 671-676 [2]
+- `_on_paste_ordinary_clicked` 678-685 [2]
+- `_on_glossary_toggle_clicked` 687-698 [2]
+- `refresh_glossary_status` 700-734 [2]
+- `_open_quick_launch_options` 736-741 [2]
+- `refresh_quick_launch_tooltips` 743-754 [2]
+- `launch_target` 756-796 [2]
+- `_load_pa03_icon` 798-817 [2]
+- `_refresh_quick_launch_icons` 819-835 [2]
+- `apply_theme` 840-1023 [2]
+- `is_descendant_widget` 1025-1038 [2]
+- `destroy` 1040-1101 [2]

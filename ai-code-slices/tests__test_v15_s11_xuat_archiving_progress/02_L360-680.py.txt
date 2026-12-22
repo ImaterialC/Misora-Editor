@@ -1,0 +1,321 @@
+    def test_probe_4_import_1line_metadata_unique_actors_no_box0_and_pixel_54d_width(self) -> None:
+        """[Probe 4] U-14: 1-line 54d metadata & unique actors, no Box 0 in dialogue, no Include Actor, identity guard, multi-seg & rollback."""
+        proj_dir, text_dir = self._make_xuat_tree()
+        (text_dir / "A_Main.txt").write_text(
+            "第一章=Chapter 1: Dawn\n"
+            "プロローグ=Sub: Morning\n"
+            "あらすじJP=Should NOT touch synopsis\n"
+            "ペコリーヌ=Pecorine\n"
+            "コッコロ=Kokkoro\n"
+            "おはよう！=Good morning!\n",
+            encoding="utf-8",
+        )
+        (text_dir / "B_Alt.txt").write_text(
+            "第一章=Chapter 1: Alternate\n"
+            "ペコリーヌ=Pecorine (Alt)\n",
+            encoding="utf-8",
+        )
+
+        self.app._set_project_folder(proj_dir)
+        doc = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["第一章"]),
+            Record(cmd_id=1, cmd_name="log", args=["あらすじJP"]),
+            Record(cmd_id=32, cmd_name="cmd_32", args=["プロローグ"]),
+            # Multi-segment box 0 (index 0) with speaker ペコリーヌ
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "セグメント一"]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "セグメント二"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            # Locked box 1 (index 1) with speaker ペコリーヌ
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "ロック済み"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            # Dialogue box 2 (index 2) with speaker コッコロ
+            Record(cmd_id=6, cmd_name="print", args=["コッコロ", "おはよう！"]),
+        ])
+        story_p = self._open_story(doc, "probe4.v2.txt")
+        self.app.current_box_idx = 1
+        self.app.on_toggle_lock_current_box()
+
+        # Check pixel-exact 54d under BOTH Global and Japanese font presets
+        expected_safe_w = self.app._get_54d_reference_safe_w()
+        dlg = self.app.on_import_from_xuat()
+        self.assertIsNotNone(dlg)
+        try:
+            self.assertFalse(hasattr(dlg, "var_translate_speakers"), "Include Actor checkbox variable must be removed")
+            all_cb_texts = [
+                str(w.cget("text")) for w in _collect_descendants(dlg) if isinstance(w, (tk.Checkbutton, ttk.Checkbutton))
+            ]
+            self.assertFalse(any("speaker" in t.lower() or "actor" in t.lower() for t in all_cb_texts))
+
+            # Box 0 excluded from ordinary dialogue rows
+            self.assertEqual(len(dlg._rows), 3)
+            self.assertTrue(all(r["box_idx"] >= 0 for r in dlg._rows))
+
+            # Metadata rows (Title + Subtitle 1-line, Synopsis 5-line) + Unique Actor rows = 54d
+            self.assertEqual(len(dlg._metadata_rows), 3)
+            self.assertEqual(len(dlg._actor_rows), 2)
+
+            for mrow in dlg._metadata_rows:
+                expected_h = 5 if mrow.get("field") == "summary" else 1
+                self.assertEqual(int(mrow["txt_left"].cget("height")), expected_h)
+                self.assertEqual(int(mrow["txt_right"].cget("height")), expected_h)
+                self.assertGreaterEqual(mrow["left_wrap"].winfo_reqwidth(), expected_safe_w)
+                self.assertGreaterEqual(mrow["right_wrap"].winfo_reqwidth(), expected_safe_w)
+                self.assertIn("cb_skip", mrow)
+
+            # Title has duplicate switcher
+            title_row = dlg._metadata_rows[0]
+            self.assertEqual(title_row["field"], "title")
+            self.assertIn("1/2", title_row["lbl_dup_counter"].cget("text"))
+
+            for arow in dlg._actor_rows:
+                self.assertEqual(int(arow["txt_left"].cget("height")), 1)
+                self.assertEqual(int(arow["txt_right"].cget("height")), 1)
+                self.assertGreaterEqual(arow["left_wrap"].winfo_reqwidth(), expected_safe_w)
+                self.assertGreaterEqual(arow["right_wrap"].winfo_reqwidth(), expected_safe_w)
+                self.assertIn("cb_skip", arow)
+
+            # Ordinary dialogue rows remain 3 lines x 54d
+            for drow in dlg._rows:
+                self.assertEqual(int(drow["txt_left"].cget("height")), 3)
+                self.assertEqual(int(drow["txt_right"].cget("height")), 3)
+                self.assertEqual(drow["left_wrap"].winfo_reqwidth(), dlg._actor_rows[0]["left_wrap"].winfo_reqwidth())
+
+            # Font preset consistency (Japanese preset yields identical 54d container width)
+            prev_font = self.app.dialogue_font_family
+            self.app.dialogue_font_family = PRESET_JP
+            self.app._apply_theme_and_fonts_live(save=False)
+            self.assertEqual(self.app._get_54d_reference_safe_w(), expected_safe_w)
+            self.app.dialogue_font_family = prev_font
+            self.app._apply_theme_and_fonts_live(save=False)
+
+            # Document Identity Guard: mutate doc externally before Apply -> abort safely
+            doc.inject_box(2, "コッコロ", "External change")
+            self.app.undo_journal.record(
+                MetadataDelta(str(story_p), "第一章", "第一章", "プロローグ", "プロローグ", "あらすじJP", "あらすじJP")
+            )
+            with patch.object(misora.messagebox, "askyesno", return_value=True):
+                res_abort = dlg._on_apply_import()
+            self.assertFalse(res_abort, "Document Identity Guard must abort when document changed since dialog opened")
+        finally:
+            if dlg.winfo_exists():
+                dlg._on_close()
+
+        # Re-open clean document for rollback + full apply tests
+        doc_clean = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["第一章"]),
+            Record(cmd_id=1, cmd_name="log", args=["あらすじJP"]),
+            Record(cmd_id=32, cmd_name="cmd_32", args=["プロローグ"]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "セグメント一"]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "セグメント二"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "ロック済み"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["コッコロ", "おはよう！"]),
+        ])
+        p_clean = self._open_story(doc_clean, "probe4_clean.v2.txt")
+        self.app.current_box_idx = 1
+        self.app.on_toggle_lock_current_box()
+        self.app.is_dirty = False
+        self.app.open_documents[p_clean]["dirty"] = False
+
+        # Mid-operation rollback test
+        live_doc = self.app.current_doc
+        dlg_rb = self.app.on_import_from_xuat()
+        self.assertIsNotNone(dlg_rb)
+        try:
+            dlg_rb.var_archive_xuat.set(False)
+            undo_before_rb = self.app.undo_journal.get_undo_depth(p_clean)
+            with patch.object(live_doc, "inject_box", side_effect=RuntimeError("Inject boom")), \
+                 patch.object(misora.messagebox, "askyesno", return_value=True):
+                rb_res = dlg_rb._on_apply_import()
+            self.assertFalse(rb_res)
+            self.assertEqual(live_doc.get_metadata()["title"], "第一章", "Rollback must restore Box 0 title")
+            self.assertEqual(self.app.undo_journal.get_undo_depth(p_clean), undo_before_rb, "Rollback must not push partial UndoOp")
+            self.assertFalse(self.app.is_dirty, "Rollback must restore clean dirty state")
+        finally:
+            if dlg_rb.winfo_exists():
+                dlg_rb._on_close()
+
+        # Full successful apply (part A: Skip Synopsis explicitly -> preserved untouched; Q-08 opt-out)
+        dlg_ok = self.app.on_import_from_xuat()
+        self.assertIsNotNone(dlg_ok)
+        try:
+            dlg_ok.var_archive_xuat.set(False)
+            for mrow in dlg_ok._metadata_rows:
+                if mrow.get("field") == "summary":
+                    mrow["var_skip"].set(True)
+            undo_before = self.app.undo_journal.get_undo_depth(p_clean)
+            with patch.object(misora.messagebox, "askyesno", return_value=True):
+                self.assertTrue(dlg_ok._on_apply_import())
+
+            self.assertEqual(self.app.undo_journal.get_undo_depth(p_clean), undo_before + 1)
+            meta_after = live_doc.get_metadata()
+            self.assertEqual(meta_after["title"], "Chapter 1: Dawn")
+            self.assertEqual(meta_after["subtitle"], "Sub: Morning")
+            self.assertEqual(meta_after["summary"], "あらすじJP", "Synopsis must stay untouched when skipped")
+
+            # Multi-seg box 0 speaker updated & segments preserved
+            self.assertEqual(live_doc.boxes[0].speaker, "Pecorine")
+            self.assertEqual(len(live_doc.boxes[0].segs), 2)
+            self.assertEqual([s.text for s in live_doc.boxes[0].segs], ["セグメント一", "セグメント二"])
+
+            # Locked box 1 speaker stayed JP
+            self.assertEqual(live_doc.boxes[1].speaker, "ペコリーヌ")
+
+            # Box 2 speaker & dialogue updated
+            self.assertEqual(live_doc.boxes[2].speaker, "Kokkoro")
+            self.assertEqual(live_doc.boxes[2].clean_text, "Good morning!")
+
+            # Single Undo reverts everything atomically
+            self.app.on_undo()
+            self.assertEqual(live_doc.get_metadata()["title"], "第一章")
+            self.assertEqual(live_doc.get_metadata()["subtitle"], "プロローグ")
+            self.assertEqual(live_doc.get_metadata()["summary"], "あらすじJP")
+            self.assertEqual(live_doc.boxes[0].speaker, "ペコリーヌ")
+            self.assertEqual([s.text for s in live_doc.boxes[0].segs], ["セグメント一", "セグメント二"])
+            self.assertEqual(live_doc.boxes[2].speaker, "コッコロ")
+            self.assertEqual(live_doc.boxes[2].clean_text, "おはよう！")
+
+            # Single Redo restores everything atomically
+            self.app.on_redo()
+            self.assertEqual(live_doc.get_metadata()["title"], "Chapter 1: Dawn")
+            self.assertEqual(live_doc.boxes[0].speaker, "Pecorine")
+            self.assertEqual(len(live_doc.boxes[0].segs), 2)
+            self.assertEqual(live_doc.boxes[2].clean_text, "Good morning!")
+        finally:
+            if dlg_ok.winfo_exists():
+                dlg_ok._on_close()
+
+        # Part B (Q-08): Revert & re-open with Synopsis NOT skipped -> imports Synopsis atomically
+        self.app.on_undo()
+        dlg_syn = self.app.on_import_from_xuat()
+        self.assertIsNotNone(dlg_syn)
+        try:
+            dlg_syn.var_archive_xuat.set(False)
+            with patch.object(misora.messagebox, "askyesno", return_value=True):
+                self.assertTrue(dlg_syn._on_apply_import())
+            self.assertEqual(live_doc.get_metadata()["summary"], "Should NOT touch synopsis")
+            self.app.on_undo()
+            self.assertEqual(live_doc.get_metadata()["summary"], "あらすじJP")
+        finally:
+            if dlg_syn.winfo_exists():
+                dlg_syn._on_close()
+
+    def test_probe_5_unified_progress_controller_concurrent_isolation_and_reload_xuat_async(self) -> None:
+        """[Probe 5] Unified _ProgressTaskManager concurrent isolation, O(1) progress flood + reliable terminal delivery, cancellable os.walk."""
+        self.assertTrue(hasattr(self.app, "_progress_mgr"), "MisoraApp must expose _progress_mgr")
+        mgr = self.app._progress_mgr
+        self.assertTrue(hasattr(self.app, "status_progress_bar"))
+
+        # Concurrent isolation: Task A + Task B
+        mgr.start("search", 1, "Searching project...")
+        mgr.start("reload_xuat", 1, "Reloading XUAT...")
+        self.app.update()
+        self.assertTrue(bool(self.app.status_progress_bar.winfo_manager()))
+
+        # Completing Task A keeps Task B visible
+        mgr.complete("search", 1, "Search complete.")
+        self.app.update()
+        self.assertTrue(bool(self.app.status_progress_bar.winfo_manager()))
+        self.assertIn("Reloading XUAT", self.app.lbl_status.cget("text"))
+
+        # Stale token rejected
+        mgr.complete("reload_xuat", 0, "Stale complete")
+        self.app.update()
+        self.assertTrue(bool(self.app.status_progress_bar.winfo_manager()))
+
+        # Queue-saturation / 5,000-message progress flood never drops terminal event and stays O(1)
+        def flood_worker() -> None:
+            for i in range(5000):
+                mgr.post_progress("reload_xuat", 1, (i % 100) / 100.0, f"Reloading {i}/5000")
+            mgr.post_complete("reload_xuat", 1, "XUAT reload complete.")
+
+        wt = threading.Thread(target=flood_worker, daemon=True)
+        wt.start()
+        wt.join(timeout=3.0)
+        self.assertLessEqual(len(mgr._latest_progress), 3, "Progress coalescing dict must stay O(1)")
+        self._wait_until(lambda: not bool(self.app.status_progress_bar.winfo_manager()), timeout=3.0)
+        self.assertFalse(bool(self.app.status_progress_bar.winfo_manager()))
+
+        # Cancellable os.walk discovery in core/xuat_index.py::build_xuat_index()
+        proj_dir, text_dir = self._make_xuat_tree()
+        for sub in ("01_alpha", "02_beta", "03_gamma"):
+            d = text_dir / sub
+            d.mkdir(parents=True, exist_ok=True)
+            for k in range(5):
+                (d / f"f_{k}.txt").write_text(f"k_{sub}_{k}=v_{k}\n", encoding="utf-8")
+
+        cancel_ev = threading.Event()
+        seen_calls: list[str] = []
+
+        def on_idx_prog(count: int, fname: str) -> None:
+            seen_calls.append(fname)
+            if count >= 2:
+                cancel_ev.set()
+
+        partial_idx = build_xuat_index([proj_dir], cancel_event=cancel_ev, progress_cb=on_idx_prog)
+        self.assertTrue(cancel_ev.is_set())
+        self.assertLess(len(partial_idx.files_indexed), 15, "build_xuat_index must stop mid-walk on cancel_event")
+
+        # Async Reload XUAT runs off main thread via _ProgressTaskManager
+        reload_threads: list[int] = []
+        orig_build = misora.build_xuat_index
+
+        def spy_build(*args, **kwargs):
+            reload_threads.append(threading.get_ident())
+            return orig_build(*args, **kwargs)
+
+        self.app._set_project_folder(proj_dir)
+        with patch.object(misora, "build_xuat_index", side_effect=spy_build):
+            self.app._refresh_xuat_index_async()
+            self._wait_until(lambda: bool(reload_threads) and not bool(self.app.status_progress_bar.winfo_manager()), timeout=5.0)
+        self.assertTrue(reload_threads)
+        self.assertNotEqual(reload_threads[0], threading.main_thread().ident)
+
+    # -------------------------------------------------------------------------
+    # Regression Guards (MUST PASS both pre-patch and post-patch)
+    # -------------------------------------------------------------------------
+
+    def test_guard_1_s07_sha256_stale_guard_and_mandatory_archive_first_intact(self) -> None:
+        """[Guard 1] S07 SHA-256 StaleSourceError & mandatory archive-first remain intact."""
+        proj_dir, text_dir = self._make_xuat_tree()
+        tf = text_dir / "Guard.txt"
+        tf.write_text("こんにちは=Hello!\n残す=Keep\n", encoding="utf-8")
+
+        idx = build_xuat_index([proj_dir])
+        fps = dict(idx.file_fingerprints)
+        doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["ユイ", "こんにちは"])])
+        analysis = classify_cleanup_candidates(
+            idx,
+            doc,
+            applied_records=[AppliedXuatRecord(file_path=tf, line_number=1, raw_key="こんにちは", value="Hello!", box_index=0)],
+        )
+
+        # Mutate disk file -> StaleSourceError before writing archive
+        tf.write_text("こんにちは=Hello!\n# Changed\n残す=Keep\n", encoding="utf-8")
+        arch_dir = self.tmp_dir / "guard_arch"
+        with self.assertRaises(StaleSourceError):
+            execute_cleanup(
+                candidates=analysis.candidates,
+                source_fingerprints=fps,
+                archive_dir=arch_dir,
+            )
+        self.assertFalse(arch_dir.exists() and any(arch_dir.iterdir()))
+
+    def test_guard_2_core_xuat_modules_remain_free_of_tkinter_and_misora_imports(self) -> None:
+        """[Guard 2] Pure-core boundary: core.xuat_cleanup and core.xuat_index import 0 tkinter/misora."""
+        cmd = [
+            sys.executable,
+            "-c",
+            (
+                "import sys; import core.xuat_cleanup; import core.xuat_index; "
+                "assert 'tkinter' not in sys.modules, 'tkinter imported'; "
+                "assert 'misora' not in sys.modules, 'misora imported'"
+            ),
+        ]
+        res = subprocess.run(cmd, cwd=str(_REPO), capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"Pure-core boundary failed: {res.stderr}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

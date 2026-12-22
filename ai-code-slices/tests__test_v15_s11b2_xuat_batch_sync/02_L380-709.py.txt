@@ -1,0 +1,330 @@
+    def test_probe_3_norm_search_parity_same_jp_conflict_freshness_and_partial_failure(self):
+        """
+        [Probe 3 — Parity, All 4 Conflict Edge Cases, Freshness Abort, Partial Failure & None-UID/Inactive Retention]
+        """
+        # -----------------------------------------------------------------
+        # (a) Old preview_matches() vs New batch_sync() norm_search parity
+        # -----------------------------------------------------------------
+        parity_dir = self.tmp_dir / "parity" / "Translation" / "en" / "Text"
+        parity_dir.mkdir(parents=True, exist_ok=True)
+        parity_file = parity_dir / "Parity.txt"
+        parity_file.write_bytes((
+            "[ff0000]赤い[-]\u3000{playername}―World=OldA\n"
+            "ＨＥＬＬＯ\t{0}  Test=OldB\n"
+        ).encode("utf-8"))
+
+        sm = XUnitySyncManager()
+        query_keys = [
+            "[FF0000]赤い[-] {0}―world",
+            "hello {playername} test",
+        ]
+        legacy_set = set()
+        for qk in query_keys:
+            for m in sm.preview_matches(qk, [parity_dir]):
+                legacy_set.add((self._norm(m.file_path), m.line_number))
+
+        from core.story_ast import norm_search
+        from core.xunity_sync import BatchSyncTarget
+        targets = [
+            BatchSyncTarget(target_token=f"t:{i}", box_uid=i, jp_key=qk, norm_key=norm_search(qk), new_english=f"New{i}", box_index=i)
+            for i, qk in enumerate(query_keys)
+        ]
+        res_parity = sm.batch_sync(targets, [parity_dir], backup=False)
+        self.assertEqual(legacy_set, {(self._norm(parity_file), 1), (self._norm(parity_file), 2)})
+        self.assertEqual(res_parity.succeeded_tokens, {"t:0", "t:1"})
+        updated_parity = parity_file.read_text(encoding="utf-8")
+        self.assertIn("[ff0000]赤い[-]\u3000{playername}―World=New0", updated_parity)
+        self.assertIn("ＨＥＬＬＯ\t{0}  Test=New1", updated_parity)
+
+        # -----------------------------------------------------------------
+        # (b) & (c) C1..C4 Conflicts, Single Batched Callback, Warnings, & Freshness Abort
+        # -----------------------------------------------------------------
+        app = self._init_app()
+        en_text = self.tmp_dir / "main" / "Translation" / "en" / "Text"
+        en_text.mkdir(parents=True, exist_ok=True)
+
+        f1 = en_text / "One.txt"
+        f2 = en_text / "Two.txt"
+        f_fresh = en_text / "Fresh.txt"
+
+        f1.write_bytes((
+            "C1_CROSS=Val1\n"
+            "C1_INTRA=DupA\n"
+            "C1_INTRA=DupB\n"
+            "C2_AGREE=OldAgree\n"
+            "C3_DIFF=KeepOriginal\n"
+            "CLEAN_KEY=OldClean\n"
+        ).encode("utf-8"))
+        f2.write_bytes("C1_CROSS=Val2\n".encode("utf-8"))
+        f_fresh.write_bytes("FRESH_KEY=BeforeExternalEdit\n".encode("utf-8"))
+
+        story_path = self.tmp_dir / "probe3_conflicts.v2.txt"
+        doc = self._make_doc([
+            "C1_CROSS",   # 0: C1 cross-file
+            "C1_INTRA",   # 1: C1 intra-file dup
+            "C2_AGREE",   # 2: C2 agree 1
+            "C2_AGREE",   # 3: C2 agree 2
+            "C3_DIFF",    # 4: C3 diff 1
+            "C3_DIFF",    # 5: C3 diff 2
+            "CLEAN_KEY",  # 6: clean
+            "FRESH_KEY",  # 7: freshness abort
+        ], speaker="A")
+        story_path.write_text(doc.to_v2_text(), encoding="utf-8")
+        app.open_file(story_path)
+        self.assertEqual(len(app.current_doc.boxes), 8)
+        app.xuat_search_roots = [en_text]
+
+        edits = {
+            0: "CrossNew",
+            1: "IntraNew",
+            2: "SameSharedEN",
+            3: "SameSharedEN",
+            4: "WinnerA",
+            5: "WinnerB",
+            6: "CleanNew",
+            7: "FreshAttempt",
+        }
+        for idx, txt in edits.items():
+            app.current_doc.inject_box(idx, "A", txt)
+            app._modified_boxes.add(idx)
+            b_uid = misora._get_box_uid(app.current_doc.boxes[idx])
+            if b_uid is not None:
+                app._modified_box_uids.add(b_uid)
+        app.current_box_idx = 6
+        app.txt_dialogue.delete("1.0", "end")
+        app.txt_dialogue.insert("1.0", "CleanNew")
+
+        warn_logs = []
+        orig_warn = app.logger.warning
+
+        def _cap_warn(cat, msg):
+            warn_logs.append((cat, msg))
+            return orig_warn(cat, msg)
+
+        def _batched_askyesno(*args, **kwargs):
+            # Simulate external edit to Fresh.txt between Stage 1+2 scan and Stage 5 write
+            time.sleep(0.02)
+            f_fresh.write_bytes("FRESH_KEY=ExternalHumanEdit\nEXTRA=1\n".encode("utf-8"))
+            return False  # Decline C1 batched conflicts
+
+        with patch.object(misora.messagebox, "askyesno", side_effect=_batched_askyesno) as mock_ask, \
+             patch.object(app.logger, "warning", side_effect=_cap_warn):
+            self.assertTrue(app.on_save())
+
+        # Single batched dialog invoked ONCE for both C1 keys
+        self.assertEqual(mock_ask.call_count, 1, f"Expected single batched C1 prompt, got {mock_ask.call_count}")
+
+        # C2 + Clean succeeded; C1 + C3 + Fresh did NOT overwrite and stay retained
+        f1_text = f1.read_text(encoding="utf-8")
+        self.assertIn("C1_CROSS=Val1", f1_text)
+        self.assertIn("C1_INTRA=DupA", f1_text)
+        self.assertIn("C2_AGREE=SameSharedEN", f1_text)
+        self.assertIn("C3_DIFF=KeepOriginal", f1_text)
+        self.assertIn("CLEAN_KEY=CleanNew", f1_text)
+        self.assertIn("FRESH_KEY=ExternalHumanEdit", f_fresh.read_text(encoding="utf-8"))
+
+        # Retained indices: 0, 1 (C1), 4, 5 (C3), 7 (Freshness); Cleared: 2, 3 (C2), 6 (Clean)
+        self.assertEqual(app._modified_boxes, {0, 1, 4, 5, 7})
+        expected_retained_uids = {misora._get_box_uid(app.current_doc.boxes[i]) for i in (0, 1, 4, 5, 7)}
+        self.assertEqual(app._modified_box_uids, expected_retained_uids)
+
+        xuat_warns = "\n".join(m for c, m in warn_logs if c == "XUAT Sync")
+        self.assertIn("C3_DIFF", xuat_warns, "Expected [XUAT Sync] warning for C3 conflict")
+        self.assertIn("Fresh.txt", xuat_warns, "Expected [XUAT Sync] warning for Stage 4 freshness abort")
+
+        # -----------------------------------------------------------------
+        # (d) Partial multi-file write failure
+        # -----------------------------------------------------------------
+        p_en = self.tmp_dir / "partial" / "Translation" / "en" / "Text"
+        p_en.mkdir(parents=True, exist_ok=True)
+        fa = p_en / "FileA.txt"
+        fb = p_en / "FileB.txt"
+        fc = p_en / "FileC.txt"
+        fa.write_bytes("KEY_A=OldA\nKEY_AB=OldAB_A\n".encode("utf-8"))
+        fb.write_bytes("KEY_AB=OldAB_B\nKEY_B=OldB\n".encode("utf-8"))
+        fc.write_bytes("KEY_C=OldC\n".encode("utf-8"))
+
+        p_story = self.tmp_dir / "partial.v2.txt"
+        p_doc = self._make_doc([
+            "KEY_A",   # 0: only A -> succeed
+            "KEY_AB",  # 1: A and B -> B fails -> io_failed!
+            "KEY_B",   # 2: only B -> fails -> io_failed!
+            "KEY_C",   # 3: only C -> succeed
+        ], speaker="S")
+        p_story.write_text(p_doc.to_v2_text(), encoding="utf-8")
+        app.open_file(p_story)
+        self.assertEqual(len(app.current_doc.boxes), 4)
+        app.xuat_search_roots = [p_en]
+        for i in range(4):
+            app.current_doc.inject_box(i, "S", f"NewVal_{i}")
+            app._modified_boxes.add(i)
+            app._modified_box_uids.add(misora._get_box_uid(app.current_doc.boxes[i]))
+        app.current_box_idx = 0
+        app.txt_dialogue.delete("1.0", "end")
+        app.txt_dialogue.insert("1.0", "NewVal_0")
+
+        orig_write = xunity_sync_mod.write_atomic_encoded
+
+        def _fail_file_b(path, content, *args, **kwargs):
+            if Path(path).name == "FileB.txt":
+                raise OSError("Simulated FileB write failure")
+            return orig_write(path, content, *args, **kwargs)
+
+        with patch.object(xunity_sync_mod, "write_atomic_encoded", side_effect=_fail_file_b), \
+             patch.object(misora.messagebox, "askyesno", return_value=True):
+            self.assertTrue(app.on_save())
+
+        self.assertFalse(app.is_dirty)
+        self.assertIn("KEY_A=NewVal_0", fa.read_text(encoding="utf-8"))
+        self.assertIn("KEY_C=NewVal_3", fc.read_text(encoding="utf-8"))
+        # Box 0 and 3 cleared; Box 1 (matched A & B) and Box 2 (matched B) MUST stay retained
+        self.assertEqual(app._modified_boxes, {1, 2})
+
+        # -----------------------------------------------------------------
+        # (e) Inactive-doc retention + ineligible / None-UID clearing
+        # -----------------------------------------------------------------
+        # Doc B inactive save failure retains entry["modified_box_uids"]
+        inactive_story = self.tmp_dir / "inactive.v2.txt"
+        in_doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["I", "INACTIVE_JP"])])
+        inactive_story.write_text(in_doc.to_v2_text(), encoding="utf-8")
+        app.open_file(inactive_story)
+        in_uid = misora._get_box_uid(app.current_doc.boxes[0])
+        app.current_doc.inject_box(0, "I", "InactiveEdited")
+        app._modified_boxes.add(0)
+        app._modified_box_uids.add(in_uid)
+        app.current_box_idx = 0
+        app.txt_dialogue.delete("1.0", "end")
+        app.txt_dialogue.insert("1.0", "InactiveEdited")
+        app.is_dirty = True
+
+        # Switch away to p_story so inactive_story becomes inactive
+        app.open_file(p_story)
+        app.xuat_search_roots = [p_en]
+        with patch.object(app.sync_manager, "batch_sync", side_effect=RuntimeError("Boom")):
+            ok_inactive = app._save_document_entry(inactive_story)
+        self.assertTrue(ok_inactive)
+        in_entry = app.open_documents[app._find_open_doc_key(inactive_story)]
+        self.assertFalse(in_entry["dirty"])
+        self.assertEqual(
+            in_entry["modified_box_uids"],
+            {in_uid},
+            "Inactive document XUAT sync failure must preserve modified_box_uids for retry",
+        )
+
+        # Mixed eligible None-UID, ineligible None-UID, missing JP key, unmatched, matched, conflicted
+        m_en = self.tmp_dir / "mixed" / "Translation" / "en" / "Text"
+        m_en.mkdir(parents=True, exist_ok=True)
+        m_file = m_en / "Mixed.txt"
+        m_file.write_bytes((
+            "MIX_NONE_ELIG=OldNone\n"
+            "MIX_MATCHED=OldMatched\n"
+            "MIX_CONF=Conf1\n"
+            "MIX_CONF=Conf2\n"
+        ).encode("utf-8"))
+        m_story = self.tmp_dir / "mixed.v2.txt"
+        m_doc = self._make_doc([
+            "MIX_TEMP_KEY",  # 0: will have empty/missing JP key (ineligible)
+            "MIX_MATCHED",   # 1: valid matched
+            "MIX_UNMATCH",   # 2: valid unmatched
+            "MIX_CONF",      # 3: C1 declined (retained)
+        ], speaker="M")
+        m_story.write_text(m_doc.to_v2_text(), encoding="utf-8")
+        app.open_file(m_story)
+        self.assertEqual(len(app.current_doc.boxes), 4)
+        app.xuat_search_roots = [m_en]
+        uid0 = misora._get_box_uid(app.current_doc.boxes[0])
+        app._original_jp_by_uid[uid0] = ""
+        app.sync_manager.unregister_jp_keys([uid0])
+        app.current_doc.inject_box(1, "M", "NewMixedMatched")
+        app.current_box_idx = 1
+        app.txt_dialogue.delete("1.0", "end")
+        app.txt_dialogue.insert("1.0", "NewMixedMatched")
+
+        # Append two synthetic Box-like objects with b_uid=None (idx 4 eligible, idx 5 ineligible)
+        class _DummyBox:
+            def __init__(self, idx, text):
+                self.index = idx
+                self.speaker = "M"
+                self.clean_text = text
+
+        app.current_doc.boxes.append(_DummyBox(4, "NoneEligibleNew"))
+        app.current_doc.boxes.append(_DummyBox(5, "NoneIneligibleNew"))
+        app._original_box_texts[4] = "MIX_NONE_ELIG"
+        # Intentionally NO _original_box_texts[5] -> ineligible None-UID!
+
+        app._modified_boxes = {0, 1, 2, 3, 4, 5, 99}  # 99 is out-of-range ineligible
+        app._modified_box_uids = {misora._get_box_uid(app.current_doc.boxes[i]) for i in (0, 1, 2, 3)}
+        # Also force uid=None collision scenario: make box 1's uid == 4 in map if needed?
+        # Already distinct because target_token uses "uid:<n>" vs "idx:<idx>"!
+        with patch.object(misora.messagebox, "askyesno", return_value=False):
+            self.assertTrue(app.on_save())
+
+        self.assertIn("MIX_NONE_ELIG=NoneEligibleNew", m_file.read_text(encoding="utf-8"))
+        self.assertIn("MIX_MATCHED=NewMixedMatched", m_file.read_text(encoding="utf-8"))
+        # ONLY box 3 (declined conflict) remains retained; 0, 1, 2, 4, 5, 99 are ALL cleared!
+        self.assertEqual(app._modified_boxes, {3})
+        self.assertEqual(app._modified_box_uids, {misora._get_box_uid(app.current_doc.boxes[3])})
+
+    # =========================================================================
+    # Regression Guards (MUST PASS both pre-patch and post-patch)
+    # =========================================================================
+
+    def test_guard_1_pure_core_and_zero_circular_import_both_orders(self):
+        """
+        [Guard 1 — Pure-Core & Anti-Circular Import]
+        Subprocess imports core.xunity_sync then core.xuat_index, and reverse,
+        verifying 0 ImportError and 0 tkinter/misora imports inside core.xunity_sync.
+        """
+        for order_code in (
+            "import sys; import core.xunity_sync; import core.xuat_index; "
+            "assert 'tkinter' not in sys.modules and 'misora' not in sys.modules",
+            "import sys; import core.xuat_index; import core.xunity_sync; "
+            "assert 'tkinter' not in sys.modules and 'misora' not in sys.modules",
+        ):
+            proc = subprocess.run(
+                [sys.executable, "-c", order_code],
+                cwd=str(MISORA_DIR),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, f"Import order failed: {proc.stderr}")
+
+    def test_guard_2_s10_immutable_jp_conflict_gate_and_s2_secondary_failure_tolerance(self):
+        """
+        [Guard 2 — S10 Immutable JP Key & S02 Secondary Sync Failure Tolerance]
+        """
+        app = self._init_app()
+        en_text = self.tmp_dir / "guard" / "Translation" / "en" / "Text"
+        en_text.mkdir(parents=True, exist_ok=True)
+        g_file = en_text / "Guard.txt"
+        g_file.write_bytes("ガード日本語=OldGuard\r\n".encode("utf-8"))
+
+        story_file = self.tmp_dir / "guard.v2.txt"
+        doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["G", "ガード日本語"])])
+        story_file.write_text(doc.to_v2_text(), encoding="utf-8")
+        app.open_file(story_file)
+        app.xuat_search_roots = [en_text]
+
+        # Save 1 -> Save 2 preserves immutable JP key
+        with patch.object(misora.messagebox, "askyesno", return_value=True):
+            app.txt_dialogue.delete("1.0", "end")
+            app.txt_dialogue.insert("1.0", "GuardFirst")
+            self.assertTrue(app.on_save())
+            app.txt_dialogue.delete("1.0", "end")
+            app.txt_dialogue.insert("1.0", "GuardSecond")
+            self.assertTrue(app.on_save())
+        self.assertIn("ガード日本語=GuardSecond", g_file.read_text(encoding="utf-8"))
+
+        # Secondary XUAT failure keeps primary save True, doc clean, retains _modified_boxes
+        app.txt_dialogue.delete("1.0", "end")
+        app.txt_dialogue.insert("1.0", "GuardFailRetry")
+        with patch.object(xunity_sync_mod, "write_atomic_encoded", side_effect=OSError("Guard I/O error")):
+            res = app.on_save()
+        self.assertIs(res, True)
+        self.assertFalse(app.is_dirty)
+        self.assertIn(0, app._modified_boxes)
+
+
+if __name__ == "__main__":
+    unittest.main()

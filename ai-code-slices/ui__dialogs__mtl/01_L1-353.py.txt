@@ -1,0 +1,353 @@
+"""Standalone MTL and AI dialogs for Misora."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import queue
+import re
+import sys
+import threading
+import tkinter as tk
+from dataclasses import dataclass
+from pathlib import Path
+from tkinter import filedialog, messagebox, ttk
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Union
+
+from assets.icon import apply_window_icon
+from core.mtl_engine import (
+    DEFAULT_LLM_PROMPT,
+    MTLConfig,
+    MTLEngine,
+    MTL_ENGINES,
+    _call_with_supported_kwargs,
+    translate_async as _core_translate_async,
+)
+from core.mtl_plugins import OFFLINE_ENGINES, canonical_atlas_identity
+from core.mtl_plugins.atlas_supervisor import (
+    RequestCancelledError,
+    detect_atlas_candidates,
+    normalize_atlas_python_path,
+    validate_atlas_draft_inline,
+)
+from core.mtl_plugins.http_transport import validate_offline_loopback_url
+from core.story_ast import game_to_xuat
+from core.undo_journal import BoxEditDelta
+from core.xuat_index import CacheMatch, XuatEntry
+from ui import xuat_cache
+from ui.dialogs.common import safe_grab_release
+from ui.theme_utils import best_contrast_fg
+
+if TYPE_CHECKING:
+    from misora import MisoraApp
+
+
+def _resolve_legacy_callable(name: str, fallback: Callable[..., Any]) -> Callable[..., Any]:
+    """Resolve the legacy misora-level function at runtime without importing misora."""
+    misora_mod = sys.modules.get("misora")
+    candidate = getattr(misora_mod, name, None) if misora_mod is not None else None
+    return candidate if callable(candidate) else fallback
+
+
+def _fallback_get_box_uid(box: Any) -> Optional[int]:
+    """Mirror the legacy helper for standalone imports without the misora facade."""
+    if box is None:
+        return None
+    uid = getattr(box, "uid", None)
+    if uid is not None and uid != 0:
+        return uid
+    if hasattr(box, "segs") and box.segs and getattr(box.segs[0], "record", None):
+        return getattr(box.segs[0].record, "uid", None)
+    return uid
+
+
+def _fallback_hash_mtl_source(text: str) -> str:
+    """Mirror the legacy canonical SHA-256 source identity helper."""
+    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
+
+
+def _fallback_put_queue_cancellable(
+    q: queue.Queue,
+    item: Any,
+    cancel_event: Optional[threading.Event] = None,
+    legacy_flag_getter: Optional[Callable[[], bool]] = None,
+) -> bool:
+    """Mirror the legacy cancellable bounded-queue put helper."""
+    while True:
+        cancelled = (cancel_event is not None and cancel_event.is_set()) or (
+            legacy_flag_getter is not None and legacy_flag_getter()
+        )
+        try:
+            q.put(item, timeout=0.05)
+            return True
+        except queue.Full:
+            cancelled = (cancel_event is not None and cancel_event.is_set()) or (
+                legacy_flag_getter is not None and legacy_flag_getter()
+            )
+            if cancelled:
+                return False
+
+
+def _safe_inst_get(obj: Any, attr: str, default: Any = None) -> Any:
+    """Read an optional instance attribute without triggering tkinter.Tk.__getattr__ recursion on __new__ stubs."""
+    if obj is None:
+        return default
+    if hasattr(obj, "__dict__"):
+        return vars(obj).get(attr, default)
+    return getattr(obj, attr, default)
+
+
+def _resolve_translate_async() -> Callable[..., Any]:
+    return _resolve_legacy_callable("translate_async", _core_translate_async)
+
+
+def _resolve_get_box_uid() -> Callable[..., Any]:
+    return _resolve_legacy_callable("_get_box_uid", _fallback_get_box_uid)
+
+
+def _resolve_hash_mtl_source() -> Callable[..., Any]:
+    return _resolve_legacy_callable("_hash_mtl_source", _fallback_hash_mtl_source)
+
+
+def _resolve_put_queue_cancellable() -> Callable[..., Any]:
+    return _resolve_legacy_callable("_put_queue_cancellable", _fallback_put_queue_cancellable)
+
+
+def _fallback_norm_meta_path_key(fp: Optional[Union[str, Path]]) -> str:
+    """Mirror MisoraApp._norm_meta_path_key for standalone imports."""
+    if not fp:
+        return ""
+    try:
+        return os.path.normcase(os.path.normpath(str(Path(fp).resolve())))
+    except Exception:
+        return os.path.normcase(os.path.abspath(str(fp)))
+
+
+def _resolve_mtl_engine() -> Callable[..., Any]:
+    return _resolve_legacy_callable("MTLEngine", MTLEngine)
+
+
+def _resolve_norm_meta_path_key(app: Any, fp: Optional[Union[str, Path]]) -> str:
+    """Resolve _norm_meta_path_key via app, loaded misora.MisoraApp, or standalone fallback."""
+    app_fn = getattr(app, "_norm_meta_path_key", None)
+    if callable(app_fn):
+        resolved = app_fn(fp)
+        if isinstance(resolved, str):
+            return resolved
+    misora_mod = sys.modules.get("misora")
+    misora_cls = getattr(misora_mod, "MisoraApp", None) if misora_mod is not None else None
+    cls_fn = getattr(misora_cls, "_norm_meta_path_key", None) if misora_cls is not None else None
+    if callable(cls_fn):
+        resolved = cls_fn(fp)
+        if isinstance(resolved, str):
+            return resolved
+    return _fallback_norm_meta_path_key(fp)
+
+
+
+
+def _diff_affected_engines(prev_cfg: MTLConfig, new_cfg: MTLConfig) -> set[str]:
+    """Identify external engines whose configuration, consent, or language target changed."""
+    changed: set[str] = set()
+    lang_changed = (
+        getattr(prev_cfg, "src_lang", "") != getattr(new_cfg, "src_lang", "")
+        or getattr(prev_cfg, "tgt_lang", "") != getattr(new_cfg, "tgt_lang", "")
+        or getattr(prev_cfg, "protect_tags", True) != getattr(new_cfg, "protect_tags", True)
+    )
+    if lang_changed:
+        return {e for e in MTL_ENGINES if e != xuat_cache.ENGINE}
+
+    if (
+        getattr(prev_cfg, "deepl_api_key", "") != getattr(new_cfg, "deepl_api_key", "")
+        or getattr(prev_cfg, "deepl_use_pro", False) != getattr(new_cfg, "deepl_use_pro", False)
+    ):
+        changed.add("DeepL")
+
+    if (
+        getattr(prev_cfg, "local_mtl_url", "") != getattr(new_cfg, "local_mtl_url", "")
+        or getattr(prev_cfg, "local_mtl_trusted", False) != getattr(new_cfg, "local_mtl_trusted", False)
+        or getattr(prev_cfg, "local_mtl_trusted_url", "") != getattr(new_cfg, "local_mtl_trusted_url", "")
+    ):
+        changed.add("Local / Sugoi")
+
+    if (
+        getattr(prev_cfg, "custom_offline_http_url", "") != getattr(new_cfg, "custom_offline_http_url", "")
+        or getattr(prev_cfg, "custom_offline_http_token", "") != getattr(new_cfg, "custom_offline_http_token", "")
+        or getattr(prev_cfg, "custom_offline_http_trusted", False) != getattr(new_cfg, "custom_offline_http_trusted", False)
+        or getattr(prev_cfg, "custom_offline_http_trusted_url", "") != getattr(new_cfg, "custom_offline_http_trusted_url", "")
+    ):
+        changed.add("Custom Offline HTTP")
+
+    if (
+        getattr(prev_cfg, "atlas_python32_path", "") != getattr(new_cfg, "atlas_python32_path", "")
+        or getattr(prev_cfg, "atlas_dll_dir", "") != getattr(new_cfg, "atlas_dll_dir", "")
+        or getattr(prev_cfg, "atlas_trusted", False) != getattr(new_cfg, "atlas_trusted", False)
+        or getattr(prev_cfg, "atlas_trusted_identity", "") != getattr(new_cfg, "atlas_trusted_identity", "")
+    ):
+        changed.add("ATLAS V14 (32-bit Bridge)")
+
+    if (
+        getattr(prev_cfg, "llm_base_url", "") != getattr(new_cfg, "llm_base_url", "")
+        or getattr(prev_cfg, "llm_api_key", "") != getattr(new_cfg, "llm_api_key", "")
+        or getattr(prev_cfg, "llm_model", "") != getattr(new_cfg, "llm_model", "")
+        or getattr(prev_cfg, "llm_system_prompt", "") != getattr(new_cfg, "llm_system_prompt", "")
+    ):
+        changed.add("LLM / OpenAI")
+
+    return changed
+
+
+def run_atlas_detect_worker(out_queue: queue.Queue, seq: int) -> None:
+    """Pure-Python Tk-free background worker for ATLAS V14 candidate discovery."""
+    try:
+        py_cands, dir_cands = detect_atlas_candidates()
+        out_queue.put(("atlas_detect_result", seq, py_cands, dir_cands, ""))
+    except Exception as exc:
+        out_queue.put(("atlas_detect_result", seq, [], [], str(exc)))
+
+
+def _sync_drawer_cards_readiness(app: Any, engines: set[str]) -> None:
+    """Update open MTL drawer card readiness indicators without wiping scratchpads/undo."""
+    cards = _safe_inst_get(app, "_mtl_drawer_cards", None)
+    if not isinstance(cards, dict) or not engines:
+        return
+    runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
+    cfg = _safe_inst_get(app, "mtl_config", None)
+    for eng in engines:
+        if eng == xuat_cache.ENGINE:
+            continue
+        card = cards.get(eng)
+        if not isinstance(card, dict):
+            continue
+        scratch = card.get("scratchpad")
+        has_text = False
+        if scratch is not None:
+            try:
+                has_text = bool((not hasattr(scratch, "winfo_exists") or scratch.winfo_exists()) and scratch.get("1.0", "end-1c"))
+            except Exception:
+                has_text = False
+        if eng in OFFLINE_ENGINES and runtime is not None and cfg is not None:
+            try:
+                runtime.require_consent(eng, cfg)
+            except Exception as exc:
+                detail = str(exc)
+                low = detail.lower()
+                short = "Not configured" if ("not configured" in low or "not set" in low) else "Consent required"
+                xuat_cache.set_card_status(card, short, detail, show_error_bar=True, error_detail=detail)
+                continue
+        if not has_text and not card.get("stale", False):
+            xuat_cache.set_card_status(card, "Ready", "Ready", show_error_bar=False)
+
+
+def commit_mtl_config_transaction(
+    app: Any,
+    prev_cfg: MTLConfig,
+    draft: MTLConfig,
+    *,
+    on_persisted: Optional[Callable[[], None]] = None,
+) -> Tuple[bool, set[str]]:
+    """Shared transactional commit for MTL settings across MTLSettingsDialog and OptionsSettingsModal."""
+    if app is None:
+        return False, set()
+
+    save_fn = getattr(app, "_save_user_prefs", None)
+    if not callable(save_fn):
+        return False, set()
+
+    import inspect
+    supports_override = False
+    try:
+        sig = inspect.signature(save_fn)
+        supports_override = "mtl_config_override" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+    except (TypeError, ValueError):
+        supports_override = False
+
+    try:
+        if supports_override:
+            ok = save_fn(mtl_config_override=draft)
+        else:
+            app.mtl_config = draft
+            ok = save_fn()
+            if ok is False:
+                app.mtl_config = prev_cfg
+    except Exception:
+        app.mtl_config = prev_cfg
+        return False, set()
+
+    if ok is False:
+        app.mtl_config = prev_cfg
+        return False, set()
+
+    app.mtl_config = draft
+
+    if callable(on_persisted):
+        on_persisted()
+
+    runtime = _safe_inst_get(app, "_mtl_plugin_runtime", None)
+    if runtime is not None:
+        runtime.sync_from_config(draft)
+
+    changed_engines = _diff_affected_engines(prev_cfg, draft)
+    if (
+        changed_engines
+        or prev_cfg.active_engine != draft.active_engine
+        or prev_cfg.use_xuat_cache != draft.use_xuat_cache
+    ):
+        app._mtl_provider_rev = int(_safe_inst_get(app, "_mtl_provider_rev", 0) or 0) + 1
+
+    cur_seq = _safe_inst_get(app, "_mtl_request_seq", None)
+    if (not prev_cfg.use_xuat_cache and draft.use_xuat_cache) or (
+        prev_cfg.active_engine != draft.active_engine or prev_cfg.active_engine in changed_engines
+    ):
+        if isinstance(cur_seq, int) and not isinstance(cur_seq, bool):
+            app._mtl_request_seq = cur_seq + 1
+            app._mtl_min_request_seq = app._mtl_request_seq
+        box_ev = _safe_inst_get(app, "_mtl_box_cancel_event", None)
+        if box_ev is not None:
+            try:
+                box_ev.set()
+            except Exception:
+                pass
+
+    drawer_min = _safe_inst_get(app, "_mtl_drawer_min_seq", None)
+    drawer_req_seq = _safe_inst_get(app, "_mtl_drawer_req_seq", 0)
+    drawer_evs = _safe_inst_get(app, "_mtl_drawer_cancel_events", None)
+    if isinstance(drawer_min, dict):
+        for eng in changed_engines:
+            drawer_min[eng] = int(drawer_req_seq) + 1
+    if isinstance(drawer_evs, dict):
+        for eng in changed_engines:
+            ev = drawer_evs.pop(eng, None)
+            if ev is not None:
+                try:
+                    ev.set()
+                except Exception:
+                    pass
+
+    if not prev_cfg.use_xuat_cache and draft.use_xuat_cache:
+        xuat_cache.invalidate_external(app)
+    elif changed_engines:
+        xuat_cache.invalidate_engines(app, changed_engines)
+
+    all_eng_var = _safe_inst_get(app, "var_mtl_all_engine", None)
+    all_eng = all_eng_var.get() if all_eng_var is not None else None
+    cancel_batch_fn = getattr(app, "_cancel_mtl_all_batch", None)
+    if (prev_cfg.active_engine != draft.active_engine or all_eng in changed_engines) and callable(cancel_batch_fn):
+        cancel_batch_fn()
+
+    if draft.use_xuat_cache and _safe_inst_get(app, "xuat_index", None) is None:
+        refresh_xuat_fn = getattr(app, "_refresh_xuat_index_async", None)
+        if callable(refresh_xuat_fn):
+            refresh_xuat_fn()
+
+    _sync_drawer_cards_readiness(app, changed_engines)
+
+    toast_fn = getattr(app, "show_toast", None)
+    if callable(toast_fn):
+        toast_fn(f"✓ Saved MTL preferences ({draft.active_engine})")
+
+    return True, changed_engines
+
+
