@@ -1,12 +1,12 @@
-"""Read-only story inventory and per-episode Local, ZIP, and Web workflows."""
+"""Read-only recursive story inventory and per-episode Local, ZIP, and Web workflows."""
 from __future__ import annotations
 
 import argparse
-from codecs import BOM_UTF8
-from collections.abc import Mapping, Sequence
 from collections import Counter
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 import io
+import json
 import os
 from pathlib import Path
 import re
@@ -32,27 +32,39 @@ from .story_batch.models import (
     write_bytes_atomic,
 )
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
 _RESOURCES = "src/BepInEx/Translation/en/RedirectedResources"
 _ID = r"[0-9]{7}"
-_SOURCE = re.compile(rf"({_ID})\.unity3d")
 _TARGET = re.compile(rf"storydata_({_ID})\.unity3d")
-_GLOBAL = re.compile(rf"/?{re.escape(_RESOURCES)}/storydata_({_ID})\.unity3d")
-_INDEX = re.compile(rf"-\s+storydata_({_ID})(\s+\(Misora\))?")
 _WEB_PREFIX = "Misora"
 _WEB_REPO_SLUG = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
-_GITHUB_HTTPS_REMOTE = re.compile(r"^https?://(?:[^/@\s]+@)?github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$", re.I)
-_GITHUB_SSH_REMOTE = re.compile(r"^(?:ssh://)?git@github\.com[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$", re.I)
+_GITHUB_HTTPS_REMOTE = re.compile(
+    r"^https?://(?:[^/@\s]+@)?github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$",
+    re.I,
+)
+_GITHUB_SSH_REMOTE = re.compile(
+    r"^(?:ssh://)?git@github\.com[:/]([A-Za-z0-9._-]+/[A-Za-z0-9._-]+?)(?:\.git)?/?$",
+    re.I,
+)
 _MAX_ZIP_ENTRIES = 1024
+_DEFAULT_ACTIONABLE_LIMIT = 15
+
+DEFAULT_CONFIG_FILENAME = "misora_config.json"
+DEFAULT_WORK_DIR_NAME = "story_work"
+DEFAULT_OUTPUT_SUBDIR = "Auto/Misora"
+IGNORED_RESOURCE_DIRS: frozenset[str] = frozenset({"_disabled", "_backup"})
 
 STORY_WORKFLOW_ENV_VARS: dict[str, str] = {
     "cdn_root": "MISORA_CDN_ROOT",
     "translation_root": "MISORA_TRANSLATION_ROOT",
     "manifest": "MISORA_STORY_MANIFEST",
     "work_dir": "MISORA_STORY_WORK_DIR",
+    "output_subdir": "MISORA_STORY_OUTPUT_SUBDIR",
     "web_repo_dir": "MISORA_STORY_WEB_DIR",
     "web_repo": "MISORA_STORY_WEB_REPO",
 }
 _WORKFLOW_PATH_KEYS: tuple[str, ...] = tuple(STORY_WORKFLOW_ENV_VARS.keys())
+_CONFIG_ENV_VAR = "MISORA_STORY_CONFIG"
 
 
 @dataclass(frozen=True)
@@ -61,8 +73,26 @@ class WorkflowPaths:
     translation_root: Path | None = None
     manifest: Path | None = None
     work_dir: Path | None = None
+    output_subdir: str = DEFAULT_OUTPUT_SUBDIR
     web_repo_dir: Path | None = None
     web_repo: str | None = None
+
+
+def validate_output_subdir(raw: str) -> str:
+    """Validate and normalize a relative RedirectedResources/ install subfolder."""
+    normalized = str(raw).strip().replace("\\", "/").rstrip("/")
+    if not normalized or normalized == ".":
+        raise ValueError(
+            "output_subdir must be a non-empty subfolder inside RedirectedResources/ "
+            "(flat root '.' is disallowed so Misora output stays below Manual/Global)"
+        )
+    clean = validate_safe_relative_path(normalized, field_name="output_subdir")
+    for seg in clean.split("/"):
+        if seg.startswith("."):
+            raise ValueError(f"output_subdir cannot contain dot-prefixed segment: {seg!r}")
+        if seg.casefold() in IGNORED_RESOURCE_DIRS:
+            raise ValueError(f"output_subdir cannot use ignored folder name: {seg!r}")
+    return clean
 
 
 def normalize_workflow_config(raw: Any) -> dict[str, str]:
@@ -79,37 +109,199 @@ def normalize_workflow_config(raw: Any) -> dict[str, str]:
     return out
 
 
+def load_misora_config(config_path: Path) -> dict[str, Any]:
+    """Load local misora_config.json tolerantly (returns {} if missing)."""
+    if not config_path.exists():
+        return {}
+    if not config_path.is_file():
+        raise ValueError(f"Config path is not a regular file: {config_path}")
+    try:
+        data = json.loads(config_path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Cannot read config file {config_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"Config file must contain a JSON object: {config_path}")
+    return data
+
+
+def save_workflow_config(
+    config_path: Path,
+    updates: Mapping[str, str | None],
+    *,
+    clear: bool = False,
+) -> dict[str, str]:
+    """Atomically update only 'story_workflow' inside misora_config.json."""
+    target = assert_no_reparse_in_path(os.path.abspath(config_path), must_exist=False)
+    data = load_misora_config(target) if target.exists() else {}
+    if clear:
+        wf: dict[str, str] = {}
+    else:
+        wf = normalize_workflow_config(data.get("story_workflow"))
+        for key, raw_val in updates.items():
+            if key not in _WORKFLOW_PATH_KEYS:
+                raise ValueError(f"Unknown workflow config key: {key!r}")
+            if raw_val is None or not str(raw_val).strip():
+                wf.pop(key, None)
+            else:
+                text = str(raw_val).strip()
+                if key == "output_subdir":
+                    text = validate_output_subdir(text)
+                elif key == "web_repo" and not _WEB_REPO_SLUG.fullmatch(text):
+                    raise ValueError(f"Invalid web_repo slug (expected owner/repo): {text!r}")
+                wf[key] = text
+    data["story_workflow"] = wf
+    payload = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    ensure_safe_directory(target.parent)
+    write_bytes_atomic(target, payload, overwrite=True)
+    return dict(wf)
+
+
+def _is_translation_root(candidate: Path) -> bool:
+    try:
+        return (candidate / _RESOURCES).is_dir()
+    except OSError:
+        return False
+
+
+def _is_cdn_root(candidate: Path) -> bool:
+    try:
+        return (candidate / "manifests").is_dir() and (candidate / "a/storydata/assetbundle").is_dir()
+    except OSError:
+        return False
+
+
+def _safe_child_dirs(parent: Path) -> list[Path]:
+    try:
+        if not parent.is_dir():
+            return []
+        return sorted(p for p in parent.iterdir() if p.is_dir())
+    except OSError:
+        return []
+
+
+def discover_workflow_paths(
+    repo_root: Path,
+    raw_config: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """Safely auto-discover local translation_root and cdn_root without hardcoded paths.
+
+    Never auto-guesses web_repo_dir or web_repo. Returns only unambiguous existing roots.
+    """
+    cfg = raw_config if isinstance(raw_config, Mapping) else {}
+    found: dict[str, str] = {}
+
+    # 1. translation_root: check misora_config.json hints, then unique depth-1 sibling.
+    for key in ("bepinex_project_folder", "project_folder"):
+        val = cfg.get(key)
+        if isinstance(val, str) and val.strip():
+            cand = Path(val.strip())
+            if _is_translation_root(cand):
+                found["translation_root"] = str(cand)
+                break
+    if "translation_root" not in found:
+        parent = repo_root.resolve().parent
+        matches = {str(p.resolve()): str(p) for p in _safe_child_dirs(parent) if _is_translation_root(p)}
+        if len(matches) == 1:
+            found["translation_root"] = next(iter(matches.values()))
+
+    # 2. cdn_root: check ancestors of saved/recent file paths, then unique depth-1 sibling.
+    hints: list[str] = []
+    last_dir = cfg.get("last_opened_dir")
+    if isinstance(last_dir, str) and last_dir.strip():
+        hints.append(last_dir.strip())
+    for list_key in ("saved_opened_files", "recent_files"):
+        items = cfg.get(list_key)
+        if isinstance(items, Sequence) and not isinstance(items, (str, bytes)):
+            for item in items:
+                if isinstance(item, str) and item.strip():
+                    hints.append(item.strip())
+    for raw_hint in hints:
+        try:
+            hint_path = Path(raw_hint)
+        except (TypeError, ValueError):
+            continue
+        for ancestor in (hint_path, *hint_path.parents):
+            if _is_cdn_root(ancestor):
+                found["cdn_root"] = str(ancestor)
+                break
+        if "cdn_root" in found:
+            break
+    if "cdn_root" not in found:
+        parent = repo_root.resolve().parent
+        matches = {str(p.resolve()): str(p) for p in _safe_child_dirs(parent) if _is_cdn_root(p)}
+        if len(matches) == 1:
+            found["cdn_root"] = next(iter(matches.values()))
+
+    return found
+
+
 def resolve_workflow_paths(
     saved: Mapping[str, Any] | None = None,
     env: Mapping[str, str] | None = None,
+    *,
+    cli: Mapping[str, Any] | None = None,
+    raw_config: Mapping[str, Any] | None = None,
+    repo_root: Path | None = None,
+    allow_auto: bool = True,
 ) -> tuple[WorkflowPaths, dict[str, str]]:
-    """Resolve workflow paths from saved config with MISORA_* env var fallback.
+    """Resolve workflow paths: CLI > MISORA_* env > saved config > auto-discovery > defaults.
 
-    Returns ``(paths, sources)`` where each source is ``"saved"``, ``"env"``, or ``"unset"``.
+    Returns ``(paths, sources)`` where each source is one of
+    ``"cli"``, ``"env"``, ``"saved"``, ``"auto"``, ``"default"``, or ``"unset"``.
     """
-    norm = normalize_workflow_config(saved)
+    norm_cli = normalize_workflow_config(
+        {k: (str(v) if v is not None else "") for k, v in (cli or {}).items()}
+    )
+    norm_saved = normalize_workflow_config(saved)
     environ = os.environ if env is None else env
+    auto: dict[str, str] = {}
+    if allow_auto and repo_root is not None:
+        auto = discover_workflow_paths(repo_root, raw_config)
+
+    defaults: dict[str, str] = {"output_subdir": DEFAULT_OUTPUT_SUBDIR}
+    if allow_auto and repo_root is not None:
+        defaults["work_dir"] = str(repo_root / DEFAULT_WORK_DIR_NAME)
+
     resolved: dict[str, Any] = {}
     sources: dict[str, str] = {}
     for key in _WORKFLOW_PATH_KEYS:
-        saved_val = norm.get(key, "")
+        cli_val = norm_cli.get(key, "")
         env_val = (environ.get(STORY_WORKFLOW_ENV_VARS[key]) or "").strip()
-        if saved_val:
-            text = saved_val
-            sources[key] = "saved"
+        saved_val = norm_saved.get(key, "")
+        auto_val = auto.get(key, "")
+        default_val = defaults.get(key, "")
+
+        if cli_val:
+            text, sources[key] = cli_val, "cli"
         elif env_val:
-            text = env_val
-            sources[key] = "env"
+            text, sources[key] = env_val, "env"
+        elif saved_val:
+            text, sources[key] = saved_val, "saved"
+        elif auto_val:
+            text, sources[key] = auto_val, "auto"
+        elif default_val:
+            text, sources[key] = default_val, "default"
         else:
-            text = ""
-            sources[key] = "unset"
-        if not text:
-            resolved[key] = None
+            text, sources[key] = "", "unset"
+
+        if key == "output_subdir":
+            resolved[key] = validate_output_subdir(text or DEFAULT_OUTPUT_SUBDIR)
         elif key == "web_repo":
-            resolved[key] = text
+            resolved[key] = text or None
         else:
-            resolved[key] = Path(text)
+            resolved[key] = Path(text) if text else None
     return WorkflowPaths(**resolved), sources
+
+
+@dataclass(frozen=True)
+class InstalledBundle:
+    story_id: str
+    origin: str
+    rel_path: str
+    abs_path: Path
+    priority_rank: int
+    depth: int
+    duplicates: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -168,6 +360,7 @@ class Story:
     origin: str
     source_available: bool
     detail: str = ""
+    installed_path: str = ""
 
 
 @dataclass(frozen=True)
@@ -175,12 +368,20 @@ class Inventory:
     manifest: Path
     rows: tuple[Story, ...]
     work_dir: Path | None
+    output_subdir: str = DEFAULT_OUTPUT_SUBDIR
+    zero_byte_warnings: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    duplicate_count: int = 0
 
 
 def _latest_manifest(cdn: Path) -> Path:
     root = cdn / "manifests"
-    versions = sorted((p for p in root.iterdir() if p.name.isascii() and p.name.isdigit()),
-                      key=lambda p: int(p.name), reverse=True)
+    if not root.is_dir():
+        raise ValueError(f"Manifest directory not found: {root}")
+    versions = sorted(
+        (p for p in root.iterdir() if p.name.isascii() and p.name.isdigit() and p.is_dir()),
+        key=lambda p: int(p.name),
+        reverse=True,
+    )
     for version in versions:
         candidate = version / "storydata2_assetmanifest"
         if candidate.is_file():
@@ -197,34 +398,133 @@ def _read(path: Path) -> str:
         raise ValueError(f"Invalid UTF-8 in {path}: {exc}") from exc
 
 
-def _global_ids(path: Path) -> set[str]:
-    ids = set()
-    active = found = False
-    for line in _read(path).splitlines():
-        rule = line.strip()
-        if rule.startswith("#"):
-            active = rule == "##CR ignore"
-            found |= active
-        elif active and (match := _GLOBAL.fullmatch(rule)):
-            ids.add(match[1])
-    if not found:
-        raise ValueError(f"Missing ##CR ignore section in {path}")
-    return ids
-
-
-def _completed(text: str, path: Path) -> dict[str, str]:
-    labels = {}
-    for line in text.splitlines():
-        match = _INDEX.fullmatch(line.strip())
-        if match:
-            origin = "Misora" if match[2] else "Manual"
-            if labels.setdefault(match[1], origin) != origin:
-                raise ValueError(f"Conflicting labels for {match[1]} in {path}")
-    return labels
-
-
 def _files(directory: Path, pattern: re.Pattern[str]) -> set[str]:
     return {m[1] for p in directory.iterdir() if (m := pattern.fullmatch(p.name)) and p.is_file()}
+
+
+def _classify_resource_path(
+    dir_parts: tuple[str, ...],
+    output_subdir_parts: tuple[str, ...],
+) -> tuple[int, str]:
+    """Return ``(priority_rank, origin)`` matching PrincessRedirector 2.0.0 default order.
+
+    Default ``FolderPriorityOrder = ., Manual, Global, *, Auto`` maps:
+    ``.`` -> 0, ``Manual`` -> 1, ``Global`` -> 2, ``*`` (incl. ``Legacy_Global``) -> 3, ``Auto`` -> 4.
+    """
+    depth = len(dir_parts)
+    folded = tuple(seg.casefold() for seg in dir_parts)
+    out_folded = tuple(seg.casefold() for seg in output_subdir_parts)
+
+    if depth == 0:
+        priority_rank = 0
+    elif folded[0] == "manual":
+        priority_rank = 1
+    elif folded[0] == "global":
+        priority_rank = 2
+    elif folded[0] == "auto":
+        priority_rank = 4
+    else:
+        priority_rank = 3
+
+    if len(folded) >= len(out_folded) and folded[: len(out_folded)] == out_folded:
+        origin = "Misora"
+    elif depth > 0 and folded[0] in ("global", "legacy_global"):
+        origin = "Global"
+    elif depth > 0 and folded[0] == "manual":
+        origin = "Manual"
+    elif depth > 0 and folded[0] == "auto":
+        origin = "Auto"
+    else:
+        origin = "Custom"
+    return priority_rank, origin
+
+
+def _scan_redirected_resources(
+    resources: Path,
+    *,
+    output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
+) -> tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]:
+    """Recursively index non-empty storydata_<7digit>.unity3d bundles under RedirectedResources/.
+
+    Follows PrincessRedirector 2.0.0 hygiene: skips dot-dirs, _disabled/_backup, symlinks/reparse
+    points, non-7-digit story bundles, and flags 0-byte bundles separately without treating them as
+    valid installed translations.
+    """
+    clean_subdir = validate_output_subdir(output_subdir)
+    out_parts = tuple(clean_subdir.split("/"))
+    root_abs = assert_no_reparse_in_path(os.path.abspath(resources), must_exist=True)
+    if not root_abs.is_dir():
+        raise ValueError(f"RedirectedResources path is not a directory: {root_abs}")
+
+    candidates: dict[str, list[tuple[tuple[int, int, str], InstalledBundle]]] = {}
+    zero_byte_lists: dict[str, list[str]] = {}
+
+    for dirpath, dirnames, filenames in os.walk(root_abs, topdown=True, followlinks=False):
+        cur_dir = Path(dirpath)
+        kept_dirs: list[str] = []
+        for dname in dirnames:
+            if dname.startswith(".") or dname.casefold() in IGNORED_RESOURCE_DIRS:
+                continue
+            try:
+                dst = os.lstat(cur_dir / dname)
+            except OSError:
+                continue
+            if is_reparse_or_symlink(dst) or not stat.S_ISDIR(dst.st_mode):
+                continue
+            kept_dirs.append(dname)
+        dirnames[:] = sorted(kept_dirs, key=str.casefold)
+
+        rel_dir = cur_dir.relative_to(root_abs)
+        dir_parts = () if rel_dir == Path(".") else rel_dir.parts
+
+        for fname in filenames:
+            match = _TARGET.fullmatch(fname)
+            if not match:
+                continue
+            sid = match[1]
+            full_path = cur_dir / fname
+            try:
+                fst = os.lstat(full_path)
+            except OSError:
+                continue
+            if is_reparse_or_symlink(fst) or not stat.S_ISREG(fst.st_mode):
+                continue
+            rel_posix = f"{'/'.join(dir_parts)}/{fname}" if dir_parts else fname
+            if fst.st_size == 0:
+                zero_byte_lists.setdefault(sid, []).append(rel_posix)
+                continue
+            rank, origin = _classify_resource_path(dir_parts, out_parts)
+            depth = len(dir_parts)
+            entry = InstalledBundle(
+                story_id=sid,
+                origin=origin,
+                rel_path=rel_posix,
+                abs_path=full_path,
+                priority_rank=rank,
+                depth=depth,
+            )
+            candidates.setdefault(sid, []).append(((rank, depth, rel_posix.casefold()), entry))
+
+    installed: dict[str, InstalledBundle] = {}
+    for sid, items in candidates.items():
+        items.sort(key=lambda pair: pair[0])
+        winner = items[0][1]
+        dups = tuple(item[1].rel_path for item in items[1:])
+        installed[sid] = (
+            InstalledBundle(
+                story_id=winner.story_id,
+                origin=winner.origin,
+                rel_path=winner.rel_path,
+                abs_path=winner.abs_path,
+                priority_rank=winner.priority_rank,
+                depth=winner.depth,
+                duplicates=dups,
+            )
+            if dups
+            else winner
+        )
+    zero_byte = {sid: tuple(sorted(paths, key=str.casefold)) for sid, paths in zero_byte_lists.items()}
+    return installed, zero_byte
 
 
 def _manifest(pack: Path) -> tuple[Path, StoryWorkpackManifest]:
@@ -234,15 +534,21 @@ def _manifest(pack: Path) -> tuple[Path, StoryWorkpackManifest]:
     if len(batch.bundles) != 1:
         raise ValueError("Expected a single episode")
     entry = batch.bundles[0]
-    if (entry.relative_path != source or entry.bundle_id != slug
-            or entry.manifest_file != f"bundles/{slug}/manifest.json"):
+    if (
+        entry.relative_path != source
+        or entry.bundle_id != slug
+        or entry.manifest_file != f"bundles/{slug}/manifest.json"
+    ):
         raise ValueError("Unexpected episode or manifest path")
     folder = pack / "bundles" / slug
     bundle = StoryWorkpackManifest.from_dict(read_strict_json_file(folder / "manifest.json"))
-    if (bundle.bundle_id != slug or bundle.relative_path != source
-            or bundle.source_bundle_sha256 != entry.source_bundle_sha256
-            or bundle.glossary_sha256 != batch.glossary_sha256
-            or len(bundle.parts) != entry.part_count):
+    if (
+        bundle.bundle_id != slug
+        or bundle.relative_path != source
+        or bundle.source_bundle_sha256 != entry.source_bundle_sha256
+        or bundle.glossary_sha256 != batch.glossary_sha256
+        or len(bundle.parts) != entry.part_count
+    ):
         raise ValueError("Inconsistent episode manifests")
     for part in bundle.parts:
         name = f"responses/part_{part.part_index:03d}.response.txt"
@@ -259,11 +565,18 @@ def _progress(pack: Path) -> tuple[str, str]:
     return ("Ready to verify" if received == total else "Queued"), f"{received}/{total}"
 
 
-def scan(cdn_root: Path, translation_root: Path, *, manifest: Path | None = None,
-         work_dir: Path | None = None) -> Inventory:
-    """Join by literal episode ID, including completed stories absent from the current CDN."""
+def scan(
+    cdn_root: Path,
+    translation_root: Path,
+    *,
+    manifest: Path | None = None,
+    work_dir: Path | None = None,
+    output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
+) -> Inventory:
+    """Join CDN manifest/sources, recursive RedirectedResources/, and optional workpacks."""
+    clean_subdir = validate_output_subdir(output_subdir)
     manifest = manifest or _latest_manifest(cdn_root)
-    listed = set()
+    listed: set[str] = set()
     for line in _read(manifest).splitlines():
         asset = line.partition(",")[0]
         if asset.startswith("a/") and (match := _TARGET.fullmatch(asset[2:])):
@@ -271,62 +584,91 @@ def scan(cdn_root: Path, translation_root: Path, *, manifest: Path | None = None
     if not listed:
         raise ValueError(f"No seven-digit story entries in {manifest}")
 
-    resources = translation_root / _RESOURCES
-    sources = _files(cdn_root / "a/storydata/assetbundle", _SOURCE)
-    installed = _files(resources, _TARGET)
-    global_ids = _global_ids(translation_root / ".gitignore")
-    index = resources / "!!Index.md"
-    completed = _completed(_read(index), index)
-    packs = {}
-    if work_dir is not None:
-        packs = {p.name: p for p in work_dir.iterdir() if re.fullmatch(_ID, p.name) and p.is_dir()}
+    source_dir = cdn_root / "a/storydata/assetbundle"
+    if not source_dir.is_dir():
+        raise ValueError(f"CDN source directory not found: {source_dir}")
+    sources = _files(source_dir, re.compile(rf"({_ID})\.unity3d"))
 
-    rows = []
-    for sid in sorted(listed | sources | installed | global_ids | completed.keys() | packs.keys()):
-        origin = "Global" if sid in global_ids else completed.get(sid, "-")
-        detail = ""
-        if sid in installed:
+    resources = translation_root / _RESOURCES
+    installed_map, zero_byte_map = _scan_redirected_resources(resources, output_subdir=clean_subdir)
+
+    packs: dict[str, Path] = {}
+    if work_dir is not None:
+        if work_dir.exists() and not work_dir.is_dir():
+            raise ValueError(f"work-dir is not a directory: {work_dir}")
+        if work_dir.is_dir():
+            packs = {p.name: p for p in work_dir.iterdir() if re.fullmatch(_ID, p.name) and p.is_dir()}
+
+    all_ids = sorted(listed | sources | installed_map.keys() | zero_byte_map.keys() | packs.keys())
+    rows: list[Story] = []
+    duplicate_count = 0
+    for sid in all_ids:
+        entry = installed_map.get(sid)
+        zero_paths = zero_byte_map.get(sid, ())
+        if entry is not None:
             status = "Installed"
-            if origin == "-":
-                origin = "Manual"
-        elif origin != "-":
-            status = "Translated / Not installed"
+            origin = entry.origin
+            installed_path = entry.rel_path
+            detail = entry.rel_path
+            if entry.duplicates:
+                duplicate_count += 1
+                detail += f" (duplicates: {', '.join(entry.duplicates)})"
+            if zero_paths:
+                detail += f" (0-byte: {', '.join(zero_paths)})"
+        elif zero_paths:
+            status = "Untranslated" if sid in sources else "Source missing"
+            origin = "-"
+            installed_path = ""
+            detail = f"Warning: 0-byte bundle at {', '.join(zero_paths)}"
         elif sid in packs:
+            origin = "-"
+            installed_path = ""
             try:
                 status, detail = _progress(packs[sid])
             except (StoryBatchError, OSError, ValueError) as exc:
                 status, detail = "Broken workpack", str(exc)
         else:
+            origin = "-"
+            installed_path = ""
             status = "Untranslated" if sid in sources else "Source missing"
-        rows.append(Story(sid, status, origin, sid in sources, detail))
-    return Inventory(manifest, tuple(rows), work_dir)
+            detail = ""
+        rows.append(Story(sid, status, origin, sid in sources, detail, installed_path))
+    return Inventory(manifest, tuple(rows), work_dir, clean_subdir, zero_byte_map, duplicate_count)
 
 
-def _eligible_reason(source: Path, repo: Path, target: Path) -> str | None:
+def _target_rel_path(sid: str, output_subdir: str) -> str:
+    return f"{validate_output_subdir(output_subdir)}/storydata_{sid}.unity3d"
+
+
+def _resolve_target_path(resources: Path, sid: str, output_subdir: str) -> tuple[Path, str]:
+    rel = _target_rel_path(sid, output_subdir)
+    target = resolve_contained_path(resources, rel, must_exist=False, field_name="install_target")
+    return target, rel
+
+
+def _eligible_reason(
+    source: Path,
+    resources: Path,
+    target: Path,
+    *,
+    sid: str,
+    installed_map: Mapping[str, InstalledBundle],
+    zero_byte_map: Mapping[str, tuple[str, ...]],
+) -> str | None:
     """Return a skip reason if ineligible, raise on fatal mismatch, or return None if eligible."""
-    sid = source.stem
-    index = target.parent / "!!Index.md"
-    assert_no_reparse_in_path(index, must_exist=True)
-    origin = ("Global" if sid in _global_ids(repo / ".gitignore")
-              else _completed(_read(index), index).get(sid))
-    if target.is_file():
-        return f"Skipped: Installed [{origin or 'Manual'}]"
-    if origin:
-        return f"Skipped: Translated / Not installed [{origin}]"
+    entry = installed_map.get(sid)
+    if entry is not None:
+        return f"Skipped: Installed [{entry.origin}] ({entry.rel_path})"
+    zero_paths = zero_byte_map.get(sid)
+    if zero_paths:
+        raise ValueError(
+            f"Zero-byte bundle present at {', '.join(zero_paths)}; remove or replace it before proceeding"
+        )
     if target.exists():
         raise ValueError(f"Unexpected destination: {target}")
     if not source.is_file():
         raise ValueError(f"Missing CDN source: {source}")
     return None
-
-
-def _eligible(source: Path, repo: Path, target: Path) -> bool:
-    """Refresh just this episode's protection markers at each write boundary."""
-    reason = _eligible_reason(source, repo, target)
-    if reason is not None:
-        print(f"{source.stem}: {reason}")
-        return False
-    return True
 
 
 def _episode_header(source: Path) -> str:
@@ -378,8 +720,12 @@ def _inspect_pack(pack: Path) -> tuple[Path, StoryWorkpackManifest, tuple[_PartI
         prompt = resolve_contained_path(folder, part.prompt_file, must_exist=True)
         payload = resolve_contained_path(folder, part.input_file, must_exist=True)
         response = resolve_contained_path(folder, part.default_response_file)
-        if (not prompt.is_file() or not payload.is_file() or not response.parent.is_dir()
-                or (response.exists() and not response.is_file())):
+        if (
+            not prompt.is_file()
+            or not payload.is_file()
+            or not response.parent.is_dir()
+            or (response.exists() and not response.is_file())
+        ):
             raise ValueError(f"Incomplete workpack layout for {tag}")
         stats = part.prompt_stats
         coverage = ", ".join(
@@ -392,8 +738,10 @@ def _inspect_pack(pack: Path) -> tuple[Path, StoryWorkpackManifest, tuple[_PartI
 
 def _format_local_instructions(pack: Path) -> str:
     _, _, parts = _inspect_pack(pack)
-    lines = ["Local Agent: follow each prompt. Write only the requested UTF-8 response "
-             "to its matching path. Keep existing responses and all inputs intact."]
+    lines = [
+        "Local Agent: follow each prompt. Write only the requested UTF-8 response "
+        "to its matching path. Keep existing responses and all inputs intact."
+    ]
     for part in parts:
         action = "Keep" if part.has_local_response else "Write"
         lines.extend([
@@ -404,40 +752,30 @@ def _format_local_instructions(pack: Path) -> str:
     return "\n".join(lines)
 
 
-def _instructions(pack: Path) -> None:
-    print(_format_local_instructions(pack))
-
-
 def _prepare_pack(
     source: Path,
     repo: Path,
-    target: Path,
     pack: Path,
-) -> tuple[bool, Path, StoryWorkpackManifest, tuple[_PartInfo, ...]] | None:
+) -> tuple[bool, Path, StoryWorkpackManifest, tuple[_PartInfo, ...]]:
     existing = pack.exists()
     if not existing:
         from .story_batch.workpack import export_workpacks
 
         header = _episode_header(source)
-        if not _eligible(source, repo, target):
-            return None
-        export_workpacks(source, glossary_path=repo / "docs/glossary/glossary.json",
-                         out_dir=pack, max_boxes=250, max_chars=40_000,
-                         header_text=header, overwrite=False)
+        export_workpacks(
+            source,
+            glossary_path=repo / "docs/glossary/glossary.json",
+            out_dir=pack,
+            max_boxes=250,
+            max_chars=40_000,
+            header_text=header,
+            overwrite=False,
+        )
     try:
         folder, bundle, parts = _inspect_pack(pack)
     except (StoryBatchError, OSError, ValueError) as exc:
         raise ValueError(f"Broken workpack at {pack}: {exc}") from exc
     return existing, folder, bundle, parts
-
-
-def _send(source: Path, repo: Path, target: Path, pack: Path) -> None:
-    prepared = _prepare_pack(source, repo, target, pack)
-    if prepared is None:
-        return
-    existing, _, _, _ = prepared
-    print(f"{pack.name}: {'Reusing' if existing else 'Exported'} {pack}")
-    _instructions(pack)
 
 
 def _resolve_zip_out(
@@ -484,7 +822,7 @@ def _zip_instructions(prepared: list[tuple[str, tuple[_PartInfo, ...]]]) -> str:
             ])
     lines.extend([
         "",
-        f"After receiving the returned ZIP, run: install {sids} --zip <result.zip>",
+        f"After receiving the returned ZIP, run: story.bat install {sids} --zip <result.zip>",
     ])
     return "\n".join(lines) + "\n"
 
@@ -771,7 +1109,7 @@ def _publish_web_prompts(
                 f"Read  {_WEB_PREFIX}/{sid}/{part.tag}.prompt.md",
                 f"{action} {_WEB_PREFIX}/{sid}/responses/{part.tag}.response.txt",
             ])
-    lines.append(f"After worker commits, run: install {sids} --via web")
+    lines.append(f"After worker commits, run: story.bat install {sids} --via web")
     instructions_text = "\n".join(lines)
     if emit:
         print(summary)
@@ -833,32 +1171,6 @@ def _import_responses(
         if part.part_index in incoming:
             dest = resolve_contained_path(folder, part.default_response_file)
             write_bytes_atomic(dest, incoming[part.part_index], overwrite=True)
-
-
-def _record_install(index: Path, sid: str, marker: str) -> None:
-    """Splice a single line without normalizing the existing UTF-8 file."""
-    assert_no_reparse_in_path(index, must_exist=True)
-    raw = index.read_bytes()
-    text = raw.decode("utf-8-sig")
-    existing = _completed(text, index).get(sid)
-    if existing == "Misora":
-        return
-    if existing:
-        raise ValueError(f"Already indexed as {existing}")
-    first = re.search(r"\r\n?|\n", text)
-    nl = first[0] if first else "\n"
-    lines = text.splitlines(keepends=True)
-    for i, line in enumerate(lines):
-        if line.strip() == "## Misora":
-            prefix = "" if line.endswith(("\r", "\n")) else nl
-            lines.insert(i + 1, prefix + marker + nl)
-            break
-    else:
-        if text and not text.endswith(("\r", "\n")):
-            lines.append(nl)
-        lines.append(f"## Misora{nl}{marker}{nl}")
-    encoding = "utf-8-sig" if raw.startswith(BOM_UTF8) else "utf-8"
-    write_bytes_atomic(index, "".join(lines).encode(encoding), overwrite=True)
 
 
 def _all_dialogue_masked_unchanged(
@@ -934,28 +1246,29 @@ def _validate_episode_ids(ids: Sequence[str]) -> list[str]:
     return unique
 
 
-def _validate_work_roots(paths: WorkflowPaths) -> tuple[Path, Path, Path]:
+def _validate_work_roots(paths: WorkflowPaths) -> tuple[Path, Path, Path, str]:
     if paths.cdn_root is None:
-        raise ValueError("Set CDN Root (--cdn-root or MISORA_CDN_ROOT)")
+        raise ValueError("Set CDN Root (--cdn-root, MISORA_CDN_ROOT, or story.bat config)")
     if paths.translation_root is None:
-        raise ValueError("Set Translation Root (--translation-root or MISORA_TRANSLATION_ROOT)")
+        raise ValueError("Set Translation Root (--translation-root, MISORA_TRANSLATION_ROOT, or story.bat config)")
     if paths.work_dir is None:
-        raise ValueError("Set Work Dir (--work-dir or MISORA_STORY_WORK_DIR)")
+        raise ValueError("Set Work Dir (--work-dir, MISORA_STORY_WORK_DIR, or story.bat config)")
+    clean_subdir = validate_output_subdir(paths.output_subdir)
     cdn = Path(os.path.abspath(paths.cdn_root))
     repo = Path(os.path.abspath(paths.translation_root))
     work = assert_no_reparse_in_path(os.path.abspath(paths.work_dir))
     for root, label in ((cdn, "cdn-root"), (repo, "translation-root")):
         if _paths_overlap_resolved(work, root):
             raise ValueError(f"work-dir overlaps {label}")
-    return cdn, repo, work
+    return cdn, repo, work, clean_subdir
 
 
 def _install_episode(
     source: Path,
-    repo: Path,
-    target: Path,
+    resources: Path,
     pack: Path,
     *,
+    output_subdir: str,
     allow_unchanged: bool = False,
     accept_soft_flag_codes: Sequence[str] = (),
     review_sha256: str | None = None,
@@ -964,7 +1277,7 @@ def _install_episode(
     from .story_batch.verify import verify_workpacks
 
     sid = pack.name
-    folder, bundle = _manifest(pack)  # Bind this directory to the requested ID before opening responses.
+    folder, bundle = _manifest(pack)
     verified, = verify_workpacks(pack, source_path=source).bundles
     if verified.status not in ("pass", "soft_flag") or verified.hard_errors:
         raise ValueError(f"{verified.status}: " + "; ".join(verified.hard_errors))
@@ -1002,7 +1315,10 @@ def _install_episode(
             soft_flag_codes=tuple(codes),
             review_sha256=verified.review_sha256 if codes else None,
             flags=flag_items,
-            message=f"Review required ({'; '.join(parts_msg)}). After review retry install {sid} {flags_hint.strip()}",
+            message=(
+                f"Review required ({'; '.join(parts_msg)}). "
+                f"After review retry: story.bat install {sid} {flags_hint.strip()}"
+            ),
         )
         return EpisodeOutcome(
             story_id=sid,
@@ -1013,7 +1329,17 @@ def _install_episode(
             review=review,
         )
 
-    skip_reason = _eligible_reason(source, repo, target)
+    # Refresh live RedirectedResources/ immediately before writing so newly placed files never collide.
+    installed_map, zero_byte_map = _scan_redirected_resources(resources, output_subdir=output_subdir)
+    target, rel_target = _resolve_target_path(resources, sid, output_subdir)
+    skip_reason = _eligible_reason(
+        source,
+        resources,
+        target,
+        sid=sid,
+        installed_map=installed_map,
+        zero_byte_map=zero_byte_map,
+    )
     if skip_reason is not None:
         return EpisodeOutcome(
             story_id=sid,
@@ -1022,6 +1348,7 @@ def _install_episode(
             message=skip_reason,
             detail=skip_reason,
         )
+
     result, = rebuild_bundles(
         pack,
         source_path=source,
@@ -1033,21 +1360,12 @@ def _install_episode(
     if result.status != "rebuilt":
         raise ValueError(f"{result.status}: " + "; ".join(result.errors))
 
-    index = target.parent / "!!Index.md"
-    marker = f"- storydata_{sid} (Misora)"
-    try:
-        _record_install(index, sid, marker)
-    except Exception as exc:
-        raise ValueError(
-            f"Bundle installed and protected at {target}. Index update failed: {exc}\n"
-            f"Add this line under ## Misora in {index}:\n{marker}"
-        ) from exc
     return EpisodeOutcome(
         story_id=sid,
         action="install",
         status="installed",
-        message=f"Installed [Misora] {target}",
-        detail=f"Installed [Misora] {target.name}",
+        message=f"Installed [Misora] {rel_target}",
+        detail=rel_target,
         target_path=target,
     )
 
@@ -1059,21 +1377,26 @@ def send_stories(
     via: str,
     zip_out: Path | None = None,
 ) -> BatchOutcome:
-    """Programmatic send entrypoint shared by Tools UI and automation."""
+    """Programmatic and CLI send entrypoint shared across all three routes."""
     if via not in ("local", "zip", "web"):
         return BatchOutcome("send", via, (), error=f"Unsupported send route: {via!r}")
     if zip_out is not None and via != "zip":
         return BatchOutcome("send", via, (), error="zip_out is only valid with via='zip'")
     try:
         sids = _validate_episode_ids(ids)
-        cdn, repo, work = _validate_work_roots(paths)
+        cdn, repo, work, output_subdir = _validate_work_roots(paths)
+        resources = repo / _RESOURCES
+        installed_map, zero_byte_map = _scan_redirected_resources(resources, output_subdir=output_subdir)
         if via == "zip" and zip_out is not None:
             _resolve_zip_out(work, sids, zip_out, ((cdn, "cdn-root"), (repo, "translation-root")))
         web_dir: Path | None = None
         web_slug = ""
         if via == "web":
             if paths.web_repo_dir is None:
-                raise ValueError("Set --web-repo-dir or MISORA_STORY_WEB_DIR for --via web")
+                raise ValueError(
+                    "Web repo not configured. Run: story.bat config --web-repo-dir <path> "
+                    "(or set MISORA_STORY_WEB_DIR)"
+                )
             web_dir, web_slug = _validate_web_repo(
                 paths.web_repo_dir,
                 paths.web_repo,
@@ -1087,19 +1410,21 @@ def send_stories(
         blocks: list[str] = []
         for sid in sids:
             source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
-            target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
             try:
-                skip_reason = _eligible_reason(source, repo, target)
+                target, _rel_target = _resolve_target_path(resources, sid, output_subdir)
+                skip_reason = _eligible_reason(
+                    source,
+                    resources,
+                    target,
+                    sid=sid,
+                    installed_map=installed_map,
+                    zero_byte_map=zero_byte_map,
+                )
                 if skip_reason is not None:
                     outcomes.append(EpisodeOutcome(sid, "send", "skipped", skip_reason, detail=skip_reason))
                     continue
                 pack = assert_no_reparse_in_path(work / sid)
-                res = _prepare_pack(source, repo, target, pack)
-                if res is None:
-                    msg = f"Skipped: ineligible for {sid}"
-                    outcomes.append(EpisodeOutcome(sid, "send", "skipped", msg, detail=msg))
-                    continue
-                existing, _, _, parts = res
+                existing, _, _, parts = _prepare_pack(source, repo, pack)
                 instr = _format_local_instructions(pack)
                 status = "reused" if existing else "exported"
                 detail = f"{sum(p.has_local_response for p in parts)}/{len(parts)}"
@@ -1116,19 +1441,21 @@ def send_stories(
     prepared_meta: dict[str, tuple[bool, Path, str]] = {}
     for sid in sids:
         source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
-        target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
         try:
-            skip_reason = _eligible_reason(source, repo, target)
+            target, _rel_target = _resolve_target_path(resources, sid, output_subdir)
+            skip_reason = _eligible_reason(
+                source,
+                resources,
+                target,
+                sid=sid,
+                installed_map=installed_map,
+                zero_byte_map=zero_byte_map,
+            )
             if skip_reason is not None:
                 outcomes.append(EpisodeOutcome(sid, "send", "skipped", skip_reason, detail=skip_reason))
                 continue
             pack = assert_no_reparse_in_path(work / sid)
-            res = _prepare_pack(source, repo, target, pack)
-            if res is None:
-                msg = f"Skipped: ineligible for {sid}"
-                outcomes.append(EpisodeOutcome(sid, "send", "skipped", msg, detail=msg))
-                continue
-            existing, _, _, parts = res
+            existing, _, _, parts = _prepare_pack(source, repo, pack)
             detail = f"{sum(p.has_local_response for p in parts)}/{len(parts)}"
             prepared.append((sid, parts))
             prepared_meta[sid] = (existing, pack, detail)
@@ -1203,7 +1530,7 @@ def install_stories(
     accept_soft_flag_codes: Sequence[str] = (),
     review_sha256: str | None = None,
 ) -> BatchOutcome:
-    """Programmatic Verify & Install entrypoint shared by Tools UI and automation."""
+    """Programmatic and CLI Verify & Install entrypoint shared across all three routes."""
     if via not in (None, "local", "web"):
         return BatchOutcome("install", via, (), error=f"Unsupported install route: {via!r}")
     if zip_path is not None and via is not None:
@@ -1215,12 +1542,17 @@ def install_stories(
         sids = _validate_episode_ids(ids)
         if (allow_unchanged or codes_clean or review_sha256) and len(sids) != 1:
             raise ValueError("Review options require install with exactly one ID")
-        cdn, repo, work = _validate_work_roots(paths)
+        cdn, repo, work, output_subdir = _validate_work_roots(paths)
+        resources = repo / _RESOURCES
+        installed_map, zero_byte_map = _scan_redirected_resources(resources, output_subdir=output_subdir)
         web_dir: Path | None = None
         web_slug = ""
         if via == "web":
             if paths.web_repo_dir is None:
-                raise ValueError("Set --web-repo-dir or MISORA_STORY_WEB_DIR for --via web")
+                raise ValueError(
+                    "Web repo not configured. Run: story.bat config --web-repo-dir <path> "
+                    "(or set MISORA_STORY_WEB_DIR)"
+                )
             web_dir, web_slug = _validate_web_repo(
                 paths.web_repo_dir,
                 paths.web_repo,
@@ -1232,13 +1564,20 @@ def install_stories(
 
     outcomes: list[EpisodeOutcome] = []
     if zip_path is not None:
-        targets: list[tuple[str, Path, Path, Path, Path, StoryWorkpackManifest]] = []
+        targets: list[tuple[str, Path, Path, Path, StoryWorkpackManifest]] = []
         expected: dict[str, tuple[str, int]] = {}
         for sid in sids:
             source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
-            target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
             try:
-                skip_reason = _eligible_reason(source, repo, target)
+                target, _rel_target = _resolve_target_path(resources, sid, output_subdir)
+                skip_reason = _eligible_reason(
+                    source,
+                    resources,
+                    target,
+                    sid=sid,
+                    installed_map=installed_map,
+                    zero_byte_map=zero_byte_map,
+                )
                 if skip_reason is not None:
                     outcomes.append(EpisodeOutcome(sid, "install", "skipped", skip_reason, detail=skip_reason))
                     continue
@@ -1246,7 +1585,7 @@ def install_stories(
                 folder, bundle = _manifest(pack)
                 for part in bundle.parts:
                     expected[f"{sid}/responses/part_{part.part_index:03d}.response.txt"] = (sid, part.part_index)
-                targets.append((sid, source, target, pack, folder, bundle))
+                targets.append((sid, source, pack, folder, bundle))
             except Exception as exc:
                 outcomes.append(EpisodeOutcome(sid, "install", "error", str(exc), detail=str(exc)))
         if not targets:
@@ -1255,15 +1594,15 @@ def install_stories(
             zip_payloads = _read_response_zip(zip_path, expected)
         except Exception as exc:
             return BatchOutcome("install", "zip", tuple(outcomes), zip_path=zip_path, error=str(exc))
-        for sid, source, target, pack, folder, bundle in targets:
+        for sid, source, pack, folder, bundle in targets:
             try:
                 _import_responses(sid, folder, bundle, zip_payloads.get(sid, {}), f"ZIP {zip_path}")
                 outcomes.append(
                     _install_episode(
                         source,
-                        repo,
-                        target,
+                        resources,
                         pack,
+                        output_subdir=output_subdir,
                         allow_unchanged=allow_unchanged,
                         accept_soft_flag_codes=codes_clean,
                         review_sha256=review_sha256,
@@ -1275,9 +1614,16 @@ def install_stories(
 
     for sid in sids:
         source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
-        target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
         try:
-            skip_reason = _eligible_reason(source, repo, target)
+            target, _rel_target = _resolve_target_path(resources, sid, output_subdir)
+            skip_reason = _eligible_reason(
+                source,
+                resources,
+                target,
+                sid=sid,
+                installed_map=installed_map,
+                zero_byte_map=zero_byte_map,
+            )
             if skip_reason is not None:
                 outcomes.append(EpisodeOutcome(sid, "install", "skipped", skip_reason, detail=skip_reason))
                 continue
@@ -1290,9 +1636,9 @@ def install_stories(
             outcomes.append(
                 _install_episode(
                     source,
-                    repo,
-                    target,
+                    resources,
                     pack,
+                    output_subdir=output_subdir,
                     allow_unchanged=allow_unchanged,
                     accept_soft_flag_codes=codes_clean,
                     review_sha256=review_sha256,
@@ -1303,161 +1649,299 @@ def install_stories(
     return BatchOutcome("install", via, tuple(outcomes), web_repo=web_slug)
 
 
-def _install(source: Path, repo: Path, target: Path, pack: Path, args: argparse.Namespace) -> None:
-    accepted = [code.strip() for code in args.accept_soft_flag_codes.split(",") if code.strip()]
-    outcome = _install_episode(
-        source,
-        repo,
-        target,
-        pack,
-        allow_unchanged=bool(args.allow_unchanged),
-        accept_soft_flag_codes=accepted,
-        review_sha256=args.review_sha256,
-    )
-    if outcome.status == "skipped":
-        print(f"{pack.name}: {outcome.message}")
-        return
-    if outcome.status == "review_required" and outcome.review is not None:
-        if outcome.review.unchanged and not args.allow_unchanged:
-            print(f"{pack.name}: All {outcome.review.dialogue_count} dialogue boxes unchanged.")
-        for flag in outcome.review.flags:
-            print(f"{pack.name} part {flag.part_index} {flag.target_id}: {flag.code} {flag.message}")
-        raise ValueError(outcome.review.message)
-    if outcome.status != "installed":
-        raise ValueError(outcome.message)
-    print(f"{pack.name}: {outcome.message}")
+# ---------------------------------------------------------------------------
+# CLI Presentation Helpers
+# ---------------------------------------------------------------------------
+def _emit_batch_outcome(outcome: BatchOutcome) -> int:
+    if outcome.error:
+        print(f"Cannot {outcome.command}: {outcome.error}", file=sys.stderr)
+    for item in outcome.outcomes:
+        if item.status == "error":
+            print(f"{item.story_id}: {item.message}", file=sys.stderr)
+        elif item.status == "review_required" and item.review is not None:
+            if item.review.unchanged:
+                print(f"{item.story_id}: All {item.review.dialogue_count} dialogue boxes unchanged.")
+            for flag in item.review.flags:
+                print(f"{item.story_id} part {flag.part_index} {flag.target_id}: {flag.code} {flag.message}")
+            print(f"{item.story_id}: {item.review.message}", file=sys.stderr)
+        else:
+            print(f"{item.story_id}: {item.message}")
+    if outcome.instructions:
+        print(outcome.instructions)
+    return int(outcome.has_failure)
 
 
-def _run_episodes(args: argparse.Namespace) -> int:
-    cdn = Path(os.path.abspath(args.cdn_root))
-    repo = Path(os.path.abspath(args.translation_root))
-    work = assert_no_reparse_in_path(os.path.abspath(args.work_dir))
-    for root, label in ((cdn, "cdn-root"), (repo, "translation-root")):
-        if _paths_overlap_resolved(work, root):
-            raise ValueError(f"work-dir overlaps {label}")
+def _format_config_report(paths: WorkflowPaths, sources: Mapping[str, str], config_path: Path) -> str:
+    lines = [f"Config file: {config_path} ({'present' if config_path.is_file() else 'not created'})"]
+    for key in _WORKFLOW_PATH_KEYS:
+        val = getattr(paths, key)
+        src = sources.get(key, "unset")
+        if val is None:
+            lines.append(f"  {key:<18} [{src:<7}] (unset)")
+            continue
+        state = ""
+        if key == "cdn_root":
+            state = " [ok]" if _is_cdn_root(val) else " [missing manifests/ or a/storydata/assetbundle/]"
+        elif key == "translation_root":
+            state = " [ok]" if _is_translation_root(val) else f" [missing {_RESOURCES}]"
+        elif key == "work_dir":
+            state = " [exists]" if val.is_dir() else " [will create on send]"
+        elif key == "web_repo_dir":
+            state = " [exists]" if val.is_dir() else " [not found]"
+        lines.append(f"  {key:<18} [{src:<7}] {val}{state}")
+    return "\n".join(lines)
 
-    via = getattr(args, "via", None)
-    zip_in = getattr(args, "zip", None)
-    zip_out = getattr(args, "zip_out", None)
-    web_repo_dir = getattr(args, "web_repo_dir", None)
-    web_repo = getattr(args, "web_repo", None)
 
-    if args.command == "send" and via == "zip" and zip_out is not None:
-        _resolve_zip_out(work, list(args.ids), zip_out, ((cdn, "cdn-root"), (repo, "translation-root")))
+def _print_inventory(
+    inventory: Inventory,
+    paths: WorkflowPaths,
+    *,
+    show_all: bool = False,
+    summary_only: bool = False,
+    status_filter: str | None = None,
+    origin_filter: str | None = None,
+    search: str | None = None,
+    limit: int | None = None,
+) -> int:
+    print(f"Manifest: {inventory.manifest}")
+    if paths.cdn_root is not None:
+        print(f"CDN sources: {paths.cdn_root / 'a/storydata/assetbundle'}")
+    print(f"Install target: {_RESOURCES}/{inventory.output_subdir}/")
+    if inventory.work_dir is not None:
+        note = " (not created yet)" if not inventory.work_dir.exists() else ""
+        print(f"Work dir: {inventory.work_dir}{note}")
+    else:
+        print("Workpacks not checked. Set --work-dir to include queued and ready stories.", file=sys.stderr)
 
-    web_dir: Path | None = None
-    web_slug = ""
-    if via == "web":
-        if web_repo_dir is None:
-            raise ValueError("Set --web-repo-dir or MISORA_STORY_WEB_DIR for --via web")
-        web_dir, web_slug = _validate_web_repo(
-            web_repo_dir,
-            web_repo,
-            ((cdn, "cdn-root"), (repo, "translation-root"), (work, "work-dir")),
+    print(f"Total: {len(inventory.rows)}")
+    print(f"Local sources: {sum(row.source_available for row in inventory.rows)}")
+    counts = Counter((row.status, row.origin) for row in inventory.rows)
+    for (status, origin), count in sorted(counts.items()):
+        print(f"{status} [{origin}]: {count}")
+    if inventory.duplicate_count:
+        print(f"Duplicate installed IDs: {inventory.duplicate_count}")
+    if inventory.zero_byte_warnings:
+        print(f"Zero-byte bundle warnings: {len(inventory.zero_byte_warnings)}")
+
+    explicit_filter = show_all or status_filter or origin_filter or search or (limit is not None)
+    if summary_only and not explicit_filter:
+        return int(any(row.status == "Broken workpack" for row in inventory.rows))
+
+    if explicit_filter:
+        query = (search or "").strip().casefold()
+        sf = (status_filter or "").strip().casefold()
+        of = (origin_filter or "").strip().casefold()
+        filtered: list[Story] = []
+        for row in inventory.rows:
+            if sf and row.status.casefold() != sf:
+                continue
+            if of and row.origin.casefold() != of:
+                continue
+            if query and query not in row.story_id.casefold() and query not in row.detail.casefold():
+                continue
+            filtered.append(row)
+        shown = filtered if limit is None else filtered[: max(0, limit)]
+        print("ID\tStatus\tOrigin\tCDN\tPath / Parts / Issue")
+        for row in shown:
+            source = "present" if row.source_available else "missing"
+            print(row.story_id, row.status, row.origin, source, row.detail, sep="\t")
+        if len(shown) < len(filtered):
+            print(f"... showing {len(shown)} of {len(filtered)} matching row(s); pass --all or --limit <N>")
+    else:
+        # Compact actionable summary by default instead of dumping thousands of TSV rows.
+        actionable_groups = (
+            ("Ready to verify", [r for r in inventory.rows if r.status == "Ready to verify"]),
+            ("Queued", [r for r in inventory.rows if r.status == "Queued"]),
+            ("Broken workpack", [r for r in inventory.rows if r.status == "Broken workpack"]),
+            ("Duplicate installed", [r for r in inventory.rows if "(duplicates:" in r.detail]),
+            ("Zero-byte bundles", [r for r in inventory.rows if r.story_id in inventory.zero_byte_warnings]),
         )
-        if args.command == "install":
-            _sync_web_repo(web_dir)
-
-    failed = False
-    if args.command == "send" and via in ("zip", "web"):
-        prepared: list[tuple[str, tuple[_PartInfo, ...]]] = []
-        seen_sids: set[str] = set()
-        for sid in args.ids:
-            if sid in seen_sids:
+        any_shown = False
+        for label, group in actionable_groups:
+            if not group:
                 continue
-            seen_sids.add(sid)
-            source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
-            target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
-            try:
-                if not _eligible(source, repo, target):
-                    continue
-                pack = assert_no_reparse_in_path(work / sid)
-                res = _prepare_pack(source, repo, target, pack)
-                if res is None:
-                    continue
-                existing, _, _, parts = res
-                print(f"{pack.name}: {'Reusing' if existing else 'Exported'} {pack}")
-                prepared.append((sid, parts))
-            except Exception as exc:
-                print(f"{sid}: {exc}", file=sys.stderr)
-                failed = True
-        if prepared:
-            if via == "zip":
-                resolved_zip = _resolve_zip_out(
-                    work,
-                    [sid for sid, _ in prepared],
-                    zip_out,
-                    ((cdn, "cdn-root"), (repo, "translation-root")),
-                )
-                _build_prompt_zip(prepared, resolved_zip)
-            else:
-                assert web_dir is not None
-                _publish_web_prompts(web_dir, web_slug, prepared)
-        return int(failed)
+            any_shown = True
+            print(f"\n{label} ({len(group)}):")
+            for row in group[:_DEFAULT_ACTIONABLE_LIMIT]:
+                extra = f" — {row.detail}" if row.detail else ""
+                print(f"  {row.story_id} [{row.origin}]{extra}")
+            if len(group) > _DEFAULT_ACTIONABLE_LIMIT:
+                print(f"  ... and {len(group) - _DEFAULT_ACTIONABLE_LIMIT} more")
+        if not any_shown:
+            print("\nTip: pass --all, --status Untranslated --limit 20, or --search <ID> to list rows.")
 
-    if args.command == "install" and zip_in is not None:
-        targets: list[tuple[str, Path, Path, Path, Path, StoryWorkpackManifest]] = []
-        expected: dict[str, tuple[str, int]] = {}
-        seen_sids = set()
-        for sid in args.ids:
-            if sid in seen_sids:
-                continue
-            seen_sids.add(sid)
-            source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
-            target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
-            try:
-                if not _eligible(source, repo, target):
-                    continue
-                pack = assert_no_reparse_in_path(work / sid)
-                folder, bundle = _manifest(pack)
-                for part in bundle.parts:
-                    expected[f"{sid}/responses/part_{part.part_index:03d}.response.txt"] = (sid, part.part_index)
-                targets.append((sid, source, target, pack, folder, bundle))
-            except Exception as exc:
-                print(f"{sid}: {exc}", file=sys.stderr)
-                failed = True
-        if targets:
-            zip_payloads = _read_response_zip(zip_in, expected)
-            for sid, source, target, pack, folder, bundle in targets:
-                try:
-                    _import_responses(sid, folder, bundle, zip_payloads.get(sid, {}), f"ZIP {zip_in}")
-                    _install(source, repo, target, pack, args)
-                except Exception as exc:
-                    print(f"{sid}: {exc}", file=sys.stderr)
-                    failed = True
-        return int(failed)
+    return int(any(row.status == "Broken workpack" for row in inventory.rows))
 
-    for sid in args.ids:
-        source = cdn / "a/storydata/assetbundle" / f"{sid}.unity3d"
-        target = repo / _RESOURCES / f"storydata_{sid}.unity3d"
+
+def _resolve_config_path(explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit
+    env_cfg = (os.environ.get(_CONFIG_ENV_VAR) or "").strip()
+    if env_cfg:
+        return Path(env_cfg)
+    return _REPO_ROOT / DEFAULT_CONFIG_FILENAME
+
+
+def _load_effective_paths(
+    *,
+    config_path: Path,
+    no_config: bool,
+    cli_overrides: Mapping[str, Any] | None = None,
+) -> tuple[WorkflowPaths, dict[str, str]]:
+    if no_config:
+        return resolve_workflow_paths(
+            saved=None,
+            env=os.environ,
+            cli=cli_overrides,
+            raw_config=None,
+            repo_root=None,
+            allow_auto=False,
+        )
+    raw_cfg = load_misora_config(config_path)
+    return resolve_workflow_paths(
+        saved=raw_cfg.get("story_workflow"),
+        env=os.environ,
+        cli=cli_overrides,
+        raw_config=raw_cfg,
+        repo_root=_REPO_ROOT,
+        allow_auto=True,
+    )
+
+
+def _prompt_ids(prompt_label: str) -> list[str]:
+    raw = input(prompt_label).strip()
+    if not raw:
+        return []
+    return [tok for tok in re.split(r"[\s,]+", raw) if tok]
+
+
+def _run_launcher(config_path: Path) -> int:
+    """Lightweight interactive menu invoked when double-clicking story.bat."""
+    while True:
         try:
-            if not _eligible(source, repo, target):
+            paths, sources = _load_effective_paths(config_path=config_path, no_config=False)
+        except (OSError, ValueError) as exc:
+            print(f"[ERROR] {exc}", file=sys.stderr)
+            return 1
+
+        print("\n" + "=" * 68)
+        print("  Misora Story Translation Workflow (Option B CLI)")
+        print("=" * 68)
+        print(f"  CDN         : {paths.cdn_root or '(unset)'} [{sources['cdn_root']}]")
+        print(f"  Translation : {paths.translation_root or '(unset)'} [{sources['translation_root']}]")
+        print(f"  Target      : {paths.output_subdir}/ [{sources['output_subdir']}]")
+        print(f"  Work Dir    : {paths.work_dir or '(unset)'} [{sources['work_dir']}]")
+        if paths.web_repo_dir is not None:
+            print(f"  Web Repo    : {paths.web_repo_dir} [{sources['web_repo_dir']}]")
+        if paths.cdn_root is not None and paths.translation_root is not None:
+            try:
+                inv = scan(
+                    paths.cdn_root,
+                    paths.translation_root,
+                    manifest=paths.manifest,
+                    work_dir=paths.work_dir,
+                    output_subdir=paths.output_subdir,
+                )
+                counts = Counter(r.status for r in inv.rows)
+                print(
+                    f"  Inventory   : {counts['Untranslated']} untranslated | "
+                    f"{counts['Queued']} queued | {counts['Ready to verify']} ready | "
+                    f"{counts['Installed']} installed"
+                )
+            except (OSError, ValueError) as exc:
+                print(f"  [!] Scan unavailable: {exc}")
+        print("-" * 68)
+        print("  1. Send story episode(s)    (local / zip / web)")
+        print("  2. Verify & Install         (local / zip / web)")
+        print("  3. Filter / List stories")
+        print("  4. Configure paths")
+        print("  0. Exit")
+        print("=" * 68)
+        try:
+            choice = input("Select [0-4]: ").strip()
+        except EOFError:
+            return 0
+
+        if choice == "0":
+            return 0
+        if choice == "1":
+            sids = _prompt_ids("Episode ID(s) (7 digits, space/comma separated): ")
+            if not sids:
                 continue
-            pack = assert_no_reparse_in_path(work / sid)
-            if args.command == "send":
-                _send(source, repo, target, pack)
-            else:
-                if via == "web":
-                    assert web_dir is not None
-                    folder, bundle = _manifest(pack)
-                    incoming = _read_web_responses(web_dir, sid, bundle)
-                    _import_responses(sid, folder, bundle, incoming, f"Web repo ({web_slug})")
-                _install(source, repo, target, pack, args)
-        except Exception as exc:
-            # A failed episode never rolls back or prevents another independent install.
-            print(f"{sid}: {exc}", file=sys.stderr)
-            failed = True
-    return int(failed)
+            print("  1. Local Agent   2. ZIP   3. Web (GitHub MCP)   0. Cancel")
+            via = {"1": "local", "2": "zip", "3": "web"}.get(input("Route [1-3]: ").strip())
+            if not via:
+                continue
+            _emit_batch_outcome(send_stories(paths, sids, via=via))
+        elif choice == "2":
+            sids = _prompt_ids("Episode ID(s) (7 digits, space/comma separated): ")
+            if not sids:
+                continue
+            print("  1. Local   2. ZIP   3. Web (GitHub MCP)   0. Cancel")
+            r_choice = input("Source [1-3]: ").strip()
+            if r_choice == "1":
+                _emit_batch_outcome(install_stories(paths, sids, via=None))
+            elif r_choice == "2":
+                zip_str = input("Returned response ZIP path: ").strip().strip('"')
+                if zip_str:
+                    _emit_batch_outcome(install_stories(paths, sids, zip_path=Path(zip_str)))
+            elif r_choice == "3":
+                _emit_batch_outcome(install_stories(paths, sids, via="web"))
+        elif choice == "3":
+            if paths.cdn_root is None or paths.translation_root is None:
+                print("Configure CDN Root and Translation Root first (Option 4).")
+                continue
+            sf = input("Status filter (Enter=All, or Untranslated/Queued/Ready to verify/Installed): ").strip()
+            q = input("ID / path search (Enter=Any): ").strip()
+            lim_raw = input("Max rows [30]: ").strip()
+            limit = int(lim_raw) if lim_raw.isdigit() else 30
+            try:
+                inv = scan(
+                    paths.cdn_root,
+                    paths.translation_root,
+                    manifest=paths.manifest,
+                    work_dir=paths.work_dir,
+                    output_subdir=paths.output_subdir,
+                )
+                _print_inventory(inv, paths, status_filter=sf or None, search=q or None, limit=limit)
+            except (OSError, ValueError) as exc:
+                print(f"Cannot scan: {exc}", file=sys.stderr)
+        elif choice == "4":
+            print(_format_config_report(paths, sources, config_path))
+            print("\nLeave blank to keep current value:")
+            updates: dict[str, str | None] = {}
+            for key in ("cdn_root", "translation_root", "work_dir", "output_subdir", "web_repo_dir", "web_repo"):
+                entered = input(f"  {key}: ").strip().strip('"')
+                if entered:
+                    updates[key] = entered
+            if updates:
+                try:
+                    save_workflow_config(config_path, updates)
+                    print(f"Saved {len(updates)} setting(s) to {config_path}")
+                except (OSError, ValueError) as exc:
+                    print(f"Cannot save config: {exc}", file=sys.stderr)
+        else:
+            print("Invalid choice. Enter 0-4.")
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(
-        description="Scan stories, send via Local Agent, ZIP, or Web, or verify and install."
+        description="Scan recursive RedirectedResources/, send via Local/ZIP/Web, verify & install, or configure paths."
     )
-    parser.add_argument("command", choices=["scan", "send", "install"], nargs="?", default="scan")
+    parser.add_argument("command", choices=["scan", "send", "install", "config"], nargs="?", default="scan")
     parser.add_argument("ids", nargs="*", metavar="ID", help="Seven-digit episode IDs in processing order")
-    parser.add_argument("--via", choices=["local", "zip", "web"],
-                        help="Worker route (required for send; local or web for install)")
+    parser.add_argument("--config", type=Path, help=f"Path to local config JSON (or set {_CONFIG_ENV_VAR})")
+    parser.add_argument(
+        "--no-config",
+        action="store_true",
+        help="Disable reading misora_config.json and filesystem auto-discovery",
+    )
+    parser.add_argument(
+        "--via",
+        choices=["local", "zip", "web"],
+        help="Worker route (required for send; local or web for install)",
+    )
     parser.add_argument("--zip", type=Path, help="Returned response ZIP for install")
     parser.add_argument("--zip-out", type=Path, help="Output .zip path for send --via zip")
     parser.add_argument("--allow-unchanged", action="store_true", help="Approve unchanged dialogue after review")
@@ -1467,32 +1951,146 @@ def main(argv: list[str] | None = None) -> int:
         ("--cdn-root", "cdn_root", "CDN directory containing a/ and manifests/"),
         ("--translation-root", "translation_root", "Translation repository containing src/"),
         ("--manifest", "manifest", "Override the latest storydata2_assetmanifest"),
-        ("--work-dir", "work_dir", "Workpack directory, required for send and install"),
+        ("--work-dir", "work_dir", f"Workpack directory (default: {DEFAULT_WORK_DIR_NAME}/)"),
         ("--web-repo-dir", "web_repo_dir", "Local git checkout of the private Web exchange repository"),
     ):
         env = STORY_WORKFLOW_ENV_VARS[key]
-        default = (os.environ.get(env) or "").strip() or None
-        parser.add_argument(flag, type=Path, default=default,
-                            required=not default and flag in ("--cdn-root", "--translation-root"),
-                            help=f"{description} (or set {env})")
-    web_repo_env = STORY_WORKFLOW_ENV_VARS["web_repo"]
-    web_repo_default = (os.environ.get(web_repo_env) or "").strip() or None
-    parser.add_argument("--web-repo", default=web_repo_default,
-                        help=f"Optional owner/repo label for Web MCP instructions (or set {web_repo_env})")
+        parser.add_argument(flag, type=Path, default=None, help=f"{description} (or set {env})")
+    parser.add_argument(
+        "--output-subdir",
+        default=None,
+        help=(
+            f"Install subfolder inside RedirectedResources/ (default: {DEFAULT_OUTPUT_SUBDIR}, "
+            f"or set {STORY_WORKFLOW_ENV_VARS['output_subdir']})"
+        ),
+    )
+    parser.add_argument(
+        "--web-repo",
+        default=None,
+        help=f"Optional owner/repo label for Web MCP instructions (or set {STORY_WORKFLOW_ENV_VARS['web_repo']})",
+    )
+    # Scan display & filter options
     parser.add_argument("--summary", action="store_true", help="Only show totals")
-    args = parser.parse_intermixed_args(argv)
+    parser.add_argument("--all", action="store_true", help="List all matching inventory rows as TSV")
+    parser.add_argument("--status", default=None, help="Filter scan rows by status")
+    parser.add_argument("--origin", default=None, help="Filter scan rows by origin")
+    parser.add_argument("--search", default=None, help="Filter scan rows by ID or path substring")
+    parser.add_argument("--limit", type=int, default=None, help="Limit printed scan TSV rows")
+    # Config subcommand options
+    parser.add_argument("--show", action="store_true", help="Show resolved paths and sources (default for config)")
+    parser.add_argument("--save-detected", action="store_true", help="Persist auto-discovered roots to local config")
+    parser.add_argument("--clear", action="store_true", help="Clear saved story_workflow entries from local config")
+
+    args = parser.parse_intermixed_args(raw_argv)
+    config_path = _resolve_config_path(args.config)
+
+    # Zero-arg interactive launch mirrors Mimi's zero-friction UX on a real terminal.
+    if not raw_argv and sys.stdin.isatty() and sys.stdout.isatty():
+        return _run_launcher(config_path)
+
+    cli_overrides: dict[str, Any] = {key: getattr(args, key) for key in _WORKFLOW_PATH_KEYS}
+    try:
+        paths, sources = _load_effective_paths(
+            config_path=config_path,
+            no_config=bool(args.no_config),
+            cli_overrides=cli_overrides,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"Cannot load config: {exc}", file=sys.stderr)
+        return 1
+
+    if args.command == "config":
+        if args.ids:
+            parser.error("config takes no episode IDs")
+        if args.via or args.zip or args.zip_out:
+            parser.error("--via, --zip, and --zip-out are not valid for config")
+        if args.clear and args.save_detected:
+            parser.error("Cannot combine --clear and --save-detected")
+        explicit_updates = {
+            key: str(cli_overrides[key])
+            for key in _WORKFLOW_PATH_KEYS
+            if cli_overrides.get(key) is not None
+        }
+        try:
+            if args.clear:
+                save_workflow_config(config_path, {}, clear=True)
+                print(f"Cleared saved story_workflow settings in {config_path}")
+            elif args.save_detected or explicit_updates:
+                to_save = dict(explicit_updates)
+                if args.save_detected:
+                    for key in ("cdn_root", "translation_root"):
+                        if key not in to_save and sources.get(key) == "auto":
+                            val = getattr(paths, key)
+                            if val is not None:
+                                to_save[key] = str(val)
+                if to_save:
+                    save_workflow_config(config_path, to_save)
+                    print(f"Saved {', '.join(sorted(to_save))} to {config_path}")
+                else:
+                    print("No settings to save.")
+            paths, sources = _load_effective_paths(
+                config_path=config_path,
+                no_config=bool(args.no_config),
+                cli_overrides=cli_overrides,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"Cannot update config: {exc}", file=sys.stderr)
+            return 1
+        print(_format_config_report(paths, sources, config_path))
+        return 0
+
+    if args.save_detected or args.clear or args.show:
+        parser.error("--show, --save-detected, and --clear are only valid for config")
+
     if args.command == "scan":
         if args.via or args.zip or args.zip_out:
             parser.error("--via, --zip, and --zip-out are not valid for scan")
-    elif args.command == "send":
+        if args.ids:
+            parser.error("scan takes no episode IDs")
+        if paths.cdn_root is None:
+            parser.error(
+                f"Set CDN Root (--cdn-root, {STORY_WORKFLOW_ENV_VARS['cdn_root']}, or story.bat config)"
+            )
+        if paths.translation_root is None:
+            parser.error(
+                f"Set Translation Root (--translation-root, {STORY_WORKFLOW_ENV_VARS['translation_root']}, "
+                "or story.bat config)"
+            )
+        try:
+            inventory = scan(
+                paths.cdn_root,
+                paths.translation_root,
+                manifest=paths.manifest,
+                work_dir=paths.work_dir,
+                output_subdir=paths.output_subdir,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"Cannot scan: {exc}", file=sys.stderr)
+            return 1
+        return _print_inventory(
+            inventory,
+            paths,
+            show_all=bool(args.all),
+            summary_only=bool(args.summary),
+            status_filter=args.status,
+            origin_filter=args.origin,
+            search=args.search,
+            limit=args.limit,
+        )
+
+    # send / install validation
+    if args.command == "send":
         if not args.via:
             parser.error("--via {local,zip,web} is required for send")
         if args.zip:
             parser.error("--zip is only valid for install")
         if args.zip_out and args.via != "zip":
             parser.error("--zip-out is only valid with send --via zip")
-        if args.via == "web" and args.web_repo_dir is None:
-            parser.error("Set --web-repo-dir or MISORA_STORY_WEB_DIR for --via web")
+        if args.via == "web" and paths.web_repo_dir is None:
+            parser.error(
+                f"Set --web-repo-dir, {STORY_WORKFLOW_ENV_VARS['web_repo_dir']}, or "
+                "run 'story.bat config --web-repo-dir <path>' for --via web"
+            )
     else:
         if args.zip_out:
             parser.error("--zip-out is only valid with send --via zip")
@@ -1500,49 +2098,45 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("Use --zip <path> (without --via) for ZIP install")
         if args.zip and args.via:
             parser.error("Cannot combine --zip with --via on install")
-        if args.via == "web" and args.web_repo_dir is None:
-            parser.error("Set --web-repo-dir or MISORA_STORY_WEB_DIR for --via web")
+        if args.via == "web" and paths.web_repo_dir is None:
+            parser.error(
+                f"Set --web-repo-dir, {STORY_WORKFLOW_ENV_VARS['web_repo_dir']}, or "
+                "run 'story.bat config --web-repo-dir <path>' for --via web"
+            )
+
     if args.allow_unchanged or args.accept_soft_flag_codes or args.review_sha256:
         if args.command != "install" or len(args.ids) != 1:
             parser.error("Review options require install with exactly one ID")
         if bool(args.accept_soft_flag_codes) != bool(args.review_sha256):
             parser.error("Supply --accept-soft-flag-codes and --review-sha256 together")
-    if args.command != "scan":
-        if not args.ids or not all(re.fullmatch(_ID, sid) for sid in args.ids):
-            parser.error("Provide one or more seven-digit episode IDs")
-        if args.work_dir is None:
-            parser.error("Set --work-dir or MISORA_STORY_WORK_DIR")
-        if args.summary:
-            parser.error("--summary is only valid for scan")
-        try:
-            return _run_episodes(args)
-        except (StoryBatchError, OSError, ValueError) as exc:
-            print(f"Cannot {args.command}: {exc}", file=sys.stderr)
-            return 1
-    if args.ids:
-        parser.error("scan takes no episode IDs")
-    try:
-        inventory = scan(args.cdn_root, args.translation_root,
-                         manifest=args.manifest, work_dir=args.work_dir)
-    except (OSError, ValueError) as exc:
-        print(f"Cannot scan: {exc}", file=sys.stderr)
-        return 1
+    if not args.ids or not all(re.fullmatch(_ID, sid) for sid in args.ids):
+        parser.error("Provide one or more seven-digit episode IDs")
+    if paths.cdn_root is None:
+        parser.error(f"Set CDN Root (--cdn-root, {STORY_WORKFLOW_ENV_VARS['cdn_root']}, or story.bat config)")
+    if paths.translation_root is None:
+        parser.error(
+            f"Set Translation Root (--translation-root, {STORY_WORKFLOW_ENV_VARS['translation_root']}, "
+            "or story.bat config)"
+        )
+    if paths.work_dir is None:
+        parser.error(f"Set Work Dir (--work-dir, {STORY_WORKFLOW_ENV_VARS['work_dir']}, or story.bat config)")
+    if args.summary or args.all or args.status or args.origin or args.search or args.limit is not None:
+        parser.error("Scan display/filter flags are only valid for scan")
 
-    print(f"Manifest: {inventory.manifest}")
-    print(f"CDN sources: {args.cdn_root / 'a/storydata/assetbundle'}")
-    if inventory.work_dir is None:
-        print("Workpacks not checked. Set --work-dir to include queued and ready stories.", file=sys.stderr)
-    if not args.summary:
-        print("ID\tStatus\tOrigin\tCDN\tParts / issue")
-        for row in inventory.rows:
-            source = "present" if row.source_available else "missing"
-            print(row.story_id, row.status, row.origin, source, row.detail, sep="\t")
-    print(f"Total: {len(inventory.rows)}")
-    print("Local sources:", sum(row.source_available for row in inventory.rows))
-    counts = Counter((row.status, row.origin) for row in inventory.rows)
-    for (status, origin), count in sorted(counts.items()):
-        print(f"{status} [{origin}]: {count}")
-    return int(any(row.status == "Broken workpack" for row in inventory.rows))
+    if args.command == "send":
+        outcome = send_stories(paths, args.ids, via=args.via, zip_out=args.zip_out)
+    else:
+        accepted = [code.strip() for code in args.accept_soft_flag_codes.split(",") if code.strip()]
+        outcome = install_stories(
+            paths,
+            args.ids,
+            via=args.via,
+            zip_path=args.zip,
+            allow_unchanged=bool(args.allow_unchanged),
+            accept_soft_flag_codes=accepted,
+            review_sha256=args.review_sha256,
+        )
+    return _emit_batch_outcome(outcome)
 
 
 if __name__ == "__main__":

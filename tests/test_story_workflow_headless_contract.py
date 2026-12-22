@@ -1,8 +1,6 @@
 """Pure-stdlib headless contract suite for Option B (`core/story_workflow.py`)."""
 from __future__ import annotations
 
-import argparse
-from codecs import BOM_UTF8
 import hashlib
 import io
 import json
@@ -27,30 +25,33 @@ from core.story_batch.models import (
     make_bundle_slug,
 )
 from core.story_workflow import (
-    _all_dialogue_masked_unchanged,
+    DEFAULT_OUTPUT_SUBDIR,
+    WorkflowPaths,
     _build_prompt_zip,
     _episode_header,
     _import_responses,
     _infer_web_repo,
     _inspect_pack,
-    _install,
+    _install_episode,
     _latest_manifest,
     _manifest,
     _publish_web_prompts,
     _read_response_zip,
     _read_web_responses,
-    _record_install,
     _resolve_zip_out,
-    _run_episodes,
-    _send,
     _validate_web_repo,
+    discover_workflow_paths,
+    install_stories,
     main,
+    resolve_workflow_paths,
+    save_workflow_config,
     scan,
+    send_stories,
+    validate_output_subdir,
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 _ZERO_SHA = "0" * 64
-_NONCE = "A" * 24
 
 
 def _sha256_text(text: str) -> str:
@@ -188,51 +189,86 @@ class StoryWorkflowContract(unittest.TestCase):
         self.manifest.write_text(
             "a/storydata_0000001.unity3d,x\n"
             "a/storydata_0000002.unity3d,x\n"
-            "a/storydata_0000003.unity3d,x\n",
+            "a/storydata_0000003.unity3d,x\n"
+            "a/storydata_0000004.unity3d,x\n"
+            "a/storydata_0000005.unity3d,x\n",
             encoding="utf-8",
         )
-        (self.repo / ".gitignore").write_text(
-            "##CR ignore\n"
-            "src/BepInEx/Translation/en/RedirectedResources/storydata_0000001.unity3d\n"
-            "\n## other\n",
-            encoding="utf-8",
-        )
-        (self.resources / "!!Index.md").write_text(
-            "## Manual\n"
-            "- storydata_0000002\n"
-            "## Misora\n"
-            "- storydata_0000003 (Misora)\n"
-            "- storydata_0000004 (Misora)\n",
-            encoding="utf-8",
-        )
-        for sid in ("0000001", "0000002", "0000003", "0000009"):
-            (self.resources / f"storydata_{sid}.unity3d").touch()
-        (self.resources / "storydata_movie_504000001.unity3d").touch()
-        (self.cdn / "a/storydata/assetbundle/0000005.unity3d").touch()
+        # Deliberately NO !!Index.md and NO .gitignore.
+        for rel in (
+            "Legacy_Global/storydata_0000001.unity3d",
+            "Manual/KururuX/storydata_0000002.unity3d",
+            "Auto/Misora/storydata_0000003.unity3d",
+            "Auto/Other/storydata_0000004.unity3d",
+            "Proofread/storydata_0000009.unity3d",
+            "Legacy_Global/storydata_movie_504000001.unity3d",
+        ):
+            dest = self.resources / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"ok")
+        (self.cdn / "a/storydata/assetbundle/0000005.unity3d").write_bytes(b"src")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_precedence_outside_manifest_leading_zeros_and_movies(self) -> None:
-        (self.resources / "!!Index.md").write_text(
-            "## Manual\n"
-            "- storydata_0000002\n"
-            "## Misora\n"
-            "- storydata_0000001 (Misora)\n"
-            "- storydata_0000003 (Misora)\n"
-            "- storydata_0000004 (Misora)\n",
-            encoding="utf-8",
-        )
-        rows = {r.story_id: r for r in scan(self.cdn, self.repo, manifest=self.manifest).rows}
+    def _paths(self, **overrides: object) -> WorkflowPaths:
+        data: dict[str, object] = {
+            "cdn_root": self.cdn,
+            "translation_root": self.repo,
+            "work_dir": self.work,
+            "manifest": self.manifest,
+            "output_subdir": DEFAULT_OUTPUT_SUBDIR,
+        }
+        data.update(overrides)
+        return WorkflowPaths(**data)  # type: ignore[arg-type]
+
+    def test_recursive_detection_priority_ignored_dirs_zero_byte_and_movies(self) -> None:
+        # Ignored folders and dot-dirs must not count as installed.
+        for rel in (
+            "_disabled/storydata_0000005.unity3d",
+            "_backup/storydata_0000005.unity3d",
+            ".hidden/storydata_0000005.unity3d",
+        ):
+            p = self.resources / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"ignored")
+
+        # Duplicate shadowing: Manual beats Legacy_Global beats Auto/Misora; flat '.' beats Manual; shallow beats deep.
+        for rel in (
+            "Auto/Misora/storydata_0000001.unity3d",
+            "Global/storydata_0000002.unity3d",
+            "Manual/KururuX/Archive/storydata_0000002.unity3d",
+            "storydata_0000010.unity3d",
+            "Manual/storydata_0000010.unity3d",
+        ):
+            p = self.resources / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(b"dup")
+
+        # Zero-byte file is warned separately, not counted as Installed.
+        zb = self.resources / "Auto/Misora/storydata_0000012.unity3d"
+        zb.write_bytes(b"")
+        (self.cdn / "a/storydata/assetbundle/0000012.unity3d").write_bytes(b"src")
+
+        inv = scan(self.cdn, self.repo, manifest=self.manifest)
+        rows = {r.story_id: r for r in inv.rows}
         self.assertEqual((rows["0000001"].status, rows["0000001"].origin), ("Installed", "Global"))
+        self.assertIn("duplicates: Auto/Misora/storydata_0000001.unity3d", rows["0000001"].detail)
         self.assertEqual((rows["0000002"].status, rows["0000002"].origin), ("Installed", "Manual"))
+        self.assertIn("Manual/KururuX/storydata_0000002.unity3d", rows["0000002"].installed_path)
         self.assertEqual((rows["0000003"].status, rows["0000003"].origin), ("Installed", "Misora"))
-        self.assertEqual((rows["0000004"].status, rows["0000004"].origin), ("Translated / Not installed", "Misora"))
+        self.assertEqual((rows["0000004"].status, rows["0000004"].origin), ("Installed", "Auto"))
         self.assertEqual(
             (rows["0000009"].status, rows["0000009"].origin, rows["0000009"].source_available),
-            ("Installed", "Manual", False),
+            ("Installed", "Custom", False),
         )
+        self.assertEqual((rows["0000010"].status, rows["0000010"].origin), ("Installed", "Custom"))
+        self.assertEqual(rows["0000010"].installed_path, "storydata_0000010.unity3d")
         self.assertEqual((rows["0000005"].status, rows["0000005"].source_available), ("Untranslated", True))
+        self.assertEqual(rows["0000012"].status, "Untranslated")
+        self.assertIn("0-byte bundle", rows["0000012"].detail)
+        self.assertIn("0000012", inv.zero_byte_warnings)
+        self.assertEqual(inv.duplicate_count, 3)
         self.assertNotIn("5040000", rows)
         self.assertNotIn("504000001", rows)
 
@@ -245,13 +281,13 @@ class StoryWorkflowContract(unittest.TestCase):
 
     def test_workpack_queued_ready_broken_and_no_override(self) -> None:
         for sid in ("0000006", "0000007", "0000008"):
-            (self.cdn / f"a/storydata/assetbundle/{sid}.unity3d").touch()
+            (self.cdn / f"a/storydata/assetbundle/{sid}.unity3d").write_bytes(b"src")
         _write_workpack(self.work, "0000006", part_count=2, present_parts=1)
         _write_workpack(self.work, "0000007", part_count=2, present_parts=2)
         bad = self.work / "0000008"
         bad.mkdir()
         (bad / "batch_manifest.json").write_text("{broken", encoding="utf-8")
-        for sid in ("0000001", "0000004"):
+        for sid in ("0000001", "0000002"):
             p = self.work / sid
             p.mkdir()
             (p / "batch_manifest.json").write_text("{broken", encoding="utf-8")
@@ -264,15 +300,18 @@ class StoryWorkflowContract(unittest.TestCase):
         self.assertEqual((rows["0000007"].status, rows["0000007"].detail), ("Ready to verify", "2/2"))
         self.assertEqual(rows["0000008"].status, "Broken workpack")
         self.assertEqual((rows["0000001"].status, rows["0000001"].origin), ("Installed", "Global"))
-        self.assertEqual((rows["0000004"].status, rows["0000004"].origin), ("Translated / Not installed", "Misora"))
-        rc = main([
-            "scan",
-            "--cdn-root", str(self.cdn),
-            "--translation-root", str(self.repo),
-            "--manifest", str(self.manifest),
-            "--work-dir", str(self.work),
-            "--summary",
-        ])
+        self.assertEqual((rows["0000002"].status, rows["0000002"].origin), ("Installed", "Manual"))
+
+        with patch("sys.stdout", io.StringIO()):
+            rc = main([
+                "scan",
+                "--no-config",
+                "--cdn-root", str(self.cdn),
+                "--translation-root", str(self.repo),
+                "--manifest", str(self.manifest),
+                "--work-dir", str(self.work),
+                "--summary",
+            ])
         self.assertEqual(rc, 1)
 
     def test_episode_header_sanitizes_box0_context(self) -> None:
@@ -296,9 +335,6 @@ class StoryWorkflowContract(unittest.TestCase):
         self.assertIn("Summary: line1 line2", context_body)
 
     def test_send_exports_episode_intact_reuses_pack_and_rejects_broken_pack(self) -> None:
-        source = self.cdn / "a/storydata/assetbundle/0000005.unity3d"
-        target = self.resources / "storydata_0000005.unity3d"
-        pack = self.work / "0000005"
         captured: dict[str, object] = {}
 
         def fake_export(src: Path, *, glossary_path: Path, out_dir: Path, max_boxes: int,
@@ -313,52 +349,38 @@ class StoryWorkflowContract(unittest.TestCase):
             _write_workpack(self.work, "0000005", part_count=1, present_parts=0, write_prompt_files=True)
 
         fake_ep = SimpleNamespace(metadata={"title": "T", "subtitle": "S", "summary": "M"})
-        out = io.StringIO()
         with (
             patch("core.story_batch.extract.extract_bundles", return_value=(fake_ep,)),
             patch("core.story_batch.workpack.export_workpacks", side_effect=fake_export) as mock_exp,
-            patch("sys.stdout", out),
         ):
-            _send(source, self.repo, target, pack)
+            res1 = send_stories(self._paths(), ["0000005"], via="local")
             self.assertEqual(mock_exp.call_count, 1)
             self.assertEqual(captured["max_boxes"], 250)
             self.assertEqual(captured["max_chars"], 40_000)
             self.assertFalse(captured["overwrite"])
-            self.assertIn("Exported", out.getvalue())
+            self.assertEqual(res1.outcomes[0].status, "exported")
 
-            # Second send reuses existing pack without calling export_workpacks again.
-            out.truncate(0)
-            out.seek(0)
-            _send(source, self.repo, target, pack)
+            # Second send reuses existing pack without re-exporting.
+            res2 = send_stories(self._paths(), ["0000005"], via="local")
             self.assertEqual(mock_exp.call_count, 1)
-            self.assertIn("Reusing", out.getvalue())
+            self.assertEqual(res2.outcomes[0].status, "reused")
 
-        # Broken existing pack raises ValueError instead of regenerating.
+        # Broken existing pack reports error instead of regenerating.
         broken_pack = self.work / "0000010"
         broken_pack.mkdir()
         (broken_pack / "batch_manifest.json").write_text("{bad", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Broken workpack"):
-            _send(source, self.repo, target, broken_pack)
+        (self.cdn / "a/storydata/assetbundle/0000010.unity3d").write_bytes(b"src")
+        res_bad = send_stories(self._paths(), ["0000010"], via="local")
+        self.assertEqual(res_bad.outcomes[0].status, "error")
+        self.assertIn("Broken workpack", res_bad.outcomes[0].message)
 
     def test_overlapping_work_dir_rejected(self) -> None:
         for overlap in (self.cdn / "work", self.repo / "work"):
-            args = argparse.Namespace(
-                command="send",
-                ids=["0000005"],
-                cdn_root=self.cdn,
-                translation_root=self.repo,
-                work_dir=overlap,
-                via="local",
-                allow_unchanged=False,
-                accept_soft_flag_codes="",
-                review_sha256=None,
-            )
-            with self.assertRaisesRegex(ValueError, "overlaps"):
-                _run_episodes(args)
+            res = send_stories(self._paths(work_dir=overlap), ["0000005"], via="local")
+            self.assertIn("overlaps", res.error)
 
-    def test_install_unchanged_gates_metadata_only_and_soft_flags(self) -> None:
+    def test_install_subfolder_unchanged_gates_metadata_only_and_soft_flags(self) -> None:
         source = self.cdn / "a/storydata/assetbundle/0000005.unity3d"
-        target = self.resources / "storydata_0000005.unity3d"
         nonce = ("A" * 22) + "01"
         masked_jp = "[[G_F_1100]]のテスト"
         verbatim_resp = f"GLOSS-SESSION: {nonce}\n@@#1|Speaker\n{masked_jp}\n"
@@ -376,14 +398,6 @@ class StoryWorkflowContract(unittest.TestCase):
         )
         resp_file = pack / "bundles" / make_bundle_slug("0000005.unity3d") / "responses/part_001.response.txt"
 
-        def make_args(*, allow_unchanged: bool = False, codes: str = "", digest: str | None = None):
-            return argparse.Namespace(
-                allow_unchanged=allow_unchanged,
-                accept_soft_flag_codes=codes,
-                review_sha256=digest,
-            )
-
-        # Simulate post-unmasking changed_dialogue_count > 0 on a verbatim masked echo.
         fake_verified = SimpleNamespace(
             status="pass",
             hard_errors=(),
@@ -399,30 +413,39 @@ class StoryWorkflowContract(unittest.TestCase):
             with (
                 patch("core.story_batch.verify.verify_workpacks", return_value=SimpleNamespace(bundles=(fake_verified,))),
                 patch("core.story_batch.rebuild.rebuild_bundles", return_value=SimpleNamespace(bundles=(fake_rebuilt,))),
-                patch("sys.stdout", io.StringIO()),
             ):
-                with self.assertRaisesRegex(ValueError, "--allow-unchanged", msg=label):
-                    _install(source, self.repo, target, pack, make_args())
+                outcome = _install_episode(source, self.resources, pack, output_subdir=DEFAULT_OUTPUT_SUBDIR)
+                self.assertEqual(outcome.status, "review_required", label)
+                self.assertIn("--allow-unchanged", outcome.message)
 
-        # --allow-unchanged permits installing the reviewed unchanged dialogue.
+        # --allow-unchanged permits installing directly into Auto/Misora/ with no index file.
         resp_file.write_text(verbatim_resp, encoding="utf-8")
+        captured_out: dict[str, Path] = {}
+
+        def fake_rebuild(_pack: Path, *, source_path: Path, out_path: Path, **_kw: object):
+            captured_out["out_path"] = out_path
+            return SimpleNamespace(bundles=(fake_rebuilt,))
+
         with (
             patch("core.story_batch.verify.verify_workpacks", return_value=SimpleNamespace(bundles=(fake_verified,))),
-            patch("core.story_batch.rebuild.rebuild_bundles", return_value=SimpleNamespace(bundles=(fake_rebuilt,))),
-            patch("sys.stdout", io.StringIO()),
+            patch("core.story_batch.rebuild.rebuild_bundles", side_effect=fake_rebuild),
         ):
-            _install(source, self.repo, target, pack, make_args(allow_unchanged=True))
-        self.assertIn("- storydata_0000005 (Misora)", (self.resources / "!!Index.md").read_text(encoding="utf-8"))
+            outcome = _install_episode(
+                source, self.resources, pack, output_subdir=DEFAULT_OUTPUT_SUBDIR, allow_unchanged=True
+            )
+        self.assertEqual(outcome.status, "installed")
+        self.assertEqual(captured_out["out_path"], self.resources / "Auto/Misora/storydata_0000005.unity3d")
+        self.assertFalse((self.resources / "!!Index.md").exists())
+        self.assertFalse((self.repo / ".gitignore").exists())
 
         # Translated dialogue passes without --allow-unchanged.
-        (self.resources / "!!Index.md").write_text("## Manual\n", encoding="utf-8")
         resp_file.write_text(translated_resp, encoding="utf-8")
         with (
             patch("core.story_batch.verify.verify_workpacks", return_value=SimpleNamespace(bundles=(fake_verified,))),
             patch("core.story_batch.rebuild.rebuild_bundles", return_value=SimpleNamespace(bundles=(fake_rebuilt,))),
-            patch("sys.stdout", io.StringIO()),
         ):
-            _install(source, self.repo, target, pack, make_args())
+            outcome = _install_episode(source, self.resources, pack, output_subdir=DEFAULT_OUTPUT_SUBDIR)
+        self.assertEqual(outcome.status, "installed")
 
         # Post-unmasking zero-change still blocks without --allow-unchanged.
         zero_change = SimpleNamespace(
@@ -433,19 +456,14 @@ class StoryWorkflowContract(unittest.TestCase):
             changed_dialogue_count=0,
             review_sha256="2" * 64,
         )
-        (self.resources / "!!Index.md").write_text("## Manual\n", encoding="utf-8")
-        with (
-            patch("core.story_batch.verify.verify_workpacks", return_value=SimpleNamespace(bundles=(zero_change,))),
-            patch("sys.stdout", io.StringIO()),
-        ):
-            with self.assertRaisesRegex(ValueError, "--allow-unchanged"):
-                _install(source, self.repo, target, pack, make_args())
+        with patch("core.story_batch.verify.verify_workpacks", return_value=SimpleNamespace(bundles=(zero_change,))):
+            outcome = _install_episode(source, self.resources, pack, output_subdir=DEFAULT_OUTPUT_SUBDIR)
+        self.assertEqual(outcome.status, "review_required")
 
-        # Metadata-only episode (verified_dialogue_count == 0) remains eligible without --allow-unchanged.
+        # Metadata-only episode (verified_dialogue_count == 0) remains eligible.
         meta_only_pack = _write_workpack(self.work, "0000011", part_count=1, present_parts=1)
         meta_source = self.cdn / "a/storydata/assetbundle/0000011.unity3d"
-        meta_target = self.resources / "storydata_0000011.unity3d"
-        meta_source.touch()
+        meta_source.write_bytes(b"src")
         meta_verified = SimpleNamespace(
             status="pass",
             hard_errors=(),
@@ -457,11 +475,11 @@ class StoryWorkflowContract(unittest.TestCase):
         with (
             patch("core.story_batch.verify.verify_workpacks", return_value=SimpleNamespace(bundles=(meta_verified,))),
             patch("core.story_batch.rebuild.rebuild_bundles", return_value=SimpleNamespace(bundles=(fake_rebuilt,))),
-            patch("sys.stdout", io.StringIO()),
         ):
-            _install(meta_source, self.repo, meta_target, meta_only_pack, make_args())
+            outcome = _install_episode(meta_source, self.resources, meta_only_pack, output_subdir=DEFAULT_OUTPUT_SUBDIR)
+        self.assertEqual(outcome.status, "installed")
 
-        # Soft-flag gating: blocked unapproved, blocked on stale digest, allowed with matching single-ID approval.
+        # Soft-flag gating: blocked unapproved, blocked on stale digest, allowed with matching digest.
         flag = SimpleNamespace(part_index=1, target_id="#1", code="TOKEN_DROP", message="drop")
         sf_verified = SimpleNamespace(
             status="soft_flag",
@@ -471,97 +489,143 @@ class StoryWorkflowContract(unittest.TestCase):
             changed_dialogue_count=1,
             review_sha256="a" * 64,
         )
-        (self.resources / "!!Index.md").write_text("## Manual\n", encoding="utf-8")
-        resp_file.write_text(translated_resp, encoding="utf-8")
         with (
             patch("core.story_batch.verify.verify_workpacks", return_value=SimpleNamespace(bundles=(sf_verified,))),
             patch("core.story_batch.rebuild.rebuild_bundles", return_value=SimpleNamespace(bundles=(fake_rebuilt,))),
-            patch("sys.stdout", io.StringIO()),
         ):
-            with self.assertRaisesRegex(ValueError, "--accept-soft-flag-codes TOKEN_DROP"):
-                _install(source, self.repo, target, pack, make_args())
-            with self.assertRaisesRegex(ValueError, "--review-sha256"):
-                _install(source, self.repo, target, pack, make_args(codes="TOKEN_DROP", digest="0" * 64))
-            _install(source, self.repo, target, pack, make_args(codes="TOKEN_DROP", digest="a" * 64))
+            r1 = _install_episode(source, self.resources, pack, output_subdir=DEFAULT_OUTPUT_SUBDIR)
+            self.assertEqual(r1.status, "review_required")
+            r2 = _install_episode(
+                source, self.resources, pack, output_subdir=DEFAULT_OUTPUT_SUBDIR,
+                accept_soft_flag_codes=("TOKEN_DROP",), review_sha256="0" * 64,
+            )
+            self.assertEqual(r2.status, "review_required")
+            r3 = _install_episode(
+                source, self.resources, pack, output_subdir=DEFAULT_OUTPUT_SUBDIR,
+                accept_soft_flag_codes=("TOKEN_DROP",), review_sha256="a" * 64,
+            )
+            self.assertEqual(r3.status, "installed")
 
-        # Index-write failure preserves installed bundle message and prints manual line.
-        (self.resources / "!!Index.md").write_text("## Manual\n", encoding="utf-8")
-        with (
-            patch("core.story_batch.verify.verify_workpacks", return_value=SimpleNamespace(bundles=(fake_verified,))),
-            patch("core.story_batch.rebuild.rebuild_bundles", return_value=SimpleNamespace(bundles=(fake_rebuilt,))),
-            patch("core.story_workflow._record_install", side_effect=OSError("disk full")),
-            patch("sys.stdout", io.StringIO()),
-        ):
-            with self.assertRaisesRegex(ValueError, r"Add this line under ## Misora[\s\S]*- storydata_0000005 \(Misora\)"):
-                _install(source, self.repo, target, pack, make_args())
+    def test_global_manual_misora_and_zero_byte_skip_or_block(self) -> None:
+        (self.resources / "Auto/Misora/storydata_0000012.unity3d").write_bytes(b"")
+        (self.cdn / "a/storydata/assetbundle/0000012.unity3d").write_bytes(b"src")
+        res = send_stories(self._paths(), ["0000001", "0000002", "0000003", "0000012"], via="local")
+        by_id = {item.story_id: item for item in res.outcomes}
+        self.assertEqual(by_id["0000001"].status, "skipped")
+        self.assertIn("Installed [Global] (Legacy_Global/storydata_0000001.unity3d)", by_id["0000001"].message)
+        self.assertEqual(by_id["0000002"].status, "skipped")
+        self.assertIn("Installed [Manual] (Manual/KururuX/storydata_0000002.unity3d)", by_id["0000002"].message)
+        self.assertEqual(by_id["0000003"].status, "skipped")
+        self.assertIn("Installed [Misora] (Auto/Misora/storydata_0000003.unity3d)", by_id["0000003"].message)
+        self.assertEqual(by_id["0000012"].status, "error")
+        self.assertIn("Zero-byte", by_id["0000012"].message)
 
-    def test_record_install_preserves_bom_crlf_lf_creates_section_and_deduplicates(self) -> None:
-        # UTF-8 BOM + CRLF, missing ## Misora section, leading zeros preserved.
-        index = self.root / "bom_crlf_index.md"
-        index.write_bytes(BOM_UTF8 + b"# Index\r\n\r\n## Manual\r\n- storydata_0000002\r\n")
-        _record_install(index, "0000005", "- storydata_0000005 (Misora)")
-        _record_install(index, "0000005", "- storydata_0000005 (Misora)")
-        raw = index.read_bytes()
-        self.assertTrue(raw.startswith(BOM_UTF8))
-        text = raw.decode("utf-8-sig")
-        self.assertIn("\r\n", text)
-        self.assertEqual(text.count("- storydata_0000005 (Misora)"), 1)
-        self.assertIn("## Misora\r\n- storydata_0000005 (Misora)\r\n", text)
+    def test_config_precedence_auto_discovery_and_output_subdir_validation(self) -> None:
+        # validate_output_subdir guards
+        self.assertEqual(validate_output_subdir(r"Auto\Misora"), "Auto/Misora")
+        for bad in ("", ".", "..", "../x", "/abs", "C:/abs", ".hidden", "_disabled/x", "_backup"):
+            with self.assertRaises((ValueError, StoryBatchError), msg=bad):
+                validate_output_subdir(bad)
 
-        # No BOM + LF.
-        index_lf = self.root / "lf_index.md"
-        index_lf.write_bytes(b"## Misora\n- storydata_0000003 (Misora)\n")
-        _record_install(index_lf, "0000007", "- storydata_0000007 (Misora)")
-        raw_lf = index_lf.read_bytes()
-        self.assertFalse(raw_lf.startswith(BOM_UTF8))
-        self.assertNotIn(b"\r", raw_lf)
-        self.assertEqual(raw_lf.decode("utf-8").splitlines(), [
-            "## Misora",
-            "- storydata_0000007 (Misora)",
-            "- storydata_0000003 (Misora)",
-        ])
+        # save_workflow_config preserves unrelated keys.
+        cfg_file = self.root / "misora_config.json"
+        cfg_file.write_text(json.dumps({"dialogue_font_size": 12, "theme": {"bg": "#fff"}}), encoding="utf-8")
+        save_workflow_config(cfg_file, {"cdn_root": str(self.cdn), "output_subdir": "Auto/Custom"})
+        saved_json = json.loads(cfg_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved_json["dialogue_font_size"], 12)
+        self.assertEqual(saved_json["theme"], {"bg": "#fff"})
+        self.assertEqual(saved_json["story_workflow"]["output_subdir"], "Auto/Custom")
 
-    def test_global_and_manual_skip_rechecks_in_run_episodes(self) -> None:
-        out = io.StringIO()
-        args = argparse.Namespace(
-            command="send",
-            ids=["0000001", "0000002", "0000004"],
-            cdn_root=self.cdn,
-            translation_root=self.repo,
-            work_dir=self.work,
-            via="local",
-            allow_unchanged=False,
-            accept_soft_flag_codes="",
-            review_sha256=None,
+        # Precedence: CLI > env > saved > auto > default
+        auto_root = self.root / "auto_parent" / "misora"
+        auto_root.mkdir(parents=True)
+        raw_cfg = {
+            "bepinex_project_folder": str(self.repo),
+            "recent_files": [str(self.cdn / "a/storydata/assetbundle/0000005.unity3d")],
+        }
+        discovered = discover_workflow_paths(auto_root, raw_cfg)
+        self.assertEqual(Path(discovered["cdn_root"]), self.cdn)
+        self.assertEqual(Path(discovered["translation_root"]), self.repo)
+        self.assertNotIn("web_repo_dir", discovered)
+        self.assertNotIn("web_repo", discovered)
+
+        paths, sources = resolve_workflow_paths(
+            saved={"cdn_root": str(self.root / "saved_cdn")},
+            env={"MISORA_CDN_ROOT": str(self.root / "env_cdn")},
+            cli={"cdn_root": str(self.root / "cli_cdn")},
+            raw_config=raw_cfg,
+            repo_root=auto_root,
+            allow_auto=True,
         )
-        with patch("sys.stdout", out):
-            rc = _run_episodes(args)
-        self.assertEqual(rc, 0)
-        text = out.getvalue()
-        self.assertIn("0000001: Skipped: Installed [Global]", text)
-        self.assertIn("0000002: Skipped: Installed [Manual]", text)
-        self.assertIn("0000004: Skipped: Translated / Not installed [Misora]", text)
+        self.assertEqual(paths.cdn_root, self.root / "cli_cdn")
+        self.assertEqual(sources["cdn_root"], "cli")
+        self.assertEqual(paths.translation_root, self.repo)
+        self.assertEqual(sources["translation_root"], "auto")
+        self.assertEqual(paths.work_dir, auto_root / "story_work")
+        self.assertEqual(sources["work_dir"], "default")
 
-    def test_cli_exit_codes_and_flag_precedence(self) -> None:
+        # env beats saved
+        paths_env, sources_env = resolve_workflow_paths(
+            saved={"cdn_root": str(self.root / "saved_cdn")},
+            env={"MISORA_CDN_ROOT": str(self.root / "env_cdn")},
+            raw_config=raw_cfg,
+            repo_root=auto_root,
+            allow_auto=True,
+        )
+        self.assertEqual(paths_env.cdn_root, self.root / "env_cdn")
+        self.assertEqual(sources_env["cdn_root"], "env")
+
+        # Ambiguous sibling directories must NOT be guessed.
+        sib_root = self.root / "ambig"
+        fake_repo = sib_root / "misora"
+        fake_repo.mkdir(parents=True)
+        for name in ("cdn_a", "cdn_b"):
+            (sib_root / name / "manifests").mkdir(parents=True)
+            (sib_root / name / "a/storydata/assetbundle").mkdir(parents=True)
+        self.assertNotIn("cdn_root", discover_workflow_paths(fake_repo, {}))
+
+    def test_cli_exit_codes_config_command_and_scan_filters(self) -> None:
+        cfg_file = self.root / "cli_cfg.json"
+        with patch.dict(os.environ, {}, clear=True):
+            with patch("sys.stdout", io.StringIO()) as out:
+                rc = main([
+                    "config", "--no-config", "--config", str(cfg_file),
+                    "--cdn-root", str(self.cdn),
+                    "--translation-root", str(self.repo),
+                ])
+            self.assertEqual(rc, 0)
+            self.assertTrue(cfg_file.is_file())
+            self.assertIn("Saved", out.getvalue())
+
+            with patch("sys.stdout", io.StringIO()) as out_scan:
+                rc_scan = main([
+                    "scan", "--config", str(cfg_file),
+                    "--status", "Untranslated", "--search", "0000005",
+                ])
+            self.assertEqual(rc_scan, 0)
+            self.assertIn("0000005\tUntranslated\t-\tpresent", out_scan.getvalue())
+
+            with patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                main(["scan", "--no-config"])
+            self.assertEqual(ctx.exception.code, 2)
+
         with patch.dict(os.environ, {
             "MISORA_CDN_ROOT": str(self.root / "bad"),
             "MISORA_TRANSLATION_ROOT": str(self.root / "bad"),
         }):
-            self.assertEqual(
-                main([
-                    "scan",
-                    "--cdn-root", str(self.cdn),
-                    "--translation-root", str(self.repo),
-                    "--manifest", str(self.manifest),
-                    "--summary",
-                ]),
-                0,
-            )
-            self.assertEqual(main(["scan"]), 1)
-        with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(SystemExit) as ctx:
-                main(["scan"])
-            self.assertEqual(ctx.exception.code, 2)
+            with patch("sys.stdout", io.StringIO()):
+                self.assertEqual(
+                    main([
+                        "scan", "--no-config",
+                        "--cdn-root", str(self.cdn),
+                        "--translation-root", str(self.repo),
+                        "--manifest", str(self.manifest),
+                        "--summary",
+                    ]),
+                    0,
+                )
+            with patch("sys.stderr", io.StringIO()):
+                self.assertEqual(main(["scan", "--no-config"]), 1)
 
     def test_fresh_process_does_not_import_ui_or_unitypy(self) -> None:
         code = (
@@ -577,12 +641,14 @@ class StoryWorkflowContract(unittest.TestCase):
     def test_committed_source_has_no_personal_paths(self) -> None:
         forbidden = (
             "d:\\" + "cdn",
+            "d:/" + "cdn",
             "c:\\[" + "gacha]",
+            "c:/[" + "gacha]",
             "priconnere" + "-tl",
             "imaterialc/" + "mimi",
         )
-        for name in ("core/story_workflow.py", "story.bat"):
-            text = (REPO_ROOT / name).read_text(encoding="utf-8").casefold()
+        for name in ("core/story_workflow.py", "story.bat", ".gitignore", "ui/dialogs/story_workflow.py"):
+            text = (REPO_ROOT / name).read_text(encoding="utf-8-sig").casefold()
             for token in forbidden:
                 self.assertNotIn(token, text, f"{name} contains forbidden path token {token!r}")
 
@@ -623,7 +689,6 @@ class StoryWorkflowContract(unittest.TestCase):
                     zf.writestr(info, data)
             return path
 
-        # Traversal, backslash, and absolute paths.
         for bad_name in (
             "../0000005/responses/part_001.response.txt",
             "/0000005/responses/part_001.response.txt",
@@ -643,14 +708,12 @@ class StoryWorkflowContract(unittest.TestCase):
         with self.assertRaises(ValueError, msg="backslash"):
             _read_response_zip(bs_zip, expected)
 
-        # Unix symlink entry.
         sym = zipfile.ZipInfo("0000005/responses/part_001.response.txt")
         sym.external_attr = (stat.S_IFLNK | 0o777) << 16
         zp = make_zip(self.root / "sym.zip", [(sym, b"/etc/passwd")])
         with self.assertRaisesRegex(ValueError, "Symlink"):
             _read_response_zip(zp, expected)
 
-        # Duplicate central-directory entry.
         zp = make_zip(self.root / "dup.zip", [
             (zipfile.ZipInfo("0000005/responses/part_001.response.txt"), b"a"),
             (zipfile.ZipInfo("0000005/responses/part_001.response.txt"), b"b"),
@@ -658,7 +721,6 @@ class StoryWorkflowContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             _read_response_zip(zp, expected)
 
-        # Unexpected file and unexpected directory.
         zp = make_zip(self.root / "extra.zip", [
             (zipfile.ZipInfo("0000005/responses/part_001.response.txt"), b"ok"),
             (zipfile.ZipInfo("0000005/manifest.json"), b"{}"),
@@ -669,19 +731,14 @@ class StoryWorkflowContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected ZIP directory"):
             _read_response_zip(zp, expected)
 
-        # Non-empty directory entry.
         zp = make_zip(self.root / "nonempty_dir.zip", [(zipfile.ZipInfo("0000005/"), b"payload")])
         with self.assertRaisesRegex(ValueError, "Non-empty ZIP directory"):
             _read_response_zip(zp, expected)
 
-        # Encrypted entry (flag_bits bit 0 set in local + central header).
-        enc = zipfile.ZipInfo("0000005/responses/part_001.response.txt")
-        enc.flag_bits = 0x1
         zp_enc = self.root / "enc.zip"
         with zipfile.ZipFile(zp_enc, "w") as zf:
             zf.writestr(zipfile.ZipInfo("0000005/responses/part_001.response.txt"), b"ok")
         raw = bytearray(zp_enc.read_bytes())
-        # Flip bit 0 in central directory general purpose bit flag (PK\x01\x02 + 8 bytes).
         cd_pos = raw.index(b"PK\x01\x02")
         flags = struct.unpack_from("<H", raw, cd_pos + 8)[0]
         struct.pack_into("<H", raw, cd_pos + 8, flags | 0x1)
@@ -689,7 +746,6 @@ class StoryWorkflowContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Encrypted"):
             _read_response_zip(zp_enc, expected)
 
-        # Header-oversized entry.
         big_bytes = b"A" * (MAX_AGGREGATE_RESPONSE_BYTES + 1)
         zp_big = make_zip(self.root / "big.zip", [
             (zipfile.ZipInfo("0000005/responses/part_001.response.txt"), big_bytes),
@@ -697,7 +753,6 @@ class StoryWorkflowContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds"):
             _read_response_zip(zp_big, expected)
 
-        # Spoofed-header streamed-oversized entry (deflated payload > limit, header lies as 1 byte).
         zp_spoof = self.root / "spoof.zip"
         with zipfile.ZipFile(zp_spoof, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.writestr("0000005/responses/part_001.response.txt", big_bytes)
@@ -710,7 +765,6 @@ class StoryWorkflowContract(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"exceeds|Bad CRC-32"):
             _read_response_zip(zp_spoof, expected)
 
-        # Incomplete multi-part ZIP leaves local workpack untouched.
         pack = _write_workpack(self.work, "0000005", part_count=2, present_parts=0, write_prompt_files=True)
         folder, bundle = _manifest(pack)
         with self.assertRaisesRegex(ValueError, "Incomplete"):
@@ -767,7 +821,6 @@ class StoryWorkflowContract(unittest.TestCase):
         web_dir, slug = _validate_web_repo(clone, "org/repo", protected)
         self.assertEqual(slug, "org/repo")
 
-        # Publish prompts to Misora/<ID>/part_001.prompt.md on main.
         pack = _write_workpack(self.work, "0000005", part_count=1, present_parts=0, write_prompt_files=True)
         folder, bundle, parts = _inspect_pack(pack)
         with patch("sys.stdout", io.StringIO()):
@@ -775,19 +828,16 @@ class StoryWorkflowContract(unittest.TestCase):
         first_commit = git("rev-parse", "main", cwd=bare)
         self.assertTrue((web_dir / "Misora/0000005/part_001.prompt.md").is_file())
 
-        # Idempotent re-send produces no duplicate commit.
         with patch("sys.stdout", io.StringIO()):
             _publish_web_prompts(web_dir, slug, [("0000005", parts)])
         self.assertEqual(git("rev-parse", "main", cwd=bare), first_commit)
 
-        # Remote prompt conflict rejection without overwriting.
         (folder / "part_001.prompt.md").write_text("changed prompt", encoding="utf-8")
         _, _, changed_parts = _inspect_pack(pack)
         with self.assertRaisesRegex(ValueError, "different contents"):
             _publish_web_prompts(web_dir, slug, [("0000005", changed_parts)])
         self.assertEqual((web_dir / "Misora/0000005/part_001.prompt.md").read_text(encoding="utf-8"), "prompt")
 
-        # Missing/unexpected/oversized web responses.
         with self.assertRaisesRegex(ValueError, "No Web responses found"):
             _read_web_responses(web_dir, "0000005", bundle)
         resp_dir = web_dir / "Misora/0000005/responses"
@@ -801,7 +851,6 @@ class StoryWorkflowContract(unittest.TestCase):
             _read_web_responses(web_dir, "0000005", bundle)
         (resp_dir / "part_001.response.txt").unlink()
 
-        # Dirty worktree rejected.
         dirty_file = web_dir / "dirty.tmp"
         dirty_file.write_text("dirty", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "uncommitted changes"):
@@ -809,29 +858,26 @@ class StoryWorkflowContract(unittest.TestCase):
         dirty_file.unlink()
         resp_dir.rmdir()
 
-        # Non-main branch rejected.
         git("checkout", "-b", "other", cwd=clone)
         with self.assertRaisesRegex(ValueError, "branch 'main'"):
             _validate_web_repo(clone, "org/repo", protected)
         git("checkout", "main", cwd=clone)
 
-        # Overlapping --web-repo-dir rejected.
         with self.assertRaisesRegex(ValueError, "overlaps"):
             _validate_web_repo(clone, "org/repo", ((clone, "work-dir"),))
 
-        # Unreachable remote leaves local workpack reusable.
         git("remote", "set-url", "origin", str(self.root / "does_not_exist.git"), cwd=clone)
         with self.assertRaisesRegex(ValueError, "failed"):
             _publish_web_prompts(web_dir, slug, [("0000005", parts)])
         self.assertFalse((folder / "responses/part_001.response.txt").exists())
 
-        # scan stays strictly offline (zero git invocations even with MISORA_STORY_WEB_DIR set).
         with (
             patch.dict(os.environ, {"MISORA_STORY_WEB_DIR": str(clone)}),
             patch("core.story_workflow._git", side_effect=AssertionError("scan must not call git")),
+            patch("sys.stdout", io.StringIO()),
         ):
             rc = main([
-                "scan",
+                "scan", "--no-config",
                 "--cdn-root", str(self.cdn),
                 "--translation-root", str(self.repo),
                 "--manifest", str(self.manifest),
@@ -840,7 +886,12 @@ class StoryWorkflowContract(unittest.TestCase):
         self.assertEqual(rc, 0)
 
     def test_cli_route_flag_mutual_exclusion(self) -> None:
-        base = ["--cdn-root", str(self.cdn), "--translation-root", str(self.repo), "--work-dir", str(self.work)]
+        base = [
+            "--no-config",
+            "--cdn-root", str(self.cdn),
+            "--translation-root", str(self.repo),
+            "--work-dir", str(self.work),
+        ]
         invalid_cases = [
             ["scan", "--via", "local", *base],
             ["scan", "--zip", "a.zip", *base],
@@ -853,6 +904,8 @@ class StoryWorkflowContract(unittest.TestCase):
             ["install", "0000005", "--zip", "a.zip", "--via", "web", *base],
             ["install", "0000005", "--zip-out", "a.zip", *base],
             ["install", "0000005", "--via", "web", *base],
+            ["config", "--via", "local", *base],
+            ["config", "--clear", "--save-detected", *base],
         ]
         with patch.dict(os.environ, {}, clear=True):
             for argv in invalid_cases:
