@@ -11,6 +11,33 @@ from .story_ast import game_to_xuat
 from .story_batch.extract import open_bundle_story
 from .story_worker import decode, digest
 
+_STORY_ID_RE = re.compile(r"[0-9]{7}")
+_BATCH_STORY_ID_RE = re.compile(r"(?:^|-)([0-9]{7})$")
+_ASSET_STORY_ID_RE = re.compile(r"(?:^|_)([0-9]{7})$")
+
+
+def _extract_story_id(batch, asset_name="", story_id=None):
+    if story_id is not None:
+        return story_id if isinstance(story_id, str) and _STORY_ID_RE.fullmatch(story_id) else None
+    found = set()
+    if isinstance(batch, str):
+        m = _BATCH_STORY_ID_RE.search(batch)
+        if m:
+            found.add(m.group(1))
+    if isinstance(asset_name, str):
+        m = _ASSET_STORY_ID_RE.search(asset_name)
+        if m:
+            found.add(m.group(1))
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def _story_unit_id(story_id):
+    if not isinstance(story_id, str) or not _STORY_ID_RE.fullmatch(story_id):
+        return None
+    if story_id[0] != "1":
+        return None
+    return int(story_id[:4] + "01")
+
 
 @contextmanager
 def opened(path):
@@ -36,6 +63,18 @@ class Glossary:
         self.entries = {e["id"]: e for e in g["entries"]
                         if e.get("status", "active") == "active" and set(e.get("contexts", ["all"])) & {"all", "dialogue"}}
         self.voices = {v["voice_id"]: v for v in g["character_voices"]}
+        all_entries = {e["id"]: e for e in g["entries"]}
+        overrides = g.get("unit_overrides", {})
+        self.exclude_tags = {}
+        for vid, v in self.voices.items():
+            tags = []
+            for uid in v.get("exclude_unit_ids", []):
+                ov = overrides.get(str(uid))
+                var = all_entries.get(ov.get("variant_entry_id")) if isinstance(ov, dict) else None
+                if var:
+                    tags.extend(s for s in (var.get("jp"), *var.get("aliases_jp", [])) if s)
+            if tags:
+                self.exclude_tags[vid] = tuple(dict.fromkeys(tags))
         self.rules = [*g["meta"]["policy"].values(), g["honorifics"]["policy"],
                       " ".join("/".join(s["jp"]) + "=" + s["en"] for s in g["honorifics"]["suffixes"]),
                       *(rule for rule in g["guardrails"]["protected_contexts"] if "unit_names.txt" not in rule)]
@@ -47,20 +86,63 @@ class Glossary:
         self.match = re.compile("|".join(map(re.escape, sorted(self.names, key=len, reverse=True))))
         self.resolve = lru_cache(maxsize=512)(self._resolve)
 
-    def _resolve(self, label):
-        evidence, _ = resolve_story_speaker_evidence(self.catalogue, speaker_label=label)
+    def _voice_allowed(self, entry, story_id=None, meta_blocked=frozenset()):
+        voice_id = entry.get("voice_id")
+        if not voice_id or voice_id not in self.voices:
+            return False
+        excluded = self.voices[voice_id].get("exclude_unit_ids") or []
+        if not excluded:
+            return True
+        if voice_id in meta_blocked:
+            return False
+        unit_id = _story_unit_id(story_id)
+        if unit_id is None:
+            return False
+        prefix = story_id[:4]
+        for uid in excluded:
+            s = str(uid)
+            if len(s) < 4 or not s.isdigit():
+                return False
+            if uid == unit_id or s[:4] == prefix:
+                return False
+        return True
+
+    def _resolve(self, label, story_id=None, meta_blocked=frozenset()):
+        unit_id = _story_unit_id(story_id)
+        evidence, _ = resolve_story_speaker_evidence(self.catalogue, speaker_label=label, unit_id=unit_id)
         entry = self.entries.get(evidence.speaker_entity_id)
         if entry:
-            return entry, evidence.voice_allowed
-        candidates = [e for e in self.names.get(label, []) if e["category"] == "character"]
+            allowed = evidence.voice_allowed and self._voice_allowed(entry, story_id, meta_blocked)
+            return entry, allowed, entry["en"]
+        matches = self.names.get(label, [])
+        candidates = [e for e in matches if e["category"] == "character"]
         if len(candidates) == 1 and candidates[0].get("mode") == "context_gated":
             entry = candidates[0]
-            return entry, not self.voices.get(entry.get("voice_id"), {}).get("exclude_unit_ids")
-        return None, False
+            return entry, self._voice_allowed(entry, story_id, meta_blocked), entry["en"]
+        if len(matches) == 1:
+            nick = matches[0]
+            eid = nick.get("entity_id")
+            if (nick.get("category") == "nickname"
+                    and nick.get("surface_role") == "nickname"
+                    and not nick.get("speaker_hint")
+                    and not nick.get("target_hint")
+                    and nick.get("en")
+                    and isinstance(eid, int) and not isinstance(eid, bool)):
+                target = self.entries.get(eid)
+                if (target is not None
+                        and target.get("category") == "character"
+                        and target.get("voice_id") in self.voices):
+                    return target, self._voice_allowed(target, story_id, meta_blocked), nick["en"]
+        return None, False, None
 
-    def slice(self, meta, boxes):
+    def slice(self, meta, boxes, story_id=None):
         active, voices, speakers, terms, errors = {}, {}, {}, {}, defaultdict(set)
         canonical = defaultdict(list)
+        meta_text = "\n".join(v for v in meta.values() if isinstance(v, str) and v)
+        meta_blocked = frozenset(
+            vid for vid, tags in self.exclude_tags.items()
+            if any(tag in meta_text for tag in tags)
+        )
         slots = [("meta." + k, "", v) for k, v in meta.items()]
         slots.extend((str(i), label, text if isinstance(text, str) else "\n".join(text))
                      for i, label, text in boxes)
@@ -70,13 +152,13 @@ class Glossary:
             names = set()
             complete = bool(base)
             for i in range(0, len(parts), 2):
-                e, allowed = self.resolve(parts[i].strip())
+                e, allowed, display = self.resolve(parts[i].strip(), story_id, meta_blocked)
                 if not e:
                     complete = False
                     continue
                 active[e["id"]] = e
                 names.add(e["en"])
-                parts[i] = e["en"]
+                parts[i] = display
                 if allowed and e.get("voice_id"):
                     v = self.voices[e["voice_id"]]
                     if v["entity_id"] != e["id"]:
@@ -133,7 +215,7 @@ class Glossary:
                 "canonical": dict(canonical), "errors": {k: sorted(v) for k, v in errors.items()}}, speakers
 
 
-def build(loaded, glossary, batch):
+def build(loaded, glossary, batch, story_id=None):
     doc = loaded.doc
     meta = doc.get_metadata()
     boxes = []
@@ -143,7 +225,8 @@ def build(loaded, glossary, batch):
             boxes.append([i, box.speaker, lines[0] if len(lines) == 1 else lines])
     if not boxes and not any(meta.values()):
         raise ValueError("no translatable content")
-    context, speakers = glossary.slice(meta, boxes)
+    story_id = _extract_story_id(batch, getattr(loaded, "asset_name", ""), story_id)
+    context, speakers = glossary.slice(meta, boxes, story_id=story_id)
     packet = {"batch": batch, "meta": meta, **context, "boxes": boxes}
     binding = {"sha": loaded.fingerprint.sha256, "asset": loaded.asset_name,
                "path_id": loaded.asset_path_id, "speakers": speakers}
