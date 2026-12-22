@@ -3,9 +3,24 @@ misora.core - Self-contained engine for Misora: Unity3D Revision Tool & Story Ed
 """
 from .story_ast import StoryDocument, Box, BoxSnapshot, Seg, Record, game_to_xuat, xuat_to_game, norm_search
 from .bundle_io import (
+    DEFAULT_FALLBACK_UNITY_VERSION,
     FileFingerprint, ExternalBundleModifiedError, compute_file_fingerprint,
     load_bundle_story_with_fingerprint, load_bundle_story, save_bundle_story,
-    BundleIOError, dispose_unity_env,
+    BundleIOError, NoTextAssetBundleError, dispose_unity_env,
+)
+from .monobehaviour_io import (
+    MonoBehaviourNotFoundError,
+    read_monoscript_metadata,
+    has_embedded_game_typetree,
+    find_unique_monobehaviour,
+    save_monobehaviour_typetree,
+)
+from .lipsync_others import (
+    LipSyncOthersDocument, LipSyncBundleMeta, LipSyncInspection,
+    LipSyncRecord, LipSyncBox, LipSyncFaceCue,
+    UnsupportedLipSyncBundleError, DummyLipSyncBundleError, EmptyLipSyncBundleError,
+    inspect_lipsync_bundle, load_bundle_lipsync_with_fingerprint,
+    load_bundle_lipsync, save_bundle_lipsync,
 )
 from .search_engine import ProjectSearchEngine, SearchOptions, SearchResult
 from .xunity_sync import XUnitySyncManager, SyncMatch
@@ -49,9 +64,18 @@ from .word_wrap import WrapResult, iter_graphemes, wrap_text
 
 __all__ = [
     "StoryDocument", "Box", "BoxSnapshot", "Seg", "Record", "game_to_xuat", "xuat_to_game", "norm_search",
+    "DEFAULT_FALLBACK_UNITY_VERSION",
     "FileFingerprint", "ExternalBundleModifiedError", "compute_file_fingerprint",
     "load_bundle_story_with_fingerprint", "load_bundle_story", "save_bundle_story",
-    "BundleIOError", "dispose_unity_env",
+    "BundleIOError", "NoTextAssetBundleError", "dispose_unity_env",
+    "MonoBehaviourNotFoundError",
+    "read_monoscript_metadata", "has_embedded_game_typetree",
+    "find_unique_monobehaviour", "save_monobehaviour_typetree",
+    "LipSyncOthersDocument", "LipSyncBundleMeta", "LipSyncInspection",
+    "LipSyncRecord", "LipSyncBox", "LipSyncFaceCue",
+    "UnsupportedLipSyncBundleError", "DummyLipSyncBundleError", "EmptyLipSyncBundleError",
+    "inspect_lipsync_bundle", "load_bundle_lipsync_with_fingerprint",
+    "load_bundle_lipsync", "save_bundle_lipsync",
     "ProjectSearchEngine", "SearchOptions", "SearchResult",
     "XUnitySyncManager", "SyncMatch",
     "MisoraLogger", "LogEntry", "LOG_CATEGORIES", "LOG_LEVELS", "ALWAYS_ON_CATEGORY",

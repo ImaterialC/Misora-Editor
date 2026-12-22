@@ -46,10 +46,10 @@ class TestPhase3PerformanceAndConfig(unittest.TestCase):
 
     def test_02_unitypy_lazy_load_under_lock(self):
         """get_unitypy() loads UnityPy on demand and sets fallback version."""
-        from core.bundle_io import get_unitypy
+        from core.bundle_io import DEFAULT_FALLBACK_UNITY_VERSION, get_unitypy
         unitypy = get_unitypy()
         self.assertIsNotNone(unitypy)
-        self.assertEqual(unitypy.config.FALLBACK_UNITY_VERSION, "2021.3.20f1")
+        self.assertEqual(unitypy.config.FALLBACK_UNITY_VERSION, DEFAULT_FALLBACK_UNITY_VERSION)
 
     def test_03_logger_async_background_writer(self):
         """MisoraLogger writes asynchronously to disk via background worker queue."""

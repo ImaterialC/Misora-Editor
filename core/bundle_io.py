@@ -11,11 +11,17 @@ import os
 import shutil
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple, Union
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple, Union
 
 from .story_ast import StoryDocument
+
+# Shared UnityPy fallback for bundles whose UnityFS header engine string is "0.0.0"
+# (UnityFS v8: lipsyncothers_*, storydata_movie_*, modern CDN storydata_*).
+# Process-global: applied once inside get_unitypy().
+DEFAULT_FALLBACK_UNITY_VERSION = "6000.0.58f2"
 
 _unitypy: Any = None
 _unitypy_lock = threading.Lock()
@@ -29,7 +35,7 @@ def get_unitypy() -> Any:
             if _unitypy is None:
                 try:
                     import UnityPy  # type: ignore
-                    UnityPy.config.FALLBACK_UNITY_VERSION = "2021.3.20f1"
+                    UnityPy.config.FALLBACK_UNITY_VERSION = DEFAULT_FALLBACK_UNITY_VERSION
                     _unitypy = UnityPy
                 except ImportError as e:
                     raise BundleIOError(
@@ -45,6 +51,83 @@ _is_saving = False
 
 class BundleIOError(Exception):
     pass
+
+
+class NoTextAssetBundleError(BundleIOError):
+    """Raised when a readable Unity3D bundle contains no TextAsset objects.
+
+    Callers may use this narrow subclass to fall back to a MonoBehaviour adapter
+    (e.g. Elements.LipSyncOthersData) without swallowing corrupted-story errors.
+    """
+
+
+@contextmanager
+def acquire_save_slot() -> Iterator[None]:
+    """Acquire the module-wide re-entrant save guard shared by all bundle writers.
+
+    Raises BundleIOError if another bundle save is already in progress. Always
+    releases the guard in ``finally`` (mirrors save_bundle_story semantics).
+    """
+    global _is_saving
+    with _save_lock:
+        if _is_saving:
+            raise BundleIOError("A bundle save operation is already in progress.")
+        _is_saving = True
+    try:
+        yield
+    finally:
+        with _save_lock:
+            _is_saving = False
+
+
+def read_bundle_bytes_with_fingerprint(path: Union[str, Path]) -> Tuple[bytes, "FileFingerprint"]:
+    """Read a bundle from a single FD with a zero-TOCTOU (size, mtime_ns, sha256) fingerprint.
+
+    Retries once if the file changes mid-read; raises BundleIOError otherwise.
+    """
+    p = Path(path)
+    for _attempt in range(2):
+        with open(p, "rb") as fh:
+            st_before = os.fstat(fh.fileno())
+            buf = fh.read()
+            st_after = os.fstat(fh.fileno())
+        if (
+            (st_before.st_size, st_before.st_mtime_ns) == (st_after.st_size, st_after.st_mtime_ns)
+            and len(buf) == st_after.st_size
+        ):
+            return buf, FileFingerprint(
+                size=len(buf),
+                mtime_ns=st_after.st_mtime_ns,
+                sha256=hashlib.sha256(buf).hexdigest(),
+            )
+    raise BundleIOError(f"Bundle '{p.name}' was modified concurrently while loading.")
+
+
+def replace_file_with_retry(
+    tmp_path: Path,
+    out_path: Path,
+    source_fingerprint: Optional[Tuple[int, int]],
+) -> None:
+    """Atomically os.replace tmp_path over out_path with an intra-save (mtime_ns, size)
+    guard and bounded retry for Windows sharing violations."""
+    for attempt in range(5):
+        try:
+            if source_fingerprint and out_path.is_file():
+                current_stat = out_path.stat()
+                if (current_stat.st_mtime_ns, current_stat.st_size) != source_fingerprint:
+                    raise BundleIOError(
+                        f"Source file '{out_path.name}' was modified concurrently on disk during save."
+                    )
+            os.replace(tmp_path, out_path)
+            return
+        except BundleIOError:
+            raise
+        except (PermissionError, OSError) as e:
+            if attempt == 4:
+                raise BundleIOError(
+                    f"Failed to replace bundle '{out_path.name}' after 5 attempts (Windows sharing violation): {e}"
+                )
+            time.sleep(0.05 * (2 ** attempt))
 
 
 class FileFingerprint(NamedTuple):
@@ -169,26 +252,7 @@ def load_bundle_story_with_fingerprint(
         raise FileNotFoundError(f"File not found: {path}")
 
     try:
-        raw_bundle_bytes: Optional[bytes] = None
-        fp: Optional[FileFingerprint] = None
-        for _attempt in range(2):
-            with open(path, "rb") as fh:
-                st_before = os.fstat(fh.fileno())
-                buf = fh.read()
-                st_after = os.fstat(fh.fileno())
-            if (
-                (st_before.st_size, st_before.st_mtime_ns) == (st_after.st_size, st_after.st_mtime_ns)
-                and len(buf) == st_after.st_size
-            ):
-                raw_bundle_bytes = buf
-                fp = FileFingerprint(
-                    size=len(buf),
-                    mtime_ns=st_after.st_mtime_ns,
-                    sha256=hashlib.sha256(buf).hexdigest(),
-                )
-                break
-        if raw_bundle_bytes is None or fp is None:
-            raise BundleIOError(f"Bundle '{path.name}' was modified concurrently while loading.")
+        raw_bundle_bytes, fp = read_bundle_bytes_with_fingerprint(path)
         env = get_unitypy().load(raw_bundle_bytes)
     except BundleIOError:
         raise
@@ -211,7 +275,7 @@ def load_bundle_story_with_fingerprint(
                     pass
 
         if not target_obj:
-            raise BundleIOError(f"No TextAsset found inside bundle '{path.name}'.")
+            raise NoTextAssetBundleError(f"No TextAsset found inside bundle '{path.name}'.")
 
         raw_bytes = extract_raw_story_bytes(target_obj)
         try:
