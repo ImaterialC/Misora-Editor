@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `473870f650c5523eed8104f30b52859f454d79f8`
+- Indexed Source Revision: `f9edc68eba4d522e7677640f15d0a8e9b48318b5`
 - Indexed Python files: 59
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -32,7 +32,7 @@
 | `core/security.py` | `7b6f7f7b6a0315104797b9e437679cb790265c940e87e4c7d9fafcac93e4e670` | 4 |
 | `core/story_ast.py` | `e1058c7b83cb454131b21168d82acf99e6c32fef5b11a4a0ac9f3ea20c25d729` | 44 |
 | `core/story_glossary.py` | `e0f4e4cc0c6d63e80b025fa6116835f8b4167dac1cec40a1c1c2b9f7e9d2663b` | 10 |
-| `core/story_workflow.py` | `0e51406983d5609435970c16fc80653200bc0fb95d4aced33d18958b79f7e7b7` | 49 |
+| `core/story_workflow.py` | `2fce4099e44152a2d28f1dda431f70fad695f6a5cf912c84e787b3e2a50a991e` | 60 |
 | `core/text_encoding.py` | `16f5fa9894ccdcd6fb3b95c43e8e6930b8c576f2cbcda94018fabf0ffaf38bf0` | 7 |
 | `core/undo_journal.py` | `3c5fc360399cf5e85a9746d2d5061c7759ffdc5f7e519c8e2aa8ba4298ca29a9` | 37 |
 | `core/word_wrap.py` | `00f1b172ed99078463a0e25ded03005598eda79a7213fa2f456cccf124be371a` | 15 |
@@ -50,7 +50,7 @@
 | `ui/dialogs/glossary_preview.py` | `63614f48487d743dd54ad83f35b8d1b0300603479a58f57615e42a01d1f20e0c` | 8 |
 | `ui/dialogs/mtl.py` | `4c66fa224ee158679e7ff10182fb346d4c36bc9df2c60f6d266ec591fca0b709` | 81 |
 | `ui/dialogs/options_modal.py` | `23215e611316a79f36d1bee705429460b9f6be25c8a9499d738b9248d99ada6d` | 91 |
-| `ui/dialogs/story_workflow.py` | `ec7062346a6344c77e82581705fceec820e40159007de8ad9ef8bb4aa55c3b2d` | 46 |
+| `ui/dialogs/story_workflow.py` | `018b0729f9acdcff0c24bc4281c6c900ee4876320a5f92078e834c148c536a8c` | 47 |
 | `ui/dialogs/xuat.py` | `a1d1825c4b0f92c5e4facbc5f62b736ae3a830f6b6e13edadbf57f5839dec35c` | 69 |
 | `ui/dual_view.py` | `b5b3ad65804182efdcf768f5eb7bf7c42f94fcae00db7b093047db13b66d5765` | 34 |
 | `ui/geometry.py` | `4acb289daa8c6cd0be9dde8d2e6e86b83f3dfa5c84ac568c3111e35e0aa42e20` | 5 |
@@ -304,55 +304,66 @@
 | Other / unclassified | `core/story_glossary.py` | 166 | function | `build_live_target_snapshots` | `doc: Optional[StoryDocument], *, locked_indices: Optional[Iterable[int]]=None` |
 | Other / unclassified | `core/story_glossary.py` | 209 | function | `prepare_story_glossary_export` | `doc: StoryDocument, catalogue: ImmutableCatalogue, *, document_lifetime_id: str, configuration_epoch: int, box_indices: Optional[Sequence[int]]=None, locked_indices: Optional[Iterable[int]]=None, allow_multisegment: bool=True, header_text: str='', generation_nonce: Optional[str]=None, max_prompt_chars: int=MAX_MICRO_PROMPT_CHARS, speaker_unit_ids: Optional[Mapping[int, int]]=None, verified_speaker_ids: Optional[Mapping[int, int]]=None, extra_ledger_items: Sequence[LedgerItem]=(), extra_unmasked_terms: Sequence[ActiveUnmaskedTerm]=(), extra_stutters: Sequence[StutterSkip]=(), include_metadata_directives: bool=False, metadata_fields: Sequence[str]=()` |
 | NGUI / CSIF | `core/story_glossary.py` | 482 | function | `stage_glossary_candidates` | `doc: StoryDocument, candidates: Sequence[Any], *, locked_indices: Optional[Iterable[int]]=None, allow_multisegment: bool=True, after_target_hook: Optional[Callable[[int, Any, StoryDocument], None]]=None` |
-| Other / unclassified | `core/story_workflow.py` | 59 | class | `WorkflowPaths` | `` |
-| Other / unclassified | `core/story_workflow.py` | 68 | function | `normalize_workflow_config` | `raw: Any` |
-| Other / unclassified | `core/story_workflow.py` | 82 | function | `resolve_workflow_paths` | `saved: Mapping[str, Any] \| None=None, env: Mapping[str, str] \| None=None` |
-| UI / Tk | `core/story_workflow.py` | 116 | class | `ReviewFlag` | `` |
-| UI / Tk | `core/story_workflow.py` | 124 | class | `EpisodeReviewRequired` | `` |
-| Other / unclassified | `core/story_workflow.py` | 135 | class | `EpisodeOutcome` | `` |
-| Other / unclassified | `core/story_workflow.py` | 148 | class | `BatchOutcome` | `` |
-| Other / unclassified | `core/story_workflow.py` | 158 | method | `BatchOutcome.has_failure` | `self` |
-| Other / unclassified | `core/story_workflow.py` | 165 | class | `Story` | `` |
-| Other / unclassified | `core/story_workflow.py` | 174 | class | `Inventory` | `` |
-| Other / unclassified | `core/story_workflow.py` | 180 | function | `_latest_manifest` | `cdn: Path` |
-| Other / unclassified | `core/story_workflow.py` | 191 | function | `_read` | `path: Path` |
-| Other / unclassified | `core/story_workflow.py` | 200 | function | `_global_ids` | `path: Path` |
-| Other / unclassified | `core/story_workflow.py` | 215 | function | `_completed` | `text: str, path: Path` |
-| Other / unclassified | `core/story_workflow.py` | 226 | function | `_files` | `directory: Path, pattern: re.Pattern[str]` |
-| Other / unclassified | `core/story_workflow.py` | 230 | function | `_manifest` | `pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 254 | function | `_progress` | `pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 262 | function | `scan` | `cdn_root: Path, translation_root: Path, *, manifest: Path \| None=None, work_dir: Path \| None=None` |
-| Other / unclassified | `core/story_workflow.py` | 305 | function | `_eligible_reason` | `source: Path, repo: Path, target: Path` |
-| Other / unclassified | `core/story_workflow.py` | 323 | function | `_eligible` | `source: Path, repo: Path, target: Path` |
-| Other / unclassified | `core/story_workflow.py` | 332 | function | `_episode_header` | `source: Path` |
-| Other / unclassified | `core/story_workflow.py` | 353 | class | `_PartInfo` | `` |
-| Other / unclassified | `core/story_workflow.py` | 362 | function | `_paths_overlap_resolved` | `path_a: Path, path_b: Path` |
-| Other / unclassified | `core/story_workflow.py` | 368 | function | `_inspect_pack` | `pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 393 | function | `_format_local_instructions` | `pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 407 | function | `_instructions` | `pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 411 | function | `_prepare_pack` | `source: Path, repo: Path, target: Path, pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 434 | function | `_send` | `source: Path, repo: Path, target: Path, pack: Path` |
-| Other / unclassified | `core/story_workflow.py` | 443 | function | `_resolve_zip_out` | `work: Path, sids: list[str], zip_out: Path \| None, protected_roots: tuple[tuple[Path, str], ...]` |
-| Other / unclassified | `core/story_workflow.py` | 469 | function | `_zip_instructions` | `prepared: list[tuple[str, tuple[_PartInfo, ...]]]` |
-| Other / unclassified | `core/story_workflow.py` | 492 | function | `_build_prompt_zip` | `prepared: list[tuple[str, tuple[_PartInfo, ...]]], zip_path: Path, *, emit: bool=True` |
-| Other / unclassified | `core/story_workflow.py` | 526 | function | `_read_response_zip` | `zip_path: Path, expected: dict[str, tuple[str, int]]` |
-| Other / unclassified | `core/story_workflow.py` | 605 | function | `_git` | `web_dir: Path, *git_args: str, timeout: int=30` |
-| Other / unclassified | `core/story_workflow.py` | 629 | function | `_infer_web_repo` | `remote_url: str` |
-| Other / unclassified | `core/story_workflow.py` | 637 | function | `_validate_web_repo` | `web_repo_dir: Path, web_repo: str \| None, protected_roots: tuple[tuple[Path, str], ...]` |
-| Other / unclassified | `core/story_workflow.py` | 678 | function | `_sync_web_repo` | `web_dir: Path` |
-| Other / unclassified | `core/story_workflow.py` | 683 | function | `_publish_web_prompts` | `web_dir: Path, web_slug: str, prepared: list[tuple[str, tuple[_PartInfo, ...]]], *, emit: bool=True` |
-| Other / unclassified | `core/story_workflow.py` | 782 | function | `_read_web_responses` | `web_dir: Path, sid: str, bundle: StoryWorkpackManifest` |
-| Other / unclassified | `core/story_workflow.py` | 816 | function | `_import_responses` | `sid: str, folder: Path, bundle: StoryWorkpackManifest, incoming: dict[int, bytes], source_label: str` |
-| AST / serialization | `core/story_workflow.py` | 838 | function | `_record_install` | `index: Path, sid: str, marker: str` |
-| UI / Tk | `core/story_workflow.py` | 864 | function | `_all_dialogue_masked_unchanged` | `folder: Path, bundle: StoryWorkpackManifest, expected_dialogue_count: int` |
-| Other / unclassified | `core/story_workflow.py` | 922 | function | `_validate_episode_ids` | `ids: Sequence[str]` |
-| Other / unclassified | `core/story_workflow.py` | 937 | function | `_validate_work_roots` | `paths: WorkflowPaths` |
-| Other / unclassified | `core/story_workflow.py` | 953 | function | `_install_episode` | `source: Path, repo: Path, target: Path, pack: Path, *, allow_unchanged: bool=False, accept_soft_flag_codes: Sequence[str]=(), review_sha256: str \| None=None` |
-| Other / unclassified | `core/story_workflow.py` | 1055 | function | `send_stories` | `paths: WorkflowPaths, ids: Sequence[str], *, via: str, zip_out: Path \| None=None` |
-| Other / unclassified | `core/story_workflow.py` | 1196 | function | `install_stories` | `paths: WorkflowPaths, ids: Sequence[str], *, via: str \| None=None, zip_path: Path \| None=None, allow_unchanged: bool=False, accept_soft_flag_codes: Sequence[str]=(), review_sha256: str \| None=None` |
-| Other / unclassified | `core/story_workflow.py` | 1306 | function | `_install` | `source: Path, repo: Path, target: Path, pack: Path, args: argparse.Namespace` |
-| Other / unclassified | `core/story_workflow.py` | 1331 | function | `_run_episodes` | `args: argparse.Namespace` |
-| Other / unclassified | `core/story_workflow.py` | 1453 | function | `main` | `argv: list[str] \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 71 | class | `WorkflowPaths` | `` |
+| Other / unclassified | `core/story_workflow.py` | 81 | function | `validate_output_subdir` | `raw: str` |
+| Other / unclassified | `core/story_workflow.py` | 98 | function | `normalize_workflow_config` | `raw: Any` |
+| Bundle / persistence | `core/story_workflow.py` | 112 | function | `load_misora_config` | `config_path: Path` |
+| Bundle / persistence | `core/story_workflow.py` | 127 | function | `save_workflow_config` | `config_path: Path, updates: Mapping[str, str \| None], *, clear: bool=False` |
+| Other / unclassified | `core/story_workflow.py` | 159 | function | `_is_translation_root` | `candidate: Path` |
+| Other / unclassified | `core/story_workflow.py` | 166 | function | `_is_cdn_root` | `candidate: Path` |
+| Other / unclassified | `core/story_workflow.py` | 173 | function | `_safe_child_dirs` | `parent: Path` |
+| Other / unclassified | `core/story_workflow.py` | 182 | function | `discover_workflow_paths` | `repo_root: Path, raw_config: Mapping[str, Any] \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 238 | function | `resolve_workflow_paths` | `saved: Mapping[str, Any] \| None=None, env: Mapping[str, str] \| None=None, *, cli: Mapping[str, Any] \| None=None, raw_config: Mapping[str, Any] \| None=None, repo_root: Path \| None=None, allow_auto: bool=True` |
+| Bundle / persistence | `core/story_workflow.py` | 297 | class | `InstalledBundle` | `` |
+| UI / Tk | `core/story_workflow.py` | 308 | class | `ReviewFlag` | `` |
+| UI / Tk | `core/story_workflow.py` | 316 | class | `EpisodeReviewRequired` | `` |
+| Other / unclassified | `core/story_workflow.py` | 327 | class | `EpisodeOutcome` | `` |
+| Other / unclassified | `core/story_workflow.py` | 340 | class | `BatchOutcome` | `` |
+| Other / unclassified | `core/story_workflow.py` | 350 | method | `BatchOutcome.has_failure` | `self` |
+| Other / unclassified | `core/story_workflow.py` | 357 | class | `Story` | `` |
+| Other / unclassified | `core/story_workflow.py` | 367 | class | `Inventory` | `` |
+| Other / unclassified | `core/story_workflow.py` | 376 | function | `_latest_manifest` | `cdn: Path` |
+| Other / unclassified | `core/story_workflow.py` | 392 | function | `_read` | `path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 401 | function | `_files` | `directory: Path, pattern: re.Pattern[str]` |
+| Other / unclassified | `core/story_workflow.py` | 405 | function | `_classify_resource_path` | `dir_parts: tuple[str, ...], output_subdir_parts: tuple[str, ...]` |
+| Other / unclassified | `core/story_workflow.py` | 442 | function | `_scan_redirected_resources` | `resources: Path, *, output_subdir: str=DEFAULT_OUTPUT_SUBDIR` |
+| Other / unclassified | `core/story_workflow.py` | 530 | function | `_manifest` | `pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 560 | function | `_progress` | `pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 568 | function | `scan` | `cdn_root: Path, translation_root: Path, *, manifest: Path \| None=None, work_dir: Path \| None=None, output_subdir: str=DEFAULT_OUTPUT_SUBDIR` |
+| Other / unclassified | `core/story_workflow.py` | 639 | function | `_target_rel_path` | `sid: str, output_subdir: str` |
+| Other / unclassified | `core/story_workflow.py` | 643 | function | `_resolve_target_path` | `resources: Path, sid: str, output_subdir: str` |
+| Other / unclassified | `core/story_workflow.py` | 649 | function | `_eligible_reason` | `source: Path, resources: Path, target: Path, *, sid: str, installed_map: Mapping[str, InstalledBundle], zero_byte_map: Mapping[str, tuple[str, ...]]` |
+| Other / unclassified | `core/story_workflow.py` | 674 | function | `_episode_header` | `source: Path` |
+| Other / unclassified | `core/story_workflow.py` | 695 | class | `_PartInfo` | `` |
+| Other / unclassified | `core/story_workflow.py` | 704 | function | `_paths_overlap_resolved` | `path_a: Path, path_b: Path` |
+| Other / unclassified | `core/story_workflow.py` | 710 | function | `_inspect_pack` | `pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 739 | function | `_format_local_instructions` | `pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 755 | function | `_prepare_pack` | `source: Path, repo: Path, pack: Path` |
+| Other / unclassified | `core/story_workflow.py` | 781 | function | `_resolve_zip_out` | `work: Path, sids: list[str], zip_out: Path \| None, protected_roots: tuple[tuple[Path, str], ...]` |
+| Other / unclassified | `core/story_workflow.py` | 807 | function | `_zip_instructions` | `prepared: list[tuple[str, tuple[_PartInfo, ...]]]` |
+| Other / unclassified | `core/story_workflow.py` | 830 | function | `_build_prompt_zip` | `prepared: list[tuple[str, tuple[_PartInfo, ...]]], zip_path: Path, *, emit: bool=True` |
+| Other / unclassified | `core/story_workflow.py` | 864 | function | `_read_response_zip` | `zip_path: Path, expected: dict[str, tuple[str, int]]` |
+| Other / unclassified | `core/story_workflow.py` | 943 | function | `_git` | `web_dir: Path, *git_args: str, timeout: int=30` |
+| Other / unclassified | `core/story_workflow.py` | 967 | function | `_infer_web_repo` | `remote_url: str` |
+| Other / unclassified | `core/story_workflow.py` | 975 | function | `_validate_web_repo` | `web_repo_dir: Path, web_repo: str \| None, protected_roots: tuple[tuple[Path, str], ...]` |
+| Other / unclassified | `core/story_workflow.py` | 1016 | function | `_sync_web_repo` | `web_dir: Path` |
+| Other / unclassified | `core/story_workflow.py` | 1021 | function | `_publish_web_prompts` | `web_dir: Path, web_slug: str, prepared: list[tuple[str, tuple[_PartInfo, ...]]], *, emit: bool=True` |
+| Other / unclassified | `core/story_workflow.py` | 1120 | function | `_read_web_responses` | `web_dir: Path, sid: str, bundle: StoryWorkpackManifest` |
+| Other / unclassified | `core/story_workflow.py` | 1154 | function | `_import_responses` | `sid: str, folder: Path, bundle: StoryWorkpackManifest, incoming: dict[int, bytes], source_label: str` |
+| UI / Tk | `core/story_workflow.py` | 1176 | function | `_all_dialogue_masked_unchanged` | `folder: Path, bundle: StoryWorkpackManifest, expected_dialogue_count: int` |
+| Other / unclassified | `core/story_workflow.py` | 1234 | function | `_validate_episode_ids` | `ids: Sequence[str]` |
+| Other / unclassified | `core/story_workflow.py` | 1249 | function | `_validate_work_roots` | `paths: WorkflowPaths` |
+| Other / unclassified | `core/story_workflow.py` | 1266 | function | `_install_episode` | `source: Path, resources: Path, pack: Path, *, output_subdir: str, allow_unchanged: bool=False, accept_soft_flag_codes: Sequence[str]=(), review_sha256: str \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 1373 | function | `send_stories` | `paths: WorkflowPaths, ids: Sequence[str], *, via: str, zip_out: Path \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 1523 | function | `install_stories` | `paths: WorkflowPaths, ids: Sequence[str], *, via: str \| None=None, zip_path: Path \| None=None, allow_unchanged: bool=False, accept_soft_flag_codes: Sequence[str]=(), review_sha256: str \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 1655 | function | `_emit_batch_outcome` | `outcome: BatchOutcome` |
+| Other / unclassified | `core/story_workflow.py` | 1674 | function | `_format_config_report` | `paths: WorkflowPaths, sources: Mapping[str, str], config_path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 1695 | function | `_print_inventory` | `inventory: Inventory, paths: WorkflowPaths, *, show_all: bool=False, summary_only: bool=False, status_filter: str \| None=None, origin_filter: str \| None=None, search: str \| None=None, limit: int \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 1776 | function | `_resolve_config_path` | `explicit: Path \| None` |
+| Bundle / persistence | `core/story_workflow.py` | 1785 | function | `_load_effective_paths` | `*, config_path: Path, no_config: bool, cli_overrides: Mapping[str, Any] \| None=None` |
+| Other / unclassified | `core/story_workflow.py` | 1811 | function | `_prompt_ids` | `prompt_label: str` |
+| Other / unclassified | `core/story_workflow.py` | 1818 | function | `_run_launcher` | `config_path: Path` |
+| Other / unclassified | `core/story_workflow.py` | 1927 | function | `main` | `argv: list[str] \| None=None` |
 | XUAT / text IO | `core/text_encoding.py` | 32 | class | `DecodedText` | `` |
 | XUAT / text IO | `core/text_encoding.py` | 41 | function | `split_lines_preserve_eol` | `text: str` |
 | XUAT / text IO | `core/text_encoding.py` | 58 | function | `_is_plausible_cp932` | `text: str` |
@@ -1127,52 +1138,53 @@
 | UI / Tk | `ui/dialogs/options_modal.py` | 3062 | method | `OptionsSettingsModal._build_debug` | `self, parent: tk.Frame` |
 | UI / Tk | `ui/dialogs/options_modal.py` | 3127 | method | `OptionsSettingsModal._popout_debug_console` | `self` |
 | UI / Tk | `ui/dialogs/options_modal.py` | 3136 | method | `OptionsSettingsModal.close` | `self, commit: bool=False, from_app: bool=False` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 74 | function | `_compute_palette` | `theme: dict[str, str]` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 154 | function | `_center_on_parent` | `win: tk.Toplevel, parent: tk.Misc` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 164 | class | `_StoryReviewConfirmDialog` | `` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 167 | method | `_StoryReviewConfirmDialog.__init__` | `self, parent: tk.Toplevel, review: EpisodeReviewRequired, palette: dict[str, str], on_decision: Callable[[bool], None]` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 198 | method | `_StoryReviewConfirmDialog._build_ui` | `self, review: EpisodeReviewRequired` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 336 | method | `_StoryReviewConfirmDialog._sync_approve_state` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 342 | method | `_StoryReviewConfirmDialog._finish` | `self, approved: bool` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 361 | method | `_StoryReviewConfirmDialog._on_approve` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 365 | method | `_StoryReviewConfirmDialog._on_cancel` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 368 | method | `_StoryReviewConfirmDialog.force_close` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 372 | class | `StoryWorkflowDialog` | `` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 375 | method | `StoryWorkflowDialog.__init__` | `self, parent: Any` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 466 | method | `StoryWorkflowDialog._read_saved_config` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 469 | method | `StoryWorkflowDialog._current_form_config` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 473 | method | `StoryWorkflowDialog._current_paths` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 477 | method | `StoryWorkflowDialog._update_env_note` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 494 | method | `StoryWorkflowDialog._on_save_paths` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 514 | method | `StoryWorkflowDialog._on_clear_saved_paths` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 527 | method | `StoryWorkflowDialog._browse_path` | `self, key: str, kind: str` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 552 | method | `StoryWorkflowDialog._build_ui` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 934 | method | `StoryWorkflowDialog._toggle_paths_panel` | `self, force: Optional[bool]=None` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 951 | method | `StoryWorkflowDialog._set_output` | `self, text: str` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 962 | method | `StoryWorkflowDialog._on_copy_output` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 975 | method | `StoryWorkflowDialog._set_busy` | `self, busy: bool, label: str=''` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 991 | method | `StoryWorkflowDialog._row_display_detail` | `self, row: Story` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1001 | method | `StoryWorkflowDialog._row_tag` | `self, row: Story` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1018 | method | `StoryWorkflowDialog._update_summary_label` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1041 | method | `StoryWorkflowDialog._apply_filters` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1084 | method | `StoryWorkflowDialog._patch_row_in_tree` | `self, sid: str, status: Optional[str]=None, origin: Optional[str]=None` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1104 | method | `StoryWorkflowDialog._selected_ids` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1112 | method | `StoryWorkflowDialog._spawn_worker` | `self, kind: str, fn: Callable[[], Any], busy_label: str` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1132 | method | `StoryWorkflowDialog._ensure_poll` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1141 | method | `StoryWorkflowDialog._poll_queue` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1178 | method | `StoryWorkflowDialog._on_refresh` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1182 | method | `StoryWorkflowDialog._start_scan` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1203 | method | `StoryWorkflowDialog._selected_send_route` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1210 | method | `StoryWorkflowDialog._selected_install_route` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1217 | method | `StoryWorkflowDialog._on_send` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1253 | method | `StoryWorkflowDialog._on_install` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1286 | method | `StoryWorkflowDialog._handle_error` | `self, kind: str, message: str` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1292 | method | `StoryWorkflowDialog._handle_scan_ok` | `self, inventory: Inventory` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1303 | method | `StoryWorkflowDialog._handle_send_ok` | `self, outcome: BatchOutcome` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1329 | method | `StoryWorkflowDialog._handle_install_ok` | `self, outcome: BatchOutcome, *, is_review_retry: bool` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1366 | method | `StoryWorkflowDialog._open_next_review` | `self` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1408 | method | `StoryWorkflowDialog._on_escape` | `self, _event: Any=None` |
-| UI / Tk | `ui/dialogs/story_workflow.py` | 1415 | method | `StoryWorkflowDialog.close` | `self, *, from_app: bool=False` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 76 | function | `_compute_palette` | `theme: dict[str, str]` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 156 | function | `_center_on_parent` | `win: tk.Toplevel, parent: tk.Misc` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 166 | class | `_StoryReviewConfirmDialog` | `` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 169 | method | `_StoryReviewConfirmDialog.__init__` | `self, parent: tk.Toplevel, review: EpisodeReviewRequired, palette: dict[str, str], on_decision: Callable[[bool], None]` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 200 | method | `_StoryReviewConfirmDialog._build_ui` | `self, review: EpisodeReviewRequired` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 338 | method | `_StoryReviewConfirmDialog._sync_approve_state` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 344 | method | `_StoryReviewConfirmDialog._finish` | `self, approved: bool` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 363 | method | `_StoryReviewConfirmDialog._on_approve` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 367 | method | `_StoryReviewConfirmDialog._on_cancel` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 370 | method | `_StoryReviewConfirmDialog.force_close` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 374 | class | `StoryWorkflowDialog` | `` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 377 | method | `StoryWorkflowDialog.__init__` | `self, parent: Any` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 468 | method | `StoryWorkflowDialog._read_saved_config` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 471 | method | `StoryWorkflowDialog._current_form_config` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 475 | method | `StoryWorkflowDialog._read_raw_config` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 481 | method | `StoryWorkflowDialog._current_paths` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 490 | method | `StoryWorkflowDialog._update_env_note` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 515 | method | `StoryWorkflowDialog._on_save_paths` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 535 | method | `StoryWorkflowDialog._on_clear_saved_paths` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 548 | method | `StoryWorkflowDialog._browse_path` | `self, key: str, kind: str` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 573 | method | `StoryWorkflowDialog._build_ui` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 955 | method | `StoryWorkflowDialog._toggle_paths_panel` | `self, force: Optional[bool]=None` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 972 | method | `StoryWorkflowDialog._set_output` | `self, text: str` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 983 | method | `StoryWorkflowDialog._on_copy_output` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 996 | method | `StoryWorkflowDialog._set_busy` | `self, busy: bool, label: str=''` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1016 | method | `StoryWorkflowDialog._row_display_detail` | `self, row: Story` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1026 | method | `StoryWorkflowDialog._row_tag` | `self, row: Story` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1043 | method | `StoryWorkflowDialog._update_summary_label` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1069 | method | `StoryWorkflowDialog._apply_filters` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1112 | method | `StoryWorkflowDialog._patch_row_in_tree` | `self, sid: str, status: Optional[str]=None, origin: Optional[str]=None` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1132 | method | `StoryWorkflowDialog._selected_ids` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1140 | method | `StoryWorkflowDialog._spawn_worker` | `self, kind: str, fn: Callable[[], Any], busy_label: str` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1160 | method | `StoryWorkflowDialog._ensure_poll` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1169 | method | `StoryWorkflowDialog._poll_queue` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1206 | method | `StoryWorkflowDialog._on_refresh` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1210 | method | `StoryWorkflowDialog._start_scan` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1238 | method | `StoryWorkflowDialog._selected_send_route` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1245 | method | `StoryWorkflowDialog._selected_install_route` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1252 | method | `StoryWorkflowDialog._on_send` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1288 | method | `StoryWorkflowDialog._on_install` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1321 | method | `StoryWorkflowDialog._handle_error` | `self, kind: str, message: str` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1327 | method | `StoryWorkflowDialog._handle_scan_ok` | `self, inventory: Inventory` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1338 | method | `StoryWorkflowDialog._handle_send_ok` | `self, outcome: BatchOutcome` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1364 | method | `StoryWorkflowDialog._handle_install_ok` | `self, outcome: BatchOutcome, *, is_review_retry: bool` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1401 | method | `StoryWorkflowDialog._open_next_review` | `self` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1443 | method | `StoryWorkflowDialog._on_escape` | `self, _event: Any=None` |
+| UI / Tk | `ui/dialogs/story_workflow.py` | 1450 | method | `StoryWorkflowDialog.close` | `self, *, from_app: bool=False` |
 | UI / Tk | `ui/dialogs/xuat.py` | 53 | function | `_resolve_legacy_symbol` | `name: str, fallback: Any` |
 | UI / Tk | `ui/dialogs/xuat.py` | 60 | function | `_resolve_legacy_callable` | `name: str, fallback: Callable[..., Any]` |
 | UI / Tk | `ui/dialogs/xuat.py` | 66 | function | `_fallback_get_box_uid` | `box: Any` |

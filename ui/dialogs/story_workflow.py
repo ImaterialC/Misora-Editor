@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 
 from assets.icon import THEME, apply_window_icon
 from core.story_workflow import (
+    DEFAULT_CONFIG_FILENAME,
     STORY_WORKFLOW_ENV_VARS,
     BatchOutcome,
     EpisodeOutcome,
@@ -26,6 +27,7 @@ from core.story_workflow import (
     Story,
     WorkflowPaths,
     install_stories,
+    load_misora_config,
     normalize_workflow_config,
     resolve_workflow_paths,
     scan,
@@ -40,17 +42,17 @@ from ui.theme_utils import (
     wcag_relative_luminance,
 )
 
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 _STATUS_FILTER_OPTIONS: tuple[str, ...] = (
     "All",
     "Untranslated",
     "Queued",
     "Ready to verify",
     "Installed",
-    "Translated / Not installed",
     "Source missing",
     "Broken workpack",
 )
-_ORIGIN_FILTER_OPTIONS: tuple[str, ...] = ("All", "Global", "Misora", "Manual", "-")
+_ORIGIN_FILTER_OPTIONS: tuple[str, ...] = ("All", "Global", "Manual", "Misora", "Auto", "Custom", "-")
 _SEND_ROUTE_LABELS: tuple[tuple[str, str], ...] = (
     ("Local Agent", "local"),
     ("ZIP", "zip"),
@@ -470,13 +472,30 @@ class StoryWorkflowDialog(tk.Toplevel):
         raw = {key: var.get() for key, var in self._path_vars.items()}
         return normalize_workflow_config(raw)
 
+    def _read_raw_config(self) -> dict[str, Any]:
+        try:
+            return load_misora_config(_REPO_ROOT / DEFAULT_CONFIG_FILENAME)
+        except Exception:
+            return {}
+
     def _current_paths(self) -> WorkflowPaths:
-        paths, _sources = resolve_workflow_paths(self._current_form_config())
+        paths, _sources = resolve_workflow_paths(
+            self._current_form_config(),
+            raw_config=self._read_raw_config(),
+            repo_root=_REPO_ROOT,
+            allow_auto=True,
+        )
         return paths
 
     def _update_env_note(self) -> None:
-        _paths, sources = resolve_workflow_paths(self._current_form_config())
+        _paths, sources = resolve_workflow_paths(
+            self._current_form_config(),
+            raw_config=self._read_raw_config(),
+            repo_root=_REPO_ROOT,
+            allow_auto=True,
+        )
         env_keys = [STORY_WORKFLOW_ENV_VARS[k] for k, src in sources.items() if src == "env"]
+        auto_keys = [k for k, src in sources.items() if src in ("auto", "default") and k != "output_subdir"]
         unset_req = [
             STORY_WORKFLOW_ENV_VARS[k]
             for k in ("cdn_root", "translation_root")
@@ -485,10 +504,12 @@ class StoryWorkflowDialog(tk.Toplevel):
         parts: list[str] = []
         if env_keys:
             parts.append(f"Using env: {', '.join(env_keys)}")
+        if auto_keys:
+            parts.append(f"Auto/default: {', '.join(auto_keys)}")
         if unset_req:
             parts.append(f"Unset required: {', '.join(unset_req)}")
         if not parts:
-            parts.append("Empty fields fall back to MISORA_* environment variables.")
+            parts.append("Empty fields fall back to MISORA_* env vars or auto-discovery.")
         self.var_env_note.set(" | ".join(parts))
 
     def _on_save_paths(self) -> None:
@@ -974,10 +995,14 @@ class StoryWorkflowDialog(tk.Toplevel):
 
     def _set_busy(self, busy: bool, label: str = "") -> None:
         self._busy = busy
-        state = "disabled" if busy else "normal"
         for widget in self._action_widgets:
             try:
-                widget.configure(state=state)
+                if busy:
+                    widget.configure(state="disabled")
+                elif isinstance(widget, ttk.Combobox):
+                    widget.configure(state="readonly")
+                else:
+                    widget.configure(state="normal")
             except Exception:
                 pass
         if label:
@@ -1029,9 +1054,12 @@ class StoryWorkflowDialog(tk.Toplevel):
             f"Queued: {counts['Queued']}",
             f"Ready: {counts['Ready to verify']}",
             f"Installed: {counts['Installed']}",
-            f"Not installed: {counts['Translated / Not installed']}",
             f"Missing: {counts['Source missing']}",
         ]
+        if inv.duplicate_count:
+            parts.append(f"Duplicates: {inv.duplicate_count}")
+        if inv.zero_byte_warnings:
+            parts.append(f"0-byte: {len(inv.zero_byte_warnings)}")
         if counts["Broken workpack"]:
             parts.append(f"Broken: {counts['Broken workpack']}")
         if inv.work_dir is None:
@@ -1194,9 +1222,16 @@ class StoryWorkflowDialog(tk.Toplevel):
         translation_root = paths.translation_root
         manifest = paths.manifest
         work_dir = paths.work_dir
+        output_subdir = paths.output_subdir
         self._spawn_worker(
             "scan",
-            lambda: scan(cdn_root, translation_root, manifest=manifest, work_dir=work_dir),
+            lambda: scan(
+                cdn_root,
+                translation_root,
+                manifest=manifest,
+                work_dir=work_dir,
+                output_subdir=output_subdir,
+            ),
             "Scanning…",
         )
 

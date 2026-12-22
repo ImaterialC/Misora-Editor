@@ -17,6 +17,7 @@ desktop.ini
 
 # Local Misora runtime state & user configuration
 misora_config.json
+story_work/
 misora_debug.log
 *.log
 
