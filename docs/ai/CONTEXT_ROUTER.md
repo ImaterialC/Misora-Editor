@@ -25,6 +25,7 @@ Choose the smallest authoritative context for the task. Normal startup cost is `
 | Work ordering / authorization / watch list | [ROADMAP.md](../project/ROADMAP.md) | Active bug/feature + decision; roadmap is not authorization |
 | Completed change / internal version chronology | [MILESTONES.md](../project/MILESTONES.md) | One relevant PR or changelog slice only |
 | Root-cause audit / MAP / CQ provenance | [POST_T04_AUDIT.md](../research/POST_T04_AUDIT.md) | Referenced source/tests; treat evidence as dated |
+| CDN LipSyncOthers & movie subtitle research ledger | [CDN_LIPSYNC_AND_MOVIE_SUBTITLE_LEDGER.md](../research/CDN_LIPSYNC_AND_MOVIE_SUBTITLE_LEDGER.md) | Treat as dated empirical evidence; verify live client/TypeTree contracts before coding |
 | Find an exact symbol | [MISORA_SYMBOL_INDEX.md](../architecture/MISORA_SYMBOL_INDEX.md) | Open exact source; index does not prove reachability |
 | Closed bug / historical retraction | [ISSUE_HISTORY.md](../archive/ISSUE_HISTORY.md) | One relevant archival record only |
 | Original plans / pre-ENV01 chronology | [HISTORY_INDEX.md](../archive/HISTORY_INDEX.md) | One referenced archive only |
