@@ -11,7 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core.search_engine import SearchOptions, SearchResult
+from core.search_engine import ProjectSearchEngine, SearchOptions, SearchResult
 from core.story_ast import Record, StoryDocument
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 
@@ -314,13 +314,26 @@ class SearchReplaceMixin:
                         orig_doc = entry["doc"]
                         # Capture immutable snapshot on UI thread before thread start (Rule 15 / SEARCH-RACE)
                         try:
-                            removed_uids = getattr(orig_doc, "removed_records", ())
-                            snap_records = [
-                                Record(cmd_id=r.cmd_id, cmd_name=r.cmd_name, args=list(r.args), category=r.category)
-                                for r in orig_doc.records
-                                if r.uid not in removed_uids
-                            ]
-                            mem_docs[resolved_fp] = StoryDocument(snap_records)
+                            if getattr(orig_doc, "doc_kind", "") == "lipsync_others":
+                                from core.lipsync_others import LipSyncOthersDocument
+                                snap_doc = LipSyncOthersDocument.from_typetree(
+                                    orig_doc.to_typetree(),
+                                    asset_name=orig_doc.meta.asset_name,
+                                    filename=orig_doc.meta.filename,
+                                    path_id=orig_doc.meta.path_id,
+                                    serialized_file=orig_doc.meta.serialized_file,
+                                    require_japanese=orig_doc.require_japanese,
+                                    enforce_category=True,
+                                )
+                                mem_docs[resolved_fp] = snap_doc
+                            else:
+                                removed_uids = getattr(orig_doc, "removed_records", ())
+                                snap_records = [
+                                    Record(cmd_id=r.cmd_id, cmd_name=r.cmd_name, args=list(r.args), category=r.category)
+                                    for r in orig_doc.records
+                                    if r.uid not in removed_uids
+                                ]
+                                mem_docs[resolved_fp] = StoryDocument(snap_records)
                         except Exception as ex:
                             self.logger.warning("Search", f"Failed to snapshot open document {fp}: {ex}")
                             # Grok-E02: NEVER pass live orig_doc; isolate and skip
@@ -414,6 +427,7 @@ class SearchReplaceMixin:
         _legacy_put_queue_cancellable = resolve_legacy_callable("_put_queue_cancellable", _fallback_put_queue_cancellable)
         total_found = 0
         skipped_entries: List[Tuple[Path, str]] = list(initial_skipped or [])
+        skipped_lipsync_count = 0
 
         if cancel_event is not None:
             def _is_cancelled() -> bool:
@@ -444,6 +458,16 @@ class SearchReplaceMixin:
         def on_err(fp, reason):
             skipped_entries.append((Path(fp), str(reason)))
 
+        def on_skip_ls(_fp, _reason):
+            nonlocal skipped_lipsync_count
+            skipped_lipsync_count += 1
+
+        extra_ls_kw = (
+            {"on_skipped_lipsync": on_skip_ls}
+            if isinstance(self.search_engine, ProjectSearchEngine)
+            else {}
+        )
+
         try:
             for target in paths:
                 if _is_cancelled():
@@ -467,6 +491,7 @@ class SearchReplaceMixin:
                             doc=mem_doc,
                             on_error=on_err,
                             should_cancel=_is_cancelled,
+                            **extra_ls_kw,
                         )
                     else:
                         results = self.search_engine.search_directory(
@@ -476,6 +501,7 @@ class SearchReplaceMixin:
                             in_memory_docs=mem_docs,
                             on_error=on_err,
                             skip_paths=skip_paths,
+                            **extra_ls_kw,
                         )
                     total_found += len(results)
                     if not _legacy_put_queue_cancellable(
@@ -488,6 +514,13 @@ class SearchReplaceMixin:
                 except Exception as ex:
                     skipped_entries.append((Path(target), str(ex)))
         finally:
+            if skipped_lipsync_count > 0:
+                logger = getattr(self, "logger", None)
+                if logger is not None:
+                    logger.info(
+                        "Search",
+                        f"Folder search skipped {skipped_lipsync_count} dummy/empty LipSyncOthers bundle(s).",
+                    )
             _legacy_put_queue_cancellable(
                 self.search_queue,
                 ("finished", total_found, skipped_entries, search_seq),

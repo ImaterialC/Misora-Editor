@@ -1018,7 +1018,7 @@ class BottomDockMixin:
 
         from core.story_ast import BoxSnapshot
         box = self.current_doc.boxes[index]
-        current = BoxSnapshot.from_box(box)
+        current = box.snapshot() if callable(getattr(box, "snapshot", None)) else BoxSnapshot.from_box(box)
         box_uid = getattr(box, "uid", None)
         modified_uids = getattr(self, "_modified_box_uids", set()) or set()
         is_dirty_box = (

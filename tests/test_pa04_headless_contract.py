@@ -375,6 +375,7 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
                 is_box0_active=False,
                 undo_journal=journal,
                 _pa04_skip_warning_session=True,  # Even when True, hazards must still prompt!
+                _reject_unsupported_structural_op=lambda _label: False,
                 var_continuous_view=SimpleNamespace(get=lambda: True),
                 var_preview_compiled=SimpleNamespace(get=lambda: False),
                 _flush_quick_edit_session=lambda: events.append("flush_qe"),

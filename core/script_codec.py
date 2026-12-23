@@ -485,13 +485,25 @@ def apply_to_document(
                     f"Sparse index #{b.index} is out of range. Document has {total_boxes} boxes."
                 )
 
-    # Atomic rollback snapshot (covering both sparse and non-sparse failure paths)
-    saved_records = copy.deepcopy(doc.records)
-    saved_removed = set(doc.removed_records)
+    # Atomic rollback snapshot (supports both ADV StoryDocument and LipSyncOthersDocument)
+    has_state_snapshot = callable(getattr(doc, "snapshot_state", None)) and callable(
+        getattr(doc, "restore_state", None)
+    )
+    if has_state_snapshot:
+        saved_state = doc.snapshot_state()
+        saved_records = None
+        saved_removed = None
+    else:
+        saved_state = None
+        saved_records = copy.deepcopy(doc.records)
+        saved_removed = set(doc.removed_records)
+
+    supports_structural = bool(getattr(doc, "supports_structural_edits", True))
+    supports_speaker = bool(getattr(doc, "supports_speaker_edit", True))
 
     try:
         # 1. Apply metadata if requested and present
-        if apply_metadata and not result.metadata.is_empty():
+        if apply_metadata and not result.metadata.is_empty() and doc.has_metadata():
             doc.set_metadata(
                 title=result.metadata.title,
                 subtitle=result.metadata.subtitle,
@@ -529,7 +541,7 @@ def apply_to_document(
                     continue
 
                 old_box = doc.boxes[curr_idx]
-                if apply_speakers:
+                if apply_speakers and supports_speaker:
                     sp = "" if b.is_narration else sanitize_speaker(b.speaker)
                 else:
                     sp = old_box.speaker
@@ -541,6 +553,8 @@ def apply_to_document(
 
         # 3. Non-sparse application
         if mode == "insert":
+            if not supports_structural:
+                raise ValueError("Insert mode is not supported for this document type.")
             insert_pos = max(0, min(start_box_index, len(doc.boxes)))
             for b in result.blocks:
                 sp = "" if b.is_narration else sanitize_speaker(b.speaker)
@@ -562,11 +576,17 @@ def apply_to_document(
                         curr_idx += 1
                         continue
                     old_box = doc.boxes[curr_idx]
-                    sp = ("" if b.is_narration else sanitize_speaker(b.speaker)) if apply_speakers else old_box.speaker
+                    sp = (
+                        ("" if b.is_narration else sanitize_speaker(b.speaker))
+                        if (apply_speakers and supports_speaker)
+                        else old_box.speaker
+                    )
                     doc.inject_box(curr_idx, new_speaker=sp, new_text=b.text)
                     curr_idx += 1
                     applied_count += 1
                 elif overflow == "create":
+                    if not supports_structural:
+                        raise ValueError("Overflow box creation is not supported for this document type.")
                     sp = "" if b.is_narration else sanitize_speaker(b.speaker)
                     kd = "tag" if b.is_narration or not sp else "print"
                     snap = BoxSnapshot(
@@ -585,7 +605,10 @@ def apply_to_document(
 
         return applied_count
     except Exception:
-        doc.records = saved_records
-        doc.removed_records = saved_removed
-        doc._rebuild_boxes()
+        if has_state_snapshot:
+            doc.restore_state(saved_state)
+        else:
+            doc.records = saved_records
+            doc.removed_records = saved_removed
+            doc._rebuild_boxes()
         raise

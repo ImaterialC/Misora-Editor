@@ -1075,7 +1075,7 @@ class AllScriptViewMixin:
         voice_cue = ""
         if b_idx is not None and self.current_doc and 0 <= b_idx < len(self.current_doc.boxes):
             box = self.current_doc.boxes[b_idx]
-            is_spoken = bool(box.speaker)
+            is_spoken = bool(box.speaker) or getattr(self.current_doc, "doc_kind", "") == "lipsync_others"
             voice_cue = str(getattr(box, "voice_cue", "") or "")
         card.lbl_speaker.configure(bg=hdr_bg, fg=hdr_fg if is_spoken else t["fg_muted"])
         if voice_cue:
@@ -1104,10 +1104,14 @@ class AllScriptViewMixin:
 
         if getattr(card, "var_selected", None) is not None:
             card.var_selected.set(is_selected)
-        card.lbl_speaker.config(
-            text=box.speaker if box.speaker else "(Narration)",
-            font=(d_fam, max(9, d_sz - 1), "bold") if box.speaker else (d_fam, max(8, d_sz - 2), "italic"),
-        )
+        if getattr(self.current_doc, "doc_kind", "") == "lipsync_others":
+            ls_tag = getattr(getattr(self.current_doc, "meta", None), "asset_name", "") or "lipsync"
+            sp_label = f"[{ls_tag}]"
+            sp_font = (d_fam, max(9, d_sz - 1), "bold")
+        else:
+            sp_label = box.speaker if box.speaker else "(Narration)"
+            sp_font = (d_fam, max(9, d_sz - 1), "bold") if box.speaker else (d_fam, max(8, d_sz - 2), "italic")
+        card.lbl_speaker.config(text=sp_label, font=sp_font)
         card.lbl_voice.config(font=("Segoe UI", max(7, d_sz - 3)))
         card.lbl_segs.config(
             text=f"[{len(box.segs)} segs]" if len(box.segs) > 1 else "",

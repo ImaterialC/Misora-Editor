@@ -15,6 +15,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 from .bundle_io import NoTextAssetBundleError, load_bundle_story, dispose_unity_env
+from .lipsync_others import (
+    LipSyncOthersDocument,
+    UnsupportedLipSyncBundleError,
+    load_bundle_lipsync,
+)
 from .monobehaviour_io import MonoBehaviourNotFoundError
 from .subtitle_codec import format_timecode
 from .subtitle_doc import SubtitleDocument
@@ -311,15 +316,60 @@ class ProjectSearchEngine:
                     match_in_speaker=False,
                 ))
 
+    def _search_lipsync_document(
+        self,
+        lipsync_doc: LipSyncOthersDocument,
+        file_path: Path,
+        matcher: Callable[[str], List[Tuple[int, int, str]]],
+        results: List[SearchResult],
+        should_cancel: Optional[Callable[[], bool]] = None,
+    ) -> None:
+        """Append matches from an ``Elements.LipSyncOthersData`` LipSyncOthersDocument."""
+        asset_name = getattr(getattr(lipsync_doc, "meta", None), "asset_name", "") or file_path.stem
+        tag_label = f"[{asset_name}]"
+        for box_idx, box in enumerate(lipsync_doc.boxes):
+            if should_cancel and should_cancel():
+                break
+            clean_text = box.clean_text
+            diag_matches = matcher(clean_text)
+            if not diag_matches and box.text != clean_text:
+                raw_matches = matcher(box.text)
+                if raw_matches:
+                    diag_matches = []
+                    raw_map = self._build_raw_to_clean_map(box.text)
+                    for r_s, r_e, _ in raw_matches:
+                        c_s = raw_map[min(r_s, len(raw_map) - 1)]
+                        c_e = raw_map[min(r_e, len(raw_map) - 1)]
+                        if c_e <= c_s:
+                            c_e = min(len(clean_text), c_s + max(1, r_e - r_s))
+                        diag_matches.append((c_s, c_e, clean_text[c_s:c_e]))
+            for start, end, _match_text in diag_matches:
+                snippet, hs, he = self._build_highlighted_snippet(clean_text, start, end)
+                results.append(SearchResult(
+                    file_path=file_path,
+                    file_type="lipsync_bundle",
+                    line_number=box_idx + 1,
+                    box_index=box_idx,
+                    speaker=tag_label,
+                    full_text=clean_text,
+                    match_snippet=snippet,
+                    start_pos=start,
+                    end_pos=end,
+                    snippet_start=hs,
+                    snippet_end=he,
+                    match_in_speaker=False,
+                ))
+
     def search_file(
         self,
         file_path: Union[str, Path],
         options: SearchOptions,
-        doc: Optional[Union[StoryDocument, SubtitleDocument, str]] = None,
+        doc: Optional[Union[StoryDocument, SubtitleDocument, LipSyncOthersDocument, str]] = None,
         on_error: Optional[Callable[[Path, str], None]] = None,
         should_cancel: Optional[Callable[[], bool]] = None,
+        on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
     ) -> List[SearchResult]:
-        """Search inside a single file (.unity3d bundle or plain text), optionally using in-memory StoryDocument, SubtitleDocument, or text."""
+        """Search inside a single file (.unity3d bundle or plain text), optionally using in-memory StoryDocument, SubtitleDocument, LipSyncOthersDocument, or text."""
         if should_cancel and should_cancel():
             return []
         file_path = Path(file_path)
@@ -330,10 +380,14 @@ class ProjectSearchEngine:
         results: List[SearchResult] = []
         ext = file_path.suffix.lower()
 
-        # 0. In-memory open SubtitleDocument snapshot.
+        # 0. In-memory open SubtitleDocument / LipSyncOthersDocument snapshot.
         if isinstance(doc, SubtitleDocument):
             if options.include_bundles:
                 self._search_subtitle_document(doc, file_path, matcher, results, should_cancel)
+            return results
+        if isinstance(doc, LipSyncOthersDocument):
+            if options.include_bundles:
+                self._search_lipsync_document(doc, file_path, matcher, results, should_cancel)
             return results
 
         # 1. Search in Unity3D bundles and open v2 StoryDocument snapshots.
@@ -357,7 +411,21 @@ class ProjectSearchEngine:
                         try:
                             sub_doc, sub_env, _, _ = load_bundle_subtitle(file_path)
                         except MonoBehaviourNotFoundError:
-                            # Non-subtitle MonoBehaviour bundle (e.g. LipSyncOthers/UIAtlas); ignore cleanly.
+                            ls_env = None
+                            try:
+                                ls_doc, ls_env, _, _ = load_bundle_lipsync(file_path)
+                            except UnsupportedLipSyncBundleError as ls_exc:
+                                # Dummy category (home, lose, etc.) or zero-JP gacha bundle; skip silently.
+                                if on_skipped_lipsync:
+                                    on_skipped_lipsync(file_path, str(ls_exc))
+                                return results
+                            except MonoBehaviourNotFoundError:
+                                # Non-ADV/non-subtitle/non-LipSync MonoBehaviour bundle (e.g. UIAtlas); ignore cleanly.
+                                return results
+                            finally:
+                                if ls_env is not None:
+                                    dispose_unity_env(ls_env)
+                            self._search_lipsync_document(ls_doc, file_path, matcher, results, should_cancel)
                             return results
                         finally:
                             if sub_env is not None:
@@ -494,6 +562,7 @@ class ProjectSearchEngine:
         in_memory_docs: Optional[Dict[Path, Any]] = None,
         on_error: Optional[Callable[[Path, str], None]] = None,
         skip_paths: Optional[set] = None,
+        on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
     ) -> List[SearchResult]:
         """
         Search recursively through all candidate files in a directory.
@@ -554,7 +623,14 @@ class ProjectSearchEngine:
                 mem_doc = in_memory_docs.get(fp)
                 if mem_doc is None:
                     mem_doc = in_memory_docs.get(resolved_fp)
-            res = self.search_file(fp, options, doc=mem_doc, on_error=on_error, should_cancel=should_cancel)
+            res = self.search_file(
+                fp,
+                options,
+                doc=mem_doc,
+                on_error=on_error,
+                should_cancel=should_cancel,
+                on_skipped_lipsync=on_skipped_lipsync,
+            )
             all_results.extend(res)
 
         return all_results
