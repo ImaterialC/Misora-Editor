@@ -1,0 +1,265 @@
+    def verify_and_restore(
+        self,
+        en_text: str,
+        ledger: Sequence[LedgerItem],
+        *,
+        context: str = "dialogue",
+        speaker_evidence: Optional[SpeakerEvidence] = None,
+        speaker_id: Optional[int] = None,
+        active_unmasked_terms: Sequence[ActiveUnmaskedTerm] = (),
+        stutter_skips: Sequence[StutterSkip] = (),
+        source_signature: Optional[ProtectedSignature] = None,
+        reject_token_bracket_drift: bool = True,
+    ) -> IntegrityReport:
+        """Verify placeholders, occurrence waivers, protected markup, and guardrails; restore EN."""
+        if context not in ALLOWED_CONTEXTS:
+            raise ValueError(f"Invalid context {context!r}; expected one of {ALLOWED_CONTEXTS}")
+        if not isinstance(en_text, str):
+            raise ValueError("Response text must be a string.")
+        if len(en_text) > MAX_RESPONSE_BODY_CHARS:
+            raise GlossaryLimitError(
+                f"Response body length {len(en_text)} exceeds {MAX_RESPONSE_BODY_CHARS} character limit."
+            )
+
+        hard_errors: List[str] = []
+        soft_flags: List[str] = []
+        avoid_warnings: List[str] = []
+        review_reasons: List[str] = []
+        diagnostics: List[GlossaryDiagnostic] = []
+
+        # Determine effective verified speaker_id (unknown/display-only never grants waivers)
+        effective_speaker_id: Optional[int]
+        if speaker_evidence is not None:
+            effective_speaker_id = (
+                speaker_evidence.speaker_entity_id if speaker_evidence.source == "verified" else None
+            )
+        else:
+            effective_speaker_id = speaker_id
+
+        norm_en = normalize_for_inspection(en_text)
+        _, norm_bracket_markup = compute_protected_spans(
+            norm_en,
+            protect_full_ruby=True,
+            fail_on_malformed_ruby=False,
+        )
+
+        expected_counts = Counter(item.token for item in ledger)
+        expected_by_id: Dict[int, Set[str]] = {}
+        item_by_token: Dict[str, LedgerItem] = {}
+        for item in ledger:
+            expected_by_id.setdefault(item.token_id, set()).add(item.token)
+            item_by_token[item.token] = item
+
+        found_tokens: List[str] = []
+        for m in ANY_BRACKET_TOKEN_RE.finditer(norm_en):
+            raw_tok = m.group(0)
+            tm = TOKEN_RE.fullmatch(raw_tok)
+            if not tm:
+                msg = f"Malformed placeholder token syntax: {raw_tok!r}"
+                hard_errors.append(msg)
+                diagnostics.append(GlossaryDiagnostic(code="MALFORMED_TOKEN", severity="error", message=msg))
+                continue
+            tid = int(tm.group(2))
+            if raw_tok not in expected_counts:
+                if tid in expected_by_id:
+                    msg = f"Mutated tag/slot on token {raw_tok!r}; expected one of {sorted(expected_by_id[tid])}"
+                    code = "MUTATED_TOKEN"
+                else:
+                    msg = f"Unknown placeholder ID not in ledger: {raw_tok!r}"
+                    code = "UNKNOWN_TOKEN"
+                hard_errors.append(msg)
+                diagnostics.append(GlossaryDiagnostic(code=code, severity="error", message=msg))
+                continue
+            if reject_token_bracket_drift and is_unexplained_bracket_adjacent(
+                norm_en, m.start(), m.end(), norm_bracket_markup
+            ):
+                msg = f"Unexplained bracket adjacency around placeholder token {raw_tok!r}"
+                hard_errors.append(msg)
+                diagnostics.append(GlossaryDiagnostic(code="BRACKET_ADJACENCY_DRIFT", severity="error", message=msg))
+                continue
+            found_tokens.append(raw_tok)
+
+        # Residual leaks after removing valid exact tokens
+        stripped_valid = TOKEN_RE.sub("", norm_en)
+        for lm in XU003_LEAK_RE.finditer(stripped_valid):
+            msg = f"Leaked or malformed placeholder remnant: {lm.group(0)!r}"
+            hard_errors.append(msg)
+            diagnostics.append(GlossaryDiagnostic(code="XU003_RESIDUAL_LEAK", severity="error", message=msg))
+
+        # Occurrence-level ledger verification
+        output_counts = Counter(found_tokens)
+        has_first_person_en = bool(FIRST_PERSON_EN_RE.search(norm_en))
+
+        for tok, in_count in expected_counts.items():
+            out_count = output_counts.get(tok, 0)
+            item = item_by_token[tok]
+            canon = self.entries_by_id[item.entity_id]
+
+            if out_count == in_count:
+                continue
+            if out_count > in_count:
+                msg = f"In-ledger token duplication for {tok}: input={in_count}, output={out_count}"
+                soft_flags.append(msg)
+                review_reasons.append("token_duplication")
+                diagnostics.append(GlossaryDiagnostic(code="TOKEN_DUPLICATION", severity="soft_flag", message=msg))
+                continue
+
+            if out_count >= 1 and in_count >= 2:
+                continue
+
+            # out_count == 0
+            if context in ("ui", "unit_name", "profile"):
+                msg = f"Required {context} placeholder dropped (output==0): {tok}"
+                hard_errors.append(msg)
+                diagnostics.append(GlossaryDiagnostic(code="STRUCTURED_DROP", severity="error", message=msg))
+                continue
+
+            if effective_speaker_id is not None and item.entity_id == effective_speaker_id:
+                if not canon.has_explicit_self_ref_style:
+                    msg = f"Self-reference drop for {tok} with absent self_ref_style requires review."
+                    soft_flags.append(msg)
+                    review_reasons.append("missing_self_ref_style")
+                    diagnostics.append(
+                        GlossaryDiagnostic(code="SELF_REF_STYLE_ABSENT", severity="soft_flag", message=msg)
+                    )
+                    continue
+                if canon.self_ref_style == "first_person":
+                    continue
+                if canon.self_ref_style == "mixed" and has_first_person_en:
+                    continue
+                msg = (
+                    f"Self-reference drop for {tok} (self_ref_style={canon.self_ref_style!r}): "
+                    f"input={in_count}, output=0"
+                )
+                soft_flags.append(msg)
+                review_reasons.append("self_ref_review")
+                diagnostics.append(GlossaryDiagnostic(code="SELF_REF_DROP", severity="soft_flag", message=msg))
+                continue
+
+            if effective_speaker_id is not None and effective_speaker_id in canon.members:
+                # Inherited group member waiver (distinguished from self-ref)
+                continue
+
+            msg = f"Token drop for {tok}: input={in_count}, output=0"
+            soft_flags.append(msg)
+            review_reasons.append("token_drop")
+            diagnostics.append(GlossaryDiagnostic(code="TOKEN_DROP", severity="soft_flag", message=msg))
+
+        if hard_errors:
+            return IntegrityReport(
+                status="hard_reject",
+                restored_en=None,
+                hard_errors=tuple(hard_errors),
+                soft_flags=tuple(soft_flags),
+                avoid_warnings=tuple(avoid_warnings),
+                review_reasons=tuple(review_reasons),
+                diagnostics=tuple(diagnostics),
+            )
+
+        # Order-independent 1:1 restoration using callable replacement
+        def _replace_token(m: re.Match[str]) -> str:
+            item = item_by_token[m.group(0)]
+            if item.slot_en is not None:
+                return f"{item.en}{item.slot_en}"
+            if item.slot:
+                return f"{item.en}{self.catalogue.slot_to_en[item.slot]}"
+            return item.en
+
+        restored = TOKEN_RE.sub(_replace_token, en_text)
+
+        # Duplicate trailing honorific suffix deduplication using callable replacement
+        for item in ledger:
+            if item.slot_en:
+                replacement = f"{item.en}{item.slot_en}"
+                dup_pat = re.compile(
+                    rf"{re.escape(item.en)}{re.escape(item.slot_en)}(?:\s*{re.escape(item.slot_en)})+",
+                    re.IGNORECASE,
+                )
+                restored = dup_pat.sub(lambda _m, rep=replacement: rep, restored)
+
+        # Post-restoration leak check
+        if XU003_LEAK_RE.search(restored):
+            msg = "Post-restoration placeholder leak detected."
+            diagnostics.append(GlossaryDiagnostic(code="POST_RESTORE_LEAK", severity="error", message=msg))
+            return IntegrityReport(
+                status="hard_reject",
+                restored_en=None,
+                hard_errors=(msg,),
+                soft_flags=tuple(soft_flags),
+                avoid_warnings=tuple(avoid_warnings),
+                review_reasons=tuple(review_reasons),
+                diagnostics=tuple(diagnostics),
+            )
+
+        # Source-aware protected markup check (distinguishes structural markup from layout wrapping)
+        if source_signature is not None:
+            prot_errs = validate_protected_output(source_signature, restored)
+            for pe in prot_errs:
+                hard_errors.append(pe)
+                diagnostics.append(GlossaryDiagnostic(code="PROTECTED_MARKUP_DRIFT", severity="error", message=pe))
+        else:
+            ruby_err = find_malformed_ruby_error(restored)
+            if ruby_err is not None:
+                hard_errors.append(ruby_err)
+                diagnostics.append(GlossaryDiagnostic(code="PROTECTED_MARKUP_DRIFT", severity="error", message=ruby_err))
+
+        # Post-restoration guardrails on normalized inspection copy
+        norm_restored = normalize_for_inspection(restored)
+        tl_err = check_tl_note_leak(norm_restored)
+        if tl_err is not None:
+            hard_errors.append(tl_err)
+            diagnostics.append(GlossaryDiagnostic(code="TL_NOTE_LEAK", severity="error", message=tl_err))
+
+        stutter_entry_ids: List[int] = []
+        for sk in stutter_skips:
+            for e in self._maskable_entries_by_surface.get(sk.surface, ()):
+                if self._context_allows(e, context):
+                    stutter_entry_ids.append(e.id)
+
+        audit_ids = collect_avoid_audit_ids(
+            ledger=ledger,
+            expected_counts=dict(expected_counts),
+            output_counts=dict(output_counts),
+            active_unmasked_entry_ids=[t.entry_id for t in active_unmasked_terms],
+            stutter_entry_ids=stutter_entry_ids,
+            entries_by_id=self.entries_by_id,
+            token_id_fn=self.token_id_for,
+        )
+        av_hard, av_soft, av_warn = check_avoid_terms(norm_restored, audit_ids, self.entries_by_id)
+        for h in av_hard:
+            hard_errors.append(h)
+            diagnostics.append(GlossaryDiagnostic(code="AVOID_ERROR", severity="error", message=h))
+        for s in av_soft:
+            soft_flags.append(s)
+            review_reasons.append("avoid_warning")
+            diagnostics.append(GlossaryDiagnostic(code="AVOID_WARNING", severity="soft_flag", message=s))
+        for w in av_warn:
+            avoid_warnings.append(w)
+            diagnostics.append(GlossaryDiagnostic(code="AVOID_ADVISORY", severity="advisory", message=w))
+
+        if hard_errors:
+            return IntegrityReport(
+                status="hard_reject",
+                restored_en=None,
+                hard_errors=tuple(hard_errors),
+                soft_flags=tuple(soft_flags),
+                avoid_warnings=tuple(avoid_warnings),
+                review_reasons=tuple(review_reasons),
+                diagnostics=tuple(diagnostics),
+            )
+
+        status = "soft_flag" if soft_flags else "pass"
+        return IntegrityReport(
+            status=status,
+            restored_en=restored,
+            hard_errors=(),
+            soft_flags=tuple(soft_flags),
+            avoid_warnings=tuple(avoid_warnings),
+            review_reasons=tuple(review_reasons),
+            diagnostics=tuple(diagnostics),
+        )
+
+
+def compute_source_signature(text: str) -> ProtectedSignature:
+    """Public helper returning source ProtectedSignature for session capture."""
+    return compute_protected_signature(text)

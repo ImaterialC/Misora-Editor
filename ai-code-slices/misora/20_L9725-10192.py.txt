@@ -1,0 +1,468 @@
+    def _prompt_external_bundle_conflict(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+        is_missing: bool = False,
+    ) -> bool:
+        """Prompt user on external .unity3d modification/deletion before save (DEC-18).
+
+        Returns True ONLY when user explicitly chooses Overwrite Anyway (No).
+        Returns False on Reload (Yes) or Cancel (None).
+        """
+        if is_missing:
+            title = "Bundle Missing on Disk"
+            prompt_msg = (
+                f"'{file_path.name}' no longer exists on disk (deleted or moved externally).\n\n"
+                "Yes = Reload from Disk (unavailable while missing; keeps edits in memory)\n"
+                "No = Overwrite Anyway (recreates bundle from current in-memory edits)\n"
+                "Cancel = Cancel Save"
+            )
+        else:
+            title = "External Bundle Modified"
+            prompt_msg = (
+                f"'{file_path.name}' was modified externally on disk since it was loaded.\n\n"
+                "Yes = Reload from Disk (discards unsaved edits)\n"
+                "No = Overwrite Anyway (overwrites external changes on disk)\n"
+                "Cancel = Cancel Save"
+            )
+        ans = messagebox.askyesnocancel(
+            title,
+            prompt_msg,
+            default=messagebox.CANCEL,
+            icon=messagebox.WARNING,
+            parent=self,
+        )
+        if ans is None:
+            return False
+        if ans:
+            if is_missing or not Path(file_path).is_file():
+                if isinstance(entry, dict):
+                    entry["dirty"] = True
+                    entry["stale_disk_diverged"] = True
+                if is_active:
+                    self.is_dirty = True
+                err_msg = (
+                    f"Cannot reload '{file_path.name}' because the file is missing on disk. "
+                    "Unsaved edits in memory have been preserved."
+                )
+                if getattr(self, "logger", None):
+                    self.logger.warning("File I/O", err_msg)
+                messagebox.showerror("Reload Failed", err_msg, parent=self)
+                return False
+            if is_active:
+                old_doc = entry.get("doc") if isinstance(entry, dict) else None
+                reloaded = self.open_file(file_path, reload_from_disk=True)
+                if reloaded:
+                    matched_k = self._find_open_doc_key(file_path) if hasattr(self, "_find_open_doc_key") else None
+                    if matched_k and matched_k in self.open_documents:
+                        reloaded_entry = self.open_documents[matched_k]
+                        if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
+                            reloaded_entry["stale_disk_diverged"] = False
+            elif isinstance(entry, dict):
+                self._reload_diverged_entry_from_disk(file_path, entry)
+            return False
+        return True
+
+    def _check_external_bundle_conflict_before_save(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+    ) -> Tuple[bool, Optional[str]]:
+        """Run Layer 1 DEC-18 external modification preflight for .unity3d bundles.
+
+        Returns (proceed_with_save, expected_source_sha256).
+        """
+        stored = entry.get("source_fingerprint") if isinstance(entry, dict) else None
+        if not isinstance(stored, FileFingerprint):
+            return True, None
+
+        try:
+            st = file_path.stat()
+        except FileNotFoundError:
+            overwrite = self._prompt_external_bundle_conflict(
+                file_path, entry, is_active=is_active, is_missing=True
+            )
+            return (True, None) if overwrite else (False, None)
+        except OSError as exc:
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", f"Failed inspecting bundle '{file_path}': {exc}")
+            messagebox.showerror(
+                "Save Failed",
+                f"Cannot inspect bundle '{file_path.name}' on disk:\n{exc}",
+                parent=self,
+            )
+            return False, None
+
+        if (st.st_size, st.st_mtime_ns) == (stored.size, stored.mtime_ns):
+            return True, stored.sha256
+
+        try:
+            live = compute_file_fingerprint(file_path)
+        except FileNotFoundError:
+            overwrite = self._prompt_external_bundle_conflict(
+                file_path, entry, is_active=is_active, is_missing=True
+            )
+            return (True, None) if overwrite else (False, None)
+        except (OSError, BundleIOError) as exc:
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", f"Failed hashing bundle '{file_path}': {exc}")
+            messagebox.showerror(
+                "Save Failed",
+                f"Cannot read bundle '{file_path.name}' on disk:\n{exc}",
+                parent=self,
+            )
+            return False, None
+
+        if live.sha256 == stored.sha256:
+            if isinstance(entry, dict):
+                entry["source_fingerprint"] = live
+            return True, live.sha256
+
+        overwrite = self._prompt_external_bundle_conflict(
+            file_path, entry, is_active=is_active, is_missing=False
+        )
+        return (True, None) if overwrite else (False, None)
+
+    def _handle_stale_disk_diverged_before_save(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+    ) -> Tuple[bool, bool]:
+        """Enforce DEC-21 save guard before DEC-18 or disk write when stale_disk_diverged is set.
+
+        Returns (proceed_with_save, restore_flag_if_save_fails).
+        """
+        if not isinstance(entry, dict) or not entry.get("stale_disk_diverged", False):
+            return True, False
+
+        ans = messagebox.askyesnocancel(
+            "Disk Copy Diverged",
+            f"'{file_path.name}' was updated on disk, but reloading its in-memory cache failed.\n\n"
+            "Yes: Reload from Disk (discard stale in-memory state)\n"
+            "No: Overwrite Disk with Stale Memory\n"
+            "Cancel: Abort Save",
+            default=messagebox.CANCEL,
+            icon=messagebox.WARNING,
+        )
+        if ans is None:
+            return False, False
+        if ans:
+            if is_active:
+                old_doc = entry.get("doc")
+                self.open_file(file_path, reload_from_disk=True)
+                matched_k = self._find_open_doc_key(file_path)
+                if matched_k and matched_k in self.open_documents:
+                    reloaded_entry = self.open_documents[matched_k]
+                    if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
+                        reloaded_entry["stale_disk_diverged"] = False
+            else:
+                self._reload_diverged_entry_from_disk(file_path, entry)
+            return False, False
+
+        entry["stale_disk_diverged"] = False
+        return True, True
+
+    def on_save(self) -> bool:
+        """Repack and save the active file in-place, with optional XUAT dictionary sync.
+
+        Returns True on successful primary save, False on failure or no active file (S2).
+        Secondary XUAT failure logs a warning, retains _modified_boxes, and returns True.
+        """
+        if not self.current_file_path:
+            messagebox.showinfo("Nothing to Save", "No active file is open.")
+            return False
+
+        self._flush_quick_edit_session()
+        cur_p = Path(self.current_file_path).resolve()
+        matched_k = self._find_open_doc_key(cur_p)
+        doc_key = matched_k if matched_k is not None else cur_p
+        active_entry = self.open_documents.get(doc_key)
+        proceed_save, restore_stale_on_fail = self._handle_stale_disk_diverged_before_save(
+            cur_p, active_entry, is_active=True
+        )
+        if not proceed_save:
+            return False
+
+        bypass_dec18 = bool(restore_stale_on_fail)
+        expected_bundle_sha256: Optional[str] = None
+        if self.is_bundle_file and not bypass_dec18:
+            proceed_dec18, expected_bundle_sha256 = self._check_external_bundle_conflict_before_save(
+                cur_p, active_entry, is_active=True
+            )
+            if not proceed_dec18:
+                return False
+
+        try:
+            backup_dir = self._get_backup_dir()
+
+            if not self.is_bundle_file and not self.current_doc:
+                if not getattr(self, "var_preview_compiled", None) or not self.var_preview_compiled.get():
+                    content = self.txt_continuous.get("1.0", "end-1c") if self.var_continuous_view.get() else self.txt_dialogue.get("1.0", "end-1c")
+                    self._plain_text_content = content
+                else:
+                    content = self._plain_text_content
+                if not self._guard_save_plain_text_xu003(content, cur_p):
+                    if restore_stale_on_fail and isinstance(active_entry, dict):
+                        active_entry["stale_disk_diverged"] = True
+                    return False
+                if self.current_file_path.is_file() and backup_dir:
+                    bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
+                    shutil.copy2(self.current_file_path, bak_path)
+                doc_entry = self.open_documents.get(doc_key, {})
+                enc = doc_entry.get("encoding", "utf-8")
+                has_bom = bool(doc_entry.get("has_bom", False))
+                nl = doc_entry.get("newline", None)
+                write_atomic_encoded(self.current_file_path, content, encoding=enc, has_bom=has_bom, newline=nl)
+                if doc_key in self.open_documents:
+                    self.open_documents[doc_key]["dirty"] = False
+                    self.open_documents[doc_key]["plain_text"] = content
+                self.is_dirty = False
+                self._record_saved_checkpoint(self.current_file_path, None, content)
+                self.undo_journal.mark_saved(str(self.current_file_path))
+                self._dirty_state_changed()
+                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
+                self.logger.info("File I/O", f"Saved plain text file '{self.current_file_path}' (backup in {backup_dir.name if backup_dir else 'none'})")
+                return True
+
+            if getattr(self, "is_box0_active", False):
+                self._on_box0_metadata_edited()
+            elif not self.current_doc.boxes:
+                # 0-box metadata-only story (BUG-19)
+                pass
+            elif self.var_preview_compiled.get():
+                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                    box = self.current_doc.boxes[self.current_box_idx]
+                    new_sp = (
+                        box.speaker
+                        if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
+                        else self.speaker_var.get()
+                    )
+                    if new_sp != box.speaker:
+                        self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
+            elif self.var_continuous_view.get():
+                self._sync_continuous_box_from_widget()
+                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                    box = self.current_doc.boxes[self.current_box_idx]
+                    new_sp = (
+                        box.speaker
+                        if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
+                        else self.speaker_var.get()
+                    )
+                    if new_sp != box.speaker:
+                        self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
+            else:
+                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                    box = self.current_doc.boxes[self.current_box_idx]
+                    new_sp = (
+                        box.speaker
+                        if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
+                        else self.speaker_var.get()
+                    )
+                    new_tx = self.txt_dialogue.get("1.0", "end-1c")
+                    if new_tx != box.clean_text or new_sp != box.speaker:
+                        self.current_doc.inject_box(self.current_box_idx, new_sp, new_tx)
+                        self._modified_boxes.add(self.current_box_idx)
+                        self._track_modified_box_uid(self.current_box_idx)
+                        box = self.current_doc.boxes[self.current_box_idx]
+                        b_uid = _get_box_uid(box)
+                        if b_uid is not None:
+                            if not hasattr(self, "_modified_box_uids"):
+                                self._modified_box_uids = set()
+                            self._modified_box_uids.add(b_uid)
+
+            if self.is_bundle_file:
+                if not self._guard_save_story_xu003(self.current_doc, cur_p):
+                    if restore_stale_on_fail and isinstance(active_entry, dict):
+                        active_entry["stale_disk_diverged"] = True
+                    return False
+                if self.current_file_path.is_file() and backup_dir:
+                    bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
+                    shutil.copy2(self.current_file_path, bak_path)
+                try:
+                    written_size = self._save_bundle_for_doc(
+                        self.current_unity_env,
+                        self.current_text_obj,
+                        self.current_doc,
+                        self.current_file_path,
+                        backup_dir=None,
+                        expected_source_sha256=expected_bundle_sha256,
+                    )
+                except ExternalBundleModifiedError:
+                    if not self._prompt_external_bundle_conflict(
+                        cur_p, active_entry, is_active=True, is_missing=not cur_p.is_file()
+                    ):
+                        if restore_stale_on_fail and isinstance(active_entry, dict):
+                            active_entry["stale_disk_diverged"] = True
+                        return False
+                    if not self._guard_save_story_xu003(self.current_doc, cur_p):
+                        if restore_stale_on_fail and isinstance(active_entry, dict):
+                            active_entry["stale_disk_diverged"] = True
+                        return False
+                    written_size = self._save_bundle_for_doc(
+                        self.current_unity_env,
+                        self.current_text_obj,
+                        self.current_doc,
+                        self.current_file_path,
+                        backup_dir=None,
+                        expected_source_sha256=None,
+                    )
+                self._refresh_entry_source_fingerprint(active_entry, cur_p)
+                if isinstance(active_entry, dict):
+                    active_entry["dirty"] = False
+                elif doc_key in self.open_documents:
+                    self.open_documents[doc_key]["dirty"] = False
+                self.is_dirty = False
+                self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
+                self.undo_journal.mark_saved(str(self.current_file_path))
+                self._dirty_state_changed()
+                self.lbl_status.config(text=f"[SAVED & PATCHED] {self.current_file_path.name} ({written_size / 1024:.1f} KB) in-place successfully!")
+                self.logger.info("File I/O", f"Patched bundle '{self.current_file_path}' ({written_size} bytes)")
+            else:
+                v2_text = self.current_doc.to_v2_text()
+                if not self._guard_save_story_xu003(self.current_doc, cur_p, serialized_v2_text=v2_text):
+                    if restore_stale_on_fail and isinstance(active_entry, dict):
+                        active_entry["stale_disk_diverged"] = True
+                    return False
+                if self.current_file_path.is_file() and backup_dir:
+                    bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
+                    shutil.copy2(self.current_file_path, bak_path)
+                doc_entry = self.open_documents.get(doc_key, {})
+                enc = doc_entry.get("encoding", "utf-8")
+                has_bom = bool(doc_entry.get("has_bom", False))
+                nl = doc_entry.get("newline", None)
+                write_atomic_utf8(self.current_file_path, v2_text, encoding=enc, has_bom=has_bom, newline=nl)
+                if doc_key in self.open_documents:
+                    self.open_documents[doc_key]["dirty"] = False
+                self.is_dirty = False
+                self._record_saved_checkpoint(self.current_file_path, self.current_doc, "")
+                self.undo_journal.mark_saved(str(self.current_file_path))
+                self._dirty_state_changed()
+                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
+                self.logger.info("File I/O", f"Saved v2 script '{self.current_file_path}'")
+
+            if self.var_sync_xuat.get() and self.xuat_search_roots:
+                try:
+                    if self.current_doc and getattr(self.current_doc, "boxes", None) and getattr(self, "_original_jp_by_uid", None) is None:
+                        self._original_jp_by_uid = {
+                            _get_box_uid(b): b.clean_text for b in self.current_doc.boxes if _get_box_uid(b) is not None
+                        }
+                        for b_uid, jp in self._original_jp_by_uid.items():
+                            self.sync_manager.register_jp_key(b_uid, jp)
+
+                    if self._modified_boxes:
+                        boxes_to_sync = sorted(self._modified_boxes)
+                    elif (
+                        self.current_doc
+                        and getattr(self.current_doc, "boxes", None)
+                        and not getattr(self, "is_box0_active", False)
+                        and 0 <= self.current_box_idx < len(self.current_doc.boxes)
+                    ):
+                        boxes_to_sync = [self.current_box_idx]
+                    else:
+                        boxes_to_sync = []
+                    result, meta = self._sync_modified_boxes_to_xuat(
+                        doc=self.current_doc,
+                        boxes_or_indices=boxes_to_sync,
+                        orig_jp_map=getattr(self, "_original_jp_by_uid", {}),
+                        backup_dir=backup_dir,
+                    )
+                    if result.synced_files:
+                        files_str = ", ".join(sorted(result.synced_files))
+                        self.lbl_status.config(text=self.lbl_status.cget("text") + f" | Synced XUAT file(s): {files_str}")
+                        self.logger.info("XUAT Sync", f"Synced XUAT file(s): {files_str}")
+
+                    clearable_uids, clearable_indices, failed_tokens = self._clearable_xuat_sets(result, meta)
+                    if failed_tokens:
+                        self.lbl_status.config(text=self.lbl_status.cget("text") + f" | (XUAT retained {len(failed_tokens)} box(es))")
+                    ineligible_count = int(meta.get("ineligible_box_count", 0) or 0)
+                    lbl = getattr(self, "lbl_status", None)
+                    if ineligible_count > 0 and lbl is not None and (not hasattr(lbl, "winfo_exists") or lbl.winfo_exists()):
+                        lbl.config(
+                            text=lbl.cget("text") + f" | (XUAT skipped {ineligible_count} box(es) without JP key)"
+                        )
+
+                    self._modified_boxes -= clearable_indices
+                    if hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids -= clearable_uids
+                    if doc_key in self.open_documents:
+                        cached_uids = self.open_documents[doc_key].get("modified_box_uids", set())
+                        self.open_documents[doc_key]["modified_box_uids"] = cached_uids - clearable_uids
+                except Exception as xuat_err:
+                    self.logger.warning("XUAT Sync", f"Secondary XUAT sync failed (primary save succeeded): {xuat_err}")
+                    self.lbl_status.config(text=self.lbl_status.cget("text") + f" | (XUAT sync failed: {xuat_err})")
+            else:
+                self._modified_boxes.clear()
+                if hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids.clear()
+                if doc_key in self.open_documents:
+                    self.open_documents[doc_key]["modified_box_uids"] = set()
+
+            return True
+
+        except Exception as e:
+            if restore_stale_on_fail and isinstance(active_entry, dict):
+                active_entry["stale_disk_diverged"] = True
+            self.logger.exception(f"Save/Patch failed for '{self.current_file_path}':", e)
+            messagebox.showerror("Save Failed", f"Failed to repack or save:\n{e}")
+            return False
+
+    def _save_active_document_state(self) -> None:
+        """Save mutable UI/view state for active document into open_documents cache (S06 / BUG-12)."""
+        if not self.current_file_path:
+            return
+        cur_p = Path(self.current_file_path).resolve()
+        if cur_p not in self.open_documents:
+            return
+
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        if not hasattr(self, "_locked_box_uids"):
+            self._locked_box_uids = set()
+
+        if self.current_doc and self.current_doc.boxes:
+            for idx in getattr(self, "_modified_boxes", set()):
+                if 0 <= idx < len(self.current_doc.boxes):
+                    b_uid = _get_box_uid(self.current_doc.boxes[idx])
+                    if b_uid is not None:
+                        self._modified_box_uids.add(b_uid)
+            for idx in getattr(self, "_locked_boxes", set()):
+                if 0 <= idx < len(self.current_doc.boxes):
+                    b_uid = _get_box_uid(self.current_doc.boxes[idx])
+                    if b_uid is not None:
+                        self._locked_box_uids.add(b_uid)
+
+        entry = self.open_documents[cur_p]
+        entry["current_box_idx"] = getattr(self, "current_box_idx", 0)
+        entry["is_box0_active"] = getattr(self, "is_box0_active", False)
+        entry["selected_boxes"] = set(getattr(self, "_selected_boxes", set()))
+        entry["locked_box_uids"] = set(getattr(self, "_locked_box_uids", set()))
+        entry["modified_box_uids"] = set(getattr(self, "_modified_box_uids", set()))
+        if hasattr(self, "_original_jp_by_uid"):
+            entry["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+        meta_key = self._norm_meta_path_key(cur_p)
+        if meta_key and "original_metadata" not in entry and meta_key in getattr(self, "_original_metadata_by_path", {}):
+            entry["original_metadata"] = dict(self._original_metadata_by_path[meta_key])
+        if not self.current_doc:
+            entry["plain_text"] = getattr(self, "_plain_text_content", "")
+        entry["dirty"] = getattr(self, "is_dirty", False)
+
+    def _find_open_doc_key(self, path: Union[str, Path]) -> Optional[Path]:
+        """Find matching canonical Path key in open_documents normalized for Windows path casing (BUG-24)."""
+        if not path or not hasattr(self, "open_documents") or not self.open_documents:
+            return None
+        try:
+            target_norm = os.path.normcase(str(Path(path).resolve()))
+        except Exception:
+            target_norm = os.path.normcase(str(path))
+        for k in self.open_documents.keys():
+            try:
+                k_norm = os.path.normcase(str(Path(k).resolve()))
+            except Exception:
+                k_norm = os.path.normcase(str(k))
+            if k_norm == target_norm:
+                return k if isinstance(k, Path) else Path(k)
+        return None
+
