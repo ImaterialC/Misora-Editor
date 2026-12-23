@@ -158,6 +158,7 @@ jobs:
             tests.test_pa05b_headless_contract \
             tests.test_mecab_ruby_headless_contract \
             tests.test_glossary_desktop \
+            tests.test_glossary_desktop_preferences \
             tests.test_story_workflow_headless_contract \
             tests.test_sub01_subtitle_model_and_codecs \
             tests.test_sub01_subtitle_io_and_search

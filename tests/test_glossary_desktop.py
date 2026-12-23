@@ -62,16 +62,6 @@ class DesktopGlossaryTests(unittest.TestCase):
             locked_indices=set(), header_text="",
         )
 
-    def test_preferences(self):
-        self.assertFalse(GlossaryConfig().is_armed)
-        self.assertFalse(GlossaryConfig.from_dict(
-            {"enabled": True, "glossary_path": "old.json", "glossary_dir": str(self.root)}
-        ).is_armed)
-        cfg = GlossaryConfig.from_dict({"enabled": True, "glossary_dir": str(self.root)})
-        self.assertTrue(cfg.is_armed)
-        cfg.validate()
-        self.assertFalse(GlossaryConfig.from_dict({"enabled": True, "glossary_dir": "old.json"}).is_armed)
-
     def test_export_restore_stage(self):
         doc, store = self.story(), GlossarySessionStore()
         plan = self.export(doc, store)
