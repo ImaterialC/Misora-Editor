@@ -1,0 +1,496 @@
+    def on_box_paste(self, confirm: bool = True, mode: Optional[str] = None) -> None:
+        """Paste box(es) from clipboard: Insert after cursor (or before Box #1 on Box 0) or Replace _selected_boxes (U-01)."""
+        if not self.current_doc:
+            self.show_toast("No story document loaded")
+            return
+        self._flush_quick_edit_session()
+
+        clip_text = self.safe_clipboard_get()
+        if self._is_glossary_armed() and has_glossary_envelope(clip_text):
+            self.on_paste_glossary_response(script_text=clip_text, source_label="Box Paste Clipboard", confirm=confirm)
+            return
+        if getattr(self, "_box_clipboard_text", None) != clip_text:
+            self._box_clipboard = None
+            self._box_clipboard_text = None
+            self._box_clipboard_jp_keys = None
+
+        snaps_to_apply: List[BoxSnapshot] = []
+        clip_jp_keys: List[Optional[str]] = []
+        if getattr(self, "_box_clipboard", None):
+            snaps_to_apply = [self._clone_box_snapshot(snap) for snap in self._box_clipboard]
+            raw_clip_jp = getattr(self, "_box_clipboard_jp_keys", None)
+            if isinstance(raw_clip_jp, list) and len(raw_clip_jp) == len(snaps_to_apply):
+                clip_jp_keys = list(raw_clip_jp)
+            else:
+                clip_jp_keys = [None] * len(snaps_to_apply)
+        elif clip_text.strip():
+            try:
+                result = parse(clip_text)
+            except Exception as exc:
+                self.show_toast(f"Invalid clipboard script: {exc}")
+                self.set_status(f"Paste aborted: {exc}", is_error=True)
+                return
+            parsed_blocks = result.blocks
+            if parsed_blocks:
+                snaps_to_apply = [
+                    BoxSnapshot(
+                        speaker="" if b.is_narration else b.speaker,
+                        voice_cue="",
+                        kind="tag" if (b.is_narration or not b.speaker) else "print",
+                        seg_texts=[b.text],
+                    )
+                    for b in parsed_blocks
+                ]
+                clip_jp_keys = [None] * len(snaps_to_apply)
+
+        if not snaps_to_apply:
+            self.show_toast("Dialogue Box clipboard is empty")
+            return
+
+        if self._is_glossary_armed():
+            box_leaks = []
+            for s_idx, snap in enumerate(snaps_to_apply):
+                sp_f = scan_xu003_text(getattr(snap, "speaker", "") or "", location=f"BoxClipboard[{s_idx + 1}] speaker")
+                box_leaks.extend(sp_f)
+                for seg_i, st in enumerate(getattr(snap, "seg_texts", ()) or ()):
+                    box_leaks.extend(scan_xu003_text(st or "", location=f"BoxClipboard[{s_idx + 1}] seg[{seg_i}]"))
+            if box_leaks:
+                summary = format_xu003_summary(box_leaks)
+                messagebox.showerror(
+                    "Placeholder Leak Blocked",
+                    f"Cannot paste box(es) containing glossary placeholder tokens:\n\n{summary}",
+                    parent=self,
+                )
+                return
+
+        block_count = len(snaps_to_apply)
+        first_speakers = [(s.speaker if s.speaker else "(Narration)") for s in snaps_to_apply[:3]]
+        sp_desc = ", ".join(first_speakers)
+        if block_count > 3:
+            sp_desc += f", ... (+{block_count - 3} more)"
+
+        total_boxes = len(self.current_doc.boxes)
+        selected_targets = sorted(getattr(self, "_selected_boxes", set()))
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+
+        if mode is None:
+            if confirm:
+                chosen = self._show_box_paste_mode_dialog(
+                    block_count=block_count,
+                    sp_desc=sp_desc,
+                    selected_targets=selected_targets,
+                    total_boxes=total_boxes,
+                    is_box0=is_box0,
+                )
+                if not chosen:
+                    return
+                mode = chosen
+            else:
+                mode = "replace" if self._is_lipsync_doc(self.current_doc) else "insert"
+
+        if mode == "insert":
+            if self._reject_unsupported_structural_op("Insert dialogue box(es)"):
+                return
+            self._sync_modified_uids_from_indices()
+            if is_box0 or not self.current_doc.boxes:
+                ins_idx = 0
+            else:
+                ins_idx = self.current_box_idx + 1
+            if not hasattr(self, "_original_jp_by_uid") or self._original_jp_by_uid is None:
+                self._original_jp_by_uid = {}
+            if not hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids = set()
+            inserted_jp_keys: List[Optional[str]] = []
+            self.undo_journal.begin_batch(f"Paste {block_count} Box(es)")
+            try:
+                for offset, snap in enumerate(snaps_to_apply):
+                    target_idx = ins_idx + offset
+                    inserted_box = self.current_doc.insert_box(target_idx, snap)
+                    new_uid = _get_box_uid(inserted_box)
+                    jp_val = clip_jp_keys[offset] if offset < len(clip_jp_keys) else None
+                    inserted_jp_keys.append(jp_val)
+                    if new_uid is not None:
+                        self._modified_box_uids.add(new_uid)
+                        if jp_val:
+                            self._original_jp_by_uid[new_uid] = jp_val
+                            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                                self.sync_manager.register_jp_key(new_uid, jp_val)
+                    self._modified_boxes.add(target_idx)
+                    self._track_modified_box_uid(target_idx)
+
+                self.undo_journal.record(
+                    BoxStructuralDelta(
+                        op_type="insert",
+                        box_index=ins_idx,
+                        snapshots=snaps_to_apply,
+                        file_path=str(self.current_file_path or ""),
+                        jp_keys=inserted_jp_keys,
+                    )
+                )
+            finally:
+                self.undo_journal.end_batch()
+
+            if self.current_file_path and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+            self.is_box0_active = False
+            self.current_box_idx = ins_idx + len(snaps_to_apply) - 1
+            self._resync_box_indices_from_uids()
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
+            self.show_toast(f"📥📦 Inserted {len(snaps_to_apply)} dialogue box(es)")
+            return
+
+        if mode != "replace":
+            return
+
+        # Strict Replace Mode Contract (U-01):
+        if not selected_targets:
+            self.show_toast("No dialogue boxes selected to replace.")
+            self.set_status("Paste Replace aborted: no dialogue boxes selected.", is_error=True)
+            return
+
+        if any(i < 0 or i >= total_boxes for i in selected_targets):
+            self.show_toast("Meta (Dialogue Box #0) cannot be replaced.")
+            self.set_status("Paste Replace aborted: Meta (Dialogue Box #0) cannot be replaced.", is_error=True)
+            return
+
+        if len(selected_targets) != block_count:
+            msg = f"Selected {len(selected_targets)} dialogue boxes, but clipboard contains {block_count} dialogue boxes."
+            self.show_toast(msg)
+            self.set_status(f"Paste Replace aborted: {msg}", is_error=True)
+            return
+
+        locked_list = [i for i in selected_targets if self.is_box_locked(i)]
+        if locked_list:
+            locked_str = ", ".join(f"#{i + 1}" for i in locked_list)
+            msg = f"Dialogue Box(es) {locked_str} are locked. No dialogue boxes replaced."
+            self.show_toast(f"🔒 {msg}")
+            self.set_status(f"Paste Replace aborted: {msg}", is_error=True)
+            return
+
+        # Stage & validate all replacement targets BEFORE mutating any record
+        staged_ops: List[Tuple[int, BoxSnapshot]] = []
+        is_ls_doc = self._is_lipsync_doc(self.current_doc)
+        doc_rec_uids = (
+            {r.uid for r in self.current_doc.all_records}
+            if is_ls_doc
+            else {r.uid for r in self.current_doc.records}
+        )
+
+        for t_idx, snap in zip(selected_targets, snaps_to_apply):
+            if not isinstance(snap, BoxSnapshot) or snap.kind not in ("print", "tag", "lipsync") or not snap.seg_texts:
+                self.set_status("Paste Replace aborted: invalid BoxSnapshot.", is_error=True)
+                self.show_toast("Paste Replace aborted: invalid snapshot")
+                return
+            t_box = self.current_doc.boxes[t_idx]
+            if any(seg.record.uid not in doc_rec_uids for seg in t_box.segs):
+                self.set_status("Paste Replace aborted: unowned record in target box.", is_error=True)
+                return
+            staged_ops.append((t_idx, self._clone_box_snapshot(snap)))
+
+        # Transactional rollback checkpoint in case replace_box raises mid-batch
+        self._sync_modified_uids_from_indices()
+        backup_state = self.current_doc.snapshot_state() if is_ls_doc else None
+        backup_records = None if is_ls_doc else copy.deepcopy(self.current_doc.records)
+        backup_removed = None if is_ls_doc else set(self.current_doc.removed_records)
+        backup_mod_uids = set(getattr(self, "_modified_box_uids", set()))
+        backup_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
+        file_str = str(self.current_file_path or "")
+        recorded_deltas: List[BoxSnapshotReplaceDelta] = []
+        replaced_old_uids: List[int] = []
+        pending_jp_regs: List[Tuple[int, str]] = []
+
+        try:
+            for t_idx, new_snap in staged_ops:
+                old_uid = self.current_doc.boxes[t_idx].uid
+                if is_ls_doc:
+                    old_snap = self._snapshot_box(self.current_doc.boxes[t_idx])
+                    self.current_doc.replace_box(t_idx, new_snap)
+                    effective_new_snap = self._snapshot_box(self.current_doc.boxes[t_idx])
+                else:
+                    old_snap = self.current_doc.replace_box(t_idx, new_snap)
+                    effective_new_snap = self._clone_box_snapshot(new_snap)
+                new_uid = self.current_doc.boxes[t_idx].uid
+                if old_uid is not None:
+                    replaced_old_uids.append(old_uid)
+                if old_uid in self._original_jp_by_uid:
+                    jp_val = self._original_jp_by_uid.pop(old_uid)
+                    self._original_jp_by_uid[new_uid] = jp_val
+                    if new_uid is not None and jp_val:
+                        pending_jp_regs.append((new_uid, jp_val))
+                if not hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids = set()
+                self._modified_box_uids.discard(old_uid)
+                if new_uid is not None:
+                    self._modified_box_uids.add(new_uid)
+                recorded_deltas.append(
+                    BoxSnapshotReplaceDelta(
+                        box_index=t_idx,
+                        old_snapshot=old_snap,
+                        new_snapshot=effective_new_snap,
+                        file_path=file_str,
+                        box_uid=None,
+                        source="box_replace",
+                    )
+                )
+        except Exception as exc:
+            if is_ls_doc and backup_state is not None:
+                self.current_doc.restore_state(backup_state)
+            else:
+                self.current_doc.records = backup_records
+                self.current_doc.removed_records = backup_removed
+                self.current_doc._rebuild_boxes()
+            self._modified_box_uids = backup_mod_uids
+            self._original_jp_by_uid = backup_jp_by_uid
+            self._resync_box_indices_from_uids()
+            self.logger.exception("Box Replace paste failed; rolled back document:", exc)
+            self.set_status(f"Replace paste failed (rolled back): {exc}", is_error=True)
+            self.show_toast("Replace paste failed; document unchanged")
+            return
+
+        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+            if replaced_old_uids and hasattr(self.sync_manager, "unregister_jp_keys"):
+                self.sync_manager.unregister_jp_keys(replaced_old_uids)
+            for n_uid, jp_val in pending_jp_regs:
+                self.sync_manager.register_jp_key(n_uid, jp_val)
+
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+
+        self.undo_journal.begin_batch(f"Replace {len(recorded_deltas)} Box(es)")
+        try:
+            for delta in recorded_deltas:
+                self.undo_journal.record(delta)
+        finally:
+            self.undo_journal.end_batch()
+
+        self.is_box0_active = False
+        self.current_box_idx = staged_ops[-1][0]
+        self._resync_box_indices_from_uids()
+        self._mark_document_dirty(self.current_file_path)
+        self._dirty_state_changed()
+        self._update_views()
+
+        msg = f"Replaced {len(recorded_deltas)} dialogue box(es)"
+        self.show_toast(f"🔄📦 {msg}")
+        self.lbl_status.config(text=msg)
+
+    def _on_card_paste_caret(self, box_idx: int, txt_widget: tk.Text) -> str:
+        """Intercept paste on card editors to perform caret-aware paste or CSIF handling."""
+        clip_text = self.safe_clipboard_get()
+        if not clip_text:
+            return ""
+
+        if self._is_glossary_armed() and has_glossary_envelope(clip_text):
+            self.on_paste_glossary_response(script_text=clip_text, source_label="Card Clipboard")
+            return "break"
+
+        if sniff_format(clip_text) == "csif":
+            self._handle_editor_csif_paste(txt_widget, clip_text)
+            return "break"
+
+        if "\n\n\n" not in clip_text:
+            return ""
+
+        chunks = clip_text.split("\n\n\n")
+        if len(chunks) <= 1:
+            return ""
+
+        if self._is_glossary_armed():
+            chunk_leaks = []
+            for ci, ch_txt in enumerate(chunks):
+                chunk_leaks.extend(scan_xu003_text(ch_txt, location=f"CardPaste chunk {ci + 1}"))
+            if chunk_leaks:
+                summary = format_xu003_summary(chunk_leaks)
+                messagebox.showerror(
+                    "Placeholder Leak Blocked",
+                    f"Cannot paste multi-box text containing glossary placeholder tokens:\n\n{summary}",
+                    parent=self,
+                )
+                return "break"
+
+        try:
+            sel_ranges = txt_widget.tag_ranges("sel")
+            if sel_ranges:
+                head = txt_widget.get("1.0", sel_ranges[0])
+                tail = txt_widget.get(sel_ranges[1], "end-1c")
+            else:
+                ins = txt_widget.index("insert")
+                head = txt_widget.get("1.0", ins)
+                tail = txt_widget.get(ins, "end-1c")
+        except Exception:
+            head = txt_widget.get("1.0", "end-1c")
+            tail = ""
+
+        if not self.current_doc or not self.current_doc.boxes:
+            return "break"
+
+        # Check if all target boxes are locked (Technical Guard 2 / BUG-10)
+        total_boxes = len(self.current_doc.boxes)
+        targets_to_mutate = []
+        for offset in range(len(chunks)):
+            t_idx = box_idx + offset
+            if t_idx < total_boxes:
+                if not self.is_box_locked(t_idx):
+                    targets_to_mutate.append(t_idx)
+            else:
+                targets_to_mutate.append(t_idx)
+
+        if not targets_to_mutate:
+            self.show_toast("🔒 All target dialogue boxes are locked against edits.")
+            return "break"
+
+        mutated_count = 0
+        self._flush_quick_edit_session()
+        self._sync_modified_uids_from_indices()
+        self.undo_journal.begin_batch("Multi-box Delimiter Paste")
+        try:
+            if not self.is_box_locked(box_idx):
+                b0 = self.current_doc.boxes[box_idx]
+                first_text = head + chunks[0]
+                self.current_doc.inject_box(box_idx, None, first_text)
+                self.undo_journal.record(
+                    BoxEditDelta(
+                        box_index=box_idx,
+                        old_speaker=b0.speaker,
+                        new_speaker=b0.speaker,
+                        old_text=b0.clean_text,
+                        new_text=first_text,
+                        file_path=str(self.current_file_path or ""),
+                        box_uid=b0.uid,
+                        source="paste_caret",
+                    )
+                )
+                self._modified_boxes.add(box_idx)
+                self._track_modified_box_uid(box_idx)
+                if not hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids = set()
+                b0_uid = _get_box_uid(self.current_doc.boxes[box_idx])
+                if b0_uid is not None:
+                    self._modified_box_uids.add(b0_uid)
+                mutated_count += 1
+
+            for offset, chunk in enumerate(chunks[1:], start=1):
+                target_idx = box_idx + offset
+                if target_idx < len(self.current_doc.boxes) and self.is_box_locked(target_idx):
+                    continue
+                is_last = (offset == len(chunks) - 1)
+                if target_idx < len(self.current_doc.boxes):
+                    orig_b = self.current_doc.boxes[target_idx]
+                    orig_text = orig_b.clean_text
+                    new_text = (chunk + tail + orig_text) if is_last else (chunk + orig_text)
+                    self.current_doc.inject_box(target_idx, None, new_text)
+                    self.undo_journal.record(
+                        BoxEditDelta(
+                            box_index=target_idx,
+                            old_speaker=orig_b.speaker,
+                            new_speaker=orig_b.speaker,
+                            old_text=orig_text,
+                            new_text=new_text,
+                            file_path=str(self.current_file_path or ""),
+                            box_uid=orig_b.uid,
+                            source="paste_caret",
+                        )
+                    )
+                    self._modified_boxes.add(target_idx)
+                    self._track_modified_box_uid(target_idx)
+                    if not hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids = set()
+                    ob_uid = _get_box_uid(self.current_doc.boxes[target_idx])
+                    if ob_uid is not None:
+                        self._modified_box_uids.add(ob_uid)
+                    mutated_count += 1
+                else:
+                    new_text = (chunk + tail) if is_last else chunk
+                    snap = BoxSnapshot(speaker="", voice_cue="", kind="tag", seg_texts=[new_text])
+                    inserted_box = self.current_doc.insert_box(target_idx, snap)
+                    ins_uid = _get_box_uid(inserted_box)
+                    if not hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids = set()
+                    if ins_uid is not None:
+                        self._modified_box_uids.add(ins_uid)
+                    self.undo_journal.record(
+                        BoxStructuralDelta(
+                            op_type="insert",
+                            box_index=target_idx,
+                            snapshots=[snap],
+                            file_path=str(self.current_file_path or ""),
+                            jp_keys=[None],
+                        )
+                    )
+                    self._modified_boxes.add(target_idx)
+                    self._track_modified_box_uid(target_idx)
+                    mutated_count += 1
+        finally:
+            self.undo_journal.end_batch()
+
+        if mutated_count > 0:
+            if self.current_file_path and hasattr(self, "open_documents") and hasattr(self, "_modified_box_uids"):
+                open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+            self._resync_box_indices_from_uids()
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+                self._render_continuous_view()
+            self._sync_clean_view_to_current_box()
+            self.show_toast(f"Pasted across {mutated_count} dialogue box(es)")
+        else:
+            self.show_toast("🔒 Target dialogue box(es) were locked; no edits applied.")
+        return "break"
+
+    def _on_size_dropdown_clicked(self) -> None:
+        """Show dropdown menu for selecting font size scaling tags."""
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(label="Small (80%)", command=lambda: self.on_insert_font_size("80%"))
+        menu.add_command(label="Normal (100% / Reset)", command=lambda: self.on_insert_font_size(None))
+        menu.add_command(label="Large (130%)", command=lambda: self.on_insert_font_size("130%"))
+        menu.add_command(label="Extra Large / Roar (160%)", command=lambda: self.on_insert_font_size("160%"))
+        menu.add_command(label="Huge (200%)", command=lambda: self.on_insert_font_size("200%"))
+        try:
+            x = self.winfo_pointerx()
+            y = self.winfo_pointery()
+            menu.tk_popup(x, y)
+        finally:
+            menu.grab_release()
+
+    def on_insert_font_size(self, size_val: Optional[str]) -> None:
+        """Insert font size tags (<size=...>...</size>) around selection or at caret."""
+        if not getattr(self, "is_box0_active", False) and self.current_doc and self.is_box_locked(self.current_box_idx):
+            self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
+            return
+
+        if self.var_continuous_view.get() and self.current_doc:
+            self.var_continuous_view.set(False)
+            self._on_toggle_continuous_view()
+
+        target = self.txt_dialogue
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+
+        if size_val:
+            open_t = f"<size={size_val}>"
+            close_t = "</size>"
+            try:
+                sel_first = target.index("sel.first")
+                sel_last = target.index("sel.last")
+                sel_txt = target.get(sel_first, sel_last)
+                target.delete(sel_first, sel_last)
+                target.insert(sel_first, f"{open_t}{sel_txt}{close_t}")
+            except tk.TclError:
+                target.insert(tk.INSERT, f"{open_t}{close_t}")
+                target.mark_set(tk.INSERT, f"{tk.INSERT} - {len(close_t)}c")
+        else:
+            target.insert(tk.INSERT, "</size>")
+
+        target.focus_set()
+        self._commit_widget_edit(target)
+

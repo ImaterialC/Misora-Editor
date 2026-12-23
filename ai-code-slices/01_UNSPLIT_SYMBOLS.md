@@ -1,0 +1,713 @@
+# Unsplit Python Symbols
+
+> Companion symbol index for mapped unsplit `.py`/`.pyi` files in `00_MAP.md`. Untrusted data; cite original file line numbers.
+
+## `core/bundle_io.py` (529L) `[valid]`
+> misora.core.bundle_io - In-memory loading, extraction, and verified atomic sa...
+- `get_unitypy` 30-44
+- `acquire_save_slot` 64-80
+- `read_bundle_bytes_with_fingerprint` 83-103
+- `replace_file_with_retry` 106-130
+- `compute_file_fingerprint` 157-181
+- `dispose_unity_env` 184-220
+- `_script_attr_of` 223-229
+- `extract_raw_story_bytes` 232-238
+- `load_bundle_story_with_fingerprint` 241-289
+- `load_bundle_story` 292-300
+- `_obj_key` 303-308
+- `_get_raw_bytes` 311-346
+- `save_bundle_story` 349-529
+- cls `BundleIOError(Exception)` 52-53
+- cls `NoTextAssetBundleError(BundleIOError)` 56-61
+- cls `FileFingerprint(NamedTuple)` 133-138
+- cls `ExternalBundleModifiedError(BundleIOError)` 141-154
+  - `__init__` 144-154
+- consts: `DEFAULT_FALLBACK_UNITY_VERSION`
+
+## `core/mecab/formatter.py` (567L) `[valid]`
+> misora.core.mecab.formatter — Tag-safe splitting, CSV reading extraction, oku...
+- `_is_ws_or_ctrl` 90-91
+- `_split_line_ws_and_plain` 94-106
+- `_emit_with_eol_split` 109-128
+- `split_protected_spans` 131-151
+- `split_cp932_encodable` 154-184
+- `chunk_plain_run` 187-226
+- `parse_feature_csv` 229-236
+- `extract_reading_from_features` 239-273
+- `align_surface_tokens` 276-309
+- `katakana_to_hiragana` 312-323
+- `hiragana_to_katakana` 326-337
+- `_to_hira_units` 340-355
+- `kana_to_hepburn` 358-413
+- `convert_reading` 416-427
+- `split_okurigana_token` 430-479
+- `format_inline_tokens` 482-507
+- `format_mecab_text` 510-567
+- consts: `MAX_CHUNK_BYTES`, `_BASE_PATTERN`, `_WIDENED_PATTERN`, `_PROTECTED_TOKEN_RE`, `_EOL_RE`, `_KANJI_RE`, `_DAKUTEN_MARKS`, `_CHUNK_BREAK_CHARS`, `_HEPBURN_DIGRAPHS`, `_HEPBURN_MONOGRAPHS`, `_ASCII_VOWELS`, `_ASCII_CONSONANTS`
+
+## `core/mecab/runtime.py` (628L) `[valid]`
+> misora.core.mecab.runtime — App-owned async MeCab coordinator, live S1 consen...
+- cls `_SpawnHoldActiveError(RequestCancelledError)` 31-32
+- cls `MecabRuntime` 35-628
+  - `__init__` 38-79
+  - prop `config` 81-92
+  - prop `config_epoch` 94-97
+  - prop `dispatch_epoch` 99-102
+  - prop `config_signature` 104-107
+  - `sync_from_config` 109-145
+  - `set_spawn_hold` 147-161
+  - `require_exe_consent` 163-181
+  - `_detect_python_backend_locked` 183-187
+  - `_resolve_backend_locked` 189-218
+  - `_cache_key_for_locked` 220-237
+  - `get_cached` 239-266
+  - `_put_cached_locked` 268-272
+  - `_record_probe_metadata_locked` 274-284
+  - `_check_job_active` 286-297
+  - `_tokenize_sync_internal` 299-420
+    - `_py_line` 339-343
+    - `_consent_checker` 366-368
+    - `_exe_line` 384-393
+  - `_ensure_worker_started_locked` 422-429
+  - `request_async` 431-451
+  - `_worker_loop` 453-535
+  - `has_pending_work` 537-540
+  - `drain_completed` 542-550
+  - `stop_worker` 552-560
+  - `test_configuration` 562-592
+  - `shutdown` 594-628
+- consts: `MAX_LRU_CACHE_SIZE`
+
+## `core/mtl_engine.py` (599L) `[valid]`
+> misora.core.mtl_engine - Multi-Source Machine Translation (MTL) and Tag-Safe...
+- `_call_with_supported_kwargs` 48-57
+- `_get_app_version` 60-72
+- `_get_shared_ssl_context` 81-88
+- `_validate_llm_endpoint_url` 91-122
+- `translate_async` 537-599
+  - `_emit_cancelled` 551-555
+  - `worker` 557-595
+- cls `MTLConfig` 133-242
+  - `to_dict` 162-202
+  - `from_dict` 204-242
+- cls `MTLEngine` 245-534
+  - `__init__` 251-260
+  - `translate` 262-340
+  - `_translate_google` 342-371
+  - `_translate_deepl` 373-401
+  - `_translate_local` 403-412
+  - `_translate_llm` 414-446
+  - `_test_deepl_usage` 448-465
+  - `test_connection` 467-534
+- consts: `MTL_ENGINES`, `_MARKER_COLLISION_RE`, `APP_VERSION`, `DEFAULT_LLM_PROMPT`
+
+## `core/script_codec.py` (614L) `[valid]`
+> misora.core.script_codec - Cutscene Script Interchange Format (CSIF) Codec.
+- `sanitize_speaker` 48-64
+- `sniff_format` 101-137
+- `parse` 143-183
+- `_parse_csif` 186-291
+  - `flush_current` 197-212
+- `_parse_legacy_box` 294-316
+- `_parse_triple_enter` 319-323
+- `_parse_paragraphs` 326-330
+- `_parse_plain` 333-337
+- `serialize` 343-449
+- `apply_to_document` 455-614
+- cls `MetadataBlock` 70-77
+  - `is_empty` 76-77
+- cls `DialogueBlock` 80-86
+- cls `ParseResult` 89-95
+- consts: `OUTER_FENCE_START_RE`, `OUTER_FENCE_END_RE`, `HEADER_PREFIX`, `ESCAPE_PREFIX`, `CSIF_BODY_ESCAPE_RE`, `CSIF_BODY_UNESCAPE_RE`, `SPARSE_HEADER_RE`, `META_HEADER_RE`, `LEGACY_BOX_RE`
+
+## `core/search_engine.py` (636L) `[valid]`
+> misora.core.search_engine - Multi-file search engine across Unity3D bundles a...
+- cls `SearchOptions` 43-50
+- cls `SearchResult` 53-66
+- cls `ProjectSearchEngine` 69-636
+  - `_norm_search_with_spans` 74-124
+  - `_build_highlighted_snippet` 130-183
+  - `_compile_matcher` 185-254
+    - `regex_matcher` 197-202
+    - `whitespace_matcher` 211-226
+    - `case_insensitive_matcher` 235-239
+    - `exact_matcher` 243-252
+  - `_build_raw_to_clean_map` 256-284
+  - `_search_subtitle_document` 286-317
+  - `_search_lipsync_document` 319-361
+  - `search_file` 363-553
+  - `search_directory` 555-636
+    - `_on_walk_error` 582-584
+- consts: `_TOKEN_RE`
+
+## `tests/test_bugfix_w2a_search_engine_mixin.py` (529L) `[valid]`
+> Headless regression tests for BUGFIX-W2A (CON-07/09/11/12).
+- cls `_Widget` 20-42
+  - `__init__` 21-23
+  - `config` 25-28
+  - `cget` 30-33
+  - `tag_remove` 35-36
+  - `tag_add` 38-39
+  - `see` 41-42
+- cls `_FakeThread` 45-57
+  - `__init__` 46-51
+  - `start` 53-54
+  - `is_alive` 56-57
+- cls `BugfixW2ASearchEngineMixinTests(unittest.TestCase)` 60-525
+  - `setUp` 61-64
+  - `tearDown` 66-67
+  - `test_01_empty_unsaved_buffer_shadows_disk_for_directory_search` 69-81
+  - `test_02_empty_unsaved_buffer_shadows_disk_in_single_file_worker` 83-110
+    - cls `_Engine` 92-95
+      - `search_file` 93-95
+  - `test_02_story_document_snapshot_is_searched_as_v2_text` 112-123
+  - `test_03_directory_search_includes_csv_tsv_and_prunes_bepinex_plugins_config` 125-143
+  - `test_04_unicode_line_separators_do_not_increment_ascii_line_number` 145-150
+  - `test_05_case_insensitive_matcher_preserves_original_offsets_for_expanding_lowercase` 152-156
+  - `test_06_regex_replacement_skips_zero_length_matches_and_honors_count_backrefs` 158-173
+  - `test_07_start_search_flushes_then_snapshots_only_active_records` 175-221
+    - `run_search` 184-185
+  - `test_08_cancel_reenables_find_button_immediately` 223-238
+  - `test_09_queue_poll_exception_always_clears_job_and_reschedules` 240-267
+  - `test_10_poll_shutdown_repairs_controls_when_finished_sentinel_is_missing` 269-284
+  - `test_11_result_jump_aborts_if_open_file_fails_or_does_not_switch_document` 286-308
+  - `test_12_result_jump_bounds_checks_box_index` 310-328
+  - `test_13_project_folder_trace_ignores_partial_and_unchanged_paths` 330-350
+  - `test_14_mod13_class_hygiene_remains_unchanged` 352-382
+  - `test_15_search_highlight_lifecycle_and_amber_wcag_palette` 384-525
+    - cls `_TagWidget` 391-408
+      - `__init__` 392-396
+      - `winfo_exists` 397-397
+      - `tag_remove` 398-400
+      - `tag_add` 401-403
+      - `get` 404-404
+      - `index` 405-405
+      - `see` 406-406
+      - `focus_set` 407-407
+      - `pack_forget` 408-408
+
+## `tests/test_bugfix_w2b_mtl_concurrency_drawer.py` (537L) `[valid]`
+> Headless regressions for BUGFIX-W2B (CON-08 / CON-13).
+- `_install_empty_discovery` 22-36
+  - `scan` 30-34
+- cls `_FakeText` 39-62
+  - `__init__` 40-41
+  - `winfo_exists` 43-44
+  - `yview` 46-47
+  - `yview_moveto` 49-50
+  - `config` 52-53
+  - `delete` 55-56
+  - `insert` 58-59
+  - `index` 61-62
+- cls `_FakeLogger` 65-78
+  - `__init__` 66-69
+  - `warning` 71-72
+  - `exception` 74-75
+  - `info` 77-78
+- cls `_FakeLabel` 81-86
+  - `__init__` 82-83
+  - `config` 85-86
+- cls `TestBugfixW2BMTLConcurrencyDrawer(unittest.TestCase)` 89-533
+  - `_make_doc` 92-97
+  - `_make_refresh_app` 99-117
+  - `test_01_refresh_view_can_preserve_scratchpad_and_default_stays_compatible` 119-126
+  - `test_02_background_all_script_completion_does_not_reload_selected_scratchpad` 128-176
+  - `test_03_non_xuat_drawer_engine_forces_xuat_short_circuit_off` 178-204
+  - `test_03b_explicit_xuat_cache_card_keeps_xuat_lookup_enabled` 206-231
+  - `test_04_non_xuat_all_script_box_forces_xuat_short_circuit_off` 233-261
+  - `test_05_translate_all_uses_explicit_engine_and_does_not_xuat_short_circuit` 263-311
+    - `fake_async` 296-300
+  - `test_06_llm_null_content_is_treated_as_empty_translation` 313-328
+    - cls `_Response` 314-322
+      - `__enter__` 315-316
+      - `__exit__` 318-319
+      - `read` 321-322
+  - `test_07_xuat_cache_connection_test_accepts_the_loaded_dictionary` 330-342
+  - `test_08_cancel_resets_translating_statuses_and_refreshes_active_view` 344-370
+  - `test_09_box0_f8_guard_does_not_dispatch_box1_translation` 372-397
+  - `test_10_ast_injection_failure_is_logged_and_queue_draining_continues` 399-451
+    - `fail_first_injection` 438-442
+  - `test_11_batch_worker_exception_posts_error_instead_of_disappearing` 453-498
+  - `test_12_per_engine_refresh_isolation_and_header_pack_order` 500-533
+
+## `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py` (514L) `[valid]`
+> Headless regression tests for the MOD-12 MtlDrawerMixin extraction.
+- `_get_method` 95-100
+- `_call_name` 103-108
+- `_resolver_map` 111-120
+- `_callable_names` 123-127
+- cls `TestMod12UIMixinsMtlDrawerExtract(unittest.TestCase)` 130-510
+  - `test_01_standalone_imports_do_not_import_misora` 131-147
+  - `test_02_misora_mro_and_mtl_drawer_hygiene` 149-314
+    - `inspect_scope` 304-311
+  - `test_03_legacy_seam_and_behavioral_interception` 316-453
+    - cls `FakeConfig` 398-401
+      - `__init__` 399-401
+    - cls `FakeMTLConfig` 403-406
+      - `from_dict` 404-406
+    - `translate_spy` 428-429
+  - `test_04_tk_vars_and_teardown_parity` 455-493
+  - `test_05_symbol_indexer_includes_mtl_drawer_mixin` 495-510
+- consts: `REPO_ROOT`, `MTL_DRAWER_METHODS`, `MTL_DRAWER_CONSTANTS`, `EXCLUDED_KERNEL_METHODS`, `MIXINS`
+
+## `tests/test_pa02a_headless_contract.py` (605L) `[valid]`
+> Headless PA-02a snapshot, boot, logger console and static-contract tests.
+- `_box` 25-29
+- cls `_FakeLogger` 32-50
+  - `__init__` 33-38
+  - `get_history` 40-41
+  - `drain_ui_entries` 43-47
+  - `close` 49-50
+- cls `_FakeApp` 53-72
+  - `__init__` 54-57
+  - `after` 59-63
+  - `after_cancel` 65-67
+  - `run_next` 69-72
+- cls `_FakeView` 75-91
+  - `__init__` 76-79
+  - `pack` 81-82
+  - `set_entries` 84-85
+  - `set_paused` 87-88
+  - `destroy` 90-91
+- cls `_FakeWindow` 94-118
+  - `__init__` 95-97
+  - `title` 99-100
+  - `geometry` 102-103
+  - `protocol` 105-106
+  - `winfo_exists` 108-109
+  - `lift` 111-112
+  - `focus_set` 114-115
+  - `destroy` 117-118
+- cls `TestPA02aRawTextSnapshot(unittest.TestCase)` 121-235
+  - `test_capture_is_frozen_and_contains_no_runtime_uid` 122-129
+  - `test_unique_remap_survives_reorder_and_insert` 131-137
+  - `test_structural_identity_remaps_unique_text_changes_but_not_duplicates` 139-144
+  - `test_unmatched_and_identical_ambiguous_duplicates_fail_closed` 146-150
+  - `test_same_speaker_duplicate_identity_uses_direct_mapping_without_structure_change` 152-167
+  - `test_structural_duplicate_ambiguity_still_fails_closed_after_exact_elimination` 169-185
+  - `test_structural_change_locks_exact_candidates_before_modified_boxes` 187-199
+  - `test_restore_snapshot_restores_actor_text_and_preserves_structure` 201-214
+  - `test_restore_segment_mismatch_is_rejected` 216-220
+  - `test_transform_hook_and_failure_fallback` 222-235
+- cls `TestPA02aBootGuardAndLogger(unittest.TestCase)` 238-294
+  - `test_console_flag_and_null_streams` 239-271
+  - `test_early_crash_writes_pre_tk_log` 273-280
+  - `test_clear_log_file_never_raises_with_null_stderr` 282-294
+- cls `TestPA02aDebugConsoleController(unittest.TestCase)` 297-371
+  - `_entry` 298-299
+  - `test_seed_dedupes_history_and_queue_and_uses_one_poller` 301-316
+  - `test_fanout_pause_resume_filter_clear_and_logger_history_survives` 318-347
+  - `test_popout_redock_never_closes_shared_logger_or_poller` 349-371
+- cls `_FakeUndoJournal` 374-379
+  - `__init__` 375-376
+  - `record` 378-379
+- cls `_FakeDockFrame` 382-393
+  - `__init__` 383-384
+  - `pack` 386-387
+  - `pack_forget` 389-390
+  - `winfo_manager` 392-393
+- cls `_FakeDockButton` 396-401
+  - `__init__` 397-398
+  - `configure` 400-401
+- cls `_FakePanedWindow` 404-413
+  - `__init__` 405-407
+  - `paneconfigure` 409-410
+  - `forget` 412-413
+- cls `TestPA02aRestoreLifecycle(unittest.TestCase)` 416-517
+  - `test_open_cache_capture_reload_and_close_lifecycle_contract` 417-434
+  - `test_restore_records_one_delta_preserves_lock_and_can_undo` 436-504
+    - `_resync` 469-473
+  - `test_restore_is_disabled_for_box_zero_meta` 506-517
+- cls `TestPA02aBottomDockCollapse(unittest.TestCase)` 520-560
+  - `test_collapse_keeps_toggle_reachable_and_tab_click_reopens` 521-560
+- cls `TestPA02aStaticContracts(unittest.TestCase)` 563-601
+  - `test_scope_version_launcher_and_ci_locks` 564-578
+  - `test_no_module_scope_import_misora_in_new_modules` 580-594
+  - `test_pa02b_implementation_files_follow_the_separate_governance_gate` 596-601
+
+## `tests/test_pa02b_headless_contract.py` (572L) `[valid]`
+> PA-02b static/headless integration contracts for Dual View and centralized Op...
+- `_source` 22-23
+- `_class` 26-27
+- `_method` 30-32
+- `_has_module_scope_misora_import` 35-41
+- cls `TestPA02BHeadlessContract(unittest.TestCase)` 44-568
+  - `test_dual_visibility_narrow_collapse_and_raw_text_deduplication` 45-121
+    - cls `Button` 50-55
+      - `__init__` 51-52
+      - `configure` 54-55
+    - cls `TabButton` 88-101
+      - `winfo_exists` 89-90
+      - `winfo_manager` 92-93
+      - `pack_forget` 95-97
+      - `pack` 99-101
+  - `test_dialogue_dual_reuses_canonical_snapshot_restore_and_editor_host` 123-233
+  - `test_all_script_dual_extends_the_bounded_recycled_pool_only` 235-268
+  - `test_full_theme_preset_switch_applies_non_swatch_palette_keys` 270-319
+    - cls `FakeVar` 273-281
+      - `__init__` 274-275
+      - `get` 277-278
+      - `set` 280-281
+  - `test_options_modal_has_five_categories_and_tears_down_traces` 321-371
+  - `test_customize_drawer_retirement_compatibility_redirect_and_menu_routes` 373-404
+  - `test_tooltip_teardown_breaks_widget_backlinks_and_event_bindings` 406-432
+    - cls `FakeWidget` 407-419
+      - `__init__` 408-411
+      - `bind` 413-416
+      - `unbind` 418-419
+  - `test_new_modules_and_modified_mixins_have_no_module_scope_misora_import` 434-453
+  - `test_bottom_dock_right_bar_visibility_and_packing_order_matrix` 455-507
+    - cls `FakeBarWidget` 460-478
+      - `__init__` 461-463
+      - `winfo_exists` 465-466
+      - `winfo_manager` 468-469
+      - `pack_forget` 471-472
+      - `pack` 474-478
+  - `test_box0_meta_header_widget_tags_and_theme_wcag_colors` 509-568
+    - cls `FakeMetaText` 513-541
+      - `__init__` 514-517
+      - `winfo_exists` 519-520
+      - `winfo_width` 522-523
+      - `cget` 525-526
+      - `configure` 528-529
+      - `tag_configure` 531-532
+      - `delete` 534-535
+      - `insert` 537-538
+      - `get` 540-541
+- consts: `ROOT`
+
+## `tests/test_pa04_headless_contract.py` (516L) `[valid]`
+> Headless PA-04 contract tests: pure-Python continuation box, hazards, undo/re...
+- `_read` 37-38
+- cls `TestPA04ContinuationBoxCore(unittest.TestCase)` 41-357
+  - `test_01_strict_source_anchoring_before_staging_control_flow_and_next_voice` 42-103
+  - `test_02_narration_multiseg_voice_firewall_and_blank_speaker_print_extra_args` 105-151
+  - `test_03_def01_roundtrip_tombstones_unrelated_breakers_and_trailing_end125` 153-223
+  - `test_04_guard_rejections_and_hazard_scanner` 225-281
+  - `test_05_byte_exact_insert_undo_redo_and_raw_text_snapshot_fail_closed` 283-357
+- cls `TestPA04HostGuardsAndStaticContracts(unittest.TestCase)` 360-512
+  - `test_06_headless_host_guards_batch_hazards_drift_and_flush` 361-429
+    - `_make_stub` 370-398
+    - `_fake_modal_cancel` 409-411
+    - `_fake_modal_with_drift` 422-424
+  - `test_07_wcag_palette_imports_version_ci_governance_and_legacy_assets` 431-512
+- consts: `REPO_ROOT`
+
+## `tests/test_phase2_required.py` (537L) `[valid]`
+> tests/test_phase2_required.py – Required tests from Phase 2 spec.
+- `_has_bundle` 44-45
+- cls `TestPhase2Required(unittest.TestCase)` 48-435
+  - `setUp` 51-67
+  - `tearDown` 69-80
+  - `test_28_box_copy_paste_insert_produces_new_boxes_and_speakers` 85-118
+  - `test_29_meta_payload_routes_to_box0` 123-144
+  - `test_30_ctrl_z_undoes_whole_multi_box_insert` 149-170
+  - `test_31_ctrl_h_does_not_mutate_dialogue_buffer` 175-195
+  - `test_32_ctrl_t_does_not_mutate_dialogue_buffer` 200-222
+  - `test_33_box0_save_leaves_dialogue_byte_identical` 227-253
+  - `test_34_undo_to_saved_revision_clears_dirty` 258-312
+  - `test_35_stale_internal_box_snapshot_discarded` 317-351
+  - `test_36_shortcut_wrap_persists_and_undos` 356-392
+  - `test_37_size_insertion_persists_and_undos` 397-435
+- cls `TestPhase2RequiredNoFixture(unittest.TestCase)` 438-533
+  - `setUp` 441-455
+  - `tearDown` 457-468
+  - `test_38_on_box_copy_emits_csif` 470-486
+  - `test_39_revision_dirty_tracking` 488-515
+  - `test_40_safe_clipboard_retry_on_tclerror` 517-533
+    - `mock_clipboard_get` 522-526
+- consts: `TESTS_DIR`, `MISORA_DIR`, `BUNDLE`
+
+## `tests/test_stab_w1_09_jpkey_provenance_xuat_clear.py` (568L) `[valid]`
+- cls `_DummyVar` 13-21
+  - `__init__` 14-15
+  - `get` 17-18
+  - `set` 20-21
+- cls `_DummyLabel` 24-38
+  - `__init__` 25-26
+  - `winfo_exists` 28-29
+  - `cget` 31-34
+  - `config` 36-38
+- cls `_DummyText` 41-58
+  - `__init__` 42-43
+  - `winfo_exists` 45-46
+  - `get` 48-49
+  - `cget` 51-52
+  - `tag_ranges` 54-55
+  - `index` 57-58
+- cls `_DummyLogger` 61-77
+  - `__init__` 62-65
+  - `info` 67-68
+  - `warning` 70-71
+  - `error` 73-74
+  - `exception` 76-77
+- cls `TestStabW109JpKeyProvenanceXuatClear(unittest.TestCase)` 80-568
+  - `setUp` 83-85
+  - `tearDown` 87-88
+  - `_make_app` 90-149
+  - `_write_v2` 151-155
+  - `test_01_internal_copy_paste_insert_provenance_and_caret_modified_uids` 157-205
+  - `test_02_multicycle_cut_undo_redo_undo_provenance_and_unregister` 207-244
+  - `test_03_antipoisoning_external_clipboard_cache_hit_and_empty_save` 246-284
+  - `test_04_paste_replace_provenance_unregister_and_rollback_safety` 286-351
+    - `_boom` 339-343
+  - `test_05_raw_v2_structural_signature_remap_and_s19_compat` 353-446
+  - `test_06_unregister_hygiene_all_paths` 448-504
+  - `test_07_map060_deduped_ineligible_notice_and_box0_guard` 506-568
+
+## `tests/test_stab_w1_10_batch_rawbytes_mock_deepcopy.py` (602L) `[valid]`
+> STAB-W1-10 Regression Suite — Zero Tk Roots / Zero GDI Handles
+- cls `_FakeLogger` 40-49
+  - `__init__` 41-43
+  - `warning` 45-46
+  - `exception` 48-49
+- cls `_FakeProgress` 52-60
+  - `__init__` 53-54
+  - `config` 56-57
+  - `__getitem__` 59-60
+- cls `TestStabW110BatchRawbytesMockDeepcopy(unittest.TestCase)` 63-598
+  - `setUp` 66-67
+  - `tearDown` 69-70
+  - `_make_doc` 72-83
+  - `_make_batch_app_and_dialog` 85-181
+    - `_find_open_doc_key` 114-119
+    - `_flush_qe` 121-123
+    - `_mark_dirty` 125-131
+    - `_dirty_changed` 133-138
+    - `_update_views` 140-141
+    - `_show_toast` 143-144
+  - `test_01_map017_batch_doc_switch_partial_bounce_and_destroy` 186-332
+    - `spy_end` 197-199
+    - cls `_InlineThread` 201-206
+      - `__init__` 202-203
+      - `start` 205-206
+  - `test_02_map017_uid_resolution_live_speaker_multiseg_and_rollback` 337-417
+    - cls `_InlineThread` 347-352
+      - `__init__` 348-349
+      - `start` 351-352
+    - `flaky_record` 371-374
+  - `test_03_map021_get_raw_bytes_and_save_bundle_fail_closed` 422-521
+    - cls `_RaisingGetter` 424-429
+      - `get_raw_data` 428-429
+    - cls `_MockAsset` 457-470
+      - `__init__` 458-467
+      - `read` 469-470
+  - `test_04_map027_no_mock_branch_in_text_encoding_and_write_bytes_failure` 526-553
+  - `test_05_map035_box_deepcopy_isolation_guard` 558-598
+- consts: `_REPO`
+
+## `tests/test_stab_w2_03_t08b1_narrow_reachability.py` (556L) `[valid]`
+> tests/test_stab_w2_03_t08b1_narrow_reachability.py
+- cls `TestStabW203T08b1NarrowReachability(unittest.TestCase)` 41-552
+  - `setUpClass` 50-81
+  - `tearDownClass` 83-112
+  - `_sample_doc` 114-121
+  - `setUp` 123-154
+  - `tearDown` 156-164
+  - `_assert_widget_reachable` 166-178
+  - `test_01_minsize_honors_hpaned_floor_and_allows_snap_widths` 180-197
+  - `test_02_snap_half_946x720_status_bar_and_progress_bar_reachability` 199-217
+  - `test_03_narrow_768x720_critical_actions_reachability` 219-233
+  - `test_04_pa01_snap_rails_centered_navigation_and_adaptive_controls` 235-394
+  - `test_05_wide_1280x820_visual_order_preserved` 396-409
+  - `test_06_map045_withdrawn_select_box_and_ruler_disposition` 411-452
+    - `_owner` 442-444
+  - `test_07_w202_sanitize_geometry_snap_half_interop` 454-463
+  - `test_08_right_rail_wide_close_reopen_symmetry_and_narrow_auto_collapse` 465-552
+- consts: `REPO_ROOT`
+
+## `ui/dialogs/debug_console.py` (582L) `[valid]`
+> Dockable, single-consumer Debug Console with a detachable Toplevel.
+- `filter_log_entries` 16-32
+- `_entry_key` 35-41
+- cls `DebugConsoleController` 44-268
+  - `__init__` 47-62
+  - `attach` 64-72
+  - `detach` 74-78
+  - `_schedule` 80-86
+  - `start` 88-103
+  - `_poll` 105-117
+  - `_append` 119-123
+  - `_broadcast` 125-133
+  - `set_paused` 135-150
+  - `toggle_pause` 152-153
+  - `clear_display` 155-159
+  - `open_popout` 161-202
+  - `close_popout` 204-216
+  - `open_log` 218-230
+  - `apply_theme` 232-248
+  - `shutdown` 250-268
+- cls `DebugConsoleView(tk.Frame)` 276-579
+  - `__init__` 279-290
+  - `_attach_tooltip` 292-298
+  - `_build` 300-378
+  - `_apply_level_button_styles` 380-404
+  - `_set_level` 406-410
+  - `apply_theme` 412-468
+  - `set_entries` 470-472
+  - `set_paused` 474-478
+  - `_render` 480-507
+  - `_toggle_pause` 509-511
+  - `_clear` 513-515
+  - `_copy` 517-526
+  - `_open_log` 528-530
+  - `_pop_out` 532-534
+  - `_re_dock` 536-538
+  - `_on_destroy` 540-579
+- consts: `__all__`
+
+- Collapsed 3 empty `__init__.py` file(s) (`[no_declarations]`).
+
+## Budget-skipped (`[budget_skipped]`)
+- `.github/scripts/build_gemini_index.py` (189L) `[budget_skipped]`
+- `assets/__init__.py` (28L) `[budget_skipped]`
+- `assets/icon.py` (249L) `[budget_skipped]`
+- `assets/preview_frames.py` (392L) `[budget_skipped]`
+- `assets/splash.py` (249L) `[budget_skipped]`
+- `core/__init__.py` (146L) `[budget_skipped]`
+- `core/ai_prompt_presets.py` (330L) `[budget_skipped]`
+- `core/boot_guard.py` (145L) `[budget_skipped]`
+- `core/continuation_box.py` (227L) `[budget_skipped]`
+- `core/font_manager.py` (241L) `[budget_skipped]`
+- `core/glossary_v4/__init__.py` (21L) `[budget_skipped]`
+- `core/glossary_v4/catalog.py` (176L) `[budget_skipped]`
+- `core/glossary_v4/desktop.py` (407L) `[budget_skipped]`
+- `core/glossary_v4/desktop_story.py` (150L) `[budget_skipped]`
+- `core/glossary_v4/unit_name_composer.py` (61L) `[budget_skipped]`
+- `core/glossary_v4/units.py` (277L) `[budget_skipped]`
+- `core/glossary_v4/validation.py` (370L) `[budget_skipped]`
+- `core/glossary_v4/worker.py` (250L) `[budget_skipped]`
+- `core/logger.py` (293L) `[budget_skipped]`
+- `core/mecab/__init__.py` (47L) `[budget_skipped]`
+- `core/mecab/config.py` (172L) `[budget_skipped]`
+- `core/mecab/python_backend.py` (125L) `[budget_skipped]`
+- `core/monobehaviour_io.py` (457L) `[budget_skipped]`
+- `core/mtl_plugins/__init__.py` (203L) `[budget_skipped]`
+- `core/mtl_plugins/atlas_plugin.py` (133L) `[budget_skipped]`
+- `core/mtl_plugins/atlas_worker.py` (299L) `[budget_skipped]`
+- `core/mtl_plugins/custom_http_plugin.py` (89L) `[budget_skipped]`
+- `core/mtl_plugins/http_transport.py` (273L) `[budget_skipped]`
+- `core/mtl_plugins/sugoi_plugin.py` (224L) `[budget_skipped]`
+- `core/ngui_tags.py` (161L) `[budget_skipped]`
+- `core/raw_text_snapshot.py` (351L) `[budget_skipped]`
+- `core/security.py` (140L) `[budget_skipped]`
+- `core/story_apply.py` (85L) `[budget_skipped]`
+- `core/story_bundle.py` (208L) `[budget_skipped]`
+- `core/story_files.py` (314L) `[budget_skipped]`
+- `core/story_packet.py` (135L) `[budget_skipped]`
+- `core/story_worker.py` (132L) `[budget_skipped]`
+- `core/subtitle_codec.py` (370L) `[budget_skipped]`
+- `core/subtitle_io.py` (300L) `[budget_skipped]`
+- `core/subtitle_scripts.py` (203L) `[budget_skipped]`
+- `core/subtitle_session.py` (112L) `[budget_skipped]`
+- `core/text_encoding.py` (227L) `[budget_skipped]`
+- `core/undo_journal.py` (473L) `[budget_skipped]`
+- `core/word_wrap.py` (394L) `[budget_skipped]`
+- `core/workspace.py` (301L) `[budget_skipped]`
+- `tests/test_bugfix_w1a_core_data_safety.py` (213L) `[budget_skipped]`
+- `tests/test_bugfix_w1b_replace_undo_save_kernel.py` (445L) `[budget_skipped]`
+- `tests/test_bugfix_w3a_ui_shell_codec.py` (353L) `[budget_skipped]`
+- `tests/test_bugfix_w3b_audit_hardening.py` (273L) `[budget_skipped]`
+- `tests/test_glossary_desktop.py` (99L) `[budget_skipped]`
+- `tests/test_glossary_desktop_preferences.py` (62L) `[budget_skipped]`
+- `tests/test_glossary_v4_core.py` (136L) `[budget_skipped]`
+- `tests/test_lipsync_editor_integration.py` (136L) `[budget_skipped]`
+- `tests/test_lipsync_others_io.py` (382L) `[budget_skipped]`
+- `tests/test_misora_core.py` (489L) `[budget_skipped]`
+- `tests/test_mod_01_ui_foundation_extract.py` (114L) `[budget_skipped]`
+- `tests/test_mod_02_ui_widgets_extract.py` (91L) `[budget_skipped]`
+- `tests/test_mod_03_ui_dialogs_common_extract.py` (80L) `[budget_skipped]`
+- `tests/test_mod_04_ui_dialogs_mtl_extract.py` (107L) `[budget_skipped]`
+- `tests/test_mod_05_ui_dialogs_xuat_extract.py` (124L) `[budget_skipped]`
+- `tests/test_mod_06_ui_mixins_chrome_extract.py` (259L) `[budget_skipped]`
+- `tests/test_mod_07_ui_mixins_panels_extract.py` (298L) `[budget_skipped]`
+- `tests/test_mod_08_ui_mixins_side_drawer_extract.py` (349L) `[budget_skipped]`
+- `tests/test_mod_09_ui_mixins_speaker_autocomplete_extract.py` (320L) `[budget_skipped]`
+- `tests/test_mod_10_ui_mixins_all_script_view_extract.py` (240L) `[budget_skipped]`
+- `tests/test_mod_11_ui_mixins_shell_integration_extract.py` (371L) `[budget_skipped]`
+- `tests/test_mod_13_ui_mixins_search_replace_extract.py` (427L) `[budget_skipped]`
+- `tests/test_p3_s02_hygiene.py` (181L) `[budget_skipped]`
+- `tests/test_p3_s03_binary_v2.py` (309L) `[budget_skipped]`
+- `tests/test_p3_s04_ast_mutations.py` (365L) `[budget_skipped]`
+- `tests/test_p3_s05_treeview_csif.py` (299L) `[budget_skipped]`
+- `tests/test_p3_s06_doc_state_save.py` (338L) `[budget_skipped]`
+- `tests/test_p3_s07_undo_locks_raw.py` (321L) `[budget_skipped]`
+- `tests/test_p3_s08_search_roots_focus.py` (405L) `[budget_skipped]`
+- `tests/test_p3_s09_replace_all_backups.py` (509L) `[budget_skipped]`
+- `tests/test_p3_s10_xuat_integrity.py` (361L) `[budget_skipped]`
+- `tests/test_p3_s11_mtl_threading.py` (509L) `[budget_skipped]`
+- `tests/test_p3_s12_lifecycle_security.py` (435L) `[budget_skipped]`
+- `tests/test_p3_s13_ribbon_shortcuts.py` (349L) `[budget_skipped]`
+- `tests/test_p3_s14_toolbar_search_ui.py` (343L) `[budget_skipped]`
+- `tests/test_p3_s15_selection_drawer_open.py` (425L) `[budget_skipped]`
+- `tests/test_p3_s16_misora_workspace.py` (312L) `[budget_skipped]`
+- `tests/test_p3_s17_pixel_rulers.py` (161L) `[budget_skipped]`
+- `tests/test_p3_s18_game_preview.py` (206L) `[budget_skipped]`
+- `tests/test_p3_s19_raw_commands_edit.py` (216L) `[budget_skipped]`
+- `tests/test_p3_s20_mtl_drawer_dialogue.py` (264L) `[budget_skipped]`
+- `tests/test_p3_s21_mtl_drawer_all_script.py` (241L) `[budget_skipped]`
+- `tests/test_p3_s22_import_xuat.py` (376L) `[budget_skipped]`
+- `tests/test_p3_s23_dead_code_cleanup.py` (152L) `[budget_skipped]`
+- `tests/test_pa01_layout_contract.py` (263L) `[budget_skipped]`
+- `tests/test_pa01_layout_helpers.py` (474L) `[budget_skipped]`
+- `tests/test_pa02a_live_tk.py` (281L) `[budget_skipped]`
+- `tests/test_pa03_headless_contract.py` (448L) `[budget_skipped]`
+- `tests/test_pa03_live_tk.py` (396L) `[budget_skipped]`
+- `tests/test_pa04_live_tk.py` (367L) `[budget_skipped]`
+- `tests/test_pa05a_live_tk.py` (430L) `[budget_skipped]`
+- `tests/test_phase1_manual_verification.py` (381L) `[budget_skipped]`
+- `tests/test_phase3_performance_config.py` (139L) `[budget_skipped]`
+- `tests/test_phase4_import_export_preview.py` (306L) `[budget_skipped]`
+- `tests/test_phase5_mtl_security_preview.py` (297L) `[budget_skipped]`
+- `tests/test_s1_open_file_safety.py` (290L) `[budget_skipped]`
+- `tests/test_s3_document_close.py` (298L) `[budget_skipped]`
+- `tests/test_s4_view_model_sync.py` (478L) `[budget_skipped]`
+- `tests/test_s5_bulk_replace_safety.py` (338L) `[budget_skipped]`
+- `tests/test_s6_threading_decoupling.py` (340L) `[budget_skipped]`
+- `tests/test_s7_undo_speaker_safety.py` (349L) `[budget_skipped]`
+- `tests/test_s8a_dialog_grab_safety.py` (294L) `[budget_skipped]`
+- `tests/test_s8b1_notification_manager.py` (220L) `[budget_skipped]`
+- `tests/test_s8b2_memory_guards.py` (250L) `[budget_skipped]`
+- `tests/test_s8b3_encoding_detection.py` (250L) `[budget_skipped]`
+- `tests/test_s8b4_ui_polishing.py` (268L) `[budget_skipped]`
+- `tests/test_s9a_search_unicode.py` (135L) `[budget_skipped]`
+- `tests/test_s9b_replace_all_bundle_safety.py` (200L) `[budget_skipped]`
+- `tests/test_s9c_workspace_safety.py` (174L) `[budget_skipped]`
+- `tests/test_script_codec.py` (193L) `[budget_skipped]`
+- `tests/test_stab_w0_02_teardown_lifecycle.py` (318L) `[budget_skipped]`
+- `tests/test_stab_w0_03_timer_dialog_hygiene.py` (428L) `[budget_skipped]`
+- `tests/test_stab_w1_04_v2_empty_and_inject_contract.py` (304L) `[budget_skipped]`
+- `tests/test_stab_w1_05_ast_voice_span.py` (323L) `[budget_skipped]`
+- `tests/test_stab_w1_06_xuat_mixed_eol_safety.py` (427L) `[budget_skipped]`
+- `tests/test_stab_w1_07_xuat_norm_escape_index.py` (329L) `[budget_skipped]`
+- `tests/test_stab_w2_01_t03_all_script_highlight.py` (363L) `[budget_skipped]`
+- `tests/test_stab_w2_02_t08a_geometry_win64.py` (369L) `[budget_skipped]`
+- `tests/test_stab_w2_04_t15_cross_file_clipboard_meta.py` (366L) `[budget_skipped]`
+- `tests/test_story_workflow_headless_contract.py` (403L) `[budget_skipped]`
+- `tests/test_sub01_subtitle_io_and_search.py` (246L) `[budget_skipped]`
+- `tests/test_sub01_subtitle_model_and_codecs.py` (311L) `[budget_skipped]`
+- `tests/test_sub02_subtitle_workspace_ui.py` (144L) `[budget_skipped]`
+- `tests/test_t01_empty_state_overlay.py` (235L) `[budget_skipped]`
+- `tests/test_t02_next_tooltip.py` (90L) `[budget_skipped]`
+- `tests/test_t04_overflow_line4_numerator.py` (240L) `[budget_skipped]`
+- `tests/test_t08a_tooltip_clamping.py` (247L) `[budget_skipped]`
+- `tests/test_v15_s01_stability_remediation.py` (509L) `[budget_skipped]`
+- `tests/test_v15_s02_fonts_ruler_metrics.py` (268L) `[budget_skipped]`
+- `tests/test_v15_s03_all_script_preview_paste.py` (434L) `[budget_skipped]`
+- `tests/test_v15_s05_speaker_console_about.py` (410L) `[budget_skipped]`
+- `tests/test_v15_s06_tools_word_wrap.py` (419L) `[budget_skipped]`
+- `tests/test_v15_s08_release_gate_stress.py` (488L) `[budget_skipped]`
+- `tools/generate_pa01_icons.py` (468L) `[budget_skipped]`
+- `tools/generate_pa03_icons.py` (280L) `[budget_skipped]`
+- `tools/generate_symbol_index.py` (246L) `[budget_skipped]`
+- `ui/dialogs/__init__.py` (37L) `[budget_skipped]`
+- `ui/dialogs/continuation_warning.py` (435L) `[budget_skipped]`
+- `ui/dialogs/glossary_preview.py` (417L) `[budget_skipped]`
+- `ui/geometry.py` (200L) `[budget_skipped]`
+- `ui/legacy_seam.py` (57L) `[budget_skipped]`
+- `ui/mixins/__init__.py` (27L) `[budget_skipped]`
+- `ui/mixins/side_drawer.py` (452L) `[budget_skipped]`
+- `ui/mixins/speaker_autocomplete.py` (433L) `[budget_skipped]`
+- `ui/ruby_layout.py` (222L) `[budget_skipped]`
+- `ui/ruby_view.py` (507L) `[budget_skipped]`
+- `ui/theme_utils.py` (160L) `[budget_skipped]`

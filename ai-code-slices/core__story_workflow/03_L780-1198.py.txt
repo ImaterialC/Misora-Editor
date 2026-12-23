@@ -1,0 +1,419 @@
+    def dispatch(self, record, glossary, no_db):
+        run = record["run"]
+        job = checked(self.jobs / run)
+        if job.exists() or any(v is not None for v in record["bindings"].values()):
+            raise ValueError(f"{run}: inconsistent queue, refusing to reconstruct")
+        db = self.paths.master_db or self.paths.cdn_root / "master_cdb_derived.db"
+        if not no_db and not db.is_file():
+            raise ValueError("configure --master-db or explicitly select --no-db")
+        resolution = units.resolve(None if no_db else db, glossary, no_db=no_db)
+        evidence = worker.read(checked(self.paths.attribution)) if self.paths.attribution else {}
+        bindings = {}
+        # The run record is the commit point. Never expose a partly written job.
+        with tempfile.TemporaryDirectory(dir=ensure_safe_directory(self.jobs)) as temp:
+            stage = Path(temp) / run
+            stage.mkdir()
+            for sid in record["bindings"]:
+                if self.manifest.get(sid) != record["manifest"][sid]:
+                    raise ValueError(f"{sid}: manifest changed before dispatch")
+                try:
+                    with opened(self.source(sid)) as loaded:
+                        binding, fields, state, packet = build(loaded, glossary, resolution, evidence.get(sid))
+                except (ValueError, StoryError, OSError) as exc:
+                    print(sid, "extraction hold", exc)
+                    bindings[sid] = {"hold": str(exc)}
+                    continue
+                binding["file"] = secrets.token_hex(12)
+                bindings[sid] = binding
+                worker.save(stage / f"{sid}.json", {"fields": fields})
+                write_bytes_atomic(stage / f"{sid}.state", state.encode(), overwrite=False)
+                worker.save(stage / f"{sid}.packet", packet)
+            stage.rename(job)
+        self.persist(record | {"phase": "sent", "glossary": glossary.digest,
+                               "mode": "no-db" if no_db else "db", "bindings": bindings})
+
+    def replay(self, run, sid, glossary):
+        binding = self.runs[run]["bindings"][sid]
+        job = self.jobs / run
+        try:
+            fields = worker.read(checked(job / f"{sid}.json"))["fields"]
+            packet = worker.read(checked(job / f"{sid}.packet"))
+            path = checked(job / f"{sid}.state")
+            if not path.is_file() or path.stat().st_size > MAX_STATE:
+                raise ValueError("invalid private state")
+            assignment = Assignment.from_state(glossary, path.read_bytes().decode(),
+                                               expected_digest=binding["state"])
+            agent = checked(self.exchange(run) / "packets" / self.result(run, sid).name)
+            if agent.exists() and worker.encode(worker.read(agent)) != worker.encode(packet):
+                raise ValueError("agent packet changed")
+            if (worker.digest(worker.encode(fields)) != binding["addresses"]
+                    or worker.digest(worker.encode(packet)) != binding["packet"]
+                    or assignment.payload().encode() != worker.encode(packet)
+                    or packet["lines"].keys() != sources(fields).keys()):
+                raise ValueError("packet or addresses changed")
+            return fields, packet, assignment
+        except (KeyError, TypeError, OSError, ValueError, StoryError) as exc:
+            raise ValueError(f"{run}/{sid}: cannot replay job: {exc}") from exc
+
+    def prepare(self, run, *, dispatch=False, no_db=False):
+        record = self.current(run)
+        if not record["active"]:
+            raise ValueError("cancelled queue")
+        glossary = load(self.glossary_path)
+        if dispatch and record["phase"] == "queued":
+            self.dispatch(record, glossary, no_db)
+            record = self.runs[run]
+        if record["phase"] != "sent" or record["glossary"] != glossary.digest:
+            raise ValueError(f"{run}: unsent job or glossary changed")
+        if record.get("mode") not in ("db", "no-db") or record["bindings"].keys() != record["manifest"].keys():
+            raise ValueError(f"{run}: incomplete job")
+        names = set()
+        # Validate every private file before publishing or installing anything.
+        for sid, binding in record["bindings"].items():
+            if not isinstance(binding, dict):
+                raise ValueError(f"{run}/{sid}: missing binding")
+            if "hold" not in binding:
+                self.replay(run, sid, glossary)
+                name = self.result(run, sid).name
+                if name in names:
+                    raise ValueError(f"{run}: repeated packet name")
+                names.add(name)
+        exchange = self.exchange(run)
+        if exchange.exists():
+            for item in exchange.iterdir():
+                if item.name == "PROMPT.txt" and checked(item).is_file():
+                    continue
+                if item.name not in ("packets", "results") or not checked(item).is_dir():
+                    raise ValueError(f"{run}: unexpected agent file")
+                for entry in item.iterdir():
+                    if entry.name not in names or not checked(entry).is_file():
+                        raise ValueError(f"{run}: unexpected {item.name} entry")
+        return glossary
+
+    def review(self, run, sid, glossary, answer):
+        fields, packet, assignment = self.replay(run, sid, glossary)
+        restored, flags = worker.audit(packet, answer, assignment, sources(fields))
+        return fields, restored, {"flags": flags, "gaps": list(assignment.gaps.items())}
+
+    def apply(self, run):
+        glossary = self.prepare(run)
+        record = self.runs[run]
+        wrap = story_apply.wrapper(self.wrap)
+        counts = Counter()
+        for sid, binding in record["bindings"].items():
+            if sid in self.installed:
+                counts["already installed"] += 1
+                continue
+            if "hold" in binding:
+                print(sid, "extraction hold", binding["hold"])
+                counts["held"] += 1
+                continue
+            try:
+                path = self.result(run, sid)
+                if not path.exists():
+                    counts["queued"] += 1
+                    continue
+                fields, restored, report = self.review(run, sid, glossary, worker.read(path))
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, "hold", exc)
+                counts["held"] += 1
+                continue
+            try:
+                if self.manifest.get(sid) != record["manifest"][sid]:
+                    raise ValueError("CDN manifest changed")
+                if any(report.values()):
+                    print(sid, "review", report)
+                worker.save(checked(self.jobs / run / f"{sid}.review.json"), report)
+
+                def occupied():
+                    installed, empty = _scan_redirected_resources(self.resources)
+                    return sid in installed or sid in empty
+
+                story_apply.install(sid, self.source(sid), self.output, binding, fields,
+                                    restored, wrap, self.receipt(run, sid), occupied)
+                counts["installed"] += 1
+            except Exception as exc:
+                counts["failed"] += 1
+                print(sid, exc)
+        print(run, dict(counts))
+        return 1 if counts["failed"] else 2 if counts["held"] or counts["queued"] else 0
+
+    def web(self):
+        if not self.paths.web_repo_dir:
+            raise ValueError("set story_workflow.web_repo_dir to a dedicated GitHub checkout")
+        repo, slug = _validate_web_repo(self.paths.web_repo_dir, self.paths.web_repo,
+                                       self.protected + ((self.root, "work_dir"), (_REPO_ROOT, "Misora")))
+        for args in ((), ("--push",)):
+            actual = _infer_web_repo(_git(repo, "remote", "get-url", *args, "origin").strip())
+            if not actual or slug.casefold() != actual.casefold():
+                raise ValueError("web repository mismatch")
+        _sync_web_repo(repo)
+        if _git(repo, "rev-parse", "HEAD") != _git(repo, "rev-parse", "origin/main"):
+            raise ValueError("unexpected local commits")
+        return repo, slug
+
+    def send(self, run, via, *, no_db=False):
+        glossary = self.prepare(run, dispatch=True, no_db=no_db)
+        record = self.runs[run]
+        files = {}
+        for sid, binding in record["bindings"].items():
+            if "hold" in binding or sid in self.installed:
+                continue
+            path = self.result(run, sid)
+            if path.exists():
+                try:
+                    self.review(run, sid, glossary, worker.read(path))
+                    continue
+                except (ValueError, OSError) as exc:
+                    print(sid, "requesting replacement", exc)
+            if (self.manifest.get(sid) != record["manifest"][sid]
+                    or worker.digest(self.source(sid).read_bytes()) != binding["sha"]):
+                raise ValueError(f"{run}/{sid}: source changed")
+            packet = worker.read(checked(self.jobs / run / f"{sid}.packet"))
+            if worker.digest(worker.encode(packet)) != binding["packet"]:
+                raise ValueError(f"{run}/{sid}: packet changed")
+            files[f"packets/{binding['file']}.json"] = worker.encode(packet)
+        if not files:
+            return self.apply(run)
+        prompt = PROMPT
+        if via == "agent":
+            dest = self.exchange(run)
+            ensure_safe_directory(dest / "results")
+            prompt += "Write results locally. Report readiness for the host to apply.\n"
+            # List only outstanding packets, even on a partial resend.
+            prompt += "Translate only these files:\n" + "\n".join(files) + "\n"
+            for name, data in files.items():
+                write_bytes_atomic(checked(dest / name), data)
+            write_bytes_atomic(checked(dest / "PROMPT.txt"), prompt.encode())
+            print("Agent handoff:", dest / "PROMPT.txt", "then story.bat apply --run", run)
+        elif via == "zip":
+            files["PROMPT.txt"] = (prompt + "Return a ZIP containing only results/*.json.\n").encode()
+            output = self.root / f"{run}-{secrets.token_hex(3)}.zip"
+            with zipfile.ZipFile(output, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, data in files.items():
+                    archive.writestr(name, data)
+            print(output)
+        else:
+            repo, slug = self.web()
+            prefix = f"{_WEB_PREFIX}/{run}/{secrets.token_hex(5)}"
+            files["PROMPT.txt"] = (prompt + f"Use {slug} main at {prefix}. Commit only results.\n").encode()
+            dest = checked(repo / prefix)
+            if dest.exists():
+                raise ValueError("web destination exists")
+            for name, data in files.items():
+                path = checked(dest / name)
+                ensure_safe_directory(path.parent)
+                write_bytes_atomic(path, data, overwrite=False)
+            _git(repo, "add", "--", prefix)
+            staged = set(_git(repo, "diff", "--cached", "--name-only").splitlines())
+            if staged != {prefix + "/" + name for name in files}:
+                raise ValueError("unexpected staged paths")
+            _git(repo, "commit", "-m", "Translate story " + run, "--", prefix)
+            _git(repo, "push", "origin", "HEAD:main", timeout=60)
+            record["exchange"] = prefix
+            worker.save(self.state / (run + ".json"), record)
+            print(f"https://github.com/{slug}/blob/main/{prefix}/PROMPT.txt")
+        return 0
+
+    def collect(self, run, archive):
+        glossary = self.prepare(run)
+        record = self.runs[run]
+        names = {b["file"] + ".json": sid for sid, b in record["bindings"].items() if "hold" not in b}
+        inputs = {}
+        if archive:
+            with zipfile.ZipFile(archive) as z:
+                if len(z.infolist()) > max(_MAX_ZIP_ENTRIES, len(names) + 1):
+                    raise ValueError("ZIP entry limit")
+                total = 0
+                for item in z.infolist():
+                    if item.filename == "results/" and item.is_dir():
+                        continue
+                    name = item.filename.removeprefix("results/")
+                    total += item.file_size
+                    if (item.filename != "results/" + name or name not in names or name in inputs
+                            or item.file_size > worker.LIMIT or total > 128 * 1024**2
+                            or stat.S_ISLNK(item.external_attr >> 16)):
+                        raise ValueError("invalid ZIP member")
+                    inputs[name] = z.read(item)
+        else:
+            prefix = record.get("exchange", "")
+            if not re.fullmatch(rf"{_WEB_PREFIX}/{run}/[a-f0-9]{{10}}", prefix):
+                raise ValueError("no web dispatch for run")
+            repo, _ = self.web()
+            folder = checked(repo / prefix / "results")
+            for item in folder.iterdir():
+                if item.name not in names or not checked(item).is_file() or item.stat().st_size > worker.LIMIT:
+                    raise ValueError("unexpected web result")
+                inputs[item.name] = item.read_bytes()
+        if not inputs:
+            raise ValueError("no responses")
+        failed = False
+        for name, data in inputs.items():
+            sid = names[name]
+            try:
+                answer = worker.decode(data)
+                self.review(run, sid, glossary, answer)
+                path = self.result(run, sid)
+                if path.exists():
+                    try:
+                        old = worker.read(path)
+                        self.review(run, sid, glossary, old)
+                    except ValueError:
+                        pass  # Only a held reply may be replaced.
+                    else:
+                        if old != answer:
+                            raise ValueError("existing completed answer")
+                        continue
+                ensure_safe_directory(path.parent)
+                worker.save(path, answer)
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, "hold", exc)
+                failed = True
+        return self.apply(run) or (2 if failed else 0)
+
+    def remove(self, run, action, yes):
+        record = self.runs[run]
+        if action != "undo":
+            self.current(run)
+        ids = record["bindings"]
+        if any(not re.fullmatch(_ID, sid) for sid in ids):
+            raise ValueError("invalid receipt address")
+        print(action, run, len(ids), "episodes", ", ".join(ids))
+        if not yes and input("Confirm [y/N] ").lower() != "y":
+            return 0
+        if action == "cancel":
+            record["active"] = False
+            worker.save(self.state / (run + ".json"), record)
+            return 0
+        failed = 0
+        for sid in ids:
+            try:
+                if action == "undo":
+                    receipt = self.receipt(run, sid)
+                    if receipt.exists():
+                        story_apply.undo(sid, self.output, receipt)
+                elif ids[sid] and "file" in ids[sid]:
+                    self.result(run, sid).unlink(missing_ok=True)
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, exc)
+                failed += 1
+        return int(bool(failed))
+
+
+def sum_counts(groups):
+    counts = Counter()
+    for (_, status), ids in groups.items():
+        counts[status] += len(ids)
+    return counts
+
+
+def choose(message, options):
+    for i, label in enumerate(options, 1):
+        print(i, label)
+    choice = input(message + " > ").strip()
+    if not choice:
+        return next(iter(options.values()))
+    if not choice.isdigit() or not 1 <= int(choice) <= len(options):
+        raise ValueError("invalid selection")
+    return list(options.values())[int(choice)-1]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Misora Story CLI v4")
+    parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
+                                                       "collect", "cancel", "clear", "config"])
+    parser.add_argument("--ids", help="comma-separated seven-digit story IDs")
+    parser.add_argument("--arc", help="status by four-digit prefix or all")
+    parser.add_argument("--via", choices=["agent", "web", "zip"])
+    parser.add_argument("--run")
+    parser.add_argument("--no-db", action="store_true", help="skip unit attribution on first dispatch")
+    parser.add_argument("--zip", type=Path)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--word-wrap", choices=["on", "off"])
+    for name in _WORKFLOW_PATH_KEYS:
+        parser.add_argument("--" + name.replace("_", "-"))
+    args = parser.parse_args(argv)
+    cfg = _resolve_config_path(args.config)
+    overrides = {k: getattr(args, k) for k in _WORKFLOW_PATH_KEYS if getattr(args, k)}
+    if args.output_subdir and args.output_subdir != DEFAULT_OUTPUT_SUBDIR:
+        raise ValueError("CLI v4 only installs in Auto/Misora")
+    if args.action == "config":
+        if args.word_wrap:
+            overrides["word_wrap"] = args.word_wrap == "on"
+        print(save_workflow_config(cfg, overrides))
+        return 0
+    raw = load_misora_config(cfg)
+    saved = normalize_workflow_config(raw.get("story_workflow"))
+    paths, _ = resolve_workflow_paths(saved, cli=overrides, raw_config=raw, repo_root=_REPO_ROOT)
+    for key, valid in (("cdn_root", _is_cdn_root), ("translation_root", _is_translation_root)):
+        path = getattr(paths, key)
+        if not path or not valid(path):
+            if args.action:
+                raise ValueError("configure " + key)
+            value = Path(input(key + " > ").strip().strip('"')).absolute()
+            if not valid(value):
+                raise ValueError("invalid " + key)
+            saved = save_workflow_config(cfg, {key: str(value)})
+            overrides[key] = str(value)
+    paths, _ = resolve_workflow_paths(saved, cli=overrides, raw_config=raw, repo_root=_REPO_ROOT)
+    lib = Library(paths, args.word_wrap == "on" if args.word_wrap else saved.get("word_wrap", False))
+    if args.run and args.action not in ("undo", "status"):
+        previous = lib.read_run(args.run)
+        if previous.get("version") != 4:
+            raise ValueError(LEGACY)
+    ensure_safe_directory(lib.state)
+    with lock(lib.state):
+        if args.action == "undo" and args.run:
+            lib.runs = {args.run: lib.read_run(args.run)}
+            return lib.remove(args.run, "undo", args.yes)
+        lib.scan()
+        lib.show("" if args.arc == "all" else args.arc)
+        action = args.action
+        if not action:
+            action = choose("Story", {"New project": "new", "Resume": "resume", "Delete": "delete",
+                                      "Install": "apply", "Browse": "browse", "Exit": "exit"})
+            if action == "delete":
+                action = choose("Delete", {"Queue": "cancel", "Local translations": "clear", "Undo install": "undo"})
+            if action == "browse":
+                lib.show(input("Arc prefix (blank for all) > ").strip())
+                return 0
+            if action == "new":
+                args.ids = input("Enter = all new | Advanced: IDs separated by commas > ").strip()
+            if action == "apply":
+                action = choose("Install", {"Local results": "apply", "Returned ZIP": "zip", "Web": "collect"})
+                if action == "zip":
+                    args.zip = Path(input("ZIP > ").strip().strip('"'))
+                    action = "collect"
+        if action == "status":
+            lib.snapshot()
+        if action in ("status", "exit"):
+            return 0
+        if action == "new":
+            run = lib.create(re.split(r"[,\s]+", args.ids.strip()) if args.ids else None)
+            if not run:
+                return 0
+        else:
+            run = args.run
+            if not run and not args.action:
+                eligible = {k: k for k in reversed(lib.runs)
+                            if action == "undo" or lib.runs[k].get("version") == 4}
+                if eligible:
+                    run = choose("Run", eligible)
+            if run not in lib.runs:
+                raise ValueError("select an existing --run")
+        if action in ("new", "resume"):
+            via = args.via or ("agent" if args.action else choose("Worker", {"Agent":"agent", "Web AI":"web", "ZIP":"zip"}))
+            return lib.send(run, via, no_db=args.no_db)
+        if action == "collect":
+            return lib.collect(run, args.zip)
+        if action == "apply":
+            return lib.apply(run)
+        return lib.remove(run, action, args.yes)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, sqlite3.Error, ValueError, KeyError, StoryError, zipfile.BadZipFile, EOFError) as error:
+        sys.exit(f"Story: {error}")
