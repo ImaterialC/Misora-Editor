@@ -1702,10 +1702,9 @@ class Test16ConfigCancellationTeardownAndGovernanceLocks(unittest.TestCase):
             for ln in ci.splitlines()
             if ln.strip().startswith("tests.test_")
         ]
-        self.assertEqual(len(ci_suites), 43)
+        self.assertEqual(len(ci_suites), 42)
         self.assertIn("tests.test_glossary_v3_headless_contract", ci_suites)
         self.assertIn("tests.test_glossary_v3_dynamic_prompt_contract", ci_suites)
-        self.assertIn("tests.test_story_batch_headless_contract", ci_suites)
 
 
 if __name__ == "__main__":
