@@ -220,7 +220,7 @@ class AIPromptPanel:
             "Copy full story CSIF script with active AI Prompt header (Ctrl+Shift+T)",
         )
 
-        # 2b. Compact Glossary v3 controls & explicit route actions (GLOSS-01)
+        # 2b. Compact Glossary v4 controls & explicit route actions
         self.glossary_frame = tk.Frame(self.frame, bg=t["bg_panel"])
         self.glossary_frame.pack(side="bottom", fill="x", padx=6, pady=(2, 2))
 
@@ -230,14 +230,14 @@ class AIPromptPanel:
         self._var_glossary_enabled = tk.BooleanVar(master=self.frame, value=False)
         self.chk_glossary_enable = ttk.Checkbutton(
             self.glossary_header_row,
-            text="Glossary v3",
+            text="Glossary v4",
             variable=self._var_glossary_enabled,
             command=self._on_glossary_toggle_clicked,
         )
         self.chk_glossary_enable.pack(side="left")
         self._track_tooltip(
             self.chk_glossary_enable,
-            "Toggle Canonical Glossary v3 plugin (configure path in Options -> MTL & XUAT Settings)",
+            "Enable masking and XU003 protection. Choose the v4 folder in Options → MTL & XUAT Settings.",
         )
 
         self.lbl_glossary_status = tk.Label(
@@ -265,7 +265,7 @@ class AIPromptPanel:
         self.btn_paste_glossary.grid(row=0, column=0, sticky="ew", padx=(0, 2))
         self._track_tooltip(
             self.btn_paste_glossary,
-            "Validate and apply a Glossary v3 response from clipboard",
+            "Validate and apply a Glossary v4 response from clipboard",
         )
 
         self.btn_paste_ordinary = ttk.Button(

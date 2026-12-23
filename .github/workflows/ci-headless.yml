@@ -157,9 +157,8 @@ jobs:
             tests.test_pa05a_headless_contract \
             tests.test_pa05b_headless_contract \
             tests.test_mecab_ruby_headless_contract \
-            tests.test_glossary_v3_dynamic_prompt_contract \
+            tests.test_glossary_desktop \
             tests.test_story_workflow_headless_contract \
-            tests.test_glossary_v3_headless_contract \
             tests.test_sub01_subtitle_model_and_codecs \
             tests.test_sub01_subtitle_io_and_search
 
@@ -173,3 +172,4 @@ jobs:
           assert not pyc_files, f"Found {len(pyc_files)} .pyc files: {pyc_files[:10]}"
           print("POST-RUN PASS: 0 .pyc files in checkout")
           PY
+

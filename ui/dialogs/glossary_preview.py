@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Glossary-specific response review & route selection dialogs for GLOSS-01.
+"""Glossary-specific response review & route selection dialogs for Glossary v4.
 
 Zero module-scope `import misora`; resolves legacy host symbols via `ui.legacy_seam`.
 """
@@ -11,7 +11,7 @@ from tkinter import ttk
 from typing import Any, Callable, Optional
 
 from assets.icon import THEME, apply_window_icon
-from core.glossary_plugin.session import ResponseVerificationResult
+from core.glossary_v4.desktop import ResponseVerificationResult
 from ui.dialogs.common import DIALOGUE_MAX_DIGITS, DIALOGUE_MAX_LINES, safe_grab_release
 from ui.legacy_seam import resolve_legacy_callable
 from ui.theme_utils import (
@@ -22,7 +22,7 @@ from ui.theme_utils import (
 
 
 class GlossaryResponsePreviewDialog(tk.Toplevel):
-    """Review dialog for verified Glossary v3 sparse responses (DL-04 / DL-07)."""
+    """Review dialog for verified Glossary v4 sparse responses (DL-04 / DL-07)."""
 
     def __init__(
         self,
@@ -95,7 +95,7 @@ class GlossaryResponsePreviewDialog(tk.Toplevel):
 
         tk.Label(
             hdr,
-            text=f"Glossary v3 Response Review — {self.source_label}",
+            text=f"Glossary v4 Response Review — {self.source_label}",
             font=("Segoe UI", 12, "bold"),
             bg=bg_panel,
             fg=accent,
@@ -235,8 +235,20 @@ class GlossaryResponsePreviewDialog(tk.Toplevel):
                 lines.append("REVIEW REQUIRED (Soft Flags):")
                 lines.extend(f"  - {s}" for s in v.soft_flags)
             if v.avoid_warnings:
-                lines.append("ADVISORY AVOID WARNINGS:")
+                lines.append("Glossary terms to review")
                 lines.extend(f"  - {w}" for w in v.avoid_warnings)
+            if gen is not None and v.ok:
+                lines.append(f"Glossary v4 snapshot {gen.digest[:12]} · Speaker labels are unverified. "
+                             "No voice guidance or speaker exemptions were used.")
+                for candidate in v.candidates:
+                    source = candidate.source
+                    target = gen.exported_targets[source.address]
+                    if target.unconfirmed:
+                        lines.append(f"Box #{source.address} · Context unconfirmed, left unmasked: "
+                                     + ", ".join(target.unconfirmed))
+                    if len(source.segments) > 1 and not candidate.is_noop:
+                        lines.append(f"Box #{source.address} · Translation goes in the first nonblank segment. "
+                                     "Internal pause placement may change.")
             if unrequested_count > 0 and v.ok:
                 lines.append(
                     f"Omitted targets: {unrequested_count} unrequested box(es) remain outstanding for later paste."
@@ -264,13 +276,13 @@ class GlossaryResponsePreviewDialog(tk.Toplevel):
                     st = "Pass (Advisory)"
                 else:
                     st = "Pass (Changed)"
-                cur_prev = " ".join(cand.original_clean_text.splitlines())[:80]
+                cur_prev = " ".join(cand.source.text.splitlines())[:80]
                 new_prev = " ↵ ".join(cand.wrapped_text.splitlines())[:80]
-                spk = "(narration)" if cand.normalized_header == "_" else cand.normalized_header
+                spk = cand.source.speaker or "(narration)"
                 self.tree.insert(
                     "",
                     "end",
-                    values=(f"Box {cand.sparse_address}", spk, st, cur_prev, new_prev),
+                    values=(f"Box {cand.source.address}", spk, st, cur_prev, new_prev),
                 )
 
         if self._btn_apply is not None:
@@ -325,7 +337,7 @@ def ask_glossary_or_ordinary_route(
 
     tk.Label(
         frm,
-        text="An active Glossary v3 export session exists, but the incoming text has no GLOSS-SESSION envelope.",
+        text="An active Glossary v4 export session exists, but the incoming text has no GLOSS-SESSION envelope.",
         font=("Segoe UI", 10, "bold"),
         bg=bg_panel,
         fg=accent,

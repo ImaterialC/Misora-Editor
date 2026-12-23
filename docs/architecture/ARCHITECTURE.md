@@ -108,3 +108,7 @@ The MOD sequence is complete and merged; PA-01, PA-02a, PA-02b, PA-03, PA-04 (`E
 ### SUB-02 movie subtitle workspace
 
 `ui/subtitle_editor.py` owns the mounted cue workspace, review dialogs and discovery tip. `core/subtitle_session.py` stages edits and replays journal deltas per movie. `core/subtitle_scripts.py` owns SRT, ASS/SSA, WebVTT and subtitle JSON interchange. The host owns document switching, persistence and save dispatch.
+
+### Desktop Glossary v4
+
+Desktop Glossary v4 uses core/glossary_v4/desktop.py for configuration, sessions and CSIF, and desktop_story.py for headless story staging and XU003 scans. MisoraApp owns clipboard, undo and persistence. UI dialogs present settings and review. The v3 modules are retired.
