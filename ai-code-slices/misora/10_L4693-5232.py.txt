@@ -1,0 +1,540 @@
+    def _flush_active_widget(self) -> bool:
+        """Explicitly resolve the active editor widget and commit any pending edits (S1/S3).
+
+        Returns True if flushed cleanly or no active widget, False on commit failure.
+        """
+        if getattr(self, "current_file_path", None) is None:
+            return True
+
+        if vars(self).get("subtitle_session"):
+            workspace = vars(self).get("_subtitle_workspace")
+            return workspace is None or workspace.flush_pending_edits()
+
+        self._flush_quick_edit_session()
+        widget = None
+        is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+        cards = getattr(self, "_card_widgets", {})
+
+        if is_cont:
+            if getattr(self, "current_doc", None) is None:
+                candidate = getattr(self, "txt_continuous", None)
+                if candidate is not None and candidate.winfo_exists():
+                    widget = candidate
+            # Technique A txt_all_script is read-only; still flush entry_speaker below if focused
+        else:
+            if getattr(self, "is_box0_active", False):
+                candidate = getattr(self, "txt_box0_summary", None)
+                if candidate is not None and candidate.winfo_exists() and self._widget_owner_matches("box0"):
+                    widget = candidate
+            else:
+                candidate = getattr(self, "txt_dialogue", None)
+                if candidate is not None and candidate.winfo_exists() and self._widget_owner_matches("dialogue"):
+                    widget = candidate
+
+        if widget is not None:
+            try:
+                self._commit_widget_edit(widget)
+            except Exception as e:
+                self.logger.exception("Failed to flush pending edit:", e)
+                messagebox.showerror("Edit Commit Error", f"Could not preserve the current edit:\n{e}")
+                return False
+
+        try:
+            focused = self.focus_get() if hasattr(self, "focus_get") else None
+            if focused == getattr(self, "entry_speaker", None) or self._is_widget_in_speaker_popup(focused):
+                self._close_speaker_autocomplete()
+                if self._widget_owner_matches("speaker"):
+                    self._commit_speaker_edit(source="flush")
+        except Exception:
+            pass
+        return True
+
+    @staticmethod
+    def _norm_meta_path_key(fp: Optional[Union[str, Path]]) -> str:
+        """Normalize file paths identically to ImportFromXUATDialog._norm_file_str."""
+        if not fp:
+            return ""
+        try:
+            return os.path.normcase(os.path.normpath(str(Path(fp).resolve())))
+        except Exception:
+            return os.path.normcase(os.path.abspath(str(fp)))
+
+    def _extract_or_compute_bundle_fingerprint(
+        self, doc: Any, file_path: Path
+    ) -> Optional[FileFingerprint]:
+        """Return stamped FileFingerprint from doc or safely compute from disk if available."""
+        stamped = getattr(doc, "_source_fingerprint", None)
+        if isinstance(stamped, FileFingerprint):
+            return stamped
+        try:
+            p = Path(file_path)
+            if p.is_file():
+                return compute_file_fingerprint(p)
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning(
+                    "File I/O",
+                    f"Could not compute bundle fingerprint for '{file_path}': {exc}",
+                )
+        return None
+
+    @staticmethod
+    def _is_lipsync_doc(doc: Any) -> bool:
+        """Return True when *doc* is a LipSyncOthersDocument (capability-based)."""
+        return doc is not None and (
+            isinstance(doc, LipSyncOthersDocument)
+            or getattr(doc, "doc_kind", "") == "lipsync_others"
+        )
+
+    @classmethod
+    def _lipsync_context_tag(cls, doc: Any) -> str:
+        """Return read-only UI speaker context tag such as '[lipsync_love_1001]'."""
+        meta = getattr(doc, "meta", None)
+        asset_name = str(getattr(meta, "asset_name", "") or "").strip()
+        if not asset_name:
+            fn = str(getattr(meta, "filename", "") or "").strip()
+            asset_name = Path(fn).stem if fn else "lipsync"
+        return f"[{asset_name}]"
+
+    @staticmethod
+    def _snapshot_box(box: Any) -> BoxSnapshot:
+        """Return a BoxSnapshot for either ADV Box or LipSyncBox."""
+        snap_fn = getattr(box, "snapshot", None)
+        if callable(snap_fn):
+            return snap_fn()
+        return BoxSnapshot.from_box(box)
+
+    @staticmethod
+    def _doc_checkpoint_content(doc: Any, plain_text: str = "") -> str:
+        """Return deterministic checkpoint content string for StoryDocument, LipSyncOthersDocument, or plain text."""
+        if doc is None:
+            return plain_text
+        if getattr(doc, "doc_kind", None) == "movie_subtitle":
+            return doc.canonical_checkpoint_digest()
+        if callable(getattr(doc, "to_checkpoint_text", None)):
+            return doc.to_checkpoint_text()
+        return doc.to_v2_text()
+
+    @classmethod
+    def _load_supported_bundle(
+        cls, file_path: Path
+    ) -> Tuple[Any, Any, Any, str, str]:
+        """Load ADV StoryDocument first (preserving legacy load_bundle_story monkey-patches),
+        falling back to MonoBehaviours ONLY on NoTextAssetBundleError.
+        """
+        try:
+            doc, env, obj, asset_name = load_bundle_story(file_path)
+            return doc, env, obj, asset_name, "story"
+        except NoTextAssetBundleError:
+            try:
+                doc, env, obj, asset_name, _fp = load_bundle_lipsync_with_fingerprint(
+                    file_path, require_japanese=False
+                )
+                return doc, env, obj, asset_name, "lipsync_others"
+            except MonoBehaviourNotFoundError:
+                doc, env, obj, asset_name, _fp = load_bundle_subtitle_with_fingerprint(file_path)
+                return doc, env, obj, asset_name, "movie_subtitle"
+
+    def _save_bundle_for_doc(
+        self,
+        env: Any,
+        obj: Any,
+        doc: Any,
+        out_path: Union[str, Path],
+        *,
+        backup_dir: Optional[Path] = None,
+        expected_source_sha256: Optional[str] = None,
+    ) -> int:
+        """Dispatch verified atomic bundle save by document kind."""
+        if getattr(doc, "doc_kind", None) == "movie_subtitle":
+            return save_bundle_subtitle(env, obj, doc, out_path, backup_dir=backup_dir,
+                                        expected_source_sha256=expected_source_sha256)
+        if self._is_lipsync_doc(doc):
+            return save_bundle_lipsync(
+                env,
+                obj,
+                doc,
+                out_path,
+                backup_dir=backup_dir,
+                expected_source_sha256=expected_source_sha256,
+            )
+        return save_bundle_story(
+            env,
+            obj,
+            doc,
+            out_path,
+            backup_dir=backup_dir,
+            expected_source_sha256=expected_source_sha256,
+        )
+
+    def _sync_speaker_controls_for_doc(self, doc: Any, box: Any) -> None:
+        """Set speaker entry/dropdown state and display text for the active document/box.
+
+        For LipSyncOthersDocument, disables entry_speaker and shows read-only context tag
+        (e.g. '[lipsync_love_1001]') while keeping box.speaker == '' in model/CSIF/XUAT.
+        """
+        is_ls = self._is_lipsync_doc(doc)
+        sp_state = "disabled" if is_ls else "normal"
+        if hasattr(self, "entry_speaker"):
+            self.entry_speaker.config(state=sp_state)
+        if hasattr(self, "btn_speaker_dropdown"):
+            self.btn_speaker_dropdown.config(state=sp_state)
+        if hasattr(self, "speaker_var"):
+            self.speaker_var.set(self._lipsync_context_tag(doc) if is_ls else box.speaker)
+            if not is_ls:
+                self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
+            else:
+                self._clear_widget_owners("speaker")
+
+    def _reject_unsupported_structural_op(self, op_label: str) -> bool:
+        """Fail closed with user feedback when doc disables structural edits. Returns True if blocked."""
+        doc = getattr(self, "current_doc", None)
+        if doc is not None and not bool(getattr(doc, "supports_structural_edits", True)):
+            msg = f"{op_label} is not supported for LipSyncOthers bundles."
+            if hasattr(self, "show_toast"):
+                self.show_toast(msg)
+            if hasattr(self, "set_status"):
+                self.set_status(msg, is_error=True)
+            return True
+        return False
+
+    def _refresh_entry_source_fingerprint(
+        self, entry: Optional[Dict[str, Any]], file_path: Path
+    ) -> Optional[FileFingerprint]:
+        """Refresh entry['source_fingerprint'] after bundle write/reload without failing save."""
+        fp: Optional[FileFingerprint] = None
+        try:
+            p = Path(file_path)
+            if p.is_file():
+                fp = compute_file_fingerprint(p)
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning(
+                    "File I/O",
+                    f"Could not refresh bundle fingerprint for '{file_path}': {exc}",
+                )
+            fp = None
+        if isinstance(entry, dict):
+            entry["source_fingerprint"] = fp
+        return fp
+
+    def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
+        """Open and display a .unity3d bundle or plain-text script file."""
+        file_path = Path(file_path).resolve()
+        if not file_path.is_file():
+            self.logger.error("File I/O", f"Cannot find file: {file_path}")
+            messagebox.showerror("File Error", f"Cannot find file: {file_path}")
+            return False
+
+        staged = None
+        ext = file_path.suffix.lower()
+
+        # Cache-hit switches do not need a disk load, but still flush the old
+        # editor context after staging/target resolution succeeds.
+        cache_k = (
+            self._find_open_doc_key(file_path)
+            if hasattr(self, "_find_open_doc_key")
+            else (file_path if file_path in self.open_documents else None)
+        )
+        if not reload_from_disk and cache_k is not None and cache_k in self.open_documents:
+            entry = self.open_documents[cache_k]
+            staged = {
+                "kind": "cache",
+                "entry": entry,
+                "doc": entry.get("doc"),
+                "env": entry.get("env"),
+                "obj": entry.get("obj"),
+                "is_bundle": entry.get("is_bundle", False),
+                "dirty": entry.get("dirty", False),
+                "plain_text": entry.get("plain_text", ""),
+                "status": f"Switched to {file_path.name}",
+            }
+        elif ext in (".unity3d", ".asset"):
+            try:
+                doc, env, obj, asset_name, bundle_kind = self._load_supported_bundle(file_path)
+                fp = self._extract_or_compute_bundle_fingerprint(doc, file_path)
+                sub = SubtitleSession(doc) if bundle_kind == "movie_subtitle" else None
+                count = len(doc.rows) if sub else len(doc.boxes)
+                unit_label = "subtitle cues" if sub else "editable rows" if bundle_kind == "lipsync_others" else "dialogue boxes"
+                staged = {
+                    "kind": "bundle",
+                    "doc": None if sub else doc,
+                    "env": env,
+                    "obj": obj,
+                    "asset_name": asset_name,
+                    "is_bundle": True,
+                    "dirty": False,
+                    "plain_text": "",
+                    "status": (
+                        f"Loaded Bundle: {file_path.name} ({asset_name}) | "
+                        f"Size: {file_path.stat().st_size / 1024:.1f} KB | "
+                        f"{count} {unit_label}"
+                    ),
+                    "cache": {
+                        "subtitle": sub,
+                        "doc": None if sub else doc,
+                        "env": env,
+                        "obj": obj,
+                        "is_bundle": True,
+                        "dirty": False,
+                        "plain_text": "",
+                        "boxes_count": 0 if sub else count,
+                        "source_fingerprint": fp,
+                    },
+                }
+            except UnsupportedLipSyncBundleError as e:
+                self.logger.warning("File I/O", f"Unsupported LipSyncOthers bundle '{file_path.name}': {e}")
+                messagebox.showerror("Unsupported LipSyncOthers Bundle", f"Cannot open '{file_path.name}' for editing:\n{e}")
+                return False
+            except Exception as e:
+                self.logger.exception(f"Failed to open bundle '{file_path.name}':", e)
+                messagebox.showerror("Bundle Load Error", f"Failed to open '{file_path.name}':\n{e}")
+                return False
+        else:
+            try:
+                decoded = read_text_file_strictly(file_path)
+                content = decoded.text
+                if content.startswith("#!priconne-story"):
+                    doc = StoryDocument.from_v2_text(content)
+                    staged = {
+                        "kind": "v2",
+                        "doc": doc,
+                        "env": None,
+                        "obj": None,
+                        "is_bundle": False,
+                        "dirty": False,
+                        "plain_text": "",
+                        "status": f"Loaded Script: {file_path.name} | {len(doc.boxes)} dialogue boxes",
+                        "cache": {
+                            "doc": doc,
+                            "env": None,
+                            "obj": None,
+                            "is_bundle": False,
+                            "dirty": False,
+                            "plain_text": "",
+                            "boxes_count": len(doc.boxes),
+                            "encoding": decoded.encoding,
+                            "has_bom": decoded.has_bom,
+                            "newline": decoded.newline,
+                        },
+                    }
+                else:
+                    staged = {
+                        "kind": "text",
+                        "doc": None,
+                        "env": None,
+                        "obj": None,
+                        "is_bundle": False,
+                        "dirty": False,
+                        "plain_text": content,
+                        "status": f"Opened Text File: {file_path.name}",
+                        "cache": {
+                            "doc": None,
+                            "env": None,
+                            "obj": None,
+                            "is_bundle": False,
+                            "dirty": False,
+                            "plain_text": content,
+                            "boxes_count": 0,
+                            "encoding": decoded.encoding,
+                            "has_bom": decoded.has_bom,
+                            "newline": decoded.newline,
+                        },
+                    }
+            except Exception as e:
+                self.logger.exception(f"Failed to read '{file_path.name}':", e)
+                messagebox.showerror("File Load Error", f"Failed to read '{file_path.name}':\n{e}")
+                return False
+
+        # Flush the previous context only after the target is ready. Resolve
+        # the actual editor widget explicitly; focus must not decide this switch.
+        if not self._flush_active_widget():
+            if staged["kind"] == "bundle":
+                dispose_unity_env(staged["env"])
+            return False
+
+        self._save_active_document_state()
+        self._exit_raw_edit_mode(refresh=False)
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
+        if hasattr(self, "_cancel_mtl_all_batch"):
+            self._cancel_mtl_all_batch()
+
+        doc = staged["doc"]
+        self.subtitle_session = (staged.get("entry") or staged.get("cache") or {}).get("subtitle")
+        is_bundle = staged["is_bundle"]
+        plain_text = staged["plain_text"]
+
+        self.current_file_path = file_path
+        self._clear_widget_owners()
+        self._qe_session = None
+        self._qe_stale = True
+        self._speaker_ac_user_typed = False
+        if hasattr(self, "_reset_speaker_pin"):
+            self._reset_speaker_pin(notify=False)
+        if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
+            self.undo_journal.set_active_file(str(file_path))
+        self.current_doc = doc
+        self.current_unity_env = staged["env"]
+        self.current_text_obj = staged["obj"]
+        self.is_bundle_file = is_bundle
+        self._plain_text_content = plain_text
+        self._as_highlighted_idx = None
+
+        if staged["kind"] == "cache":
+            entry = staged["entry"]
+            if not entry.get("glossary_lifetime_id"):
+                entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
+            self._active_doc_lifetime_id = str(entry["glossary_lifetime_id"])
+            self.is_dirty = bool(entry.get("dirty", False))
+            self.current_box_idx = int(entry.get("current_box_idx", 0))
+            self.is_box0_active = bool(entry.get("is_box0_active", False))
+            raw_sel = entry.get("selected_boxes", set())
+            if isinstance(raw_sel, (set, list, tuple)):
+                doc_len = len(doc.boxes) if (doc is not None and getattr(doc, "boxes", None)) else 0
+                has_meta = bool(doc is not None and callable(getattr(doc, "has_metadata", None)) and doc.has_metadata())
+                self._selected_boxes = {
+                    int(i) for i in raw_sel
+                    if isinstance(i, int) and ((i == -1 and has_meta) or (0 <= i < doc_len))
+                }
+            else:
+                self._selected_boxes = set()
+            self._locked_box_uids = set(entry.get("locked_box_uids", set()))
+            self._modified_box_uids = set(entry.get("modified_box_uids", set()))
+            self._original_jp_by_uid = dict(entry.get("original_jp_by_uid", {}))
+            meta_key = self._norm_meta_path_key(file_path)
+            if meta_key and meta_key not in self._original_metadata_by_path:
+                orig_m = entry.get("original_metadata")
+                if isinstance(orig_m, dict):
+                    self._original_metadata_by_path[meta_key] = dict(orig_m)
+        else:
+            self.current_box_idx = 0
+            self.is_box0_active = False
+            self._selected_boxes = set()
+            self.is_dirty = staged["dirty"]
+            self._locked_box_uids = set()
+            self._modified_box_uids = set()
+            self._original_jp_by_uid = (
+                {_get_box_uid(b): b.clean_text for b in doc.boxes if _get_box_uid(b) is not None}
+                if doc is not None and doc.boxes
+                else {}
+            )
+            staged_cache = staged.get("cache")
+            new_lifetime_id = self._new_doc_lifetime_id()
+            self._active_doc_lifetime_id = new_lifetime_id
+            if staged_cache is not None:
+                staged_cache["glossary_lifetime_id"] = new_lifetime_id
+                staged_cache["current_box_idx"] = 0
+                staged_cache["is_box0_active"] = False
+                staged_cache["selected_boxes"] = set()
+                staged_cache["locked_box_uids"] = set()
+                staged_cache["modified_box_uids"] = set()
+                staged_cache["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+        if not self.is_box0_active and hasattr(self, "_clear_hidden_box0_widgets"):
+            self._clear_hidden_box0_widgets()
+
+        if staged["kind"] != "cache":
+            # Dispose prior UnityPy environment and prune prior caches BEFORE registering new JP keys (MAP-028 / MAP-029)
+            prior_k = (
+                self._find_open_doc_key(file_path)
+                if hasattr(self, "_find_open_doc_key")
+                else (file_path if file_path in self.open_documents else None)
+            )
+            if reload_from_disk and prior_k is not None and prior_k in self.open_documents:
+                prior_entry = self.open_documents.pop(prior_k)
+                if self.subtitle_session or prior_entry.get("subtitle"):
+                    self.undo_journal.prune_file(str(prior_k))
+                if isinstance(prior_entry, dict):
+                    self._invalidate_glossary_lifetime(prior_entry.get("glossary_lifetime_id"))
+                    prior_doc = prior_entry.get("doc")
+                    prior_jp_uids = (
+                        list(prior_entry.get("original_jp_by_uid", {}).keys())
+                        if isinstance(prior_entry.get("original_jp_by_uid"), dict)
+                        else ()
+                    )
+                    if hasattr(self, "_prune_document_caches"):
+                        self._prune_document_caches(prior_k, prior_doc, extra_uids=prior_jp_uids)
+                    if prior_entry.get("env"):
+                        dispose_unity_env(prior_entry["env"])
+                    prior_entry.clear()
+
+        if doc is not None and doc.boxes:
+            self.current_box_idx = max(0, min(self.current_box_idx, len(doc.boxes) - 1))
+            self._locked_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._locked_box_uids}
+            self._modified_boxes = {i for i, b in enumerate(doc.boxes) if _get_box_uid(b) in self._modified_box_uids}
+            self._original_box_texts = {i: self._original_jp_by_uid.get(_get_box_uid(b), "") for i, b in enumerate(doc.boxes)}
+            if staged["kind"] == "cache":
+                # Never backfill missing UIDs from b.clean_text on cache-hit tab switch (MAP-029)
+                if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                    for b in doc.boxes:
+                        b_uid = _get_box_uid(b)
+                        if b_uid is not None and b_uid in self._original_jp_by_uid:
+                            jp_txt = self._original_jp_by_uid[b_uid]
+                            if jp_txt:
+                                self.sync_manager.register_jp_key(b_uid, jp_txt)
+            else:
+                for b in doc.boxes:
+                    b_uid = _get_box_uid(b)
+                    if b_uid is not None:
+                        if b_uid not in self._original_jp_by_uid:
+                            self._original_jp_by_uid[b_uid] = b.clean_text
+                        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                            self.sync_manager.register_jp_key(b_uid, self._original_jp_by_uid[b_uid])
+        else:
+            self.current_box_idx = 0
+            self._locked_boxes = set()
+            self._modified_boxes = set()
+            self._original_box_texts = {}
+
+        if hasattr(self, "recent_files"):
+            if file_path in self.recent_files:
+                self.recent_files.remove(file_path)
+        else:
+            self.recent_files = []
+        self.recent_files.insert(0, file_path)
+        self.recent_files = self.recent_files[:15]
+        self.last_opened_dir = file_path.parent
+        self.title(self._build_window_title())
+
+        if staged["kind"] == "cache":
+            entry = staged["entry"]
+            if not entry.get("glossary_lifetime_id"):
+                entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
+            self._active_doc_lifetime_id = str(entry["glossary_lifetime_id"])
+            self.is_dirty = bool(entry.get("dirty", False))
+        else:
+            if doc is not None and isinstance(staged.get("cache"), dict):
+                from core.raw_text_snapshot import capture_raw_text_snapshot
+                staged["cache"]["raw_text_snapshot"] = capture_raw_text_snapshot(doc)
+            self.open_documents[file_path] = staged["cache"]
+            # Q-08: Record immutable original Box 0 metadata snapshot after cache pruning
+            meta_key = self._norm_meta_path_key(file_path)
+            if meta_key and isinstance(staged.get("cache"), dict):
+                orig_m = (
+                    dict(doc.get_metadata() or {})
+                    if doc is not None and callable(getattr(doc, "get_metadata", None))
+                    else {}
+                )
+                staged["cache"]["original_metadata"] = dict(orig_m)
+                self._original_metadata_by_path[meta_key] = dict(orig_m)
+            # Record a fresh saved-state checkpoint for newly loaded documents
+            self._record_saved_checkpoint(file_path, self.subtitle_session.doc if self.subtitle_session else doc, plain_text)
+
+        if refresh_ui:
+            self._sync_preview_toggle_availability()
+            self._update_views()
+            self._dirty_state_changed()
+            self._sync_edit_menu_states()
+            self.lbl_status.config(text=staged["status"])
+
+        if staged["kind"] == "bundle":
+            self.logger.info(
+                "File I/O",
+                f"Opened bundle '{file_path}' (asset={staged['asset_name']}, rows={count})",
+            )
+        elif staged["kind"] == "v2":
+            self.logger.info("File I/O", f"Opened v2 script '{file_path}' (boxes={len(doc.boxes)})")
+        elif staged["kind"] == "text":
+            self.logger.info("File I/O", f"Opened plain text file '{file_path}' ({len(plain_text)} chars)")
+        return True
+

@@ -1,0 +1,118 @@
+# `tests/test_mecab_ruby_headless_contract.py` — 1254L | 60.1 KB | `python_ast` (valid) | Base: `bd9856d` | sha256-lf:6018bbe58d07
+> Cite original lines (`orig_line = slice_start + local_line - 1`).
+
+## Context
+- **Imports:** `__future__`, `ast`, `collections`, `io`, `os`, `pathlib`, `sys`, `tempfile`, `threading`, `time`, `unittest`, `weakref`, `core`, `ui`; 16 deferred
+- **Classes (6):**
+  - `_FakeWorker` L55-103 [1]
+  - `TestMecabConfig(unittest.TestCase)` L106-411 [1]
+  - `TestMecabFormatter(unittest.TestCase)` L414-494 [2]
+  - `TestMecabSupervisor(unittest.TestCase)` L497-893 [2]
+  - `TestMecabRuntimeAndLayout(unittest.TestCase)` L896-1167 [3]
+  - `TestMecabIntegrationAndGovernance(unittest.TestCase)` L1170-1250 [3]
+
+## Slices
+
+| # | Slice | Orig Lines | KB | Span |
+|---:|---|---:|---:|---|
+| 1 | [`01_L1-413.py.txt`](01_L1-413.py.txt) | 1-413 | 18.3 | module: `__init__`..`test_fugashi_namedtuple_oov_kana_and_pron_are_empty` (25) |
+| 2 | [`02_L414-895.py.txt`](02_L414-895.py.txt) | 414-895 | 23.8 | module: `rows`..`test_real_win32_job_object_kills_grandchild` (23) |
+| 3 | [`03_L896-1254.py.txt`](03_L896-1254.py.txt) | 896-1254 | 18.0 | module: `test_stop_fences_active_and_multislot_queue_but_on_replacement_is_latest_wins`..`test_static_import_version_production_scope_and_ci_pins` (14) |
+
+## Symbols
+
+### `class _FakeWorker` (55-103) [1]
+- `__init__` 56-73 [1]
+- `write` 75-88 [1]
+- `flush` 90-91 [1]
+- `get_stderr_tail` 93-94 [1]
+- `wait_exit` 96-97 [1]
+- `terminate` 99-100 [1]
+- `close_stdin` 102-103 [1]
+
+### `class TestMecabConfig` (106-411) [1]
+- cls `_ValueVar` 107-115 [1]
+  - `__init__` 108-109 [1]
+  - `get` 111-112 [1]
+  - `set` 114-115 [1]
+- cls `_Widget` 117-125 [1]
+  - `__init__` 118-119 [1]
+  - `winfo_exists` 121-122 [1]
+  - `configure` 124-125 [1]
+- `_make_options_modal` 127-164 [1]
+  - `set_status` 152-153 [1]
+  - `set_spawn_hold` 157-158 [1]
+- `test_total_deserialization_and_enum_type_guards` 166-173 [1]
+- `test_canonical_identity_is_non_resolving_and_trust_is_bound` 175-187 [1]
+- `test_config_serialization_is_isolated_from_mtl` 189-194 [1]
+- `test_s1_runtime_consent_fail_closed_and_draft_hold` 196-217 [1]
+- `test_options_save_failure_keeps_committed_config` 219-236 [1]
+- `test_options_save_syncs_reverted_trusted_candidate_before_releasing_hold` 238-284 [1]
+  - `sync` 261-263 [1]
+  - `release` 265-267 [1]
+- `test_options_path_draft_revert_restores_saved_trust_and_releases_hold` 286-315 [1]
+- `test_options_path_draft_edits_fail_closed_for_trust` 317-341 [1]
+- `test_options_path_revert_releases_path_hold_but_preserves_other_option_edit` 343-369 [1]
+- `test_cache_key_isolates_backend_executable_dictionary_charset_and_target` 371-387 [1]
+- `test_fugashi_namedtuple_oov_kana_and_pron_are_empty` 389-411 [1]
+
+### `class TestMecabFormatter` (414-494) [2]
+- `rows` 415-417 [2]
+- `test_live_tag_masker_splitter_empty_multiline_and_surface_parity` 419-434 [2]
+- `test_unicode_whitespace_controls_and_cp932_passthrough` 436-444 [2]
+- `test_chunks_features_and_quote_fallback` 446-467 [2]
+- `test_okurigana_and_four_reading_targets` 469-494 [2]
+
+### `class TestMecabSupervisor` (497-893) [2]
+- `_write_pe` 498-510 [2]
+- `test_inspect_pe_and_adjacent_dll_synthetic_headers` 512-538 [2]
+- `test_win32_path_root_contract_is_platform_independent` 540-559 [2]
+- `test_wait_exit_cancel_and_stop_worker_are_prompt` 561-605 [2]
+  - `wait_exit` 565-570 [2]
+- `test_win32_spawn_wait_exit_is_cancelled_by_concurrent_kill` 607-628 [2]
+  - `wait` 615-620 [2]
+- `test_probe_and_worker_spawns_are_fenced_by_generation` 630-691 [2]
+  - `probe_spawn` 634-641 [2]
+  - `worker_spawn` 664-669 [2]
+  - `ensure` 675-679 [2]
+- `_capture_probe_error` 693-698 [2]
+- `_capture_wait_error` 700-705 [2]
+- `test_raw_path_traversal_and_reparse_rejection` 707-725 [2]
+- `test_charset_aliases_and_raw_probe_validation` 727-741 [2]
+- `test_mecabrc_fallback_order_and_pe_contract_call` 743-762 [2]
+- `test_probe_dotdot_segment_validation` 764-779 [2]
+- `test_worker_continuous_stderr_drain_and_unbuffered_stdout_reader` 781-791 [2]
+- `test_tokenize_rejects_record_delimiters_and_s1_spawn_race` 793-818 [2]
+  - `spawn` 795-798 [2]
+  - `consent` 806-809 [2]
+- `test_chunked_stdout_large_stderr_and_queued_cancel_retains_worker` 820-841 [2]
+- `test_timeout_eof_and_oversize_evict_worker` 843-856 [2]
+- `test_idle_timer_generation_guard_and_shutdown` 858-868 [2]
+- `test_real_win32_job_object_kills_grandchild` 870-893 [2]
+
+### `class TestMecabRuntimeAndLayout` (896-1167) [3]
+- `test_stop_fences_active_and_multislot_queue_but_on_replacement_is_latest_wins` 897-936 [3]
+  - `tokenize` 901-906 [3]
+- `test_ensure_worker_before_cp932_format_and_cached_python_probe` 938-970 [3]
+- `test_convert_reading_small_kana_ka_and_ke` 972-974 [3]
+- `test_cancelled_jobs_do_not_retain_slot_keys_and_error_toasts_deduplicate` 976-1020 [3]
+  - `tokenize` 981-985 [3]
+  - cls `QueueRuntime` 1007-1010 [3]
+    - `__init__` 1008-1008 [3]
+    - `drain_completed` 1009-1009 [3]
+    - `has_pending_work` 1010-1010 [3]
+- `test_disabling_mecab_clears_all_surface_inflight_keys_and_options_cancel_releases_hold` 1022-1061 [3]
+- `test_python_backend_serializes_concurrent_parses` 1063-1083 [3]
+  - cls `Tagger` 1068-1077 [3]
+    - `__call__` 1069-1077 [3]
+- `test_ui_cache_miss_does_not_import_mecab_and_metadata_survives_stop` 1085-1105 [3]
+- `test_pending_work_shutdown_weakref_and_error_dedup_basics` 1107-1128 [3]
+  - cls `Host` 1110-1111 [3]
+- `test_has_pending_work_tracks_queued_inflight_and_completion` 1130-1150 [3]
+- `test_ruby_layout_wrap_center_hit_test_and_selection` 1152-1167 [3]
+
+### `class TestMecabIntegrationAndGovernance` (1170-1250) [3]
+- `read` 1171-1172 [3]
+- `test_host_routing_fallback_pool_and_refresh_dedup_contracts` 1174-1187 [3]
+- `test_docs_and_scope_locks` 1189-1211 [3]
+- `test_static_import_version_production_scope_and_ci_pins` 1213-1250 [3]

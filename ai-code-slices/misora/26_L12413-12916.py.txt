@@ -1,0 +1,504 @@
+    def _reset_editor_to_empty_state(self) -> None:
+        """Reset active editor state cleanly when no open tab can be activated (MAP-014/039)."""
+        self._current_project_path = None
+        self._active_doc_lifetime_id = ""
+        self._clear_widget_owners()
+        self._qe_session = None
+        self._qe_stale = True
+        if vars(self).get("_subtitle_workspace"):
+            self._subtitle_workspace.hide()
+        self.subtitle_session = None
+        self.current_file_path = None
+        self.current_doc = None
+        self.current_unity_env = None
+        self.current_text_obj = None
+        self.is_bundle_file = False
+        self.is_dirty = False
+        self._plain_text_content = ""
+        self._locked_boxes = set()
+        self._locked_box_uids = set()
+        self._modified_boxes = set()
+        self._modified_box_uids = set()
+        self._original_box_texts = {}
+        self._original_jp_by_uid = {}
+        if hasattr(self, "_selected_boxes") and isinstance(self._selected_boxes, set):
+            self._selected_boxes.clear()
+        if hasattr(self, "_clear_hidden_box0_widgets"):
+            self._clear_hidden_box0_widgets()
+        if hasattr(self, "_reset_speaker_pin"):
+            self._reset_speaker_pin(notify=False)
+        self._as_highlighted_idx = None
+        if hasattr(self, "_clear_card_registry"):
+            self._clear_card_registry()  # S4: prune stale card refs before view reset
+        if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
+            self.undo_journal.set_active_file("")
+        self._update_views()
+        self._sync_edit_menu_states()
+        try:
+            self.title(self._build_window_title())
+        except Exception:
+            pass
+        if getattr(self, "lbl_status", None) is not None:
+            try:
+                self.lbl_status.config(text="Ready. No files open.")
+            except tk.TclError:
+                pass
+
+    def close_file(self, file_path: Path) -> bool:
+        """Close an opened file from in-memory cache, prompting if dirty (S3).
+
+        Returns True if the file was closed, False if close was cancelled or aborted.
+        """
+        file_path = Path(file_path).resolve()
+        matched_k = self._find_open_doc_key(file_path) if hasattr(self, "_find_open_doc_key") else None
+        doc_key = matched_k if matched_k is not None else file_path
+        is_active = bool(
+            self.current_file_path
+            and self._norm_meta_path_key(file_path) == self._norm_meta_path_key(self.current_file_path)
+        )
+        if is_active:
+            if not self._flush_active_widget():
+                return False
+
+        info = self.open_documents.get(doc_key)
+        is_dirty = (is_active and self.is_dirty) or bool(info and info.get("dirty", False))
+
+        if is_dirty:
+            ans = messagebox.askyesnocancel(
+                "Unsaved Changes",
+                f"'{file_path.name}' has unsaved changes.\nSave before closing?",
+                parent=self,
+            )
+            if ans is None:
+                return False
+            if ans:
+                if not self._save_document_entry(doc_key):
+                    return False
+
+        if is_active:
+            self._as_highlighted_idx = None
+        if is_active and hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
+        if is_active and hasattr(self, "_cancel_mtl_all_batch"):
+            self._cancel_mtl_all_batch()
+
+        closed_env = None
+        closed_doc = None
+        closed_jp_uids: Iterable[Any] = ()
+        if doc_key in self.open_documents:
+            entry_dict = self.open_documents[doc_key] if isinstance(self.open_documents[doc_key], dict) else {}
+            self._invalidate_glossary_lifetime(entry_dict.get("glossary_lifetime_id"))
+            closed_env = entry_dict.get("env")
+            closed_doc = entry_dict.get("doc")
+            orig_jp = entry_dict.get("original_jp_by_uid")
+            if isinstance(orig_jp, dict):
+                closed_jp_uids = list(orig_jp.keys())
+            del self.open_documents[doc_key]
+            self.undo_journal.prune_file(str(doc_key))
+            if closed_env is not None:
+                dispose_unity_env(closed_env)
+                if is_active and entry_dict.get("subtitle") and self.current_unity_env is closed_env:
+                    self.current_unity_env = self.current_text_obj = None
+
+        if is_active and closed_doc is None:
+            closed_doc = getattr(self, "current_doc", None)
+        if is_active:
+            closed_jp_uids = set(closed_jp_uids) | set(getattr(self, "_original_jp_by_uid", {}).keys())
+        self._prune_document_caches(doc_key, closed_doc, extra_uids=closed_jp_uids)
+
+        self._saved_state_checkpoints.pop(str(file_path), None)
+        self._saved_state_checkpoints.pop(str(doc_key), None)
+
+        if is_active:
+            if self.current_unity_env is not None and (self.current_unity_env is closed_env or not self.open_documents):
+                dispose_unity_env(self.current_unity_env)
+                self.current_unity_env = None
+                self.current_text_obj = None
+            if self.open_documents:
+                switched = False
+                for candidate_file in list(self.open_documents.keys()):
+                    if self.open_file(candidate_file):
+                        switched = True
+                        break
+                    if getattr(self, "logger", None):
+                        self.logger.warning(
+                            "File I/O",
+                            f"Could not activate remaining open tab '{candidate_file}' after closing '{file_path.name}'",
+                        )
+                if not switched:
+                    self._reset_editor_to_empty_state()
+            else:
+                self._reset_editor_to_empty_state()
+
+        self._refresh_opened_files_list()
+        return True
+
+    def close_others(self, keep_path: Path) -> None:
+        """Close all opened files except keep_path."""
+        keep_path = Path(keep_path).resolve()
+        to_close = [p for p in list(self.open_documents.keys()) if p != keep_path]
+        for p in to_close:
+            if not self.close_file(p):
+                break
+
+    def close_all_unmodified(self) -> None:
+        """Close all opened files that do not have unsaved changes."""
+        to_close = []
+        for p, info in list(self.open_documents.items()):
+            is_dirty = (p == self.current_file_path and self.is_dirty) or info.get("dirty", False)
+            if not is_dirty:
+                to_close.append(p)
+        for p in to_close:
+            if not self.close_file(p):
+                break
+
+    def close_all_files(self) -> None:
+        """Close all opened files, prompting on any unsaved changes."""
+        for p in list(self.open_documents.keys()):
+            if not self.close_file(p):
+                break
+
+    def _close_all_documents_without_prompt(self) -> None:
+        """Close all open documents cleanly without prompting (used after ProjectDiffDialog confirmation)."""
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
+        if hasattr(self, "_cancel_mtl_all_batch"):
+            self._cancel_mtl_all_batch()
+        for p, info in list(self.open_documents.items()):
+            if isinstance(info, dict):
+                self._invalidate_glossary_lifetime(info.get("glossary_lifetime_id"))
+            env = info.get("env") if isinstance(info, dict) else None
+            doc = info.get("doc") if isinstance(info, dict) else None
+            jp_uids = list(info.get("original_jp_by_uid", {}).keys()) if isinstance(info, dict) and isinstance(info.get("original_jp_by_uid"), dict) else ()
+            if hasattr(self, "_prune_document_caches"):
+                self._prune_document_caches(p, doc, extra_uids=jp_uids)
+            if env is not None:
+                dispose_unity_env(env)
+            if hasattr(self, "undo_journal"):
+                self.undo_journal.prune_file(str(p))
+            if hasattr(self, "_saved_state_checkpoints"):
+                self._saved_state_checkpoints.pop(str(p), None)
+        if hasattr(self, "_prune_document_caches") and (self.current_file_path or self.current_doc):
+            self._prune_document_caches(
+                self.current_file_path,
+                self.current_doc,
+                extra_uids=getattr(self, "_original_jp_by_uid", {}).keys(),
+            )
+        self.open_documents.clear()
+        if self.current_unity_env is not None and not vars(self).get("subtitle_session"):
+            dispose_unity_env(self.current_unity_env)
+        self._current_project_path = None
+        self._active_doc_lifetime_id = ""
+        self._clear_widget_owners()
+        self._qe_session = None
+        self._qe_stale = True
+        if vars(self).get("_subtitle_workspace"):
+            self._subtitle_workspace.hide()
+        self.subtitle_session = None
+        self.current_file_path = None
+        self.current_doc = None
+        self.current_unity_env = None
+        self.current_text_obj = None
+        self.is_bundle_file = False
+        self.is_dirty = False
+        self._plain_text_content = ""
+        self._locked_boxes = set()
+        self._locked_box_uids = set()
+        self._modified_boxes = set()
+        self._modified_box_uids = set()
+        self._original_box_texts = {}
+        self._original_jp_by_uid = {}
+        self._original_metadata_by_path = {}
+        self._clear_card_registry()
+        if hasattr(self, "undo_journal") and hasattr(self.undo_journal, "set_active_file"):
+            self.undo_journal.set_active_file("")
+
+    def on_save_project(self, save_as: bool = False) -> bool:
+        """Save current workspace session to _current_project_path (Ctrl+S), or prompt (first save / Save As)."""
+        if not self.open_documents:
+            messagebox.showinfo("Save Project", "No files are currently open to save in a project.", parent=self)
+            return False
+        cur_ws = getattr(self, "_current_project_path", None)
+        if not save_as and cur_ws is not None:
+            return self.save_project(cur_ws)
+        init_dir = str(cur_ws.parent) if cur_ws is not None else (
+            str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
+        )
+        init_file = cur_ws.name if cur_ws is not None else ""
+        target = filedialog.asksaveasfilename(
+            initialdir=init_dir,
+            initialfile=init_file,
+            title="Save Misora Project",
+            defaultextension=MISORA_WORKSPACE_EXT,
+            filetypes=[("Misora Project", f"*{MISORA_WORKSPACE_EXT}"), ("All Files", "*.*")],
+        )
+        if target:
+            return self.save_project(Path(target))
+        return False
+
+    def save_project(self, workspace_path: Union[str, Path]) -> bool:
+        """Save .misora v1 workspace session (strictly refs + state + stable locks ONLY)."""
+        if not self._flush_active_widget():
+            return False
+        self._save_active_document_state()
+        self._exit_raw_edit_mode(refresh=False)
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
+        if hasattr(self, "_cancel_mtl_all_batch"):
+            self._cancel_mtl_all_batch()
+
+        ws_path = Path(workspace_path).resolve()
+        ws_dir = ws_path.parent
+
+        file_entries: List[WorkspaceFileEntry] = []
+        for raw_p, entry in self.open_documents.items():
+            p = Path(raw_p).resolve()
+            rel = safe_relpath(p, ws_dir)
+            doc = entry.get("doc") if isinstance(entry, dict) else None
+            locked_uids = set(entry.get("locked_box_uids", set())) if isinstance(entry, dict) else set()
+            orig_jp_by_uid = dict(entry.get("original_jp_by_uid", {})) if isinstance(entry, dict) else {}
+            sub = entry.get("subtitle")
+            if sub:
+                stable_pairs = [compute_stable_lock_key(r.orig_index, r.text)
+                                for r in sub.saved.rows if r.uid in sub.locked]
+            else:
+                stable_pairs = get_document_stable_locks(doc, locked_uids, orig_jp_by_uid)
+            locked_keys = [LockedKeyEntry(box_ordinal=o, jp_sha256=h) for o, h in stable_pairs]
+            file_entries.append(WorkspaceFileEntry(rel_path=rel, abs_path=str(p), locked_keys=locked_keys))
+
+        active_file_str: Optional[str] = None
+        if self.current_file_path is not None:
+            cur_p = Path(self.current_file_path).resolve()
+            rel_active = safe_relpath(cur_p, ws_dir)
+            active_file_str = rel_active if rel_active else str(cur_p)
+
+        view_mode = "continuous" if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get() else "dialogue"
+        search_scope = self.scope_var.get() if hasattr(self, "scope_var") else "project"
+
+        session = WorkspaceSession(
+            files=file_entries,
+            active_file=active_file_str,
+            active_box_idx=(self.subtitle_session.index if vars(self).get("subtitle_session")
+                            else int(getattr(self, "current_box_idx", 0))),
+            is_box0_active=bool(getattr(self, "is_box0_active", False)),
+            view_mode=view_mode,
+            search_scope=search_scope,
+        )
+        try:
+            save_workspace(ws_path, session)
+        except Exception as exc:
+            self.logger.exception(f"Failed to save project '{ws_path.name}':", exc)
+            messagebox.showerror("Save Project Error", f"Could not save project '{ws_path.name}':\n{exc}", parent=self)
+            return False
+
+        self._current_project_path = ws_path
+        self.lbl_status.config(
+            text=(
+                f"Saved project '{ws_path.name}' ({len(file_entries)} file(s)) — "
+                "story edits are not yet written to bundle/XUAT (Ctrl+Shift+S to save file)."
+            )
+        )
+        self.show_toast(
+            "Project (.misora) saved — story edits are not yet written to bundle/XUAT (use Ctrl+Shift+S to save file)."
+        )
+        return True
+
+    def on_open_project(self) -> None:
+        """Prompt for a .misora file and open the workspace session."""
+        init_dir = str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
+        target = filedialog.askopenfilename(
+            initialdir=init_dir,
+            title="Open Misora Project",
+            filetypes=[("Misora Project", f"*{MISORA_WORKSPACE_EXT}"), ("All Files", "*.*")],
+        )
+        if target:
+            self.open_project(Path(target))
+
+    def open_project(self, workspace_path: Union[str, Path]) -> bool:
+        """Open a .misora v1 workspace session with U-B18 diff dialog and stable lock matching."""
+        ws_path = Path(workspace_path).resolve()
+        ws_dir = ws_path.parent
+        try:
+            session = load_workspace(ws_path)
+        except (WorkspaceError, UnicodeDecodeError, OSError) as exc:
+            self.logger.error("Workspace", f"Failed to load '{ws_path}': {exc}")
+            messagebox.showerror("Open Project Error", f"Could not open project '{ws_path.name}':\n{exc}", parent=self)
+            return False
+
+        resolved_entries: List[Tuple[WorkspaceFileEntry, Optional[Path]]] = []
+        missing_labels: List[str] = []
+        for entry in session.files:
+            resolved = resolve_workspace_file_path(ws_dir, entry.rel_path, entry.abs_path)
+            resolved_entries.append((entry, resolved))
+            if resolved is None:
+                missing_labels.append(entry.rel_path or entry.abs_path)
+
+        target_paths = [resolved for _, resolved in resolved_entries if resolved is not None]
+
+        # Safeguard 3: Flush active widget & save active state BEFORE computing diff
+        if self.open_documents:
+            if not self._flush_active_widget():
+                return False
+            self._save_active_document_state()
+            diff_entries = compute_workspace_diff(
+                self.open_documents,
+                target_paths,
+                current_file_path=self.current_file_path,
+                current_is_dirty=getattr(self, "is_dirty", False),
+            )
+            dlg = ProjectDiffDialog(self, diff_entries, ws_path.name)
+            choice = getattr(dlg, "result", "cancel")
+            if choice == "cancel":
+                return False
+            if choice == "save":
+                for p in list(self.open_documents.keys()):
+                    info = self.open_documents.get(p, {})
+                    is_doc_dirty = (p == self.current_file_path and getattr(self, "is_dirty", False)) or bool(
+                        info.get("dirty", False) if isinstance(info, dict) else False
+                    )
+                    if is_doc_dirty and not self._save_document_entry(p):
+                        return False
+
+        self._close_all_documents_without_prompt()
+
+        unresolved_notices: List[str] = []
+        opened_entries: List[Tuple[WorkspaceFileEntry, Path]] = []
+        for entry, resolved in resolved_entries:
+            if resolved is None:
+                continue
+            try:
+                self.open_file(resolved, refresh_ui=False)
+            except Exception as exc:
+                self.logger.error("Workspace", f"Failed opening '{resolved}': {exc}")
+                missing_labels.append(str(resolved))
+                continue
+
+            doc_key = self._find_open_doc_key(resolved)
+            if doc_key is not None and doc_key in self.open_documents:
+                opened_entries.append((entry, doc_key))
+                doc_entry = self.open_documents[doc_key]
+                doc = doc_entry.get("doc")
+                orig_map = doc_entry.get("original_jp_by_uid", {})
+                stable_pairs = [(lk.box_ordinal, lk.jp_sha256) for lk in entry.locked_keys]
+                sub = doc_entry.get("subtitle")
+                if sub:
+                    keys = set(stable_pairs)
+                    sub.locked = {r.uid for r in sub.saved.rows
+                                  if compute_stable_lock_key(r.orig_index, r.text) in keys}
+                    if len(keys) != len(sub.locked):
+                        unresolved_notices.append(f"{doc_key.name}: {len(keys) - len(sub.locked)} cue lock(s) unresolved")
+                    continue
+                if stable_pairs:
+                    matched_uids, unresolved = restore_stable_locks(doc, stable_pairs, orig_map)
+                    doc_entry["locked_box_uids"] = set(matched_uids)
+                    if doc_key == self.current_file_path:
+                        self._locked_box_uids = set(matched_uids)
+                        self._resync_box_indices_from_uids()
+                    if unresolved:
+                        unresolved_notices.append(
+                            f"{doc_key.name}: {len(unresolved)} lock(s) unresolved"
+                        )
+
+        # Restore view_mode & search_scope (Safeguard 4)
+        if hasattr(self, "var_continuous_view"):
+            self.var_continuous_view.set(session.view_mode == "continuous")
+        if hasattr(self, "scope_var"):
+            self.scope_var.set(session.search_scope)
+
+        # Safeguard 3: All files missing grace -> restore empty state cleanly
+        if not opened_entries:
+            self._current_project_path = None
+            self._update_top_header_title()
+            self._sync_scope_widgets()
+            self._update_views()
+            self._refresh_opened_files_list()
+            self._dirty_state_changed()
+            self._sync_edit_menu_states()
+            if missing_labels:
+                msg = f"All {len(missing_labels)} file(s) referenced by '{ws_path.name}' were not found on disk."
+                self.logger.warning("Workspace", msg)
+                messagebox.showwarning("Missing Project Files", msg, parent=self)
+                self.lbl_status.config(text=msg)
+            return True
+
+        # Safeguard 1 & 2: Match active_file against rel_path & abs_path, then apply cursor AFTER activation
+        target_active = match_active_file(session.active_file, ws_dir, resolved_entries)
+        if target_active is None:
+            target_active = opened_entries[0][1]
+        self.open_file(target_active, refresh_ui=False)
+        if vars(self).get("subtitle_session"):
+            self.subtitle_session.index = max(0, min(session.active_box_idx, len(self.subtitle_session.doc.rows) - 1))
+
+        if self.current_doc and self.current_doc.boxes:
+            self.current_box_idx = max(0, min(session.active_box_idx, len(self.current_doc.boxes) - 1))
+        else:
+            self.current_box_idx = 0
+        self.is_box0_active = bool(session.is_box0_active)
+
+        active_key = self._find_open_doc_key(target_active)
+        if active_key is not None and active_key in self.open_documents:
+            self._locked_box_uids = set(self.open_documents[active_key].get("locked_box_uids", set()))
+            self._resync_box_indices_from_uids()
+
+        # Safeguard 4: Sync view, header title, and scope UI controls together
+        self._update_top_header_title()
+        self._sync_scope_widgets()
+        self._update_views()
+        self._refresh_opened_files_list()
+        self._dirty_state_changed()
+        self._sync_edit_menu_states()
+
+        notices: List[str] = []
+        if missing_labels:
+            notices.append(f"Missing file(s) skipped ({len(missing_labels)}): " + ", ".join(missing_labels[:5]))
+        if unresolved_notices:
+            notices.append("Unresolved Translation Locks (not transferred): " + "; ".join(unresolved_notices))
+        if notices:
+            full_notice = "\n".join(notices)
+            self.logger.warning("Workspace", full_notice)
+            messagebox.showwarning("Project Open Notice", full_notice, parent=self)
+
+        self._current_project_path = ws_path
+        self.lbl_status.config(text=f"Opened project '{ws_path.name}' ({len(opened_entries)} file(s)).")
+        return True
+
+    # -------------------------------------------------------------------------
+    # Right-Click Context Menus & External Editor Launching (#4D)
+    # -------------------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # Datamine Tool Launcher (#4C)
+    # -------------------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # Folders & Files Configuration Dialog (#4B)
+    # -------------------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # Translator Suite Callbacks & Handlers (#4A, #16, #17)
+    # -------------------------------------------------------------------------
+    def on_open_mtl_settings(self) -> None:
+        """Open the Machine Translation sources & configuration dialog."""
+        MTLSettingsDialog(self)
+
+    def on_open_ai_prompt_settings(self) -> None:
+        """Open the AI / LLM translation prompt header and exporter dialog."""
+        AIPromptSettingsDialog(self)
+
+
+    # -------------------------------------------------------------------------
+    # Docked Right-Side MTL Drawer — Dialogue Multi-Engine Stack (FEAT-12)
+    # -------------------------------------------------------------------------
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

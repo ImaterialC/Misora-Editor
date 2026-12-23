@@ -1,0 +1,473 @@
+class GlossarySessionStore:
+    """Per-document-lifetime immutable session store enforcing aggregate payload budgets."""
+
+    def __init__(self, *, max_payload_bytes: int = MAX_SESSION_PAYLOAD_BYTES) -> None:
+        self._max_payload_bytes = max_payload_bytes
+        self._generations: Dict[str, ExportGeneration] = {}
+        self._configuration_epoch: int = 1
+        self._last_catalogue: Optional[ImmutableCatalogue] = None
+
+    @property
+    def configuration_epoch(self) -> int:
+        return self._configuration_epoch
+
+    @property
+    def last_catalogue(self) -> Optional[ImmutableCatalogue]:
+        return self._last_catalogue
+
+    def set_last_catalogue(self, catalogue: Optional[ImmutableCatalogue]) -> None:
+        self._last_catalogue = catalogue
+
+    def bump_configuration_epoch(self) -> int:
+        self._configuration_epoch += 1
+        return self._configuration_epoch
+
+    def get_generation(self, document_lifetime_id: str) -> Optional[ExportGeneration]:
+        return self._generations.get(document_lifetime_id)
+
+    def active_document_ids(self) -> Tuple[str, ...]:
+        return tuple(self._generations.keys())
+
+    def has_outstanding_sessions(self) -> bool:
+        return any(bool(g.remaining_target_uids) for g in self._generations.values())
+
+    def total_retained_bytes(
+        self,
+        *,
+        replacing_doc_id: Optional[str] = None,
+        candidate_generation: Optional[ExportGeneration] = None,
+    ) -> int:
+        total = 0
+        seen_catalogues: Set[int] = set()
+        for doc_id, gen in self._generations.items():
+            if doc_id == replacing_doc_id:
+                continue
+            total += gen.estimated_bytes
+            cat_id = id(gen.immutable_catalogue)
+            if cat_id not in seen_catalogues:
+                seen_catalogues.add(cat_id)
+                total += gen.immutable_catalogue.estimate_payload_bytes()
+        if candidate_generation is not None:
+            total += candidate_generation.estimated_bytes
+            cat_id = id(candidate_generation.immutable_catalogue)
+            if cat_id not in seen_catalogues:
+                seen_catalogues.add(cat_id)
+                total += candidate_generation.immutable_catalogue.estimate_payload_bytes()
+        return total
+
+    def publish_generation(self, generation: ExportGeneration) -> None:
+        """Publish a new generation after checking the aggregate session budget.
+
+        Never silently evicts another document's active generation; rejects the
+        new operation if total retained memory would exceed `max_payload_bytes`.
+        """
+        projected = self.total_retained_bytes(
+            replacing_doc_id=generation.document_lifetime_id,
+            candidate_generation=generation,
+        )
+        if projected > self._max_payload_bytes:
+            raise GlossaryLimitError(
+                f"Session memory budget exceeded ({projected} > {self._max_payload_bytes} bytes); "
+                "close unused tabs or re-export after committing open sessions."
+            )
+        self._generations[generation.document_lifetime_id] = generation
+
+    def consume_targets(
+        self,
+        document_lifetime_id: str,
+        generation_nonce: str,
+        committed_uids: Iterable[int],
+    ) -> Optional[ExportGeneration]:
+        """Mark committed UIDs as consumed without affecting no-op targets."""
+        gen = self._generations.get(document_lifetime_id)
+        if gen is None or gen.generation_nonce != generation_nonce:
+            return None
+        updated = gen.with_consumed_uids(committed_uids)
+        self._generations[document_lifetime_id] = updated
+        return updated
+
+    def invalidate_document(self, document_lifetime_id: str) -> None:
+        self._generations.pop(document_lifetime_id, None)
+
+    def clear_all(self) -> None:
+        self._generations.clear()
+        self._last_catalogue = None
+
+
+@dataclass(frozen=True)
+class LiveTargetSnapshot:
+    """Current live document state for a target sparse address / record UID."""
+
+    sparse_address: int
+    primary_record_uid: Optional[int]
+    current_clean_text: str
+    current_speaker: str
+    current_kind: str
+    segment_signature: Tuple[int, Tuple[int, ...]]
+    is_locked: bool
+    is_continuation: bool = False
+
+
+@dataclass(frozen=True)
+class RestoredTargetCandidate:
+    """Verified & restored candidate for one sparse target."""
+
+    sparse_address: int
+    primary_record_uid: int
+    normalized_header: str
+    original_clean_text: str
+    raw_response_body: str
+    restored_text: str
+    wrapped_text: str
+    is_noop: bool
+    report: IntegrityReport
+
+
+@dataclass(frozen=True)
+class ResponseVerificationResult:
+    """Complete verification outcome across envelope, session, live state, and restoration."""
+
+    ok: bool
+    requires_review: bool
+    hard_errors: Tuple[str, ...] = ()
+    soft_flags: Tuple[str, ...] = ()
+    avoid_warnings: Tuple[str, ...] = ()
+    candidates: Tuple[RestoredTargetCandidate, ...] = ()
+    changed_candidates: Tuple[RestoredTargetCandidate, ...] = ()
+    noop_candidates: Tuple[RestoredTargetCandidate, ...] = ()
+    generation: Optional[ExportGeneration] = None
+    diagnostics: Tuple[GlossaryDiagnostic, ...] = ()
+
+
+def verify_and_restore_sparse_blocks(
+    blocks: Sequence[ParsedSparseBlock],
+    *,
+    generation: Optional[ExportGeneration],
+    active_document_lifetime_id: str,
+    active_configuration_epoch: int,
+    live_targets_by_uid: Mapping[int, LiveTargetSnapshot],
+    live_box_count: int,
+    wrap_fn: Optional[Callable[[str], str]] = None,
+) -> ResponseVerificationResult:
+    """Verify parsed sparse CSIF blocks against an ExportGeneration and live document state."""
+    if generation is None:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=("No active glossary export session exists for this document.",),
+        )
+    if generation.document_lifetime_id != active_document_lifetime_id:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=("Glossary session belongs to a different document lifetime.",),
+            generation=generation,
+        )
+    if generation.configuration_epoch != active_configuration_epoch:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=("Glossary configuration changed since export; re-export required.",),
+            generation=generation,
+        )
+
+    hard_errors: List[str] = []
+    soft_flags: List[str] = []
+    avoid_warnings: List[str] = []
+    diagnostics: List[GlossaryDiagnostic] = []
+    candidates: List[RestoredTargetCandidate] = []
+    work_units = 0
+
+    engine = GlossaryEngine(generation.immutable_catalogue)
+
+    for blk in blocks:
+        addr = blk.sparse_address
+        box_idx = addr - 1
+        target = generation.targets_by_address.get(addr)
+        if target is None:
+            hard_errors.append(
+                f"Box #{addr}: sparse address #{addr} was not part of the active glossary export."
+            )
+            continue
+        if target.primary_record_uid in generation.consumed_target_uids:
+            hard_errors.append(
+                f"Box #{addr}: target was already applied/consumed in an earlier paste."
+            )
+            continue
+        if target.primary_record_uid not in generation.remaining_target_uids:
+            hard_errors.append(f"Box #{addr}: target is no longer active in this generation.")
+            continue
+
+        if blk.normalized_header != target.normalized_header:
+            hard_errors.append(
+                f"Box #{addr}: speaker/header mismatch (expected {target.normalized_header!r}, got {blk.normalized_header!r})."
+            )
+            continue
+
+        # Live document state & structural integrity revalidation
+        if not (1 <= addr <= live_box_count):
+            hard_errors.append(
+                f"Box #{addr}: sparse address #{addr} is out of range for live document ({live_box_count} boxes)."
+            )
+            continue
+
+        live = live_targets_by_uid.get(target.primary_record_uid)
+        if live is None:
+            hard_errors.append(
+                f"Box #{addr}: target record UID {target.primary_record_uid} no longer exists in live document."
+            )
+            continue
+        if live.sparse_address != addr:
+            hard_errors.append(
+                f"Box #{addr}: live document box shifted to #{live.sparse_address}; re-export required."
+            )
+            continue
+        if live.is_locked:
+            hard_errors.append(f"Box #{addr}: dialogue box is currently locked.")
+            continue
+        if live.is_continuation:
+            hard_errors.append(f"Box #{addr}: target is an experimental continuation box (ineligible).")
+            continue
+        if live.current_kind != target.kind or live.current_speaker != target.original_speaker:
+            hard_errors.append(
+                f"Box #{addr}: speaker or box kind changed since export (re-export required)."
+            )
+            continue
+        if live.segment_signature != target.segment_signature:
+            hard_errors.append(
+                f"Box #{addr}: segment structure changed since export (re-export required)."
+            )
+            continue
+        if compute_text_sha256(live.current_clean_text) != target.source_sha256:
+            hard_errors.append(
+                f"Box #{addr}: live dialogue text changed since export (stale target)."
+            )
+            continue
+
+        work_units += len(blk.text) + 1
+        if work_units > MAX_WORK_CHAR_INSPECTIONS:
+            hard_errors.append("Verification work budget exceeded.")
+            break
+
+        try:
+            report = engine.verify_and_restore(
+                blk.text,
+                target.occurrence_ledger,
+                context="dialogue",
+                speaker_evidence=target.speaker_evidence,
+                active_unmasked_terms=target.active_unmasked_terms,
+                stutter_skips=target.stutter_skips,
+                source_signature=target.protected_signature,
+                reject_token_bracket_drift=True,
+            )
+        except GlossaryLimitError as exc:
+            hard_errors.append(f"Box #{addr}: {exc}")
+            continue
+
+        for err in report.hard_errors:
+            hard_errors.append(f"Box #{addr}: {err}")
+        for sf in report.soft_flags:
+            soft_flags.append(f"Box #{addr}: {sf}")
+        for aw in report.avoid_warnings:
+            avoid_warnings.append(f"Box #{addr}: {aw}")
+        for diag in report.diagnostics:
+            diagnostics.append(
+                GlossaryDiagnostic(
+                    code=diag.code,
+                    severity=diag.severity,
+                    message=diag.message,
+                    box_index=box_idx,
+                    detail=diag.detail or f"box #{addr}",
+                )
+            )
+
+        if report.status == "hard_reject" or report.restored_en is None:
+            continue
+
+        restored_text = report.restored_text if hasattr(report, "restored_text") else report.restored_en
+        final_text = restored_text
+        if wrap_fn is not None:
+            final_text = wrap_fn(restored_text)
+            # Step 10: rescan wrapped candidate
+            post_wrap_leaks = XU003_LEAK_RE.findall(final_text)
+            if post_wrap_leaks:
+                msg = f"placeholder leak after wrapping: {post_wrap_leaks[0]!r}"
+                hard_errors.append(f"Box #{addr}: {msg}")
+                diagnostics.append(
+                    GlossaryDiagnostic(
+                        code="POST_WRAP_LEAK",
+                        severity="error",
+                        message=msg,
+                        box_index=box_idx,
+                        detail=f"box #{addr}",
+                    )
+                )
+                continue
+            prot_errs = validate_protected_output(target.protected_signature, final_text)
+            if prot_errs:
+                for pe in prot_errs:
+                    hard_errors.append(f"Box #{addr} (post-wrap): {pe}")
+                    diagnostics.append(
+                        GlossaryDiagnostic(
+                            code="PROTECTED_MARKUP_DRIFT",
+                            severity="error",
+                            message=pe,
+                            box_index=box_idx,
+                            detail=f"box #{addr} (post-wrap)",
+                        )
+                    )
+                continue
+            norm_final = normalize_for_inspection(final_text)
+            tl_err = check_tl_note_leak(norm_final)
+            if tl_err is not None:
+                hard_errors.append(f"Box #{addr} (post-wrap): {tl_err}")
+                diagnostics.append(
+                    GlossaryDiagnostic(
+                        code="TL_NOTE_LEAK",
+                        severity="error",
+                        message=tl_err,
+                        box_index=box_idx,
+                        detail=f"box #{addr} (post-wrap)",
+                    )
+                )
+                continue
+            # Also audit active unmasked/stutter avoid rules on wrapped text
+            av_hard, av_soft, _av_warn = check_avoid_terms(
+                norm_final,
+                [t.entry_id for t in target.active_unmasked_terms],
+                generation.immutable_catalogue.entries_by_id,
+            )
+            if av_hard:
+                for h in av_hard:
+                    hard_errors.append(f"Box #{addr} (post-wrap): {h}")
+                    diagnostics.append(
+                        GlossaryDiagnostic(
+                            code="AVOID_ERROR",
+                            severity="error",
+                            message=h,
+                            box_index=box_idx,
+                            detail=f"box #{addr} (post-wrap)",
+                        )
+                    )
+                continue
+            for sf in av_soft:
+                msg = f"Box #{addr} (post-wrap): {sf}"
+                if msg not in soft_flags:
+                    soft_flags.append(msg)
+                    diagnostics.append(
+                        GlossaryDiagnostic(
+                            code="AVOID_WARNING",
+                            severity="soft_flag",
+                            message=sf,
+                            box_index=box_idx,
+                            detail=f"box #{addr} (post-wrap)",
+                        )
+                    )
+
+        is_noop = (final_text == target.original_clean_text)
+        candidates.append(
+            RestoredTargetCandidate(
+                sparse_address=addr,
+                primary_record_uid=target.primary_record_uid,
+                normalized_header=target.normalized_header,
+                original_clean_text=target.original_clean_text,
+                raw_response_body=blk.text,
+                restored_text=restored_text,
+                wrapped_text=final_text,
+                is_noop=is_noop,
+                report=report,
+            )
+        )
+
+    if hard_errors:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=tuple(hard_errors),
+            soft_flags=tuple(soft_flags),
+            avoid_warnings=tuple(avoid_warnings),
+            candidates=(),
+            changed_candidates=(),
+            noop_candidates=(),
+            generation=generation,
+            diagnostics=tuple(diagnostics),
+        )
+
+    changed = tuple(c for c in candidates if not c.is_noop)
+    noops = tuple(c for c in candidates if c.is_noop)
+    requires_review = bool(soft_flags)
+    return ResponseVerificationResult(
+        ok=True,
+        requires_review=requires_review,
+        hard_errors=(),
+        soft_flags=tuple(soft_flags),
+        avoid_warnings=tuple(avoid_warnings),
+        candidates=tuple(candidates),
+        changed_candidates=changed,
+        noop_candidates=noops,
+        generation=generation,
+        diagnostics=tuple(diagnostics),
+    )
+
+
+def verify_and_restore_response(
+    response_text: str,
+    *,
+    generation: Optional[ExportGeneration],
+    active_document_lifetime_id: str,
+    active_configuration_epoch: int,
+    live_targets_by_uid: Mapping[int, LiveTargetSnapshot],
+    live_box_count: int,
+    wrap_fn: Optional[Callable[[str], str]] = None,
+) -> ResponseVerificationResult:
+    """Verify envelope, session identity, sparse CSIF, live state, placeholders, markup, and guardrails."""
+    if generation is None:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=("No active glossary export session exists for this document.",),
+        )
+    if generation.document_lifetime_id != active_document_lifetime_id:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=("Glossary session belongs to a different document lifetime.",),
+            generation=generation,
+        )
+    if generation.configuration_epoch != active_configuration_epoch:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=("Glossary configuration changed since export; re-export required.",),
+            generation=generation,
+        )
+
+    try:
+        nonce, csif_body = extract_glossary_envelope(response_text)
+        if nonce != generation.generation_nonce:
+            return ResponseVerificationResult(
+                ok=False,
+                requires_review=False,
+                hard_errors=(
+                    "Glossary session nonce mismatch (stale or foreign response); re-export or paste the matching response.",
+                ),
+                generation=generation,
+            )
+        blocks = parse_canonical_sparse_csif(csif_body)
+    except (GlossarySessionError, GlossaryLimitError) as exc:
+        return ResponseVerificationResult(
+            ok=False,
+            requires_review=False,
+            hard_errors=(str(exc),),
+            generation=generation,
+        )
+
+    return verify_and_restore_sparse_blocks(
+        blocks,
+        generation=generation,
+        active_document_lifetime_id=active_document_lifetime_id,
+        active_configuration_epoch=active_configuration_epoch,
+        live_targets_by_uid=live_targets_by_uid,
+        live_box_count=live_box_count,
+        wrap_fn=wrap_fn,
+    )
