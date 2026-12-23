@@ -1,0 +1,496 @@
+    def __init__(self, parent: "MisoraApp") -> None:
+        super().__init__(parent)
+        self.app = parent
+        self.title("XUAT Cleanup & Archive Settings")
+        self.geometry("560x340")
+        self.minsize(500, 300)
+        self.transient(parent)
+        self.grab_set()
+
+        t = self.app.theme
+        self.configure(bg=t["bg_panel"])
+        _resolve_legacy_callable("apply_window_icon", apply_window_icon)(self)
+
+        self.var_archive_dir = tk.StringVar(master=self, value=str(self.app._get_xuat_archive_dir()))
+        self.var_archive_ext = tk.StringVar(
+            master=self,
+            value=str(getattr(self.app, "xuat_archive_ext", DEFAULT_ARCHIVE_EXT) or DEFAULT_ARCHIVE_EXT),
+        )
+        self.var_strategy = tk.StringVar(
+            master=self,
+            value=str(getattr(self.app, "xuat_archive_strategy", "combined") or "combined"),
+        )
+
+        self._build_ui(t)
+        self.var_archive_dir.trace_add("write", lambda *_a: self._refresh_warning())
+        self.var_archive_ext.trace_add("write", lambda *_a: self._refresh_warning())
+        self.var_strategy.trace_add("write", lambda *_a: self._refresh_warning())
+        self._refresh_warning()
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<Escape>", lambda _e=None: self._on_close())
+
+    def _build_ui(self, t: dict) -> None:
+        fg_panel = _resolve_legacy_callable("best_contrast_fg", best_contrast_fg)(t["bg_panel"], t["fg_text"], "#ffffff")
+        fg_editor = _resolve_legacy_callable("best_contrast_fg", best_contrast_fg)(t["bg_editor"], t["fg_text"], "#ffffff")
+
+        body = tk.Frame(self, bg=t["bg_panel"], padx=16, pady=12)
+        body.pack(fill="both", expand=True)
+
+        tk.Label(
+            body,
+            text="XUAT Cleanup & Archive Settings",
+            font=("Segoe UI", 11, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        ).pack(anchor="w", pady=(0, 8))
+
+        r_dir = tk.Frame(body, bg=t["bg_panel"])
+        r_dir.pack(fill="x", pady=4)
+        tk.Label(r_dir, text="Archive Folder:", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
+        tk.Entry(r_dir, textvariable=self.var_archive_dir, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(r_dir, text="Browse...", style="Small.TButton", command=self._browse_dir).pack(side="left", padx=(2, 2))
+        ttk.Button(r_dir, text="Default", style="Small.TButton", command=self._reset_default_dir).pack(side="left")
+
+        r_ext = tk.Frame(body, bg=t["bg_panel"])
+        r_ext.pack(fill="x", pady=4)
+        tk.Label(r_ext, text="Archive Extension:", font=("Segoe UI", 9), bg=t["bg_panel"], fg=fg_panel, width=16, anchor="w").pack(side="left")
+        tk.Entry(r_ext, textvariable=self.var_archive_ext, width=16, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", padx=4)
+        tk.Label(r_ext, text="(Default: .xuat.old — avoid .txt)", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"]).pack(side="left", padx=4)
+
+        strat_box = tk.LabelFrame(
+            body,
+            text="Default Archive Strategy",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            pady=6,
+        )
+        strat_box.pack(fill="x", pady=(8, 6))
+        ttk.Radiobutton(
+            strat_box,
+            text="Combined archive (xuat_removed_archive.xuat.old — canonical UTF-8/LF + original encoding metadata)",
+            variable=self.var_strategy,
+            value="combined",
+            style="Panel.TRadiobutton",
+        ).pack(anchor="w", pady=1)
+        ttk.Radiobutton(
+            strat_box,
+            text="Per-source file (<source>.xuat.old — preserves original encoding, BOM & newline byte-for-byte)",
+            variable=self.var_strategy,
+            value="per_source_file",
+            style="Panel.TRadiobutton",
+        ).pack(anchor="w", pady=1)
+
+        self.lbl_warning = tk.Label(
+            body,
+            text="",
+            font=("Segoe UI", 8, "bold"),
+            bg=t["bg_panel"],
+            fg="#e69f00",
+            wraplength=510,
+            justify="left",
+            anchor="w",
+        )
+        self.lbl_warning.pack(fill="x", pady=(6, 0))
+
+        btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=16, pady=10)
+        btn_bar.pack(fill="x", side="bottom")
+        ttk.Button(btn_bar, text="Cancel", style="TButton", command=self._on_close).pack(side="right", padx=(6, 0))
+        ttk.Button(btn_bar, text="Save Settings", style="Pink.TButton", command=self._on_save).pack(side="right")
+
+    def _browse_dir(self) -> None:
+        chosen = filedialog.askdirectory(
+            title="Select XUAT Archive Folder",
+            initialdir=self.var_archive_dir.get() or str(SCRIPT_DIR),
+            parent=self,
+        )
+        if chosen:
+            self.var_archive_dir.set(chosen)
+
+    def _reset_default_dir(self) -> None:
+        self.var_archive_dir.set(str(_resolve_legacy_callable("default_archive_dir", default_archive_dir)(SCRIPT_DIR)))
+        self.var_archive_ext.set(DEFAULT_ARCHIVE_EXT)
+
+    def _refresh_warning(self) -> None:
+        if not self.winfo_exists():
+            return
+        res = _resolve_legacy_callable("validate_archive_target", validate_archive_target)(
+            self.var_archive_dir.get().strip(),
+            self.var_archive_ext.get().strip(),
+            self.var_strategy.get(),
+            source_paths=(),
+            xuat_roots=self.app._get_xuat_index_roots(),
+        )
+        msgs = list(res.errors) + list(res.warnings)
+        self.lbl_warning.config(text="\n".join(f"⚠ {m}" for m in msgs))
+
+    def _on_save(self) -> None:
+        raw_dir = self.var_archive_dir.get().strip()
+        raw_ext = self.var_archive_ext.get().strip() or DEFAULT_ARCHIVE_EXT
+        if not raw_ext.startswith("."):
+            raw_ext = "." + raw_ext
+        strat = self.var_strategy.get()
+        if strat not in VALID_ARCHIVE_STRATEGIES:
+            strat = "combined"
+        self.app.xuat_archive_dir = Path(raw_dir) if raw_dir else None
+        self.app.xuat_archive_ext = raw_ext
+        self.app.xuat_archive_strategy = strat
+        self.app._save_user_prefs(silent=True)
+        self.app.lbl_status.config(text="XUAT cleanup & archive settings saved.")
+        self._on_close()
+
+    def _on_close(self) -> None:
+        self.var_archive_dir = None  # type: ignore[assignment]
+        self.var_archive_ext = None  # type: ignore[assignment]
+        self.var_strategy = None  # type: ignore[assignment]
+        if getattr(self.app, "_xuat_cleanup_settings_dialog", None) is self:
+            self.app._xuat_cleanup_settings_dialog = None
+        _resolve_legacy_callable("safe_grab_release", safe_grab_release)(self)
+        if self.winfo_exists():
+            self.destroy()
+
+
+class XuatCleanupDialog(tk.Toplevel):
+    """Asynchronous XUAT Translation Archiving & cleanup review dialog (U01 / U-08 / U-10)."""
+
+    _BATCH_SIZE: int = 80
+
+    def __init__(
+        self,
+        parent: "MisoraApp",
+        xuat_index: Optional[XuatIndex],
+        doc: Any,
+        applied_records: Sequence[AppliedXuatRecord] = (),
+        source_fingerprints: Optional[Dict[Path, str]] = None,
+        mode: str = "post_import",
+        protected_actors: Iterable[str] = (),
+        xuat_roots: Optional[Sequence[Path]] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.app = parent
+        self.xuat_index = xuat_index
+        self.doc = doc
+        self.applied_records = list(applied_records)
+        self._explicit_source_fps = dict(source_fingerprints) if source_fingerprints else {}
+        self.mode = mode
+        self._protected_actors: Tuple[str, ...] = tuple(str(a) for a in (protected_actors or ()) if a)
+        self._xuat_roots: List[Path] = list(xuat_roots) if xuat_roots is not None else list(self.app._get_xuat_index_roots())
+        self.last_report: Optional[CleanupReport] = None
+
+        self.title("XUAT Translation Archiving")
+        self.geometry("920x660")
+        self.minsize(760, 540)
+        self.transient(parent)
+
+        t = self.app.theme
+        self.configure(bg=t["bg_panel"])
+        _resolve_legacy_callable("apply_window_icon", apply_window_icon)(self)
+
+        self.var_duplicate_scope = tk.StringVar(master=self, value="selected_only")
+        self.var_linebreak_policy = tk.StringVar(master=self, value="remove_line_break")
+        self.var_archive_strategy = tk.StringVar(
+            master=self,
+            value=str(getattr(self.app, "xuat_archive_strategy", "combined") or "combined"),
+        )
+        self.var_archive_dir = tk.StringVar(master=self, value=str(self.app._get_xuat_archive_dir()))
+        self.var_archive_ext = tk.StringVar(
+            master=self,
+            value=str(getattr(self.app, "xuat_archive_ext", DEFAULT_ARCHIVE_EXT) or DEFAULT_ARCHIVE_EXT),
+        )
+        self.var_allow_unarchived = tk.BooleanVar(master=self, value=False)
+        self.var_include_applied = tk.BooleanVar(master=self, value=True)
+
+        self._analysis: CleanupAnalysis = CleanupAnalysis(
+            candidates=[],
+            source_fingerprints=dict(self._explicit_source_fps),
+            has_duplicates=False,
+            counts_by_tier={"applied": 0, "duplicate": 0, "already_translated_unique": 0, "uncertain": 0},
+        )
+        self._item_to_cand: Dict[str, CleanupCandidate] = {}
+        self._cand_items: List[Tuple[str, CleanupCandidate]] = []
+
+        # Async scan & batched Treeview state
+        self._is_scanning: bool = False
+        self._scan_gen: int = 0
+        self._scan_cancel_event: Optional[threading.Event] = None
+        self._scan_thread: Optional[threading.Thread] = None
+        self._scan_poll_job: Optional[str] = None
+        self._batch_insert_job: Optional[str] = None
+        self._scan_progress_lock = threading.Lock()
+        self._scan_latest_progress: Optional[Tuple[int, int, int]] = None
+        self._scan_terminal_queue: queue.Queue = queue.Queue()
+
+        self._build_ui(t)
+        self._refresh_safety_banner()
+        self._refresh_archive_warning()
+
+        self.var_archive_dir.trace_add("write", lambda *_a: self._refresh_archive_warning())
+        self.var_archive_ext.trace_add("write", lambda *_a: self._refresh_archive_warning())
+        self.var_archive_strategy.trace_add("write", lambda *_a: self._refresh_archive_warning())
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.bind("<Escape>", lambda _e=None: self._on_close())
+
+        self._start_async_scan()
+
+    def _build_ui(self, t: dict) -> None:
+        fg_panel = _resolve_legacy_callable("best_contrast_fg", best_contrast_fg)(t["bg_panel"], t["fg_text"], "#ffffff")
+        fg_editor = _resolve_legacy_callable("best_contrast_fg", best_contrast_fg)(t["bg_editor"], t["fg_text"], "#ffffff")
+
+        top = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=10)
+        top.pack(fill="x")
+
+        tk.Label(
+            top,
+            text="XUAT Translation Archiving",
+            font=("Segoe UI", 12, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        ).pack(anchor="w")
+
+        self.lbl_safety_warning = tk.Label(
+            top,
+            text="",
+            font=("Segoe UI", 9, "bold"),
+            bg="#4a1f28",
+            fg="#ffd6de",
+            padx=8,
+            pady=4,
+            anchor="w",
+            justify="left",
+        )
+
+        self.lbl_counts = tk.Label(
+            top,
+            text="Scanning XUAT translations in background...",
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            anchor="w",
+        )
+        self.lbl_counts.pack(fill="x", pady=(4, 4))
+
+        self.cb_include_applied = tk.Checkbutton(
+            top,
+            text="Remove lines successfully applied during this import",
+            variable=self.var_include_applied,
+            command=self._on_toggle_applied,
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            selectcolor=t["bg_dark"],
+            activebackground=t["bg_panel"],
+            activeforeground=fg_panel,
+        )
+        if self.applied_records:
+            self.cb_include_applied.pack(anchor="w", pady=(0, 4))
+        _resolve_legacy_callable("create_tooltip", create_tooltip)(self.cb_include_applied, "Include Applied Lines — Include XUAT entries applied in this import batch")
+
+        opts_grid = tk.Frame(top, bg=t["bg_panel"])
+        opts_grid.pack(fill="x", pady=(2, 4))
+
+        # Conditional Duplicate Scope (hidden when 0 duplicates exist)
+        self._dup_scope_frame = tk.LabelFrame(
+            opts_grid,
+            text="Duplicate Key Scope",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        ttk.Radiobutton(
+            self._dup_scope_frame,
+            text="Selected occurrence only",
+            variable=self.var_duplicate_scope,
+            value="selected_only",
+            style="Panel.TRadiobutton",
+            command=self._on_duplicate_scope_changed,
+        ).pack(anchor="w")
+        ttk.Radiobutton(
+            self._dup_scope_frame,
+            text="All duplicate occurrences (exact normalized key)",
+            variable=self.var_duplicate_scope,
+            value="all_duplicates",
+            style="Panel.TRadiobutton",
+            command=self._on_duplicate_scope_changed,
+        ).pack(anchor="w")
+
+        lb_frame = tk.LabelFrame(
+            opts_grid,
+            text="Linebreak Policy",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 8, "bold"),
+            padx=8,
+            pady=4,
+        )
+        lb_frame.pack(side="left", fill="y")
+        ttk.Radiobutton(
+            lb_frame,
+            text="Remove line break too",
+            variable=self.var_linebreak_policy,
+            value="remove_line_break",
+            style="Panel.TRadiobutton",
+        ).pack(anchor="w")
+        ttk.Radiobutton(
+            lb_frame,
+            text="Keep blank line (preserve line numbers)",
+            variable=self.var_linebreak_policy,
+            value="keep_blank_line",
+            style="Panel.TRadiobutton",
+        ).pack(anchor="w")
+
+        # Mandatory Archive Box
+        arch_box = tk.LabelFrame(
+            top,
+            text="Mandatory Archive Settings",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            pady=6,
+        )
+        arch_box.pack(fill="x", pady=(4, 0))
+
+        strat_row = tk.Frame(arch_box, bg=t["bg_panel"])
+        strat_row.pack(fill="x", pady=(0, 4))
+        ttk.Radiobutton(
+            strat_row,
+            text="Combined (UTF-8/LF + encoding metadata)",
+            variable=self.var_archive_strategy,
+            value="combined",
+            style="Panel.TRadiobutton",
+        ).pack(side="left", padx=(0, 12))
+        ttk.Radiobutton(
+            strat_row,
+            text="Per-source-file (raw encoding/BOM/EOL)",
+            variable=self.var_archive_strategy,
+            value="per_source_file",
+            style="Panel.TRadiobutton",
+        ).pack(side="left")
+
+        path_row = tk.Frame(arch_box, bg=t["bg_panel"])
+        path_row.pack(fill="x", pady=2)
+        tk.Label(path_row, text="Dir:", font=("Segoe UI", 8), bg=t["bg_panel"], fg=fg_panel).pack(side="left")
+        tk.Entry(
+            path_row,
+            textvariable=self.var_archive_dir,
+            font=("Segoe UI", 8),
+            bg=t["bg_editor"],
+            fg=fg_editor,
+            bd=1,
+            relief="solid",
+        ).pack(side="left", fill="x", expand=True, padx=4)
+        ttk.Button(path_row, text="Browse...", style="Small.TButton", command=self._browse_archive_dir).pack(
+            side="left", padx=(0, 6)
+        )
+        tk.Label(path_row, text="Ext:", font=("Segoe UI", 8), bg=t["bg_panel"], fg=fg_panel).pack(side="left")
+        tk.Entry(
+            path_row,
+            textvariable=self.var_archive_ext,
+            width=11,
+            font=("Segoe UI", 8),
+            bg=t["bg_editor"],
+            fg=fg_editor,
+            bd=1,
+            relief="solid",
+        ).pack(side="left", padx=(4, 0))
+
+        self.lbl_archive_warning = tk.Label(
+            arch_box,
+            text="",
+            font=("Segoe UI", 8, "bold"),
+            bg=t["bg_panel"],
+            fg="#e69f00",
+            wraplength=840,
+            justify="left",
+            anchor="w",
+        )
+
+        tk.Checkbutton(
+            arch_box,
+            text="Advanced: Delete without archiving (Not Recommended — requires separate irreversible confirmation)",
+            variable=self.var_allow_unarchived,
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            selectcolor=t["bg_dark"],
+            activebackground=t["bg_panel"],
+            activeforeground=fg_panel,
+        ).pack(anchor="w", pady=(4, 0))
+
+        # Bulk Treeview selection bar
+        bulk_bar = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=2)
+        bulk_bar.pack(fill="x")
+        self.btn_select_all = ttk.Button(
+            bulk_bar, text="Select All", style="Small.TButton", command=lambda: self._bulk_select(True)
+        )
+        self.btn_select_all.pack(side="left", padx=(0, 4))
+        _resolve_legacy_callable("create_tooltip", create_tooltip)(self.btn_select_all, "Select All Cleanup Rows — Mark every listed cleanup candidate for archiving")
+        self.btn_deselect_all = ttk.Button(
+            bulk_bar, text="Deselect All", style="Small.TButton", command=lambda: self._bulk_select(False)
+        )
+        self.btn_deselect_all.pack(side="left")
+        _resolve_legacy_callable("create_tooltip", create_tooltip)(self.btn_deselect_all, "Deselect All Cleanup Rows — Clear checkmarks from all cleanup candidates")
+        tk.Label(
+            bulk_bar,
+            text="Click [✓]/[ ] or press Space on a row to toggle selection",
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+        ).pack(side="right")
+
+        # Lightweight batched ttk.Treeview candidate list (U-08 anti-freeze)
+        list_wrap = tk.Frame(self, bg=t["bg_dark"], bd=1, relief="solid")
+        list_wrap.pack(fill="both", expand=True, padx=14, pady=6)
+
+        cols = ("check", "tier", "location", "preview", "reason")
+        self.tree = ttk.Treeview(list_wrap, columns=cols, show="headings", selectmode="browse")
+        self.tree.heading("check", text="✓")
+        self.tree.heading("tier", text="Tier")
+        self.tree.heading("location", text="File:Line")
+        self.tree.heading("preview", text="Key = Value")
+        self.tree.heading("reason", text="Classification Reason")
+
+        self.tree.column("check", width=42, minwidth=38, anchor="center", stretch=False)
+        self.tree.column("tier", width=120, minwidth=90, anchor="w", stretch=False)
+        self.tree.column("location", width=155, minwidth=100, anchor="w", stretch=False)
+        self.tree.column("preview", width=340, minwidth=180, anchor="w", stretch=True)
+        self.tree.column("reason", width=210, minwidth=120, anchor="w", stretch=True)
+
+        vsb = ttk.Scrollbar(list_wrap, orient="vertical", command=self.tree.yview)
+        hsb = ttk.Scrollbar(list_wrap, orient="horizontal", command=self.tree.xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        list_wrap.grid_rowconfigure(0, weight=1)
+        list_wrap.grid_columnconfigure(0, weight=1)
+
+        self.tree.bind("<Button-1>", self._on_tree_click)
+        self.tree.bind("<space>", self._on_tree_space)
+
+        btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=8)
+        btn_bar.pack(fill="x", side="bottom")
+        self.btn_close = ttk.Button(btn_bar, text="Close (Keep XUAT Untouched)", style="TButton", command=self._on_close)
+        self.btn_close.pack(side="right", padx=(6, 0))
+        _resolve_legacy_callable("create_tooltip", create_tooltip)(self.btn_close, "Close Cleanup — Leave XUAT .txt files unchanged (Esc)")
+        self.btn_execute = ttk.Button(
+            btn_bar, text="Archive & Clean Selected", style="Pink.TButton", command=self._on_execute_cleanup
+        )
+        self.btn_execute.pack(side="right")
+        _resolve_legacy_callable("create_tooltip", create_tooltip)(self.btn_execute, "Archive & Clean Selected — Back up and remove checked XUAT dictionary entries")
+
+    def _set_controls_busy(self, busy: bool) -> None:
+        """Disable execution & bulk controls while scanning or inserting Treeview batches (Guardrail #3)."""
+        if not self.winfo_exists():
+            return
+        state = "disabled" if busy else "normal"
+        for btn in (self.btn_execute, self.btn_select_all, self.btn_deselect_all):
+            if btn and btn.winfo_exists():
+                btn.config(state=state)
+        if self.cb_include_applied and self.cb_include_applied.winfo_exists():
+            self.cb_include_applied.config(state=state)
+

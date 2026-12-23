@@ -1,0 +1,496 @@
+    def _commit_widget_edit(self, widget: Optional[tk.Widget] = None) -> None:
+        """Central edit commit path for all widget edits, ribbon wrappers, cut/paste, and metadata (Rule 11)."""
+        if vars(self).get("subtitle_session"):
+            return
+        if getattr(self, "_suppress_continuous_events", False):
+            return
+        if getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+            return
+
+        if widget is None:
+            widget = self._get_active_text_widget()
+        if widget is None:
+            return
+
+        # Quick Edit segment widgets (flush whole session if committed)
+        if widget in getattr(self, "_qe_seg_widgets", ()):
+            self._on_quick_edit_changed()
+            self._flush_quick_edit_session()
+            return
+
+        # Read-only All Script widgets never mutate document directly
+        if getattr(widget, "_as_pool_card", None) is not None or widget == getattr(self, "txt_all_script", None):
+            return
+
+        # 1. Continuous View Box 0 Metadata Card (-1)
+        if (
+            self.current_doc
+            and self.current_doc.has_metadata()
+            and -1 in getattr(self, "_card_widgets", {})
+            and widget == self._card_widgets[-1].get("txt")
+        ):
+            new_sum = widget.get("1.0", "end-1c")
+            meta = self.current_doc.get_metadata()
+            old_sum = meta.get("summary", "")
+            if old_sum != new_sum:
+                self.undo_journal.record(
+                    MetadataDelta(
+                        file_path=str(self.current_file_path or ""),
+                        old_title=meta.get("title", ""),
+                        new_title=meta.get("title", ""),
+                        old_subtitle=meta.get("subtitle", ""),
+                        new_subtitle=meta.get("subtitle", ""),
+                        old_summary=old_sum,
+                        new_summary=new_sum,
+                    ),
+                    label="Edit Synopsis"
+                )
+                self.current_doc.set_metadata(summary=new_sum)
+                self._mark_document_dirty(self.current_file_path)
+                if hasattr(self, "txt_box0_summary") and self.txt_box0_summary.winfo_exists():
+                    self.txt_box0_summary.delete("1.0", tk.END)
+                    self.txt_box0_summary.insert("1.0", new_sum)
+                self._update_raw_view()
+                self._dirty_state_changed()
+            return
+
+        # 2. Page View Box 0 Metadata Widgets
+        is_box0 = (
+            getattr(self, "is_box0_active", False)
+            or widget in (
+                getattr(self, "txt_box0_summary", None),
+                getattr(self, "entry_box0_title", None),
+                getattr(self, "entry_box0_subtitle", None),
+            )
+        )
+        if is_box0:
+            if (
+                getattr(self, "is_box0_active", False)
+                and (not getattr(self, "var_continuous_view", None) or not self.var_continuous_view.get())
+                and (not hasattr(self, "panel_box0_metadata") or self._is_widget_packed(self.panel_box0_metadata))
+            ):
+                if self._on_box0_metadata_edited():
+                    self._dirty_state_changed()
+                self._update_box0_char_counter()
+            return
+
+        # 2. Speaker Entry
+        if widget == getattr(self, "entry_speaker", None):
+            self._commit_speaker_edit()
+            return
+
+        # 3. Page View Dialogue Editor (txt_dialogue)
+        if widget == getattr(self, "txt_dialogue", None):
+            if self._on_dialogue_edited():
+                self._dirty_state_changed()
+            return
+
+        # 4. Continuous View Card text widgets
+        if hasattr(self, "_card_widgets") and self._card_widgets:
+            for b_idx, card_dict in list(self._card_widgets.items()):
+                if card_dict.get("txt") == widget and b_idx >= 0:
+                    gutter = card_dict.get("gutter")
+                    if self._on_card_text_edited(b_idx, widget, gutter):
+                        self._dirty_state_changed()
+                    return
+
+        # 5. Continuous View plain text fallback
+        if widget == getattr(self, "txt_continuous", None):
+            new_tx = widget.get("1.0", "end-1c")
+            if new_tx != getattr(self, "_plain_text_content", ""):
+                self.undo_journal.record(
+                    PlainTextDelta(
+                        file_path=str(self.current_file_path or ""),
+                        old_content=self._plain_text_content,
+                        new_content=new_tx,
+                    ),
+                    label=f"Edit {self.current_file_path.name if self.current_file_path else 'text'}"
+                )
+                self._plain_text_content = new_tx
+                if self.current_file_path and self.current_file_path in self.open_documents:
+                    self.open_documents[self.current_file_path]["plain_text"] = new_tx
+                self._mark_document_dirty(self.current_file_path)
+                self._dirty_state_changed()
+            return
+
+    def _on_dialogue_edited(self) -> bool:
+        """Triggered on every keystroke in the single-box Game Display dialogue editor.
+
+        Returns True if a real mutation occurred (content changed), False if no-op (S2).
+        Only marks dirty and records undo when content actually changed.
+        """
+        if self.var_preview_compiled.get():
+            return False
+        if getattr(self, "is_box0_active", False):
+            return False
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            return False
+        if not self._widget_owner_matches("dialogue"):
+            return False
+
+        if self.current_doc and self.current_doc.boxes:
+            self._flush_quick_edit_session()
+            idx = self.current_box_idx
+            box = self.current_doc.boxes[idx]
+            old_sp = box.speaker
+            old_tx = box.clean_text
+            new_tx = self.txt_dialogue.get("1.0", "end-1c")
+            # S2: guard no-op — dirty/undo only on actual change
+            if old_tx == new_tx:
+                self._auto_resize_dialogue_box()
+                self._highlight_ngui_tags()
+                self._highlight_dialogue_matches()
+                return False
+            box_uid = box.segs[0].record.uid if box.segs else None
+            old_segs = [s.text for s in box.segs] if len(box.segs) > 1 else None
+            try:
+                self.current_doc.inject_box(idx, None, new_tx)
+            except Exception as e:
+                self.logger.exception(f"Failed to inject box {idx}:", e)
+                self.set_status(f"Error updating box #{idx + 1}: {e}", is_error=True)
+                return False
+
+            new_segs = None
+            if old_segs is not None:
+                refreshed_box = next((b for b in self.current_doc.boxes if b.segs and b.segs[0].record.uid == box_uid), None)
+                if refreshed_box:
+                    new_segs = [s.text for s in refreshed_box.segs]
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
+
+            delta = BoxEditDelta(
+                box_index=idx,
+                old_speaker=old_sp,
+                new_speaker=old_sp,
+                old_text=old_tx,
+                new_text=new_tx,
+                file_path=str(self.current_file_path or ""),
+                box_uid=box_uid,
+                source=getattr(self, "_current_edit_source", "keyboard"),
+                old_seg_texts=old_segs,
+                new_seg_texts=new_segs,
+            )
+            self.undo_journal.record(delta, label=f"Edit box #{idx + 1}")
+            self._modified_boxes.add(idx)
+            self._track_modified_box_uid(idx)
+            self._mark_document_dirty(self.current_file_path)
+            try:
+                self._update_raw_view()
+            except Exception:
+                pass
+            self._auto_resize_dialogue_box()
+            self._highlight_ngui_tags()
+            self._highlight_dialogue_matches()
+            self._update_gutter_clean()
+            self._update_char_overflow_indicator(new_tx)
+            self._refresh_quick_edit_pane()
+            return True
+        else:
+            old_content = self._plain_text_content
+            new_content = self.txt_dialogue.get("1.0", "end-1c")
+            # S2: guard no-op
+            if old_content == new_content:
+                self._auto_resize_dialogue_box()
+                return False
+            self.undo_journal.record(
+                PlainTextDelta(
+                    file_path=str(self.current_file_path or ""),
+                    old_content=old_content,
+                    new_content=new_content,
+                ),
+                label=f"Edit {self.current_file_path.name if self.current_file_path else 'text'}"
+            )
+            self._plain_text_content = new_content
+            if self.current_file_path and self.current_file_path in self.open_documents:
+                self.open_documents[self.current_file_path]["plain_text"] = new_content
+            self._mark_document_dirty(self.current_file_path)
+            self._auto_resize_dialogue_box()
+            self._highlight_ngui_tags()
+            self._highlight_dialogue_matches()
+            self._update_gutter_clean()
+            self._update_char_overflow_indicator(new_content)
+            return True
+
+    def _update_box0_char_counter(self) -> None:
+        if not hasattr(self, "lbl_box0_summary_len") or not hasattr(self, "txt_box0_summary"):
+            return
+        txt = self.txt_box0_summary.get("1.0", "end-1c")
+        chars = len(txt)
+        lines = txt.count("\n") + (1 if txt else 0)
+        self.lbl_box0_summary_len.config(
+            text=f"Summary: {chars} chars | {lines} lines (In-game capacity: {BOX0_SUMMARY_MAX_DIGITS}d × {BOX0_SUMMARY_MAX_LINES}L)"
+        )
+
+    def _on_box0_metadata_edited(self) -> bool:
+        """Triggered on keystroke when editing Episode Title, Subtitle, or Synopsis in Box 0. Returns True if mutated (BUG-30)."""
+        if not self.current_doc or not self.current_doc.has_metadata():
+            return False
+        if not getattr(self, "is_box0_active", False):
+            return False
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            return False
+        if hasattr(self, "panel_box0_metadata") and not self._is_widget_packed(self.panel_box0_metadata):
+            return False
+        if not self._widget_owner_matches("box0"):
+            return False
+        self._flush_quick_edit_session()
+        meta = self.current_doc.get_metadata()
+        old_title = meta.get("title", "")
+        old_subtitle = meta.get("subtitle", "")
+        old_summary = meta.get("summary", "")
+
+        new_title = self.var_box0_title.get()
+        new_subtitle = self.var_box0_subtitle.get()
+        new_summary = self.txt_box0_summary.get("1.0", "end-1c")
+
+        if (old_title, old_subtitle, old_summary) != (new_title, new_subtitle, new_summary):
+            self.undo_journal.record(
+                MetadataDelta(
+                    file_path=str(self.current_file_path or ""),
+                    old_title=old_title,
+                    new_title=new_title,
+                    old_subtitle=old_subtitle,
+                    new_subtitle=new_subtitle,
+                    old_summary=old_summary,
+                    new_summary=new_summary,
+                ),
+                label="Edit story metadata (Box 0)"
+            )
+            self.current_doc.set_metadata(title=new_title, subtitle=new_subtitle, summary=new_summary)
+            self._mark_document_dirty(self.current_file_path)
+            if hasattr(self, "_card_widgets") and -1 in self._card_widgets:
+                c0_txt = self._card_widgets[-1].get("txt")
+                if c0_txt and c0_txt.winfo_exists():
+                    c0_txt.delete("1.0", tk.END)
+                    c0_txt.insert("1.0", new_summary)
+            self._update_box0_char_counter()
+            self._update_char_overflow_indicator()
+            self._update_raw_view()
+            return True
+        return False
+
+    def _navigate_pinned_speaker(self, direction: str) -> None:
+        """Navigate Prev/Next strictly within current StoryDocument matching _pinned_speaker_name (no wrap-around; U-02)."""
+        self._flush_quick_edit_session()
+        doc = self.current_doc
+        if not doc or not doc.boxes:
+            return
+        target_sp = self._pinned_speaker_name
+        matches = [i for i, b in enumerate(doc.boxes) if b.speaker == target_sp]
+        disp = target_sp if target_sp else "(Narration)"
+        total_m = len(matches)
+
+        if direction == "next":
+            start = 0 if getattr(self, "is_box0_active", False) else (self.current_box_idx + 1)
+            nxt = next((i for i in matches if i >= start), None)
+            if nxt is None:
+                self.show_toast(f"Speaker {disp} — this is the last time speaking in this chapter")
+                return
+            self.is_box0_active = False
+            self.current_box_idx = nxt
+            k = matches.index(nxt) + 1
+        else:
+            if getattr(self, "is_box0_active", False):
+                self.show_toast(f"Speaker {disp} — this is the first time speaking in this chapter")
+                return
+            prv = next((i for i in reversed(matches) if i < self.current_box_idx), None)
+            if prv is None:
+                self.show_toast(f"Speaker {disp} — this is the first time speaking in this chapter")
+                return
+            self.is_box0_active = False
+            self.current_box_idx = prv
+            k = matches.index(prv) + 1
+
+        if self.var_continuous_view.get():
+            self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+        else:
+            self._update_views()
+        self.show_toast(f"Speaker {disp} — Box #{self.current_box_idx + 1} ({k} of {total_m})")
+
+    def on_prev_box(self) -> None:
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.move(-1)
+        self._flush_quick_edit_session()
+        self._close_speaker_autocomplete()
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
+        if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
+            self._navigate_pinned_speaker("prev")
+            return
+        if self.is_box0_active:
+            return
+
+        if self.current_doc and self.current_box_idx == 0:
+            if self.current_doc.has_metadata():
+                self.is_box0_active = True
+                if self.var_continuous_view.get():
+                    self._focus_continuous_box(-1, move_cursor=True)
+                else:
+                    self._update_views()
+            return
+
+        if self.current_doc and self.current_box_idx > 0:
+            self.current_box_idx -= 1
+            if self.var_continuous_view.get():
+                self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+            else:
+                self._update_views()
+
+    def on_next_box(self) -> None:
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.move(1)
+        self._flush_quick_edit_session()
+        self._close_speaker_autocomplete()
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
+        if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
+            self._navigate_pinned_speaker("next")
+            return
+        if self.is_box0_active:
+            self.is_box0_active = False
+            self.current_box_idx = 0
+            if self.var_continuous_view.get():
+                self._focus_continuous_box(0, move_cursor=True)
+            else:
+                self._update_views()
+            return
+
+        if self.current_doc and self.current_box_idx < len(self.current_doc.boxes) - 1:
+            self.current_box_idx += 1
+            if self.var_continuous_view.get():
+                self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+            else:
+                self._update_views()
+
+    def is_box_locked(self, box_idx: int) -> bool:
+        """Check if dialogue box at box_idx is locked against translation / batch mutations (Rule 20 D8 / S06)."""
+        if self.current_doc and 0 <= box_idx < len(self.current_doc.boxes):
+            b_uid = _get_box_uid(self.current_doc.boxes[box_idx])
+            if b_uid is not None and b_uid in getattr(self, "_locked_box_uids", set()):
+                return True
+        return box_idx in getattr(self, "_locked_boxes", set())
+
+    def _on_toggle_card_lock(self, box_idx: int) -> None:
+        """Toggle Translation Lock on a specific dialogue box card."""
+        if not self.current_doc or not self.current_doc.boxes:
+            return
+        if not (0 <= box_idx < len(self.current_doc.boxes)):
+            return
+        self.current_box_idx = box_idx
+        self.is_box0_active = False
+        self.on_toggle_lock_current_box()
+
+    def on_toggle_lock_current_box(self) -> None:
+        """Toggle Translation Lock on active dialogue box (Ctrl+L / Rule 20 D8 / S06)."""
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.toggle_lock()
+        if not self.current_doc or not self.current_doc.boxes:
+            return
+        if getattr(self, "is_box0_active", False):
+            self.show_toast("Meta (Dialogue Box #0) cannot be locked.")
+            return
+        b_idx = self.current_box_idx
+        if not (0 <= b_idx < len(self.current_doc.boxes)):
+            return
+        box = self.current_doc.boxes[b_idx]
+        b_uid = _get_box_uid(box)
+
+        if not hasattr(self, "_locked_box_uids"):
+            self._locked_box_uids = set()
+        if not hasattr(self, "_locked_boxes"):
+            self._locked_boxes = set()
+
+        is_currently_locked = (b_uid is not None and b_uid in self._locked_box_uids) or (b_idx in self._locked_boxes)
+        if is_currently_locked:
+            if b_uid is not None:
+                self._locked_box_uids.discard(b_uid)
+            self._locked_boxes.discard(b_idx)
+            self.show_toast(f"🔓 Dialogue Box #{b_idx + 1} unlocked")
+        else:
+            if b_uid is not None:
+                self._locked_box_uids.add(b_uid)
+            self._locked_boxes.add(b_idx)
+            self.show_toast(f"🔒 Dialogue Box #{b_idx + 1} locked from batch/paste edits")
+
+        if self.current_file_path:
+            cur_p = Path(self.current_file_path).resolve()
+            if cur_p in self.open_documents:
+                self.open_documents[cur_p]["locked_box_uids"] = set(self._locked_box_uids)
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            if hasattr(self, "_patch_as_visible_card_header"):
+                self._patch_as_visible_card_header(b_idx)
+            if hasattr(self, "_sync_as_active_highlight"):
+                self._sync_as_active_highlight()
+            self._update_raw_view()
+        else:
+            self._update_views()
+
+    def _resync_box_indices_from_uids(self) -> None:
+        """Re-sync positional indices (_locked_boxes, _modified_boxes, _original_box_texts) from authoritative UIDs (S06 / S07)."""
+        if self.current_doc and self.current_doc.boxes:
+            if hasattr(self, "_locked_box_uids"):
+                self._locked_boxes = {i for i, b in enumerate(self.current_doc.boxes) if _get_box_uid(b) in self._locked_box_uids}
+            if hasattr(self, "_modified_box_uids"):
+                self._modified_boxes = {i for i, b in enumerate(self.current_doc.boxes) if _get_box_uid(b) in self._modified_box_uids}
+            if hasattr(self, "_original_jp_by_uid"):
+                self._original_box_texts = {i: self._original_jp_by_uid.get(_get_box_uid(b), "") for i, b in enumerate(self.current_doc.boxes)}
+        else:
+            self._locked_boxes = set()
+            self._modified_boxes = set()
+            self._original_box_texts = {}
+
+    def _get_dialogue_measure_font(self) -> tkfont.Font:
+        """Return a cached tkfont.Font matching the active dialogue editor font."""
+        d_fam, d_weight = self._resolve_active_dialogue_font_parts()
+        d_sz = self.dialogue_font_size
+        weight = d_weight or "normal"
+        cached = getattr(self, "_dialogue_measure_font", None)
+        if cached is None:
+            cached = tkfont.Font(root=self, family=d_fam, size=d_sz, weight=weight)
+            self._dialogue_measure_font = cached
+        else:
+            try:
+                if (
+                    cached.cget("family") != d_fam
+                    or int(cached.cget("size")) != d_sz
+                    or cached.cget("weight") != weight
+                ):
+                    cached.configure(family=d_fam, size=d_sz, weight=weight)
+            except Exception:
+                cached = tkfont.Font(root=self, family=d_fam, size=d_sz, weight=weight)
+                self._dialogue_measure_font = cached
+        return cached
+
+    def _get_ruler_measure_font(self) -> tkfont.Font:
+        """Return a cached tkfont.Font locked to Nunito Bold for constant 54d ruler calibration (U19)."""
+        if hasattr(self, "font_manager"):
+            r_fam, r_weight = self.font_manager.resolve_font_parts(
+                PRESET_GLOBAL, available_families=self._get_available_font_families()
+            )
+        else:
+            r_fam, r_weight = ("Segoe UI", None)
+        r_sz = self.dialogue_font_size
+        weight = r_weight or "normal"
+        cached = getattr(self, "_ruler_measure_font", None)
+        if cached is None:
+            cached = tkfont.Font(root=self, family=r_fam, size=r_sz, weight=weight)
+            self._ruler_measure_font = cached
+        else:
+            try:
+                if (
+                    cached.cget("family") != r_fam
+                    or int(cached.cget("size")) != r_sz
+                    or cached.cget("weight") != weight
+                ):
+                    cached.configure(family=r_fam, size=r_sz, weight=weight)
+            except Exception:
+                cached = tkfont.Font(root=self, family=r_fam, size=r_sz, weight=weight)
+                self._ruler_measure_font = cached
+        return cached
+
+    def _get_54d_reference_safe_w(self) -> int:
+        """Return canonical 54 digit-width pixel boundary using Nunito Bold reference font (U-07)."""
+        rf = self._get_ruler_measure_font()
+        sample = "1234567890" * (DIALOGUE_MAX_DIGITS // 10) + "1234567890"[: (DIALOGUE_MAX_DIGITS % 10)]
+        return max(1, int(rf.measure(sample)))
+

@@ -1,0 +1,378 @@
+def _preflight_part_input(
+    input_csif: str,
+    *,
+    expected_nonce: str,
+    part_meta: Sequence[PreparedMetadataTarget],
+    expected_box_targets: Sequence[Tuple[int, str, str]],
+) -> None:
+    """Round-trip preflight generated part input through the strict envelope + metadata + sparse parser."""
+    try:
+        rt_nonce, rt_body = extract_glossary_envelope(input_csif)
+        parsed = parse_canonical_sparse_csif_with_metadata(
+            rt_body,
+            allow_metadata=bool(part_meta),
+            allow_metadata_only=(len(expected_box_targets) == 0),
+            allowed_metadata_fields=[m.descriptor.field for m in part_meta] if part_meta else None,
+        )
+    except GlossaryError as exc:
+        raise StoryBatchValidationError(f"Generated workpack input failed round-trip preflight: {exc}") from exc
+
+    if rt_nonce != expected_nonce:
+        raise StoryBatchValidationError("Generated workpack nonce round-trip mismatch.")
+    expected_meta_fields = tuple(m.descriptor.field for m in part_meta)
+    if parsed.metadata_order != expected_meta_fields:
+        raise StoryBatchValidationError(
+            f"Generated metadata round-trip field mismatch: {parsed.metadata_order!r} != {expected_meta_fields!r}."
+        )
+    for m in part_meta:
+        if parsed.metadata.get(m.descriptor.field) != m.masked_text:
+            raise StoryBatchValidationError(
+                f"Generated metadata body round-trip mismatch for @@!{m.descriptor.field}."
+            )
+    if len(parsed.blocks) != len(expected_box_targets):
+        raise StoryBatchValidationError(
+            f"Generated dialogue block count mismatch ({len(parsed.blocks)} != {len(expected_box_targets)})."
+        )
+    for blk, (exp_addr, exp_hdr, exp_masked) in zip(parsed.blocks, expected_box_targets):
+        if (
+            blk.sparse_address != exp_addr
+            or blk.normalized_header != exp_hdr
+            or blk.text != exp_masked
+        ):
+            raise StoryBatchValidationError(
+                f"Generated dialogue round-trip mismatch at Box #{exp_addr}."
+            )
+
+
+def _write_deduplicated_glossary_snapshot(
+    out_dir: Path,
+    raw_bytes: bytes,
+    sha256_hex: str,
+) -> str:
+    """Write verbatim glossary JSON once as `glossary_snapshot.<sha12>.json` (logically read-only)."""
+    snapshot_name = f"glossary_snapshot.{sha256_hex[:12]}.json"
+    snapshot_path = out_dir / snapshot_name
+    if snapshot_path.exists():
+        _existing_bytes, existing_sha = read_bounded_bytes(
+            snapshot_path, max_bytes=len(raw_bytes) + 64, label="glossary snapshot"
+        )
+        if existing_sha != sha256_hex:
+            raise StoryBatchValidationError(
+                f"Existing glossary snapshot '{snapshot_name}' digest mismatch ({existing_sha} != {sha256_hex})."
+            )
+        return snapshot_name
+    write_bytes_atomic(snapshot_path, raw_bytes, overwrite=False)
+    return snapshot_name
+
+
+def export_workpacks(
+    input_path: Union[str, Path],
+    *,
+    glossary_path: Union[str, Path],
+    out_dir: Union[str, Path],
+    asset_name: Optional[str] = None,
+    include_metadata: bool = True,
+    locked_boxes_path: Optional[Union[str, Path]] = None,
+    require_all_locked_rows: bool = False,
+    max_boxes: int = 60,
+    max_chars: int = 12_000,
+    max_prompt_chars: int = MAX_MICRO_PROMPT_CHARS,
+    header_text: str = "",
+    overwrite: bool = False,
+) -> BatchWorkpackManifest:
+    """Export one or more `.unity3d` story bundles into deterministic, durable translation workpacks."""
+    require_int(max_boxes, "max_boxes", minimum=1)
+    require_int(max_chars, "max_chars", minimum=1)
+    require_int(max_prompt_chars, "max_prompt_chars", minimum=256)
+
+    root_input, _is_single, discovered = discover_unity3d_bundles(input_path)
+    out_root = normalize_cli_absolute_path(out_dir, allow_relative=True, must_exist=False, field_name="out_dir")
+    glossary_abs = normalize_cli_absolute_path(
+        glossary_path, allow_relative=True, must_exist=True, field_name="glossary_path"
+    )
+    assert_non_overlapping_paths(root_input, out_root, label_a="input", label_b="out_dir")
+    assert_non_overlapping_paths(glossary_abs, out_root, label_a="glossary", label_b="out_dir")
+
+    try:
+        acquired = acquire_glossary_bytes(glossary_abs)
+        decoded_glossary = decode_strict_json_bytes(acquired.raw_bytes)
+        catalogue = build_validated_catalogue(
+            decoded_glossary,
+            sha256=acquired.sha256,
+            byte_size=acquired.byte_size,
+        )
+    except GlossaryError as exc:
+        raise StoryBatchValidationError(f"Failed loading glossary '{glossary_abs}': {exc}") from exc
+
+    locked_specs: Dict[str, LockedBundleSpec] = {}
+    if locked_boxes_path is not None:
+        locked_specs = load_locked_boxes_file(
+            locked_boxes_path,
+            discovered_rel_paths=[rel for rel, _p in discovered],
+            require_all_rows=require_all_locked_rows,
+        )
+    elif require_all_locked_rows:
+        raise StoryBatchValidationError("--require-all-locked-rows requires --locked-boxes FILE.")
+
+    ensure_safe_directory(out_root)
+    glossary_snapshot_file = _write_deduplicated_glossary_snapshot(
+        out_root, acquired.raw_bytes, catalogue.sha256
+    )
+
+    batch_entries: List[BatchBundleEntry] = []
+
+    for rel_path, bundle_path in discovered:
+        loaded = open_bundle_story(bundle_path, asset_name=asset_name, verify_roundtrip=True)
+        try:
+            doc = loaded.doc
+            bundle_id = make_bundle_slug(rel_path)
+
+            locked_addrs: Tuple[int, ...] = ()
+            if rel_path in locked_specs:
+                spec = locked_specs[rel_path]
+                if spec.source_bundle_sha256 != loaded.fingerprint.sha256:
+                    raise StoryBatchValidationError(
+                        f"locked-boxes SHA-256 mismatch for {rel_path!r}: "
+                        f"sidecar={spec.source_bundle_sha256}, live={loaded.fingerprint.sha256}."
+                    )
+                if spec.asset_name != loaded.asset_name or spec.asset_path_id != loaded.asset_path_id:
+                    raise StoryBatchValidationError(
+                        f"locked-boxes asset identity mismatch for {rel_path!r}: "
+                        f"sidecar=({spec.asset_name!r}, {spec.asset_path_id}), "
+                        f"live=({loaded.asset_name!r}, {loaded.asset_path_id})."
+                    )
+                total_boxes = len(doc.boxes)
+                for addr in spec.locked_addresses:
+                    if addr > total_boxes:
+                        raise StoryBatchValidationError(
+                            f"locked-boxes address #{addr} out of range for {rel_path!r} ({total_boxes} boxes)."
+                        )
+                locked_addrs = spec.locked_addresses
+
+            locked_indices = {addr - 1 for addr in locked_addrs}
+            prepared_meta: Tuple[PreparedMetadataTarget, ...] = (
+                prepare_metadata_targets(doc, catalogue) if include_metadata else ()
+            )
+            measures, excluded_locked, excluded_continuation = _measure_eligible_boxes(
+                doc, catalogue, locked_indices=locked_indices
+            )
+            chunk_specs = _chunk_targets(
+                measures,
+                prepared_meta,
+                max_boxes=max_boxes,
+                max_chars=max_chars,
+            )
+
+            bundle_dir = ensure_safe_directory(out_root / "bundles" / bundle_id)
+            ensure_safe_directory(bundle_dir / "responses")
+
+            part_manifests: List[WorkpackPartManifest] = []
+            part_count = len(chunk_specs)
+            total_dialogue_targets = 0
+            total_multiseg = 0
+
+            for part_idx, (part_meta, part_box_indices) in enumerate(chunk_specs, start=1):
+                part_tag = f"part_{part_idx:03d}"
+                prompt_rel = f"{part_tag}.prompt.md"
+                input_rel = f"{part_tag}.input.csif.txt"
+                resp_rel = f"responses/{part_tag}.response.txt"
+
+                meta_csif = serialize_metadata_csif(part_meta)
+                meta_ledger = tuple(it for pm in part_meta for it in pm.occurrence_ledger)
+                meta_unmasked = tuple(t for pm in part_meta for t in pm.active_unmasked_terms)
+                meta_stutters = tuple(sk for pm in part_meta for sk in pm.stutter_skips)
+                meta_fields = tuple(pm.descriptor.field for pm in part_meta)
+
+                if part_box_indices:
+                    try:
+                        plan = prepare_story_glossary_export(
+                            doc,
+                            catalogue,
+                            document_lifetime_id=f"{bundle_id}:{part_tag}",
+                            configuration_epoch=1,
+                            box_indices=part_box_indices,
+                            locked_indices=locked_indices,
+                            allow_multisegment=True,
+                            header_text=header_text,
+                            max_prompt_chars=max_prompt_chars,
+                            extra_ledger_items=meta_ledger,
+                            extra_unmasked_terms=meta_unmasked,
+                            extra_stutters=meta_stutters,
+                            include_metadata_directives=bool(part_meta),
+                            metadata_fields=meta_fields,
+                        )
+                    except GlossaryError as exc:
+                        raise StoryBatchValidationError(
+                            f"Workpack export failed for {rel_path!r} ({part_tag}): {exc}"
+                        ) from exc
+
+                    nonce = plan.generation.generation_nonce
+                    combined_csif = f"{meta_csif}{plan.sparse_csif}" if meta_csif else plan.sparse_csif
+                    input_csif = f"GLOSS-SESSION: {nonce}\n{combined_csif}"
+                    if isinstance(header_text, str) and header_text.strip():
+                        prompt_md = f"{header_text.rstrip()}\n\n{plan.prompt_result.text}\n\n{input_csif}"
+                    else:
+                        prompt_md = f"{plan.prompt_result.text}\n\n{input_csif}"
+
+                    box_targets = tuple(
+                        WorkpackBoxTarget(
+                            sparse_address=dt.sparse_address,
+                            box_index=dt.box_index,
+                            kind=dt.kind,
+                            original_speaker=dt.original_speaker,
+                            normalized_header=dt.normalized_header,
+                            source_sha256=dt.source_sha256,
+                            segment_signature=dt.segment_signature,
+                            raw_segments_sha256=dt.raw_segments_sha256,
+                            masked_sha256=compute_text_sha256(dt.masked_text),
+                            voice_cue=dt.voice_cue,
+                            is_multisegment=(dt.segment_signature[0] > 1),
+                        )
+                        for dt in plan.durable_targets
+                    )
+                    preflight_boxes = tuple(
+                        (dt.sparse_address, dt.normalized_header, dt.masked_text)
+                        for dt in plan.durable_targets
+                    )
+                    pr = plan.prompt_result
+                    total_dialogue_targets += len(box_targets)
+                    total_multiseg += plan.multisegment_count
+                else:
+                    # Metadata-only part (0 dialogue boxes, >= 1 Box 0 metadata field)
+                    nonce = generate_session_nonce()
+                    cast_items = collect_active_cast_briefing(
+                        catalogue,
+                        speaker_evidences=(),
+                        ledger_items=meta_ledger,
+                    )
+                    try:
+                        pr = build_glossary_micro_prompt(
+                            catalogue,
+                            nonce=nonce,
+                            ledger_items=meta_ledger,
+                            active_unmasked_terms=meta_unmasked,
+                            stutter_skips=meta_stutters,
+                            authorized_speakers=(),
+                            max_chars=max_prompt_chars,
+                            cast_items=cast_items,
+                            withheld_speakers=(),
+                            include_metadata_directives=True,
+                            metadata_fields=meta_fields,
+                        )
+                    except GlossaryError as exc:
+                        raise StoryBatchValidationError(
+                            f"Metadata-only prompt build failed for {rel_path!r} ({part_tag}): {exc}"
+                        ) from exc
+
+                    input_csif = f"GLOSS-SESSION: {nonce}\n{meta_csif}"
+                    if isinstance(header_text, str) and header_text.strip():
+                        prompt_md = f"{header_text.rstrip()}\n\n{pr.text}\n\n{input_csif}"
+                    else:
+                        prompt_md = f"{pr.text}\n\n{input_csif}"
+                    box_targets = ()
+                    preflight_boxes = ()
+
+                _preflight_part_input(
+                    input_csif,
+                    expected_nonce=nonce,
+                    part_meta=part_meta,
+                    expected_box_targets=preflight_boxes,
+                )
+
+                meta_descriptors = tuple(pm.descriptor for pm in part_meta)
+                binding_payload = build_part_binding_payload(
+                    bundle_id=bundle_id,
+                    relative_path=rel_path,
+                    source_bundle_sha256=loaded.fingerprint.sha256,
+                    asset_name=loaded.asset_name,
+                    asset_path_id=loaded.asset_path_id,
+                    raw_script_sha256=loaded.raw_script_sha256,
+                    glossary_sha256=catalogue.sha256,
+                    include_metadata=include_metadata,
+                    locked_addresses=locked_addrs,
+                    part_index=part_idx,
+                    part_count=part_count,
+                    generation_nonce=nonce,
+                    metadata_targets=meta_descriptors,
+                    box_targets=box_targets,
+                )
+                binding_sha = compute_binding_sha256(binding_payload)
+
+                prompt_stats = {
+                    "prompt_chars": len(pr.text),
+                    "included_voices": pr.included_voices,
+                    "omitted_voices": pr.omitted_voices,
+                    "included_cast": pr.included_cast,
+                    "omitted_cast": pr.omitted_cast,
+                    "included_hints": pr.included_hints,
+                    "omitted_hints": pr.omitted_hints,
+                    "truncated": pr.truncated,
+                }
+
+                write_text_atomic(bundle_dir / prompt_rel, prompt_md, overwrite=overwrite)
+                write_text_atomic(bundle_dir / input_rel, input_csif, overwrite=overwrite)
+
+                part_manifests.append(
+                    WorkpackPartManifest(
+                        part_index=part_idx,
+                        part_count=part_count,
+                        generation_nonce=nonce,
+                        binding_sha256=binding_sha,
+                        prompt_file=prompt_rel,
+                        input_file=input_rel,
+                        default_response_file=resp_rel,
+                        metadata_targets=meta_descriptors,
+                        box_targets=box_targets,
+                        prompt_stats=prompt_stats,
+                    )
+                )
+
+            bundle_manifest = StoryWorkpackManifest(
+                schema_version=WORKPACK_SCHEMA_VERSION,
+                bundle_id=bundle_id,
+                relative_path=rel_path,
+                source_bundle_sha256=loaded.fingerprint.sha256,
+                asset_name=loaded.asset_name,
+                asset_path_id=loaded.asset_path_id,
+                raw_script_sha256=loaded.raw_script_sha256,
+                glossary_snapshot_file=glossary_snapshot_file,
+                glossary_sha256=catalogue.sha256,
+                multisegment_policy=MULTISEGMENT_POLICY,
+                include_metadata=include_metadata,
+                locked_addresses=locked_addrs,
+                excluded_locked=excluded_locked,
+                excluded_continuation=excluded_continuation,
+                multisegment_count=total_multiseg,
+                parts=tuple(part_manifests),
+            )
+            write_json_atomic(bundle_dir / "manifest.json", bundle_manifest.to_dict(), overwrite=overwrite)
+
+            batch_entries.append(
+                BatchBundleEntry(
+                    bundle_id=bundle_id,
+                    relative_path=rel_path,
+                    source_bundle_sha256=loaded.fingerprint.sha256,
+                    asset_name=loaded.asset_name,
+                    asset_path_id=loaded.asset_path_id,
+                    manifest_file=f"bundles/{bundle_id}/manifest.json",
+                    part_count=part_count,
+                    dialogue_target_count=total_dialogue_targets,
+                    metadata_field_count=len(prepared_meta),
+                )
+            )
+        finally:
+            bundle_io.dispose_unity_env(loaded.env)
+
+    batch_manifest = BatchWorkpackManifest(
+        schema_version=BATCH_MANIFEST_SCHEMA_VERSION,
+        glossary_snapshot_file=glossary_snapshot_file,
+        glossary_sha256=catalogue.sha256,
+        multisegment_policy=MULTISEGMENT_POLICY,
+        include_metadata=include_metadata,
+        max_boxes=max_boxes,
+        max_chars=max_chars,
+        bundles=tuple(batch_entries),
+    )
+    # Publish root batch_manifest.json LAST after all bundle manifests and part files are atomic on disk
+    write_json_atomic(out_root / "batch_manifest.json", batch_manifest.to_dict(), overwrite=overwrite)
+    return batch_manifest

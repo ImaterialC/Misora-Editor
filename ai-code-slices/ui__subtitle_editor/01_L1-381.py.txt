@@ -1,0 +1,381 @@
+"""Movie SubtitleData workspace. The host owns file lifetimes, persistence and undo."""
+from __future__ import annotations
+
+import json
+import tkinter as tk
+from itertools import zip_longest
+from pathlib import Path
+from tkinter import filedialog, messagebox, simpledialog, ttk
+
+from core.subtitle_codec import format_timecode, parse_timecode
+from core.subtitle_scripts import FORMATS, read_script, render_script, script_format, write_script
+
+
+def _time(value):
+    return format_timecode(value, "mmss_ms")
+
+
+def _line(value, limit=160):
+    return value[:limit].replace("\r\n", "\n").replace("\n", " ↵ ") + ("…" if len(value) > limit else "")
+
+
+def _button(parent, label, command, **kwargs):
+    kwargs.setdefault("width", 0)
+    button = ttk.Button(parent, text=label, command=command, style="Small.TButton", **kwargs)
+    button.pack(side="left", padx=2)
+    return button
+
+
+def _readonly(widget, content):
+    widget.configure(state="normal")
+    widget.delete("1.0", "end")
+    widget.insert("1.0", content)
+    widget.configure(state="disabled")
+
+
+def _scroll_text(parent, **kwargs):
+    holder = ttk.Frame(parent)
+    holder.pack(fill="both", expand=True)
+    text = tk.Text(holder, wrap="word", relief="flat", padx=8, pady=5, undo=False, **kwargs)
+    scroll = ttk.Scrollbar(holder, command=text.yview)
+    text.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right", fill="y")
+    text.pack(fill="both", expand=True)
+    return text
+
+
+class SubtitleWorkspaceController:
+    def __init__(self, app):
+        self.app = app
+        self.session = self.tip = None
+        self.menus = []
+        self.buttons = []
+        self.visible = []
+        self.frame = frame = ttk.Frame(app.v_paned, padding=8)
+        self.query = tk.StringVar(frame)
+        self.filter = tk.StringVar(frame, "All")
+        self.source_column = tk.BooleanVar(frame, False)
+        self.start = tk.StringVar(frame)
+        self.end = tk.StringVar(frame)
+        self.typing = "keyboard"
+        self.refresh_job = None
+        self.last_replace = None
+
+        head = ttk.Frame(frame)
+        head.pack(fill="x")
+        actions = ttk.Frame(head)
+        actions.pack(side="right")
+        _button(actions, "Import…", self.import_script)
+        _button(actions, "Export…", self.export_script)
+        _button(actions, "Save bundle", app.on_save)
+        self.identity = ttk.Label(head, anchor="w")
+        self.identity.pack(fill="x", expand=True)
+        bar = ttk.Frame(frame)
+        bar.pack(fill="x", pady=(6, 4))
+        self.timing = _button(bar, "Unlock timing", self.toggle_timing)
+        self.filters = ttk.Combobox(bar, width=11, state="readonly", textvariable=self.filter,
+                                   values=("All", "JP", "Non-JP", "Modified", "Warnings", "Repeats", "Locked"))
+        self.filters.pack(side="left", padx=4)
+        self.filters.bind("<<ComboboxSelected>>", self.filter_rows)
+        self.find = ttk.Entry(bar, width=12, textvariable=self.query)
+        self.find.pack(side="left", fill="x", expand=True)
+        self.find.bind("<KeyRelease>", self.filter_rows)
+        _button(bar, "Clear", self.clear_filter)
+        ttk.Checkbutton(bar, text="Source", variable=self.source_column, command=self.columns).pack(side="left")
+        _button(bar, "Raw tree", self.raw_tree)
+
+        panes = tk.PanedWindow(frame, orient="vertical", sashwidth=6, relief="flat", bd=0)
+        panes.pack(fill="both", expand=True)
+        self.panes = panes
+        top = ttk.Frame(panes)
+        panes.add(top, stretch="always", minsize=80)
+        cols = {"Cue": 44, "State": 78, "Start": 94, "End": 94, "Sec": 55, "CPS": 52,
+                "Source": 210, "Subtitle": 240}
+        self.tree = tree = ttk.Treeview(top, columns=list(cols), show="headings", selectmode="browse",
+                                        style="Movie.Treeview", height=9)
+        for key, width in cols.items():
+            tree.heading(key, text=key, anchor="w")
+            tree.column(key, width=width, minwidth=width if width < 100 else 136, stretch=width > 100)
+        self.columns()
+        y = ttk.Scrollbar(top, command=tree.yview)
+        x = ttk.Scrollbar(top, command=tree.xview, orient="horizontal")
+        tree.configure(yscrollcommand=y.set, xscrollcommand=x.set)
+        y.pack(side="right", fill="y")
+        x.pack(side="bottom", fill="x")
+        tree.pack(fill="both", expand=True)
+        tree.bind("<<TreeviewSelect>>", self.select)
+        for event in ("<Double-1>", "<Return>"):
+            tree.bind(event, lambda e: self.focus_text())
+
+        lower = ttk.Frame(panes, padding=(0, 4, 0, 0))
+        panes.add(lower, stretch="never", minsize=210)
+        nav = ttk.Frame(lower)
+        nav.pack(fill="x")
+        self.position = ttk.Label(nav)
+        self.position.pack(side="left", padx=(0, 5))
+        _button(nav, "‹ Prev", lambda: self.move(-1))
+        _button(nav, "Next ›", lambda: self.move(1))
+        self.lock = _button(nav, "Lock", self.toggle_lock)
+        self.restore = _button(nav, "Restore", self.restore_original)
+        self.repeat = _button(nav, "Apply to repeats", self.apply_repeats)
+        self.metrics = ttk.Label(lower, anchor="w")
+        self.metrics.pack(fill="x", pady=3)
+        self.original = tk.Text(lower, wrap="word", height=2, width=12, relief="flat", padx=6, pady=2)
+        self.original.pack(fill="x", pady=(0, 3))
+        self.text = _scroll_text(lower, height=3, width=15)
+        self.text.bind("<<Modified>>", self.edited)
+        self.text.bind("<<Paste>>", lambda e: self.clipboard_edit())
+        self.text.bind("<<Cut>>", lambda e: self.clipboard_edit())
+        self.text.bind("<Return>", self.advance)
+        self.text.bind("<Shift-Return>", self.newline)
+        timing = ttk.Frame(lower)
+        timing.pack(fill="x", pady=4)
+        self.times = []
+        for label, var in (("In", self.start), ("Out", self.end)):
+            ttk.Label(timing, text=label).pack(side="left", padx=3)
+            entry = ttk.Entry(timing, width=12, textvariable=var)
+            entry.pack(side="left")
+            entry.bind("<Return>", lambda e: self.flush_pending_edits())
+            entry.bind("<Escape>", lambda e: self.reset_times())
+            self.times.append(entry)
+        self.time_apply = _button(timing, "Apply", self.flush_pending_edits)
+        self.structural = [_button(timing, name, lambda n=name: self.structure(n))
+                           for name in ("Add", "Duplicate", "Delete", "Sort", "Shift…")]
+        self.footer = ttk.Label(lower)
+        self.footer.pack(fill="x")
+        for widget in (tree, self.text, self.original, self.find, self.filters, *self.times):
+            app._install_shortcuts_bindtag(widget)
+        self.apply_theme()
+
+    def apply_theme(self):
+        t = self.app.theme
+        fg, bg = t["fg_text"], t["bg_editor"]
+        font = self.app._get_dialogue_font_tuple()
+        self.panes.configure(bg=t["border"])
+        for w in (self.text, self.original):
+            w.configure(font=font, fg=fg, bg=bg if w is self.text else t["bg_panel"], insertbackground=fg)
+        self.text.tag_configure("search_hit", background="#ffe39a", foreground="#2e2100")
+        style = ttk.Style(self.frame)
+        style.configure("Movie.Treeview", background=bg, fieldbackground=bg, foreground=fg,
+                        rowheight=max(24, int(self.app.dialogue_font_size * 2.5)))
+        style.map("Movie.Treeview", background=[("selected", "#50438b")], foreground=[("selected", "white")])
+
+    def columns(self):
+        self.tree.configure(displaycolumns="#all" if self.source_column.get() else
+                            ("Cue", "State", "Start", "End", "Sec", "CPS", "Subtitle"))
+
+    def movie_menus(self):
+        labels = {"Import Script (CSIF / Text)...": "Import Subtitles...",
+                  "Export Script (CSIF)...": "Export Subtitles...", "Previous Box": "Previous Cue",
+                  "Next Box": "Next Cue", "Lock / Unlock Active Box": "Lock / Unlock Cue"}
+        blocked = ("Import from XUAT", "Bold (", "Italic (", "Underline (", "Wrap Selection", "NGUI ",
+                   "Insert {playername}", "Reset Color", "Select Whole Story", "Copy Script", "Paste Script",
+                   "All Script View", "Preview Compiled", "Toggle MTL", "Toggle AI Prompt", "Toggle NGUI",
+                   "Clear Dialogue", "Translate Current Box", "Batch Translate Story")
+        for menu in (self.app.file_menu, self.app.edit_menu, self.app.view_menu, self.app.tools_menu):
+            for i in range((menu.index("end") or 0) + 1):
+                if menu.type(i) not in ("command", "checkbutton"):
+                    continue
+                label = menu.entrycget(i, "label")
+                if label in labels or label.startswith(blocked):
+                    self.menus.append((menu, i, label, menu.entrycget(i, "state")))
+                    if label in labels:
+                        menu.entryconfigure(i, label=labels[label])
+                    else:
+                        menu.entryconfigure(i, state="disabled")
+        for button in (self.app.btn_rail_mtl, self.app.btn_rail_ai, self.app.btn_rail_glossary):
+            self.buttons.append((button, button.cget("state")))
+            button.configure(state="disabled")
+
+    def show(self, session):
+        if not self.session:
+            self.drawer = self.app._side_drawer_tab if self.app._side_drawer_visible else None
+            self.app._close_side_drawer()
+            parent = self.app.v_paned
+            self.hidden = [(p, parent.panecget(p, "hide")) for p in parent.panes()]
+            parent.add(self.frame, stretch="always")
+            for p, _ in self.hidden:
+                parent.paneconfigure(p, hide=True)
+            self.movie_menus()
+        if session is not self.session:
+            self.dismiss_tip()
+            self.last_replace = None
+        self.session = session
+        self.refresh()
+        self.app.view_menu.entryconfigure(self.app._idx_view_preview, state="disabled")
+        if not self.app._subtitle_tip_hidden and not self.app._subtitle_tip_seen:
+            self.discover()
+
+    def hide(self):
+        if not self.session:
+            return
+        self.dismiss_tip()
+        self.cancel_refresh()
+        self.session = None
+        parent = self.app.v_paned
+        for pane, hidden in self.hidden:
+            parent.paneconfigure(pane, hide=hidden)
+        parent.forget(self.frame)
+        for menu, i, label, state in self.menus:
+            menu.entryconfigure(i, label=label, state=state)
+        self.menus.clear()
+        for button, state in self.buttons:
+            button.configure(state=state)
+        self.buttons.clear()
+        self.app._sync_preview_toggle_availability()
+        if self.drawer and not getattr(self.app, "_teardown_done", False):
+            self.app._open_side_drawer(self.drawer)
+
+    def destroy(self):
+        self.dismiss_tip()
+        self.cancel_refresh()
+        self.frame.destroy()
+
+    def discover(self):
+        self.app._subtitle_tip_seen = True
+        self.tip = win = tk.Toplevel(self.app)
+        win.title("Movie subtitles")
+        win.transient(self.app)
+        win.resizable(False, False)
+        win.geometry(f"+{self.app.winfo_rootx() + 80}+{self.app.winfo_rooty() + 100}")
+        body = ttk.Frame(win, padding=18)
+        body.pack()
+        ttk.Label(body, text="Translate here or bring your own script", font="TkHeadingFont").pack(anchor="w")
+        ttk.Label(body, wraplength=375, justify="left", text=(
+            "Choose a cue and type. Enter moves on and Shift+Enter adds a line.\n\n"
+            "Using Aegisub or Subtitle Edit? Drop one .srt, .ass, .ssa, .vtt or .subtitle.json file "
+            "onto the movie, or use File → Import Subtitles. Preview the changes and undo them with Ctrl+Z."
+        )).pack(pady=12)
+        self.skip = tk.BooleanVar(win, False)
+        ttk.Checkbutton(body, text="Do not show again", variable=self.skip).pack(side="left")
+        ttk.Button(body, text="Got it", command=self.dismiss_tip).pack(side="right")
+        win.protocol("WM_DELETE_WINDOW", self.dismiss_tip)
+        win.bind("<Escape>", lambda e: self.dismiss_tip())
+
+    def dismiss_tip(self):
+        if self.tip is not None:
+            skip = self.skip.get()
+            self.tip.destroy()
+            self.tip = None
+            if skip:
+                self.app._subtitle_tip_hidden = True
+                if not self.app._save_user_prefs(silent=True):
+                    self.app.set_status("Could not save the subtitle tip preference.", is_error=True)
+
+    @property
+    def row(self):
+        return self.session.doc.rows[self.session.index] if self.session.doc.rows else None
+
+    def cancel_refresh(self):
+        if self.refresh_job is not None:
+            self.frame.after_cancel(self.refresh_job)
+            self.refresh_job = None
+
+    def refresh(self):
+        s = self.session
+        self.filter.set(s.filter)
+        self.query.set(s.query)
+        self.timing.configure(text="Lock timing" if s.timing_unlocked else "Unlock timing")
+        self.populate()
+        self.inspect()
+
+    def populate(self):
+        self.cancel_refresh()
+        s = self.session
+        self.diagnostics = s.doc.analyze_row_diagnostics(s.original)
+        rows = s.doc.rows
+        query = s.query.casefold()
+        self.visible = []
+        self.tree.delete(*self.tree.get_children())
+        for i, (r, diag) in enumerate(zip(rows, self.diagnostics)):
+            old = s.original.by_uid.get(r.uid)
+            src = old.text if old else ""
+            modified = s.changed(r)
+            locked = r.uid in s.locked
+            repeat = len(diag.repeat_siblings) > 1
+            warn = any(not f.startswith(("REPEAT_", "NON_JP")) for f in diag.flags)
+            passes = {"All": True, "Modified": modified, "Locked": locked, "JP": r.text and not r.is_non_jp,
+                      "Non-JP": r.is_non_jp, "Warnings": warn, "Repeats": repeat}
+            if not passes[s.filter] or (query and query not in r.text.casefold() and query not in src.casefold()):
+                continue
+            self.visible.append(i)
+            flags = " ".join(k for k, v in (("L", locked), ("*", modified), ("!", warn), ("=", repeat)) if v)
+            self.tree.insert("", "end", iid=str(i), values=(
+                i + 1, flags, _time(r.start_time), _time(r.end_time), f"{r.duration:.2f}",
+                f"{r.cps:.1f}" if r.cps is not None else "—", _line(src), _line(r.text)))
+        duration = max((r.end_time for r in rows), default=0)
+        self.identity.configure(text=f"Movie   ·   {len(self.visible)}/{len(rows)} cues   ·   {_time(duration)}   ·   {s.doc.asset_name}")
+        self.highlight()
+        self.update_metrics()
+
+    def highlight(self):
+        key = str(self.session.index)
+        if self.tree.exists(key):
+            if self.tree.selection() != (key,):
+                self.tree.selection_set(key)
+            self.tree.focus(key)
+            self.tree.see(key)
+
+    def update_metrics(self):
+        s, r = self.session, self.row
+        if not r:
+            self.metrics.configure(text="Unlock timing to add a cue or import a track.")
+            return
+        diag = self.diagnostics[s.index]
+        cps = f"{r.cps:.1f} CPS" if r.cps is not None else "— CPS"
+        flags = " · ".join(f.lower().replace("_", " ") for f in diag.flags)
+        gap = f"   ·   gap {diag.gap_prev:+.2f}s" if diag.gap_prev is not None else ""
+        self.metrics.configure(text=f"{r.char_count} chars   ·   {cps}   ·   {r.duration:.3f}s{gap}     {flags}")
+        self.repeat.configure(state="normal" if len(diag.repeat_siblings) > 1 else "disabled")
+
+    def inspect(self):
+        s, r = self.session, self.row
+        locked = bool(r and r.uid in s.locked)
+        old = s.original.by_uid.get(r.uid) if r else None
+        self.position.configure(text=f"Cue {s.index + 1} / {len(s.doc.rows)}" if r else "Empty track")
+        self.lock.configure(text="Unlock cue" if locked else "Lock cue", state="normal" if r else "disabled")
+        self.restore.configure(text="Restore both" if s.timing_unlocked else "Restore text",
+                               state="normal" if old and not locked else "disabled")
+        self.repeat.configure(state="disabled")
+        _readonly(self.original, old.text if old else "No source cue")
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        if r:
+            self.text.insert("1.0", r.text)
+        self.text.mark_set("insert", "1.0")
+        self.text.see("1.0")
+        self.text.edit_modified(False)
+        self.typing = "keyboard"
+        if locked or not r:
+            self.text.configure(state="disabled")
+        self.app._stamp_widget_owner("subtitle", self.app._expected_widget_owner("subtitle"))
+        self.reset_times()
+        for control in (*self.times, self.time_apply):
+            control.configure(state="normal" if r and s.timing_unlocked and not locked else "disabled")
+        for button in self.structural:
+            action = button.cget("text")
+            enabled = s.timing_unlocked and (r or action == "Add") and not (locked and action == "Delete")
+            button.configure(state="normal" if enabled else "disabled")
+        self.footer.configure(text="Enter  Next cue     Shift+Enter  New line     Ctrl+L  Lock     "
+                              "L  Locked    *  Edited    !  Review    =  Repeat")
+        self.update_metrics()
+
+    def reset_times(self):
+        r = self.row
+        self.start.set(_time(r.start_time) if r else "")
+        self.end.set(_time(r.end_time) if r else "")
+
+    def filter_rows(self, event=None):
+        if not self.session or not self.flush_pending_edits():
+            return
+        s = self.session
+        s.filter, s.query = self.filter.get(), self.query.get()
+        self.populate()
+        if self.visible and s.index not in self.visible:
+            self.go(self.visible[0])
+
+    def clear_filter(self):
+        self.query.set("")
+        self.filter.set("All")
+        self.filter_rows()
+

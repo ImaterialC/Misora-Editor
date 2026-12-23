@@ -1,0 +1,409 @@
+def read_strict_json_file(
+    path: Path,
+    *,
+    max_bytes: int = MAX_BATCH_JSON_BYTES,
+    label: str = "JSON file",
+) -> Any:
+    raw, _digest = read_bounded_bytes(path, max_bytes=max_bytes, label=label)
+    try:
+        return decode_strict_json_bytes(raw, max_bytes=max_bytes)
+    except GlossaryError as exc:
+        raise StoryBatchValidationError(f"Invalid {label} '{path}': {exc}") from exc
+
+
+def ensure_safe_directory(directory: Path) -> Path:
+    """Create `directory` safely while verifying no existing component is a symlink/reparse point."""
+    target = assert_no_reparse_in_path(directory, must_exist=False)
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise StoryBatchIOError(f"Failed to create directory '{target}': {exc}") from exc
+    return assert_no_reparse_in_path(target, must_exist=True)
+
+
+def publish_file_atomic(
+    staged_path: Path,
+    dest_path: Path,
+    *,
+    overwrite: bool = False,
+    forbidden_samefile_path: Optional[Path] = None,
+) -> None:
+    """Atomically publish `staged_path` (same filesystem) to `dest_path`.
+
+    - Default (`overwrite=False`): create-if-absent via `os.rename()` on Windows
+      (`FileExistsError` if present, zero ctypes) and `os.link()` + `os.unlink()` on POSIX.
+    - Opt-in (`overwrite=True`): verifies pre-replace `lstat` (non-reparse, regular file,
+      not aliased/hardlinked to `forbidden_samefile_path`) and uses bounded-retry `os.replace()`.
+    """
+    assert_no_reparse_in_path(dest_path.parent, must_exist=True)
+    if not overwrite:
+        if os.name == "nt":
+            try:
+                os.rename(staged_path, dest_path)
+                return
+            except FileExistsError as exc:
+                raise StoryBatchValidationError(
+                    f"Destination already exists (pass --overwrite to replace): '{dest_path}'"
+                ) from exc
+            except OSError as exc:
+                raise StoryBatchIOError(f"Failed to publish '{dest_path}': {exc}") from exc
+        else:
+            try:
+                os.link(staged_path, dest_path)
+            except FileExistsError as exc:
+                raise StoryBatchValidationError(
+                    f"Destination already exists (pass --overwrite to replace): '{dest_path}'"
+                ) from exc
+            except OSError as exc:
+                raise StoryBatchIOError(f"Failed to link '{dest_path}': {exc}") from exc
+            try:
+                os.unlink(staged_path)
+            except OSError:
+                pass
+            return
+
+    # Opt-in overwrite path with pre-replace stat verification and bounded retry
+    expected_stat: Optional[Tuple[int, int, int, int]] = None
+    try:
+        pre_st = os.lstat(dest_path)
+    except FileNotFoundError:
+        pre_st = None
+    except OSError as exc:
+        raise StoryBatchIOError(f"Cannot inspect destination '{dest_path}': {exc}") from exc
+
+    if pre_st is not None:
+        if is_reparse_or_symlink(pre_st):
+            raise StoryBatchValidationError(f"Refusing to overwrite symlink/reparse destination: '{dest_path}'")
+        if not stat.S_ISREG(pre_st.st_mode):
+            raise StoryBatchValidationError(f"Refusing to overwrite non-regular destination: '{dest_path}'")
+        if forbidden_samefile_path is not None and forbidden_samefile_path.exists():
+            try:
+                if os.path.samefile(dest_path, forbidden_samefile_path):
+                    raise StoryBatchValidationError(
+                        f"Refusing to overwrite destination aliased/hardlinked to source: '{dest_path}'"
+                    )
+            except OSError:
+                pass
+        expected_stat = (pre_st.st_dev, pre_st.st_ino, pre_st.st_mtime_ns, pre_st.st_size)
+
+    for attempt in range(5):
+        try:
+            try:
+                cur_st = os.lstat(dest_path)
+            except FileNotFoundError:
+                cur_st = None
+            if cur_st is not None:
+                if is_reparse_or_symlink(cur_st) or not stat.S_ISREG(cur_st.st_mode):
+                    raise StoryBatchValidationError(
+                        f"Destination '{dest_path}' changed to symlink or non-regular file before replace."
+                    )
+                if expected_stat is not None:
+                    cur_fp = (cur_st.st_dev, cur_st.st_ino, cur_st.st_mtime_ns, cur_st.st_size)
+                    if cur_fp != expected_stat:
+                        raise StoryBatchIOError(
+                            f"Destination '{dest_path}' changed concurrently before atomic replace."
+                        )
+            os.replace(staged_path, dest_path)
+            return
+        except StoryBatchError:
+            raise
+        except (PermissionError, OSError) as exc:
+            if attempt == 4:
+                raise StoryBatchIOError(
+                    f"Failed to replace '{dest_path}' after 5 attempts: {exc}"
+                ) from exc
+            time.sleep(0.05 * (2 ** attempt))
+
+
+def write_bytes_atomic(dest_path: Path, data: bytes, *, overwrite: bool = True) -> None:
+    """Write raw bytes to a same-directory temp file, fsync, and publish atomically."""
+    ensure_safe_directory(dest_path.parent)
+    assert_no_reparse_in_path(dest_path, must_exist=False)
+    tmp_path = dest_path.with_name(f".{dest_path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp")
+    try:
+        with open(tmp_path, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        publish_file_atomic(tmp_path, dest_path, overwrite=overwrite)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def write_text_atomic(dest_path: Path, text: str, *, overwrite: bool = True) -> None:
+    """Write UTF-8 (no BOM, LF) text atomically."""
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    write_bytes_atomic(dest_path, normalized.encode("utf-8"), overwrite=overwrite)
+
+
+def write_json_atomic(dest_path: Path, obj: Any, *, overwrite: bool = True) -> None:
+    """Write deterministic UTF-8 (no BOM, LF) JSON atomically."""
+    rendered = json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+    write_bytes_atomic(dest_path, rendered.encode("utf-8"), overwrite=overwrite)
+
+
+# ---------------------------------------------------------------------------
+# Canonical Digests (Corruption/Consistency & Review Binding)
+# ---------------------------------------------------------------------------
+def canonical_json_bytes(obj: Any) -> bytes:
+    return json.dumps(
+        obj,
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+
+
+def compute_binding_sha256(binding_payload: Mapping[str, Any]) -> str:
+    """Compute canonical SHA-256 corruption/consistency digest for a workpack part.
+
+    Note: This is an integrity/consistency digest against accidental corruption or
+    stale manifests — NOT a cryptographic authenticity signature against an attacker
+    with write access to the manifest. `verify.py` always re-derives every target
+    against the live source bundle and pinned glossary snapshot.
+    """
+    return hashlib.sha256(canonical_json_bytes(binding_payload)).hexdigest()
+
+
+def compute_review_sha256(
+    *,
+    bundle_id: str,
+    relative_path: str,
+    source_bundle_sha256: str,
+    asset_name: str,
+    asset_path_id: str,
+    glossary_sha256: str,
+    part_response_digests: Sequence[Tuple[int, str, str]],
+    soft_flags: Sequence["SoftFlagFinding"],
+) -> str:
+    """Compute per-bundle review digest bound to exact part bindings, response bytes, and sorted soft findings."""
+    ordered_parts = [
+        [int(p_idx), str(b_sha), str(r_sha)]
+        for p_idx, b_sha, r_sha in sorted(part_response_digests, key=lambda x: x[0])
+    ]
+    ordered_flags = sorted(
+        [
+            [f.part_index, f.target_kind, f.target_id, f.code, f.message]
+            for f in soft_flags
+        ]
+    )
+    payload = {
+        "schema_version": VERIFY_SCHEMA_VERSION,
+        "bundle_id": bundle_id,
+        "relative_path": relative_path,
+        "source_bundle_sha256": source_bundle_sha256.lower(),
+        "asset_name": asset_name,
+        "asset_path_id": asset_path_id,
+        "glossary_sha256": glossary_sha256.lower(),
+        "parts": ordered_parts,
+        "soft_flags": ordered_flags,
+    }
+    return hashlib.sha256(canonical_json_bytes(payload)).hexdigest()
+
+
+# ---------------------------------------------------------------------------
+# Immutable Data Models (Zero Persisted Record.uid; String Signed-64 path_id)
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class ExtractedBox:
+    """Durable extracted representation of one dialogue/narration box."""
+
+    sparse_address: int
+    box_index: int
+    kind: str
+    speaker: str
+    normalized_header: str
+    clean_text: str
+    source_sha256: str
+    segment_signature: Tuple[int, Tuple[int, ...]]
+    raw_segments_sha256: str
+    voice_cue: str
+    is_continuation: bool
+    is_multisegment: bool
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "sparse_address": self.sparse_address,
+            "box_index": self.box_index,
+            "kind": self.kind,
+            "speaker": self.speaker,
+            "normalized_header": self.normalized_header,
+            "clean_text": self.clean_text,
+            "source_sha256": self.source_sha256,
+            "segment_signature": [self.segment_signature[0], list(self.segment_signature[1])],
+            "raw_segments_sha256": self.raw_segments_sha256,
+            "voice_cue": self.voice_cue,
+            "is_continuation": self.is_continuation,
+            "is_multisegment": self.is_multisegment,
+        }
+
+
+@dataclass(frozen=True)
+class StoryExtract:
+    """Durable extracted snapshot of one story .unity3d bundle."""
+
+    schema_version: int
+    bundle_id: str
+    relative_path: str
+    source_bundle_sha256: str
+    source_bundle_size: int
+    asset_name: str
+    asset_path_id: str
+    raw_script_sha256: str
+    record_count: int
+    box_count: int
+    multisegment_count: int
+    metadata: Mapping[str, str]
+    boxes: Tuple[ExtractedBox, ...]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "bundle_id": self.bundle_id,
+            "relative_path": self.relative_path,
+            "source_bundle_sha256": self.source_bundle_sha256,
+            "source_bundle_size": self.source_bundle_size,
+            "asset_name": self.asset_name,
+            "asset_path_id": self.asset_path_id,
+            "raw_script_sha256": self.raw_script_sha256,
+            "record_count": self.record_count,
+            "box_count": self.box_count,
+            "multisegment_count": self.multisegment_count,
+            "metadata": dict(self.metadata),
+            "boxes": [b.to_dict() for b in self.boxes],
+        }
+
+
+@dataclass(frozen=True)
+class WorkpackMetadataTarget:
+    """Durable descriptor for one Box 0 metadata field included in Part 1."""
+
+    field: str
+    cmd_id: int
+    source_sha256: str
+    masked_sha256: str
+    source_chars: int
+    masked_chars: int
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "field": self.field,
+            "cmd_id": self.cmd_id,
+            "source_sha256": self.source_sha256,
+            "masked_sha256": self.masked_sha256,
+            "source_chars": self.source_chars,
+            "masked_chars": self.masked_chars,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "WorkpackMetadataTarget":
+        d = require_dict_keys(
+            data,
+            required=("field", "cmd_id", "source_sha256", "masked_sha256", "source_chars", "masked_chars"),
+            context="WorkpackMetadataTarget",
+        )
+        field_name = require_str(d["field"], "field", allow_empty=False)
+        if field_name not in ("title", "subtitle", "summary"):
+            raise StoryBatchValidationError(f"Invalid metadata target field {field_name!r}.")
+        cmd_id = require_int(d["cmd_id"], "cmd_id", minimum=0)
+        expected_cmd = {"title": 0, "summary": 1, "subtitle": 32}[field_name]
+        if cmd_id != expected_cmd:
+            raise StoryBatchValidationError(
+                f"Metadata field {field_name!r} has mismatched cmd_id {cmd_id} (expected {expected_cmd})."
+            )
+        return cls(
+            field=field_name,
+            cmd_id=cmd_id,
+            source_sha256=require_sha256(d["source_sha256"], "source_sha256"),
+            masked_sha256=require_sha256(d["masked_sha256"], "masked_sha256"),
+            source_chars=require_int(d["source_chars"], "source_chars", minimum=0),
+            masked_chars=require_int(d["masked_chars"], "masked_chars", minimum=0),
+        )
+
+
+@dataclass(frozen=True)
+class WorkpackBoxTarget:
+    """Durable process-independent dialogue target descriptor (zero Record.uid)."""
+
+    sparse_address: int
+    box_index: int
+    kind: str
+    original_speaker: str
+    normalized_header: str
+    source_sha256: str
+    segment_signature: Tuple[int, Tuple[int, ...]]
+    raw_segments_sha256: str
+    masked_sha256: str
+    voice_cue: str
+    is_multisegment: bool
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "sparse_address": self.sparse_address,
+            "box_index": self.box_index,
+            "kind": self.kind,
+            "original_speaker": self.original_speaker,
+            "normalized_header": self.normalized_header,
+            "source_sha256": self.source_sha256,
+            "segment_signature": [self.segment_signature[0], list(self.segment_signature[1])],
+            "raw_segments_sha256": self.raw_segments_sha256,
+            "masked_sha256": self.masked_sha256,
+            "voice_cue": self.voice_cue,
+            "is_multisegment": self.is_multisegment,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "WorkpackBoxTarget":
+        d = require_dict_keys(
+            data,
+            required=(
+                "sparse_address",
+                "box_index",
+                "kind",
+                "original_speaker",
+                "normalized_header",
+                "source_sha256",
+                "segment_signature",
+                "raw_segments_sha256",
+                "masked_sha256",
+                "voice_cue",
+                "is_multisegment",
+            ),
+            context="WorkpackBoxTarget",
+        )
+        addr = require_int(d["sparse_address"], "sparse_address", minimum=1)
+        b_idx = require_int(d["box_index"], "box_index", minimum=0)
+        if b_idx + 1 != addr:
+            raise StoryBatchValidationError(
+                f"Inconsistent sparse_address #{addr} vs box_index {b_idx}."
+            )
+        seg_raw = d["segment_signature"]
+        if not isinstance(seg_raw, list) or len(seg_raw) != 2 or not isinstance(seg_raw[1], list):
+            raise StoryBatchValidationError(f"Malformed segment_signature for Box #{addr}.")
+        seg_count = require_int(seg_raw[0], "segment_signature[0]", minimum=1)
+        seg_cmds = tuple(require_int(c, "segment_signature[1][i]", minimum=0) for c in seg_raw[1])
+        if len(seg_cmds) != seg_count:
+            raise StoryBatchValidationError(f"segment_signature length mismatch for Box #{addr}.")
+        return cls(
+            sparse_address=addr,
+            box_index=b_idx,
+            kind=require_str(d["kind"], "kind", allow_empty=False),
+            original_speaker=require_str(d["original_speaker"], "original_speaker", allow_empty=True),
+            normalized_header=require_str(d["normalized_header"], "normalized_header", allow_empty=False),
+            source_sha256=require_sha256(d["source_sha256"], "source_sha256"),
+            segment_signature=(seg_count, seg_cmds),
+            raw_segments_sha256=require_sha256(d["raw_segments_sha256"], "raw_segments_sha256"),
+            masked_sha256=require_sha256(d["masked_sha256"], "masked_sha256"),
+            voice_cue=require_str(d["voice_cue"], "voice_cue", allow_empty=True),
+            is_multisegment=require_bool(d["is_multisegment"], "is_multisegment"),
+        )
+
+
