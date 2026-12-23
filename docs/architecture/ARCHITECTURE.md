@@ -103,3 +103,7 @@ The MOD sequence is complete and merged; PA-01, PA-02a, PA-02b, PA-03, PA-04 (`E
 - Search the generated [symbol index](MISORA_SYMBOL_INDEX.md) for exact names, then open the defining source file.
 - Follow `core/` for data/model/IO semantics; follow `ui/` for presentation, dialogs and event handlers.
 - Read the smallest matching MOD test (for extraction seams) and the behavior test that covers the feature. A MOD test proves extraction/compatibility constraints, not the entire feature contract.
+
+### SUB-02 movie subtitle workspace
+
+`ui/subtitle_editor.py` owns the mounted cue workspace, review dialogs and discovery tip. `core/subtitle_session.py` stages edits and replays journal deltas per movie. `core/subtitle_scripts.py` owns SRT, ASS/SSA, WebVTT and subtitle JSON interchange. The host owns document switching, persistence and save dispatch.
