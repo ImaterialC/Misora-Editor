@@ -787,6 +787,7 @@ class ChromeMixin:
                     doc is not None
                     and valid_idx
                     and not getattr(self, "is_box0_active", False)
+                    and bool(getattr(doc, "supports_structural_edits", True))
                 )
                 self.edit_menu.entryconfigure(
                     idx_cont,

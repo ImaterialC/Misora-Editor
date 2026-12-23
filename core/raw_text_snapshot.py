@@ -153,7 +153,7 @@ def _box_values(box: Any) -> tuple[str, str, str, TextTuple, TextTuple, ArgsTupl
 
 
 def capture_raw_text_snapshot(document: Any) -> RawTextLoadSnapshot:
-    """Capture Actor + segmented Dialogue from a StoryDocument without retaining UIDs."""
+    """Capture Actor + segmented Dialogue from a StoryDocument or LipSyncOthersDocument without retaining UIDs."""
     boxes = []
     for box in tuple(getattr(document, "boxes", ()) or ()):
         speaker, voice, kind, texts, raw, extras = _box_values(box)

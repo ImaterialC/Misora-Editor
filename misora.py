@@ -110,6 +110,8 @@ try:
         PlainTextDelta, ProjectSearchEngine, Record, SearchOptions, SearchResult,
         StoryDocument, UndoOperation, XUnitySyncManager, load_bundle_story,
         save_bundle_story, dispose_unity_env,
+        NoTextAssetBundleError, LipSyncOthersDocument, UnsupportedLipSyncBundleError,
+        load_bundle_lipsync_with_fingerprint, save_bundle_lipsync,
         MTLConfig, MTLEngine, TagMasker, translate_async, MTL_ENGINES, DEFAULT_LLM_PROMPT,
         serialize, parse, sniff_format, apply_to_document, sanitize_speaker,
         DialogueBlock, MetadataBlock, ParseResult,
@@ -179,6 +181,7 @@ try:
     )
     from misora.core.mtl_engine import _call_with_supported_kwargs
     from misora.core.mecab import MecabConfig, MecabRuntime
+    from misora.core.monobehaviour_io import MonoBehaviourNotFoundError
     from misora.core.mtl_plugins import OfflinePluginRuntime
     from misora.core.mtl_plugins.atlas_supervisor import RequestCancelledError
     from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
@@ -200,6 +203,8 @@ except ImportError:
         PlainTextDelta, ProjectSearchEngine, Record, SearchOptions, SearchResult,
         StoryDocument, UndoOperation, XUnitySyncManager, load_bundle_story,
         save_bundle_story, dispose_unity_env,
+        NoTextAssetBundleError, LipSyncOthersDocument, UnsupportedLipSyncBundleError,
+        load_bundle_lipsync_with_fingerprint, save_bundle_lipsync,
         MTLConfig, MTLEngine, TagMasker, translate_async, MTL_ENGINES, DEFAULT_LLM_PROMPT,
         serialize, parse, sniff_format, apply_to_document, sanitize_speaker,
         DialogueBlock, MetadataBlock, ParseResult,
@@ -231,6 +236,7 @@ except ImportError:
     )
     from core.mtl_engine import _call_with_supported_kwargs
     from core.mecab import MecabConfig, MecabRuntime
+    from core.monobehaviour_io import MonoBehaviourNotFoundError
     from core.mtl_plugins import OfflinePluginRuntime
     from core.mtl_plugins.atlas_supervisor import RequestCancelledError
     from core.continuation_box import (
@@ -4734,6 +4740,119 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 )
         return None
 
+    @staticmethod
+    def _is_lipsync_doc(doc: Any) -> bool:
+        """Return True when *doc* is a LipSyncOthersDocument (capability-based)."""
+        return doc is not None and (
+            isinstance(doc, LipSyncOthersDocument)
+            or getattr(doc, "doc_kind", "") == "lipsync_others"
+        )
+
+    @classmethod
+    def _lipsync_context_tag(cls, doc: Any) -> str:
+        """Return read-only UI speaker context tag such as '[lipsync_love_1001]'."""
+        meta = getattr(doc, "meta", None)
+        asset_name = str(getattr(meta, "asset_name", "") or "").strip()
+        if not asset_name:
+            fn = str(getattr(meta, "filename", "") or "").strip()
+            asset_name = Path(fn).stem if fn else "lipsync"
+        return f"[{asset_name}]"
+
+    @staticmethod
+    def _snapshot_box(box: Any) -> BoxSnapshot:
+        """Return a BoxSnapshot for either ADV Box or LipSyncBox."""
+        snap_fn = getattr(box, "snapshot", None)
+        if callable(snap_fn):
+            return snap_fn()
+        return BoxSnapshot.from_box(box)
+
+    @staticmethod
+    def _doc_checkpoint_content(doc: Any, plain_text: str = "") -> str:
+        """Return deterministic checkpoint content string for StoryDocument, LipSyncOthersDocument, or plain text."""
+        if doc is None:
+            return plain_text
+        if callable(getattr(doc, "to_checkpoint_text", None)):
+            return doc.to_checkpoint_text()
+        return doc.to_v2_text()
+
+    @classmethod
+    def _load_supported_bundle(
+        cls, file_path: Path
+    ) -> Tuple[Any, Any, Any, str, str]:
+        """Load ADV StoryDocument first (preserving legacy load_bundle_story monkey-patches),
+        falling back to LipSyncOthersDocument ONLY on NoTextAssetBundleError.
+
+        Returns (doc, env, obj, asset_name, bundle_kind) where bundle_kind is "story" or "lipsync_others".
+        """
+        try:
+            doc, env, obj, asset_name = load_bundle_story(file_path)
+            return doc, env, obj, asset_name, "story"
+        except NoTextAssetBundleError:
+            doc, env, obj, asset_name, _fp = load_bundle_lipsync_with_fingerprint(
+                file_path, require_japanese=False
+            )
+            return doc, env, obj, asset_name, "lipsync_others"
+
+    def _save_bundle_for_doc(
+        self,
+        env: Any,
+        obj: Any,
+        doc: Any,
+        out_path: Union[str, Path],
+        *,
+        backup_dir: Optional[Path] = None,
+        expected_source_sha256: Optional[str] = None,
+    ) -> int:
+        """Dispatch verified atomic bundle save for ADV StoryDocument or LipSyncOthersDocument."""
+        if self._is_lipsync_doc(doc):
+            return save_bundle_lipsync(
+                env,
+                obj,
+                doc,
+                out_path,
+                backup_dir=backup_dir,
+                expected_source_sha256=expected_source_sha256,
+            )
+        return save_bundle_story(
+            env,
+            obj,
+            doc,
+            out_path,
+            backup_dir=backup_dir,
+            expected_source_sha256=expected_source_sha256,
+        )
+
+    def _sync_speaker_controls_for_doc(self, doc: Any, box: Any) -> None:
+        """Set speaker entry/dropdown state and display text for the active document/box.
+
+        For LipSyncOthersDocument, disables entry_speaker and shows read-only context tag
+        (e.g. '[lipsync_love_1001]') while keeping box.speaker == '' in model/CSIF/XUAT.
+        """
+        is_ls = self._is_lipsync_doc(doc)
+        sp_state = "disabled" if is_ls else "normal"
+        if hasattr(self, "entry_speaker"):
+            self.entry_speaker.config(state=sp_state)
+        if hasattr(self, "btn_speaker_dropdown"):
+            self.btn_speaker_dropdown.config(state=sp_state)
+        if hasattr(self, "speaker_var"):
+            self.speaker_var.set(self._lipsync_context_tag(doc) if is_ls else box.speaker)
+            if not is_ls:
+                self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
+            else:
+                self._clear_widget_owners("speaker")
+
+    def _reject_unsupported_structural_op(self, op_label: str) -> bool:
+        """Fail closed with user feedback when doc disables structural edits. Returns True if blocked."""
+        doc = getattr(self, "current_doc", None)
+        if doc is not None and not bool(getattr(doc, "supports_structural_edits", True)):
+            msg = f"{op_label} is not supported for LipSyncOthers bundles."
+            if hasattr(self, "show_toast"):
+                self.show_toast(msg)
+            if hasattr(self, "set_status"):
+                self.set_status(msg, is_error=True)
+            return True
+        return False
+
     def _refresh_entry_source_fingerprint(
         self, entry: Optional[Dict[str, Any]], file_path: Path
     ) -> Optional[FileFingerprint]:
@@ -4787,8 +4906,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             }
         elif ext in (".unity3d", ".asset"):
             try:
-                doc, env, obj, asset_name = load_bundle_story(file_path)
+                doc, env, obj, asset_name, bundle_kind = self._load_supported_bundle(file_path)
                 fp = self._extract_or_compute_bundle_fingerprint(doc, file_path)
+                unit_label = "editable rows" if bundle_kind == "lipsync_others" else "dialogue boxes"
                 staged = {
                     "kind": "bundle",
                     "doc": doc,
@@ -4801,7 +4921,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     "status": (
                         f"Loaded Bundle: {file_path.name} ({asset_name}) | "
                         f"Size: {file_path.stat().st_size / 1024:.1f} KB | "
-                        f"{len(doc.boxes)} dialogue boxes"
+                        f"{len(doc.boxes)} {unit_label}"
                     ),
                     "cache": {
                         "doc": doc,
@@ -4814,6 +4934,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         "source_fingerprint": fp,
                     },
                 }
+            except UnsupportedLipSyncBundleError as e:
+                self.logger.warning("File I/O", f"Unsupported LipSyncOthers bundle '{file_path.name}': {e}")
+                messagebox.showerror("Unsupported LipSyncOthers Bundle", f"Cannot open '{file_path.name}' for editing:\n{e}")
+                return False
             except Exception as e:
                 self.logger.exception(f"Failed to open bundle '{file_path.name}':", e)
                 messagebox.showerror("Bundle Load Error", f"Failed to open '{file_path.name}':\n{e}")
@@ -5233,12 +5357,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.current_box_idx = max(0, min(self.current_box_idx, total_boxes - 1))
         box = self.current_doc.boxes[self.current_box_idx]
 
-        if hasattr(self, "entry_speaker"):
-            self.entry_speaker.config(state="normal")
-        if hasattr(self, "btn_speaker_dropdown"):
-            self.btn_speaker_dropdown.config(state="normal")
-        self.speaker_var.set(box.speaker)
-        self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
+        self._sync_speaker_controls_for_doc(self.current_doc, box)
         self._speaker_ac_user_typed = False
         sync_pa01_nav_capsule(self, self.current_box_idx, total_boxes, False)
         if hasattr(self, "lbl_voice_cue"):
@@ -5315,13 +5434,25 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._sync_edit_menu_states()
 
     def _update_raw_view(self) -> None:
-        """Render Raw AST View and highlight records associated with current_box_idx or Box 0."""
+        """Render Raw AST View (or read-only LipSyncOthers inspector) and highlight active box/row."""
         if getattr(self, "_raw_edit_mode", False):
             return
         self.txt_raw.config(state="normal")
         try:
             self.txt_raw.delete("1.0", tk.END)
             if not self.current_doc:
+                return
+
+            if callable(getattr(self.current_doc, "render_raw_view_lines", None)):
+                active_idx = (
+                    None
+                    if getattr(self, "is_box0_active", False)
+                    else self.current_box_idx
+                )
+                raw_lines, active_line = self.current_doc.render_raw_view_lines(active_idx)
+                self.txt_raw.insert("1.0", "\n".join(raw_lines))
+                if active_line is not None:
+                    self.txt_raw.see(f"{active_line}.0")
                 return
 
             active_rec_indices = set()
@@ -5355,12 +5486,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _sync_raw_edit_buttons(self) -> None:
         """Sync visibility and enabled state of Raw Commands edit/apply/cancel buttons."""
         in_edit = bool(getattr(self, "_raw_edit_mode", False))
-        has_doc = self.current_doc is not None
+        can_edit_raw = self.current_doc is not None and bool(
+            getattr(self.current_doc, "supports_raw_commands_edit", True)
+        )
         if hasattr(self, "btn_edit_raw") and self.btn_edit_raw.winfo_exists():
             if in_edit:
                 self.btn_edit_raw.pack_forget()
             else:
-                self.btn_edit_raw.config(state="normal" if has_doc else "disabled")
+                self.btn_edit_raw.config(state="normal" if can_edit_raw else "disabled")
                 if not self.btn_edit_raw.winfo_manager():
                     self.btn_edit_raw.pack(side="right", padx=(4, 0))
         if hasattr(self, "btn_apply_raw") and self.btn_apply_raw.winfo_exists():
@@ -5390,6 +5523,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Enter whole-file lossless v2 editing mode in Raw Commands (FEAT-11)."""
         if not self.current_doc:
             self.show_toast("No story document loaded")
+            return
+        if not bool(getattr(self.current_doc, "supports_raw_commands_edit", True)):
+            msg = "Raw Commands editing is not supported for LipSyncOthers bundles."
+            self.show_toast(msg)
+            self.set_status(msg, is_error=True)
             return
         self._flush_active_widget()
         self._raw_edit_mode = True
@@ -6026,11 +6164,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.btn_next.config(state="normal" if total > 0 else "disabled")
         elif 0 <= box_idx < total:
             box = self.current_doc.boxes[box_idx]
-            if hasattr(self, "entry_speaker"):
-                self.entry_speaker.config(state="normal")
-            if hasattr(self, "btn_speaker_dropdown"):
-                self.btn_speaker_dropdown.config(state="normal")
-            self.speaker_var.set(box.speaker)
+            self._sync_speaker_controls_for_doc(self.current_doc, box)
             self._speaker_ac_user_typed = False
             sync_pa01_nav_capsule(self, box_idx, total, False)
             if hasattr(self, "lbl_voice_cue"):
@@ -6310,10 +6444,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
         key = str(Path(file_path).resolve())
         try:
-            if doc is not None:
-                content = doc.to_v2_text()
-            else:
-                content = plain_text
+            content = self._doc_checkpoint_content(doc, plain_text)
             self._saved_state_checkpoints[key] = hashlib.sha256(
                 content.encode("utf-8", errors="replace")
             ).hexdigest()
@@ -6393,10 +6524,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     continue
                 try:
                     doc = entry.get("doc")
-                    if doc is not None:
-                        live_content = doc.to_v2_text()
-                    else:
-                        live_content = entry.get("plain_text", "")
+                    live_content = self._doc_checkpoint_content(doc, entry.get("plain_text", ""))
                     live_fp = hashlib.sha256(live_content.encode("utf-8", errors="replace")).hexdigest()
                 except Exception as exc:
                     if getattr(self, "logger", None):
@@ -6430,9 +6558,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.current_box_idx = max(0, min(self.current_box_idx, total - 1))
         box = self.current_doc.boxes[self.current_box_idx]
 
-        if hasattr(self, "speaker_var"):
-            self.speaker_var.set(box.speaker)
-            self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
+        self._sync_speaker_controls_for_doc(self.current_doc, box)
         self._speaker_ac_user_typed = False
         if hasattr(self, "lbl_box_counter"):
             sync_pa01_nav_capsule(self, self.current_box_idx, total, False)
@@ -6496,6 +6622,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if not self.current_doc:
             self.show_toast("No story document loaded")
             return
+        if self._reject_unsupported_structural_op("New dialogue box"):
+            return
         self._flush_quick_edit_session()
         self._sync_modified_uids_from_indices()
 
@@ -6544,6 +6672,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Insert an experimental 1-segment continuation box after the active dialogue box (PA-04)."""
         if not getattr(self, "current_doc", None) or not getattr(self.current_doc, "boxes", None):
             self.show_toast("No dialogue box available to insert a continuation box")
+            return False
+        if self._reject_unsupported_structural_op("Continuation box"):
             return False
         if getattr(self, "is_box0_active", False):
             self.show_toast("Cannot insert a continuation box from Meta (Dialogue Box #0)")
@@ -6808,7 +6938,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.set_status("Failed to copy dialogue box(es) to clipboard (OS clipboard busy).", is_error=True)
             return
 
-        self._box_clipboard = [BoxSnapshot.from_box(self.current_doc.boxes[idx]) for idx in targets]
+        self._box_clipboard = [self._snapshot_box(self.current_doc.boxes[idx]) for idx in targets]
         orig_jp_map = getattr(self, "_original_jp_by_uid", {}) or {}
         self._box_clipboard_jp_keys = [
             orig_jp_map.get(_get_box_uid(self.current_doc.boxes[idx]))
@@ -6822,6 +6952,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Cut selected box(es) or current box in one undo batch."""
         if not self.current_doc or not self.current_doc.boxes:
             self.show_toast("No story document loaded")
+            return
+        if self._reject_unsupported_structural_op("Cut dialogue box"):
             return
         self._flush_quick_edit_session()
         raw_targets = sorted(self._selected_boxes) if self._selected_boxes else [self.current_box_idx]
@@ -6991,7 +7123,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             bd=1,
             padx=10,
             pady=5,
-            cursor="hand2",
+            cursor="hand2" if bool(getattr(getattr(self, "current_doc", None), "supports_structural_edits", True)) else "arrow",
+            state="normal" if bool(getattr(getattr(self, "current_doc", None), "supports_structural_edits", True)) else "disabled",
             command=lambda: _choose("insert"),
             **btn_ins_kw,
         )
@@ -7144,9 +7277,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     return
                 mode = chosen
             else:
-                mode = "insert"
+                mode = "replace" if self._is_lipsync_doc(self.current_doc) else "insert"
 
         if mode == "insert":
+            if self._reject_unsupported_structural_op("Insert dialogue box(es)"):
+                return
             self._sync_modified_uids_from_indices()
             if is_box0 or not self.current_doc.boxes:
                 ins_idx = 0
@@ -7230,10 +7365,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         # Stage & validate all replacement targets BEFORE mutating any record
         staged_ops: List[Tuple[int, BoxSnapshot]] = []
-        doc_rec_uids = {r.uid for r in self.current_doc.records}
+        is_ls_doc = self._is_lipsync_doc(self.current_doc)
+        doc_rec_uids = (
+            {r.uid for r in self.current_doc.all_records}
+            if is_ls_doc
+            else {r.uid for r in self.current_doc.records}
+        )
 
         for t_idx, snap in zip(selected_targets, snaps_to_apply):
-            if not isinstance(snap, BoxSnapshot) or snap.kind not in ("print", "tag") or not snap.seg_texts:
+            if not isinstance(snap, BoxSnapshot) or snap.kind not in ("print", "tag", "lipsync") or not snap.seg_texts:
                 self.set_status("Paste Replace aborted: invalid BoxSnapshot.", is_error=True)
                 self.show_toast("Paste Replace aborted: invalid snapshot")
                 return
@@ -7245,8 +7385,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         # Transactional rollback checkpoint in case replace_box raises mid-batch
         self._sync_modified_uids_from_indices()
-        backup_records = copy.deepcopy(self.current_doc.records)
-        backup_removed = set(self.current_doc.removed_records)
+        backup_state = self.current_doc.snapshot_state() if is_ls_doc else None
+        backup_records = None if is_ls_doc else copy.deepcopy(self.current_doc.records)
+        backup_removed = None if is_ls_doc else set(self.current_doc.removed_records)
         backup_mod_uids = set(getattr(self, "_modified_box_uids", set()))
         backup_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
         file_str = str(self.current_file_path or "")
@@ -7257,7 +7398,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         try:
             for t_idx, new_snap in staged_ops:
                 old_uid = self.current_doc.boxes[t_idx].uid
-                old_snap = self.current_doc.replace_box(t_idx, new_snap)
+                if is_ls_doc:
+                    old_snap = self._snapshot_box(self.current_doc.boxes[t_idx])
+                    self.current_doc.replace_box(t_idx, new_snap)
+                    effective_new_snap = self._snapshot_box(self.current_doc.boxes[t_idx])
+                else:
+                    old_snap = self.current_doc.replace_box(t_idx, new_snap)
+                    effective_new_snap = self._clone_box_snapshot(new_snap)
                 new_uid = self.current_doc.boxes[t_idx].uid
                 if old_uid is not None:
                     replaced_old_uids.append(old_uid)
@@ -7275,16 +7422,19 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     BoxSnapshotReplaceDelta(
                         box_index=t_idx,
                         old_snapshot=old_snap,
-                        new_snapshot=self._clone_box_snapshot(new_snap),
+                        new_snapshot=effective_new_snap,
                         file_path=file_str,
                         box_uid=None,
                         source="box_replace",
                     )
                 )
         except Exception as exc:
-            self.current_doc.records = backup_records
-            self.current_doc.removed_records = backup_removed
-            self.current_doc._rebuild_boxes()
+            if is_ls_doc and backup_state is not None:
+                self.current_doc.restore_state(backup_state)
+            else:
+                self.current_doc.records = backup_records
+                self.current_doc.removed_records = backup_removed
+                self.current_doc._rebuild_boxes()
             self._modified_box_uids = backup_mod_uids
             self._original_jp_by_uid = backup_jp_by_uid
             self._resync_box_indices_from_uids()
@@ -7715,7 +7865,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "doc": self.current_doc,
                 "box_uid": _get_box_uid(box),
                 "box_index": box_idx,
-                "old_snapshot": BoxSnapshot.from_box(box),
+                "old_snapshot": self._snapshot_box(box),
                 "dirty": False,
             }
             self._stamp_widget_owner(
@@ -7750,7 +7900,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         self.txt_quick_edit.edit_modified(False)
                         live_sess = getattr(self, "_qe_session", None)
                         if isinstance(live_sess, dict) and live_sess.get("doc") is self.current_doc:
-                            live_sess["old_snapshot"] = BoxSnapshot.from_box(self.current_doc.boxes[idx])
+                            live_sess["old_snapshot"] = self._snapshot_box(self.current_doc.boxes[idx])
                             live_sess["box_index"] = idx
                             live_sess["dirty"] = False
                     finally:
@@ -7787,7 +7937,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self.txt_quick_edit.insert("1.0", model_text)
                     self.txt_quick_edit.edit_modified(False)
                     live_sess = getattr(self, "_qe_session", None)
-                    snap = BoxSnapshot.from_box(box)
+                    snap = self._snapshot_box(box)
                     if (
                         live_sess is None
                         or live_sess.get("doc") is not self.current_doc
@@ -7852,7 +8002,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "doc": self.current_doc,
                 "box_uid": box_uid,
                 "box_index": box_idx,
-                "old_snapshot": BoxSnapshot.from_box(box),
+                "old_snapshot": self._snapshot_box(box),
                 "dirty": False,
             }
             self._qe_session = sess
@@ -7870,7 +8020,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 return False
             box = self.current_doc.boxes[box_idx]
             if sess.get("old_snapshot") is None:
-                sess["old_snapshot"] = BoxSnapshot.from_box(box)
+                sess["old_snapshot"] = self._snapshot_box(box)
 
         new_tx = self.txt_quick_edit.get("1.0", "end-1c")
         if new_tx == box.clean_text:
@@ -7971,7 +8121,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         updated_box = doc.boxes[box_idx]
         old_snap: BoxSnapshot = sess["old_snapshot"]
-        new_snap = BoxSnapshot.from_box(updated_box)
+        new_snap = self._snapshot_box(updated_box)
         if new_snap != old_snap:
             self.undo_journal.record(
                 BoxSnapshotReplaceDelta(
@@ -8011,6 +8161,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return False
         self._flush_quick_edit_session()
         if not self.current_doc or not self.current_doc.boxes:
+            return False
+        if not bool(getattr(self.current_doc, "supports_speaker_edit", True)):
             return False
         if not (0 <= self.current_box_idx < len(self.current_doc.boxes)):
             return False
@@ -9316,6 +9468,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         text_val = getattr(box, "clean_text", "") if text_override is None else text_override
         cmd_ids = tuple(
             int(seg.record.cmd_id)
+            if hasattr(seg.record, "cmd_id")
+            else int(getattr(seg.record, "record_index", -1))
             for seg in segs
             if getattr(seg, "record", None) is not None
         )
@@ -9457,7 +9611,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             sync_mgr = getattr(self, "sync_manager", None)
 
             if entry.get("is_bundle", False):
-                b_doc, new_env, b_obj, _ = load_bundle_story(file_path)
+                b_doc, new_env, b_obj, _, _bundle_kind = self._load_supported_bundle(file_path)
                 new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, file_path)
                 new_jp = {
                     _get_box_uid(b): b.clean_text
@@ -9805,20 +9959,32 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             elif self.var_preview_compiled.get():
                 if 0 <= self.current_box_idx < len(self.current_doc.boxes):
                     box = self.current_doc.boxes[self.current_box_idx]
-                    new_sp = self.speaker_var.get()
+                    new_sp = (
+                        box.speaker
+                        if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
+                        else self.speaker_var.get()
+                    )
                     if new_sp != box.speaker:
                         self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
             elif self.var_continuous_view.get():
                 self._sync_continuous_box_from_widget()
                 if 0 <= self.current_box_idx < len(self.current_doc.boxes):
                     box = self.current_doc.boxes[self.current_box_idx]
-                    new_sp = self.speaker_var.get()
+                    new_sp = (
+                        box.speaker
+                        if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
+                        else self.speaker_var.get()
+                    )
                     if new_sp != box.speaker:
                         self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
             else:
                 if 0 <= self.current_box_idx < len(self.current_doc.boxes):
                     box = self.current_doc.boxes[self.current_box_idx]
-                    new_sp = self.speaker_var.get()
+                    new_sp = (
+                        box.speaker
+                        if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
+                        else self.speaker_var.get()
+                    )
                     new_tx = self.txt_dialogue.get("1.0", "end-1c")
                     if new_tx != box.clean_text or new_sp != box.speaker:
                         self.current_doc.inject_box(self.current_box_idx, new_sp, new_tx)
@@ -9840,7 +10006,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     bak_path = make_collision_resistant_backup_path(self.current_file_path, backup_dir, tag="bak")
                     shutil.copy2(self.current_file_path, bak_path)
                 try:
-                    written_size = save_bundle_story(
+                    written_size = self._save_bundle_for_doc(
                         self.current_unity_env,
                         self.current_text_obj,
                         self.current_doc,
@@ -9859,7 +10025,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         if restore_stale_on_fail and isinstance(active_entry, dict):
                             active_entry["stale_disk_diverged"] = True
                         return False
-                    written_size = save_bundle_story(
+                    written_size = self._save_bundle_for_doc(
                         self.current_unity_env,
                         self.current_text_obj,
                         self.current_doc,
@@ -10071,7 +10237,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     bak_path = make_collision_resistant_backup_path(cur_p, backup_dir, tag="bak")
                     shutil.copy2(cur_p, bak_path)
                 try:
-                    written_size = save_bundle_story(
+                    written_size = self._save_bundle_for_doc(
                         env,
                         obj,
                         doc,
@@ -10090,7 +10256,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         if restore_stale_on_fail and isinstance(entry, dict):
                             entry["stale_disk_diverged"] = True
                         return False
-                    written_size = save_bundle_story(
+                    written_size = self._save_bundle_for_doc(
                         env,
                         obj,
                         doc,
@@ -10750,13 +10916,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             matching_files: Dict[Path, int] = {}
             total_matches = 0
             scan_errors: List[Tuple[str, str]] = []
+            skipped_unsupported_lipsync = 0
 
             for cf in candidate_files:
                 try:
                     if cf.suffix.lower() in (".unity3d", ".asset"):
                         bundle_env = None
                         try:
-                            b_doc, bundle_env, _, _ = load_bundle_story(cf)
+                            try:
+                                b_doc, bundle_env, _, _, _bkind = self._load_supported_bundle(cf)
+                            except UnsupportedLipSyncBundleError:
+                                skipped_unsupported_lipsync += 1
+                                continue
+                            except MonoBehaviourNotFoundError:
+                                continue
                             open_k = self._find_open_doc_key(cf)
                             locked_uids: Set[int] = set()
                             if open_k and open_k in self.open_documents:
@@ -10819,8 +10992,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     if getattr(self, "logger", None):
                         self.logger.warning("Search", f"Failed scanning '{cf}' during Replace All: {scan_ex}")
 
+            if skipped_unsupported_lipsync and getattr(self, "logger", None):
+                self.logger.info(
+                    "Search",
+                    f"Replace All skipped {skipped_unsupported_lipsync} dummy/empty LipSyncOthers bundle(s).",
+                )
+
             if not matching_files:
                 no_match_msg = f"No matches for '{find_text}' found across {len(candidate_files)} files."
+                if skipped_unsupported_lipsync:
+                    no_match_msg += f"\n\nSkipped {skipped_unsupported_lipsync} dummy/empty LipSyncOthers bundle(s)."
                 if scan_errors:
                     err_lines = "\n".join(f"  • {Path(p).name}: {err}" for p, err in scan_errors[:5])
                     if len(scan_errors) > 5:
@@ -10892,7 +11073,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     if fpath.suffix.lower() in (".unity3d", ".asset"):
                         bundle_env = None
                         try:
-                            doc, bundle_env, obj, _ = load_bundle_story(fpath)
+                            doc, bundle_env, obj, _, _bkind = self._load_supported_bundle(fpath)
                             rep_fp = self._extract_or_compute_bundle_fingerprint(doc, fpath)
                             open_k = self._find_open_doc_key(fpath)
                             locked_uids = set()
@@ -10950,7 +11131,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                                 orig_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="orig")
                                 shutil.copy2(fpath, orig_bak_path)
 
-                                save_bundle_story(
+                                self._save_bundle_for_doc(
                                     bundle_env,
                                     obj,
                                     doc,
@@ -11007,7 +11188,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     is_bdl = len(item) >= 4 and bool(item[3])
                     if is_bdl:
                         try:
-                            b_doc, b_env, b_obj, _ = load_bundle_story(fp)
+                            b_doc, b_env, b_obj, _, _bkind = self._load_supported_bundle(fp)
                             new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, fp)
                             snap = pre_replace_snapshots.get(open_k)
                             old_doc = snap["doc"] if snap else entry.get("doc")
@@ -11129,6 +11310,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 summary_msg += (
                     f"\n\nSkipped {cross_segment_skipped_count} cross-segment match(es) "
                     f"to preserve pause boundaries."
+                )
+            if skipped_unsupported_lipsync > 0:
+                status_msg += f" ({skipped_unsupported_lipsync} dummy/empty LipSyncOthers skipped)"
+                summary_msg += (
+                    f"\n\nSkipped {skipped_unsupported_lipsync} dummy/empty LipSyncOthers bundle(s)."
                 )
             if all_issues:
                 issue_lines = "\n".join(f"  • {Path(p).name}: {err}" for p, err in all_issues[:8])
@@ -11385,7 +11571,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Reload open bundle entry after disk restore; set stale_disk_diverged on failure (MAP-012/013, DEC-21)."""
         entry = self.open_documents[open_k]
         try:
-            b_doc, b_env, b_obj, _ = load_bundle_story(fp)
+            b_doc, b_env, b_obj, _, _bkind = self._load_supported_bundle(fp)
             new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, fp)
             old_doc = entry.get("doc")
             old_env = entry.get("env")
@@ -14324,6 +14510,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         # Route @@! metadata-only payloads to Box 0 (AGENTS.md Rule 20 D4)
         if not result.blocks and not result.metadata.is_empty():
+            if not self.current_doc.has_metadata():
+                msg = "Metadata paste is not supported for this document type."
+                self.show_toast(msg)
+                self.set_status(msg, is_error=True)
+                return False
             self._commit_widget_edit()
             old_meta = self.current_doc.get_metadata()
             saved_records = copy.deepcopy(self.current_doc.records)
@@ -14482,10 +14673,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             else:
                 effective_targets = [(start_idx + k, wrapped_blocks[k]) for k in range(count)]
 
+        is_ls_doc = self._is_lipsync_doc(self.current_doc)
         old_meta = self.current_doc.get_metadata()
         pre_box_count = len(self.current_doc.boxes)
-        saved_records = copy.deepcopy(self.current_doc.records)
-        saved_removed = set(self.current_doc.removed_records)
+        saved_state = self.current_doc.snapshot_state() if is_ls_doc else None
+        saved_records = None if is_ls_doc else copy.deepcopy(self.current_doc.records)
+        saved_removed = None if is_ls_doc else set(self.current_doc.removed_records)
         saved_locked_uids = set(getattr(self, "_locked_box_uids", set()))
         saved_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
         saved_box_idx = self.current_box_idx
@@ -14626,9 +14819,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if hasattr(self, "_resync_box_indices_from_uids"):
                     self._resync_box_indices_from_uids()
         except Exception as ex:
-            self.current_doc.records = saved_records
-            self.current_doc.removed_records = saved_removed
-            self.current_doc._rebuild_boxes()
+            if is_ls_doc and saved_state is not None:
+                self.current_doc.restore_state(saved_state)
+            else:
+                self.current_doc.records = saved_records
+                self.current_doc.removed_records = saved_removed
+                self.current_doc._rebuild_boxes()
             with self.undo_journal._lock:
                 if self.undo_journal._batch is not None:
                     del self.undo_journal._batch.deltas[batch_start_len:]
@@ -15332,6 +15528,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Clear all dialogue text across all boxes, keeping speaker names and skeleton intact."""
         if not self.current_doc or not self.current_doc.boxes:
             self.show_toast("No story document loaded")
+            return
+        if self._reject_unsupported_structural_op("Clear dialogue skeleton"):
             return
         total = len(self.current_doc.boxes)
         ans = messagebox.askyesno(

@@ -195,6 +195,7 @@ class TestSearchEngineSubtitleFallback(unittest.TestCase):
             with (
                 mock.patch.object(search_engine, "load_bundle_story", side_effect=bundle_io.NoTextAssetBundleError("no ta")),
                 mock.patch.object(search_engine, "load_bundle_subtitle", side_effect=MonoBehaviourNotFoundError("not sub")),
+                mock.patch.object(search_engine, "load_bundle_lipsync", side_effect=MonoBehaviourNotFoundError("not lipsync")),
             ):
                 hits = eng.search_file(p, opts, on_error=lambda fp, msg: errors.append((fp, msg)))
         self.assertEqual(hits, [])
