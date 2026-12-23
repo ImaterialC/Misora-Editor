@@ -1,10 +1,14 @@
 """Functional tests for native glossary assignments."""
 import json
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from core.glossary_v4 import Assignment, load, state_digest, units
+from core.glossary_v4 import Assignment, UnitNameComposer, load, state_digest, units
 from core.glossary_v4.validation import _SUPPORTED_PLACEHOLDER, _SUPPORTED_RULE_PATTERN
 
 
@@ -71,3 +75,62 @@ class NativeGlossaryTests(unittest.TestCase):
         job = Assignment(self.g)
         job.add(1, "r:example")
         self.assertEqual(json.loads(job.payload()), {})
+
+    def test_snapshot_bytes_and_missing_domain(self):
+        path = self.root / "characters.json"
+        path.write_bytes(path.read_bytes() + b"\n")
+        self.assertNotEqual(self.g.digest, load(self.root).digest)
+        self.assertEqual(self.g.character(1001)["en"], "Mira")
+        path.unlink()
+        with self.assertRaises(ValueError):
+            load(self.root)
+
+    def test_name_composition(self):
+        composer = UnitNameComposer(self.g)
+        self.assertEqual(composer.compose("\u30df\u30e9"), "Mira")
+        with self.assertRaises(KeyError):
+            composer.compose("\u30df\u30e9\uff08unknown\uff09")
+
+    def test_structured_counts_and_changed_key(self):
+        source = "\u30df\u30e9\u306f\u6765\u305f\u3002\u30df\u30e9\u306f\u5e30\u308b\u3002"
+        job = Assignment(self.g)
+        job.add(1, source, context="ui")
+        token = "[[G_F_1001]]"
+        self.assertIn("hold", job.finish(1, source + "!", token))
+        self.assertIn("hold", job.finish(1, source, token))
+        self.assertEqual(job.finish(1, source, token + ", " + token)["value"], "Mira, Mira")
+
+    def test_replay_and_duplicate_line_ids(self):
+        job = Assignment(self.g)
+        job.add(1, "\u30df\u30e9", speaker=1001)
+        with self.assertRaises(ValueError):
+            job.add("1", "another line")
+        state = job.dump_state()
+        replay = Assignment.from_state(self.g, state, expected_digest=state_digest(state))
+        self.assertEqual(replay.payload(), job.payload())
+        self.assertEqual(replay.finish(1, "\u30df\u30e9", "[[G_F_1001]]")["value"], "Mira")
+
+    def test_replay_after_database_removal(self):
+        db = self.root / "units.db"
+        with closing(sqlite3.connect(db)) as conn:
+            conn.executescript("""
+                CREATE TABLE unit_data (unit_id INTEGER, unit_name TEXT, kana TEXT);
+                CREATE TABLE unit_profile (unit_id INTEGER, voice TEXT);
+            """)
+            conn.execute("INSERT INTO unit_data VALUES (?, ?, ?)", (100101, "\u30df\u30e9", "mira"))
+            conn.commit()
+        job = Assignment(self.g, units.resolve(db, self.g))
+        job.add(1, "\u30df\u30e9", unit=100101)
+        state = job.dump_state()
+        db.unlink()
+        replay = Assignment.from_state(self.g, state, expected_digest=state_digest(state))
+        self.assertEqual(replay.payload(), job.payload())
+        self.assertEqual(replay.finish(1, "\u30df\u30e9", "[[G_F_1001]]")["value"], "Mira")
+
+    def test_fresh_process_headless_import(self):
+        subprocess.run(
+            [sys.executable, "-B", "-W", "error::SyntaxWarning", "-c",
+             "import sys, core.glossary_v4; "
+             "assert not {'tkinter', 'UnityPy', 'jsonschema', 'tiktoken'} & sys.modules.keys()"],
+            check=True,
+        )
