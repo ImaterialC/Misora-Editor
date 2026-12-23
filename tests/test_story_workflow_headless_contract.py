@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,9 @@ from core import bundle_io, story_apply, story_bundle, story_files, story_packet
 from core.glossary_v4 import Assignment, load as load_v4_glossary, state_digest
 from core.glossary_v4.validation import _SUPPORTED_PLACEHOLDER, _SUPPORTED_RULE_PATTERN
 from core.story_ast import Record, StoryDocument, _CMD_MAP
+from core.story_family import LIPSYNC, MOVIE
+from core.lipsync_others import LipSyncOthersDocument
+from core.subtitle_doc import SubtitleDocument
 
 
 def _sha256(data: bytes) -> str:
@@ -292,6 +296,134 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 for k, v in pkt["lines"].items()
             },
         }
+
+    def _setup_typed_workspace(self, tmp: Path):
+        cdn, tl, work, cfg = tmp / "cdn", tmp / "tl", tmp / "work", tmp / "misora_config.json"
+        resources = tl / "src" / "BepInEx" / "Translation" / "en" / "RedirectedResources"
+        resources.mkdir(parents=True)
+        _write_minimal_v4_glossary(tl)
+        specs = {
+            "lipsync": ("lipsyncothers", "lipsyncothers_lipsync_love_1812.unity3d"),
+            "movie": ("storydata", "storydata_movie_900672401.unity3d"),
+        }
+        docs = {}
+        for kind, (group, filename) in specs.items():
+            data = (kind + "-bundle").encode()
+            path = cdn / "a" / group / "assetbundle" / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            manifest = cdn / "manifests" / "10071810" / (group + "2_assetmanifest")
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(
+                f"a/{filename},{hashlib.md5(data).hexdigest()},0000000000000000,common,{len(data)},\n",
+                encoding="utf-8",
+            )
+            if kind == "lipsync":
+                docs["love_1812"] = LipSyncOthersDocument.from_typetree(
+                    {"recordList": [
+                        {"lines": "日本語\\nphysical\nbreak", "is_enable": True},
+                        {"lines": "lines", "is_enable": True},
+                        {"lines": "disabled", "is_enable": False},
+                        {"lines": "English only", "is_enable": True},
+                    ]}, filename=filename, require_japanese=True,
+                )
+            else:
+                docs["movie_900672401"] = SubtitleDocument.from_typetree(
+                    {"recordList": [
+                        {"startTime": 0.10000000149, "endTime": 1.20000004768, "text": "日本語"},
+                        {"startTime": 1.2, "endTime": 2.4, "text": "English"},
+                    ]}, filename=filename,
+                )
+        return cdn, tl, work, cfg, docs
+
+    def test_lipsync_movie_cli_lifecycles_infer_family_and_preserve_data(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cdn, tl, work, cfg, docs = self._setup_typed_workspace(tmp)
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl),
+                    "--work-dir", str(work), "--config", str(cfg)]
+
+            @contextmanager
+            def _typed_open(path, family=None, sid=None):
+                sid = sid or next(k for k in docs if k in Path(path).name)
+                doc = docs[sid]
+                raw = Path(path).read_bytes()
+                meta = doc.meta
+                loaded = SimpleNamespace(
+                    doc=doc, env=object(), mb_obj=object(), text_asset_obj=object(),
+                    asset_name=getattr(meta, "asset_name", "LipSyncOthersData"),
+                    asset_path_id=getattr(meta, "path_id", 1), raw_script_bytes=raw,
+                    raw_script_sha256=_sha256(raw),
+                    fingerprint=bundle_io.FileFingerprint(size=len(raw), mtime_ns=1, sha256=_sha256(raw)),
+                )
+                yield loaded
+
+            def _install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
+                         *, report_movie=None):
+                doc = docs[sid]
+                family = LIPSYNC if sid.startswith(("love_", "shiori_", "gacha_")) else MOVIE
+                loaded = SimpleNamespace(doc=doc)
+                diagnostics = story_apply.patch_rows(loaded, family, addresses, restored)
+                if report_movie is not None:
+                    report_movie(diagnostics)
+                output.mkdir(parents=True, exist_ok=True)
+                dest = output / ("storydata_" + sid + ".unity3d" if family is MOVIE else
+                                 "lipsyncothers_lipsync_" + sid + ".unity3d")
+                payload = ("installed-" + sid).encode()
+                dest.write_bytes(payload)
+                story_worker.save(journal, {"sha": _sha256(payload), "file": dest.name, "state": "installed"})
+
+            with (mock.patch("core.story_workflow.opened", side_effect=_typed_open),
+                  mock.patch("core.story_workflow.inspect_lipsync_bundle",
+                             return_value=SimpleNamespace(status="translatable", message="")),
+                  mock.patch("core.story_apply.install", side_effect=_install)):
+                # LipSync: dummy, placeholder, disabled and non-JP rows stay out of the packet.
+                self.assertEqual(story_workflow.main([
+                    "new", "--type", "lipsync", "--via", "agent", "--no-db",
+                    "--ids", "love_1812,home_1001", *base,
+                ]), 0)
+                lip_run = next(p.stem for p in (work / ".local").glob("202612*.json"))
+                lip_record = json.loads((work / ".local" / f"{lip_run}.json").read_text(encoding="utf-8"))
+                lip_sid = "love_1812"
+                lip_packet = story_worker.read(work / "jobs" / lip_run / f"{lip_sid}.packet")
+                self.assertEqual(len(lip_packet["lines"]), 3)
+                self.assertEqual(story_workflow.main(["apply", "--run", lip_run, *base]), 2)
+                response = self._valid_reply(lip_packet)
+                result = work / "exchange" / lip_run / "results" / f"{lip_record['bindings'][lip_sid]['file']}.json"
+                result.write_text(json.dumps(response), encoding="utf-8")
+                self.assertEqual(story_workflow.main(["apply", "--run", lip_run, *base]), 0)
+                self.assertIn("\\n", docs[lip_sid].all_records[0].lines)
+                self.assertIn("\n", docs[lip_sid].all_records[0].lines)
+                self.assertEqual(story_workflow.main(["undo", "--run", lip_run, "--yes", *base]), 0)
+
+                # Movie: result via ZIP collect, inferred family, cue review and float32 timing.
+                times = [(struct.pack("<f", r.start_time), struct.pack("<f", r.end_time))
+                         for r in docs["movie_900672401"].rows]
+                self.assertEqual(story_workflow.main([
+                    "new", "--type", "movie", "--via", "zip", "--no-db",
+                    "--ids", "movie_900672401", *base,
+                ]), 0)
+                movie_run = next(p.stem for p in (work / ".local").glob("202612*.json") if p.stem != lip_run)
+                packet = story_worker.read(work / "jobs" / movie_run / "movie_900672401.packet")
+                returned = tmp / "returned.zip"
+                with zipfile.ZipFile(returned, "w") as archive:
+                    binding = json.loads((work / ".local" / f"{movie_run}.json").read_text())["bindings"]["movie_900672401"]
+                    reply = self._valid_reply(packet)
+                    for key, value in packet["lines"].items():
+                        if value["text"] == "English":
+                            reply["lines"][key] = "English"
+                    archive.writestr(f"results/{binding['file']}.json", json.dumps(reply))
+                self.assertEqual(story_workflow.main(["collect", "--run", movie_run, "--zip", str(returned), *base]), 0)
+                review = json.loads((work / "jobs" / movie_run / "movie_900672401.review.json").read_text())
+                self.assertEqual(len(review["cues"]), 2)
+                self.assertTrue(any("NON_JP" in cue["flags"] for cue in review["cues"]))
+                self.assertEqual(docs["movie_900672401"].rows[1].text, "English")
+                self.assertEqual(times, [(struct.pack("<f", r.start_time), struct.pack("<f", r.end_time))
+                                         for r in docs["movie_900672401"].rows])
+                self.assertEqual(story_workflow.main(["status", "--run", movie_run, *base]), 0)
+                with self.assertRaisesRegex(ValueError, "run family mismatch"):
+                    story_workflow.main(["apply", "--run", movie_run, "--type", "lipsync", *base])
+                self.assertEqual(story_workflow.main(["undo", "--run", movie_run, "--yes", *base]), 0)
 
     def test_agent_zip_web_routes_offline_apply_drift_and_receipt_undo(self) -> None:
         with tempfile.TemporaryDirectory() as td:
