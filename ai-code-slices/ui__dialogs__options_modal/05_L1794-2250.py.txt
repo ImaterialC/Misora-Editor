@@ -1,0 +1,457 @@
+    def _on_mtl_tab_changed(self) -> None:
+        if self._closing:
+            return
+        self._mtl_test_seq = int(_safe_opt_get(self, "_mtl_test_seq", 0) or 0) + 1
+        self._mtl_test_running = False
+        ev = _safe_opt_get(self, "_mtl_test_cancel", None)
+        self._mtl_test_cancel = None
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+        self._sync_mtl_action_bar()
+
+    def _on_edit_mtl_llm_prompt(self) -> None:
+        if self._closing or self.window is None:
+            return
+        def _apply_draft(edited: str) -> None:
+            if not self._closing:
+                self._mtl_llm_system_prompt_draft = edited
+                self._sync_mtl_action_bar()
+        AIPromptSettingsDialog(
+            self.window,
+            draft_prompt=self._mtl_llm_system_prompt_draft,
+            on_save_prompt=_apply_draft,
+        )
+
+    def _on_mtl_browse_atlas_py(self) -> None:
+        if self._closing or self.window is None or not self._mtl_vars:
+            return
+        fd = resolve_legacy_symbol("filedialog", filedialog)
+        chosen = fd.askopenfilename(
+            parent=self.window,
+            title="Select 32-bit Python Executable (python.exe)",
+            filetypes=[("Python Executable", "python.exe"), ("Executables", "*.exe"), ("All Files", "*.*")],
+        )
+        if chosen:
+            self._mtl_vars["atlas_python32_path"].set(str(chosen))
+            self._normalize_and_validate_mtl_atlas(apply_norm=True)
+
+    def _on_mtl_browse_atlas_dir(self) -> None:
+        if self._closing or self.window is None or not self._mtl_vars:
+            return
+        fd = resolve_legacy_symbol("filedialog", filedialog)
+        chosen = fd.askdirectory(
+            parent=self.window,
+            title="Select ATLAS V14 Folder Containing AtleCont.dll",
+        )
+        if chosen:
+            self._mtl_vars["atlas_dll_dir"].set(str(chosen))
+            self._normalize_and_validate_mtl_atlas(apply_norm=True)
+
+    def _schedule_mtl_atlas_validation(self) -> None:
+        win = _safe_opt_get(self, "window", None)
+        if self._closing or win is None:
+            return
+        prev = _safe_opt_get(self, "_mtl_atlas_validate_after_id", None)
+        if prev is not None:
+            try:
+                win.after_cancel(prev)
+            except Exception:
+                pass
+            self._mtl_atlas_validate_after_id = None
+        try:
+            if win.winfo_exists():
+                self._mtl_atlas_validate_after_id = win.after(
+                    150, lambda: self._normalize_and_validate_mtl_atlas(apply_norm=False)
+                )
+        except Exception:
+            pass
+
+    def _normalize_and_validate_mtl_atlas(self, *, apply_norm: bool = True) -> tuple[bool, bool]:
+        """Normalize dir -> dir\\python.exe and validate inline; return (valid, identity_changed)."""
+        self._mtl_atlas_validate_after_id = None
+        if self._closing or not self._mtl_vars:
+            return False, False
+        raw_py = str(self._mtl_vars["atlas_python32_path"].get() or "")
+        raw_dir = str(self._mtl_vars["atlas_dll_dir"].get() or "")
+        norm_changed = False
+        if apply_norm:
+            norm_py, was_norm = normalize_atlas_python_path(raw_py)
+            if was_norm and norm_py != raw_py:
+                old_ident = canonical_atlas_identity(raw_py, raw_dir)
+                new_ident = canonical_atlas_identity(norm_py, raw_dir)
+                norm_changed = (old_ident != new_ident)
+                self._mtl_vars["atlas_python32_path"].set(norm_py)
+                raw_py = norm_py
+                if norm_changed and self._mtl_vars["atlas_trusted"].get():
+                    self._mtl_vars["atlas_trusted"].set(False)
+        ok, _norm_py, msg = validate_atlas_draft_inline(raw_py, raw_dir)
+        lbl = _safe_opt_get(self, "_mtl_atlas_val_label", None)
+        if lbl is not None:
+            try:
+                if lbl.winfo_exists():
+                    self._role(lbl, "status_ok" if ok else "fg_muted")
+                    lbl.configure(text=msg)
+                    self._refresh_modal_theme()
+            except Exception:
+                pass
+        return ok, norm_changed
+
+    def _on_mtl_atlas_auto_detect(self) -> None:
+        win = _safe_opt_get(self, "window", None)
+        if self._closing or win is None or self._mtl_atlas_detect_running:
+            return
+        self._mtl_atlas_detect_seq += 1
+        seq = self._mtl_atlas_detect_seq
+        self._mtl_atlas_detect_running = True
+        btn = _safe_opt_get(self, "_mtl_atlas_detect_btn", None)
+        if btn is not None:
+            try:
+                btn.configure(state="disabled")
+            except Exception:
+                pass
+        lbl = _safe_opt_get(self, "_mtl_atlas_val_label", None)
+        if lbl is not None:
+            try:
+                lbl.configure(text="Scanning for 32-bit Python & ATLAS V14...")
+            except Exception:
+                pass
+        result_queue: "queue.Queue[tuple[int, list[str], list[str], str]]" = queue.Queue(maxsize=1)
+        threading.Thread(
+            target=_run_mtl_atlas_detect_worker,
+            args=(result_queue, seq),
+            name="MisoraAtlasOptionsDetect",
+            daemon=True,
+        ).start()
+
+        def _poll() -> None:
+            self._mtl_atlas_detect_after_id = None
+            if self._closing or seq != self._mtl_atlas_detect_seq or _safe_opt_get(self, "window", None) is None:
+                return
+            try:
+                rseq, py_cands, dir_cands, err = result_queue.get_nowait()
+            except queue.Empty:
+                try:
+                    if self.window is not None and self.window.winfo_exists():
+                        self._mtl_atlas_detect_after_id = self.window.after(50, _poll)
+                except Exception:
+                    self._mtl_atlas_detect_running = False
+                return
+            if rseq != seq:
+                return
+            self._mtl_atlas_detect_running = False
+            b = _safe_opt_get(self, "_mtl_atlas_detect_btn", None)
+            if b is not None:
+                try:
+                    if b.winfo_exists():
+                        b.configure(state="normal")
+                except Exception:
+                    pass
+            if err:
+                l = _safe_opt_get(self, "_mtl_atlas_val_label", None)
+                if l is not None:
+                    try:
+                        self._role(l, "status_error")
+                        l.configure(text=f"Auto-Detect failed: {err}")
+                    except Exception:
+                        pass
+                return
+            if py_cands:
+                self._mtl_vars["atlas_python32_path"].set(py_cands[0])
+            if dir_cands:
+                self._mtl_vars["atlas_dll_dir"].set(dir_cands[0])
+            # Strict S1 invariant: Auto-Detect NEVER auto-grants trust.
+            if py_cands or dir_cands:
+                self._normalize_and_validate_mtl_atlas(apply_norm=True)
+                l = _safe_opt_get(self, "_mtl_atlas_val_label", None)
+                if l is not None:
+                    try:
+                        l.configure(text=f"{l.cget('text')} Confirm Trust before saving or testing.")
+                    except Exception:
+                        pass
+            else:
+                l = _safe_opt_get(self, "_mtl_atlas_val_label", None)
+                if l is not None:
+                    try:
+                        l.configure(text="No valid 32-bit Python or ATLAS V14 installation detected.")
+                    except Exception:
+                        pass
+            self._sync_mtl_action_bar()
+
+        try:
+            self._mtl_atlas_detect_after_id = win.after(50, _poll)
+        except Exception:
+            self._mtl_atlas_detect_running = False
+
+    def _build_mtl_draft_config(self) -> MTLConfig:
+        app = self.app
+        base_cfg = _safe_opt_get(app, "mtl_config", None) if app is not None else None
+        if not isinstance(base_cfg, MTLConfig):
+            base_cfg = MTLConfig()
+        cfg = MTLConfig.from_dict(base_cfg.to_dict())
+        cfg.active_engine = str(self._mtl_vars["active_engine"].get() or "Google")
+        cfg.src_lang = str(self._mtl_vars["src_lang"].get() or "").strip() or "ja"
+        cfg.tgt_lang = str(self._mtl_vars["tgt_lang"].get() or "").strip() or "en"
+
+        raw_deepl = str(self._mtl_vars["deepl_api_key"].get() or "").strip()
+        cfg.deepl_api_key = (
+            self._mtl_preserved_deepl_dpapi if (self._mtl_deepl_unresolved and not raw_deepl) else raw_deepl
+        )
+        cfg.deepl_use_pro = bool(self._mtl_vars["deepl_use_pro"].get())
+
+        cfg.local_mtl_url = str(self._mtl_vars["local_mtl_url"].get() or "").strip()
+        cfg.local_mtl_trusted = bool(self._mtl_vars["local_mtl_trusted"].get()) and bool(cfg.local_mtl_url)
+        cfg.local_mtl_trusted_url = cfg.local_mtl_url if cfg.local_mtl_trusted else ""
+
+        cfg.custom_offline_http_url = str(self._mtl_vars["custom_offline_http_url"].get() or "").strip()
+        raw_custom_tok = str(self._mtl_vars["custom_offline_http_token"].get() or "").strip()
+        if self._mtl_custom_token_cleared and not raw_custom_tok:
+            cfg.custom_offline_http_token = ""
+        elif self._mtl_custom_unresolved and not raw_custom_tok:
+            cfg.custom_offline_http_token = self._mtl_preserved_custom_dpapi
+        else:
+            cfg.custom_offline_http_token = raw_custom_tok
+        cfg.custom_offline_http_trusted = (
+            bool(self._mtl_vars["custom_offline_http_trusted"].get()) and bool(cfg.custom_offline_http_url)
+        )
+        cfg.custom_offline_http_trusted_url = cfg.custom_offline_http_url if cfg.custom_offline_http_trusted else ""
+
+        cfg.atlas_python32_path = str(self._mtl_vars["atlas_python32_path"].get() or "").strip()
+        cfg.atlas_dll_dir = str(self._mtl_vars["atlas_dll_dir"].get() or "").strip()
+        atlas_ident = canonical_atlas_identity(cfg.atlas_python32_path, cfg.atlas_dll_dir)
+        cfg.atlas_trusted = bool(self._mtl_vars["atlas_trusted"].get()) and bool(atlas_ident)
+        cfg.atlas_trusted_identity = atlas_ident if cfg.atlas_trusted else ""
+
+        cfg.llm_base_url = str(self._mtl_vars["llm_base_url"].get() or "").strip()
+        raw_llm = str(self._mtl_vars["llm_api_key"].get() or "").strip()
+        cfg.llm_api_key = self._mtl_preserved_llm_dpapi if (self._mtl_llm_unresolved and not raw_llm) else raw_llm
+        cfg.llm_model = str(self._mtl_vars["llm_model"].get() or "").strip() or "qwen2.5:7b"
+        cfg.llm_system_prompt = self._mtl_llm_system_prompt_draft
+
+        cfg.protect_tags = bool(self._mtl_vars["protect_tags"].get())
+        cfg.use_xuat_cache = bool(self._mtl_vars["use_xuat_cache"].get())
+        try:
+            cfg.timeout_sec = max(3.0, min(60.0, float(self._mtl_vars["timeout_sec"].get())))
+        except Exception:
+            cfg.timeout_sec = base_cfg.timeout_sec
+        return cfg
+
+    def _mtl_has_unsaved_edits(self) -> bool:
+        snap = _safe_opt_get(self, "_mtl_saved_snapshot_cfg", None)
+        if snap is None or not self._mtl_vars:
+            return False
+        try:
+            return self._build_mtl_draft_config().to_dict(secure=False) != snap.to_dict(secure=False)
+        except Exception:
+            return True
+
+    def _mtl_tab_test_gate_reason(self, tab_engine_id: str) -> Optional[str]:
+        """Validate the currently selected engine tab (raw URL pre-strip, all-3 DPAPI, S1 trust)."""
+        if not self._mtl_vars:
+            return "MTL settings not loaded."
+        if tab_engine_id == "DeepL":
+            raw_k = str(self._mtl_vars["deepl_api_key"].get() or "").strip()
+            if self._mtl_deepl_unresolved and not raw_k:
+                return "Stored DeepL DPAPI key cannot be decrypted here. Enter a new key before testing."
+        elif tab_engine_id == "LLM / OpenAI":
+            raw_k = str(self._mtl_vars["llm_api_key"].get() or "").strip()
+            if self._mtl_llm_unresolved and not raw_k:
+                return "Stored LLM DPAPI key cannot be decrypted here. Enter a new key before testing."
+        elif tab_engine_id == "Custom Offline HTTP":
+            raw_tok = str(self._mtl_vars["custom_offline_http_token"].get() or "").strip()
+            if self._mtl_custom_unresolved and not raw_tok:
+                return "Stored Custom Offline HTTP DPAPI token cannot be decrypted here. Enter a new token or click Clear."
+            try:
+                validate_offline_loopback_url(str(self._mtl_vars["custom_offline_http_url"].get() or ""))
+            except ValueError as exc:
+                return str(exc)
+            if not self._mtl_vars["custom_offline_http_trusted"].get():
+                return "Check Trust before testing Custom Offline HTTP."
+        elif tab_engine_id == "Local / Sugoi":
+            try:
+                validate_offline_loopback_url(str(self._mtl_vars["local_mtl_url"].get() or ""))
+            except ValueError as exc:
+                return str(exc)
+            if not self._mtl_vars["local_mtl_trusted"].get():
+                return "Check Trust before testing Local / Sugoi."
+        elif tab_engine_id == "ATLAS V14 (32-bit Bridge)":
+            ok, _norm_py, msg = validate_atlas_draft_inline(
+                str(self._mtl_vars["atlas_python32_path"].get() or ""),
+                str(self._mtl_vars["atlas_dll_dir"].get() or ""),
+            )
+            if not ok:
+                return msg
+            if not self._mtl_vars["atlas_trusted"].get():
+                return "Check Trust before testing ATLAS V14."
+        return None
+
+    def _set_mtl_status(self, text: str, *, role: str = "fg_muted") -> None:
+        lbl = _safe_opt_get(self, "_mtl_status_label", None)
+        if lbl is None:
+            return
+        try:
+            if lbl.winfo_exists():
+                self._role(lbl, role)
+                lbl.configure(text=text)
+                self._refresh_modal_theme()
+        except Exception:
+            pass
+
+    def _sync_mtl_action_bar(self) -> None:
+        if self._closing or not self._mtl_vars:
+            return
+        btn = _safe_opt_get(self, "_mtl_test_btn", None)
+        if btn is None:
+            return
+        tab_eng = self._current_mtl_tab_engine_id()
+        reason = self._mtl_tab_test_gate_reason(tab_eng)
+        dirty = self._mtl_has_unsaved_edits()
+        try:
+            if btn.winfo_exists():
+                btn.configure(text="Save & Test" if dirty else "Test Connection")
+                btn.configure(state="disabled" if (reason or self._mtl_test_running) else "normal")
+        except Exception:
+            pass
+        if reason:
+            self._set_mtl_status(reason, role="fg_muted")
+        elif not self._mtl_test_running:
+            lbl = _safe_opt_get(self, "_mtl_status_label", None)
+            if lbl is not None:
+                try:
+                    cur = str(lbl.cget("text") or "")
+                    if "Trust" in cur or "DPAPI" in cur or "loopback" in cur.lower() or "required" in cur.lower():
+                        self._set_mtl_status(
+                            ("LLM probe sends configured system prompt." if tab_eng == "LLM / OpenAI" else ""),
+                            role="fg_muted",
+                        )
+                except Exception:
+                    pass
+
+    def _save_mtl_settings(self) -> bool:
+        app = self.app
+        if self._closing or app is None or not self._mtl_vars:
+            return False
+        self._normalize_and_validate_mtl_atlas(apply_norm=True)
+        prev_cfg = _safe_opt_get(app, "mtl_config", None)
+        if not isinstance(prev_cfg, MTLConfig):
+            prev_cfg = MTLConfig()
+        draft = self._build_mtl_draft_config()
+        ok, _changed = commit_mtl_config_transaction(
+            app,
+            prev_cfg,
+            draft,
+            on_persisted=self._cancel_mtl_background_tasks,
+        )
+        if not ok:
+            self._set_mtl_status("Save aborted: preferences could not be written.", role="status_error")
+            return False
+        self._mtl_saved_snapshot_cfg = MTLConfig.from_dict(draft.to_dict())
+
+        def _sync_dpapi(val: str) -> tuple[str, bool]:
+            raw = val or ""
+            return (raw, True) if raw.startswith("dpapi:") else ("", False)
+
+        self._mtl_preserved_deepl_dpapi, self._mtl_deepl_unresolved = _sync_dpapi(draft.deepl_api_key)
+        self._mtl_preserved_llm_dpapi, self._mtl_llm_unresolved = _sync_dpapi(draft.llm_api_key)
+        self._mtl_preserved_custom_dpapi, self._mtl_custom_unresolved = _sync_dpapi(
+            getattr(draft, "custom_offline_http_token", "")
+        )
+        self._mtl_custom_token_cleared = False
+        if not self._mtl_custom_unresolved:
+            for attr in ("_mtl_btn_clear_custom_dpapi", "_mtl_lbl_custom_dpapi_warn"):
+                w = _safe_opt_get(self, attr, None)
+                if w is not None:
+                    try:
+                        if w.winfo_exists():
+                            w.pack_forget()
+                    except Exception:
+                        pass
+        self._set_mtl_status(f"Saved MTL settings ({draft.active_engine}).", role="status_ok")
+        self._sync_mtl_action_bar()
+        return True
+
+    def _on_mtl_save_or_test(self) -> None:
+        app = self.app
+        win = _safe_opt_get(self, "window", None)
+        if self._closing or app is None or win is None or self._mtl_test_running:
+            return
+        tab_eng = self._current_mtl_tab_engine_id()
+        if tab_eng == "ATLAS V14 (32-bit Bridge)":
+            _valid, norm_changed = self._normalize_and_validate_mtl_atlas(apply_norm=True)
+            if norm_changed:
+                self._set_mtl_status(
+                    "Path normalized to python.exe — confirm Trust explicitly before testing.",
+                    role="fg_muted",
+                )
+                self._sync_mtl_action_bar()
+                return
+        reason = self._mtl_tab_test_gate_reason(tab_eng)
+        if reason:
+            self._set_mtl_status(reason, role="fg_muted")
+            self._sync_mtl_action_bar()
+            return
+        if self._mtl_has_unsaved_edits():
+            if not self._save_mtl_settings():
+                return
+        # Re-verify after commit (detached clone uses currently selected tab without changing Active Engine).
+        committed = _safe_opt_get(app, "mtl_config", None)
+        if not isinstance(committed, MTLConfig):
+            return
+        probe_cfg = MTLConfig.from_dict(committed.to_dict())
+        probe_cfg.active_engine = tab_eng
+        runtime_ref = _safe_opt_get(app, "_mtl_plugin_runtime", None)
+        if tab_eng in OFFLINE_ENGINES:
+            if runtime_ref is None:
+                self._set_mtl_status(f"{tab_eng} requires an active plugin runtime and saved S1 consent.", role="status_error")
+                return
+            try:
+                runtime_ref.require_consent(tab_eng, probe_cfg)
+            except Exception as exc:
+                self._set_mtl_status(str(exc), role="status_error")
+                return
+
+        self._cancel_mtl_background_tasks()
+        self._mtl_test_running = True
+        seq = self._mtl_test_seq
+        cancel_ev = threading.Event()
+        self._mtl_test_cancel = cancel_ev
+        result_queue: "queue.Queue[tuple[int, bool, str]]" = queue.Queue(maxsize=1)
+        xuat_snap = _safe_opt_get(app, "xuat_entries", None) if tab_eng == xuat_cache.ENGINE else None
+        self._sync_mtl_action_bar()
+        self._set_mtl_status(f"Testing {tab_eng}...", role="fg_muted")
+
+        threading.Thread(
+            target=_run_mtl_test_worker,
+            args=(probe_cfg, xuat_snap, runtime_ref, cancel_ev, result_queue, seq),
+            name="MisoraMtlOptionsTest",
+            daemon=True,
+        ).start()
+
+        def _poll() -> None:
+            self._mtl_test_after_id = None
+            if self._closing or seq != self._mtl_test_seq or _safe_opt_get(self, "window", None) is None:
+                return
+            try:
+                rseq, ok, msg = result_queue.get_nowait()
+            except queue.Empty:
+                try:
+                    if self.window is not None and self.window.winfo_exists():
+                        self._mtl_test_after_id = self.window.after(50, _poll)
+                except Exception:
+                    self._mtl_test_running = False
+                return
+            if rseq != seq:
+                return
+            self._mtl_test_running = False
+            self._mtl_test_cancel = None
+            self._sync_mtl_action_bar()
+            self._set_mtl_status(msg, role="status_ok" if ok else "status_error")
+
+        try:
+            self._mtl_test_after_id = win.after(50, _poll)
+        except Exception:
+            self._mtl_test_running = False
+            self._sync_mtl_action_bar()
+
