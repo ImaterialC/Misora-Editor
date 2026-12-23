@@ -138,6 +138,7 @@ jobs:
             tests.test_mod_11_ui_mixins_shell_integration_extract \
             tests.test_mod_12_ui_mixins_mtl_drawer_extract \
             tests.test_mod_13_ui_mixins_search_replace_extract \
+            tests.test_glossary_v4_core \
             tests.test_script_codec \
             tests.test_s9a_search_unicode \
             tests.test_stab_w1_04_v2_empty_and_inject_contract \
