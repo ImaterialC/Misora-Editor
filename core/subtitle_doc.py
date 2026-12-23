@@ -527,6 +527,8 @@ class SubtitleDocument:
             keys.append(k)
             groups.setdefault(k, []).append(idx)
 
+        # Share immutable sibling lists across repeated lines in large movie tracks.
+        siblings_by_key = {key: tuple(indices) for key, indices in groups.items()}
         results: List[RowDiagnostics] = []
         prev_start: Optional[float] = None
         prev_end: Optional[float] = None
@@ -559,7 +561,7 @@ class SubtitleDocument:
             if row.is_non_jp:
                 flags.append(FLAG_NON_JP)
 
-            siblings = tuple(groups[keys[idx]])
+            siblings = siblings_by_key[keys[idx]]
             if len(siblings) > 1:
                 if (idx > 0 and keys[idx - 1] == keys[idx]) or (
                     idx + 1 < len(keys) and keys[idx + 1] == keys[idx]

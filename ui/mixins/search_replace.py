@@ -275,6 +275,8 @@ class SearchReplaceMixin:
             active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
             target_paths = self._resolve_project_search_roots(active_proj)
 
+        if vars(self).get("subtitle_session") and not self._flush_active_widget():
+            return
         self._reset_search_results_state()
         self._switch_dock_tab("search")
         self.lbl_results_title.config(text="Searching...")
@@ -310,11 +312,14 @@ class SearchReplaceMixin:
             for fp, entry in self.open_documents.items():
                 resolved_fp = Path(fp).resolve()
                 if isinstance(entry, dict):
-                    if entry.get("doc"):
-                        orig_doc = entry["doc"]
+                    if entry.get("subtitle") or entry.get("doc"):
+                        orig_doc = entry["subtitle"].doc if entry.get("subtitle") else entry["doc"]
                         # Capture immutable snapshot on UI thread before thread start (Rule 15 / SEARCH-RACE)
                         try:
-                            if getattr(orig_doc, "doc_kind", "") == "lipsync_others":
+                            if entry.get("subtitle"):
+                                from copy import deepcopy
+                                mem_docs[resolved_fp] = deepcopy(orig_doc)
+                            elif getattr(orig_doc, "doc_kind", "") == "lipsync_others":
                                 from core.lipsync_others import LipSyncOthersDocument
                                 snap_doc = LipSyncOthersDocument.from_typetree(
                                     orig_doc.to_typetree(),
@@ -771,7 +776,7 @@ class SearchReplaceMixin:
 
         self._search_highlights_active = True
         self._flush_quick_edit_session()
-        if self.var_preview_compiled.get():
+        if getattr(res, "file_type", "") != "subtitle_bundle" and self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
 
         if (
@@ -785,6 +790,13 @@ class SearchReplaceMixin:
             not self.current_file_path
             or _normalized_path_key(self.current_file_path) != _normalized_path_key(res.file_path)
         ):
+            return
+
+        if vars(self).get("subtitle_session"):
+            self._subtitle_workspace.jump(res)
+            return
+        if getattr(res, "file_type", "") == "subtitle_bundle":
+            self.set_status("The movie changed. Search again.")
             return
 
         if (res.box_index == -1 or res.line_number == 0) and self.current_doc and self.current_doc.has_metadata():

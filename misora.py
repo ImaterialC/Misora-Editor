@@ -112,6 +112,7 @@ try:
         save_bundle_story, dispose_unity_env,
         NoTextAssetBundleError, LipSyncOthersDocument, UnsupportedLipSyncBundleError,
         load_bundle_lipsync_with_fingerprint, save_bundle_lipsync,
+        load_bundle_subtitle_with_fingerprint, save_bundle_subtitle, SubtitleEditDelta, SubtitleRowsDelta,
         MTLConfig, MTLEngine, TagMasker, translate_async, MTL_ENGINES, DEFAULT_LLM_PROMPT,
         serialize, parse, sniff_format, apply_to_document, sanitize_speaker,
         DialogueBlock, MetadataBlock, ParseResult,
@@ -181,6 +182,7 @@ try:
     )
     from misora.core.mtl_engine import _call_with_supported_kwargs
     from misora.core.mecab import MecabConfig, MecabRuntime
+    from misora.core.subtitle_session import SubtitleSession
     from misora.core.monobehaviour_io import MonoBehaviourNotFoundError
     from misora.core.mtl_plugins import OfflinePluginRuntime
     from misora.core.mtl_plugins.atlas_supervisor import RequestCancelledError
@@ -205,6 +207,7 @@ except ImportError:
         save_bundle_story, dispose_unity_env,
         NoTextAssetBundleError, LipSyncOthersDocument, UnsupportedLipSyncBundleError,
         load_bundle_lipsync_with_fingerprint, save_bundle_lipsync,
+        load_bundle_subtitle_with_fingerprint, save_bundle_subtitle, SubtitleEditDelta, SubtitleRowsDelta,
         MTLConfig, MTLEngine, TagMasker, translate_async, MTL_ENGINES, DEFAULT_LLM_PROMPT,
         serialize, parse, sniff_format, apply_to_document, sanitize_speaker,
         DialogueBlock, MetadataBlock, ParseResult,
@@ -236,6 +239,7 @@ except ImportError:
     )
     from core.mtl_engine import _call_with_supported_kwargs
     from core.mecab import MecabConfig, MecabRuntime
+    from core.subtitle_session import SubtitleSession
     from core.monobehaviour_io import MonoBehaviourNotFoundError
     from core.mtl_plugins import OfflinePluginRuntime
     from core.mtl_plugins.atlas_supervisor import RequestCancelledError
@@ -603,10 +607,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.external_editor_path: Optional[Path] = None
         self.notepadpp_path: Optional[Path] = None
         self._datamine_confirm_skip: bool = False
+        self.subtitle_session = None
+        self._subtitle_workspace = None
+        self._subtitle_tip_hidden = False
+        self._subtitle_tip_seen = False
         self._pa04_skip_warning_session: bool = False
         self._widget_owners: Dict[str, Optional[Tuple[Any, Any, str]]] = {
             "dialogue": None,
             "box0": None,
+            "subtitle": None,
             "quick_edit": None,
             "speaker": None,
         }
@@ -1237,6 +1246,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if getattr(self, "_teardown_done", False):
             return
         self._teardown_done = True
+        if vars(self).get("_subtitle_workspace"):
+            self._subtitle_workspace.destroy()
         self._destroyed = True
         modal = getattr(self, "_options_modal", None)
         if modal is not None:
@@ -1696,6 +1707,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self._left_dock_tab = raw["left_dock_tab"]
                 if isinstance(raw.get("left_dock_width"), int):
                     self._left_dock_width = max(140, min(600, raw["left_dock_width"]))
+                self._subtitle_tip_hidden = raw.get("subtitle_tip_hidden") is True
                 if isinstance(raw.get("datamine_confirm_skip"), bool):
                     self._datamine_confirm_skip = raw["datamine_confirm_skip"]
                 if isinstance(raw.get("show_line_numbers"), bool):
@@ -1943,6 +1955,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "recent_files": [str(p) for p in getattr(self, "recent_files", [])[:15] if isinstance(p, Path) and p.exists()],
                 "left_dock_tab": self._left_dock_tab if hasattr(self, "_left_dock_tab") else "search",
                 "left_dock_width": self._left_dock_width if hasattr(self, "_left_dock_width") else 340,
+                "subtitle_tip_hidden": vars(self).get("_subtitle_tip_hidden", False),
                 "datamine_confirm_skip": self._datamine_confirm_skip if hasattr(self, "_datamine_confirm_skip") else False,
                 # Line numbers & rulers
                 "show_line_numbers": bool(self.var_show_line_numbers.get()) if hasattr(self, "var_show_line_numbers") else self.show_line_numbers,
@@ -2475,9 +2488,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             ai_panel.apply_theme()
 
         refresh_pa01_theme_icons(self)
+        if vars(self).get("_subtitle_workspace"):
+            self._subtitle_workspace.apply_theme()
         sync_pa01_nav_capsule(self)
 
-        if self.var_preview_compiled.get():
+        if not vars(self).get("subtitle_session") and self.var_preview_compiled.get():
             self._update_views()
         else:
             self._highlight_ngui_tags()
@@ -4194,6 +4209,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         is_ctrl = bool(state & 0x0004)
         is_alt = bool((state & 0x0008) or (state & 0x0020))
 
+        if vars(self).get("subtitle_session") and is_ctrl:
+            if is_alt or (not is_shift and key_lower == "v"):
+                return None
+            if key_lower in (("c", "v", "t") if is_shift else ("n", "t", "r", "b", "i", "u", "p")):
+                return "break"
+
         # 3. Handle explicit Ctrl+Alt application accelerators (X/C/V/A), protect all other keys for AltGr
         if is_ctrl and is_alt:
             if not is_shift:
@@ -4498,7 +4519,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind("<Control-Shift-Z>", lambda e: self.on_redo())
         self.bind("<Control-Shift-z>", lambda e: self.on_redo())
         self.bind("<Control-comma>", lambda e: self._open_options_dialog("appearance"))
-        self.bind("<F1>", lambda e: self._toggle_side_drawer("glossary"))
+        self.bind("<F1>", lambda e: "break" if vars(self).get("subtitle_session") else self._toggle_side_drawer("glossary"))
         self.bind("<F5>", lambda e: self.on_reload())
         self.bind("<F9>", lambda e: self.on_launch_datamine())
         self.bind("<Alt-Left>", lambda e: self.on_prev_box())
@@ -4526,7 +4547,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind("<Control-Alt-V>", lambda e: self.on_box_paste())
         self.bind("<Control-Alt-a>", lambda e: self.on_select_whole_story())
         self.bind("<Control-Alt-A>", lambda e: self.on_select_whole_story())
-        self.bind("<F8>", lambda e: self.on_translate_current_box())
+        self.bind("<F8>", lambda e: "break" if vars(self).get("subtitle_session") else self.on_translate_current_box())
 
 
     def _on_ctrl_h(self, _e: Optional[tk.Event] = None) -> str:
@@ -4604,6 +4625,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _expected_widget_owner(self, kind: str) -> Optional[Tuple[Any, Any, str]]:
         """Return canonical (doc_id, box_uid_or_marker, file_path) for the active target of `kind`."""
         fp_key = str(getattr(self, "current_file_path", None) or "")
+        session = vars(self).get("subtitle_session")
+        if session:
+            if kind == "subtitle" and session.doc.rows:
+                return (id(session.doc), session.doc.rows[session.index].uid, fp_key)
+            return None
         doc = getattr(self, "current_doc", None)
         if kind == "box0":
             if doc is not None and doc.has_metadata() and getattr(self, "is_box0_active", False):
@@ -4637,7 +4663,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if not isinstance(owners, dict):
             owners = {"dialogue": None, "box0": None, "quick_edit": None, "speaker": None}
             self._widget_owners = owners
-        for k in (kinds if kinds else ("dialogue", "box0", "quick_edit", "speaker")):
+        for k in (kinds if kinds else ("dialogue", "box0", "quick_edit", "speaker", "subtitle")):
             owners[k] = None
 
     def _widget_owner_matches(self, kind: str) -> bool:
@@ -4671,6 +4697,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """
         if getattr(self, "current_file_path", None) is None:
             return True
+
+        if vars(self).get("subtitle_session"):
+            workspace = vars(self).get("_subtitle_workspace")
+            return workspace is None or workspace.flush_pending_edits()
 
         self._flush_quick_edit_session()
         widget = None
@@ -4771,6 +4801,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Return deterministic checkpoint content string for StoryDocument, LipSyncOthersDocument, or plain text."""
         if doc is None:
             return plain_text
+        if getattr(doc, "doc_kind", None) == "movie_subtitle":
+            return doc.canonical_checkpoint_digest()
         if callable(getattr(doc, "to_checkpoint_text", None)):
             return doc.to_checkpoint_text()
         return doc.to_v2_text()
@@ -4780,18 +4812,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         cls, file_path: Path
     ) -> Tuple[Any, Any, Any, str, str]:
         """Load ADV StoryDocument first (preserving legacy load_bundle_story monkey-patches),
-        falling back to LipSyncOthersDocument ONLY on NoTextAssetBundleError.
-
-        Returns (doc, env, obj, asset_name, bundle_kind) where bundle_kind is "story" or "lipsync_others".
+        falling back to MonoBehaviours ONLY on NoTextAssetBundleError.
         """
         try:
             doc, env, obj, asset_name = load_bundle_story(file_path)
             return doc, env, obj, asset_name, "story"
         except NoTextAssetBundleError:
-            doc, env, obj, asset_name, _fp = load_bundle_lipsync_with_fingerprint(
-                file_path, require_japanese=False
-            )
-            return doc, env, obj, asset_name, "lipsync_others"
+            try:
+                doc, env, obj, asset_name, _fp = load_bundle_lipsync_with_fingerprint(
+                    file_path, require_japanese=False
+                )
+                return doc, env, obj, asset_name, "lipsync_others"
+            except MonoBehaviourNotFoundError:
+                doc, env, obj, asset_name, _fp = load_bundle_subtitle_with_fingerprint(file_path)
+                return doc, env, obj, asset_name, "movie_subtitle"
 
     def _save_bundle_for_doc(
         self,
@@ -4803,7 +4837,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         backup_dir: Optional[Path] = None,
         expected_source_sha256: Optional[str] = None,
     ) -> int:
-        """Dispatch verified atomic bundle save for ADV StoryDocument or LipSyncOthersDocument."""
+        """Dispatch verified atomic bundle save by document kind."""
+        if getattr(doc, "doc_kind", None) == "movie_subtitle":
+            return save_bundle_subtitle(env, obj, doc, out_path, backup_dir=backup_dir,
+                                        expected_source_sha256=expected_source_sha256)
         if self._is_lipsync_doc(doc):
             return save_bundle_lipsync(
                 env,
@@ -4908,10 +4945,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             try:
                 doc, env, obj, asset_name, bundle_kind = self._load_supported_bundle(file_path)
                 fp = self._extract_or_compute_bundle_fingerprint(doc, file_path)
-                unit_label = "editable rows" if bundle_kind == "lipsync_others" else "dialogue boxes"
+                sub = SubtitleSession(doc) if bundle_kind == "movie_subtitle" else None
+                count = len(doc.rows) if sub else len(doc.boxes)
+                unit_label = "subtitle cues" if sub else "editable rows" if bundle_kind == "lipsync_others" else "dialogue boxes"
                 staged = {
                     "kind": "bundle",
-                    "doc": doc,
+                    "doc": None if sub else doc,
                     "env": env,
                     "obj": obj,
                     "asset_name": asset_name,
@@ -4921,16 +4960,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     "status": (
                         f"Loaded Bundle: {file_path.name} ({asset_name}) | "
                         f"Size: {file_path.stat().st_size / 1024:.1f} KB | "
-                        f"{len(doc.boxes)} {unit_label}"
+                        f"{count} {unit_label}"
                     ),
                     "cache": {
-                        "doc": doc,
+                        "subtitle": sub,
+                        "doc": None if sub else doc,
                         "env": env,
                         "obj": obj,
                         "is_bundle": True,
                         "dirty": False,
                         "plain_text": "",
-                        "boxes_count": len(doc.boxes),
+                        "boxes_count": 0 if sub else count,
                         "source_fingerprint": fp,
                     },
                 }
@@ -5001,6 +5041,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         # Flush the previous context only after the target is ready. Resolve
         # the actual editor widget explicitly; focus must not decide this switch.
         if not self._flush_active_widget():
+            if staged["kind"] == "bundle":
+                dispose_unity_env(staged["env"])
             return False
 
         self._save_active_document_state()
@@ -5011,6 +5053,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._cancel_mtl_all_batch()
 
         doc = staged["doc"]
+        self.subtitle_session = (staged.get("entry") or staged.get("cache") or {}).get("subtitle")
         is_bundle = staged["is_bundle"]
         plain_text = staged["plain_text"]
 
@@ -5091,6 +5134,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             )
             if reload_from_disk and prior_k is not None and prior_k in self.open_documents:
                 prior_entry = self.open_documents.pop(prior_k)
+                if self.subtitle_session or prior_entry.get("subtitle"):
+                    self.undo_journal.prune_file(str(prior_k))
                 if isinstance(prior_entry, dict):
                     self._invalidate_glossary_lifetime(prior_entry.get("glossary_lifetime_id"))
                     prior_doc = prior_entry.get("doc")
@@ -5165,7 +5210,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 staged["cache"]["original_metadata"] = dict(orig_m)
                 self._original_metadata_by_path[meta_key] = dict(orig_m)
             # Record a fresh saved-state checkpoint for newly loaded documents
-            self._record_saved_checkpoint(file_path, staged.get("doc"), staged.get("plain_text", ""))
+            self._record_saved_checkpoint(file_path, self.subtitle_session.doc if self.subtitle_session else doc, plain_text)
 
         if refresh_ui:
             self._sync_preview_toggle_availability()
@@ -5177,7 +5222,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if staged["kind"] == "bundle":
             self.logger.info(
                 "File I/O",
-                f"Opened bundle '{file_path}' (asset={staged['asset_name']}, boxes={len(doc.boxes)})",
+                f"Opened bundle '{file_path}' (asset={staged['asset_name']}, rows={count})",
             )
         elif staged["kind"] == "v2":
             self.logger.info("File I/O", f"Opened v2 script '{file_path}' (boxes={len(doc.boxes)})")
@@ -5187,6 +5232,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _update_views(self) -> None:
         """Update Game Display View (Page or Continuous, Raw or Compiled Preview) and Raw AST View."""
+        if vars(self).get("subtitle_session"):
+            if vars(self).get("_subtitle_workspace") is None:
+                from ui.subtitle_editor import SubtitleWorkspaceController
+                self._subtitle_workspace = SubtitleWorkspaceController(self)
+            self._subtitle_workspace.show(self.subtitle_session)
+            return
+        if vars(self).get("_subtitle_workspace"):
+            self._subtitle_workspace.hide()
         self._update_empty_state_visibility()
         self._sync_preview_toggle_availability()
         self._update_dialogue_select_box_ui()
@@ -6523,7 +6576,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                                 self.logger.warning("Checkpoint", f"Fallback dirty evaluation failed for '{key}': {exc}")
                     continue
                 try:
-                    doc = entry.get("doc")
+                    doc = entry["subtitle"].doc if entry.get("subtitle") else entry.get("doc")
                     live_content = self._doc_checkpoint_content(doc, entry.get("plain_text", ""))
                     live_fp = hashlib.sha256(live_content.encode("utf-8", errors="replace")).hexdigest()
                 except Exception as exc:
@@ -7732,6 +7785,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_clear_search_highlights(self, *, silent: bool = False) -> None:
         """Clear editor `search_hit` presentation tags without mutating results, text, dirty state, or Undo."""
+        if vars(self).get("_subtitle_workspace"):
+            self._subtitle_workspace.text.tag_remove("search_hit", "1.0", "end")
         self._search_highlights_active = False
         for attr in ("txt_dialogue", "txt_continuous", "txt_box0_summary", "txt_all_script"):
             w = getattr(self, attr, None)
@@ -8450,6 +8505,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _commit_widget_edit(self, widget: Optional[tk.Widget] = None) -> None:
         """Central edit commit path for all widget edits, ribbon wrappers, cut/paste, and metadata (Rule 11)."""
+        if vars(self).get("subtitle_session"):
+            return
         if getattr(self, "_suppress_continuous_events", False):
             return
         if getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
@@ -8756,6 +8813,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.show_toast(f"Speaker {disp} — Box #{self.current_box_idx + 1} ({k} of {total_m})")
 
     def on_prev_box(self) -> None:
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.move(-1)
         self._flush_quick_edit_session()
         self._close_speaker_autocomplete()
         if hasattr(self, "_cancel_mtl_box_requests"):
@@ -8783,6 +8842,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self._update_views()
 
     def on_next_box(self) -> None:
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.move(1)
         self._flush_quick_edit_session()
         self._close_speaker_autocomplete()
         if hasattr(self, "_cancel_mtl_box_requests"):
@@ -8826,6 +8887,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_toggle_lock_current_box(self) -> None:
         """Toggle Translation Lock on active dialogue box (Ctrl+L / Rule 20 D8 / S06)."""
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.toggle_lock()
         if not self.current_doc or not self.current_doc.boxes:
             return
         if getattr(self, "is_box0_active", False):
@@ -9636,14 +9699,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         self._original_metadata_by_path.pop(meta_key, None)
                 if old_env is not None and old_env is not new_env:
                     dispose_unity_env(old_env)
-                entry["doc"] = b_doc
+                sub = SubtitleSession(b_doc) if _bundle_kind == "movie_subtitle" else None
+                if sub or entry.get("subtitle"):
+                    self.undo_journal.prune_file(str(file_path))
+                entry["subtitle"] = sub
+                entry["doc"] = None if sub else b_doc
                 entry["env"] = new_env
                 entry["obj"] = b_obj
                 entry["plain_text"] = ""
                 entry["dirty"] = False
                 entry["stale_disk_diverged"] = False
                 entry["source_fingerprint"] = new_fp
-                entry["boxes_count"] = len(b_doc.boxes)
+                entry["boxes_count"] = 0 if sub else len(b_doc.boxes)
                 entry["locked_box_uids"] = set()
                 entry["modified_box_uids"] = set()
                 entry["original_jp_by_uid"] = dict(new_jp)
@@ -9899,6 +9966,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             messagebox.showinfo("Nothing to Save", "No active file is open.")
             return False
 
+        if vars(self).get("subtitle_session"):
+            return self._save_document_entry(self.current_file_path)
         self._flush_quick_edit_session()
         cur_p = Path(self.current_file_path).resolve()
         matched_k = self._find_open_doc_key(cur_p)
@@ -10193,8 +10262,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _save_document_entry(self, path: Union[str, Path]) -> bool:
         """Save an open document entry to disk without switching active UI context (S06 / BUG-12)."""
         cur_p = Path(path).resolve()
-        if cur_p == (Path(self.current_file_path).resolve() if self.current_file_path else None):
-            return self.on_save()
+        active = cur_p == (Path(self.current_file_path).resolve() if self.current_file_path else None)
+        if active:
+            if not vars(self).get("subtitle_session"):
+                return self.on_save()
+            if not self._flush_active_widget():
+                return False
 
         matched_k = self._find_open_doc_key(cur_p)
         if matched_k is None or matched_k not in self.open_documents:
@@ -10203,7 +10276,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         entry = self.open_documents[matched_k]
         proceed_save, restore_stale_on_fail = self._handle_stale_disk_diverged_before_save(
-            cur_p, entry, is_active=False
+            cur_p, entry, is_active=active
         )
         if not proceed_save:
             return False
@@ -10212,7 +10285,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         expected_bundle_sha256: Optional[str] = None
         if entry.get("is_bundle", False) and not bypass_dec18:
             proceed_dec18, expected_bundle_sha256 = self._check_external_bundle_conflict_before_save(
-                cur_p, entry, is_active=False
+                cur_p, entry, is_active=active
             )
             if not proceed_dec18:
                 return False
@@ -10224,7 +10297,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if entry.get("is_bundle", False):
                 env = entry.get("env")
                 obj = entry.get("obj")
-                doc = entry.get("doc")
+                sub = entry.get("subtitle")
+                doc = sub.doc if sub else entry.get("doc")
                 if not doc:
                     if restore_stale_on_fail and isinstance(entry, dict):
                         entry["stale_disk_diverged"] = True
@@ -10247,7 +10321,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     )
                 except ExternalBundleModifiedError:
                     if not self._prompt_external_bundle_conflict(
-                        cur_p, entry, is_active=False, is_missing=not cur_p.is_file()
+                        cur_p, entry, is_active=active, is_missing=not cur_p.is_file()
                     ):
                         if restore_stale_on_fail and isinstance(entry, dict):
                             entry["stale_disk_diverged"] = True
@@ -10268,7 +10342,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 entry["dirty"] = False
                 self._record_saved_checkpoint(cur_p, doc, "")
                 self.undo_journal.mark_saved(str(cur_p))
-                self.logger.info("File I/O", f"Saved inactive bundle '{cur_p}' ({written_size} bytes)")
+                self.logger.info("File I/O", f"Saved bundle '{cur_p}' ({written_size} bytes)")
+                if sub:
+                    sub.mark_saved()
+                    self._dirty_state_changed()
+                    if active:
+                        self.set_status(f"Repacked {cur_p.name} · {len(doc.rows)} subtitle cues")
+                    return True
             elif entry.get("doc") is not None:
                 doc = entry.get("doc")
                 v2_text = doc.to_v2_text()
@@ -10337,9 +10417,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if restore_stale_on_fail and isinstance(entry, dict):
                 entry["stale_disk_diverged"] = True
             self.logger.exception(f"Failed saving document entry '{cur_p}':", exc)
+            if active:
+                messagebox.showerror("Subtitle save failed", str(exc), parent=self)
             return False
 
     def on_reload(self) -> None:
+        if vars(self).get("subtitle_session"):
+            if not self._flush_active_widget():
+                return
+            if self.is_dirty and not messagebox.askyesno(
+                "Reload movie", "Discard unsaved subtitle edits and reload from disk?", parent=self
+            ):
+                return
         if self.current_file_path:
             self.open_file(self.current_file_path, reload_from_disk=True)
 
@@ -10570,6 +10659,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             messagebox.showerror("Search Error", f"Invalid search pattern:\n{e}")
             return
 
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.replace(matcher, replace_text, use_regex, ignore_ws, all_rows=False)
         if self.current_doc and self.current_doc.boxes:
             if getattr(self, "is_box0_active", False):
                 notice = "Replace Next is not available on Box 0 metadata."
@@ -10711,6 +10802,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if not self.current_file_path:
                 messagebox.showinfo("Replace All", "No active file open.")
                 return
+            if vars(self).get("subtitle_session"):
+                return self._subtitle_workspace.replace(matcher, replace_text, use_regex, ignore_ws, all_rows=True)
             if self.current_doc and self.current_doc.boxes:
                 count = 0
                 skipped_locked = 0
@@ -10917,6 +11010,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             total_matches = 0
             scan_errors: List[Tuple[str, str]] = []
             skipped_unsupported_lipsync = 0
+            skipped_movies = 0
 
             for cf in candidate_files:
                 try:
@@ -10929,6 +11023,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                                 skipped_unsupported_lipsync += 1
                                 continue
                             except MonoBehaviourNotFoundError:
+                                continue
+                            if _bkind == "movie_subtitle":
+                                skipped_movies += 1
                                 continue
                             open_k = self._find_open_doc_key(cf)
                             locked_uids: Set[int] = set()
@@ -10992,6 +11089,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     if getattr(self, "logger", None):
                         self.logger.warning("Search", f"Failed scanning '{cf}' during Replace All: {scan_ex}")
 
+            movie_note = (f"\n\nSkipped {skipped_movies} movie bundle(s). Use Current File to replace cues."
+                          if skipped_movies else "")
             if skipped_unsupported_lipsync and getattr(self, "logger", None):
                 self.logger.info(
                     "Search",
@@ -11000,6 +11099,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
             if not matching_files:
                 no_match_msg = f"No matches for '{find_text}' found across {len(candidate_files)} files."
+                no_match_msg += movie_note
                 if skipped_unsupported_lipsync:
                     no_match_msg += f"\n\nSkipped {skipped_unsupported_lipsync} dummy/empty LipSyncOthers bundle(s)."
                 if scan_errors:
@@ -11050,7 +11150,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     f"\n\nWarning: {len(scan_errors)} file(s) failed scan/verification and will be skipped:\n"
                     f"{err_lines}"
                 )
-            confirm_msg += "\n\nProceed with replacement?"
+            confirm_msg += movie_note + "\n\nProceed with replacement?"
             ans = messagebox.askyesno(
                 "Confirm Multi-File Replace All",
                 confirm_msg,
@@ -11311,6 +11411,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     f"\n\nSkipped {cross_segment_skipped_count} cross-segment match(es) "
                     f"to preserve pause boundaries."
                 )
+            summary_msg += movie_note
+            if skipped_movies:
+                status_msg += f" ({skipped_movies} movies skipped)"
             if skipped_unsupported_lipsync > 0:
                 status_msg += f" ({skipped_unsupported_lipsync} dummy/empty LipSyncOthers skipped)"
                 summary_msg += (
@@ -11355,8 +11458,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_undo(self) -> None:
         """Undo the most recent operation, restoring atomicity on partial batch failure."""
-        self._flush_quick_edit_session()
-        self._commit_widget_edit()
+        if vars(self).get("subtitle_session"):
+            if not self._flush_active_widget():
+                return
+        else:
+            self._flush_quick_edit_session()
+            self._commit_widget_edit()
         cur_fp = str(self.current_file_path) if self.current_file_path else None
 
         with self.undo_journal._lock:
@@ -11435,8 +11542,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_redo(self) -> None:
         """Redo the most recent operation, restoring atomicity on partial batch failure."""
-        self._flush_quick_edit_session()
-        self._commit_widget_edit()
+        if vars(self).get("subtitle_session"):
+            if not self._flush_active_widget():
+                return
+        else:
+            self._flush_quick_edit_session()
+            self._commit_widget_edit()
         cur_fp = str(self.current_file_path) if self.current_file_path else None
 
         with self.undo_journal._lock:
@@ -11737,6 +11848,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _apply_delta(self, delta: Any, reverse: bool = False, refresh_ui: bool = True) -> bool:
         """Apply a recorded delta forwards or backwards, preserving cursor position."""
+        if isinstance(delta, (SubtitleEditDelta, SubtitleRowsDelta)):
+            if not self._ensure_delta_target_active(Path(delta.file_path)):
+                return False
+            if not vars(self).get("subtitle_session") or not self.subtitle_session.replay(delta, reverse):
+                return False
+            self._mark_document_dirty(self.current_file_path)
+            if refresh_ui:
+                self._update_views()
+            return True
         prev_caret = None
         try:
             target_w = self._get_active_text_widget()
@@ -12174,6 +12294,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
             boxes = info.get("boxes_count", 0)
             detail = f" ({boxes} boxes)" if boxes else f" ({fpath.suffix})"
+            if info.get("subtitle"):
+                detail = f"  [SUB · {len(info['subtitle'].doc.rows)} cues]"
             self.txt_opened_files.insert(tk.END, detail, ("file_dim",))
             self.txt_opened_files.insert(tk.END, "  [×]\n", ("file_close",))
 
@@ -12295,6 +12417,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._clear_widget_owners()
         self._qe_session = None
         self._qe_stale = True
+        if vars(self).get("_subtitle_workspace"):
+            self._subtitle_workspace.hide()
+        self.subtitle_session = None
         self.current_file_path = None
         self.current_doc = None
         self.current_unity_env = None
@@ -12384,6 +12509,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.undo_journal.prune_file(str(doc_key))
             if closed_env is not None:
                 dispose_unity_env(closed_env)
+                if is_active and entry_dict.get("subtitle") and self.current_unity_env is closed_env:
+                    self.current_unity_env = self.current_text_obj = None
 
         if is_active and closed_doc is None:
             closed_doc = getattr(self, "current_doc", None)
@@ -12470,13 +12597,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 extra_uids=getattr(self, "_original_jp_by_uid", {}).keys(),
             )
         self.open_documents.clear()
-        if self.current_unity_env is not None:
+        if self.current_unity_env is not None and not vars(self).get("subtitle_session"):
             dispose_unity_env(self.current_unity_env)
         self._current_project_path = None
         self._active_doc_lifetime_id = ""
         self._clear_widget_owners()
         self._qe_session = None
         self._qe_stale = True
+        if vars(self).get("_subtitle_workspace"):
+            self._subtitle_workspace.hide()
+        self.subtitle_session = None
         self.current_file_path = None
         self.current_doc = None
         self.current_unity_env = None
@@ -12539,7 +12669,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             doc = entry.get("doc") if isinstance(entry, dict) else None
             locked_uids = set(entry.get("locked_box_uids", set())) if isinstance(entry, dict) else set()
             orig_jp_by_uid = dict(entry.get("original_jp_by_uid", {})) if isinstance(entry, dict) else {}
-            stable_pairs = get_document_stable_locks(doc, locked_uids, orig_jp_by_uid)
+            sub = entry.get("subtitle")
+            if sub:
+                stable_pairs = [compute_stable_lock_key(r.orig_index, r.text)
+                                for r in sub.saved.rows if r.uid in sub.locked]
+            else:
+                stable_pairs = get_document_stable_locks(doc, locked_uids, orig_jp_by_uid)
             locked_keys = [LockedKeyEntry(box_ordinal=o, jp_sha256=h) for o, h in stable_pairs]
             file_entries.append(WorkspaceFileEntry(rel_path=rel, abs_path=str(p), locked_keys=locked_keys))
 
@@ -12555,7 +12690,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         session = WorkspaceSession(
             files=file_entries,
             active_file=active_file_str,
-            active_box_idx=int(getattr(self, "current_box_idx", 0)),
+            active_box_idx=(self.subtitle_session.index if vars(self).get("subtitle_session")
+                            else int(getattr(self, "current_box_idx", 0))),
             is_box0_active=bool(getattr(self, "is_box0_active", False)),
             view_mode=view_mode,
             search_scope=search_scope,
@@ -12656,6 +12792,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 doc = doc_entry.get("doc")
                 orig_map = doc_entry.get("original_jp_by_uid", {})
                 stable_pairs = [(lk.box_ordinal, lk.jp_sha256) for lk in entry.locked_keys]
+                sub = doc_entry.get("subtitle")
+                if sub:
+                    keys = set(stable_pairs)
+                    sub.locked = {r.uid for r in sub.saved.rows
+                                  if compute_stable_lock_key(r.orig_index, r.text) in keys}
+                    if len(keys) != len(sub.locked):
+                        unresolved_notices.append(f"{doc_key.name}: {len(keys) - len(sub.locked)} cue lock(s) unresolved")
+                    continue
                 if stable_pairs:
                     matched_uids, unresolved = restore_stable_locks(doc, stable_pairs, orig_map)
                     doc_entry["locked_box_uids"] = set(matched_uids)
@@ -12694,6 +12838,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if target_active is None:
             target_active = opened_entries[0][1]
         self.open_file(target_active, refresh_ui=False)
+        if vars(self).get("subtitle_session"):
+            self.subtitle_session.index = max(0, min(session.active_box_idx, len(self.subtitle_session.doc.rows) - 1))
 
         if self.current_doc and self.current_doc.boxes:
             self.current_box_idx = max(0, min(session.active_box_idx, len(self.current_doc.boxes) - 1))
@@ -13815,6 +13961,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     ) -> bool:
         if not self._is_glossary_armed():
             return True
+        if getattr(doc, "doc_kind", None) == "movie_subtitle":
+            return self._guard_save_plain_text_xu003("\n".join(row.text for row in doc.rows), file_path)
         findings = scan_story_doc_xu003(doc, serialized_v2_text=serialized_v2_text)
         if not findings:
             return True
@@ -14865,6 +15013,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_import_script(self, file_path: Optional[Union[str, Path]] = None, confirm: bool = True) -> None:
         """Import script from a file (CSIF / Text) and apply it via preview dialog (Ctrl+Shift+I)."""
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.import_script(file_path)
         self._flush_quick_edit_session()
         if not self.current_doc or not self.current_doc.boxes:
             messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
@@ -15326,6 +15476,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_export_script(self, file_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
         """Export active story in CSIF format to a file (Ctrl+Shift+E)."""
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.export_script(file_path)
         if not self.current_doc or not self.current_doc.boxes:
             messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
             return None

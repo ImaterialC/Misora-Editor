@@ -32,3 +32,9 @@ Every manual result must record:
 - operator identity/confirmation and date.
 
 A unit test does not close a manual QA item. When verified, update this file and the corresponding bug/feature record; move resolved defects to [ISSUE_HISTORY.md](../archive/ISSUE_HISTORY.md). Keep only pending checks here.
+
+## SUB-02 live client verification
+
+| Ref | Check | Required evidence |
+|---|---|---|
+| SUB-02 | Load repacked movie subtitle bundles in the live game client with PrincessRedirector 2.0.0. Check cue text, timing and playback across repeats and overlapping cues. | Build and bundle identity, redirect configuration, observed playback and result. Pending live client sign-off. |

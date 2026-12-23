@@ -123,6 +123,7 @@ class ShellIntegrationMixin:
 
                             if dropped and not self._dnd_in_progress:
                                 self._dnd_in_progress = True
+                                self._dnd_movie_target = vars(self).get("subtitle_session")
                                 self._dnd_after_job = self.after(50, self._handle_dropped_paths, dropped)
                             return 0
                     except Exception as cb_exc:
@@ -313,6 +314,21 @@ class ShellIntegrationMixin:
             if not paths:
                 return
             self.logger.info("Drag & Drop", f"Received {len(paths)} dropped item(s): {[str(p) for p in paths]}")
+
+            target = vars(self).pop("_dnd_movie_target", vars(self).get("subtitle_session"))
+            if target or vars(self).get("subtitle_session"):
+                from core.subtitle_scripts import script_format
+                if any(script_format(p) and not p.is_dir() for p in paths):
+                    if self.grab_current() is not None or target is not vars(self).get("subtitle_session"):
+                        self.set_status("Drop cancelled. Return to the movie and drop the script again.")
+                        return
+                    if len(paths) != 1 or not paths[0].is_file():
+                        messagebox.showwarning("Import subtitles", "Drop one subtitle script at a time.", parent=self)
+                        return
+                    self._dnd_in_progress = True
+                    if self._check_batch_safety(paths) and target is vars(self).get("subtitle_session"):
+                        self.on_import_script(paths[0])
+                    return
 
             known_binary_exts = {
                 ".exe", ".dll", ".so", ".dylib", ".bin", ".dat",
