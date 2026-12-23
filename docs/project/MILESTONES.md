@@ -82,3 +82,7 @@ GitHub Actions run [#49879383086](https://github.com/ImaterialC/Misora-Editor/ac
 - Docs-only commits do not increment the internal code version (DEC-16).
 
 Historical issue and release detail is in [CHANGELOG.md](../../CHANGELOG.md) and [HISTORY_INDEX.md](../archive/HISTORY_INDEX.md). Load only the one relevant section.
+
+## Story CLI Track 2
+
+Added LipSyncOthers and movie subtitle selection and text processing. Windows Python 3.12 model round-trips used disposable copies of love_1812 and movies 900672401 and 513700401. CI and broader integration results are recorded in the delivery report.
