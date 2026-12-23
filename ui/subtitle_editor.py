@@ -812,6 +812,8 @@ class SubtitleWorkspaceController:
                 return None
             if s is not self.session:
                 return None
+            if not self.app._guard_save_plain_text_xu003(content, path):
+                return None
             write_script(path, content)
             precision = "exact timing" if ext == ".subtitle.json" else "10 ms" if ext in (".ass", ".ssa") else "1 ms"
             self.app.set_status(f"Exported {path.name}   ·   {len(s.doc.rows)} cues   ·   {precision}")

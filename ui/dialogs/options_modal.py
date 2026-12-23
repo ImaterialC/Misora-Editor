@@ -18,7 +18,7 @@ from core.ai_prompt_presets import (
     validate_quick_launch_url,
 )
 from core.font_manager import PRESET_GLOBAL, PRESET_JP
-from core.glossary_plugin import GlossaryConfig
+from core.glossary_v4.desktop import GlossaryConfig
 from core.logger import ALWAYS_ON_CATEGORY, LOG_LEVELS
 from core.mecab import (
     BACKEND_LABEL_TO_MODE,
@@ -164,7 +164,10 @@ def _committed_mecab_config(app: Any) -> MecabConfig:
 
 
 def _committed_glossary_config(app: Any) -> GlossaryConfig:
-    committed = getattr(app, "glossary_config", None) if app is not None else None
+    getter = getattr(app, "_get_glossary_config", None)
+    if callable(getter):
+        return getter()
+    committed = getattr(app, "glossary_config", None)
     return committed if isinstance(committed, GlossaryConfig) else GlossaryConfig()
 
 
@@ -2737,41 +2740,41 @@ class OptionsSettingsModal:
             self._sync_mecab_controls_state()
 
     def _build_glossary_section(self, body: tk.Frame) -> None:
-        """Build the Glossary v3 Plugin — Read-Only section inside MTL & XUAT (GLOSS-01)."""
+        """Build the Glossary v4 — Read-Only section inside MTL & XUAT."""
         app = self.app
         if app is None:
             return
         theme = app.theme
         committed = _committed_glossary_config(app)
 
-        frame = ttk.LabelFrame(body, text="Glossary v3 Plugin — Read-Only", padding=(8, 6))
+        frame = ttk.LabelFrame(body, text="Glossary v4 — Read-Only", padding=(8, 6))
         frame.pack(fill="x", pady=(6, 6))
 
         self._glossary_vars["enabled"] = tk.BooleanVar(master=self.window, value=bool(committed.enabled))
-        self._glossary_vars["glossary_path"] = tk.StringVar(master=self.window, value=str(committed.glossary_path))
+        self._glossary_vars["glossary_dir"] = tk.StringVar(master=self.window, value=str(committed.glossary_dir))
 
         cb_en = ttk.Checkbutton(
             frame,
-            text="Enable Canonical Glossary",
+            text="Enable Glossary v4",
             variable=self._glossary_vars["enabled"],
         )
         cb_en.pack(anchor="w", pady=(0, 4))
-        self._track_tooltip(cb_en, "Enable read-only Glossary v3 placeholder masking & XU003 save protection")
+        self._track_tooltip(cb_en, "Validate the local folder on save. Mask story prompts and block unresolved placeholders on save.")
 
         row_path = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
         row_path.pack(fill="x", pady=2)
         self._role(
-            tk.Label(row_path, text="glossary.json Path:", width=16, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+            tk.Label(row_path, text="Glossary folder", width=16, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
             "fg_text",
         ).pack(side="left")
-        ent_path = ttk.Entry(row_path, textvariable=self._glossary_vars["glossary_path"])
+        ent_path = ttk.Entry(row_path, textvariable=self._glossary_vars["glossary_dir"])
         ent_path.pack(side="left", fill="x", expand=True, padx=(0, 4))
-        self._track_tooltip(ent_path, "Local absolute non-reparse path to external glossary.json (schema v3)")
+        self._track_tooltip(ent_path, "Choose the local folder containing manifest.json and all nine v4 domains. Single JSON files are unsupported.")
         ttk.Button(
-            row_path, text="Browse...", style="Small.TButton", command=self._on_browse_glossary_json,
+            row_path, text="Browse...", style="Small.TButton", command=self._on_browse_glossary_dir,
         ).pack(side="left", padx=(0, 4))
         ttk.Button(
-            row_path, text="Clear", style="Small.TButton", command=lambda: self._glossary_vars["glossary_path"].set(""),
+            row_path, text="Clear", style="Small.TButton", command=lambda: self._glossary_vars["glossary_dir"].set(""),
         ).pack(side="left")
 
         row_act = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
@@ -2800,14 +2803,14 @@ class OptionsSettingsModal:
         self._glossary_status_label.pack(side="left", fill="x", expand=True)
         self.refresh_glossary_status()
 
-    def _on_browse_glossary_json(self) -> None:
+    def _on_browse_glossary_dir(self) -> None:
         if self._closing or self.window is None or not self._glossary_vars:
             return
         fd = resolve_legacy_symbol("filedialog", filedialog)
-        chosen = fd.askopenfilename(
+        chosen = fd.askdirectory(
             parent=self.window,
-            title="Select Canonical Glossary v3 JSON",
-            filetypes=[("JSON Files", "*.json"), ("All Files", "*.*")],
+            title="Select the Glossary v4 folder containing manifest.json",
+            mustexist=True,
         )
         try:
             if self.window.winfo_exists():
@@ -2815,7 +2818,7 @@ class OptionsSettingsModal:
         except Exception:
             pass
         if chosen:
-            self._glossary_vars["glossary_path"].set(str(chosen))
+            self._glossary_vars["glossary_dir"].set(str(chosen))
 
     def refresh_glossary_status(self) -> None:
         app = getattr(self, "app", None)
@@ -2827,6 +2830,8 @@ class OptionsSettingsModal:
         state_str = committed.runtime_state(load_status)
         last_err = str(getattr(app, "_glossary_last_error", "") or "")
         text = f"Status: {state_str}"
+        if committed.needs_directory:
+            text = "Off — previous path ignored. Choose the folder containing manifest.json."
         if state_str.endswith("(Unavailable)") and last_err:
             text += f" — {last_err}"
         role = "status_error" if load_status == "unavailable" and committed.is_armed else (
@@ -2844,9 +2849,9 @@ class OptionsSettingsModal:
         app = getattr(self, "app", None)
         if self._closing or app is None or not self._glossary_vars:
             return False
-        candidate = GlossaryConfig(
+        candidate = type(_committed_glossary_config(app))(
             enabled=bool(self._glossary_vars["enabled"].get()),
-            glossary_path=str(self._glossary_vars["glossary_path"].get() or "").strip(),
+            glossary_dir=str(self._glossary_vars["glossary_dir"].get() or "").strip(),
         )
         commit_fn = getattr(app, "_commit_glossary_config", None)
         if callable(commit_fn):
@@ -2856,7 +2861,7 @@ class OptionsSettingsModal:
         if not ok:
             committed = _committed_glossary_config(app)
             self._glossary_vars["enabled"].set(bool(committed.enabled))
-            self._glossary_vars["glossary_path"].set(str(committed.glossary_path))
+            self._glossary_vars["glossary_dir"].set(str(committed.glossary_dir))
             return False
         self.refresh_glossary_status()
         return True

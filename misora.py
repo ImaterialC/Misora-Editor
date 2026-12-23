@@ -147,38 +147,15 @@ try:
         is_continuation_record,
         scan_continuation_hazards,
     )
-    from misora.core.glossary_plugin import (
-        GlossaryConfig,
-        GlossaryEngine,
-        GlossaryError,
-        GlossarySessionStore,
-        ExportTarget,
-        LiveTargetSnapshot,
-        build_export_generation,
-        build_glossary_micro_prompt,
-        compute_source_signature,
-        compute_text_sha256,
-        format_xu003_summary,
-        has_glossary_envelope,
-        load_glossary_file,
-        parse_canonical_sparse_csif,
-        resolve_referent_evidence,
-        resolve_speaker_evidence,
-        scan_plain_text_xu003,
-        scan_story_doc_xu003,
-        scan_xuat_batch_targets_xu003,
-        scan_xu003_text,
+    from misora.core.glossary_v4.desktop import (
+        GlossaryConfig, GlossarySessionStore, ResponseVerificationResult,
+        has_glossary_envelope, load_directory, prepare_story_glossary_export,
         verify_and_restore_response,
     )
-    from misora.core.glossary_plugin.models import (
-        MAX_CANDIDATES_PER_OPERATION,
-        MAX_WORK_CHAR_INSPECTIONS,
-    )
-    from misora.core.story_glossary import (
-        MULTISEGMENT_POLICY_FLAT_FIRST,
-        build_live_target_snapshots,
-        prepare_story_glossary_export,
-        stage_glossary_candidates,
+    from misora.core.glossary_v4.desktop_story import (
+        MULTISEGMENT_POLICY_FLAT_FIRST, LiveTargetSnapshot, build_live_target_snapshots,
+        format_xu003_summary, scan_story_doc_xu003, scan_xuat_batch_targets_xu003,
+        scan_xu003_text, stage_glossary_candidates,
     )
     from misora.core.mtl_engine import _call_with_supported_kwargs
     from misora.core.mecab import MecabConfig, MecabRuntime
@@ -248,38 +225,15 @@ except ImportError:
         is_continuation_record,
         scan_continuation_hazards,
     )
-    from core.glossary_plugin import (
-        GlossaryConfig,
-        GlossaryEngine,
-        GlossaryError,
-        GlossarySessionStore,
-        ExportTarget,
-        LiveTargetSnapshot,
-        build_export_generation,
-        build_glossary_micro_prompt,
-        compute_source_signature,
-        compute_text_sha256,
-        format_xu003_summary,
-        has_glossary_envelope,
-        load_glossary_file,
-        parse_canonical_sparse_csif,
-        resolve_referent_evidence,
-        resolve_speaker_evidence,
-        scan_plain_text_xu003,
-        scan_story_doc_xu003,
-        scan_xuat_batch_targets_xu003,
-        scan_xu003_text,
+    from core.glossary_v4.desktop import (
+        GlossaryConfig, GlossarySessionStore, ResponseVerificationResult,
+        has_glossary_envelope, load_directory, prepare_story_glossary_export,
         verify_and_restore_response,
     )
-    from core.glossary_plugin.models import (
-        MAX_CANDIDATES_PER_OPERATION,
-        MAX_WORK_CHAR_INSPECTIONS,
-    )
-    from core.story_glossary import (
-        MULTISEGMENT_POLICY_FLAT_FIRST,
-        build_live_target_snapshots,
-        prepare_story_glossary_export,
-        stage_glossary_candidates,
+    from core.glossary_v4.desktop_story import (
+        MULTISEGMENT_POLICY_FLAT_FIRST, LiveTargetSnapshot, build_live_target_snapshots,
+        format_xu003_summary, scan_story_doc_xu003, scan_xuat_batch_targets_xu003,
+        scan_xu003_text, stage_glossary_candidates,
     )
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
@@ -1972,7 +1926,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     if mecab_config_override is not None
                     else (self.mecab_config.to_dict() if hasattr(self, "mecab_config") else MecabConfig().to_dict())
                 ),
-                # GLOSS-01 Canonical Glossary v3 configuration (strictly separate from MTL/MeCab/AI presets)
+                # Canonical Glossary v4 configuration (strictly separate from MTL/MeCab/AI presets)
                 "glossary": (
                     glossary_config_override.to_dict()
                     if glossary_config_override is not None
@@ -11227,6 +11181,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                                     modified = True
 
                             if modified:
+                                if not self._guard_save_story_xu003(doc, fpath):
+                                    raise ValueError("XU003 blocked bundle replacement.")
                                 bak_dir = self._get_backup_dir()
                                 orig_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="orig")
                                 shutil.copy2(fpath, orig_bak_path)
@@ -11258,6 +11214,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             new_txt, _ = self._apply_compiled_replacement(
                                 old_txt, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
                             )
+                            if not self._guard_save_plain_text_xu003(new_txt, fpath):
+                                raise ValueError("XU003 blocked text replacement.")
                             bak_dir = self._get_backup_dir()
                             bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="bak")
                             shutil.copy2(fpath, bak_path)
@@ -12128,6 +12086,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
             active_updated = False
             try:
+                # Check all outgoing snapshots before the first write. Never obstruct rollback.
+                if self._is_glossary_armed():
+                    for item in delta.per_file:
+                        target = Path(item[0])
+                        outgoing = item[1] if reverse else item[2]
+                        if len(item) >= 4 and item[3]:
+                            snapshot, env, _, _, _ = self._load_supported_bundle(Path(outgoing))
+                            try:
+                                if not self._guard_save_story_xu003(snapshot, target):
+                                    return False
+                            finally:
+                                dispose_unity_env(env)
+                        elif not self._guard_save_plain_text_xu003(outgoing, target):
+                            return False
                 for item in delta.per_file:
                     is_bundle = len(item) >= 4 and bool(item[3])
                     fpath_str = item[0]
@@ -13778,7 +13750,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         BatchTranslateDialog(self)
 
     # -------------------------------------------------------------------------
-    # GLOSS-01 Canonical Glossary v3 Host Integration (Default-OFF)
+    # Canonical Glossary v4 Host Integration (Default-OFF)
     # -------------------------------------------------------------------------
     def _new_doc_lifetime_id(self) -> str:
         seq = _safe_host_attr(self, "_doc_lifetime_seq", None)
@@ -13881,10 +13853,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return False
         prev = self._get_glossary_config()
         store = self._get_glossary_store()
-        disabling = prev.is_armed and not candidate.is_armed
-        path_changed = (prev.glossary_path.strip() != candidate.glossary_path.strip())
+        try:
+            candidate.validate()
+        except Exception as exc:
+            messagebox.showerror(
+                "Invalid Glossary v4 Directory",
+                f"Could not accept the selected folder.\n\n{exc}\n\nPrevious settings are unchanged.",
+                parent=parent or self,
+            )
+            return False
 
-        if (disabling or path_changed) and store is not None and store.has_outstanding_sessions():
+        if candidate != prev and store is not None and store.has_outstanding_sessions():
             ok_warn = messagebox.askyesno(
                 "Glossary Session Warning",
                 "Changing or disabling the Canonical Glossary will invalidate active glossary export sessions.\n\n"
@@ -13901,41 +13880,35 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return False
 
         self.glossary_config = candidate
-        if store is not None:
-            store.bump_configuration_epoch()
-            if disabling or path_changed or not candidate.is_armed:
-                store.clear_all()
-        if disabling or path_changed or not candidate.is_armed:
-            self._glossary_last_load_status = "unchecked"
-            self._glossary_last_error = ""
-        elif prev.is_armed != candidate.is_armed:
-            self._glossary_last_load_status = "unchecked"
-            self._glossary_last_error = ""
+        if store is not None and candidate != prev:
+            store.clear_all()
+        self._glossary_last_load_status = "ready" if candidate.is_armed else "unchecked"
+        self._glossary_last_error = ""
 
         self._refresh_glossary_ui_surfaces()
         state_lbl = candidate.runtime_state(_safe_host_attr(self, "_glossary_last_load_status", "unchecked"))
         show_toast_fn = _safe_host_attr(self, "show_toast", None)
         if callable(show_toast_fn):
-            show_toast_fn(f"Glossary v3: {state_lbl}")
+            show_toast_fn(f"Glossary v4: {state_lbl}")
         return True
 
     def _on_toggle_glossary_from_panel(self, desired_enabled: bool) -> bool:
         prev = self._get_glossary_config()
-        if desired_enabled and not prev.glossary_path.strip():
+        if desired_enabled and not prev.glossary_dir.strip():
             messagebox.showinfo(
-                "Glossary Path Required",
-                "Select an external glossary.json file in Options -> MTL & XUAT Settings before enabling.",
+                "Glossary v4 Folder Required",
+                "Select the folder containing manifest.json in Options → MTL & XUAT Settings first.",
                 parent=self,
             )
             self._refresh_glossary_ui_surfaces()
             return False
-        candidate = GlossaryConfig(enabled=bool(desired_enabled), glossary_path=prev.glossary_path)
+        candidate = GlossaryConfig(enabled=bool(desired_enabled), glossary_dir=prev.glossary_dir)
         return self._commit_glossary_config(candidate)
 
     def _guard_save_plain_text_xu003(self, content: str, file_path: Path) -> bool:
         if not self._is_glossary_armed():
             return True
-        findings = scan_plain_text_xu003(content or "")
+        findings = scan_xu003_text(content or "", location="Plain text")
         if not findings:
             return True
         summary = format_xu003_summary(findings)
@@ -14043,7 +14016,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             lbl_status.config(text=status_msg)
 
     def on_copy_ai_prompt(self) -> None:
-        """Export active story in CSIF format (or Glossary v3 masked sparse export when armed)."""
+        """Export active story in CSIF format (or Glossary v4 masked sparse export when armed)."""
         is_armed_fn = _safe_host_attr(self, "_is_glossary_armed", None)
         armed = bool(is_armed_fn()) if callable(is_armed_fn) else MisoraApp._is_glossary_armed(self)
         if not armed:
@@ -14100,12 +14073,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             store = GlossarySessionStore()
             self._glossary_store = store
 
+        if not isinstance(doc, StoryDocument):
+            messagebox.showwarning(
+                "Glossary v4", "Glossary export requires a story. Use ordinary copy for this format.", parent=self,
+            )
+            return
         cfg = self._get_glossary_config()
         try:
-            catalogue = load_glossary_file(
-                cfg.glossary_path,
-                cached_catalogue=store.last_catalogue,
-            )
+            catalogue = load_directory(cfg.glossary_dir)
         except Exception as exc:
             self._glossary_last_load_status = "unavailable"
             self._glossary_last_error = str(exc)
@@ -14113,13 +14088,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.logger.error("Glossary", f"External glossary unavailable: {exc}")
             messagebox.showerror(
                 "Glossary Unavailable",
-                f"Could not load external glossary.json:\n\n{exc}\n\n"
+                f"Could not load the v4 glossary folder:\n\n{exc}\n\n"
                 "Any existing active glossary session remains preserved.",
                 parent=self,
             )
             return
 
-        store.set_last_catalogue(catalogue)
         self._glossary_last_load_status = "ready"
         self._glossary_last_error = ""
         self._refresh_glossary_ui_surfaces()
@@ -14179,23 +14153,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 doc,
                 catalogue,
                 document_lifetime_id=doc_lifetime_id,
-                configuration_epoch=store.configuration_epoch,
+                store=store,
                 locked_indices=locked_indices,
-                allow_multisegment=True,
                 header_text=header_text,
             )
             gen = plan.generation
-            micro = plan.prompt_result
-            export_targets = gen.exported_targets
-            # Check aggregate session payload budget BEFORE clipboard publication
-            projected = store.total_retained_bytes(
-                replacing_doc_id=doc_lifetime_id,
-                candidate_generation=gen,
-            )
-            if projected > store._max_payload_bytes:
-                raise GlossaryError(
-                    f"Session payload budget exceeded ({projected} > {store._max_payload_bytes} bytes)."
-                )
+            previous_generation = store.get_generation(doc_lifetime_id)
         except Exception as exc:
             self.logger.error("Glossary", f"Glossary export aborted: {exc}")
             messagebox.showerror("Glossary Copy Failed", f"Cannot export Glossary prompt:\n\n{exc}", parent=self)
@@ -14226,21 +14189,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             and _safe_host_attr(self, "_active_doc_lifetime_id", "") == doc_lifetime_id
         )
         if reval_ok:
-            live_snaps = self._build_live_glossary_snapshots(doc)
-            for tgt in gen.exported_targets:
-                live = live_snaps.get(tgt.primary_record_uid)
-                if (
-                    live is None
-                    or live.sparse_address != tgt.sparse_address
-                    or live.is_locked
-                    or live.is_continuation
-                    or live.current_kind != tgt.kind
-                    or live.current_speaker != tgt.original_speaker
-                    or live.segment_signature != tgt.segment_signature
-                    or compute_text_sha256(live.current_clean_text) != tgt.source_sha256
-                ):
-                    reval_ok = False
-                    break
+            try:
+                reval_ok = (
+                    not _safe_host_attr(self, "_raw_edit_mode", False)
+                    and self._get_glossary_store() is store
+                    and store.get_generation(doc_lifetime_id) is previous_generation
+                    and gen.matches(self._build_live_glossary_snapshots(doc))
+                )
+            except Exception as exc:
+                self.logger.warning("Glossary", f"Could not revalidate clipboard export: {exc}")
+                reval_ok = False
         if not reval_ok:
             self.show_toast("Glossary Copy invalidated during clipboard publication; please retry.", is_error=True)
             set_status_fn = _safe_host_attr(self, "set_status", None)
@@ -14254,15 +14212,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             messagebox.showerror("Glossary Session Error", f"Could not publish glossary session:\n{exc}", parent=self)
             return
 
-        omitted_total = micro.omitted_hints + micro.omitted_voices + micro.omitted_cast
-        omit_note = f", omitted {omitted_total} optional item(s)" if omitted_total else ""
-        brief_note = f"voices={micro.included_voices}, cast={micro.included_cast}, hints={micro.included_hints}"
         ms_note = (
             f", {plan.multisegment_count} multi-seg ({MULTISEGMENT_POLICY_FLAT_FIRST}: text placed in first nonblank segment)"
             if plan.multisegment_count
             else ""
         )
-        msg = f"Copied Glossary prompt ({len(export_targets)} box(es), {brief_note}{ms_note}, {excluded_summary}{omit_note})"
+        msg = (
+            f"Copied Glossary v4 prompt ({len(gen.exported_targets)} boxes, "
+            f"{plan.diagnostics}{ms_note}). {excluded_summary}"
+        )
         self.show_toast(f"📋 {msg}")
         lbl_status = _safe_host_attr(self, "lbl_status", None)
         if lbl_status is not None:
@@ -14302,11 +14260,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         confirm: bool = True,
         auto_word_wrap: bool = False,
     ) -> bool:
-        """Validate, review, and atomically apply a Glossary v3 sparse response (DL-04/DL-07)."""
+        """Validate, review, and atomically apply a Glossary v4 sparse response (DL-04/DL-07)."""
         if not self._is_glossary_armed():
             messagebox.showwarning(
                 "Glossary Disabled",
-                "Enable Canonical Glossary v3 in Options -> MTL & XUAT Settings first.",
+                "Enable Canonical Glossary v4 in Options -> MTL & XUAT Settings first.",
                 parent=self,
             )
             return False
@@ -14337,7 +14295,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         store = self._get_glossary_store()
         lt_id = _safe_host_attr(self, "_active_doc_lifetime_id", "")
         gen = store.get_generation(lt_id) if (store is not None and lt_id) else None
-        config_epoch = store.configuration_epoch if store is not None else 0
+        doc = self.current_doc
 
         def _make_wrap_fn(enabled: bool):
             if not enabled:
@@ -14345,17 +14303,23 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             measure_fn, safe_w = self._get_word_wrap_params()
             return lambda txt: wrap_text(txt, measure_fn, safe_w, reflow_existing_breaks=False).wrapped_text
 
-        def _run_verify(wrap_enabled: bool):
-            snaps = self._build_live_glossary_snapshots(self.current_doc)
-            return verify_and_restore_response(
-                script_text,
-                generation=gen,
-                active_document_lifetime_id=lt_id,
-                active_configuration_epoch=config_epoch,
-                live_targets_by_uid=snaps,
-                live_box_count=len(self.current_doc.boxes),
-                wrap_fn=_make_wrap_fn(wrap_enabled),
-            )
+        def _run_verify(wrap_enabled: bool) -> ResponseVerificationResult:
+            if (gen is None or store is None or not self._is_glossary_armed()
+                    or self._get_glossary_store() is not store or store.get_generation(lt_id) is not gen
+                    or store.configuration_epoch != gen.configuration_epoch or self.current_doc is not doc
+                    or _safe_host_attr(self, "_active_doc_lifetime_id", "") != lt_id
+                    or _safe_host_attr(self, "_raw_edit_mode", False)):
+                return ResponseVerificationResult(hard_errors=(
+                    "No matching active glossary export. Finish raw edits and copy a fresh prompt.",
+                ))
+            try:
+                return verify_and_restore_response(
+                    script_text, generation=gen,
+                    live_targets_by_uid=self._build_live_glossary_snapshots(doc),
+                    wrap_fn=_make_wrap_fn(wrap_enabled),
+                )
+            except Exception as exc:
+                return ResponseVerificationResult(hard_errors=(f"Could not verify the live story: {exc}",))
 
         vres = _run_verify(bool(auto_word_wrap))
         if not vres.ok:
@@ -14398,12 +14362,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 vres = dlg.verification
                 auto_word_wrap = dlg.auto_word_wrap
 
-        # Step 12: Repeat live-state verification immediately before commit
-        store = self._get_glossary_store()
-        lt_id = _safe_host_attr(self, "_active_doc_lifetime_id", "")
-        gen = store.get_generation(lt_id) if (store is not None and lt_id) else None
-        config_epoch = store.configuration_epoch if store is not None else 0
+        # Never apply a different wrap or a replacement session after review.
+        reviewed = vres
         vres = _run_verify(bool(auto_word_wrap))
+        if vres.ok and vres.candidates != reviewed.candidates:
+            messagebox.showerror(
+                "Glossary Preview Changed", "The proposed text changed. Review the response again.", parent=self,
+            )
+            return False
         if not vres.ok:
             err_msg = "\n".join(vres.hard_errors[:12])
             messagebox.showerror("Glossary Response Rejected (Pre-Commit)", err_msg, parent=self)
@@ -14482,7 +14448,6 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 doc,
                 vres.changed_candidates,
                 locked_indices=locked_indices,
-                allow_multisegment=True,
                 after_target_hook=after_hook,
             )
 
@@ -14610,7 +14575,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if messagebox.askyesno.__module__ != "tkinter.messagebox" or _safe_host_attr(self, "_test_bypass_dialogs", False):
                     use_glossary = messagebox.askyesno(
                         "Glossary Session Active",
-                        f"An active Glossary v3 session exists, but {source_label} has no GLOSS-SESSION envelope.\n\n"
+                        f"An active Glossary v4 session exists, but {source_label} has no GLOSS-SESSION envelope.\n\n"
                         "Yes = Validate as Glossary Response\nNo = Paste as Ordinary Script",
                         parent=self,
                     )
@@ -15505,6 +15470,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._commit_widget_edit()
         try:
             csif_text = serialize(self.current_doc, scope="all", include_metadata="auto")
+            if not self._guard_save_plain_text_xu003(csif_text, target_path):
+                return None
             target_path.parent.mkdir(parents=True, exist_ok=True)
             write_atomic_encoded(target_path, csif_text, encoding="utf-8", newline="\n")
         except Exception as exc:

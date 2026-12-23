@@ -122,3 +122,7 @@ This section records the implementation currently present in the local dirty wor
 ### SUB-02 workspace
 
 Movie edits use per-document subtitle sessions and the shared undo journal. Text-by-order import preserves exact bundle times and skips locked cues. Track replacement requires unlocked timings and cues, and rejects count changes that would discard extra row fields. Preview binds to the active session and its unchanged content. Single-file drops bind to the movie at drop time. ASS/SSA strips overrides, skips comments and rejects vector drawings. SRT/VTT use milliseconds, ASS/SSA centiseconds, and subtitle JSON retains exact times. Bundle save retains SUB-01 verification and external-change handling.
+
+### Desktop Glossary v4
+
+Desktop defaults to disabled. Select the native v4 manifest directory in Options. Legacy glossary_path preferences are disarmed without loading the file. Copy creates a nonce-bound sparse CSIF session; paste verifies current source and restores placeholders before reviewed atomic apply. Changed boxes use dec17_flat_first. Unverified speaker labels do not enable speaker-specific guidance. Armed XU003 checks block affected persistence paths.
