@@ -4,6 +4,10 @@ import shutil
 import tempfile
 
 from .bundle_io import save_bundle_story
+from .lipsync_others import is_placeholder_lines, save_bundle_lipsync
+from .story_family import ADV, LIPSYNC, MOVIE, family_for
+from .subtitle_doc import capture_subtitle_snapshot
+from .subtitle_io import save_bundle_subtitle
 from .story_files import assert_no_reparse_in_path, ensure_safe_directory, publish_file_atomic
 from .story_packet import identity, opened
 from .story_worker import digest, read, save
@@ -39,12 +43,47 @@ def inject(doc, addresses, restored, wrap):
             args[field["arg"]] = "".join(parts)
 
 
-def rebuild(source, scratch, binding, addresses, restored, wrap):
+def patch_rows(loaded, family, addresses, restored):
+    doc = loaded.doc
+    snapshot = capture_subtitle_snapshot(doc) if family is MOVIE else None
+    for field in addresses:
+        index, = field["rows"]
+        if field["role"] != family.name or type(index) is not int or index < 0:
+            raise ValueError("invalid narrative address")
+        parts = field["parts"].copy()
+        for offset, key in field["ids"].items():
+            parts[int(offset)] = restored[key]
+        original, text = "".join(field["parts"]), "".join(parts)
+        if family is LIPSYNC:
+            record = doc.all_records[index]
+            if not record.is_translatable or record.lines != original or is_placeholder_lines(text):
+                raise ValueError(f"invalid LipSync edit at row {index}")
+            # Display conversion normalizes mixed separators. Retain the exact raw delimiters.
+            record.lines = text
+        else:
+            if doc.rows[index].text != original:
+                raise ValueError(f"subtitle source changed at row {index}")
+            doc.set_row_text(index, text)
+    if snapshot is not None:
+        # Group by original text even when translations of siblings differ.
+        return [dict(row=d.index, flags=d.flags, chars=doc.rows[d.index].char_count,
+                     cps=d.cps, duration=d.duration, repeat_group=d.repeat_siblings[0]
+                     if len(d.repeat_siblings) > 1 else None)
+                for d in doc.analyze_row_diagnostics(snapshot)]
+
+
+def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None):
     shutil.copyfile(source, scratch)
-    with opened(scratch) as loaded:
+    family = family_for(sid) if sid is not None else ADV
+    with opened(scratch, family, sid) as loaded:
         if any(binding[k] != v for k, v in identity(loaded).items()):
             raise ValueError("source or asset changed")
         doc = loaded.doc
+        if family is not ADV:
+            diagnostics = patch_rows(loaded, family, addresses, restored)
+            writer = save_bundle_lipsync if family is LIPSYNC else save_bundle_subtitle
+            writer(loaded.env, loaded.mb_obj, doc, scratch, expected_source_sha256=binding["sha"])
+            return diagnostics
         layout = [(b.kind, len(b.segs)) for b in doc.boxes]
         inject(doc, addresses, restored, wrap)
         binary = doc.to_binary()
@@ -57,12 +96,15 @@ def rebuild(source, scratch, binding, addresses, restored, wrap):
             raise ValueError("DEF-01 reopen mismatch")
 
 
-def install(sid, source, output, binding, addresses, restored, wrap, journal, occupied):
-    dest = output / f"storydata_{sid}.unity3d"
+def install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
+            *, report_movie=None):
+    dest = output / family_for(sid).filename(sid)
     ensure_safe_directory(output)
     with tempfile.TemporaryDirectory(dir=output, prefix=".stage-") as tmp:
         scratch = Path(tmp) / source.name
-        rebuild(source, scratch, binding, addresses, restored, wrap)
+        diagnostics = rebuild(source, scratch, binding, addresses, restored, wrap, sid=sid)
+        if report_movie is not None:
+            report_movie(diagnostics)
         if occupied() or digest(source.read_bytes()) != binding["sha"]:
             raise ValueError("installed elsewhere or source changed")
         receipt = {"sha": digest(scratch.read_bytes()), "file": dest.name, "state": "pending"}
@@ -75,7 +117,7 @@ def install(sid, source, output, binding, addresses, restored, wrap, journal, oc
 
 def undo(sid, output, journal):
     receipt = read(journal)
-    dest = assert_no_reparse_in_path(output / f"storydata_{sid}.unity3d", must_exist=False)
+    dest = assert_no_reparse_in_path(output / family_for(sid).filename(sid), must_exist=False)
     if receipt["state"] == "undone":
         return
     if (receipt["state"] != "installed" or receipt["file"] != dest.name

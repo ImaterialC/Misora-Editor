@@ -1,5 +1,6 @@
-"""Private ADV addresses and the native v4 worker boundary."""
+"""Private narrative addresses and the native v4 worker boundary."""
 from contextlib import contextmanager
+from types import SimpleNamespace
 import re
 import secrets
 
@@ -8,6 +9,10 @@ from .glossary_v4 import Assignment, state_digest
 from .glossary_v4.masking import PROTECTED_SPAN_RE
 from .story_ast import BREAK_RE
 from .story_bundle import open_bundle_story
+from .story_family import ADV, MOVIE, LIPSYNC
+from .lipsync_others import LipSyncOthersDocument, load_bundle_lipsync_with_fingerprint
+from .subtitle_doc import SubtitleDocument
+from .subtitle_io import open_bundle_subtitle
 from .story_worker import check_ruby, decode, digest, encode
 
 BREAK = re.compile(r"(\\n|" + BREAK_RE.pattern + ")")
@@ -15,9 +20,22 @@ META = {0: "title", 32: "subtitle", 1: "summary"}
 
 
 @contextmanager
-def opened(path):
-    loaded = open_bundle_story(path)
+def opened(path, family=ADV, sid=None):
+    if family is MOVIE:
+        loaded = open_bundle_subtitle(path)
+    elif family is LIPSYNC:
+        doc, env, obj, name, fp = load_bundle_lipsync_with_fingerprint(path, require_japanese=True)
+        loaded = SimpleNamespace(doc=doc, env=env, mb_obj=obj, asset_name=name,
+                                 asset_path_id=doc.meta.path_id, fingerprint=fp)
+    else:
+        loaded = open_bundle_story(path)
     try:
+        if family is not ADV:
+            meta = loaded.doc.meta
+            actual = (f"movie_{meta.movie_id}" if family is MOVIE
+                      else f"{meta.category}_{meta.asset_id}")
+            if actual != sid:
+                raise ValueError("bundle identity disagrees with manifest")
         yield loaded
     finally:
         dispose_unity_env(loaded.env)
@@ -85,6 +103,19 @@ def attribution(proof, glossary, resolution):
     return {"speaker": speaker, "unit": unit}
 
 
+def source_fields(doc):
+    """Keep original recordList indices, including gaps and repeated cues."""
+    if isinstance(doc, LipSyncOthersDocument):
+        for box in doc.boxes:
+            yield [box.record_index], None, None, 0, "lipsync", box.record.lines
+    elif isinstance(doc, SubtitleDocument):
+        for index, row in enumerate(doc.rows):
+            yield [index], None, None, 0, "movie", row.text
+    else:
+        for rows, arg, box, segment, role in fields(doc):
+            yield rows, arg, box, segment, role, doc.records[rows[0]].args[arg]
+
+
 def build(loaded, glossary, resolution, evidence=None):
     assignment = Assignment(glossary, resolution)
     binding = identity(loaded)
@@ -95,8 +126,7 @@ def build(loaded, glossary, resolution, evidence=None):
             raise ValueError("line evidence needs matching bundle sha and lines")
         proofs = evidence["lines"].copy()
     addresses = []
-    for rows, arg, box, segment, role in fields(loaded.doc):
-        raw = loaded.doc.records[rows[0]].args[arg]
+    for rows, arg, box, segment, role, raw in source_fields(loaded.doc):
         parts = BREAK.split(raw)
         if [m[0] for m in PROTECTED_SPAN_RE.finditer(raw)] != [
                 m[0] for part in parts for m in PROTECTED_SPAN_RE.finditer(part)]:
@@ -112,11 +142,11 @@ def build(loaded, glossary, resolution, evidence=None):
             line = secrets.token_hex(12)
             ids[str(offset)] = line
             options = {}
-            if role == "dialogue":
+            if role in ("dialogue", "lipsync", "movie"):
                 proof = proofs.pop(f"{rows[0]}.{offset // 2}", None)
                 options = attribution(proof, glossary, resolution)
                 decisions[line] = {"proof": proof, "decision": options}
-            context = "dialogue" if role in ("dialogue", "narration") else "ui"
+            context = "dialogue" if role in ("dialogue", "narration", "lipsync", "movie") else "ui"
             assignment.add(line, text, context=context, **options)
         if ids:
             addresses.append(dict(rows=rows, arg=arg, box=box, segment=segment,

@@ -24,6 +24,9 @@ from . import story_apply, story_worker as worker
 from .glossary_v4 import Assignment, load, units
 from .glossary_v4.worker import MAX_STATE
 from .story_packet import opened, build, sources
+from .story_family import ADV, MOVIE, LIPSYNC, FAMILIES
+from .bundle_io import BundleIOError
+from .lipsync_others import inspect_lipsync_bundle, INSPECT_TRANSLATABLE
 from .story_files import (
     StoryError,
     assert_no_reparse_in_path,
@@ -35,8 +38,7 @@ from .story_files import (
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _RESOURCES = "src/BepInEx/Translation/en/RedirectedResources"
-_ID = r"[0-9]{7}"
-_TARGET = re.compile(rf"storydata_({_ID})\.unity3d", re.I)
+
 _WEB_PREFIX = "Misora"
 _WEB_REPO_SLUG = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 _GITHUB_HTTPS_REMOTE = re.compile(
@@ -172,9 +174,9 @@ def _is_translation_root(candidate: Path) -> bool:
         return False
 
 
-def _is_cdn_root(candidate: Path) -> bool:
+def _is_cdn_root(candidate: Path, family=ADV) -> bool:
     try:
-        return (candidate / "manifests").is_dir() and (candidate / "a/storydata/assetbundle").is_dir()
+        return (candidate / "manifests").is_dir() and (candidate / "a" / family.group / "assetbundle").is_dir()
     except OSError:
         return False
 
@@ -312,7 +314,7 @@ class InstalledBundle:
     depth: int
     duplicates: tuple[str, ...] = ()
 
-def _latest_manifest(cdn: Path) -> Path:
+def _latest_manifest(cdn: Path, family=ADV) -> Path:
     root = cdn / "manifests"
     if not root.is_dir():
         raise ValueError(f"Manifest directory not found: {root}")
@@ -322,15 +324,15 @@ def _latest_manifest(cdn: Path) -> Path:
         reverse=True,
     )
     for version in versions:
-        candidate = version / "storydata2_assetmanifest"
+        candidate = version / family.manifest
         if candidate.is_file():
             try:
-                manifest_rows(candidate)
+                manifest_rows(candidate, family)
             except (ValueError, OSError) as exc:
                 print("Invalid manifest:", exc)
                 continue
             return candidate
-    raise ValueError(f"No numeric version with storydata2_assetmanifest under {root}")
+    raise ValueError(f"No numeric version with {family.manifest} under {root}")
 
 
 def _read(path: Path) -> str:
@@ -387,11 +389,12 @@ def _scan_redirected_resources(
     resources: Path,
     *,
     output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
+    family=ADV,
 ) -> tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]:
-    """Recursively index non-empty storydata_<7digit>.unity3d bundles under RedirectedResources/.
+    """Recursively index non-empty family bundles under RedirectedResources/.
 
     Follows PrincessRedirector 2.0.0 hygiene: skips dot-dirs, _disabled/_backup, symlinks/reparse
-    points, non-7-digit story bundles, and flags 0-byte bundles separately without treating them as
+    points, other families, and flags 0-byte bundles separately without treating them as
     valid installed translations.
     """
     clean_subdir = validate_output_subdir(output_subdir)
@@ -419,10 +422,9 @@ def _scan_redirected_resources(
         dir_parts = () if rel_dir == Path(".") else rel_dir.parts
 
         for fname in filenames:
-            match = _TARGET.fullmatch(fname)
-            if not match:
+            sid = family.key(fname.lower())
+            if not sid:
                 continue
-            sid = match[1]
             full_path = cur_dir / fname
             fst = os.lstat(full_path)
             if is_reparse_or_symlink(fst) or not stat.S_ISREG(fst.st_mode):
@@ -571,16 +573,20 @@ If blocked, report the filename separately. Continue with independent files.
 """
 
 
-def manifest_rows(path):
+def manifest_rows(path, family=ADV):
     rows = {}
+    saw_lipsync = False
     for line in _read(path).splitlines():
         fields = line.split(",")
-        m = re.fullmatch(r"a/storydata_([0-9]{7})\.unity3d", fields[0])
-        if m:
-            if len(fields) < 2 or not re.fullmatch("[0-9a-fA-F]{32}", fields[1]) or m[1] in rows:
-                raise ValueError(f"invalid manifest entry {m[1]}")
-            rows[m[1]] = fields[1].lower()
-    if not rows:
+        sid = family.key(fields[0][2:]) if fields[0].startswith("a/") else None
+        if not sid and family is LIPSYNC:
+            if re.fullmatch(r"a/lipsyncothers_lipsync_[a-z0-9]+_[0-9]+\.unity3d", fields[0]):
+                saw_lipsync = True
+        if sid:
+            if len(fields) < 2 or not re.fullmatch("[0-9a-fA-F]{32}", fields[1]) or sid in rows:
+                raise ValueError(f"invalid manifest entry {sid}")
+            rows[sid] = fields[1].lower()
+    if not rows and not saw_lipsync:
         raise ValueError(f"empty story manifest {path}")
     return rows
 
@@ -602,12 +608,22 @@ def checked(path):
     return assert_no_reparse_in_path(path, must_exist=False)
 
 
+def read_record(root, run, resources):
+    if not RUN.fullmatch(run):
+        raise ValueError(LEGACY)
+    record = worker.read(checked(root / ".local" / (run + ".json")))
+    if record.get("run") != run or record.get("root") != str(resources.resolve()):
+        raise ValueError("run binding mismatch")
+    return record
+
+
 class Library:
-    def __init__(self, paths, word_wrap):
+    def __init__(self, paths, word_wrap, family=ADV):
         self.paths = paths
         self.wrap = word_wrap
         self.root = paths.work_dir.absolute()
-        self.sources = paths.cdn_root / "a/storydata/assetbundle"
+        self.family = family
+        self.sources = paths.cdn_root / "a" / family.group / "assetbundle"
         self.resources = paths.translation_root / _RESOURCES
         self.output = self.resources / DEFAULT_OUTPUT_SUBDIR
         self.glossary_path = paths.translation_root / "docs/glossary"
@@ -619,23 +635,25 @@ class Library:
             raise ValueError("invalid work_dir")
         self.state = checked(self.root / ".local")
         self.jobs = checked(self.root / "jobs")
+        inventory = "inventory.json" if family is ADV else f"inventory-{family.name}.json"
+        self.inventory = checked(self.state / inventory)
+        self.skipped = {}
 
     def source(self, sid):
-        return checked(self.sources / (sid + ".unity3d"))
+        for name in self.family.source_names(sid):
+            path = checked(self.sources / name)
+            if path.is_file():
+                return path
+        return path
 
     def read_run(self, run):
-        if not RUN.fullmatch(run):
-            raise ValueError(LEGACY)
-        record = worker.read(checked(self.state / (run + ".json")))
-        if record.get("run") != run or record.get("root") != str(self.resources.resolve()):
-            raise ValueError("run binding mismatch")
-        return record
+        return read_record(self.root, run, self.resources)
 
-    def scan(self):
-        path = self.paths.manifest or _latest_manifest(self.paths.cdn_root)
-        self.manifest = manifest_rows(path)
-        self.installed, self.empty = _scan_redirected_resources(self.resources)
-        snapshot = checked(self.state / "inventory.json")
+    def scan(self, *, inspect_ids=None):
+        path = self.paths.manifest or _latest_manifest(self.paths.cdn_root, self.family)
+        self.manifest = manifest_rows(path, self.family)
+        self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
+        snapshot = self.inventory
         if snapshot.exists():
             old = worker.read(snapshot)
             if old["cdn"] != str(self.sources.resolve()):
@@ -647,7 +665,7 @@ class Library:
                                 and int(p.name) < int(path.parent.name)), key=lambda p: int(p.name), reverse=True)
                 for version in older:
                     try:
-                        previous = manifest_rows(version / "storydata2_assetmanifest")
+                        previous = manifest_rows(version / self.family.manifest, self.family)
                         break
                     except (ValueError, OSError):
                         continue
@@ -661,13 +679,15 @@ class Library:
             if not RUN.fullmatch(f.stem):
                 continue
             record = self.read_run(f.stem)
+            if record.get("family", "adv") != self.family.name:
+                continue
             self.runs[f.stem] = record
             if record.get("version") != 4:
                 print(f.stem, LEGACY)
                 continue
             statuses = Counter()
             for sid in record["bindings"]:
-                if not re.fullmatch(_ID, sid):
+                if not re.fullmatch(self.family.pattern, sid):
                     raise ValueError("invalid run ID")
                 binding = record["bindings"][sid]
                 result = self.result(f.stem, sid) if binding and "hold" not in binding else None
@@ -693,13 +713,24 @@ class Library:
                     self.busy[sid] = status
             print(f.stem, dict(statuses))
         self.new -= self.installed.keys() | self.busy.keys()
-        self.available = {p.stem for p in self.sources.glob("*.unity3d") if re.fullmatch(_ID, p.stem)}
-        self.old = {p.name for p in self.root.iterdir() if re.fullmatch(_ID, p.name) and p.is_dir()}
+        names = {p.name for p in self.sources.glob("*.unity3d")}
+        self.available = {sid for sid in self.manifest
+                          if any(name in names for name in self.family.source_names(sid))}
+        if self.family is LIPSYNC:
+            targets = self.available if inspect_ids is None else self.available.intersection(inspect_ids)
+            for sid in sorted(targets - self.installed.keys() - self.empty.keys() - self.busy.keys()):
+                inspection = inspect_lipsync_bundle(self.source(sid), require_japanese=True)
+                if inspection.status != INSPECT_TRANSLATABLE:
+                    self.skipped[sid] = "skip/" + inspection.status
+                    if inspection.message:
+                        print(sid, inspection.message)
+        self.old = {p.name for p in self.root.iterdir()
+                    if re.fullmatch(self.family.pattern, p.name) and p.is_dir()}
         if self.old:
             print("Legacy jobs retained:", len(self.old))
 
     def snapshot(self):
-        worker.save(self.state / "inventory.json", {"cdn": str(self.sources.resolve()),
+        worker.save(self.inventory, {"cdn": str(self.sources.resolve()),
                     "entries": self.manifest, "new": sorted(self.new), "changed": sorted(self.changed)})
 
     def status(self, sid):
@@ -712,6 +743,8 @@ class Library:
             return self.busy[sid]
         if sid not in self.manifest:
             return "not listed"
+        if sid in self.skipped:
+            return self.skipped[sid]
         if sid not in self.available:
             return "downloading"
         if sid in self.changed:
@@ -721,9 +754,10 @@ class Library:
     def show(self, arc=None):
         groups = {}
         for sid in sorted(self.manifest.keys() | self.installed.keys() | self.empty.keys() | self.busy.keys()):
-            if arc and not sid.startswith(arc):
+            if arc and not sid.removeprefix("movie_").startswith(arc) and not sid.startswith(arc):
                 continue
-            groups.setdefault((sid[:4], self.status(sid)), []).append(sid)
+            group = sid.split("_")[0] if self.family is LIPSYNC else sid.removeprefix("movie_")[:4]
+            groups.setdefault((group, self.status(sid)), []).append(sid)
         print(dict(sum_counts(groups)))
         if arc is not None:
             for key, ids in groups.items():
@@ -744,8 +778,11 @@ class Library:
     def create(self, ids):
         chosen = []
         for sid in sorted(set(ids) if ids else self.new):
-            if not re.fullmatch(_ID, sid):
-                raise ValueError("expected seven-digit ID: " + sid)
+            if not re.fullmatch(self.family.pattern, sid):
+                if self.family is LIPSYNC and re.fullmatch(r"[a-z0-9]+_[0-9]+", sid):
+                    print(sid, "skip/dummy_category")
+                    continue
+                raise ValueError(f"invalid {self.family.name} ID: {sid}")
             status = self.status(sid)
             if status == "new" or (ids and status in ("backlog", "changed")):
                 chosen.append(sid)
@@ -756,7 +793,7 @@ class Library:
             return
         run = time.strftime("%Y%m%d-") + secrets.token_hex(5)
         ensure_safe_directory(self.state / run)
-        record = {"version": 4, "run": run, "root": str(self.resources.resolve()),
+        record = {"version": 4, "family": self.family.name, "run": run, "root": str(self.resources.resolve()),
                   "active": True, "phase": "queued", "bindings": dict.fromkeys(chosen),
                   "manifest": {sid: self.manifest[sid] for sid in chosen}}
         self.persist(record)
@@ -796,9 +833,11 @@ class Library:
                 if self.manifest.get(sid) != record["manifest"][sid]:
                     raise ValueError(f"{sid}: manifest changed before dispatch")
                 try:
-                    with opened(self.source(sid)) as loaded:
+                    source = self.source(sid)
+                    handle = opened(source) if self.family is ADV else opened(source, self.family, sid)
+                    with handle as loaded:
                         binding, fields, state, packet = build(loaded, glossary, resolution, evidence.get(sid))
-                except (ValueError, StoryError, OSError) as exc:
+                except (ValueError, StoryError, OSError, BundleIOError) as exc:
                     print(sid, "extraction hold", exc)
                     bindings[sid] = {"hold": str(exc)}
                     continue
@@ -877,7 +916,7 @@ class Library:
     def apply(self, run):
         glossary = self.prepare(run)
         record = self.runs[run]
-        wrap = story_apply.wrapper(self.wrap)
+        wrap = story_apply.wrapper(self.wrap and self.family is ADV)
         counts = Counter()
         for sid, binding in record["bindings"].items():
             if sid in self.installed:
@@ -902,14 +941,23 @@ class Library:
                     raise ValueError("CDN manifest changed")
                 if any(report.values()):
                     print(sid, "review", report)
-                worker.save(checked(self.jobs / run / f"{sid}.review.json"), report)
+                review_path = checked(self.jobs / run / f"{sid}.review.json")
+
+                def report_movie(cues):
+                    worker.save(review_path, report | {"cues": cues})
+                    flags = Counter(flag for cue in cues for flag in cue["flags"])
+                    print(sid, "subtitle review", dict(flags), review_path)
+
+                if self.family is not MOVIE:
+                    worker.save(review_path, report)
 
                 def occupied():
-                    installed, empty = _scan_redirected_resources(self.resources)
+                    installed, empty = _scan_redirected_resources(self.resources, family=self.family)
                     return sid in installed or sid in empty
 
                 story_apply.install(sid, self.source(sid), self.output, binding, fields,
-                                    restored, wrap, self.receipt(run, sid), occupied)
+                                    restored, wrap, self.receipt(run, sid), occupied,
+                                    **({"report_movie": report_movie} if self.family is MOVIE else {}))
                 counts["installed"] += 1
             except Exception as exc:
                 counts["failed"] += 1
@@ -955,6 +1003,9 @@ class Library:
         if not files:
             return self.apply(run)
         prompt = PROMPT
+        if self.family is MOVIE:
+            prompt += ("Movie subtitles. Keep cues concise. Preserve repeated lines and vocalizations. "
+                       "Do not infer speakers. Keep suitable English or punctuation unchanged.\n")
         if via == "agent":
             dest = self.exchange(run)
             ensure_safe_directory(dest / "results")
@@ -1055,7 +1106,7 @@ class Library:
         if action != "undo":
             self.current(run)
         ids = record["bindings"]
-        if any(not re.fullmatch(_ID, sid) for sid in ids):
+        if any(not re.fullmatch(self.family.pattern, sid) for sid in ids):
             raise ValueError("invalid receipt address")
         print(action, run, len(ids), "episodes", ", ".join(ids))
         if not yes and input("Confirm [y/N] ").lower() != "y":
@@ -1101,8 +1152,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Misora Story CLI v4")
     parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
                                                        "collect", "cancel", "clear", "config"])
-    parser.add_argument("--ids", help="comma-separated seven-digit story IDs")
-    parser.add_argument("--arc", help="status by four-digit prefix or all")
+    parser.add_argument("--type", choices=FAMILIES, help="default adv, inferred for existing runs")
+    parser.add_argument("--ids", help="comma-separated IDs, e.g. 1001001, love_1812 or movie_900672401")
+    parser.add_argument("--arc", help="status by ID prefix, LipSync category or all")
     parser.add_argument("--via", choices=["agent", "web", "zip"])
     parser.add_argument("--run")
     parser.add_argument("--no-db", action="store_true", help="skip unit attribution on first dispatch")
@@ -1125,7 +1177,20 @@ def main(argv=None):
     raw = load_misora_config(cfg)
     saved = normalize_workflow_config(raw.get("story_workflow"))
     paths, _ = resolve_workflow_paths(saved, cli=overrides, raw_config=raw, repo_root=_REPO_ROOT)
-    for key, valid in (("cdn_root", _is_cdn_root), ("translation_root", _is_translation_root)):
+    family = FAMILIES[args.type or "adv"]
+    if args.run and args.action != "new" and paths.translation_root:
+        previous = read_record(paths.work_dir, args.run, paths.translation_root / _RESOURCES)
+        saved_family = previous.get("family", "adv")
+        if args.action not in ("undo", "status") and previous.get("version") != 4:
+            raise ValueError(LEGACY)
+        if saved_family not in FAMILIES or (args.type and args.type != saved_family):
+            raise ValueError("run family mismatch")
+        family = FAMILIES[saved_family]
+
+    def valid_cdn(path):
+        return _is_cdn_root(path, family)
+
+    for key, valid in (("cdn_root", valid_cdn), ("translation_root", _is_translation_root)):
         path = getattr(paths, key)
         if not path or not valid(path):
             if args.action:
@@ -1136,17 +1201,17 @@ def main(argv=None):
             saved = save_workflow_config(cfg, {key: str(value)})
             overrides[key] = str(value)
     paths, _ = resolve_workflow_paths(saved, cli=overrides, raw_config=raw, repo_root=_REPO_ROOT)
-    lib = Library(paths, args.word_wrap == "on" if args.word_wrap else saved.get("word_wrap", False))
-    if args.run and args.action not in ("undo", "status"):
-        previous = lib.read_run(args.run)
-        if previous.get("version") != 4:
-            raise ValueError(LEGACY)
+    lib = Library(paths, args.word_wrap == "on" if args.word_wrap else saved.get("word_wrap", False),
+                  family)
     ensure_safe_directory(lib.state)
     with lock(lib.state):
         if args.action == "undo" and args.run:
             lib.runs = {args.run: lib.read_run(args.run)}
             return lib.remove(args.run, "undo", args.yes)
-        lib.scan()
+        # Only discovery needs the JP census. Replay uses bound private state.
+        ids = re.split(r"[,\s]+", args.ids.strip()) if args.ids else None
+        inspect_ids = ids if args.action == "new" else None
+        lib.scan(inspect_ids=inspect_ids if args.action in (None, "status", "new") else ())
         lib.show("" if args.arc == "all" else args.arc)
         action = args.action
         if not action:
@@ -1158,7 +1223,8 @@ def main(argv=None):
                 lib.show(input("Arc prefix (blank for all) > ").strip())
                 return 0
             if action == "new":
-                args.ids = input("Enter = all new | Advanced: IDs separated by commas > ").strip()
+                raw_ids = input("Enter = all new | Advanced: IDs separated by commas > ").strip()
+                ids = re.split(r"[,\s]+", raw_ids) if raw_ids else None
             if action == "apply":
                 action = choose("Install", {"Local results": "apply", "Returned ZIP": "zip", "Web": "collect"})
                 if action == "zip":
@@ -1169,7 +1235,7 @@ def main(argv=None):
         if action in ("status", "exit"):
             return 0
         if action == "new":
-            run = lib.create(re.split(r"[,\s]+", args.ids.strip()) if args.ids else None)
+            run = lib.create(ids)
             if not run:
                 return 0
         else:

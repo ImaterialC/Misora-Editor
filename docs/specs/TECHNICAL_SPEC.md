@@ -126,3 +126,14 @@ Movie edits use per-document subtitle sessions and the shared undo journal. Text
 ### Desktop Glossary v4
 
 Desktop defaults to disabled. Select the native v4 manifest directory in Options. Legacy glossary_path preferences are disarmed without loading the file. Copy creates a nonce-bound sparse CSIF session; paste verifies current source and restores placeholders before reviewed atomic apply. Changed boxes use dec17_flat_first. Unverified speaker labels do not enable speaker-specific guidance. Armed XU003 checks block affected persistence paths.
+
+## Story CLI narrative families
+
+ADV remains the default. Select `--type lipsync` or `--type movie` for a separate run.
+Use `--ids love_1812` or `--ids movie_900672401` for explicit selection.
+LipSync extraction uses Japanese-bearing enabled rows in love, shiori and gacha.
+Movie extraction retains cue order and repetitions. Apply edits text only and writes cue
+length, CPS and timing diagnostics to the private review file. Both families use the
+existing v4 packet and local replay workflow. Runs retain their family for subsequent
+commands. Outputs use the full manifest filename under `RedirectedResources/Auto/Misora/`.
+Word wrapping applies to ADV only.
