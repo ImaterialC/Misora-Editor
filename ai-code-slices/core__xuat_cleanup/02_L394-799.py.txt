@@ -1,0 +1,406 @@
+def _build_protected_actor_sets(
+    xuat_index: XuatIndex,
+    doc: Any,
+    protected_actors: Iterable[str] = (),
+) -> Tuple[Set[str], Set[str]]:
+    """Build deterministic protected Actor normalized key & value sets BEFORE Pass 1 (U-11).
+
+    Sources:
+      1. Document box speakers (box.speaker & game_to_xuat(box.speaker)).
+      2. Caller-provided actor names / immutable JP speaker keys (protected_actors).
+      3. Forward XUAT index matches for known actor keys + conservative reverse fallback
+         (xuat_index.lookup_by_value) so JP actor keys remain protected even after
+         box.speaker was already translated in-session.
+    """
+    raw_actor_strings: Set[str] = set()
+    if doc and getattr(doc, "boxes", None):
+        for box in doc.boxes:
+            sp = getattr(box, "speaker", "") or ""
+            if sp:
+                raw_actor_strings.add(sp)
+                gx = game_to_xuat(sp)
+                if gx:
+                    raw_actor_strings.add(gx)
+    for extra_sp in protected_actors or ():
+        if extra_sp:
+            s = str(extra_sp)
+            raw_actor_strings.add(s)
+            gx = game_to_xuat(s)
+            if gx:
+                raw_actor_strings.add(gx)
+
+    protected_keys: Set[str] = set()
+    protected_values: Set[str] = set()
+    for s in raw_actor_strings:
+        protected_values.add(s)
+        nk = normalize_xuat_key(s, strip_ngui=True)
+        if nk:
+            protected_keys.add(nk)
+        for cand in xuat_index.lookup_all_by_norm_key(s):
+            if cand.value:
+                protected_values.add(cand.value)
+        for rev_entry in xuat_index.lookup_by_value(s):
+            rev_nk = normalize_xuat_key(rev_entry.raw_key, strip_ngui=True)
+            if rev_nk:
+                protected_keys.add(rev_nk)
+
+    return protected_keys, protected_values
+
+
+def classify_cleanup_candidates(
+    xuat_index: XuatIndex,
+    doc: Any,
+    applied_records: Sequence[AppliedXuatRecord] = (),
+    duplicate_scope: str = "selected_only",
+    protected_actors: Iterable[str] = (),
+    cancel_event: Optional[threading.Event] = None,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
+) -> CleanupAnalysis:
+    """Classify XUAT dictionary entries conservatively into 3+1 auditable tiers.
+
+    U-11: Global Actor/Speaker dictionary entries are COMPLETELY EXCLUDED (0 rows)
+    across Pass 1 (Applied), Pass 2 (Duplicate), and Pass 3 (Right-Side Matching).
+
+    Tiers:
+      - applied: exact (file_path, line_number) confirmed applied in Import from XUAT.
+      - duplicate: extra occurrences sharing exact normalize_xuat_key() (never substring).
+      - already_translated_unique: asset dialogue / title / subtitle / summary text matches unescaped
+        right-side value mapping to strictly 1 unique key across xuat_index AND >= 6 non-space chars.
+      - uncertain: short (<6 non-space chars) or multi-key ambiguous; always default selected=False.
+    """
+    protected_actor_keys, protected_actor_values = _build_protected_actor_sets(
+        xuat_index,
+        doc,
+        protected_actors=protected_actors,
+    )
+
+    def _is_protected_actor_entry(entry: XuatEntry, norm_key: str) -> bool:
+        if norm_key and norm_key in protected_actor_keys:
+            return True
+        if entry.value in protected_actor_values:
+            return True
+        return False
+
+    applied_loc_map: Dict[Tuple[str, int], AppliedXuatRecord] = {}
+    applied_norm_keys: Set[str] = set()
+    for rec in applied_records or ():
+        rec_nk = normalize_xuat_key(rec.raw_key, strip_ngui=True)
+        if (rec_nk and rec_nk in protected_actor_keys) or (rec.value in protected_actor_values):
+            continue
+        loc = (_norm_path_key(rec.file_path), int(rec.line_number))
+        applied_loc_map[loc] = rec
+        if rec_nk:
+            applied_norm_keys.add(rec_nk)
+
+    dialogue_val_to_boxes: Dict[str, List[int]] = {}
+    meta_val_to_labels: Dict[str, List[str]] = {}
+    if doc and getattr(doc, "boxes", None):
+        for b_idx, box in enumerate(doc.boxes):
+            for val in (getattr(box, "clean_text", ""), getattr(box, "text", "")):
+                if val:
+                    lst = dialogue_val_to_boxes.setdefault(val, [])
+                    if b_idx not in lst:
+                        lst.append(b_idx)
+    if doc and callable(getattr(doc, "get_metadata", None)):
+        try:
+            meta = doc.get_metadata() or {}
+        except Exception:
+            meta = {}
+        for field_key, field_lbl in (
+            ("title", "Box #0 (Title)"),
+            ("subtitle", "Box #0 (Subtitle)"),
+            ("summary", "Box #0 (Synopsis)"),
+        ):
+            mval = meta.get(field_key, "") or ""
+            if mval:
+                lbls = meta_val_to_labels.setdefault(mval, [])
+                if field_lbl not in lbls:
+                    lbls.append(field_lbl)
+
+    entries = getattr(xuat_index, "entries", ())
+    total_steps = max(1, len(entries) * 3)
+    processed_steps = 0
+
+    def _tick(step_idx: int) -> bool:
+        nonlocal processed_steps
+        processed_steps += 1
+        if cancel_event is not None and cancel_event.is_set():
+            return True
+        if progress_cb is not None and (step_idx == 0 or (processed_steps % 100 == 0)):
+            try:
+                progress_cb(processed_steps, total_steps)
+            except Exception:
+                pass
+        return False
+
+    candidates: List[CleanupCandidate] = []
+    classified_locs: Set[Tuple[str, int]] = set()
+    unique_primary_keys: Set[str] = set()
+
+    # Pass 1: Applied entries (exact file_path + line_number)
+    for i, entry in enumerate(entries):
+        if _tick(i):
+            break
+        nk = normalize_xuat_key(entry.raw_key, strip_ngui=True)
+        if _is_protected_actor_entry(entry, nk):
+            continue
+        loc = (_norm_path_key(entry.file_path), int(entry.line_number))
+        if loc in applied_loc_map:
+            rec = applied_loc_map[loc]
+            box_tup = (rec.box_index,) if rec.box_index >= 0 else ()
+            reason = f"Applied to Box #{rec.box_index + 1}" if rec.box_index >= 0 else "Confirmed applied in import"
+            candidates.append(
+                CleanupCandidate(
+                    file_path=entry.file_path,
+                    rel_path=entry.rel_path,
+                    line_number=entry.line_number,
+                    raw_key=entry.raw_key,
+                    raw_value=entry.raw_value,
+                    value=entry.value,
+                    tier="applied",
+                    selected=True,
+                    reason=reason,
+                    norm_key=nk,
+                    matched_box_indices=box_tup,
+                )
+            )
+            classified_locs.add(loc)
+
+    # Pass 2: Duplicate key occurrences of applied keys (exact normalized key, no substring)
+    dup_selected = (duplicate_scope == "all_duplicates")
+    if cancel_event is None or not cancel_event.is_set():
+        for i, entry in enumerate(entries):
+            if _tick(i):
+                break
+            loc = (_norm_path_key(entry.file_path), int(entry.line_number))
+            if loc in classified_locs:
+                continue
+            nk = normalize_xuat_key(entry.raw_key, strip_ngui=True)
+            if _is_protected_actor_entry(entry, nk):
+                continue
+            if nk and nk in applied_norm_keys:
+                candidates.append(
+                    CleanupCandidate(
+                        file_path=entry.file_path,
+                        rel_path=entry.rel_path,
+                        line_number=entry.line_number,
+                        raw_key=entry.raw_key,
+                        raw_value=entry.raw_value,
+                        value=entry.value,
+                        tier="duplicate",
+                        selected=dup_selected,
+                        reason="Duplicate key occurrence of applied entry",
+                        norm_key=nk,
+                    )
+                )
+                classified_locs.add(loc)
+
+    # Pass 3: Conservative right-side matches (dialogue / title / subtitle / summary; zero speaker rows)
+    if cancel_event is None or not cancel_event.is_set():
+        for i, entry in enumerate(entries):
+            if _tick(i):
+                break
+            loc = (_norm_path_key(entry.file_path), int(entry.line_number))
+            if loc in classified_locs:
+                continue
+            nk = normalize_xuat_key(entry.raw_key, strip_ngui=True)
+            if _is_protected_actor_entry(entry, nk):
+                continue
+            if nk and nk in unique_primary_keys:
+                candidates.append(
+                    CleanupCandidate(
+                        file_path=entry.file_path,
+                        rel_path=entry.rel_path,
+                        line_number=entry.line_number,
+                        raw_key=entry.raw_key,
+                        raw_value=entry.raw_value,
+                        value=entry.value,
+                        tier="duplicate",
+                        selected=dup_selected,
+                        reason="Duplicate key occurrence of already-translated entry",
+                        norm_key=nk,
+                    )
+                )
+                classified_locs.add(loc)
+                continue
+
+            has_dlg = entry.value in dialogue_val_to_boxes
+            has_meta = entry.value in meta_val_to_labels
+            if has_dlg or has_meta:
+                matched_boxes = tuple(dialogue_val_to_boxes.get(entry.value, ()))
+                all_for_val = xuat_index.lookup_by_value(entry.value)
+                unique_keys = {
+                    normalize_xuat_key(e.raw_key, strip_ngui=True)
+                    for e in all_for_val
+                    if normalize_xuat_key(e.raw_key, strip_ngui=True)
+                }
+                ns_len = _non_space_len(entry.value)
+                if len(unique_keys) == 1 and ns_len >= MIN_UNIQUE_RIGHT_SIDE_CHARS:
+                    if nk:
+                        unique_primary_keys.add(nk)
+                    if matched_boxes:
+                        box_label = ", ".join(f"#{b + 1}" for b in matched_boxes[:3])
+                        if len(matched_boxes) > 3:
+                            box_label += f" (+{len(matched_boxes) - 3})"
+                        reason_txt = f"Unique right-side match in Box {box_label}"
+                    else:
+                        meta_lbls = meta_val_to_labels.get(entry.value, [])
+                        reason_txt = f"Unique right-side match in {', '.join(meta_lbls)}"
+                    candidates.append(
+                        CleanupCandidate(
+                            file_path=entry.file_path,
+                            rel_path=entry.rel_path,
+                            line_number=entry.line_number,
+                            raw_key=entry.raw_key,
+                            raw_value=entry.raw_value,
+                            value=entry.value,
+                            tier="already_translated_unique",
+                            selected=True,
+                            reason=reason_txt,
+                            norm_key=nk,
+                            matched_box_indices=matched_boxes,
+                        )
+                    )
+                else:
+                    reasons = []
+                    if len(unique_keys) > 1:
+                        reasons.append(f"mapped by {len(unique_keys)} keys")
+                    if ns_len < MIN_UNIQUE_RIGHT_SIDE_CHARS:
+                        reasons.append(f"short ({ns_len} < {MIN_UNIQUE_RIGHT_SIDE_CHARS} chars)")
+                    candidates.append(
+                        CleanupCandidate(
+                            file_path=entry.file_path,
+                            rel_path=entry.rel_path,
+                            line_number=entry.line_number,
+                            raw_key=entry.raw_key,
+                            raw_value=entry.raw_value,
+                            value=entry.value,
+                            tier="uncertain",
+                            selected=False,
+                            reason=f"Uncertain ({'; '.join(reasons) or 'ambiguous'})",
+                            norm_key=nk,
+                            matched_box_indices=matched_boxes,
+                        )
+                    )
+                classified_locs.add(loc)
+
+    if progress_cb is not None and (cancel_event is None or not cancel_event.is_set()):
+        try:
+            progress_cb(total_steps, total_steps)
+        except Exception:
+            pass
+
+    counts = {
+        "applied": sum(1 for c in candidates if c.tier == "applied"),
+        "duplicate": sum(1 for c in candidates if c.tier == "duplicate"),
+        "already_translated_unique": sum(1 for c in candidates if c.tier == "already_translated_unique"),
+        "uncertain": sum(1 for c in candidates if c.tier == "uncertain"),
+    }
+    fingerprints = dict(getattr(xuat_index, "file_fingerprints", {}) or {})
+    if not fingerprints:
+        fingerprints = capture_source_fingerprints(getattr(xuat_index, "files_indexed", ()))
+
+    return CleanupAnalysis(
+        candidates=candidates,
+        source_fingerprints=fingerprints,
+        has_duplicates=(counts["duplicate"] > 0),
+        counts_by_tier=counts,
+    )
+
+
+def _atomic_write_verified_bytes(
+    target_path: Path,
+    data: bytes,
+    verify_fn: Optional[Callable[[bytes], None]] = None,
+) -> None:
+    """Write raw bytes to same-directory .tmp, verify, then os.replace() with Windows retry."""
+    lp_target = _to_long_path(target_path)
+    lp_target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = lp_target.with_name(f"{lp_target.name}.{os.getpid()}_{time.time_ns()}.tmp")
+    try:
+        tmp_path.write_bytes(data)
+        read_back = tmp_path.read_bytes()
+        if read_back != data:
+            raise IOError(f"Temp verification byte mismatch for {target_path}")
+        if verify_fn is not None:
+            verify_fn(read_back)
+
+        last_err: Optional[Exception] = None
+        for attempt in range(5):
+            try:
+                os.replace(tmp_path, lp_target)
+                last_err = None
+                break
+            except (PermissionError, OSError) as exc:
+                last_err = exc
+                time.sleep(0.05 * (2 ** attempt))
+        if last_err is not None:
+            raise last_err
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except Exception:
+                pass
+
+
+def _build_archive_header(
+    ts_str: str,
+    op_id: str,
+    source_label: str,
+    decoded: DecodedText,
+    story_name: str,
+    reason: str,
+) -> str:
+    nl_label = _eol_label(decoded.newline or "\n")
+    bom_label = "true" if decoded.has_bom else "false"
+    story_lbl = story_name or "unknown"
+    reason_lbl = reason or "xuat_cleanup"
+    return (
+        f"# [{ts_str}] op={op_id} | source={source_label} | "
+        f"encoding={decoded.encoding} | bom={bom_label} | newline={nl_label} | "
+        f"story={story_lbl} | reason={reason_lbl}"
+    )
+
+
+def _write_combined_archive(
+    archive_path: Path,
+    sections: Sequence[Tuple[Path, str, DecodedText, List[str]]],
+    op_id: str,
+    ts_str: str,
+    story_name: str,
+    reason: str,
+) -> Path:
+    """Write/append combined archive in canonical UTF-8 (no BOM) with LF newlines."""
+    existing_text = ""
+    lp_arch = _to_long_path(archive_path)
+    if lp_arch.is_file() and lp_arch.stat().st_size > 0:
+        existing_decoded = detect_encoding_and_decode(lp_arch.read_bytes())
+        existing_text = existing_decoded.text.replace("\r\n", "\n").replace("\r", "\n")
+
+    blocks: List[str] = []
+    for _src_p, rel_lbl, dec, raw_lines in sections:
+        hdr = _build_archive_header(ts_str, op_id, rel_lbl, dec, story_name, reason)
+        blocks.append("\n".join([hdr] + list(raw_lines)) + "\n")
+
+    addition = "\n".join(blocks)
+    if existing_text:
+        if not existing_text.endswith("\n"):
+            existing_text += "\n"
+        combined_text = existing_text + "\n" + addition
+    else:
+        combined_text = addition
+
+    data = encode_with_metadata(combined_text, encoding="utf-8", has_bom=False, newline="\n")
+
+    def _verify(raw: bytes) -> None:
+        if raw.startswith(BOM_UTF8):
+            raise ValueError("Combined archive must not emit UTF-8 BOM")
+        if b"\r" in raw:
+            raise ValueError("Combined archive must use LF newlines only")
+        raw.decode("utf-8")
+
+    _atomic_write_verified_bytes(archive_path, data, verify_fn=_verify)
+    return archive_path
+
+

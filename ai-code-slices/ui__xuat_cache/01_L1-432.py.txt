@@ -1,0 +1,432 @@
+"""UI-thread XUAT cache presentation and conflict review. No document mutations."""
+from __future__ import annotations
+
+import hashlib
+import html
+import queue
+import re
+import threading
+import tkinter as tk
+from tkinter import ttk
+
+from assets.icon import apply_window_icon
+from core.xuat_index import ACTIVE, ARCHIVE, BACKUP, CacheState, ConflictChoices, match_box, read_indexed_source
+from core.text_encoding import split_lines_preserve_eol
+from ui.legacy_seam import resolve_legacy_callable
+from ui.widgets import create_tooltip
+
+ENGINE = "XUAT Cache"
+# The requested #64748B on #F1F5F9 measures 4.34:1. Use the nearest darker slate.
+PILLS = {
+    ACTIVE: ("", "#DCFCE7", "#166534"),
+    BACKUP: ("Misora Backup", "#DBEAFE", "#1E40AF"),
+    ARCHIVE: ("XUAT Archive", "#FEF3C7", "#92400E"),
+    None: ("No match", "#F1F5F9", "#627188"),
+}
+WARN_PILL = ("#FEF3C7", "#92400E")
+MAX_CARD_ERROR_CHARS = 450
+_TRUNC_SUFFIX = "… (see Log)"
+_CONTROL_BIDI_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_HTML_SCRIPT_STYLE_RE = re.compile(r"<(script|style)\b[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
+_HTML_TAG_RE = re.compile(r"<[^>]*>")
+_WS_RE = re.compile(r"\s+")
+
+
+def _scrub_card_secrets(text: str) -> str:
+    try:
+        from core.mtl_plugins.http_transport import scrub_secrets
+        return scrub_secrets(text)
+    except Exception:
+        return text
+
+
+def sanitize_card_error_text(text: str, *, max_chars: int = MAX_CARD_ERROR_CHARS) -> str:
+    """Scrub secrets, strip HTML/control/bidi chars, collapse whitespace, and cap length."""
+    raw = str(text or "")
+    scrubbed = _scrub_card_secrets(raw)
+    if "<" in scrubbed and ">" in scrubbed:
+        scrubbed = _HTML_SCRIPT_STYLE_RE.sub(" ", scrubbed)
+        scrubbed = _HTML_TAG_RE.sub(" ", scrubbed)
+        scrubbed = html.unescape(scrubbed)
+    cleaned = _CONTROL_BIDI_RE.sub("", scrubbed)
+    cleaned = _WS_RE.sub(" ", cleaned).strip()
+    if max_chars > 0 and len(cleaned) > max_chars:
+        cut = max(1, max_chars - len(_TRUNC_SUFFIX))
+        cleaned = cleaned[:cut].rstrip() + _TRUNC_SUFFIX
+    return cleaned
+
+
+def update_err_bar_wrap(card, bar_width: int = 0) -> None:
+    """Compute narrow-drawer-safe wraplength for card err_bar lbl_error."""
+    if not isinstance(card, dict):
+        return
+    err_bar = card.get("err_bar")
+    lbl_error = card.get("lbl_error")
+    btn_err = card.get("btn_err_config")
+    if lbl_error is None:
+        return
+    try:
+        if hasattr(lbl_error, "winfo_exists") and not lbl_error.winfo_exists():
+            return
+        width = int(bar_width or 0)
+        if width <= 1 and err_bar is not None and hasattr(err_bar, "winfo_width"):
+            width = int(err_bar.winfo_width() or 0)
+        if width <= 1 and err_bar is not None and hasattr(err_bar, "master") and hasattr(err_bar.master, "winfo_width"):
+            width = int(err_bar.master.winfo_width() or 0) - 12
+        btn_w = 0
+        if btn_err is not None and hasattr(btn_err, "winfo_reqwidth"):
+            try:
+                btn_w = int(btn_err.winfo_reqwidth() or 0)
+            except Exception:
+                btn_w = 0
+        if btn_w <= 0:
+            btn_w = 56
+        wrap = max(90, width - btn_w - 18) if width > 1 else 160
+        lbl_error.configure(wraplength=wrap)
+    except (tk.TclError, AttributeError, ValueError):
+        pass
+
+
+def sync_err_bar(card, *, show: bool = False, detail: str = "", tooltip: str = "") -> None:
+    """Show/hide a card's collapsible error bar using explicit state (never label substring matching)."""
+    if not isinstance(card, dict):
+        return
+    clean_detail = sanitize_card_error_text(detail) if show else ""
+    clean_tip = sanitize_card_error_text(tooltip or detail) if show else ""
+    card["err_bar_visible"] = bool(show)
+    card["err_bar_detail"] = clean_detail
+    err_bar = card.get("err_bar")
+    lbl_error = card.get("lbl_error")
+    if err_bar is None:
+        return
+    try:
+        if hasattr(err_bar, "winfo_exists") and not err_bar.winfo_exists():
+            return
+    except tk.TclError:
+        return
+    if not show:
+        try:
+            err_bar.pack_forget()
+        except (tk.TclError, AttributeError):
+            pass
+        if lbl_error is not None:
+            tip = getattr(lbl_error, "_tooltip", None)
+            if tip is not None and hasattr(tip, "set_text"):
+                tip.set_text("")
+        return
+    if lbl_error is not None:
+        try:
+            if not hasattr(lbl_error, "winfo_exists") or lbl_error.winfo_exists():
+                lbl_error.configure(text=clean_detail)
+            tip = getattr(lbl_error, "_tooltip", None)
+            if tip is not None and hasattr(tip, "set_text"):
+                tip.set_text(clean_tip)
+        except (tk.TclError, AttributeError):
+            pass
+    try:
+        scratch = card.get("scratchpad")
+        pack_kw = {"fill": "x", "padx": 6, "pady": (0, 3)}
+        if scratch is not None and (not hasattr(scratch, "winfo_exists") or scratch.winfo_exists()):
+            pack_kw["before"] = scratch
+        err_bar.pack(**pack_kw)
+    except (tk.TclError, AttributeError):
+        try:
+            err_bar.pack(fill="x", padx=6, pady=(0, 3))
+        except (tk.TclError, AttributeError):
+            pass
+    update_err_bar_wrap(card)
+
+
+def set_card_status(
+    card,
+    text: str,
+    tooltip: str = "",
+    *,
+    show_error_bar: bool = False,
+    error_detail: str = "",
+    full_tooltip: str = "",
+) -> None:
+    """Single shared card status + err_bar renderer for all drawer/cache status writers."""
+    if not isinstance(card, dict):
+        return
+    lbl = card.get("lbl_status")
+    if lbl is not None:
+        try:
+            if not hasattr(lbl, "winfo_exists") or lbl.winfo_exists():
+                lbl.config(text=text)
+        except (tk.TclError, AttributeError):
+            pass
+    tip_text = (full_tooltip or tooltip or text)
+    if show_error_bar:
+        tip_text = sanitize_card_error_text(tip_text)
+    tip = card.get("status_tooltip")
+    if tip is not None and hasattr(tip, "set_text"):
+        tip.set_text(tip_text)
+    sync_err_bar(
+        card,
+        show=show_error_bar,
+        detail=(error_detail or tooltip or text) if show_error_bar else "",
+        tooltip=tip_text if show_error_bar else "",
+    )
+
+
+def _uid(box):
+    from ui.mixins.mtl_drawer import _fallback_get_box_uid
+    return resolve_legacy_callable("_get_box_uid", _fallback_get_box_uid)(box)
+
+
+def _fallback_hash_source(text: str) -> str:
+    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
+
+
+def _hash_source(text: str) -> str:
+    return resolve_legacy_callable("_hash_mtl_source", _fallback_hash_source)(text)
+
+
+def _safe_current_doc(app):
+    if app is None:
+        return None
+    if hasattr(app, "__dict__"):
+        return vars(app).get("current_doc")
+    return getattr(app, "current_doc", None)
+
+
+def make_manual_override_provenance(app, box):
+    """Build canonical 4-tuple provenance for explicit per-engine direct MTL bypass."""
+    doc = _safe_current_doc(app)
+    if doc is None or box is None:
+        return None
+    return ("manual_override", id(doc), _uid(box), _hash_source(getattr(box, "clean_text", "")))
+
+
+def is_manual_override_provenance(prov, app, box) -> bool:
+    """Validate canonical 4-tuple manual-override provenance against active doc, box UID, and text hash."""
+    if not (isinstance(prov, tuple) and len(prov) == 4 and prov[0] == "manual_override"):
+        return False
+    expected = make_manual_override_provenance(app, box)
+    return expected is not None and prov == expected
+
+
+def lookup(app, box):
+    return match_box(app.xuat_entries, _uid(box), box.clean_text,
+                     getattr(app, "_original_jp_by_uid", {}), getattr(app, "sync_manager", None))
+
+
+def _describe(row):
+    label = f"\nHeader source · {row.source_label}" if row.source_label else ""
+    return f"{row.category} · line {row.line_number}\n{row.file_path}{label}"
+
+
+def _selection(app, match):
+    ctx = app._mtl_all_ctx_key(match.uid, ENGINE)
+    choice = app._xuat_choices.get(ctx)
+    if choice:
+        revision, batch, prior, row = choice
+        if (revision == app._xuat_revision and prior == match
+                and (batch is None or batch == app._mtl_all_batch_gen)):
+            return row
+    return None
+
+
+def usable(app):
+    snapshot = app.xuat_entries
+    return (snapshot is not None and not app._xuat_loading and snapshot.complete
+            and vars(app).get("_xuat_state", snapshot.state) in
+            (CacheState.READY_EMPTY, CacheState.READY_WITH_DATA)
+            and snapshot.sources == app._cache_sources()
+            and ("_xuat_build_candidates" not in vars(app)
+                 or app._xuat_build_candidates == app._xuat_candidates()))
+
+
+def valid(app, box):
+    return usable(app) and _selection(app, lookup(app, box)) is not None
+
+
+def external_gated(app) -> bool:
+    """True when external MTL engines must be gated by XUAT provenance on this host."""
+    if not hasattr(app, "__dict__"):
+        return False
+    app_vars = vars(app)
+    cfg = app_vars.get("mtl_config")
+    return bool(getattr(cfg, "use_xuat_cache", False)) and "_xuat_index_seq" in app_vars
+
+
+def external_miss_decision(app, box):
+    """Return (revision, match) iff XUAT is usable and box has a verified miss."""
+    if box is None or not usable(app):
+        return None
+    match = lookup(app, box)
+    if match.problem or match.rows:
+        return None
+    app_vars = vars(app) if hasattr(app, "__dict__") else {}
+    return (app_vars.get("_xuat_revision", 0), match)
+
+
+def record_external_cache(app, engine_name: str, src_hash: str, provenance) -> None:
+    """Record originating XUAT provenance for a drawer-cache entry."""
+    if not hasattr(app, "__dict__") or engine_name == ENGINE:
+        return
+    prov_map = vars(app).get("_mtl_drawer_cache_provenance")
+    if not isinstance(prov_map, dict):
+        prov_map = {}
+        app._mtl_drawer_cache_provenance = prov_map
+    prov_map[(engine_name, src_hash)] = provenance
+    cache = vars(app).get("_mtl_drawer_cache")
+    if isinstance(cache, dict):
+        for stale_key in list(prov_map):
+            if stale_key not in cache:
+                prov_map.pop(stale_key, None)
+
+
+def cached_external(app, engine_name: str, src_hash: str, box):
+    """Return cached external translation only when valid under current XUAT provenance."""
+    if engine_name == ENGINE:
+        return None
+    app_vars = vars(app) if hasattr(app, "__dict__") else {}
+    cache = app_vars.get("_mtl_drawer_cache")
+    if not cache or (engine_name, src_hash) not in cache:
+        return None
+    if external_gated(app):
+        expected = external_miss_decision(app, box)
+        prov_map = app_vars.get("_mtl_drawer_cache_provenance")
+        recorded = prov_map.get((engine_name, src_hash)) if isinstance(prov_map, dict) else None
+        cur_rev = app_vars.get("_xuat_revision", 0)
+        if not usable(app) or not isinstance(recorded, tuple) or len(recorded) != 2 or recorded[0] != cur_rev:
+            cache.pop((engine_name, src_hash), None)
+            if isinstance(prov_map, dict):
+                prov_map.pop((engine_name, src_hash), None)
+            return None
+        if expected is None or recorded != expected:
+            return None
+    if hasattr(cache, "move_to_end"):
+        cache.move_to_end((engine_name, src_hash))
+    return cache[(engine_name, src_hash)]
+
+
+def record_all_result(app, ctx, provenance) -> None:
+    """Record originating XUAT provenance for an All Script result entry."""
+    if not hasattr(app, "__dict__"):
+        return
+    prov_map = vars(app).get("_mtl_all_provenance")
+    if not isinstance(prov_map, dict):
+        prov_map = {}
+        app._mtl_all_provenance = prov_map
+    prov_map[ctx] = provenance
+
+
+def all_result_valid(
+    app,
+    box,
+    ctx,
+    *,
+    allow_untracked: bool = False,
+    allow_manual_override: bool = False,
+) -> bool:
+    """Validate whether an All Script result/scratchpad entry is current for box."""
+    if isinstance(ctx, tuple) and ctx and ctx[-1] == ENGINE:
+        return valid(app, box)
+    if not external_gated(app):
+        return True
+    app_vars = vars(app) if hasattr(app, "__dict__") else {}
+    results = app_vars.get("_mtl_all_results", {})
+    prov_map = app_vars.get("_mtl_all_provenance")
+    recorded = prov_map.get(ctx) if isinstance(prov_map, dict) else None
+    if allow_manual_override and is_manual_override_provenance(recorded, app, box):
+        return True
+    expected = external_miss_decision(app, box)
+    if expected is None:
+        return False
+    if isinstance(results, dict) and ctx in results:
+        return recorded == expected
+    if recorded is not None and recorded != expected:
+        return False
+    return allow_untracked
+
+
+def external_card_valid(app, box, card) -> bool:
+    """Validate whether a Dialogue external engine card may be applied under XUAT gating."""
+    if not external_gated(app):
+        return True
+    prov = card.get("provenance")
+    if is_manual_override_provenance(prov, app, box) and not card.get("stale"):
+        return True
+    expected = external_miss_decision(app, box)
+    if expected is None:
+        return False
+    if prov is not None:
+        return prov == expected
+    if card.get("stale"):
+        return False
+    return True
+
+
+def invalidate_external(app, *, force: bool = False) -> None:
+    """Purge stale cache-gated external results from caches, All Script maps, and cards."""
+    if not hasattr(app, "__dict__"):
+        return
+    app_vars = vars(app)
+    gated = external_gated(app) or force
+    cache = app_vars.get("_mtl_drawer_cache")
+    cache_prov = app_vars.get("_mtl_drawer_cache_provenance")
+    if isinstance(cache, dict):
+        if gated:
+            cache.clear()
+            if isinstance(cache_prov, dict):
+                cache_prov.clear()
+        elif isinstance(cache_prov, dict):
+            for key in [k for k, prov in cache_prov.items() if prov not in (None, ("ungated",))]:
+                cache.pop(key, None)
+                cache_prov.pop(key, None)
+
+    all_prov = app_vars.get("_mtl_all_provenance")
+    mappings = tuple(
+        m for m in (
+            app_vars.get("_mtl_all_results"),
+            app_vars.get("_mtl_all_statuses"),
+            app_vars.get("_mtl_all_errors"),
+        )
+        if isinstance(m, dict)
+    )
+    if gated:
+        for mapping in mappings:
+            for ctx in [k for k in mapping if not (isinstance(k, tuple) and k and k[-1] == ENGINE)]:
+                mapping.pop(ctx, None)
+        if isinstance(all_prov, dict):
+            all_prov.clear()
+    elif isinstance(all_prov, dict):
+        for ctx in [k for k, prov in all_prov.items() if prov not in (None, ("ungated",))]:
+            for mapping in mappings:
+                mapping.pop(ctx, None)
+            all_prov.pop(ctx, None)
+
+    all_eng_var = app_vars.get("var_mtl_all_engine")
+    all_eng = all_eng_var.get() if all_eng_var is not None else None
+    all_scratch = app_vars.get("txt_mtl_all_scratchpad")
+    if all_scratch is not None and all_scratch.winfo_exists() and all_eng != ENGINE and gated:
+        all_scratch.delete("1.0", "end")
+        if hasattr(all_scratch, "edit_reset"):
+            all_scratch.edit_reset()
+
+    cards = app_vars.get("_mtl_drawer_cards")
+    if isinstance(cards, dict):
+        for eng, card in cards.items():
+            if eng == ENGINE or not isinstance(card, dict):
+                continue
+            prov = card.get("provenance")
+            if not gated and prov in (None, ("ungated",)):
+                continue
+            scratch = card.get("scratchpad")
+            has_text = bool(scratch is not None and scratch.winfo_exists() and scratch.get("1.0", "end-1c"))
+            had_content = bool(prov not in (None, ("stale",)) or has_text)
+            if scratch is not None and scratch.winfo_exists():
+                scratch.delete("1.0", "end")
+                scratch.edit_reset()
+            card["provider_text"] = None
+            card["provenance"] = ("stale",) if had_content else None
+            card["stale"] = had_content
+            if had_content:
+                set_card_status(card, "Refresh required", "Refresh required", show_error_bar=False)
+            else:
+                sync_err_bar(card, show=False)
+
+

@@ -1,0 +1,325 @@
+    def test_04_map014_open_file_returns_strict_bool(self) -> None:
+        """MAP-014: open_file() returns strict bool False on error/abort and True on load or cache-hit."""
+        app = _make_lightweight_app(self.tmp_dir)
+        app.open_file = misora.MisoraApp.open_file.__get__(app)
+        missing = self.tmp_dir / "does_not_exist.txt"
+
+        with patch.object(misora.messagebox, "showerror"):
+            self.assertIs(app.open_file(missing), False)
+
+        bad_utf8 = self.tmp_dir / "bad.txt"
+        bad_utf8.write_bytes(b"bad\x80\xffbytes")
+        with patch.object(misora.messagebox, "showerror"):
+            self.assertIs(app.open_file(bad_utf8), False)
+
+        good_txt = self.tmp_dir / "good.txt"
+        good_txt.write_text("Hello Misora", encoding="utf-8")
+        self.assertIs(app.open_file(good_txt), True)
+        # Cache hit
+        self.assertIs(app.open_file(good_txt), True)
+        # Flush failure aborts and returns False
+        app._flush_active_widget = MagicMock(return_value=False)
+        good_txt_2 = self.tmp_dir / "good2.txt"
+        good_txt_2.write_text("Second", encoding="utf-8")
+        self.assertIs(app.open_file(good_txt_2), False)
+        self.assertEqual(app.current_file_path, good_txt.resolve())
+
+    def test_05_map015_checkpoint_failure_logs_invalidates_and_avoids_false_dirty(self) -> None:
+        """MAP-015: Failed _record_saved_checkpoint() logs warning, invalidates stale hash, and never strands clean docs dirty."""
+        app = _make_lightweight_app(self.tmp_dir)
+        fpath = (self.tmp_dir / "cp_doc.v2.txt").resolve()
+        doc = _make_story_doc("Line 0")
+        fpath.write_text(doc.to_v2_text(), encoding="utf-8")
+
+        app.open_documents[fpath] = {
+            "doc": doc,
+            "env": None,
+            "obj": None,
+            "is_bundle": False,
+            "dirty": False,
+            "plain_text": "",
+        }
+        app.current_file_path = fpath
+        app.current_doc = doc
+        app.undo_journal.set_active_file(str(fpath))
+        app._record_saved_checkpoint(fpath, doc)
+        key = str(fpath)
+        self.assertIn(key, app._saved_state_checkpoints)
+
+        # Simulate save where to_v2_text() fails during checkpoint recording
+        doc.inject_box(0, "Peco", "Saved Line")
+        app.undo_journal.record(BoxEditDelta(0, "Peco", "Peco", "Line 0", "Saved Line", file_path=str(fpath), box_uid=doc.boxes[0].uid))
+        app.undo_journal.mark_saved(str(fpath))
+        app.open_documents[fpath]["dirty"] = False
+        app.is_dirty = False
+
+        with patch.object(doc, "to_v2_text", side_effect=RuntimeError("serialize boom")):
+            app._record_saved_checkpoint(fpath, doc)
+
+        self.assertNotIn(key, app._saved_state_checkpoints)
+        app.logger.warning.assert_called()
+        self.assertFalse(app.is_dirty)
+        self.assertFalse(app.open_documents[fpath]["dirty"])
+
+        # Corrupt/None checkpoint value does not crash _evaluate_checkpoints_for_op with TypeError/AttributeError
+        app._saved_state_checkpoints[key] = None  # type: ignore[assignment]
+        app._mark_document_dirty(fpath)
+        delta2 = BoxEditDelta(0, "Peco", "Peco", "Saved Line", "Temp Edit", file_path=str(fpath), box_uid=doc.boxes[0].uid, source="mtl")
+        app.undo_journal.record(delta2)
+        # Undo back to freshly saved revision -> fallback uses undo_journal.is_clean(), clearing dirty!
+        app.on_undo()
+        self.assertFalse(app.open_documents[fpath]["dirty"])
+        self.assertFalse(app.is_dirty)
+
+    def test_06_map039_close_file_and_close_all_missing_disk_multi_tab(self) -> None:
+        """MAP-039: Closing active/all tabs when backing files are deleted skips dead tabs and never leaves dangling state."""
+        app = _make_lightweight_app(self.tmp_dir)
+        app.open_file = misora.MisoraApp.open_file.__get__(app)
+        app.close_file = misora.MisoraApp.close_file.__get__(app)
+        app.close_all_files = misora.MisoraApp.close_all_files.__get__(app)
+
+        f_a = (self.tmp_dir / "a.txt").resolve()
+        f_b = (self.tmp_dir / "b.txt").resolve()
+        f_c = (self.tmp_dir / "c.txt").resolve()
+        for f, txt in ((f_a, "AAA"), (f_b, "BBB"), (f_c, "CCC")):
+            f.write_text(txt, encoding="utf-8")
+            self.assertTrue(app.open_file(f))
+
+        # Activate f_a, then delete f_a and f_b from disk while open
+        self.assertTrue(app.open_file(f_a))
+        f_a.unlink()
+        f_b.unlink()
+
+        # Closing missing f_a should skip missing f_b and activate existing f_c
+        with patch.object(misora.messagebox, "showerror"):
+            closed = app.close_file(f_a)
+        self.assertTrue(closed)
+        self.assertNotIn(f_a, app.open_documents)
+        self.assertEqual(app.current_file_path, f_c)
+
+        # Now delete f_c too and close f_c (only missing f_b remains) -> resets cleanly to empty state
+        f_c.unlink()
+        with patch.object(misora.messagebox, "showerror"):
+            closed_c = app.close_file(f_c)
+        self.assertTrue(closed_c)
+        self.assertIsNone(app.current_file_path)
+        self.assertIsNone(app.current_doc)
+        self.assertFalse(app.is_dirty)
+        self.assertIn(f_b, app.open_documents)
+
+        # Re-add another missing tab and test close_all_files()
+        f_d = (self.tmp_dir / "d.txt").resolve()
+        f_d.write_text("DDD", encoding="utf-8")
+        self.assertTrue(app.open_file(f_d))
+        f_d.unlink()
+        with patch.object(misora.messagebox, "showerror"):
+            app.close_all_files()
+        self.assertEqual(app.open_documents, {})
+        self.assertIsNone(app.current_file_path)
+
+    def test_07_map012_bulk_delta_v2_and_bundle_metadata_remap_success(self) -> None:
+        """MAP-012: Successful BulkFileDelta reload preserves locked UIDs and original JP keys across v2 & bundle."""
+        app = _make_lightweight_app(self.tmp_dir)
+        v2_file = (self.tmp_dir / "locked_v2.txt").resolve()
+        orig_doc = _make_story_doc("Locked JP", "Target word")
+        orig_v2 = orig_doc.to_v2_text()
+        mod_doc = _make_story_doc("Locked JP", "Replaced word")
+        mod_v2 = mod_doc.to_v2_text()
+        v2_file.write_text(mod_v2, encoding="utf-8")
+
+        b0_uid = mod_doc.boxes[0].uid
+        b1_uid = mod_doc.boxes[1].uid
+        app.open_documents[v2_file] = {
+            "doc": mod_doc,
+            "env": None,
+            "obj": None,
+            "is_bundle": False,
+            "dirty": True,
+            "stale_disk_diverged": True,
+            "plain_text": "",
+            "encoding": "utf-8",
+            "has_bom": False,
+            "newline": "\n",
+            "locked_box_uids": {b0_uid},
+            "modified_box_uids": set(),
+            "original_jp_by_uid": {b0_uid: "Orig Locked JP", b1_uid: "Orig Target JP"},
+        }
+        app.current_file_path = v2_file
+        app.current_doc = mod_doc
+
+        delta = BulkFileDelta(description="Bulk v2", per_file=[(str(v2_file), orig_v2, mod_v2)])
+        self.assertTrue(app._apply_delta(delta, reverse=True, refresh_ui=False))
+
+        entry = app.open_documents[v2_file]
+        new_b0_uid = entry["doc"].boxes[0].uid
+        new_b1_uid = entry["doc"].boxes[1].uid
+        self.assertFalse(entry["dirty"])
+        self.assertFalse(entry["stale_disk_diverged"])
+        self.assertEqual(entry["locked_box_uids"], {new_b0_uid})
+        self.assertEqual(entry["original_jp_by_uid"][new_b0_uid], "Orig Locked JP")
+        self.assertEqual(entry["original_jp_by_uid"][new_b1_uid], "Orig Target JP")
+
+
+class TestStabW108PrefsExitAndDialogTeardown(unittest.TestCase):
+    """Domain C tests using 1 shared withdrawn tk.Tk() root (MAP-061, MAP-018, MAP-019, STAB-EXTRA-02)."""
+
+    root: tk.Tk = None  # type: ignore[assignment]
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.root = tk.Tk()
+        cls.root.withdraw()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if cls.root is not None:
+            try:
+                cls.root.destroy()
+            except Exception:
+                pass
+            if getattr(tk, "_default_root", None) is cls.root:
+                tk._default_root = None
+            cls.root = None  # type: ignore[assignment]
+        gc.collect()
+
+    def setUp(self) -> None:
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="misora_w108_ui_"))
+        self.orig_config_path = misora.CONFIG_PATH
+        misora.CONFIG_PATH = self.tmp_dir / "misora_config.json"
+
+    def tearDown(self) -> None:
+        misora.CONFIG_PATH = self.orig_config_path
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def _make_prefs_app(self) -> misora.MisoraApp:
+        app = _make_lightweight_app(self.tmp_dir)
+        app.tk = self.root.tk
+        app._w = self.root._w
+        app.master = None
+        app.children = {}
+        app._tclCommands = set()
+        app.prefs = dict(misora.DEFAULT_PREFS)
+        app.theme = dict(misora.DEFAULT_PREFS["theme"])
+        app.logger = MagicMock()
+        app.logger.get_config_snapshot.return_value = {"log_to_file": False, "level": "Info", "categories": {}}
+        app.backup_folder = None
+        app.datamine_exe = None
+        app.external_editor_path = None
+        app.notepadpp_path = None
+        app.show_line_numbers = True
+        app.show_column_ruler = True
+        app.xuat_safety_backup_enabled = True
+        app.xuat_archive_dir = None
+        app.xuat_archive_ext = misora.DEFAULT_ARCHIVE_EXT
+        app.xuat_archive_strategy = "combined"
+        app._cleanup_drag_and_drop = MagicMock()
+        app.destroy = MagicMock()
+        app._cleanup_config_tmp_file = misora.MisoraApp._cleanup_config_tmp_file.__get__(app)
+        app._load_user_prefs = misora.MisoraApp._load_user_prefs.__get__(app)
+        app._save_user_prefs = misora.MisoraApp._save_user_prefs.__get__(app)
+        app._on_app_exit = misora.MisoraApp._on_app_exit.__get__(app)
+        return app
+
+    def test_08_map061_on_app_exit_flush_failure_preserves_abort_control_flow(self) -> None:
+        """MAP-061: _on_app_exit() aborts cleanly when _flush_active_widget() returns False and logs warning."""
+        app = self._make_prefs_app()
+        app._flush_active_widget = MagicMock(return_value=False)
+        app._save_user_prefs = MagicMock()
+
+        with patch.object(misora.messagebox, "askyesnocancel") as mock_ask:
+            app._on_app_exit()
+
+        mock_ask.assert_not_called()
+        app._save_user_prefs.assert_not_called()
+        app.destroy.assert_not_called()
+        app.logger.warning.assert_called()
+
+    def test_09_map018_exit_prefs_failure_logs_and_guards_destroyed_widgets(self) -> None:
+        """MAP-018: Failed _save_user_prefs() on exit logs warning, continues destroy, and guards destroyed widgets."""
+        app = self._make_prefs_app()
+
+        with patch("os.replace", side_effect=OSError("disk full")):
+            app._on_app_exit()
+
+        app.logger.error.assert_called()
+        app.logger.warning.assert_called()
+        app._cleanup_drag_and_drop.assert_called_once()
+        app.destroy.assert_called_once()
+
+        # Real tk.TclError guard when status widget / show_toast target is destroyed
+        dead_lbl = tk.Label(self.root, text="init")
+        dead_lbl.destroy()
+        app.lbl_status = dead_lbl
+        app.set_status = lambda msg, is_error=False: dead_lbl.config(text=msg)
+        app.show_toast = lambda msg, is_error=False: dead_lbl.config(text=msg)
+        app.winfo_exists = lambda: True
+
+        with patch("os.replace", side_effect=OSError("still full")):
+            self.assertFalse(app._save_user_prefs(silent=False))
+            app._on_app_exit()
+
+    def test_10_stab_extra_02_config_tmp_orphan_cleanup_and_permission_error(self) -> None:
+        """STAB-EXTRA-02: Orphan misora_config.json.tmp is cleaned on PermissionError, read-only bit, and startup load."""
+        app = self._make_prefs_app()
+        misora.CONFIG_PATH.write_text('{"sentinel": 1}', encoding="utf-8")
+        tmp_path = misora.CONFIG_PATH.with_suffix(".json.tmp")
+
+        # (a) os.replace raises PermissionError -> tmp orphan is deleted, original config preserved
+        with patch("os.replace", side_effect=PermissionError(5, "Access denied")):
+            self.assertFalse(app._save_user_prefs(silent=True))
+        self.assertFalse(tmp_path.exists())
+        self.assertEqual(misora.CONFIG_PATH.read_text(encoding="utf-8"), '{"sentinel": 1}')
+
+        # (b) Pre-existing read-only .tmp orphan cleaned on _load_user_prefs()
+        tmp_path.write_text("stale partial", encoding="utf-8")
+        os.chmod(tmp_path, stat.S_IREAD)
+        try:
+            app._load_user_prefs()
+            self.assertFalse(tmp_path.exists())
+        finally:
+            if tmp_path.exists():
+                os.chmod(tmp_path, 0o666)
+
+        # (c) If unlink also raises PermissionError, cleanup logs warning and never crashes
+        with patch("os.replace", side_effect=PermissionError("locked")), \
+             patch.object(Path, "unlink", side_effect=PermissionError("still locked")):
+            self.assertFalse(app._save_user_prefs(silent=True))
+        app.logger.warning.assert_called()
+
+    def test_11_map019_xuat_cleanup_dialog_teardown_and_ref_clearing(self) -> None:
+        """MAP-019: _xuat_cleanup_dialog ref is preserved if close fails/widget stays alive and cleared once destroyed."""
+        app = self._make_prefs_app()
+        app._close_existing_xuat_cleanup_dialog = misora.MisoraApp._close_existing_xuat_cleanup_dialog.__get__(app)
+
+        # (a) Failing _on_close leaves Toplevel alive -> ref MUST NOT be cleared
+        live_dlg = tk.Toplevel(self.root)
+        live_dlg.withdraw()
+        live_dlg._on_close = MagicMock(side_effect=RuntimeError("teardown failed"))
+        app._xuat_cleanup_dialog = live_dlg
+        try:
+            self.assertFalse(app._close_existing_xuat_cleanup_dialog())
+            self.assertIs(app._xuat_cleanup_dialog, live_dlg)
+            self.assertTrue(live_dlg.winfo_exists())
+            app.logger.error.assert_called()
+        finally:
+            if live_dlg.winfo_exists():
+                live_dlg.destroy()
+
+        # (b) Already-destroyed Toplevel (tk.TclError) -> safely clears ref
+        app._xuat_cleanup_dialog = live_dlg
+        self.assertTrue(app._close_existing_xuat_cleanup_dialog())
+        self.assertIsNone(app._xuat_cleanup_dialog)
+
+        # (c) Real XuatCleanupDialog._on_close(interactive=False) destroys cleanly & tolerates repeated call
+        with patch.object(misora.XuatCleanupDialog, "_start_async_scan"):
+            dlg = misora.XuatCleanupDialog(app, None, None, xuat_roots=[])
+            dlg.withdraw()
+        app._xuat_cleanup_dialog = dlg
+        self.assertTrue(app._close_existing_xuat_cleanup_dialog())
+        self.assertIsNone(app._xuat_cleanup_dialog)
+        self.assertFalse(dlg.winfo_exists())
+        dlg._on_close(interactive=False)
+
+
+if __name__ == "__main__":
+    unittest.main()
