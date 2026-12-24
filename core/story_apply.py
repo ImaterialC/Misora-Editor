@@ -1,16 +1,20 @@
 """Local-only installation transactions. No code or paths from returned jobs."""
-from pathlib import Path
 import shutil
 import tempfile
+from pathlib import Path
 
 from .bundle_io import save_bundle_story
 from .lipsync_others import is_placeholder_lines, save_bundle_lipsync
 from .story_family import ADV, LIPSYNC, MOVIE, family_for
-from .subtitle_doc import capture_subtitle_snapshot
-from .subtitle_io import save_bundle_subtitle
-from .story_files import assert_no_reparse_in_path, ensure_safe_directory, publish_file_atomic
+from .story_files import (
+    assert_no_reparse_in_path,
+    ensure_safe_directory,
+    publish_file_atomic,
+)
 from .story_packet import identity, opened
 from .story_worker import digest, read, save
+from .subtitle_doc import capture_subtitle_snapshot
+from .subtitle_io import save_bundle_subtitle
 
 
 def wrapper(enabled):
@@ -19,10 +23,17 @@ def wrapper(enabled):
     from .word_wrap import wrap_text
     try:
         from PIL import ImageFont
-        font = ImageFont.truetype("Nunito-Bold.ttf", 32)
+        local = Path(__file__).resolve().parents[1] / "fonts" / "Nunito-Bold.ttf"
+        try:
+            font = ImageFont.truetype("Nunito-Bold.ttf", 32)
+        except OSError:
+            font = ImageFont.truetype(str(local), 32)
     except (OSError, ImportError) as exc:
-        raise ValueError("word_wrap needs Pillow and Nunito-Bold.ttf installed") from exc
-    measure = lambda text: round(font.getlength(text))
+        raise ValueError("word_wrap needs Pillow and Nunito-Bold.ttf installed or in fonts/") from exc
+
+    def measure(text):
+        return round(font.getlength(text))
+
     width = measure(("1234567890" * 6)[:54])
     return lambda text: wrap_text(text, measure, width, reflow_existing_breaks=False).wrapped_text
 
@@ -66,9 +77,9 @@ def patch_rows(loaded, family, addresses, restored):
             doc.set_row_text(index, text)
     if snapshot is not None:
         # Group by original text even when translations of siblings differ.
-        return [dict(row=d.index, flags=d.flags, chars=doc.rows[d.index].char_count,
-                     cps=d.cps, duration=d.duration, repeat_group=d.repeat_siblings[0]
-                     if len(d.repeat_siblings) > 1 else None)
+        return [{"row": d.index, "flags": d.flags, "chars": doc.rows[d.index].char_count,
+                     "cps": d.cps, "duration": d.duration, "repeat_group": d.repeat_siblings[0]
+                     if len(d.repeat_siblings) > 1 else None}
                 for d in doc.analyze_row_diagnostics(snapshot)]
 
 
@@ -115,13 +126,18 @@ def install(sid, source, output, binding, addresses, restored, wrap, journal, oc
         save(journal, receipt | {"state": "installed"})
 
 
+def owned_output(sid, output, receipt):
+    """Verify the same ownership evidence for repeated apply and undo."""
+    dest = assert_no_reparse_in_path(output / family_for(sid).filename(sid), must_exist=False)
+    if (receipt.get("state") != "installed" or receipt.get("file") != dest.name
+            or not dest.is_file() or digest(dest.read_bytes()) != receipt.get("sha")):
+        raise ValueError("ownership uncertain, missing or edited")
+    return dest
+
+
 def undo(sid, output, journal):
     receipt = read(journal)
-    dest = assert_no_reparse_in_path(output / family_for(sid).filename(sid), must_exist=False)
-    if receipt["state"] == "undone":
+    if receipt.get("state") == "undone":
         return
-    if (receipt["state"] != "installed" or receipt["file"] != dest.name
-            or not dest.is_file() or digest(dest.read_bytes()) != receipt["sha"]):
-        raise ValueError("ownership uncertain, missing or edited")
-    dest.unlink()
+    owned_output(sid, output, receipt).unlink()
     save(journal, receipt | {"state": "undone"})

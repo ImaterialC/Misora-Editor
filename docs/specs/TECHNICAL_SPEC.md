@@ -131,6 +131,16 @@ Desktop defaults to disabled. Select the native v4 manifest directory in Options
 
 ADV remains the default. Select `--type lipsync` or `--type movie` for a separate run.
 Use `--ids love_1812` or `--ids movie_900672401` for explicit selection.
+The persistent `story.bat` launcher discovers CDN and translation roots and saves a
+folder choice in user config after the first native picker selection. `core.story_dashboard`
+renders an escaped, local HTML snapshot outside the worker exchange; browser launch and
+clipboard access are optional. Agent jobs run their self-auditing `worker.py` batch/step
+loop, and collection/apply validates the bound run without re-querying a live database.
+ADV reads both manifest-prefixed `storydata_<id>.unity3d` bundles and older bare-ID
+caches. Speaker labels are read-only context; only source-bound attribution supplies
+speaker identity. Packets include episode metadata, same-arc context and resolved voice
+profiles. Natural dialogue mask-count waivers are audited by the host assignment; labels
+and structured lines retain strict token checks.
 LipSync extraction uses Japanese-bearing enabled rows in love, shiori and gacha.
 Movie extraction retains cue order and repetitions. Apply edits text only and writes cue
 length, CPS and timing diagnostics to the private review file. Both families use the
