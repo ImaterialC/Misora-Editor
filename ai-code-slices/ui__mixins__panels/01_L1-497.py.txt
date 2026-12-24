@@ -1,0 +1,497 @@
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import ttk
+from typing import List, Optional
+
+from ui.dialogs.common import DIALOGUE_MAX_DIGITS, DIALOGUE_MAX_LINES
+from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.theme_utils import HEX_COLOR_RE, _wcag_muted_fg, best_contrast_fg
+from ui.widgets import NguiColorPickerPopup, create_tooltip
+from ui.pa01_layout import (
+    INITIAL_INSERT_TIP,
+    apply_pa01_adaptive_controls,
+    apply_pa01_responsive_panels,
+    collapse_left_panel_if_narrow,
+    get_pa01_box_cluster_palette,
+    is_pa01_narrow_mode,
+    load_pa01_icon,
+    select_active_editor_text,
+    sync_dialogue_select_checkbox_icons,
+    sync_edit_ribbon_visibility,
+    sync_pa01_box_select_toggle,
+    sync_pa01_header_grid,
+    sync_pa01_nav_capsule,
+    sync_pa01_preview_button,
+    sync_pa01_view_segments,
+    sync_right_rail_visibility,
+    sync_select_box_placement,
+    toggle_pa01_box_selection,
+)
+
+
+class PanelsMixin:
+    def _build_main_panels(self) -> None:
+        _legacy_dialogue_max_digits = resolve_legacy_symbol("DIALOGUE_MAX_DIGITS", DIALOGUE_MAX_DIGITS)
+        _legacy_dialogue_max_lines = resolve_legacy_symbol("DIALOGUE_MAX_LINES", DIALOGUE_MAX_LINES)
+        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
+        t = self.theme
+        d_fam = self.prefs["dialogue_font_family"]
+        d_sz = int(self.prefs["dialogue_font_size"])
+        r_sz = int(self.prefs["raw_font_size"])
+        u_sz = int(self.prefs["ui_font_size"])
+
+        self.h_paned = self._tag_role(
+            tk.PanedWindow(
+                self,
+                orient=tk.HORIZONTAL,
+                bg=t["border"],
+                sashwidth=6,
+                sashrelief="flat",
+                opaqueresize=False
+            ),
+            "sash"
+        )
+        self.h_paned.pack(fill="both", expand=True, padx=8, pady=4)
+
+        # LEFT PANEL: Upgraded Dual-Tab Dock (Search Results & Opened Files Cache #3B)
+        self.left_frame = self._tag_role(tk.Frame(self.h_paned, bg=t["bg_panel"]), "panel")
+        self.h_paned.add(self.left_frame, minsize=160, width=self._left_dock_width, stretch="never")
+
+        # Dock Tab Switcher Bar
+        self.dock_tab_bar = self._tag_role(tk.Frame(self.left_frame, bg=t["bg_panel"]), "panel")
+        self.dock_tab_bar.pack(fill="x", padx=4, pady=(4, 2))
+
+        self.btn_tab_search = tk.Button(
+            self.dock_tab_bar,
+            text="Search Results",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=1,
+            cursor="hand2",
+            command=lambda: self._switch_dock_tab("search"),
+        )
+        self.btn_tab_search.pack(side="left", padx=(2, 2))
+        self.btn_tab_search.bind("<Double-Button-1>", lambda _e: self.on_show_find())
+        _legacy_create_tooltip(self.btn_tab_search, "Search Results — Switch to project/bundle search hits (double-click to Find)")
+
+        self.btn_tab_files = tk.Button(
+            self.dock_tab_bar,
+            text="Opened Files",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=1,
+            cursor="hand2",
+            command=lambda: self._switch_dock_tab("files"),
+        )
+        self.btn_tab_files.pack(side="left", padx=(2, 2))
+        self.btn_tab_files.bind("<Double-Button-1>", lambda e: self.on_open_file())
+
+        self.btn_dock_pin = ttk.Button(
+            self.dock_tab_bar,
+            text="◀",
+            style="Small.TButton",
+            command=self._toggle_dock_collapse,
+            width=2,
+        )
+        self.btn_dock_pin.pack(side="right", padx=(2, 2))
+        self._dock_pin_tooltip = _legacy_create_tooltip(self.btn_dock_pin, "Hide Left Panel")
+
+        # --- TAB 1: Search Results ---
+        self.tab_search_frame = self._tag_role(tk.Frame(self.left_frame, bg=t["bg_panel"]), "panel")
+
+        left_header = self._tag_role(tk.Frame(self.tab_search_frame, bg=t["bg_panel"]), "panel")
+        left_header.pack(fill="x", padx=6, pady=(4, 4))
+        self.lbl_results_title = self._tag_role(
+            tk.Label(
+                left_header,
+                text="Search Results (0 matches)",
+                font=("Segoe UI", u_sz, "bold"),
+                bg=t["bg_panel"],
+                fg=t["misora_pink"],
+                anchor="w",
+                width=1,
+            ),
+            "label_accent"
+        )
+
+        self.btn_clear_res = ttk.Button(left_header, text="Clear", style="Small.TButton", command=self.on_clear_search)
+        self.btn_clear_res.pack(side="right")
+        _legacy_create_tooltip(self.btn_clear_res, "Clear Search Results")
+
+        self.btn_clear_highlights = ttk.Button(
+            left_header,
+            text="Clear Highlights",
+            style="Small.TButton",
+            command=self.on_clear_search_highlights,
+        )
+        self.btn_clear_highlights.pack(side="right", padx=(0, 3))
+        _legacy_create_tooltip(self.btn_clear_highlights, "Clear editor search highlights (keep search results)")
+
+        self.lbl_results_title.pack(side="left", fill="x", expand=True)
+
+        self.tree_container = self._tag_role(tk.Frame(self.tab_search_frame, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
+        self.tree_container.pack(fill="both", expand=True, padx=4, pady=(0, 6))
+        self.tree_container.pack_propagate(False)
+
+        res_scroll_y = tk.Scrollbar(self.tree_container, orient="vertical")
+        res_scroll_y.pack(side="right", fill="y")
+        res_scroll_x = tk.Scrollbar(self.tree_container, orient="horizontal")
+        res_scroll_x.pack(side="bottom", fill="x")
+
+        self.txt_results = tk.Text(
+            self.tree_container,
+            wrap="none",
+            font=("Segoe UI", u_sz),
+            bg=t["bg_editor"],
+            fg=t["fg_text"],
+            insertwidth=0,
+            cursor="arrow",
+            padx=6,
+            pady=4,
+            bd=0,
+            relief="flat",
+            exportselection=False,
+            state="disabled",
+            yscrollcommand=res_scroll_y.set,
+            xscrollcommand=res_scroll_x.set,
+        )
+        self.txt_results.pack(side="left", fill="both", expand=True)
+        res_scroll_y.config(command=self.txt_results.yview)
+        res_scroll_x.config(command=self.txt_results.xview)
+
+        self.txt_results.tag_configure(
+            "file_header",
+            font=("Segoe UI", u_sz, "bold"),
+            foreground=t["misora_pink"],
+            spacing1=4,
+            spacing3=2,
+        )
+        self.txt_results.tag_configure(
+            "box_badge",
+            font=("Consolas", max(8, u_sz - 1), "bold"),
+            foreground=t["accent_blue"],
+        )
+        self.txt_results.tag_configure(
+            "speaker_tag",
+            font=("Segoe UI", u_sz, "bold"),
+            foreground=t["fg_text"],
+        )
+        self.txt_results.tag_configure(
+            "selected_row",
+            background=t["highlight_bg"],
+        )
+        self.txt_results.tag_configure(
+            "match_hl",
+            background=t["misora_pink"],
+            foreground=_legacy_best_contrast_fg(t["misora_pink"]),
+            font=("Segoe UI", u_sz, "bold"),
+        )
+        self.txt_results.tag_raise("match_hl")
+
+        self.txt_results.bind("<Button-1>", self._on_results_click)
+        self.txt_results.bind("<Button-3>", self._on_results_right_click)
+        self.txt_results.bind("<Up>", lambda e: self._on_results_step(-1))
+        self.txt_results.bind("<Down>", lambda e: self._on_results_step(1))
+
+        # --- TAB 2: Opened Files Cache ---
+        self.tab_files_frame = self._tag_role(tk.Frame(self.left_frame, bg=t["bg_panel"]), "panel")
+
+        files_header = self._tag_role(tk.Frame(self.tab_files_frame, bg=t["bg_panel"]), "panel")
+        files_header.pack(fill="x", padx=6, pady=(4, 4))
+        self.lbl_files_title = self._tag_role(
+            tk.Label(
+                files_header,
+                text="Opened Files (0)",
+                font=("Segoe UI", u_sz, "bold"),
+                bg=t["bg_panel"],
+                fg=t["misora_pink"],
+                anchor="w"
+            ),
+            "label_accent"
+        )
+        self.lbl_files_title.pack(side="left", fill="x", expand=True)
+
+        self.ico_folder = self.get_icon("folder", (13, 13))
+        self.btn_open_more = ttk.Button(files_header, text=" Open...", image=self.ico_folder, compound="left", style="Small.TButton", command=self.on_open_file)
+        self.btn_open_more.pack(side="right")
+        _legacy_create_tooltip(self.btn_open_more, "Open More Files — Add story files or bundles to workspace (Ctrl+O)")
+
+        self.files_container = self._tag_role(tk.Frame(self.tab_files_frame, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
+        self.files_container.pack(fill="both", expand=True, padx=4, pady=(0, 6))
+        self.files_container.pack_propagate(False)
+
+        files_scroll_y = tk.Scrollbar(self.files_container, orient="vertical")
+        files_scroll_y.pack(side="right", fill="y")
+        files_scroll_x = tk.Scrollbar(self.files_container, orient="horizontal")
+        files_scroll_x.pack(side="bottom", fill="x")
+
+        self.txt_opened_files = tk.Text(
+            self.files_container,
+            wrap="none",
+            font=("Segoe UI", u_sz),
+            bg=t["bg_editor"],
+            fg=t["fg_text"],
+            insertwidth=0,
+            cursor="arrow",
+            padx=6,
+            pady=4,
+            bd=0,
+            relief="flat",
+            exportselection=False,
+            state="disabled",
+            yscrollcommand=files_scroll_y.set,
+            xscrollcommand=files_scroll_x.set,
+        )
+        self.txt_opened_files.pack(side="left", fill="both", expand=True)
+        files_scroll_y.config(command=self.txt_opened_files.yview)
+        files_scroll_x.config(command=self.txt_opened_files.xview)
+
+        self.txt_opened_files.tag_configure("file_active", font=("Segoe UI", u_sz, "bold"), foreground=t["misora_pink"], background=t["highlight_bg"])
+        self.txt_opened_files.tag_configure("file_dirty", font=("Segoe UI", u_sz, "bold"), foreground=t["accent_yellow"])
+        self.txt_opened_files.tag_configure("file_normal", font=("Segoe UI", u_sz), foreground=t["fg_text"])
+        self.txt_opened_files.tag_configure("file_dim", font=("Segoe UI", max(8, u_sz - 1)), foreground=t["fg_muted"])
+        self.txt_opened_files.tag_configure("file_close", font=("Consolas", max(8, u_sz - 1), "bold"), foreground=t["misora_pink"])
+
+        self.txt_opened_files.bind("<Button-1>", self._on_opened_files_click)
+        self.txt_opened_files.bind("<Button-3>", self._on_opened_files_right_click)
+
+        # Show initial dock tab
+        self._switch_dock_tab(self._left_dock_tab)
+
+        # CENTER PANEL: Dual-View Editor (Vertical Splitter)
+        right_frame = self._tag_role(tk.Frame(self.h_paned, bg=t["bg_panel"]), "panel")
+        self.right_frame = right_frame
+        self.h_paned.add(right_frame, minsize=420, stretch="always")
+
+        self.left_rail = self._tag_role(tk.Frame(right_frame, bg=t["bg_panel"], width=28), "panel")
+        self.left_rail.pack_propagate(False)
+        self.btn_reopen_left = ttk.Button(self.left_rail, text="›", style="Small.TButton", width=2, command=self._toggle_dock_collapse)
+        self.btn_rail_search = ttk.Button(
+            self.left_rail, text="⌕", style="Small.TButton", width=2,
+            command=lambda: (self._switch_dock_tab("search"), self._set_left_panel_visible(True)),
+        )
+        self.btn_rail_search.pack(fill="x", pady=1)
+        self.btn_rail_files = ttk.Button(
+            self.left_rail, text="▣", style="Small.TButton", width=2,
+            command=lambda: (self._switch_dock_tab("files"), self._set_left_panel_visible(True)),
+        )
+        self.btn_rail_files.pack(fill="x", pady=1)
+        _legacy_create_tooltip(self.btn_reopen_left, "Show Files / Search Panel")
+        _legacy_create_tooltip(self.btn_rail_search, "Search Results")
+        _legacy_create_tooltip(self.btn_rail_files, "Opened Files")
+
+        self.v_paned = self._tag_role(
+            tk.PanedWindow(
+                right_frame,
+                orient=tk.VERTICAL,
+                bg=t["border"],
+                sashwidth=6,
+                sashrelief="flat",
+                opaqueresize=True
+            ),
+            "sash"
+        )
+        self.right_rail = self._tag_role(tk.Frame(right_frame, bg=t["bg_panel"], width=36), "panel")
+        self.right_rail.pack_propagate(False)
+        self.btn_rail_mtl = ttk.Button(self.right_rail, text="MTL", style="Small.TButton", width=3, command=lambda: (collapse_left_panel_if_narrow(self), self._toggle_side_drawer("mtl")))
+        self.btn_rail_mtl.pack(fill="x", pady=(2, 4))
+        self.btn_rail_ai = ttk.Button(self.right_rail, text="AI", style="Small.TButton", width=2, command=lambda: (collapse_left_panel_if_narrow(self), self._toggle_side_drawer("ai_prompt")))
+        self.btn_rail_ai.pack(fill="x", pady=1)
+        self.btn_rail_glossary = ttk.Button(self.right_rail, text="文", style="Small.TButton", width=2, command=lambda: (collapse_left_panel_if_narrow(self), self._toggle_side_drawer("glossary")))
+        self.btn_rail_glossary.pack(fill="x", pady=1)
+        self.btn_rail_options = ttk.Button(self.right_rail, text="⚙", style="Small.TButton", width=2, command=lambda: (collapse_left_panel_if_narrow(self), self._open_options_dialog("appearance")))
+        self.btn_rail_options.pack(fill="x", pady=1)
+        _legacy_create_tooltip(self.btn_rail_mtl, "MTL Drawer — Toggle machine translation (Ctrl+T)")
+        _legacy_create_tooltip(self.btn_rail_ai, "AI Prompt Drawer — Toggle the AI prompt panel")
+        _legacy_create_tooltip(self.btn_rail_glossary, "NGUI Glossary — Toggle the tag reference (F1)")
+        _legacy_create_tooltip(self.btn_rail_options, "Options & Settings — Appearance & Customize (Ctrl+,)", delay_ms=350)
+        self.v_paned.pack(side="left", fill="both", expand=True)
+        sync_right_rail_visibility(self)
+
+        # TOP VIEW: Game Display View (Page-by-Page OR Continuous Dialog Stream)
+        top_view = self._tag_role(tk.Frame(self.v_paned, bg=t["bg_panel"]), "panel")
+        self.top_view = top_view
+        self.v_paned.add(top_view, minsize=140, height=400, stretch="always")
+
+        # Row 1: segmented mode, fixed-centre navigation, advisory metric pill.
+        gd_header = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
+        gd_header.pack(fill="x", padx=6, pady=(4, 3))
+        gd_header.grid_columnconfigure(0, weight=1, uniform="hdr_side")
+        gd_header.grid_columnconfigure(1, weight=0)
+        gd_header.grid_columnconfigure(2, weight=1, uniform="hdr_side")
+        header_left = self._tag_role(tk.Frame(gd_header, bg=t["bg_panel"]), "panel")
+        header_left.grid(row=0, column=0, sticky="nsw")
+        header_center = self._tag_role(tk.Frame(gd_header, bg=t["bg_panel"]), "panel")
+        header_center.grid(row=0, column=1, sticky="ns")
+        header_right = self._tag_role(tk.Frame(gd_header, bg=t["bg_panel"]), "panel")
+        header_right.grid(row=0, column=2, sticky="nse")
+        self.gd_header = gd_header
+        self.header_left = header_left
+        self.header_center = header_center
+        self.header_right = header_right
+
+        self._pa01_dividers = []
+        self._pa01_vsep_px = tk.PhotoImage(master=self, width=1, height=1)
+        dark_p = self._is_dark_color(t["bg_panel"])
+        btn_bg = self._shift_hex(t["bg_panel"], 10 if dark_p else -8)
+        btn_hover = self._shift_hex(t["bg_panel"], 22 if dark_p else -16)
+        btn_fg = _legacy_best_contrast_fg(btn_bg, t["fg_text"], "#ffffff")
+        box_pal = get_pa01_box_cluster_palette(t, self._is_light_theme())
+
+        def _add_vsep(parent: tk.Misc, *, is_box: bool = False) -> tk.Label:
+            sep = tk.Label(
+                parent,
+                text="",
+                image=self._pa01_vsep_px,
+                width=1,
+                bg=box_pal["cluster_border"] if is_box else t["border"],
+                bd=0,
+                highlightthickness=0,
+                padx=0,
+                pady=0,
+            )
+            sep._pa01_is_box_sep = is_box
+            sep.pack(side="left", fill="y", padx=0, pady=0)
+            self._pa01_dividers.append(sep)
+            return sep
+
+        ico_lock_open = load_pa01_icon(self, "lock_open", bg_hex=t["bg_panel"], size=(18, 18))
+        self.btn_lock_box = tk.Button(
+            header_left, text="🔓", image=ico_lock_open,
+            compound="none" if ico_lock_open is not None else "left",
+            font=("Segoe UI", max(9, u_sz - 1)),
+            bg=t["bg_panel"], fg=_legacy_best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff"),
+            activebackground=t["highlight_bg"], bd=0, relief="flat", highlightthickness=0,
+            cursor="hand2", command=self.on_toggle_lock_current_box, padx=3, pady=5,
+        )
+        self.btn_lock_box._pa01_pady = 5
+        self.btn_lock_box._pa01_icon_ref = ico_lock_open
+        self.btn_lock_box.pack(side="left", fill="y", padx=(0, 4))
+        _legacy_create_tooltip(self.btn_lock_box, "Translation Lock (Ctrl+L) — Protect active dialogue box from batch/paste/replace")
+        # Compatibility/state label retained for host methods; deliberately not rendered.
+        self.lbl_gd_title = self._tag_role(
+            tk.Label(gd_header, text="Dialogue", font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["misora_pink"]),
+            "label_accent",
+        )
+
+        self.view_group = self._tag_role(
+            tk.Frame(header_left, bg=t["bg_editor"], bd=1, relief="solid", highlightthickness=0),
+            "ribbon",
+        )
+        self.view_group.pack(side="left", fill="y", padx=(0, 4))
+        self.ico_all_script = load_pa01_icon(self, "mode_dialogue", bg_hex=t["bg_editor"], size=(18, 18))
+        self.cb_cont = self._tag_role(
+            tk.Checkbutton(
+                self.view_group, text="Dialogue", image=self.ico_all_script,
+                compound="left" if self.ico_all_script is not None else "none",
+                variable=self.var_continuous_view, onvalue=True, offvalue=False,
+                command=self._on_toggle_continuous_view, indicatoron=False,
+                font=("Segoe UI", 9, "bold"),
+                selectcolor=t["bg_editor"], bg=t["bg_editor"], fg=t["fg_text"],
+                activebackground=t["bg_editor"], activeforeground=t["fg_text"], disabledforeground=t["fg_text"],
+                relief="flat", bd=0, highlightthickness=0, padx=6, pady=5, cursor="hand2",
+            ),
+            "check_ribbon",
+        )
+        self.cb_cont._pa01_pady = 5
+        self.cb_cont.pack(side="left", fill="y")
+        self.cb_dialogue_mode = self.cb_cont
+        self.var_continuous_view.trace_add(
+            "write",
+            lambda *_: (sync_pa01_view_segments(self), sync_select_box_placement(self)),
+        )
+        sync_pa01_view_segments(self)
+        _legacy_create_tooltip(self.cb_cont, "All Script — Switch between Dialogue and All Script views")
+
+        self.ico_preview = load_pa01_icon(self, "preview_off", bg_hex=t["bg_panel"], size=(18, 18))
+        self.cb_compiled = self._tag_role(
+            tk.Checkbutton(
+                header_left, text="Preview", image=self.ico_preview,
+                compound="left" if self.ico_preview is not None else "none",
+                variable=self.var_preview_compiled, command=self._on_toggle_preview_compiled,
+                indicatoron=False, font=("Segoe UI", 9, "bold"),
+                bg=t["bg_panel"], fg=t["fg_text"], selectcolor=t["bg_panel"],
+                activebackground=t["highlight_bg"], activeforeground=t["fg_text"],
+                disabledforeground=t["fg_muted"], bd=0, relief="flat", highlightthickness=0,
+                padx=6, pady=5, cursor="hand2",
+            ),
+            "check_panel",
+        )
+        self.cb_compiled._pa01_pady = 5
+        self.cb_compiled.pack(side="left", fill="y", padx=(2, 0))
+        self.var_preview_compiled.trace_add("write", lambda *_: sync_pa01_preview_button(self))
+        sync_pa01_preview_button(self)
+        _legacy_create_tooltip(self.cb_compiled, "Compiled Preview — Toggle read-only formatting preview in Dialogue view")
+
+        self.btn_dual_view = tk.Button(
+            header_left,
+            text="◫ Dual",
+            font=("Segoe UI", 9, "bold"),
+            bg=t["bg_panel"],
+            fg=t["fg_text"],
+            activebackground=t["highlight_bg"],
+            activeforeground=t["fg_text"],
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            padx=6,
+            pady=5,
+            cursor="hand2",
+            command=lambda: getattr(self, "_dual_view_controller", None) and self._dual_view_controller.toggle(),
+        )
+        self.btn_dual_view.pack(side="left", fill="y", padx=(2, 0))
+        self.btn_dual_view._pa01_pady = 5
+        _legacy_create_tooltip(
+            self.btn_dual_view,
+            "Dual View — Compare original source and translated Dialogue Box side by side",
+            delay_ms=350,
+        )
+
+        self.nav_capsule = self._tag_role(
+            tk.Frame(header_center, bg=t["bg_editor"], bd=1, relief="solid", highlightthickness=0),
+            "ribbon",
+        )
+        self.nav_capsule.pack(side="left", fill="y")
+        self.ico_prev = load_pa01_icon(self, "nav_prev", bg_hex=btn_bg, size=(18, 18))
+        self.btn_prev = self._tag_role(
+            tk.Button(
+                self.nav_capsule, text="Prev", image=self.ico_prev,
+                compound="left" if self.ico_prev is not None else "none",
+                font=("Segoe UI", 9, "bold"),
+                bg=btn_bg, fg=btn_fg, activebackground=btn_hover, activeforeground=btn_fg,
+                disabledforeground=t["fg_muted"], bd=0, relief="flat", highlightthickness=0,
+                padx=6, pady=5, cursor="hand2", command=self.on_prev_box,
+            ),
+            "ribbon_btn",
+        )
+        self.btn_prev._pa01_wide_label = "Prev"
+        self.btn_prev._pa01_compact_label = "◀"
+        self.btn_prev._pa01_wide_padx = 6
+        self.btn_prev._pa01_pady = 5
+        self.btn_prev.pack(side="left", fill="y")
+        _add_vsep(self.nav_capsule)
+        self.lbl_box_counter = self._tag_role(
+            tk.Label(
+                self.nav_capsule, text="Box 0 / 0", width=11, anchor="center",
+                font=("Segoe UI", 9, "bold"),
+                bg=t["bg_editor"], fg=t["fg_text"], padx=4, pady=5,
+            ),
+            "label_ribbon",
+        )
+        self.lbl_box_counter.pack(side="left", fill="y")
+        _add_vsep(self.nav_capsule)
+        self.ico_next = load_pa01_icon(self, "nav_next", bg_hex=btn_bg, size=(18, 18))
+        self.btn_next = self._tag_role(
+            tk.Button(
+                self.nav_capsule, text="Next", image=self.ico_next,
+                compound="right" if self.ico_next is not None else "none",
+                font=("Segoe UI", 9, "bold"),
+                bg=btn_bg, fg=btn_fg, activebackground=btn_hover, activeforeground=btn_fg,
+                disabledforeground=t["fg_muted"], bd=0, relief="flat", highlightthickness=0,
+                padx=6, pady=5, cursor="hand2", command=self.on_next_box,
+            ),
+            "ribbon_btn",
+        )
+        self.btn_next._pa01_wide_label = "Next"

@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+S11 (v1.4.10) Verification Suite — Async XUAT Translation Archiving, Pre-Import Archive Checkbox,
+Complete Global Speaker Exclusion, 1-Line 54d Metadata/Actor Import, & Unified Progress Controller.
+
+Failing-first Defect/Behavior Probes (5):
+  - Probe 1: Async XUAT archiving worker off main thread, batched ttk.Treeview (0 per-cand widgets),
+             "XUAT Translation Archiving" title, cooperative cancel, & stale rejection.
+  - Probe 2: Pre-import "Archive the XUAT translation" checkbox defaults True; unchecked shows inline
+             warning and runs import-only (0 disk edits); checked launches archiving non-blockingly.
+  - Probe 3: U-11 complete global speaker dictionary exclusion across Pass 1/2/3 & multi-file
+             duplicates, while Dialogue/Title/Subtitle classify & Import speaker matching still works.
+  - Probe 4: U-14 ImportFromXUATDialog 1-line 54d Metadata/Unique Actor rows, no Box 0 in dialogue,
+             no Include Actor checkbox, both font presets parity, Document Identity Guard, Synopsis
+             preservation, multi-seg speaker rename, and mid-op rollback.
+  - Probe 5: U-12/U-13 Unified _ProgressTaskManager concurrent isolation, stale rejection, O(1)
+             progress coalescing under 5000-msg flood with reliable terminal delivery, cancellable
+             os.walk discovery in build_xuat_index(), & async Reload XUAT.
+
+Regression Guards (2):
+  - Guard 1: S07 SHA-256 StaleSourceError & mandatory archive-first intact.
+  - Guard 2: core.xuat_cleanup & core.xuat_index remain free of tkinter & misora imports.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+_REPO = Path(__file__).resolve().parent.parent
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+import misora  # noqa: E402
+from core.font_manager import PRESET_GLOBAL, PRESET_JP  # noqa: E402
+from core.story_ast import Record, StoryDocument  # noqa: E402
+from core.undo_journal import MetadataDelta  # noqa: E402
+from core.xuat_cleanup import (  # noqa: E402
+    AppliedXuatRecord,
+    StaleSourceError,
+    classify_cleanup_candidates,
+    execute_cleanup,
+)
+from core.xuat_index import build_xuat_index  # noqa: E402
+
+
+def _collect_descendants(widget: tk.Misc) -> list[tk.Misc]:
+    out: list[tk.Misc] = []
+    for child in widget.winfo_children():
+        out.append(child)
+        out.extend(_collect_descendants(child))
+    return out
+
+
+class S11TestBase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="misora_v15_s11_"))
+        self.config_path = self.tmp_dir / "misora_config.json"
+        self.config_path.write_text("{}", encoding="utf-8")
+
+        self.patch_cfg = patch.object(misora, "CONFIG_PATH", self.config_path)
+        self.patch_info = patch.object(misora.messagebox, "showinfo", return_value=None)
+        self.patch_warn = patch.object(misora.messagebox, "showwarning", return_value=None)
+        self.patch_err = patch.object(misora.messagebox, "showerror", return_value=None)
+
+        self.patch_cfg.start()
+        self.patch_info.start()
+        self.patch_warn.start()
+        self.patch_err.start()
+
+        self.app = misora.MisoraApp(restore_session=False, show_splash=False)
+        self.app._test_bypass_dialogs = True
+        self.app.withdraw()
+        self.app.backup_folder = str(self.tmp_dir / "backups")
+        self.app.xuat_archive_dir = self.tmp_dir / "backups" / "xuat_archive"
+
+    def tearDown(self) -> None:
+        try:
+            if self.app is not None:
+                self.app.destroy()
+        except Exception:
+            pass
+        self.app = None
+        import gc
+        gc.collect()
+        self.patch_err.stop()
+        self.patch_warn.stop()
+        self.patch_info.stop()
+        self.patch_cfg.stop()
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def _make_xuat_tree(self) -> tuple[Path, Path]:
+        proj_dir = self.tmp_dir / "proj"
+        text_dir = proj_dir / "BepInEx" / "Translation" / "en" / "Text"
+        text_dir.mkdir(parents=True, exist_ok=True)
+        return proj_dir, text_dir
+
+    def _open_story(self, doc: StoryDocument, name: str = "s11_story.v2.txt") -> Path:
+        p = self.tmp_dir / name
+        p.write_text(doc.to_v2_text(), encoding="utf-8")
+        self.app.open_file(p)
+        return p
+
+    def _wait_until(self, predicate, timeout: float = 6.0) -> bool:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                self.app.update()
+            except tk.TclError:
+                return False
+            if predicate():
+                return True
+            time.sleep(0.01)
+        return bool(predicate())
+
+
+class TestV15S11XuatArchivingProgress(S11TestBase):
+    """Failing-first probes (5) and regression guards (2) for S11 (v1.4.10)."""
+
+    def test_probe_1_async_archiving_worker_batched_treeview_and_stale_rejection(self) -> None:
+        """[Probe 1] Archiving scan runs off main thread, uses batched ttk.Treeview, supports cancel & stale rejection."""
+        proj_dir, text_dir = self._make_xuat_tree()
+        lines = []
+        records = []
+        applied = []
+        large_file = text_dir / "Large.txt"
+        for i in range(550):
+            jp = f"セリフ番号_{i:04d}_テスト会話文"
+            en = f"Translated dialogue line number {i:04d} for stress test."
+            lines.append(f"{jp}={en}")
+            records.append(Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", en if i >= 20 else jp]))
+            records.append(Record(cmd_id=10, cmd_name="touch", args=[]))
+            if i < 20:
+                applied.append(AppliedXuatRecord(file_path=large_file, line_number=i + 1, raw_key=jp, value=en, box_index=i))
+        large_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        idx = build_xuat_index([proj_dir])
+        doc = StoryDocument(records)
+        self.app._set_project_folder(proj_dir)
+        self._open_story(doc, "probe1.v2.txt")
+
+        worker_thread_ids: list[int] = []
+        orig_classify = misora.classify_cleanup_candidates
+
+        def spy_classify(*args, **kwargs):
+            worker_thread_ids.append(threading.get_ident())
+            return orig_classify(*args, **kwargs)
+
+        with patch.object(misora, "classify_cleanup_candidates", side_effect=spy_classify):
+            dlg = misora.XuatCleanupDialog(
+                self.app,
+                xuat_index=idx,
+                doc=doc,
+                applied_records=applied,
+                source_fingerprints=idx.file_fingerprints,
+                mode="post_import",
+            )
+            try:
+                self.assertEqual(dlg.title(), "XUAT Translation Archiving")
+                self.assertTrue(hasattr(dlg, "tree") and isinstance(dlg.tree, ttk.Treeview))
+                # No per-candidate tk.Checkbutton widgets inside candidate area
+                tree_parent_desc = _collect_descendants(dlg.tree.master)
+                self.assertEqual(
+                    [w for w in tree_parent_desc if isinstance(w, tk.Checkbutton)],
+                    [],
+                    "Candidate list must use ttk.Treeview, not per-candidate tk.Checkbuttons",
+                )
+                # Execute button disabled while scanning/inserting batches
+                done = self._wait_until(
+                    lambda: (not getattr(dlg, "_is_scanning", True)) and (getattr(dlg, "_batch_insert_job", "pending") is None),
+                    timeout=8.0,
+                )
+                self.assertTrue(done, "Async archiving scan & batched Treeview insert did not finish in time")
+                self.assertTrue(worker_thread_ids, "classify_cleanup_candidates was not called")
+                self.assertNotEqual(
+                    worker_thread_ids[0],
+                    threading.main_thread().ident,
+                    "classify_cleanup_candidates must execute off the main thread",
+                )
+                self.assertGreaterEqual(len(dlg.tree.get_children()), 500)
+                self.assertEqual(str(dlg.btn_execute.cget("state")), "normal")
+            finally:
+                if dlg.winfo_exists():
+                    dlg._on_close()
+
+        # Cooperative cancel + stale token rejection
+        gate = threading.Event()
+        cancelled_observed: list[bool] = []
+
+        def slow_classify(*args, **kwargs):
+            cancel_ev = kwargs.get("cancel_event")
+            gate.wait(timeout=2.0)
+            cancelled_observed.append(bool(cancel_ev is not None and cancel_ev.is_set()))
+            return orig_classify(*args, **kwargs)
+
+        with patch.object(misora, "classify_cleanup_candidates", side_effect=slow_classify):
+            dlg2 = misora.XuatCleanupDialog(
+                self.app,
+                xuat_index=idx,
+                doc=doc,
+                applied_records=applied,
+                source_fingerprints=idx.file_fingerprints,
+                mode="manual",
+            )
+            cancel_ev = dlg2._scan_cancel_event
+            dlg2._on_close()
+            self.assertTrue(cancel_ev.is_set(), "Closing dialog must signal cooperative cancel_event")
+            gate.set()
+            self._wait_until(lambda: bool(cancelled_observed), timeout=3.0)
+            self.app.update()
+            self.assertEqual(cancelled_observed, [True])
+
+    def test_probe_2_pre_import_archive_checkbox_default_on_and_unchecked_import_only(self) -> None:
+        """[Probe 2] 'Archive the XUAT translation' defaults True; unchecked is import-only with warning; checked opens Archiving."""
+        proj_dir, text_dir = self._make_xuat_tree()
+        main_txt = text_dir / "Main.txt"
+        orig_content = (
+            "第一章=Chapter 1: Awakening\n"
+            "ペコリーヌ=Pecorine\n"
+            "おはよう！=Good morning, my Lord!\n"
+        )
+        main_txt.write_text(orig_content, encoding="utf-8")
+        orig_bytes = main_txt.read_bytes()
+
+        self.app._set_project_folder(proj_dir)
+        doc1 = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["第一章"]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "おはよう！"]),
+        ])
+        self._open_story(doc1, "probe2_unchecked.v2.txt")
+
+        dlg = self.app.on_import_from_xuat()
+        self.assertIsNotNone(dlg)
+        try:
+            self.assertTrue(hasattr(dlg, "var_archive_xuat"))
+            self.assertTrue(dlg.var_archive_xuat.get(), "'Archive the XUAT translation' must default to True")
+
+            # Uncheck -> inline warning shown, import only (0 archiving dialog, 0 disk changes)
+            dlg.var_archive_xuat.set(False)
+            self.app.update_idletasks()
+            self.assertTrue(bool(dlg.lbl_archive_optout_warning.winfo_manager()))
+            self.assertTrue(dlg.lbl_archive_optout_warning.cget("text").strip())
+
+            with patch.object(misora.messagebox, "askyesno", return_value=True):
+                applied = dlg._on_apply_import()
+            self.assertTrue(applied)
+            self.assertIsNone(getattr(self.app, "_xuat_cleanup_dialog", None))
+            self.assertEqual(main_txt.read_bytes(), orig_bytes, "Unchecked Archive must leave XUAT files 100% untouched")
+        finally:
+            if dlg.winfo_exists():
+                dlg._on_close()
+
+        # Checked -> launches XUAT Translation Archiving non-blockingly with non-speaker applied_records only
+        doc2 = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["第一章"]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "おはよう！"]),
+        ])
+        self._open_story(doc2, "probe2_checked.v2.txt")
+        dlg2 = self.app.on_import_from_xuat()
+        self.assertIsNotNone(dlg2)
+        try:
+            self.assertTrue(dlg2.var_archive_xuat.get())
+            with patch.object(misora.messagebox, "askyesno", return_value=True):
+                applied2 = dlg2._on_apply_import()
+            self.assertTrue(applied2)
+            cdlg = getattr(self.app, "_xuat_cleanup_dialog", None)
+            self.assertIsNotNone(cdlg, "Checked Archive must launch XUAT Translation Archiving")
+            self.assertEqual(cdlg.title(), "XUAT Translation Archiving")
+            # Applied records must NOT include speaker records
+            applied_keys = {r.raw_key for r in cdlg.applied_records}
+            self.assertNotIn("ペコリーヌ", applied_keys)
+            self.assertIn("おはよう！", applied_keys)
+            self._wait_until(lambda: not getattr(cdlg, "_is_scanning", False), timeout=5.0)
+        finally:
+            cdlg = getattr(self.app, "_xuat_cleanup_dialog", None)
+            if cdlg is not None and cdlg.winfo_exists():
+                cdlg._on_close()
+
+    def test_probe_3_global_speaker_dictionary_completely_excluded_from_archiving(self) -> None:
+        """[Probe 3] U-11: Global speaker dictionary entries excluded across Pass 1/2/3 & multi-file duplicates."""
+        proj_dir, text_dir = self._make_xuat_tree()
+        f_main = text_dir / "A_Main.txt"
+        f_alt = text_dir / "B_Alt.txt"
+
+        f_main.write_text(
+            "ヒヨリ=Hiyori\n"
+            "ペコリーヌ=Pecorine\n"
+            "シズル=Shizuru\n"
+            "あの子はペコリーヌ=Pecorine\n"
+            "こんにちは、お元気ですか？=Hello, how are you doing today?\n"
+            "第一章=Chapter 1: Opening\n"
+            "プロローグ=Prologue Story\n",
+            encoding="utf-8",
+        )
+        f_alt.write_text(
+            "ペコリーヌ=Pecorine Alt\n"
+            "シズル=Shizuru Alt\n",
+            encoding="utf-8",
+        )
+
+        idx = build_xuat_index([proj_dir])
+        doc = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["Chapter 1: Opening"]),
+            Record(cmd_id=32, cmd_name="cmd_32", args=["Prologue Story"]),
+            Record(cmd_id=6, cmd_name="print", args=["ヒヨリ", "Hello, how are you doing today?"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Pecorine"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["シズル", "別セリフ"]),
+        ])
+
+        # Even if a caller passes a speaker entry in applied_records (Pass 1) and renamed speaker in doc
+        applied_with_speaker = [
+            AppliedXuatRecord(file_path=f_main, line_number=3, raw_key="シズル", value="Shizuru", box_index=2),
+            AppliedXuatRecord(file_path=f_main, line_number=5, raw_key="こんにちは、お元気ですか？", value="Hello, how are you doing today?", box_index=0),
+        ]
+
+        analysis = classify_cleanup_candidates(
+            idx,
+            doc,
+            applied_records=applied_with_speaker,
+            duplicate_scope="all_duplicates",
+            protected_actors=["ペコリーヌ", "ヒヨリ", "シズル"],
+        )
+
+        cand_keys = {(c.file_path.name, c.line_number): c for c in analysis.candidates}
+        # 1. Single-file actor entries excluded (0 rows)
+        self.assertNotIn(("A_Main.txt", 1), cand_keys)  # ヒヨリ
+        self.assertNotIn(("A_Main.txt", 2), cand_keys)  # ペコリーヌ
+        # 2. Multi-file duplicate actor key excluded (0 rows)
+        self.assertNotIn(("B_Alt.txt", 1), cand_keys)   # ペコリーヌ=Pecorine Alt
+        # 3. Actor entry passed inside applied_records (Pass 1) excluded (0 rows)
+        self.assertNotIn(("A_Main.txt", 3), cand_keys)  # シズル
+        # 4. Duplicate of actor entry in Pass 2 excluded (0 rows)
+        self.assertNotIn(("B_Alt.txt", 2), cand_keys)   # シズル=Shizuru Alt
+        # 5. Dialogue right-side value ambiguous with actor/speaker entry excluded conservatively (0 rows)
+        self.assertNotIn(("A_Main.txt", 4), cand_keys)  # あの子はペコリーヌ=Pecorine
+
+        # 6. Normal Dialogue, Title, and Subtitle classify normally
+        self.assertIn(("A_Main.txt", 5), cand_keys)
+        self.assertEqual(cand_keys[("A_Main.txt", 5)].tier, "applied")
+        self.assertIn(("A_Main.txt", 6), cand_keys)
+        self.assertEqual(cand_keys[("A_Main.txt", 6)].tier, "already_translated_unique")
+        self.assertIn(("A_Main.txt", 7), cand_keys)
+        self.assertEqual(cand_keys[("A_Main.txt", 7)].tier, "already_translated_unique")
+
+        # Speaker lookup remains intact for ImportFromXUATDialog
+        self.assertIsNotNone(idx.lookup_translation("ヒヨリ"))
+        self.assertIsNotNone(idx.lookup_translation("ペコリーヌ"))
+

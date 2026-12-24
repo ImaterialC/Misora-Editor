@@ -1,0 +1,537 @@
+    def _on_box0_metadata_edited(self) -> bool:
+        """Triggered on keystroke when editing Episode Title, Subtitle, or Synopsis in Box 0. Returns True if mutated (BUG-30)."""
+        if not self.current_doc or not self.current_doc.has_metadata():
+            return False
+        if not getattr(self, "is_box0_active", False):
+            return False
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            return False
+        if hasattr(self, "panel_box0_metadata") and not self._is_widget_packed(self.panel_box0_metadata):
+            return False
+        if not self._widget_owner_matches("box0"):
+            return False
+        self._flush_quick_edit_session()
+        meta = self.current_doc.get_metadata()
+        old_title = meta.get("title", "")
+        old_subtitle = meta.get("subtitle", "")
+        old_summary = meta.get("summary", "")
+
+        new_title = self.var_box0_title.get()
+        new_subtitle = self.var_box0_subtitle.get()
+        new_summary = self.txt_box0_summary.get("1.0", "end-1c")
+
+        if (old_title, old_subtitle, old_summary) != (new_title, new_subtitle, new_summary):
+            self.undo_journal.record(
+                MetadataDelta(
+                    file_path=str(self.current_file_path or ""),
+                    old_title=old_title,
+                    new_title=new_title,
+                    old_subtitle=old_subtitle,
+                    new_subtitle=new_subtitle,
+                    old_summary=old_summary,
+                    new_summary=new_summary,
+                ),
+                label="Edit story metadata (Box 0)"
+            )
+            self.current_doc.set_metadata(title=new_title, subtitle=new_subtitle, summary=new_summary)
+            self._mark_document_dirty(self.current_file_path)
+            if hasattr(self, "_card_widgets") and -1 in self._card_widgets:
+                c0_txt = self._card_widgets[-1].get("txt")
+                if c0_txt and c0_txt.winfo_exists():
+                    c0_txt.delete("1.0", tk.END)
+                    c0_txt.insert("1.0", new_summary)
+            self._update_box0_char_counter()
+            self._update_char_overflow_indicator()
+            self._update_raw_view()
+            return True
+        return False
+
+    def _navigate_pinned_speaker(self, direction: str) -> None:
+        """Navigate Prev/Next strictly within current StoryDocument matching _pinned_speaker_name (no wrap-around; U-02)."""
+        self._flush_quick_edit_session()
+        doc = self.current_doc
+        if not doc or not doc.boxes:
+            return
+        target_sp = self._pinned_speaker_name
+        matches = [i for i, b in enumerate(doc.boxes) if b.speaker == target_sp]
+        disp = target_sp if target_sp else "(Narration)"
+        total_m = len(matches)
+
+        if direction == "next":
+            start = 0 if getattr(self, "is_box0_active", False) else (self.current_box_idx + 1)
+            nxt = next((i for i in matches if i >= start), None)
+            if nxt is None:
+                self.show_toast(f"Speaker {disp} — this is the last time speaking in this chapter")
+                return
+            self.is_box0_active = False
+            self.current_box_idx = nxt
+            k = matches.index(nxt) + 1
+        else:
+            if getattr(self, "is_box0_active", False):
+                self.show_toast(f"Speaker {disp} — this is the first time speaking in this chapter")
+                return
+            prv = next((i for i in reversed(matches) if i < self.current_box_idx), None)
+            if prv is None:
+                self.show_toast(f"Speaker {disp} — this is the first time speaking in this chapter")
+                return
+            self.is_box0_active = False
+            self.current_box_idx = prv
+            k = matches.index(prv) + 1
+
+        if self.var_continuous_view.get():
+            self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+        else:
+            self._update_views()
+        self.show_toast(f"Speaker {disp} — Box #{self.current_box_idx + 1} ({k} of {total_m})")
+
+    def on_prev_box(self) -> None:
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.move(-1)
+        self._flush_quick_edit_session()
+        self._close_speaker_autocomplete()
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
+        if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
+            self._navigate_pinned_speaker("prev")
+            return
+        if self.is_box0_active:
+            return
+
+        if self.current_doc and self.current_box_idx == 0:
+            if self.current_doc.has_metadata():
+                self.is_box0_active = True
+                if self.var_continuous_view.get():
+                    self._focus_continuous_box(-1, move_cursor=True)
+                else:
+                    self._update_views()
+            return
+
+        if self.current_doc and self.current_box_idx > 0:
+            self.current_box_idx -= 1
+            if self.var_continuous_view.get():
+                self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+            else:
+                self._update_views()
+
+    def on_next_box(self) -> None:
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.move(1)
+        self._flush_quick_edit_session()
+        self._close_speaker_autocomplete()
+        if hasattr(self, "_cancel_mtl_box_requests"):
+            self._cancel_mtl_box_requests()
+        if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
+            self._navigate_pinned_speaker("next")
+            return
+        if self.is_box0_active:
+            self.is_box0_active = False
+            self.current_box_idx = 0
+            if self.var_continuous_view.get():
+                self._focus_continuous_box(0, move_cursor=True)
+            else:
+                self._update_views()
+            return
+
+        if self.current_doc and self.current_box_idx < len(self.current_doc.boxes) - 1:
+            self.current_box_idx += 1
+            if self.var_continuous_view.get():
+                self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+            else:
+                self._update_views()
+
+    def is_box_locked(self, box_idx: int) -> bool:
+        """Check if dialogue box at box_idx is locked against translation / batch mutations (Rule 20 D8 / S06)."""
+        if self.current_doc and 0 <= box_idx < len(self.current_doc.boxes):
+            b_uid = _get_box_uid(self.current_doc.boxes[box_idx])
+            if b_uid is not None and b_uid in getattr(self, "_locked_box_uids", set()):
+                return True
+        return box_idx in getattr(self, "_locked_boxes", set())
+
+    def _on_toggle_card_lock(self, box_idx: int) -> None:
+        """Toggle Translation Lock on a specific dialogue box card."""
+        if not self.current_doc or not self.current_doc.boxes:
+            return
+        if not (0 <= box_idx < len(self.current_doc.boxes)):
+            return
+        self.current_box_idx = box_idx
+        self.is_box0_active = False
+        sync_box_actions(self)
+        self.on_toggle_lock_current_box()
+
+    def on_toggle_lock_current_box(self) -> None:
+        """Toggle Translation Lock on active dialogue box (Ctrl+L / Rule 20 D8 / S06)."""
+        if vars(self).get("subtitle_session"):
+            return self._subtitle_workspace.toggle_lock()
+        if not self.current_doc or not self.current_doc.boxes:
+            return
+        if getattr(self, "is_box0_active", False):
+            self.show_toast("Meta (Dialogue Box #0) cannot be locked.")
+            return
+        b_idx = self.current_box_idx
+        if not (0 <= b_idx < len(self.current_doc.boxes)):
+            return
+        box = self.current_doc.boxes[b_idx]
+        b_uid = _get_box_uid(box)
+
+        if not hasattr(self, "_locked_box_uids"):
+            self._locked_box_uids = set()
+        if not hasattr(self, "_locked_boxes"):
+            self._locked_boxes = set()
+
+        is_currently_locked = (b_uid is not None and b_uid in self._locked_box_uids) or (b_idx in self._locked_boxes)
+        if is_currently_locked:
+            if b_uid is not None:
+                self._locked_box_uids.discard(b_uid)
+            self._locked_boxes.discard(b_idx)
+            self.show_toast(f"🔓 Dialogue Box #{b_idx + 1} unlocked")
+        else:
+            if b_uid is not None:
+                self._locked_box_uids.add(b_uid)
+            self._locked_boxes.add(b_idx)
+            self.show_toast(f"🔒 Dialogue Box #{b_idx + 1} locked from batch/paste edits")
+
+        if self.current_file_path:
+            cur_p = Path(self.current_file_path).resolve()
+            if cur_p in self.open_documents:
+                self.open_documents[cur_p]["locked_box_uids"] = set(self._locked_box_uids)
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            if hasattr(self, "_patch_as_visible_card_header"):
+                self._patch_as_visible_card_header(b_idx)
+            if hasattr(self, "_sync_as_active_highlight"):
+                self._sync_as_active_highlight()
+            self._update_raw_view()
+        else:
+            self._update_views()
+
+    def _resync_box_indices_from_uids(self) -> None:
+        """Re-sync positional indices (_locked_boxes, _modified_boxes, _original_box_texts) from authoritative UIDs (S06 / S07)."""
+        if self.current_doc and self.current_doc.boxes:
+            if hasattr(self, "_locked_box_uids"):
+                self._locked_boxes = {i for i, b in enumerate(self.current_doc.boxes) if _get_box_uid(b) in self._locked_box_uids}
+            if hasattr(self, "_modified_box_uids"):
+                self._modified_boxes = {i for i, b in enumerate(self.current_doc.boxes) if _get_box_uid(b) in self._modified_box_uids}
+            if hasattr(self, "_original_jp_by_uid"):
+                self._original_box_texts = {i: self._original_jp_by_uid.get(_get_box_uid(b), "") for i, b in enumerate(self.current_doc.boxes)}
+        else:
+            self._locked_boxes = set()
+            self._modified_boxes = set()
+            self._original_box_texts = {}
+
+    def _get_dialogue_measure_font(self) -> tkfont.Font:
+        """Return a cached tkfont.Font matching the active dialogue editor font."""
+        d_fam, d_weight = self._resolve_active_dialogue_font_parts()
+        d_sz = self.dialogue_font_size
+        weight = d_weight or "normal"
+        cached = getattr(self, "_dialogue_measure_font", None)
+        if cached is None:
+            cached = tkfont.Font(root=self, family=d_fam, size=d_sz, weight=weight)
+            self._dialogue_measure_font = cached
+        else:
+            try:
+                if (
+                    cached.cget("family") != d_fam
+                    or int(cached.cget("size")) != d_sz
+                    or cached.cget("weight") != weight
+                ):
+                    cached.configure(family=d_fam, size=d_sz, weight=weight)
+            except Exception:
+                cached = tkfont.Font(root=self, family=d_fam, size=d_sz, weight=weight)
+                self._dialogue_measure_font = cached
+        return cached
+
+    def _get_ruler_measure_font(self) -> tkfont.Font:
+        """Return a cached tkfont.Font locked to Nunito Bold for constant 54d ruler calibration (U19)."""
+        if hasattr(self, "font_manager"):
+            r_fam, r_weight = self.font_manager.resolve_font_parts(
+                PRESET_GLOBAL, available_families=self._get_available_font_families()
+            )
+        else:
+            r_fam, r_weight = ("Segoe UI", None)
+        r_sz = self.dialogue_font_size
+        weight = r_weight or "normal"
+        cached = getattr(self, "_ruler_measure_font", None)
+        if cached is None:
+            cached = tkfont.Font(root=self, family=r_fam, size=r_sz, weight=weight)
+            self._ruler_measure_font = cached
+        else:
+            try:
+                if (
+                    cached.cget("family") != r_fam
+                    or int(cached.cget("size")) != r_sz
+                    or cached.cget("weight") != weight
+                ):
+                    cached.configure(family=r_fam, size=r_sz, weight=weight)
+            except Exception:
+                cached = tkfont.Font(root=self, family=r_fam, size=r_sz, weight=weight)
+                self._ruler_measure_font = cached
+        return cached
+
+    def _get_54d_reference_safe_w(self) -> int:
+        """Return canonical 54 digit-width pixel boundary using Nunito Bold reference font (U-07)."""
+        rf = self._get_ruler_measure_font()
+        sample = "1234567890" * (DIALOGUE_MAX_DIGITS // 10) + "1234567890"[: (DIALOGUE_MAX_DIGITS % 10)]
+        return max(1, int(rf.measure(sample)))
+
+    def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
+        """Shared pixel-calibrated dialogue measurement helper (S17 / S02 / S09 U-07).
+
+        Uses constant Nunito Bold ruler font for `safe_w` (54 digit-widths)
+        and active editor font for rendered line widths, with O(1) fast-path
+        for non-overflowing lines and O(log L) binary search when overflowing.
+        """
+        f = self._get_dialogue_measure_font()
+        safe_w = self._get_54d_reference_safe_w()
+        digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
+        placeholder_sample = "PlayerName"
+
+        raw_lines = text.split("\n") if text else [""]
+        line_metrics: List[Dict[str, Any]] = []
+
+        for line_no, raw_line in enumerate(raw_lines, start=1):
+            units: List[Tuple[int, str]] = []
+            pos = 0
+            for m in NGUI_TOKEN_RE.finditer(raw_line):
+                if m.start() > pos:
+                    for j in range(pos, m.start()):
+                        units.append((j, raw_line[j]))
+                tok = m.group(0)
+                ruby_m = RUBY_RE.fullmatch(tok)
+                if ruby_m:
+                    base_start = m.start(3)
+                    base_end = m.end(3)
+                    if base_start >= 0 and base_end >= base_start:
+                        for j in range(base_start, base_end):
+                            units.append((j, raw_line[j]))
+                elif PLACEHOLDER_RE.fullmatch(tok):
+                    units.append((m.start(), placeholder_sample))
+                pos = m.end()
+            if pos < len(raw_line):
+                for j in range(pos, len(raw_line)):
+                    units.append((j, raw_line[j]))
+
+            full_rendered = "".join(piece for _, piece in units)
+            pixel_width = int(f.measure(full_rendered)) if full_rendered else 0
+            overflow_raw_start: Optional[int] = None
+
+            if pixel_width > safe_w and units:
+                lo, hi = 1, len(units)
+                while lo < hi:
+                    mid = (lo + hi) // 2
+                    w_mid = int(f.measure("".join(piece for _, piece in units[:mid])))
+                    if w_mid > safe_w:
+                        hi = mid
+                    else:
+                        lo = mid + 1
+                overflow_raw_start = units[lo - 1][0]
+
+            line_metrics.append({
+                "line_no": line_no,
+                "pixel_width": pixel_width,
+                "overflow_raw_start": overflow_raw_start,
+                "raw_len": len(raw_line),
+            })
+
+        line_count = len(raw_lines)
+        return {
+            "safe_w": safe_w,
+            "digit_w": digit_w,
+            "line_count": line_count,
+            "has_line_overflow": line_count >= 4,
+            "has_width_overflow": any(l["overflow_raw_start"] is not None for l in line_metrics),
+            "lines": line_metrics,
+        }
+
+    def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
+        """Update pixel-calibrated 54d x 3L (or Box 0 57d x 5L) advisory indicator in Row 1."""
+        lbl = getattr(self, "lbl_char_overflow", None)
+        if not lbl or not lbl.winfo_exists():
+            return
+        t = self.theme
+        ov_fg = "#c9184a" if self._is_light_theme() else "#ff5c7c"
+        if getattr(self, "is_box0_active", False):
+            if text is None:
+                if hasattr(self, "txt_box0_summary") and self.txt_box0_summary.winfo_exists():
+                    text = self.txt_box0_summary.get("1.0", "end-1c")
+                elif self.current_doc and hasattr(self.current_doc, "get_metadata"):
+                    text = str(self.current_doc.get_metadata().get("summary", "") or "")
+                else:
+                    text = ""
+            f = self._get_dialogue_measure_font()
+            ref_54d_w = self._get_54d_reference_safe_w()
+            d_equiv, line_count, is_ov = measure_box0_summary_metrics(text, f.measure, ref_54d_w)
+            lbl.config(
+                text=f"{d_equiv}/{BOX0_SUMMARY_MAX_DIGITS}d · {line_count}/{BOX0_SUMMARY_MAX_LINES}L",
+                bg=t["bg_panel"],
+                fg=ov_fg if is_ov else t["fg_muted"],
+            )
+            return
+        if text is None:
+            if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+                text = self.txt_dialogue.get("1.0", "end-1c")
+            else:
+                text = ""
+        metrics = self._measure_dialogue_metrics(text)
+        digit_w = max(1e-6, float(metrics["digit_w"]))
+        max_px = max((l["pixel_width"] for l in metrics["lines"]), default=0)
+        d_equiv = int(round(max_px / digit_w))
+        line_count = metrics["line_count"]
+        is_ov = bool(metrics["has_width_overflow"] or metrics["has_line_overflow"])
+        d_prefix = ">" if (metrics["has_width_overflow"] and d_equiv <= DIALOGUE_MAX_DIGITS) else ""
+        lbl.config(
+            text=f"{d_prefix}{d_equiv}/{DIALOGUE_MAX_DIGITS}d · {line_count}/{DIALOGUE_MAX_LINES}L",
+            bg=t["bg_panel"],
+            fg=ov_fg if is_ov else t["fg_muted"],
+        )
+
+    def _apply_overflow_highlights(self, widget: Optional[tk.Text]) -> None:
+        """Apply inline horizontal (>54d) and full-line vertical (>= 4 lines) overflow highlights (Box 0 & Preview immune)."""
+        if not widget or not widget.winfo_exists():
+            return
+        if widget is getattr(self, "txt_dialogue_preview", None):
+            try:
+                widget.tag_remove("line_overflow", "1.0", tk.END)
+            except Exception:
+                pass
+            return
+        if getattr(self, "is_box0_active", False) and widget in (
+            getattr(self, "txt_dialogue", None),
+            getattr(self, "txt_dialogue_preview", None),
+        ):
+            try:
+                widget.tag_remove("line_overflow", "1.0", tk.END)
+            except Exception:
+                pass
+            return
+        try:
+            widget.tag_remove("line_overflow", "1.0", tk.END)
+            text = widget.get("1.0", "end-1c")
+            metrics = self._measure_dialogue_metrics(text)
+            for info in metrics["lines"]:
+                ln = info["line_no"]
+                ov_start = info["overflow_raw_start"]
+                if ln >= 4:
+                    widget.tag_add("line_overflow", f"{ln}.0", f"{ln}.end")
+                elif ov_start is not None:
+                    widget.tag_add("line_overflow", f"{ln}.{ov_start}", f"{ln}.end")
+        except Exception:
+            pass
+
+    def _apply_gutter_overflow_tag(self, gutter_widget: Optional[tk.Text]) -> None:
+        """Color vertical line-number gutter red from line 4+ (3 or more linebreaks)."""
+        if not gutter_widget or not gutter_widget.winfo_exists():
+            return
+        if getattr(self, "is_box0_active", False) and gutter_widget == getattr(self, "gutter_clean", None):
+            try:
+                gutter_widget.tag_remove("gutter_overflow", "1.0", tk.END)
+            except Exception:
+                pass
+            return
+        try:
+            ov_fg = "#ff5c7c" if not self._is_light_theme() else "#c9184a"
+            d_sz = self.dialogue_font_size
+            gutter_widget.tag_configure(
+                "gutter_overflow",
+                foreground=ov_fg,
+                font=self._get_dialogue_font_tuple(d_sz, "bold"),
+            )
+            gutter_widget.tag_remove("gutter_overflow", "1.0", tk.END)
+            total_lines = int(gutter_widget.index("end-1c").split(".")[0])
+            if total_lines >= 4:
+                gutter_widget.tag_add("gutter_overflow", "4.0", tk.END)
+        except Exception:
+            pass
+
+    def _draw_single_pixel_ruler(self, canvas: tk.Canvas, x0: int) -> None:
+        """Render tick marks and constant 54 digit-width overflow zone on a Canvas ruler (U19)."""
+        if not canvas or not canvas.winfo_exists():
+            return
+        t = self.theme
+        light = self._is_light_theme()
+        gutter_bg = "#e8e8e8" if light else "#2d2d30"
+        gutter_fg = "#707070" if light else "#858585"
+        red_zone_bg = "#ffd6dc" if light else "#4a1c24"
+        red_fg = "#c9184a" if light else "#ff5c7c"
+        marker_fg = t["misora_pink"]
+
+        canvas.configure(bg=gutter_bg)
+        keep_item = getattr(self, "_pa01_select_box_canvas_item", None)
+        for item_id in canvas.find_all():
+            if item_id != keep_item:
+                canvas.delete(item_id)
+
+        safe_w = self._get_54d_reference_safe_w()
+        digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
+        ch = max(20, int(canvas.winfo_height() or 20))
+        cw = max(int(canvas.winfo_width() or 0), int(x0 + safe_w + 180))
+
+        # Red overflow zone past 54 digit-widths
+        ov_x = x0 + safe_w
+        canvas.create_rectangle(ov_x, 0, cw, ch, fill=red_zone_bg, outline="")
+        canvas.create_line(x0, ch - 1, cw, ch - 1, fill=gutter_fg)
+
+        col = 0
+        while True:
+            tx = x0 + int(round(col * digit_w))
+            if tx > cw - 8:
+                break
+            is_major = (col % 10 == 0) or (col == DIALOGUE_MAX_DIGITS)
+            tick_h = 8 if is_major else 4
+            tick_col = red_fg if col > DIALOGUE_MAX_DIGITS else (marker_fg if col == DIALOGUE_MAX_DIGITS else gutter_fg)
+            canvas.create_line(tx, ch - tick_h - 1, tx, ch - 1, fill=tick_col, width=2 if col == DIALOGUE_MAX_DIGITS else 1)
+            if is_major:
+                if col == DIALOGUE_MAX_DIGITS:
+                    canvas.create_text(
+                        ov_x - 3, 2, text=f"{DIALOGUE_MAX_DIGITS}d", anchor="ne", fill=tick_col, font=("Segoe UI", 7, "bold")
+                    )
+                elif col != 50:
+                    canvas.create_text(
+                        tx + 2, 2, text=str(col), anchor="nw", fill=tick_col, font=("Segoe UI", 7, "normal")
+                    )
+            if col == 50:
+                col = DIALOGUE_MAX_DIGITS
+            elif col == DIALOGUE_MAX_DIGITS:
+                col = 55
+            else:
+                col += 5
+
+        canvas.create_line(ov_x, 0, ov_x, ch, fill=marker_fg, width=2)
+        canvas.create_text(ov_x + 5, 2, text=f">{DIALOGUE_MAX_DIGITS}d", anchor="nw", fill=red_fg, font=("Segoe UI", 7, "bold"))
+        if keep_item is not None and canvas is getattr(self, "ruler_clean", None):
+            try:
+                canvas.tag_raise(keep_item)
+            except Exception:
+                pass
+
+    def _schedule_pixel_ruler_redraw(self) -> None:
+        """Coalesce and defer pixel ruler redraw until after Tk geometry layout settles."""
+        if getattr(self, "_is_closing", False):
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        prev = getattr(self, "_pixel_ruler_redraw_job", None)
+        if prev is not None:
+            try:
+                self.after_cancel(prev)
+            except Exception:
+                pass
+            self._pixel_ruler_redraw_job = None
+
+        def _run() -> None:
+            self._pixel_ruler_redraw_job = None
+            if getattr(self, "_is_closing", False):
+                return
+            try:
+                if not self.winfo_exists():
+                    return
+            except Exception:
+                return
+            self._redraw_pixel_rulers()
+
+        try:
+            self._pixel_ruler_redraw_job = self.after_idle(_run)
+        except Exception:
+            self._pixel_ruler_redraw_job = None
+

@@ -1,0 +1,412 @@
+    def replay(self, run, sid, glossary):
+        binding = self.runs[run]["bindings"][sid]
+        job = self.jobs / run
+        try:
+            fields = worker.read(checked(job / f"{sid}.json"))["fields"]
+            packet = worker.read(checked(job / f"{sid}.packet"))
+            path = checked(job / f"{sid}.state")
+            if not path.is_file() or path.stat().st_size > MAX_STATE:
+                raise ValueError("invalid private state")
+            state = path.read_bytes().decode()
+            assignment = Assignment.from_state(glossary, state,
+                                               expected_digest=binding["state"])
+            agent = checked(self.exchange(run) / "packets" / self.result(run, sid).name)
+            if agent.exists() and worker.encode(worker.read(agent)) != worker.encode(packet):
+                raise ValueError("agent packet changed")
+            if binding["file"] == sid:
+                projection = narrative_packet(assignment, fields, state)
+                projection.update(episode=sid, run=run)
+                if "arc_overview" in packet:
+                    projection["arc_overview"] = [
+                        {"id": k, "title": b["title"]} for k, b in self.runs[run]["bindings"].items()
+                        if k[:4] == sid[:4] and "hold" not in b]
+                expected = worker.encode(projection)
+            else:
+                expected = assignment.payload().encode()  # Earlier opaque v4 packets.
+            if (worker.digest(worker.encode(fields)) != binding["addresses"]
+                    or worker.digest(worker.encode(packet)) != binding["packet"]
+                    or expected != worker.encode(packet)
+                    or packet["lines"].keys() != sources(fields).keys()):
+                raise ValueError("packet or addresses changed")
+            return fields, packet, assignment
+        except (KeyError, TypeError, OSError, ValueError, StoryError) as exc:
+            raise ValueError(f"{run}/{sid}: cannot replay job: {exc}") from exc
+
+    def prepare(self, run, *, dispatch=False, no_db=False):
+        record = self.current(run)
+        if not record["active"] and record["phase"] != "completed":
+            raise ValueError("cancelled queue")
+        glossary = load(self.glossary_path)
+        if dispatch and record["phase"] == "queued":
+            self.dispatch(record, glossary, no_db)
+            record = self.runs[run]
+        if record["phase"] not in ("sent", "completed") or record["glossary"] != glossary.digest:
+            raise ValueError(f"{run}: unsent job or glossary changed")
+        if record.get("mode") not in ("db", "no-db") or record["bindings"].keys() != record["manifest"].keys():
+            raise ValueError(f"{run}: incomplete job")
+        names = set()
+        # Validate every private file before publishing or installing anything.
+        for sid, binding in record["bindings"].items():
+            if not isinstance(binding, dict) or not binding:
+                raise ValueError(f"{run}/{sid}: missing binding")
+            if "hold" not in binding:
+                self.replay(run, sid, glossary)
+                name = self.result(run, sid).name
+                if name in names:
+                    raise ValueError(f"{run}: repeated packet name")
+                names.add(name)
+        exchange = self.exchange(run)
+        if exchange.exists() or record.get("agent_hash"):
+            worker.check_job_hygiene(exchange, allowed=names, expected=record.get("agent_hash"))
+        return glossary
+
+    def review(self, run, sid, glossary, answer):
+        fields, packet, assignment = self.replay(run, sid, glossary)
+        restored, flags = worker.audit(packet, answer, assignment, sources(fields))
+        return fields, restored, {"flags": flags, "gaps": list(assignment.gaps.items())}
+
+    def episodes(self, run):
+        record = self.current(run)
+        rows = []
+        for sid, binding in record["bindings"].items():
+            item = binding or {}
+            reason = item.get("hold", "")
+            status = "Held" if reason else "Pending"
+            if sid in self.installed or sid in self.empty:
+                failure = record.get("errors", {}).get(sid)
+                if failure and failure.get("collision"):
+                    status, reason = "Held", failure["reason"]
+                elif sid in self.empty or self.installed[sid].duplicates:
+                    status, reason = "Held", "conflicting output files"
+                else:
+                    status = "Installed"
+            elif "file" in item:
+                reply = self.result(run, sid)
+                checkpoint = checked(reply.with_name(".ckpt_" + reply.name))
+                try:
+                    if reply.exists():
+                        answer = worker.read(reply)
+                        if answer.get("version") != 4 or not isinstance(answer.get("lines"), dict):
+                            raise ValueError("invalid reply")
+                        status = "Ready"
+                    elif checkpoint.exists():
+                        held, finished = worker.checkpoint_status(
+                            checkpoint, record.get("agent_hash"), item.get("lines"))
+                        if held:
+                            reason = ", ".join(f"{k}: {v}" for k, v in held.items())
+                            status = "Held" if finished else "Pending"
+                except (OSError, ValueError) as exc:
+                    status, reason = "Held", str(exc)
+                failure = record.get("errors", {}).get(sid)
+                if (failure and not failure.get("collision")
+                        and (not reply.exists() or failure["mtime"] == reply.stat().st_mtime_ns)):
+                    status, reason = "Held", failure["reason"]
+            rows.append({"id": sid, "title": item.get("title", ""), "lines": item.get("lines", 0),
+                             "voices": item.get("voices", 0), "status": status, "reason": reason,
+                             "flags": record.get("flags", {}).get(sid, 0)})
+        return rows
+
+    def handoff(self, run, *, present=True):
+        record = self.current(run)
+        via = record.get("via", "agent")
+        prompt = record.get("prompt", "")
+        dest = record.get("destination", str(self.exchange(run)))
+        rows = self.episodes(run)
+        view = {"run": run, "family": FAMILY_LABEL[self.family.name], "mode": "ZIP" if via == "zip" else via.title(),
+                    "db": record.get("mode", "queued"), "path": dest, "prompt": prompt, "episodes": rows,
+                    "complete": record["phase"] == "completed"}
+        path = checked(self.root / "dashboards" / run / "story_dashboard.html")
+        write_bytes_atomic(path, dashboard.render(view).encode())
+        if present:
+            if via == "agent" and prompt and any(r["status"] == "Pending" for r in rows):
+                if record.get("agent_hash"):
+                    worker.check_job_hygiene(self.exchange(run), expected=record["agent_hash"])
+                if self.launch and dashboard.copy_to_clipboard(prompt):
+                    print("Prompt copied. Press Ctrl+V in your Agent.")
+                else:
+                    print("Agent prompt:", self.exchange(run) / "PROMPT.txt")
+            dashboard.open_dashboard(path, enabled=self.launch)
+            print("Dashboard:", path)
+            print({"agent": "Job directory:", "zip": "ZIP:", "web": "Web:"}[via], dest)
+            print("When ready, choose 2 in story.bat or run story.bat apply --run" if via == "agent"
+                  else "Collect with Option 2 in story.bat for run", run)
+        return rows
+
+    def apply(self, run):
+        glossary = self.prepare(run)
+        record = self.runs[run]
+        wrap = story_apply.wrapper(self.wrap and self.family is ADV)
+        counts = Counter()
+        errors = {}
+        flags_by_id = record.setdefault("flags", {})
+        for sid, binding in record["bindings"].items():
+            if sid in self.installed or sid in self.empty:
+                try:
+                    receipt = self.receipt(run, sid)
+                    if sid in self.empty or self.installed[sid].duplicates or not receipt.exists():
+                        raise ValueError("installed elsewhere, refusing collision")
+                    story_apply.owned_output(sid, self.output, worker.read(receipt))
+                except (ValueError, OSError, StoryError) as exc:
+                    print(sid, exc)
+                    errors[sid] = {"reason": str(exc), "collision": True}
+                    counts["failed"] += 1
+                else:
+                    counts["already installed"] += 1
+                continue
+            if "hold" in binding:
+                print(sid, "extraction hold", binding["hold"])
+                counts["held"] += 1
+                continue
+            path = self.result(run, sid)
+            try:
+                if not path.exists():
+                    checkpoint = checked(path.with_name(".ckpt_" + path.name))
+                    held, _ = worker.checkpoint_status(
+                        checkpoint, record.get("agent_hash"), binding.get("lines"))
+                    if held:
+                        print(sid, "held slots", ", ".join(held))
+                        counts["held"] += 1
+                    else:
+                        counts["queued"] += 1
+                    continue
+                fields, restored, report = self.review(run, sid, glossary, worker.read(path))
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, "hold", exc)
+                errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                counts["held"] += 1
+                continue
+            try:
+                if self.manifest.get(sid) != record["manifest"][sid]:
+                    raise ValueError("CDN manifest changed")
+                # Assignment.finish already includes line gaps in its flags.
+                flags_by_id[sid] = (sum(map(len, report["flags"].values()))
+                                    + sum(key[0] != "line" for key, _reason in report["gaps"]))
+                review_path = checked(self.jobs / run / f"{sid}.review.json")
+
+                def report_movie(cues, *, sid=sid, review_path=review_path, report=report):
+                    worker.save(review_path, report | {"cues": cues})
+                    flags = Counter(flag for cue in cues for flag in cue["flags"])
+                    flags_by_id[sid] += sum(flags.values())
+                    print(sid, "subtitle review", sum(flags.values()), "flags", review_path)
+
+                if self.family is not MOVIE:
+                    worker.save(review_path, report)
+
+                def occupied(sid=sid):
+                    installed, empty = _scan_redirected_resources(self.resources, family=self.family)
+                    return sid in installed or sid in empty
+
+                story_apply.install(sid, self.source(sid), self.output, binding, fields,
+                                    restored, wrap, self.receipt(run, sid), occupied,
+                                    **({"report_movie": report_movie} if self.family is MOVIE else {}))
+                counts["installed"] += 1
+            except Exception as exc:  # noqa: BLE001 - Isolate third-party bundle failures per episode.
+                counts["failed"] += 1
+                errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                print(sid, exc)
+        record["errors"] = errors
+        if counts["installed"] + counts["already installed"] == len(record["bindings"]):
+            record.update(active=False, phase="completed")
+        elif record["phase"] == "completed":
+            record.update(active=True, phase="sent")
+        self.persist(record)
+        self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
+        self.handoff(run, present=False)
+        print(run, " | ".join(f"{k} {counts[k]}" for k in
+                              ("installed", "already installed", "queued", "held", "failed")),
+              "| review flags", sum(flags_by_id.values()))
+        return 1 if counts["failed"] else 2 if counts["held"] or counts["queued"] else 0
+
+    def web(self):
+        if not self.paths.web_repo_dir:
+            raise ValueError("set story_workflow.web_repo_dir to a dedicated GitHub checkout")
+        repo, slug = _validate_web_repo(self.paths.web_repo_dir, self.paths.web_repo,
+                                       self.protected + ((self.root, "work_dir"), (_REPO_ROOT, "Misora")))
+        for args in ((), ("--push",)):
+            actual = _infer_web_repo(_git(repo, "remote", "get-url", *args, "origin").strip())
+            if not actual or slug.casefold() != actual.casefold():
+                raise ValueError("web repository mismatch")
+        _sync_web_repo(repo)
+        if _git(repo, "rev-parse", "HEAD") != _git(repo, "rev-parse", "origin/main"):
+            raise ValueError("unexpected local commits")
+        return repo, slug
+
+    def send(self, run, via, *, no_db=False):
+        glossary = self.prepare(run, dispatch=True, no_db=no_db)
+        record = self.runs[run]
+        files = {}
+        rejected = []
+        for sid, binding in record["bindings"].items():
+            if "hold" in binding or sid in self.installed:
+                continue
+            path = self.result(run, sid)
+            if path.exists():
+                try:
+                    self.review(run, sid, glossary, worker.read(path))
+                    continue
+                except (ValueError, OSError) as exc:
+                    print(sid, "requesting replacement", exc)
+                    rejected.append(path)
+            if (self.manifest.get(sid) != record["manifest"][sid]
+                    or worker.digest(self.source(sid).read_bytes()) != binding["sha"]):
+                raise ValueError(f"{run}/{sid}: source changed")
+            packet = worker.read(checked(self.jobs / run / f"{sid}.packet"))
+            if worker.digest(worker.encode(packet)) != binding["packet"]:
+                raise ValueError(f"{run}/{sid}: packet changed")
+            files[f"packets/{binding['file']}.json"] = worker.encode(packet)
+        if not files:
+            print("No remaining packets to send. Collect ready results or review extraction holds.")
+            self.handoff(run)
+            return 2 if any("hold" in b for b in record["bindings"].values()) else 0
+        prompt = PROMPT
+        if self.family is MOVIE:
+            prompt += ("Movie subtitles. Keep cues concise. Preserve repeated lines and vocalizations. "
+                       "Do not infer speakers. Keep suitable English or punctuation unchanged.\n")
+        ids = [Path(name).stem for name in files]
+        if via in ("agent", "zip"):
+            files["worker.py"] = Path(worker.__file__).read_bytes()
+        job = {"version": 4, "run": run, "family": self.family.name, "ids": ids,
+                   "hashes": {k: worker.digest(v) for k, v in files.items()}}
+        if via == "agent":
+            # A partial resend leaves completed episodes in the same directory.
+            job["retained"] = [b["file"] for b in record["bindings"].values()
+                               if "file" in b and b["file"] not in ids]
+            job["dispatch"] = secrets.token_hex(8)
+        files["ASSIGNMENT.json"] = worker.encode(job)
+        if via == "agent":
+            dest = self.exchange(run)
+            ensure_safe_directory(dest / "results")
+            # Keep rejected replies as evidence. The worker never replaces a different final.
+            for path in rejected:
+                previous = checked(self.jobs / run / f"{path.stem}.{secrets.token_hex(6)}.rejected")
+                path.rename(previous)
+            prompt += f'Change directory once to the following literal path:\n{dest}\n' + AGENT
+            files["PROMPT.txt"] = prompt.encode()
+            for name, data in files.items():
+                write_bytes_atomic(checked(dest / name), data)
+            record["agent_hash"] = worker.digest(files["ASSIGNMENT.json"])
+        elif via == "zip":
+            prompt += ("If Python is available, extract the job and follow this protocol:\n" + AGENT
+                       + "Without Python, follow these instructions instead:\n" + DIRECT
+                       + "Return a ZIP containing only complete results/*.json. Exclude .ckpt_* files.\n")
+            files["PROMPT.txt"] = prompt.encode()
+            dest = self.root / f"{run}-{secrets.token_hex(3)}.zip"
+            ensure_safe_directory(self.root / "inbox")
+            with zipfile.ZipFile(dest, "x", compression=zipfile.ZIP_DEFLATED) as archive:
+                for name, data in files.items():
+                    archive.writestr(name, data)
+        else:
+            repo, slug = self.web()
+            prefix = f"{_WEB_PREFIX}/{run}/{secrets.token_hex(5)}"
+            prompt += DIRECT + f"Use {slug} main at {prefix}. Commit only results.\n"
+            files["PROMPT.txt"] = prompt.encode()
+            directory = checked(repo / prefix)
+            if directory.exists():
+                raise ValueError("web destination exists")
+            for name, data in files.items():
+                write_bytes_atomic(checked(directory / name), data, overwrite=False)
+            _git(repo, "add", "--", prefix)
+            staged = set(_git(repo, "diff", "--cached", "--name-only").splitlines())
+            if staged != {prefix + "/" + name for name in files}:
+                raise ValueError("unexpected staged paths")
+            _git(repo, "commit", "-m", "Translate story " + run, "--", prefix)
+            _git(repo, "push", "origin", "HEAD:main", timeout=60)
+            record["exchange"] = prefix
+            dest = f"https://github.com/{slug}/blob/main/{prefix}/PROMPT.txt"
+        record["errors"] = {sid: error for sid, error in record.get("errors", {}).items()
+                            if record["bindings"][sid].get("file") not in ids}
+        record.update(via=via, destination=str(dest), prompt=prompt, outstanding=ids)
+        self.persist(record)
+        self.handoff(run)
+        return 0
+
+    def collect(self, run, archive):
+        glossary = self.prepare(run)
+        record = self.runs[run]
+        names = {b["file"] + ".json": sid for sid, b in record["bindings"].items() if "hold" not in b}
+        if record.get("outstanding") and record.get("via") in ("web", "zip"):
+            names = {name: sid for name, sid in names.items() if Path(name).stem in record["outstanding"]}
+        inputs = {}
+        if archive:
+            with zipfile.ZipFile(archive) as z:
+                if len(z.infolist()) > max(_MAX_ZIP_ENTRIES, len(names) + 1):
+                    raise ValueError("ZIP entry limit")
+                total = 0
+                for item in z.infolist():
+                    if item.filename == "results/" and item.is_dir():
+                        continue
+                    name = item.filename.removeprefix("results/")
+                    total += item.file_size
+                    if (item.filename != "results/" + name or name not in names or name in inputs
+                            or item.file_size > worker.LIMIT or total > 128 * 1024**2
+                            or stat.S_ISLNK(item.external_attr >> 16)):
+                        raise ValueError("invalid ZIP member")
+                    inputs[name] = z.read(item)
+        else:
+            prefix = record.get("exchange", "")
+            if not re.fullmatch(rf"{_WEB_PREFIX}/{run}/[a-f0-9]{{10}}", prefix):
+                raise ValueError("no web dispatch for run")
+            repo, _ = self.web()
+            folder = checked(repo / prefix / "results")
+            for item in folder.iterdir():
+                if item.name not in names or not checked(item).is_file() or item.stat().st_size > worker.LIMIT:
+                    raise ValueError("unexpected web result")
+                inputs[item.name] = item.read_bytes()
+        if not inputs:
+            raise ValueError("no responses")
+        failed = False
+        for name, data in inputs.items():
+            sid = names[name]
+            try:
+                answer = worker.decode(data)
+                self.review(run, sid, glossary, answer)
+                path = self.result(run, sid)
+                if path.exists():
+                    try:
+                        old = worker.read(path)
+                        self.review(run, sid, glossary, old)
+                    except ValueError:
+                        pass  # Only a held reply may be replaced.
+                    else:
+                        if old != answer:
+                            raise ValueError("existing completed answer")
+                        continue
+                ensure_safe_directory(path.parent)
+                worker.save(path, answer)
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, "hold", exc)
+                failed = True
+        self.accepted_archive = not failed
+        return self.apply(run) or (2 if failed else 0)
+
+    def remove(self, run, action, yes):
+        record = self.runs[run]
+        if action != "undo":
+            self.current(run)
+        ids = record["bindings"]
+        if any(not re.fullmatch(self.family.pattern, sid) for sid in ids):
+            raise ValueError("invalid receipt address")
+        print(action, run, len(ids), "episodes", ", ".join(ids))
+        if not yes and input("Confirm [y/N] ").lower() != "y":
+            return 0
+        if action == "cancel":
+            record["active"] = False
+            worker.save(self.state / (run + ".json"), record)
+            return 0
+        failed = 0
+        for sid in ids:
+            try:
+                if action == "undo":
+                    receipt = self.receipt(run, sid)
+                    if receipt.exists():
+                        story_apply.undo(sid, self.output, receipt)
+                elif ids[sid] and "file" in ids[sid]:
+                    reply = self.result(run, sid)
+                    reply.unlink(missing_ok=True)
+                    checked(reply.with_name(".ckpt_" + reply.name)).unlink(missing_ok=True)
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, exc)
+                failed += 1
+        return int(bool(failed))
+
+
