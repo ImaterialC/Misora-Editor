@@ -11,6 +11,7 @@ from ui.pa01_layout import (
     PA01_NARROW_WIDTH,
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
+    box_action_state,
     collapse_left_panel_if_narrow,
     format_box_counter_text,
     get_pa01_box_cluster_palette,
@@ -24,6 +25,7 @@ from ui.pa01_layout import (
     sync_pa01_nav_capsule,
     sync_pa01_preview_button,
     sync_pa01_view_segments,
+    sync_box_actions,
     sync_right_rail_visibility,
     sync_select_box_placement,
     toggle_pa01_box_selection,
@@ -36,6 +38,7 @@ class FakeWidget:
     def __init__(self, *, manager: str = "", text: str = "", image: str = "", klass: str = "Button"):
         self.manager = manager
         self.options = {"text": text, "image": image}
+        self.options.update({"state": "normal", "cursor": "arrow"})
         self.klass = klass
         self.pack_calls = []
         self.config_calls = []
@@ -79,7 +82,106 @@ class FakeCanvas(FakeWidget):
         self.item_configures.append((item_id, kwargs))
 
 
+class FakeMenu:
+    def __init__(self, entries):
+        self.entries = dict(entries)
+        self.configure_calls = []
+
+    def entrycget(self, index, option):
+        return self.entries[index][option]
+
+    def entryconfigure(self, index, **kwargs):
+        self.entries[index].update(kwargs)
+        self.configure_calls.append((index, kwargs))
+
+
+class FakeTooltip:
+    def __init__(self, text):
+        self.text = text
+        self.calls = []
+
+    def set_text(self, text):
+        self.text = text
+        self.calls.append(text)
+
+
 class TestPA01LayoutHelpers(unittest.TestCase):
+    def test_box_action_state_covers_document_and_selection_reasons(self):
+        app = SimpleNamespace()
+        self.assertEqual(box_action_state(app), ("Open a story file first", False))
+
+        app.subtitle_session = True
+        self.assertEqual(box_action_state(app), ("Unavailable in Movie Subtitle mode", False))
+        app.subtitle_session = False
+
+        app.current_doc = SimpleNamespace(boxes=[], supports_structural_edits=True)
+        app.current_box_idx = 0
+        app.is_box0_active = False
+        self.assertEqual(box_action_state(app), ("This story has no dialogue box to continue", True))
+
+        app.current_doc = SimpleNamespace(boxes=[object(), object()], supports_structural_edits=True)
+        app.is_box0_active = True
+        self.assertEqual(box_action_state(app), ("Select a dialogue box after Meta (Dialogue Box #0)", True))
+
+        app.is_box0_active = False
+        app.current_box_idx = 9
+        self.assertEqual(box_action_state(app), ("Select a dialogue box to continue", False))
+        app.current_box_idx = 0
+        self.assertEqual(box_action_state(app), (None, True))
+
+        app.current_doc = SimpleNamespace(
+            boxes=[object()], supports_structural_edits=False, doc_kind="lipsync_others",
+        )
+        self.assertEqual(box_action_state(app), ("Unavailable for LipSyncOthers bundles", True))
+
+    def test_box_action_sync_updates_live_controls_independently_and_idempotently(self):
+        button = FakeWidget()
+        button.options["state"] = "disabled"
+        tooltip = FakeTooltip("old tip")
+        button._tooltip = tooltip
+        menu = FakeMenu({4: {"state": "disabled"}, 5: {"state": "disabled"}})
+        app = SimpleNamespace(
+            current_doc=SimpleNamespace(boxes=[object()], supports_structural_edits=True),
+            current_box_idx=0,
+            is_box0_active=False,
+            btn_box_insert=button,
+            edit_menu=menu,
+            _idx_edit_insert_continuation=4,
+            _idx_edit_paste_boxes=5,
+        )
+
+        sync_box_actions(app)
+        self.assertEqual(button.cget("state"), "normal")
+        self.assertEqual(button.cget("cursor"), "hand2")
+        self.assertEqual(tooltip.text, "Insert Continuation Box (Experimental) — Add a blank dialogue box after this one with the same speaker and no audio or lip-sync")
+        self.assertEqual(menu.entries[4]["state"], "normal")
+        self.assertEqual(menu.entries[5]["state"], "normal")
+        first_tip_count = len(tooltip.calls)
+        first_menu_count = len(menu.configure_calls)
+        sync_box_actions(app)
+        self.assertEqual(len(tooltip.calls), first_tip_count)
+        self.assertEqual(len(menu.configure_calls), first_menu_count)
+
+        app.is_box0_active = True
+        sync_box_actions(app)
+        self.assertEqual(button.cget("state"), "disabled")
+        self.assertEqual(button.cget("cursor"), "arrow")
+        self.assertEqual(menu.entries[4]["state"], "disabled")
+        self.assertEqual(menu.entries[5]["state"], "normal")
+
+        # Missing/destroyed button does not prevent the live menu from syncing.
+        app.btn_box_insert = None
+        app.is_box0_active = False
+        app.current_box_idx = -1
+        sync_box_actions(app)
+        self.assertEqual(menu.entries[4]["state"], "disabled")
+        self.assertEqual(menu.entries[5]["state"], "disabled")
+
+        # Missing menu indices and menu do not prevent button availability/tip updates.
+        app.edit_menu = None
+        app.current_box_idx = 0
+        sync_box_actions(app)
+
     def test_select_box_gutter_and_fallback_placements_are_deterministic(self):
         canvas = FakeCanvas()
         fallback = FakeWidget()

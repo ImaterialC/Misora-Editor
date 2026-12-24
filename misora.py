@@ -296,10 +296,12 @@ from ui.mixins.search_replace import SearchReplaceMixin
 from ui.pa01_layout import (
     BOX0_SUMMARY_MAX_DIGITS,
     BOX0_SUMMARY_MAX_LINES,
+    box_action_state,
     get_pa01_box_cluster_palette,
     load_pa01_icon,
     measure_box0_summary_metrics,
     refresh_pa01_theme_icons,
+    sync_box_actions,
     sync_edit_ribbon_visibility,
     sync_pa01_nav_capsule,
     sync_pa01_preview_button,
@@ -2153,6 +2155,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     )
                 elif role == "ribbon_box_btn":
                     box_pal = get_pa01_box_cluster_palette(t, self._is_light_theme())
+                    if w is vars(self).get("btn_box_insert"):
+                        w.configure(disabledforeground=_wcag_muted_fg(
+                            t["fg_muted"], box_pal["btn_bg"], box_pal["btn_fg"]
+                        ))
                     w.configure(
                         bg=box_pal["btn_bg"],
                         fg=box_pal["btn_fg"],
@@ -5191,6 +5197,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 from ui.subtitle_editor import SubtitleWorkspaceController
                 self._subtitle_workspace = SubtitleWorkspaceController(self)
             self._subtitle_workspace.show(self.subtitle_session)
+            sync_box_actions(self)
             return
         if vars(self).get("_subtitle_workspace"):
             self._subtitle_workspace.hide()
@@ -6143,6 +6150,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _sync_header_controls_for_card(self, box_idx: int) -> None:
         """Sync top ribbon controls (speaker, voice cue, box counter) to active card."""
+        sync_box_actions(self)
         if not self.current_doc:
             return
         total = len(self.current_doc.boxes) if self.current_doc.boxes else 0
@@ -6677,6 +6685,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_insert_continuation_box(self) -> bool:
         """Insert an experimental 1-segment continuation box after the active dialogue box (PA-04)."""
+        if vars(self).get("subtitle_session"):
+            return False
         if not getattr(self, "current_doc", None) or not getattr(self.current_doc, "boxes", None):
             self.show_toast("No dialogue box available to insert a continuation box")
             return False
@@ -7198,6 +7208,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_box_paste(self, confirm: bool = True, mode: Optional[str] = None) -> None:
         """Paste box(es) from clipboard: Insert after cursor (or before Box #1 on Box 0) or Replace _selected_boxes (U-01)."""
+        if vars(self).get("subtitle_session"):
+            return
         if not self.current_doc:
             self.show_toast("No story document loaded")
             return
@@ -7273,6 +7285,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         if mode is None:
             if confirm:
+                reason, can_paste = box_action_state(self)
+                if not can_paste:
+                    self.show_toast(reason or "Cannot paste dialogue boxes here")
+                    return
                 chosen = self._show_box_paste_mode_dialog(
                     block_count=block_count,
                     sp_desc=sp_desc,
@@ -8837,6 +8853,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
         self.current_box_idx = box_idx
         self.is_box0_active = False
+        sync_box_actions(self)
         self.on_toggle_lock_current_box()
 
     def on_toggle_lock_current_box(self) -> None:
