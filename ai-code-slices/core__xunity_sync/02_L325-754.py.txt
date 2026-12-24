@@ -1,0 +1,430 @@
+    def find_and_update(
+        self,
+        japanese_key: str,
+        new_english_text: str,
+        search_roots: List[Path],
+        backup: bool = True,
+        backup_dir: Optional[Path] = None,
+    ) -> List[SyncMatch]:
+        """
+        Search for matching translation entries and update them with atomic write.
+        Protected legacy API (DEC-20): preserves signature, BOM, mixed CRLF/LF/CR endings,
+        key whitespace, collision-safe .txt-preserving backup naming, Tier-1-then-Tier-2
+        normalization parity, and unreadable-file reporting via logging & last_scan_errors.
+        """
+        self.last_scan_errors = []
+        if not japanese_key:
+            return []
+
+        from .xuat_index import _is_excluded_xuat_file, normalize_xuat_key
+
+        t1_target = normalize_xuat_key(japanese_key, strip_ngui=False)
+        t2_target = normalize_xuat_key(japanese_key, strip_ngui=True)
+        if not t1_target and not t2_target:
+            return []
+
+        escaped_new_val = escape_xuat_value(new_english_text)
+        seen_paths: Set[str] = set()
+        tier1_files: List[Tuple[Path, object, List[Tuple[str, str]], List[Tuple[int, str, str]]]] = []
+        tier2_files: List[Tuple[Path, object, List[Tuple[str, str]], List[Tuple[int, str, str]]]] = []
+
+        for root in search_roots:
+            root = Path(root)
+            if not root.exists():
+                continue
+
+            txt_files = sorted(root.rglob("*.txt")) if root.is_dir() else [root]
+            for tf in txt_files:
+                if tf.suffix.lower() != ".txt" or _is_excluded_xuat_file(tf):
+                    continue
+                tf_norm = _normcase_path(tf)
+                if tf_norm in seen_paths:
+                    continue
+                seen_paths.add(tf_norm)
+
+                try:
+                    raw_bytes = tf.read_bytes()
+                    decoded = detect_encoding_and_decode(raw_bytes)
+                    text = decoded.text
+                except Exception as exc:
+                    _logger.warning("Skipping unreadable/undecodable XUAT file %s: %s", tf, exc)
+                    self.last_scan_errors.append((str(tf), str(exc)))
+                    continue
+
+                line_pairs = split_lines_preserve_eol(text)
+                t1_hits: List[Tuple[int, str, str]] = []
+                t2_hits: List[Tuple[int, str, str]] = []
+
+                for idx, (line, _orig_eol) in enumerate(line_pairs):
+                    pair = split_xuat_line(line)
+                    if not pair:
+                        continue
+                    k_part, v_part = pair
+                    if t1_target and normalize_xuat_key(k_part, strip_ngui=False) == t1_target:
+                        t1_hits.append((idx, k_part, v_part))
+                    elif t2_target and normalize_xuat_key(k_part, strip_ngui=True) == t2_target:
+                        t2_hits.append((idx, k_part, v_part))
+
+                if t1_hits:
+                    tier1_files.append((tf, decoded, line_pairs, t1_hits))
+                elif t2_hits:
+                    tier2_files.append((tf, decoded, line_pairs, t2_hits))
+
+        selected_files = tier1_files if tier1_files else tier2_files
+        matches: List[SyncMatch] = []
+
+        for tf, decoded, line_pairs, hits in selected_files:
+            new_pairs = list(line_pairs)
+            for idx, k_part, v_part in hits:
+                _old_line, orig_eol = new_pairs[idx]
+                new_pairs[idx] = (f"{k_part}={escaped_new_val}", orig_eol)
+                matches.append(
+                    SyncMatch(
+                        file_path=tf,
+                        line_number=idx + 1,
+                        raw_key=k_part,
+                        old_translation=v_part,
+                        new_translation=escaped_new_val,
+                        success=True,
+                    )
+                )
+
+            if backup:
+                target_backup_dir = Path(backup_dir) if backup_dir is not None else tf.parent
+                bak_path = _default_backup_path(tf, target_backup_dir, "bak")
+                shutil.copy2(tf, bak_path)
+
+            updated_text = "".join(f"{line}{eol}" for line, eol in new_pairs)
+            write_nl = _select_write_newline(new_pairs, decoded.newline)
+            write_atomic_encoded(
+                tf,
+                updated_text,
+                encoding=decoded.encoding,
+                has_bom=decoded.has_bom,
+                newline=write_nl,
+            )
+
+        return matches
+
+    def batch_sync(
+        self,
+        targets: List[BatchSyncTarget],
+        search_roots: List[Path],
+        backup: bool = True,
+        backup_dir: Optional[Path] = None,
+        conflict_callback: Optional[Callable[[List[BatchConflictItem]], bool]] = None,
+        is_excluded_fn: Optional[Callable[[Path], bool]] = None,
+        resolve_roots_fn: Optional[Callable[[Iterable[Union[str, Path]]], List[Path]]] = None,
+        backup_path_fn: Optional[Callable[[Union[str, Path], Union[str, Path], str], Path]] = None,
+    ) -> BatchSyncResult:
+        """
+        Bounded single-pass batched XUAT sync (O(F + E + B + M)).
+        Validates roots strictly to Translation\\en\\Text, streams Stage 1+2 retaining
+        snapshots ONLY for matched files using 2-tier normalization (Tier-1 strip_ngui=False
+        first, Tier-2 strip_ngui=True fallback on miss), runs single-batched conflict
+        confirmation (C1..C4), checks pre-write stat freshness, and writes each modified
+        file atomically once.
+        """
+        t0 = time.perf_counter()
+        result = BatchSyncResult()
+
+        if not targets:
+            result.elapsed_seconds = time.perf_counter() - t0
+            return result
+
+        # Function-scope lazy imports avoid top-level circular dependency with core.xuat_index
+        from .xuat_index import normalize_xuat_key
+        if resolve_roots_fn is None:
+            from .xuat_index import resolve_xuat_text_roots as resolve_roots_fn
+        if is_excluded_fn is None:
+            from .xuat_index import _is_excluded_xuat_file as is_excluded_fn
+
+        prepared_targets: List[Tuple[BatchSyncTarget, str, str]] = []
+        for t in targets:
+            t1 = normalize_xuat_key(t.jp_key, strip_ngui=False) or t.norm_key
+            t2 = (
+                t.norm_key_stripped
+                if t.norm_key_stripped is not None
+                else normalize_xuat_key(t.jp_key, strip_ngui=True)
+            )
+            if not t.jp_key or not t1:
+                result.unmatched_tokens.add(t.target_token)
+            else:
+                prepared_targets.append((t, t1, t2))
+
+        if not prepared_targets or not search_roots:
+            for t, _t1, _t2 in prepared_targets:
+                result.unmatched_tokens.add(t.target_token)
+            result.elapsed_seconds = time.perf_counter() - t0
+            return result
+
+        validated_roots = resolve_roots_fn(search_roots)
+        if not validated_roots:
+            for t, _t1, _t2 in prepared_targets:
+                result.unmatched_tokens.add(t.target_token)
+            result.elapsed_seconds = time.perf_counter() - t0
+            return result
+
+        tier1_wanted: Set[str] = {t1 for _t, t1, _t2 in prepared_targets}
+        tier2_wanted: Set[str] = {t2 for _t, _t1, t2 in prepared_targets if t2}
+
+        # Stage 1+2: Streamed single-pass scan & match (retain snapshot ONLY for matched files)
+        seen_paths: Set[str] = set()
+        matched_snapshots: Dict[str, FileSnapshot] = {}
+        canonical_paths: Dict[str, Path] = {}
+        tier1_hits: Dict[str, List[BatchMatchRecord]] = {}
+        tier2_hits: Dict[str, List[BatchMatchRecord]] = {}
+
+        def _scan_file(tf: Path) -> None:
+            if tf.suffix.lower() != ".txt":
+                return
+            if is_excluded_fn(tf):
+                return
+            tf_norm = _normcase_path(tf)
+            if tf_norm in seen_paths:
+                return
+            seen_paths.add(tf_norm)
+
+            try:
+                st = os.stat(tf)
+                raw_bytes = tf.read_bytes()
+                decoded = detect_encoding_and_decode(raw_bytes)
+                text = decoded.text
+            except Exception as exc:
+                result.scan_error_files.append((str(tf), str(exc)))
+                return
+
+            line_pairs = split_lines_preserve_eol(text)
+            result.files_scanned += 1
+            result.total_lines_scanned += len(line_pairs)
+
+            file_had_match = False
+            for idx, (line, _eol) in enumerate(line_pairs):
+                pair = split_xuat_line(line)
+                if not pair:
+                    continue
+                k_part, v_part = pair
+                nk1 = normalize_xuat_key(k_part, strip_ngui=False)
+                nk2 = normalize_xuat_key(k_part, strip_ngui=True)
+                if nk1 in tier1_wanted:
+                    file_had_match = True
+                    tier1_hits.setdefault(nk1, []).append(
+                        BatchMatchRecord(
+                            file_path=tf,
+                            line_index=idx,
+                            raw_key=k_part,
+                            old_value=v_part,
+                            norm_key=nk1,
+                        )
+                    )
+                if nk2 and nk2 in tier2_wanted:
+                    file_had_match = True
+                    tier2_hits.setdefault(nk2, []).append(
+                        BatchMatchRecord(
+                            file_path=tf,
+                            line_index=idx,
+                            raw_key=k_part,
+                            old_value=v_part,
+                            norm_key=nk2,
+                        )
+                    )
+
+            if file_had_match:
+                matched_snapshots[tf_norm] = FileSnapshot(
+                    decoded_text=text,
+                    encoding=decoded.encoding,
+                    has_bom=decoded.has_bom,
+                    newline=decoded.newline,
+                    mtime_ns=st.st_mtime_ns,
+                    size=st.st_size,
+                    ino=getattr(st, "st_ino", 0),
+                    dev=getattr(st, "st_dev", 0),
+                )
+                canonical_paths[tf_norm] = tf
+
+        for root in validated_roots:
+            root_p = Path(root)
+            if not root_p.exists():
+                continue
+            if root_p.is_file():
+                # Direct .txt root inside Translation\en\Text (os.walk yields nothing for file paths)
+                _scan_file(root_p)
+                continue
+            for dirpath, _dirnames, filenames in os.walk(root_p):
+                dp = Path(dirpath)
+                for fname in filenames:
+                    if fname.lower().endswith(".txt"):
+                        _scan_file(dp / fname)
+
+        # Resolve 2-tier matching per target: Tier-1 first, Tier-2 only when Tier-1 misses
+        GroupKey = Tuple[str, str]
+        target_map: Dict[GroupKey, List[BatchSyncTarget]] = {}
+        matches_by_key: Dict[GroupKey, List[BatchMatchRecord]] = {}
+        tier1_claimed_lines: Set[Tuple[str, int]] = set()
+        tier2_pending: List[Tuple[BatchSyncTarget, str]] = []
+
+        for t, t1, t2 in prepared_targets:
+            t1_recs = tier1_hits.get(t1)
+            if t1_recs:
+                gk = ("t1", t1)
+                target_map.setdefault(gk, []).append(t)
+                if gk not in matches_by_key:
+                    matches_by_key[gk] = list(t1_recs)
+                    for m in t1_recs:
+                        tier1_claimed_lines.add((_normcase_path(m.file_path), m.line_index))
+            else:
+                tier2_pending.append((t, t2))
+
+        for t, t2 in tier2_pending:
+            t2_recs = [
+                m for m in tier2_hits.get(t2, ())
+                if (_normcase_path(m.file_path), m.line_index) not in tier1_claimed_lines
+            ]
+            if t2_recs:
+                gk = ("t2", t2)
+                target_map.setdefault(gk, []).append(t)
+                if gk not in matches_by_key:
+                    matches_by_key[gk] = t2_recs
+            else:
+                result.unmatched_tokens.add(t.target_token)
+
+        active_keys: Set[GroupKey] = set(matches_by_key.keys())
+        if not active_keys:
+            result.elapsed_seconds = time.perf_counter() - t0
+            return result
+
+        # Stage 3: Conflict detection (C3 Same-JP/Diff-EN -> C1 batched -> C2/C4)
+        # Pass 3a: C3 (Same-JP / Different-EN in same save batch — explicit skip, no prompt)
+        for gk in list(active_keys):
+            group_targets = target_map[gk]
+            escaped_vals = {escape_xuat_value(t.new_english) for t in group_targets}
+            if len(escaped_vals) > 1:
+                result.c3_conflict_keys.append(group_targets[0].jp_key)
+                for t in group_targets:
+                    result.conflict_skipped_tokens.add(t.target_token)
+                active_keys.discard(gk)
+
+        # Pass 3b: Collect ALL remaining C1 differing old_value groups across the batch
+        c1_conflicts: List[Tuple[GroupKey, BatchConflictItem]] = []
+        for gk in sorted(active_keys):
+            key_matches = matches_by_key[gk]
+            old_vals = list(dict.fromkeys(m.old_value for m in key_matches))
+            if len(old_vals) > 1:
+                rep = target_map[gk][0]
+                c1_conflicts.append(
+                    (
+                        gk,
+                        BatchConflictItem(
+                            norm_key=gk[1],
+                            jp_key=rep.jp_key,
+                            new_english=rep.new_english,
+                            old_values=old_vals,
+                            matched_files=sorted({m.file_path.name for m in key_matches}),
+                        ),
+                    )
+                )
+
+        # Pass 3c: Single batched C1 conflict callback (at most ONCE per batch_sync call)
+        if c1_conflicts:
+            accepted = (
+                bool(conflict_callback([item for _gk, item in c1_conflicts]))
+                if conflict_callback is not None
+                else False
+            )
+            if not accepted:
+                for gk, item in c1_conflicts:
+                    result.c1_declined_keys.append(item.jp_key)
+                    for t in target_map[gk]:
+                        result.conflict_skipped_tokens.add(t.target_token)
+                    active_keys.discard(gk)
+
+        if not active_keys:
+            result.elapsed_seconds = time.perf_counter() - t0
+            return result
+
+        # Group remaining active matches by file and map tokens <-> matched files
+        matches_by_file: Dict[str, List[Tuple[GroupKey, BatchMatchRecord]]] = {}
+        tokens_by_file: Dict[str, Set[str]] = {}
+        files_by_token: Dict[str, Set[str]] = {}
+        active_tokens: Set[str] = set()
+
+        for gk in active_keys:
+            group_targets = target_map[gk]
+            toks = {t.target_token for t in group_targets}
+            active_tokens.update(toks)
+            for m in matches_by_key[gk]:
+                tf_norm = _normcase_path(m.file_path)
+                matches_by_file.setdefault(tf_norm, []).append((gk, m))
+                tokens_by_file.setdefault(tf_norm, set()).update(toks)
+                for tok in toks:
+                    files_by_token.setdefault(tok, set()).add(tf_norm)
+
+        # Stage 4: Pre-write metadata freshness check (reduces scan-to-write stale-write window)
+        for tf_norm in list(matches_by_file.keys()):
+            snap = matched_snapshots[tf_norm]
+            tf_path = canonical_paths[tf_norm]
+            try:
+                st_now = os.stat(tf_path)
+                changed = (
+                    st_now.st_mtime_ns != snap.mtime_ns
+                    or st_now.st_size != snap.size
+                    or getattr(st_now, "st_ino", 0) != snap.ino
+                    or getattr(st_now, "st_dev", 0) != snap.dev
+                )
+            except Exception:
+                changed = True
+
+            if changed:
+                result.freshness_aborted_files.append(tf_path.name)
+                for tok in tokens_by_file.get(tf_norm, ()):
+                    result.freshness_failed_tokens.add(tok)
+                matches_by_file.pop(tf_norm, None)
+
+        # Stage 5: Grouped per-file atomic write (1 backup + 1 write_atomic_encoded per file)
+        bak_fn = backup_path_fn if backup_path_fn is not None else _default_backup_path
+        written_files: Set[str] = set()
+
+        for tf_norm, file_matches in matches_by_file.items():
+            tf_path = canonical_paths[tf_norm]
+            snap = matched_snapshots[tf_norm]
+            line_pairs = split_lines_preserve_eol(snap.decoded_text)
+
+            for gk, m in file_matches:
+                # All targets in target_map[gk] agree on escaped new_english (Pass 3a C3 checked)
+                escaped_val = escape_xuat_value(target_map[gk][0].new_english)
+                _old_line, orig_eol = line_pairs[m.line_index]
+                line_pairs[m.line_index] = (f"{m.raw_key}={escaped_val}", orig_eol)
+
+            updated_text = "".join(f"{line}{eol}" for line, eol in line_pairs)
+            write_nl = _select_write_newline(line_pairs, snap.newline)
+            try:
+                if backup:
+                    target_backup_dir = Path(backup_dir) if backup_dir is not None else tf_path.parent
+                    bak_path = bak_fn(tf_path, target_backup_dir, "bak")
+                    shutil.copy2(tf_path, bak_path)
+                write_atomic_encoded(
+                    tf_path,
+                    updated_text,
+                    encoding=snap.encoding,
+                    has_bom=snap.has_bom,
+                    newline=write_nl,
+                )
+                result.synced_files.add(tf_path.name)
+                written_files.add(tf_norm)
+            except Exception:
+                result.io_failed_files.append(tf_path.name)
+                for tok in tokens_by_file.get(tf_norm, ()):
+                    result.io_failed_tokens.add(tok)
+
+        # Cross-file success classification: succeeded ONLY if ALL matched files were written cleanly
+        for tok in active_tokens:
+            if tok in result.freshness_failed_tokens or tok in result.io_failed_tokens:
+                continue
+            req_files = files_by_token.get(tok, set())
+            if req_files and req_files.issubset(written_files):
+                result.succeeded_tokens.add(tok)
+            else:
+                result.io_failed_tokens.add(tok)
+
+        result.elapsed_seconds = time.perf_counter() - t0
+        return result
