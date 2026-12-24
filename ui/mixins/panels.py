@@ -6,9 +6,10 @@ from typing import List, Optional
 
 from ui.dialogs.common import DIALOGUE_MAX_DIGITS, DIALOGUE_MAX_LINES
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
-from ui.theme_utils import HEX_COLOR_RE, best_contrast_fg
+from ui.theme_utils import HEX_COLOR_RE, _wcag_muted_fg, best_contrast_fg
 from ui.widgets import NguiColorPickerPopup, create_tooltip
 from ui.pa01_layout import (
+    INITIAL_INSERT_TIP,
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
     collapse_left_panel_if_narrow,
@@ -302,9 +303,9 @@ class PanelsMixin:
         self.btn_rail_glossary.pack(fill="x", pady=1)
         self.btn_rail_options = ttk.Button(self.right_rail, text="⚙", style="Small.TButton", width=2, command=lambda: (collapse_left_panel_if_narrow(self), self._open_options_dialog("appearance")))
         self.btn_rail_options.pack(fill="x", pady=1)
-        _legacy_create_tooltip(self.btn_rail_mtl, "MTL Drawer")
-        _legacy_create_tooltip(self.btn_rail_ai, "AI Prompt Drawer")
-        _legacy_create_tooltip(self.btn_rail_glossary, "NGUI Glossary")
+        _legacy_create_tooltip(self.btn_rail_mtl, "MTL Drawer — Toggle machine translation (Ctrl+T)")
+        _legacy_create_tooltip(self.btn_rail_ai, "AI Prompt Drawer — Toggle the AI prompt panel")
+        _legacy_create_tooltip(self.btn_rail_glossary, "NGUI Glossary — Toggle the tag reference (F1)")
         _legacy_create_tooltip(self.btn_rail_options, "Options & Settings — Appearance & Customize (Ctrl+,)", delay_ms=350)
         self.v_paned.pack(side="left", fill="both", expand=True)
         sync_right_rail_visibility(self)
@@ -402,7 +403,7 @@ class PanelsMixin:
             lambda *_: (sync_pa01_view_segments(self), sync_select_box_placement(self)),
         )
         sync_pa01_view_segments(self)
-        _legacy_create_tooltip(self.cb_cont, "Toggle Dialogue / All Script View")
+        _legacy_create_tooltip(self.cb_cont, "All Script — Switch between Dialogue and All Script views")
 
         self.ico_preview = load_pa01_icon(self, "preview_off", bg_hex=t["bg_panel"], size=(18, 18))
         self.cb_compiled = self._tag_role(
@@ -422,7 +423,7 @@ class PanelsMixin:
         self.cb_compiled.pack(side="left", fill="y", padx=(2, 0))
         self.var_preview_compiled.trace_add("write", lambda *_: sync_pa01_preview_button(self))
         sync_pa01_preview_button(self)
-        _legacy_create_tooltip(self.cb_compiled, "Toggle Compiled Attribute Preview (read-only)")
+        _legacy_create_tooltip(self.cb_compiled, "Compiled Preview — Toggle read-only formatting preview in Dialogue view")
 
         self.btn_dual_view = tk.Button(
             header_left,
@@ -593,7 +594,7 @@ class PanelsMixin:
         )
         self.btn_pin_speaker._pa01_icon_ref = self.ico_pin
         self.btn_pin_speaker.pack(side="left", padx=(1, 4))
-        _legacy_create_tooltip(self.btn_pin_speaker, "Pin Speaker — Next/Prev jumps to same speaker; New Dialogue Box prefills pinned speaker")
+        _legacy_create_tooltip(self.btn_pin_speaker, "Pin Speaker — Use the pin for navigation and Ctrl+N. Insert keeps the active speaker")
 
         self.lbl_voice_cue = self._tag_role(
             tk.Label(self.speaker_view_row, text="", anchor="w", bg=t["bg_panel"], fg=t["accent_blue"], font=("Segoe UI", max(8, u_sz - 1))),
@@ -687,7 +688,7 @@ class PanelsMixin:
         self.btn_color._pa01_pady = 2
         self.btn_color._pa01_min_compact_px = 24
         self.btn_color.pack(side="left", fill="y", padx=0, pady=0)
-        _legacy_create_tooltip(self.btn_color, "Apply hex color tag [RRGGBB]")
+        _legacy_create_tooltip(self.btn_color, "NGUI Color — Apply the active hex color [RRGGBB]")
         _add_vsep(self.ribbon_frame)
 
         self.ico_grad = load_pa01_icon(self, "grad", bg_hex=btn_bg)
@@ -716,7 +717,7 @@ class PanelsMixin:
         self.btn_grad._pa01_pady = 2
         self.btn_grad._pa01_min_compact_px = 24
         self.btn_grad.pack(side="left", fill="y", padx=0, pady=0)
-        _legacy_create_tooltip(self.btn_grad, "Apply vertical gradient tag [top-bottom]")
+        _legacy_create_tooltip(self.btn_grad, "NGUI Gradient — Apply the active vertical gradient [top-bottom]")
         _add_vsep(self.ribbon_frame)
 
         self.btn_clear_color = self._tag_role(
@@ -906,7 +907,7 @@ class PanelsMixin:
         self.btn_ruby._pa01_compact_label = "R"
         self.btn_size._pa01_wide_label = "Size"
         self.btn_size._pa01_compact_label = "Sz"
-        _legacy_create_tooltip(self.btn_size, "Change Font Size (<size=...>)")
+        _legacy_create_tooltip(self.btn_size, "Font Size — Choose a size for the selection or caret")
 
         # Edit Group Toolbar (Row 3: Text | Box | History)
         self.actions_bar = self._tag_role(tk.Frame(self.edit_toolbar_row, bg=t["bg_panel"]), "actions_toolbar")
@@ -1073,7 +1074,7 @@ class PanelsMixin:
         self.btn_box_cut.pack(side="left", fill="y", padx=0, pady=0)
         self.btn_box_cut._pa01_wide_label = "Cut"
         self.btn_box_cut._pa01_compact_label = "✂"
-        _legacy_create_tooltip(self.btn_box_cut, "Cut Selected Dialogue Box(es) (Ctrl+Alt+X)")
+        _legacy_create_tooltip(self.btn_box_cut, "Cut Dialogue Box(es) — Cut selected boxes or the current dialogue box (Ctrl+Alt+X)")
         _add_vsep(self.box_actions_cluster, is_box=True)
 
         self.ico_box_copy = load_pa01_icon(self, "box_copy", bg_hex=box_btn_bg)
@@ -1093,7 +1094,7 @@ class PanelsMixin:
         self.btn_box_copy.pack(side="left", fill="y", padx=0, pady=0)
         self.btn_box_copy._pa01_wide_label = "Copy"
         self.btn_box_copy._pa01_compact_label = "C"
-        _legacy_create_tooltip(self.btn_box_copy, "Copy Selected Dialogue Box(es) (Ctrl+Alt+C)")
+        _legacy_create_tooltip(self.btn_box_copy, "Copy Dialogue Box(es) — Copy the selection or active box as CSIF (Ctrl+Alt+C)")
         _add_vsep(self.box_actions_cluster, is_box=True)
 
         self.ico_box_insert = load_pa01_icon(self, "box_insert", bg_hex=box_btn_bg)
@@ -1103,8 +1104,9 @@ class PanelsMixin:
                 compound="left" if self.ico_box_insert is not None else "none",
                 font=("Segoe UI", 8, "bold"), fg=box_btn_fg, bg=box_btn_bg,
                 activebackground=box_btn_hover, activeforeground=box_btn_fg,
-                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="hand2",
-                command=lambda: self.on_box_paste(mode="insert"),
+                disabledforeground=_wcag_muted_fg(t["fg_muted"], box_btn_bg, box_btn_fg),
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="arrow",
+                state="disabled", command=self.on_insert_continuation_box,
             ),
             "ribbon_box_btn"
         )
@@ -1113,7 +1115,7 @@ class PanelsMixin:
         self.btn_box_insert.pack(side="left", fill="y", padx=0, pady=0)
         self.btn_box_insert._pa01_wide_label = "Insert"
         self.btn_box_insert._pa01_compact_label = "+"
-        _legacy_create_tooltip(self.btn_box_insert, "Insert Dialogue Box(es) from Clipboard")
+        _legacy_create_tooltip(self.btn_box_insert, INITIAL_INSERT_TIP)
         _add_vsep(self.box_actions_cluster, is_box=True)
 
         self.ico_box_replace = load_pa01_icon(self, "box_replace", bg_hex=box_btn_bg)
@@ -1133,7 +1135,7 @@ class PanelsMixin:
         self.btn_box_replace.pack(side="left", fill="y", padx=0, pady=0)
         self.btn_box_replace._pa01_wide_label = "Replace"
         self.btn_box_replace._pa01_compact_label = "⇄"
-        _legacy_create_tooltip(self.btn_box_replace, "Replace Dialogue Box(es) from Clipboard")
+        _legacy_create_tooltip(self.btn_box_replace, "Replace Dialogue Box(es) — Overwrite the selection from the clipboard (Ctrl+Alt+V for Insert or Replace)")
 
         # Unmapped legacy compatibility stubs (New Box & Paste Box removed from Row 3; Ctrl+Alt+V opens chooser).
         self.ico_plus = self.get_icon("BoxD", (20, 20), dpi_aware=True)

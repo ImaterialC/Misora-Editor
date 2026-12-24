@@ -30,6 +30,82 @@ def set_tooltip_text(widget: Any, tip_text: str) -> None:
         tooltip.text = tip_text
 
 
+_CONTINUATION_PREFIX = "Insert Continuation Box (Experimental) — "
+_OPEN_STORY = "Open a story file first"
+INITIAL_INSERT_TIP = _CONTINUATION_PREFIX + _OPEN_STORY
+
+
+def box_action_state(app: Any) -> Tuple[Optional[str], bool]:
+    """Return the continuation blocker (None if eligible) and chooser availability."""
+    fields = vars(app)
+    if fields.get("subtitle_session"):
+        return "Unavailable in Movie Subtitle mode", False
+    doc = fields.get("current_doc")
+    if doc is None:
+        return _OPEN_STORY, False
+
+    boxes = getattr(doc, "boxes", None)
+    idx = fields.get("current_box_idx")
+    valid = bool(boxes) and isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < len(boxes)
+    meta = bool(fields.get("is_box0_active"))
+    if not getattr(doc, "supports_structural_edits", True):
+        # The chooser still supports replacing selected dialogue boxes.
+        reason = (
+            "Unavailable for LipSyncOthers bundles"
+            if getattr(doc, "doc_kind", "") == "lipsync_others"
+            else "This document does not support insertion"
+        )
+        return reason, bool(boxes) and (meta or valid)
+    if not boxes:
+        return "This story has no dialogue box to continue", True
+    if meta:
+        return "Select a dialogue box after Meta (Dialogue Box #0)", True
+    if not valid:
+        return "Select a dialogue box to continue", False
+    return None, True
+
+
+def sync_box_actions(app: Any) -> None:
+    """Keep both experimental entry points and the independent Paste chooser in sync."""
+    from tkinter import TclError
+
+    reason, can_paste = box_action_state(app)
+    can_insert = reason is None
+    fields = vars(app)
+    button = fields.get("btn_box_insert")
+    if button is not None:
+        try:
+            if button.winfo_exists():
+                cursor = "hand2" if can_insert else "arrow"
+                # Preserve Tk's transient active state while the pointer is over Insert.
+                was_enabled = button.cget("state") != "disabled"
+                if was_enabled != can_insert:
+                    button.configure(state="normal" if can_insert else "disabled", cursor=cursor)
+                elif button.cget("cursor") != cursor:
+                    button.configure(cursor=cursor)
+                tip = _CONTINUATION_PREFIX + (
+                    reason or "Add a blank dialogue box after this one with the same speaker and no audio or lip-sync"
+                )
+                if getattr(getattr(button, "_tooltip", None), "text", None) != tip:
+                    set_tooltip_text(button, tip)
+        except TclError:
+            pass  # The menu may outlive the toolbar during teardown.
+
+    menu = fields.get("edit_menu")
+    if menu is None:
+        return
+    for key, enabled in (("_idx_edit_insert_continuation", can_insert), ("_idx_edit_paste_boxes", can_paste)):
+        index = fields.get(key)
+        if index is None:
+            continue
+        try:
+            state = "normal" if enabled else "disabled"
+            if menu.entrycget(index, "state") != state:
+                menu.entryconfigure(index, state=state)
+        except TclError:
+            continue  # An entry can disappear independently of the other.
+
+
 def _is_light_color_or_app(app: Any, bg_hex: Optional[str] = None) -> bool:
     if isinstance(bg_hex, str) and HEX_COLOR_RE.match(bg_hex):
         return wcag_relative_luminance(bg_hex) >= 0.179

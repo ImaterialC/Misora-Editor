@@ -557,16 +557,17 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
         self.assertFalse(hasattr(self.app, "_toggle_console_shortcut"))
         self.assertFalse(hasattr(self.app, "var_console_visible"))
 
-        # Debug menu has no Show / Hide Windows Console
-        end_idx = self.app.debug_menu.index("end")
         labels = []
-        if end_idx is not None:
+        for menu in getattr(self.app, "_all_menus", ()):
+            end_idx = menu.index("end")
+            if end_idx is None:
+                continue
             for i in range(end_idx + 1):
                 try:
-                    labels.append(self.app.debug_menu.entrycget(i, "label"))
+                    labels.append(menu.entrycget(i, "label"))
                 except Exception:
                     pass
-        self.assertFalse(any("console" in lbl.lower() for lbl in labels), f"Console menu item still present: {labels}")
+        self.assertFalse(any("console" in str(lbl).lower() for lbl in labels), f"Console menu item still present: {labels}")
 
         # F12 is unbound
         self.assertFalse(self.app.bind("<F12>"))

@@ -81,14 +81,18 @@ class TestPA04LiveTk(unittest.TestCase):
     def test_01_edit_menu_states_and_box0_transitions(self) -> None:
         app = self._make_app()
         idx_menu = app._idx_edit_insert_continuation
+        idx_paste = app._idx_edit_paste_boxes
         self.assertIsNotNone(idx_menu)
+        self.assertIsNotNone(idx_paste)
 
         # No document -> disabled
         app._sync_edit_menu_states()
         self.assertEqual(app.edit_menu.entrycget(idx_menu, "state"), "disabled")
+        self.assertEqual(app.edit_menu.entrycget(idx_paste, "state"), "disabled")
+        self.assertEqual(app.btn_box_insert.cget("state"), "disabled")
         self.assertFalse(app.on_insert_continuation_box())
 
-        # Metadata-only document (0 dialogue boxes) -> disabled
+        # Metadata-only document: continuation is disabled, but Paste may seed dialogue boxes.
         p_meta = _write_v2(self.tmp_dir / "meta_only.v2.txt", [
             Record(cmd_id=0, cmd_name="fade", args=["Only Title"]),
             Record(cmd_id=32, cmd_name="cmd_32", args=["Only Sub"]),
@@ -96,6 +100,7 @@ class TestPA04LiveTk(unittest.TestCase):
         app.open_file(p_meta)
         self._pump(app)
         self.assertEqual(app.edit_menu.entrycget(idx_menu, "state"), "disabled")
+        self.assertEqual(app.edit_menu.entrycget(idx_paste, "state"), "normal")
         self.assertFalse(app.on_insert_continuation_box())
 
         # Story with Box 0 + 2 dialogue boxes
@@ -110,11 +115,35 @@ class TestPA04LiveTk(unittest.TestCase):
         ])
         app.open_file(p_story)
         self._pump(app)
+        self.assertEqual(app.edit_menu.entrycget(idx_menu, "state"), "normal")
+        self.assertEqual(app.edit_menu.entrycget(idx_paste, "state"), "normal")
+        self.assertEqual(app.btn_box_insert.cget("state"), "normal")
+
+        # The Row 3 Insert invokes PA-04, while Edit Paste still reaches the chooser.
+        box_count = len(app.current_doc.boxes)
+        with patch.object(misora, "ask_continuation_box_confirmation", return_value=(False, False)):
+            app.btn_box_insert.invoke()
+        self.assertEqual(len(app.current_doc.boxes), box_count)
+        chooser_calls = []
+
+        def _capture_paste_chooser(**kwargs):
+            chooser_calls.append(kwargs)
+            return None
+
+        with patch.object(app, "safe_clipboard_get", return_value="Pecorine: clipboard line"), patch.object(
+            app, "_show_box_paste_mode_dialog", side_effect=_capture_paste_chooser,
+        ):
+            app.edit_menu.invoke(idx_paste)
+        self.assertEqual(len(chooser_calls), 1)
+        self.assertEqual(chooser_calls[0]["total_boxes"], 2)
+
         # Transition to Box 0 -> disabled immediately via _update_views()
         app.is_box0_active = True
         app._update_views()
         self._pump(app)
         self.assertEqual(app.edit_menu.entrycget(idx_menu, "state"), "disabled")
+        self.assertEqual(app.edit_menu.entrycget(idx_paste, "state"), "normal")
+        self.assertEqual(app.btn_box_insert.cget("state"), "disabled")
         self.assertFalse(app.on_insert_continuation_box())
 
         # Transition to Dialogue Box #1 -> enabled immediately
@@ -123,6 +152,24 @@ class TestPA04LiveTk(unittest.TestCase):
         app._update_views()
         self._pump(app)
         self.assertEqual(app.edit_menu.entrycget(idx_menu, "state"), "normal")
+        self.assertEqual(app.edit_menu.entrycget(idx_paste, "state"), "normal")
+        self.assertEqual(app.btn_box_insert.cget("state"), "normal")
+
+        # All Script view uses the same transition hook for Box 0 <-> a dialogue box.
+        app.var_continuous_view.set(True)
+        app._on_toggle_continuous_view()
+        self._pump(app)
+        app.is_box0_active = True
+        app._update_views()
+        self._pump(app)
+        self.assertEqual(app.edit_menu.entrycget(idx_menu, "state"), "disabled")
+        self.assertEqual(app.edit_menu.entrycget(idx_paste, "state"), "normal")
+        app.is_box0_active = False
+        app.current_box_idx = 1
+        app._update_views()
+        self._pump(app)
+        self.assertEqual(app.edit_menu.entrycget(idx_menu, "state"), "normal")
+        self.assertEqual(app.btn_box_insert.cget("state"), "normal")
 
     def test_02_warning_dialog_cancel_confirm_session_skip_hazards_and_wcag(self) -> None:
         app = self._make_app()

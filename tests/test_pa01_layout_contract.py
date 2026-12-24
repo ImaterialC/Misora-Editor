@@ -63,6 +63,10 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('label="Replace..."', source)
         self.assertIn('label="Insert Continuation Box (Experimental)..."', source)
         self.assertIn('command=self.on_insert_continuation_box', source)
+        self.assertIn('label="Paste Dialogue Box(es)..."', source)
+        self.assertIn('command=self.on_box_paste', source)
+        self.assertIn('accelerator="Ctrl+Alt+V"', source)
+        self.assertIn('self._idx_edit_paste_boxes = self.edit_menu.index("end")', source)
         self.assertIn('label="Preview Compiled NGUI Attributes"', source)
         self.assertIn('label="Show Left Panel"', source)
         self.assertIn('label="Kyouka Connection"', source)
@@ -127,8 +131,13 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('self.box_actions_cluster.pack(side="left"', source)
         self.assertIn('self.history_actions_cluster.pack(side="left"', source)
         self.assertIn('self.btn_box_select_toggle = self._tag_role(', source)
-        self.assertIn('command=lambda: self.on_box_paste(mode="insert")', source)
+        self.assertIn('command=self.on_insert_continuation_box', source)
+        self.assertIn('disabledforeground=_wcag_muted_fg(t["fg_muted"], box_btn_bg, box_btn_fg)', source)
+        self.assertIn('INITIAL_INSERT_TIP', source)
         self.assertIn('command=lambda: self.on_box_paste(mode="replace")', source)
+        self.assertIn('Replace Dialogue Box(es) — Overwrite the selection from the clipboard (Ctrl+Alt+V for Insert or Replace)', source)
+        self.assertIn('self.btn_box_new = self._tag_role(', source)
+        self.assertIn('self.btn_box_paste = self._tag_role(', source)
         self.assertIn('self.ribbon_actions_row.pack_forget()', source)
 
         self.assertIn('self.btn_player = self._tag_role(', source)
@@ -213,10 +222,18 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
             'Translation Lock (Ctrl+L) — Protect active dialogue box from batch/paste/replace',
             panels,
         )
-        self.assertIn('Cut Selected Dialogue Box(es) (Ctrl+Alt+X)', panels)
-        self.assertIn('Copy Selected Dialogue Box(es) (Ctrl+Alt+C)', panels)
-        self.assertIn('Insert Dialogue Box(es) from Clipboard', panels)
-        self.assertIn('Replace Dialogue Box(es) from Clipboard', panels)
+        self.assertIn(
+            'Cut Dialogue Box(es) — Cut selected boxes or the current dialogue box (Ctrl+Alt+X)',
+            panels,
+        )
+        self.assertIn(
+            'Copy Dialogue Box(es) — Copy the selection or active box as CSIF (Ctrl+Alt+C)',
+            panels,
+        )
+        self.assertIn('INITIAL_INSERT_TIP', panels)
+        self.assertIn('Insert Continuation Box (Experimental) — ', helper)
+        self.assertIn('same speaker and no audio or lip-sync', helper)
+        self.assertIn('Replace Dialogue Box(es) — Overwrite the selection from the clipboard', panels)
         self.assertIn('Advisory dialogue box ruler marker:', panels)
         self.assertIn(
             'Revert Dialogue Box — Discard unsaved edits on the active dialogue box',

@@ -6,6 +6,7 @@ from tkinter import ttk
 from typing import Any, Optional
 
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.pa01_layout import sync_box_actions
 from ui.theme_utils import THEME_PRESETS, best_contrast_fg
 from ui.widgets import create_tooltip
 
@@ -306,6 +307,13 @@ class ChromeMixin:
             state="disabled",
         )
         self._idx_edit_insert_continuation = self.edit_menu.index("end")
+        self.edit_menu.add_command(
+            label="Paste Dialogue Box(es)...",
+            command=self.on_box_paste,
+            accelerator="Ctrl+Alt+V",
+            state="disabled",
+        )
+        self._idx_edit_paste_boxes = self.edit_menu.index("end")
         self.edit_menu.add_separator()
         self.edit_menu.add_command(label="Copy Script Across Boxes (Triple Enter)...", command=self.on_copy_script_triple_enter, accelerator="Ctrl+Shift+C")
         self.edit_menu.add_command(label="Paste Script Across Boxes...", command=self.on_paste_cross_box, accelerator="Ctrl+Shift+V")
@@ -758,8 +766,9 @@ class ChromeMixin:
                     pass
 
     def _sync_edit_menu_states(self) -> None:
-        """Dynamically update Undo/Redo labels and states in Edit menu."""
-        if not hasattr(self, "edit_menu"):
+        """Refresh box actions independently of the Undo/Redo journal."""
+        sync_box_actions(self)
+        if vars(self).get("edit_menu") is None:
             return
         try:
             cur_fp = str(self.current_file_path) if self.current_file_path else None
@@ -769,30 +778,6 @@ class ChromeMixin:
             can_r = self.undo_journal.can_redo(cur_fp)
             r_lbl = self.undo_journal.redo_label(cur_fp)
             self.edit_menu.entryconfigure(1, label=f"Redo {r_lbl}" if r_lbl else "Redo", state="normal" if can_r else "disabled")
-        except Exception:
-            pass
-        try:
-            idx_cont = getattr(self, "_idx_edit_insert_continuation", None)
-            if idx_cont is not None:
-                doc = getattr(self, "current_doc", None)
-                boxes = getattr(doc, "boxes", None) if doc is not None else None
-                cur_idx = getattr(self, "current_box_idx", -1)
-                valid_idx = (
-                    isinstance(cur_idx, int)
-                    and not isinstance(cur_idx, bool)
-                    and bool(boxes)
-                    and 0 <= cur_idx < len(boxes)
-                )
-                can_insert = bool(
-                    doc is not None
-                    and valid_idx
-                    and not getattr(self, "is_box0_active", False)
-                    and bool(getattr(doc, "supports_structural_edits", True))
-                )
-                self.edit_menu.entryconfigure(
-                    idx_cont,
-                    state="normal" if can_insert else "disabled",
-                )
         except Exception:
             pass
 
