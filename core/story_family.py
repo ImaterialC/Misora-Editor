@@ -1,6 +1,6 @@
 """Canonical Story CLI keys and bundle layouts. Only local keys form paths."""
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 
 from .lipsync_others import TRANSLATABLE_LIPSYNC_CATEGORIES
 
@@ -27,8 +27,6 @@ class Family:
 
     def source_names(self, sid):
         full = self.filename(sid)
-        if self.name == "adv":
-            return (sid + ".unity3d",)
         return full, full.removeprefix(self.group + "_")
 
 

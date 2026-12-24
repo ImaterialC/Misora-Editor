@@ -1,19 +1,28 @@
 """Private narrative addresses and the native v4 worker boundary."""
+import json
+import re
+from collections import defaultdict
 from contextlib import contextmanager
 from types import SimpleNamespace
-import re
-import secrets
 
 from .bundle_io import dispose_unity_env
 from .glossary_v4 import Assignment, state_digest
 from .glossary_v4.masking import PROTECTED_SPAN_RE
+from .glossary_v4.unit_name_composer import normalize_jp_key
+from .lipsync_others import LipSyncOthersDocument, load_bundle_lipsync_with_fingerprint
 from .story_ast import BREAK_RE
 from .story_bundle import open_bundle_story
-from .story_family import ADV, MOVIE, LIPSYNC
-from .lipsync_others import LipSyncOthersDocument, load_bundle_lipsync_with_fingerprint
+from .story_family import ADV, LIPSYNC, MOVIE
+from .story_worker import (
+    check_ruby,
+    decode,
+    digest,
+    encode,
+    expose_equals,
+    protect_equals,
+)
 from .subtitle_doc import SubtitleDocument
 from .subtitle_io import open_bundle_subtitle
-from .story_worker import check_ruby, decode, digest, encode
 
 BREAK = re.compile(r"(\\n|" + BREAK_RE.pattern + ")")
 META = {0: "title", 32: "subtitle", 1: "summary"}
@@ -61,7 +70,7 @@ def fields(doc):
             if record.cmd_name == "print":
                 if segment == 0:
                     yield rows, 0, box, segment, "label"
-                role = "dialogue" if args[0].strip() not in ("", "\u30ca\u30ec\u30fc\u30b7\u30e7\u30f3") else "narration"
+                role = "dialogue" if args[0].strip().casefold() not in ("", "narration", "\u30ca\u30ec\u30fc\u30b7\u30e7\u30f3") else "narration"
                 yield [i], 1, box, segment, role
             else:
                 yield [i], 0, box, segment, "narration"
@@ -77,8 +86,43 @@ def fields(doc):
                 yield [i], 0, None, 0, "location"
 
 
+def _nameplates(entries):
+    """Count even ineligible aliases as competitors, never as positive evidence."""
+    people = {r["id"] for r in entries if r["category"] == "character"
+              and "entity_id" not in r and not r.get("members")}
+    owners, candidates = defaultdict(set), {}
+    for row in entries:
+        category = row["category"]
+        if category not in ("character", "nickname"):
+            continue
+        eid = row.get("entity_id", row["id"])
+        allowed = (category == "character" and row.get("subtype") != "npc_role"
+                   or category == "nickname" and row.get("subtype") == "nickname"
+                   and row.get("mode") == "auto")
+        for raw in (row["jp"], *row.get("aliases_jp", ())):
+            label = normalize_jp_key(raw)
+            owners[label].add(eid)
+            # A qualified crossover identity also makes the bare name unsafe.
+            if category == "character":
+                owners[re.split(r"[（(]", label, 1)[0].strip()].add(eid)
+            if allowed and eid in people and not row.get("speaker_hint"):
+                candidates[label] = eid
+    return owners, candidates
+
+
+def resolve_adv_speaker(label, index):
+    name = normalize_jp_key(label)
+    if (name.casefold() in ("", "ナレーション", "narration")
+            or re.search(r"[?？・･&()（）{}]", name)):
+        return {}
+    owners, candidates = index
+    if len(owners.get(name, ())) > 1:
+        return {"review_reason": f"Ambiguous speaker: {label}"}
+    return {"speaker": candidates[name]} if name in candidates else {}
+
+
 def attribution(proof, glossary, resolution):
-    """Only an explicit, source-bound line decision can activate a profile."""
+    """Validate a source-bound override without falling back to inference."""
     unknown = {"review_reason": "Unconfirmed speaker"}
     if proof is None:
         return unknown
@@ -116,6 +160,46 @@ def source_fields(doc):
             yield rows, arg, box, segment, role, doc.records[rows[0]].args[arg]
 
 
+def narrative_packet(assignment, addresses, state):
+    """Recreate the public projection on replay. Never ship the private ledger."""
+    packet = decode(assignment.payload().encode())
+    meta = {}
+    for field in addresses:
+        role = field["role"]
+        if role in META.values():
+            meta.setdefault(role, "".join(field["parts"]))
+        for key in field["ids"].values():
+            line = packet["lines"][key]
+            line["role"] = role
+            line["text"] = expose_equals(line["text"])
+            if role == "dialogue":
+                line["who"] = field["who"]
+    if meta:
+        packet["meta"] = meta
+
+    entries = assignment.engine.entries_by_id
+    rules = {}
+    for item in json.loads(state)["lines"]:
+        line = packet["lines"][item["request"]["line_id"]]
+        sub = item["substitution"]
+        terms = [str(t["id"]) for t in sub["active_unmasked_terms"]]
+        if terms:
+            line["terms"] = terms
+        for tid in terms:
+            row = entries[int(tid)]
+            if row.get("avoid"):
+                rules[tid] = {k: row[k] for k in ("avoid", "enforce", "plural_en") if k in row}
+        for token in sub["ledger"]:
+            # A nickname's token ID can differ from the speaking entity.
+            if token["entity_id"] == line.get("speaker"):
+                line.setdefault("self", []).append(token["token"])
+            if token["slot_en"]:
+                packet.setdefault("suffixes", {})[token["token"]] = token["slot_en"]
+    if rules:
+        packet["term_rules"] = rules
+    return packet
+
+
 def build(loaded, glossary, resolution, evidence=None):
     assignment = Assignment(glossary, resolution)
     binding = identity(loaded)
@@ -126,7 +210,11 @@ def build(loaded, glossary, resolution, evidence=None):
             raise ValueError("line evidence needs matching bundle sha and lines")
         proofs = evidence["lines"].copy()
     addresses = []
+    index = (_nameplates(assignment.engine.active_entries)
+             if not isinstance(loaded.doc, (LipSyncOthersDocument, SubtitleDocument)) else None)
+    serial = 0
     for rows, arg, box, segment, role, raw in source_fields(loaded.doc):
+        who = loaded.doc.records[rows[0]].args[0] if role == "dialogue" else None
         parts = BREAK.split(raw)
         if [m[0] for m in PROTECTED_SPAN_RE.finditer(raw)] != [
                 m[0] for part in parts for m in PROTECTED_SPAN_RE.finditer(part)]:
@@ -139,22 +227,31 @@ def build(loaded, glossary, resolution, evidence=None):
             if text.startswith(("r:", "sr:")) or "[[g_" in text.lower():
                 raise ValueError("unrepresentable source")
             check_ruby(text)
-            line = secrets.token_hex(12)
+            serial += 1
+            line = str(serial)
             ids[str(offset)] = line
             options = {}
             if role in ("dialogue", "lipsync", "movie"):
-                proof = proofs.pop(f"{rows[0]}.{offset // 2}", None)
-                options = attribution(proof, glossary, resolution)
+                address = f"{rows[0]}.{offset // 2}"
+                if address in proofs:
+                    proof = proofs.pop(address)
+                    if proof is None:
+                        raise ValueError("empty line attribution")
+                    options = attribution(proof, glossary, resolution)
+                else:
+                    proof = None
+                    options = (resolve_adv_speaker(who, index) if who is not None
+                               else attribution(None, glossary, resolution))
                 decisions[line] = {"proof": proof, "decision": options}
             context = "dialogue" if role in ("dialogue", "narration", "lipsync", "movie") else "ui"
-            assignment.add(line, text, context=context, **options)
+            assignment.add(line, protect_equals(text), context=context, **options)
         if ids:
-            addresses.append(dict(rows=rows, arg=arg, box=box, segment=segment,
-                                  role=role, parts=parts, ids=ids, decisions=decisions))
+            addresses.append({"rows": rows, "arg": arg, "box": box, "segment": segment,
+                                  "role": role, "who": who, "parts": parts, "ids": ids, "decisions": decisions})
     if proofs or not addresses:
         raise ValueError("unused attribution or no translatable lines")
-    packet = decode(assignment.payload().encode())
     state = assignment.dump_state()
+    packet = narrative_packet(assignment, addresses, state)
     binding.update(state=state_digest(state), packet=digest(encode(packet)),
                    addresses=digest(encode(addresses)))
     return binding, addresses, state, packet

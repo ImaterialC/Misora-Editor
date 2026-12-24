@@ -1,27 +1,36 @@
 """Pure-stdlib contracts for native Glossary v4 ADV Story CLI & safety modules."""
 from __future__ import annotations
 
-from contextlib import contextmanager
 import hashlib
 import json
 import os
-from pathlib import Path
 import sqlite3
 import struct
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 import unittest
-from unittest import mock
 import zipfile
+from contextlib import closing, contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
-from core import bundle_io, story_apply, story_bundle, story_files, story_packet, story_worker, story_workflow
-from core.glossary_v4 import Assignment, load as load_v4_glossary, state_digest
+from core import (
+    bundle_io,
+    story_apply,
+    story_bundle,
+    story_files,
+    story_packet,
+    story_worker,
+    story_workflow,
+)
+from core.glossary_v4 import Assignment, state_digest
+from core.glossary_v4 import load as load_v4_glossary
 from core.glossary_v4.validation import _SUPPORTED_PLACEHOLDER, _SUPPORTED_RULE_PATTERN
-from core.story_ast import Record, StoryDocument, _CMD_MAP
-from core.story_family import LIPSYNC, MOVIE
 from core.lipsync_others import LipSyncOthersDocument
+from core.story_ast import _CMD_MAP, Record, StoryDocument
+from core.story_family import LIPSYNC, MOVIE
 from core.subtitle_doc import SubtitleDocument
 
 
@@ -32,7 +41,7 @@ def _sha256(data: bytes) -> str:
 def _write_minimal_v4_glossary(root: Path, *, extra_term: tuple[str, str] | None = None) -> Path:
     gdir = root / "docs" / "glossary"
     gdir.mkdir(parents=True, exist_ok=True)
-    names = "characters nicknames guilds locations terms variants units rules honorifics".split()
+    names = ["characters", "nicknames", "guilds", "locations", "terms", "variants", "units", "rules", "honorifics"]
     terms = [{"id": 4002, "category": "term", "jp": "魔石", "en": "Magic Stone"}]
     if extra_term:
         terms.append({"id": 4003, "category": "term", "jp": extra_term[0], "en": extra_term[1]})
@@ -97,15 +106,26 @@ def _fake_loaded(doc: StoryDocument, *, raw: bytes = b"RAW", name: str = "story"
     )
 
 
+def _run_ids(work: Path) -> set[str]:
+    return {p.stem for p in (work / ".local").glob("*.json") if story_workflow.RUN.fullmatch(p.stem)}
+
+
 def _git(cwd: Path, *args: str) -> str:
+    # Keep the disposable repository independent of parent Git overrides and hooks.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0")
     proc = subprocess.run(
         ["git", *args],
         cwd=str(cwd),
+        check=False,
         capture_output=True,
         text=True,
         encoding="utf-8",
-        check=True,
+        errors="replace",
+        env=env,
     )
+    if proc.returncode:
+        raise AssertionError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
     return proc.stdout.strip()
 
 
@@ -113,18 +133,19 @@ class StoryFilesAndBundleSafetyTests(unittest.TestCase):
     def test_relative_path_rejects_traversal_and_reserved_names(self) -> None:
         self.assertEqual(story_files.validate_safe_relative_path("Auto/Misora"), "Auto/Misora")
         for bad in ("", "../x", "a/../b", "/abs", "a\\", "C:x", "CON", "a/NUL.txt", "a "):
-            with self.subTest(bad=bad):
-                with self.assertRaises(story_files.StoryValidationError):
-                    story_files.validate_safe_relative_path(bad)
+            with self.subTest(bad=bad), self.assertRaises(story_files.StoryValidationError):
+                story_files.validate_safe_relative_path(bad)
 
     def test_reparse_guard_rejects_symlink_or_reparse_attribute(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             target = Path(td) / "file.bin"
             target.write_bytes(b"ok")
             fake_stat = SimpleNamespace(st_mode=0o100644, st_file_attributes=0x0400)
-            with mock.patch("core.story_files.os.lstat", return_value=fake_stat):
-                with self.assertRaises(story_files.StoryValidationError):
-                    story_files.assert_no_reparse_in_path(target, must_exist=True)
+            with (
+                mock.patch("core.story_files.os.lstat", return_value=fake_stat),
+                self.assertRaises(story_files.StoryValidationError),
+            ):
+                story_files.assert_no_reparse_in_path(target, must_exist=True)
 
     def test_atomic_publish_protects_existing_destination(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -164,18 +185,15 @@ class StoryFilesAndBundleSafetyTests(unittest.TestCase):
             bundle = Path(td) / "storydata_1234567.unity3d"
             bundle.write_bytes(b"fake-bundle")
             fake_unity = SimpleNamespace(load=lambda _b: _Env([_Obj(1, "a"), _Obj(2, "b")]))
-            with mock.patch("core.bundle_io.get_unitypy", return_value=fake_unity):
-                with self.assertRaises(story_bundle.StoryValidationError):
-                    story_bundle.open_bundle_story(bundle)
-
             dup_pid_unity = SimpleNamespace(load=lambda _b: _Env([_Obj(1, "a"), _Obj(1, "a")]))
-            with mock.patch("core.bundle_io.get_unitypy", return_value=dup_pid_unity):
-                with self.assertRaises(story_bundle.StoryValidationError):
-                    story_bundle.open_bundle_story(bundle)
-
             unreadable_unity = SimpleNamespace(load=lambda _b: _Env([_Obj(1, "a", fail=True)]))
-            with mock.patch("core.bundle_io.get_unitypy", return_value=unreadable_unity):
-                with self.assertRaises(story_bundle.StoryValidationError):
+            for case, unity in (("ambiguous", fake_unity), ("duplicate", dup_pid_unity),
+                                ("unreadable", unreadable_unity)):
+                with (
+                    self.subTest(case=case),
+                    mock.patch("core.bundle_io.get_unitypy", return_value=unity),
+                    self.assertRaises(story_bundle.StoryValidationError),
+                ):
                     story_bundle.open_bundle_story(bundle)
 
 
@@ -200,7 +218,26 @@ class StoryPacketAndWorkerV4Tests(unittest.TestCase):
             self.assertEqual(roles.count("location"), 1)
             self.assertNotIn("3", story_packet.sources(addresses).values())
             self.assertEqual(binding["sha"], _sha256(b"bundle-bytes"))
-            self.assertEqual(set(packet.keys()), {"lines", "terms", "tokens"})
+            self.assertEqual(set(packet), {"lines", "terms", "tokens", "speakers", "meta"})
+            self.assertEqual(packet["meta"]["title"], "エピソード")
+            dialogue = next(line for line in packet["lines"].values() if line.get("role") == "dialogue")
+            self.assertEqual(dialogue["who"], "ヒヨリ")
+            self.assertEqual(dialogue["speaker"], 1001)
+
+    def test_dashboard_escapes_snapshot_and_rule22_imports(self) -> None:
+        html = story_workflow.dashboard.render({
+            "family": "ADV", "run": "r1", "mode": "Agent", "db": "Off",
+            "path": "job", "prompt": "<img src=x onerror=alert(1)>", "episodes": [],
+            "complete": False,
+        })
+        self.assertNotIn("<img src=x", html)
+        self.assertIn(r"\u003cimg", html)
+        code = (
+            "import sys; import core; import core.story_workflow; import core.story_dashboard; "
+            "assert 'tkinter' not in sys.modules and 'UnityPy' not in sys.modules"
+        )
+        proc = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
 
     def test_worker_json_bounds_duplicates_and_v4_mask_ruby_variable_checks(self) -> None:
         self.assertEqual(story_worker.decode(story_worker.encode({"ok": "✓"})), {"ok": "✓"})
@@ -264,7 +301,7 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
         bundles = {}
         manifest_lines = []
         for sid in ("1000001", "1000002", "1000003"):
-            data = f"bundle-{sid}".encode("utf-8")
+            data = f"bundle-{sid}".encode()
             p = cdn / "a" / f"storydata_{sid}.unity3d"
             p.write_bytes(data)
             (ab / f"{sid}.unity3d").write_bytes(data)
@@ -276,7 +313,12 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
             "\n".join(manifest_lines) + "\n", encoding="utf-8"
         )
         db = tmp / "master_cdb_derived.db"
-        sqlite3.connect(db).close()
+        with closing(sqlite3.connect(db)) as conn:
+            conn.executescript("""
+                CREATE TABLE unit_data (unit_id INTEGER, unit_name TEXT, kana TEXT);
+                CREATE TABLE unit_profile (unit_id INTEGER, voice TEXT);
+                INSERT INTO unit_data VALUES (100101, 'ヒヨリ', 'ヒヨリ');
+            """)
         return cdn, tl, work, cfg, db, bundles
 
     def _fake_opened_ctx(self, docs_by_sid: dict[str, StoryDocument]):
@@ -341,7 +383,7 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
             tmp = Path(td)
             cdn, tl, work, cfg, docs = self._setup_typed_workspace(tmp)
             base = ["--cdn-root", str(cdn), "--translation-root", str(tl),
-                    "--work-dir", str(work), "--config", str(cfg)]
+                    "--work-dir", str(work), "--config", str(cfg), "--no-open"]
 
             @contextmanager
             def _typed_open(path, family=None, sid=None):
@@ -382,7 +424,7 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                     "new", "--type", "lipsync", "--via", "agent", "--no-db",
                     "--ids", "love_1812,home_1001", *base,
                 ]), 0)
-                lip_run = next(p.stem for p in (work / ".local").glob("202612*.json"))
+                (lip_run,) = _run_ids(work)
                 lip_record = json.loads((work / ".local" / f"{lip_run}.json").read_text(encoding="utf-8"))
                 lip_sid = "love_1812"
                 lip_packet = story_worker.read(work / "jobs" / lip_run / f"{lip_sid}.packet")
@@ -403,18 +445,20 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                     "new", "--type", "movie", "--via", "zip", "--no-db",
                     "--ids", "movie_900672401", *base,
                 ]), 0)
-                movie_run = next(p.stem for p in (work / ".local").glob("202612*.json") if p.stem != lip_run)
+                (movie_run,) = _run_ids(work) - {lip_run}
                 packet = story_worker.read(work / "jobs" / movie_run / "movie_900672401.packet")
                 returned = tmp / "returned.zip"
                 with zipfile.ZipFile(returned, "w") as archive:
-                    binding = json.loads((work / ".local" / f"{movie_run}.json").read_text())["bindings"]["movie_900672401"]
+                    record = json.loads((work / ".local" / f"{movie_run}.json").read_text(encoding="utf-8"))
+                    binding = record["bindings"]["movie_900672401"]
                     reply = self._valid_reply(packet)
                     for key, value in packet["lines"].items():
                         if value["text"] == "English":
                             reply["lines"][key] = "English"
                     archive.writestr(f"results/{binding['file']}.json", json.dumps(reply))
                 self.assertEqual(story_workflow.main(["collect", "--run", movie_run, "--zip", str(returned), *base]), 0)
-                review = json.loads((work / "jobs" / movie_run / "movie_900672401.review.json").read_text())
+                review_path = work / "jobs" / movie_run / "movie_900672401.review.json"
+                review = json.loads(review_path.read_text(encoding="utf-8"))
                 self.assertEqual(len(review["cues"]), 2)
                 self.assertTrue(any("NON_JP" in cue["flags"] for cue in review["cues"]))
                 self.assertEqual(docs["movie_900672401"].rows[1].text, "English")
@@ -439,45 +483,57 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
             def _fake_install(sid, source, output, binding, addresses, restored, wrap, journal, occupied):
                 output.mkdir(parents=True, exist_ok=True)
                 dest = output / f"storydata_{sid}.unity3d"
-                payload = f"installed-{sid}".encode("utf-8")
+                payload = f"installed-{sid}".encode()
                 dest.write_bytes(payload)
                 story_worker.save(journal, {"sha": _sha256(payload), "file": dest.name, "state": "installed"})
 
-            real_resolve = story_workflow.units.resolve
             with (
                 mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)),
-                mock.patch("core.story_workflow.units.resolve", side_effect=lambda _db, g, no_db=False: real_resolve(None, g, no_db=True)),
+                mock.patch("core.story_workflow.units.resolve", wraps=story_workflow.units.resolve) as resolve_units,
                 mock.patch("core.story_apply.install", side_effect=_fake_install),
             ):
                 base = [
                     "--cdn-root", str(cdn), "--translation-root", str(tl),
-                    "--work-dir", str(work), "--config", str(cfg),
+                    "--work-dir", str(work), "--config", str(cfg), "--no-open",
                 ]
                 # 1. Legacy pre-v4 job isolation
                 (work / ".local").mkdir(parents=True, exist_ok=True)
-                (work / ".local" / "20260101-legacy0001.json").write_text(
-                    json.dumps({"run": "20260101-legacy0001", "version": 2, "bindings": {}}),
+                legacy = "20260101-0123456789"
+                (work / ".local" / f"{legacy}.json").write_text(
+                    json.dumps({"run": legacy, "root": str(out_dir.parents[1].resolve()),
+                                "version": 2, "bindings": {}}),
                     encoding="utf-8",
                 )
                 with self.assertRaisesRegex(ValueError, "Pre-v4 job"):
-                    story_workflow.main(["apply", "--run", "20260101-legacy0001", *base])
+                    story_workflow.main(["apply", "--run", legacy, *base])
 
-                # 2. Agent route with DB -> remove DB -> offline apply -> receipt undo (twice, missing, edited)
+                # A stale explicit DB must not leave the episode busy.
+                with self.assertRaisesRegex(ValueError, "--master-db"):
+                    story_workflow.main([
+                        "new", "--ids", "1000001", "--master-db", str(tmp / "missing.db"), *base,
+                    ])
+                self.assertEqual(_run_ids(work), {legacy})
+
+                # Dispatch through real SQLite, then repeat apply with the DB gone.
                 rc = story_workflow.main([
                     "new", "--via", "agent", "--ids", "1000001,1000002",
                     "--master-db", str(db), *base,
                 ])
                 self.assertEqual(rc, 0)
-                run_id = sorted(p.stem for p in (work / ".local").glob("202612*.json"))[-1]
+                resolve_units.assert_called_once_with(db, mock.ANY, no_db=False)
+                (run_id,) = _run_ids(work) - {legacy}
                 record = json.loads((work / ".local" / f"{run_id}.json").read_text(encoding="utf-8"))
                 ex = work / "exchange" / run_id
-                for sid, meta in record["bindings"].items():
+                for meta in record["bindings"].values():
                     pkt = json.loads((ex / "packets" / f"{meta['file']}.json").read_text(encoding="utf-8"))
                     (ex / "results" / f"{meta['file']}.json").write_text(
                         json.dumps(self._valid_reply(pkt), ensure_ascii=False), encoding="utf-8"
                     )
                 db.unlink()
+                resolve_units.reset_mock()
                 self.assertEqual(story_workflow.main(["apply", "--run", run_id, *base]), 0)
+                self.assertEqual(story_workflow.main(["apply", "--run", run_id, *base]), 0)
+                resolve_units.assert_not_called()
                 self.assertTrue((out_dir / "storydata_1000001.unity3d").is_file())
 
                 # Repeated undo succeeds idempotently.
@@ -486,12 +542,12 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 self.assertEqual(story_workflow.main(["undo", "--run", run_id, "--yes", *base]), 0)
 
                 # Explicit --no-db ZIP route + collect
-                before_runs = {p.stem for p in (work / ".local").glob("202612*.json")}
+                before_runs = _run_ids(work)
                 rc_zip = story_workflow.main([
                     "new", "--via", "zip", "--ids", "1000003", "--no-db", *base,
                 ])
                 self.assertEqual(rc_zip, 0)
-                zip_run = next(iter({p.stem for p in (work / ".local").glob("202612*.json")} - before_runs))
+                (zip_run,) = _run_ids(work) - before_runs
                 zip_path = next(work.glob(f"{zip_run}-*.zip"))
                 ret_zip = tmp / "returned.zip"
                 with zipfile.ZipFile(zip_path) as zin, zipfile.ZipFile(ret_zip, "w") as zout:
@@ -501,15 +557,21 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                             zout.writestr("results/" + Path(name).name, json.dumps(self._valid_reply(pkt)))
                 self.assertEqual(story_workflow.main(["collect", "--run", zip_run, "--zip", str(ret_zip), *base]), 0)
 
+                # An installed receipt alone cannot authorize a modified output.
+                edited = out_dir / "storydata_1000003.unity3d"
+                self.assertTrue(edited.is_file())
+                edited.write_bytes(b"tampered")
+                self.assertEqual(story_workflow.main(["apply", "--run", zip_run, *base]), 1)
+                self.assertEqual(edited.read_bytes(), b"tampered")
+
                 # Changed glossary rejected on apply
                 _write_minimal_v4_glossary(tl, extra_term=("魔物", "Monster"))
                 with self.assertRaisesRegex(ValueError, "glossary changed"):
                     story_workflow.main(["apply", "--run", zip_run, *base])
 
                 # Edited output blocks undo
-                edited = out_dir / "storydata_1000003.unity3d"
-                edited.write_bytes(b"tampered")
                 self.assertEqual(story_workflow.main(["undo", "--run", zip_run, "--yes", *base]), 1)
+                self.assertEqual(edited.read_bytes(), b"tampered")
 
                 # Bare-git web route validation
                 remote = tmp / "remote.git"
@@ -525,10 +587,12 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 _git(web_repo, "push", "-u", "origin", "main")
                 _git(web_repo, "remote", "set-url", "origin", "https://github.com/example/story-web.git")
                 _git(web_repo, "remote", "set-url", "--push", "origin", str(remote))
-                with mock.patch("core.story_workflow._sync_web_repo"):
-                    self.assertIn("example/story-web", story_workflow._infer_web_repo(
-                        _git(web_repo, "remote", "get-url", "origin")
-                    ))
+                with mock.patch("core.story_workflow._git", side_effect=_git):
+                    directory, slug = story_workflow._validate_web_repo(
+                        web_repo, None, ((tl, "TL"), (cdn, "CDN"), (work, "work_dir"))
+                    )
+                self.assertEqual(directory.resolve(), web_repo.resolve())
+                self.assertEqual(slug, "example/story-web")
 
 
 if __name__ == "__main__":

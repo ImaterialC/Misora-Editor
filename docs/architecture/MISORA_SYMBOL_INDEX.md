@@ -4,8 +4,8 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `c0265ec63fa9ecc3c1f5187a0cfbfbcee5544cd9`
-- Indexed Python files: 71
+- Indexed Source Revision: `4f647fe5ce7449a59b895baeda333c00d18d5a66`
+- Indexed Python files: 72
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
 ## Source fingerprints
@@ -32,14 +32,15 @@
 | `core/script_codec.py` | `b345b4a98f76f055b3c62537241a85a3f547a94c48da2239690709891021b29b` | 14 |
 | `core/search_engine.py` | `edbe2ca09d8c34826277886c4a44fe90e1022c6b4a1d2dacd266c3fe27461274` | 11 |
 | `core/security.py` | `7b6f7f7b6a0315104797b9e437679cb790265c940e87e4c7d9fafcac93e4e670` | 4 |
-| `core/story_apply.py` | `2917fe93625323edd0498e7af7f917ed8aa234beaa25c4a0bc09c5569ffbc0ee` | 6 |
+| `core/story_apply.py` | `89895eaf0b05b01990c1d19f36850823ab898ed8ae03237793937d96ec1e04c9` | 7 |
 | `core/story_ast.py` | `e1058c7b83cb454131b21168d82acf99e6c32fef5b11a4a0ac9f3ea20c25d729` | 44 |
 | `core/story_bundle.py` | `35fbc337f73793556d181b6b9fe39ac0304cc2157294dd2804cd70210d8e992b` | 4 |
-| `core/story_family.py` | `743c4b49b6573cc9039dec5b03a189222b9499d35564350e991bb09d1dfa7444` | 6 |
+| `core/story_dashboard.py` | `8f3c5e9a1a7de5f888900a5d08f52136236b6c1d48b5d3f057461ec364cbd104` | 3 |
+| `core/story_family.py` | `8b55d242eedd4d3815f671496c0a8171329e2ecef197153f28258624cf5130d4` | 6 |
 | `core/story_files.py` | `b16e9d53d9101cb6891bf53571f4c6348106084c182f1f50c224acc23c9333ee` | 12 |
-| `core/story_packet.py` | `51b9f2a79b458a8f3b79fbbcba8b7dabd2e961f0a770ad6b14c0edb66c706018` | 7 |
-| `core/story_worker.py` | `56952aec3621bbf8ef52fcedef198a24410d91bf41b29e0e615c92ff7e6586d7` | 10 |
-| `core/story_workflow.py` | `8c516342fbc65bd6c11f467b984c31218a595b6ccd10f7364217ea59847e0d6d` | 52 |
+| `core/story_packet.py` | `8f4f9428747f1789bf4fcbdc9abd3f1e79c611105afcc02723c9bbe4a1e2a691` | 10 |
+| `core/story_worker.py` | `de1007a90eb28c03655a41de151711818617c28ac68d70a236593b1d48d816a4` | 25 |
+| `core/story_workflow.py` | `cb730b3acb6908f41edd31831e1d28f8c1457cb9beea09ffe798ab219dbb1f69` | 70 |
 | `core/subtitle_codec.py` | `1f0f84f219b5de2abb04a2aa64698b929d57198282c94e8190f653c900386ae7` | 9 |
 | `core/subtitle_doc.py` | `8878c2145561d4d004fe0ff5cb69d0696bdf80c421ac7d6c09b28621422ce27f` | 36 |
 | `core/subtitle_io.py` | `39610739a19919c89b5aa4aa477d4c4f6971c811a0d3f539993064a376a44153` | 9 |
@@ -334,12 +335,13 @@
 | MTL / network | `core/security.py` | 33 | function | `protect_secret` | `plaintext: str` |
 | MTL / network | `core/security.py` | 80 | function | `unprotect_secret` | `ciphertext: str` |
 | MTL / network | `core/security.py` | 131 | function | `redact_secret` | `secret: str` |
-| Other / unclassified | `core/story_apply.py` | 16 | function | `wrapper` | `enabled` |
-| Other / unclassified | `core/story_apply.py` | 30 | function | `inject` | `doc, addresses, restored, wrap` |
-| Other / unclassified | `core/story_apply.py` | 46 | function | `patch_rows` | `loaded, family, addresses, restored` |
-| Other / unclassified | `core/story_apply.py` | 75 | function | `rebuild` | `source, scratch, binding, addresses, restored, wrap, *, sid=None` |
-| Other / unclassified | `core/story_apply.py` | 99 | function | `install` | `sid, source, output, binding, addresses, restored, wrap, journal, occupied, *, report_movie=None` |
-| Undo / document lifecycle | `core/story_apply.py` | 118 | function | `undo` | `sid, output, journal` |
+| Other / unclassified | `core/story_apply.py` | 20 | function | `wrapper` | `enabled` |
+| Other / unclassified | `core/story_apply.py` | 41 | function | `inject` | `doc, addresses, restored, wrap` |
+| Other / unclassified | `core/story_apply.py` | 57 | function | `patch_rows` | `loaded, family, addresses, restored` |
+| Other / unclassified | `core/story_apply.py` | 86 | function | `rebuild` | `source, scratch, binding, addresses, restored, wrap, *, sid=None` |
+| Other / unclassified | `core/story_apply.py` | 110 | function | `install` | `sid, source, output, binding, addresses, restored, wrap, journal, occupied, *, report_movie=None` |
+| Other / unclassified | `core/story_apply.py` | 129 | function | `owned_output` | `sid, output, receipt` |
+| Undo / document lifecycle | `core/story_apply.py` | 138 | function | `undo` | `sid, output, journal` |
 | AST / serialization | `core/story_ast.py` | 85 | function | `_invert3` | `b: bytes` |
 | AST / serialization | `core/story_ast.py` | 93 | function | `decode_arg` | `raw: bytes` |
 | AST / serialization | `core/story_ast.py` | 103 | function | `encode_arg` | `text: str` |
@@ -388,12 +390,15 @@
 | Bundle / persistence | `core/story_bundle.py` | 33 | function | `_read_bundle_bytes_with_fingerprint` | `path: Path` |
 | Bundle / persistence | `core/story_bundle.py` | 72 | function | `_format_text_asset_inventory` | `items: List[Tuple[Optional[str], str, bool, Any]]` |
 | Bundle / persistence | `core/story_bundle.py` | 80 | function | `open_bundle_story` | `path: Union[str, Path], *, asset_name: Optional[str]=None, verify_roundtrip: bool=True` |
+| Other / unclassified | `core/story_dashboard.py` | 8 | function | `copy_to_clipboard` | `text` |
+| Other / unclassified | `core/story_dashboard.py` | 20 | function | `open_dashboard` | `path, enabled=True` |
+| Other / unclassified | `core/story_dashboard.py` | 32 | function | `render` | `snapshot` |
 | Other / unclassified | `core/story_family.py` | 9 | class | `Family` | `` |
 | Other / unclassified | `core/story_family.py` | 16 | method | `Family.manifest` | `self` |
 | Other / unclassified | `core/story_family.py` | 19 | method | `Family.filename` | `self, sid` |
 | Other / unclassified | `core/story_family.py` | 24 | method | `Family.key` | `self, filename` |
 | Other / unclassified | `core/story_family.py` | 28 | method | `Family.source_names` | `self, sid` |
-| Other / unclassified | `core/story_family.py` | 42 | function | `family_for` | `sid` |
+| Other / unclassified | `core/story_family.py` | 40 | function | `family_for` | `sid` |
 | Other / unclassified | `core/story_files.py` | 24 | class | `StoryError` | `` |
 | Other / unclassified | `core/story_files.py` | 28 | class | `StoryValidationError` | `` |
 | Other / unclassified | `core/story_files.py` | 32 | class | `StoryIOError` | `` |
@@ -406,33 +411,52 @@
 | Other / unclassified | `core/story_files.py` | 191 | function | `ensure_safe_directory` | `directory: Path` |
 | Bundle / persistence | `core/story_files.py` | 201 | function | `publish_file_atomic` | `staged_path: Path, dest_path: Path, *, overwrite: bool=False, forbidden_samefile_path: Optional[Path]=None` |
 | Bundle / persistence | `core/story_files.py` | 295 | function | `write_bytes_atomic` | `dest_path: Path, data: bytes, *, overwrite: bool=True` |
-| Other / unclassified | `core/story_packet.py` | 23 | function | `opened` | `path, family=ADV, sid=None` |
-| Other / unclassified | `core/story_packet.py` | 44 | function | `identity` | `loaded` |
-| Other / unclassified | `core/story_packet.py` | 49 | function | `fields` | `doc` |
-| Other / unclassified | `core/story_packet.py` | 80 | function | `attribution` | `proof, glossary, resolution` |
-| Other / unclassified | `core/story_packet.py` | 106 | function | `source_fields` | `doc` |
-| Other / unclassified | `core/story_packet.py` | 119 | function | `build` | `loaded, glossary, resolution, evidence=None` |
-| Other / unclassified | `core/story_packet.py` | 163 | function | `sources` | `addresses` |
-| Other / unclassified | `core/story_worker.py` | 16 | function | `encode` | `obj` |
-| Other / unclassified | `core/story_worker.py` | 20 | function | `digest` | `data` |
-| Other / unclassified | `core/story_worker.py` | 24 | function | `unique` | `pairs` |
-| Other / unclassified | `core/story_worker.py` | 31 | function | `decode` | `data` |
-| Other / unclassified | `core/story_worker.py` | 44 | function | `read` | `path` |
-| Bundle / persistence | `core/story_worker.py` | 50 | function | `save` | `path, obj` |
-| Other / unclassified | `core/story_worker.py` | 65 | function | `auto_fix` | `text` |
-| Other / unclassified | `core/story_worker.py` | 73 | function | `check_line` | `src, dst` |
-| Other / unclassified | `core/story_worker.py` | 97 | function | `check_ruby` | `text` |
-| Other / unclassified | `core/story_worker.py` | 110 | function | `audit` | `packet, answer, assignment, sources` |
-| Other / unclassified | `core/story_workflow.py` | 76 | class | `WorkflowPaths` | `` |
-| Other / unclassified | `core/story_workflow.py` | 88 | function | `validate_output_subdir` | `raw: str` |
-| Other / unclassified | `core/story_workflow.py` | 105 | function | `normalize_workflow_config` | `raw: Any` |
-| Bundle / persistence | `core/story_workflow.py` | 120 | function | `load_misora_config` | `config_path: Path` |
-| Bundle / persistence | `core/story_workflow.py` | 135 | function | `save_workflow_config` | `config_path: Path, updates: Mapping[str, Any], *, clear: bool=False` |
-| Other / unclassified | `core/story_workflow.py` | 170 | function | `_is_translation_root` | `candidate: Path` |
-| Other / unclassified | `core/story_workflow.py` | 177 | function | `_is_cdn_root` | `candidate: Path, family=ADV` |
-| Other / unclassified | `core/story_workflow.py` | 184 | function | `_safe_child_dirs` | `parent: Path` |
-| Other / unclassified | `core/story_workflow.py` | 193 | function | `discover_workflow_paths` | `repo_root: Path, raw_config: Mapping[str, Any] \| None=None` |
-| Other / unclassified | `core/story_workflow.py` | 249 | function | `resolve_workflow_paths` | `saved: Mapping[str, Any] \| None=None, env: Mapping[str, str] \| None=None, *, cli: Mapping[str, Any] \| None=None, raw_config: Mapping[str, Any] \| None=None, repo_root: Path \| None=None, allow_auto: bool=True` |
+| Other / unclassified | `core/story_packet.py` | 32 | function | `opened` | `path, family=ADV, sid=None` |
+| Other / unclassified | `core/story_packet.py` | 53 | function | `identity` | `loaded` |
+| Other / unclassified | `core/story_packet.py` | 58 | function | `fields` | `doc` |
+| Other / unclassified | `core/story_packet.py` | 89 | function | `_nameplates` | `entries` |
+| Other / unclassified | `core/story_packet.py` | 113 | function | `resolve_adv_speaker` | `label, index` |
+| Other / unclassified | `core/story_packet.py` | 124 | function | `attribution` | `proof, glossary, resolution` |
+| Other / unclassified | `core/story_packet.py` | 150 | function | `source_fields` | `doc` |
+| Other / unclassified | `core/story_packet.py` | 163 | function | `narrative_packet` | `assignment, addresses, state` |
+| Other / unclassified | `core/story_packet.py` | 203 | function | `build` | `loaded, glossary, resolution, evidence=None` |
+| Other / unclassified | `core/story_packet.py` | 260 | function | `sources` | `addresses` |
+| Other / unclassified | `core/story_worker.py` | 18 | function | `encode` | `obj` |
+| Other / unclassified | `core/story_worker.py` | 22 | function | `digest` | `data` |
+| Other / unclassified | `core/story_worker.py` | 26 | function | `unique` | `pairs` |
+| Other / unclassified | `core/story_worker.py` | 33 | function | `decode` | `data` |
+| Other / unclassified | `core/story_worker.py` | 47 | function | `read` | `path` |
+| Bundle / persistence | `core/story_worker.py` | 53 | function | `save` | `path, obj` |
+| Other / unclassified | `core/story_worker.py` | 70 | function | `auto_fix` | `text` |
+| Other / unclassified | `core/story_worker.py` | 78 | function | `check_line` | `src, dst` |
+| Other / unclassified | `core/story_worker.py` | 102 | function | `check_ruby` | `text` |
+| Other / unclassified | `core/story_worker.py` | 123 | function | `protect_equals` | `value` |
+| Other / unclassified | `core/story_worker.py` | 129 | function | `expose_equals` | `value` |
+| Other / unclassified | `core/story_worker.py` | 133 | function | `_validate_value` | `line, value` |
+| Other / unclassified | `core/story_worker.py` | 147 | function | `_avoid` | `packet, line, text` |
+| UI / Tk | `core/story_worker.py` | 162 | function | `_preview` | `packet, line, value` |
+| Other / unclassified | `core/story_worker.py` | 191 | function | `_collapse` | `lines, translations` |
+| Other / unclassified | `core/story_worker.py` | 204 | function | `audit` | `packet, answer, assignment, sources` |
+| Other / unclassified | `core/story_worker.py` | 245 | function | `_ordinary` | `path, directory=False` |
+| Other / unclassified | `core/story_worker.py` | 252 | function | `check_job_hygiene` | `root, *, allowed=None, expected=None` |
+| Other / unclassified | `core/story_worker.py` | 303 | function | `checkpoint_status` | `path, expected, total` |
+| Other / unclassified | `core/story_worker.py` | 316 | function | `_emit` | `*row` |
+| Other / unclassified | `core/story_worker.py` | 320 | function | `_print_window` | `sid, family, packet, keys, previous, token, counts, first` |
+| Other / unclassified | `core/story_worker.py` | 350 | function | `_window` | `lines, pending` |
+| MTL / network | `core/story_worker.py` | 361 | function | `_translate` | `packet, keys, payload, prior` |
+| Other / unclassified | `core/story_worker.py` | 388 | function | `run_worker` | `root, payload=None, *, first=True` |
+| Other / unclassified | `core/story_worker.py` | 460 | function | `main` | `` |
+| Other / unclassified | `core/story_workflow.py` | 78 | class | `WorkflowPaths` | `` |
+| Other / unclassified | `core/story_workflow.py` | 90 | function | `validate_output_subdir` | `raw: str` |
+| Other / unclassified | `core/story_workflow.py` | 107 | function | `normalize_workflow_config` | `raw: Any` |
+| Bundle / persistence | `core/story_workflow.py` | 122 | function | `load_misora_config` | `config_path: Path` |
+| Bundle / persistence | `core/story_workflow.py` | 138 | function | `save_workflow_config` | `config_path: Path, updates: Mapping[str, Any], *, clear: bool=False` |
+| Other / unclassified | `core/story_workflow.py` | 173 | function | `_is_translation_root` | `candidate: Path` |
+| Other / unclassified | `core/story_workflow.py` | 180 | function | `_is_cdn_root` | `candidate: Path, family=ADV` |
+| Other / unclassified | `core/story_workflow.py` | 187 | function | `_safe_child_dirs` | `parent: Path` |
+| Other / unclassified | `core/story_workflow.py` | 196 | function | `_regular_db` | `path` |
+| Other / unclassified | `core/story_workflow.py` | 203 | function | `discover_workflow_paths` | `repo_root, raw_config=None, *, cdn_root=None, family=ADV` |
+| Other / unclassified | `core/story_workflow.py` | 244 | function | `resolve_workflow_paths` | `saved: Mapping[str, Any] \| None=None, env: Mapping[str, str] \| None=None, *, cli: Mapping[str, Any] \| None=None, raw_config: Mapping[str, Any] \| None=None, repo_root: Path \| None=None, allow_auto: bool=True, family=ADV` |
 | Bundle / persistence | `core/story_workflow.py` | 308 | class | `InstalledBundle` | `` |
 | Other / unclassified | `core/story_workflow.py` | 317 | function | `_latest_manifest` | `cdn: Path, family=ADV` |
 | Other / unclassified | `core/story_workflow.py` | 338 | function | `_read` | `path: Path` |
@@ -441,40 +465,57 @@
 | Other / unclassified | `core/story_workflow.py` | 388 | function | `_scan_redirected_resources` | `resources: Path, *, output_subdir: str=DEFAULT_OUTPUT_SUBDIR, family=ADV` |
 | Other / unclassified | `core/story_workflow.py` | 469 | function | `_paths_overlap_resolved` | `path_a: Path, path_b: Path` |
 | Other / unclassified | `core/story_workflow.py` | 475 | function | `_git` | `web_dir: Path, *git_args: str, timeout: int=30` |
-| Other / unclassified | `core/story_workflow.py` | 499 | function | `_infer_web_repo` | `remote_url: str` |
-| Other / unclassified | `core/story_workflow.py` | 507 | function | `_validate_web_repo` | `web_repo_dir: Path, web_repo: str \| None, protected_roots: tuple[tuple[Path, str], ...]` |
-| Other / unclassified | `core/story_workflow.py` | 548 | function | `_sync_web_repo` | `web_dir: Path` |
-| Other / unclassified | `core/story_workflow.py` | 552 | function | `_resolve_config_path` | `explicit: Path \| None` |
-| Other / unclassified | `core/story_workflow.py` | 576 | function | `manifest_rows` | `path, family=ADV` |
-| Other / unclassified | `core/story_workflow.py` | 595 | function | `lock` | `root` |
-| Other / unclassified | `core/story_workflow.py` | 607 | function | `checked` | `path` |
-| AST / serialization | `core/story_workflow.py` | 611 | function | `read_record` | `root, run, resources` |
-| Other / unclassified | `core/story_workflow.py` | 620 | class | `Library` | `` |
-| Other / unclassified | `core/story_workflow.py` | 621 | method | `Library.__init__` | `self, paths, word_wrap, family=ADV` |
-| Other / unclassified | `core/story_workflow.py` | 642 | method | `Library.source` | `self, sid` |
-| Other / unclassified | `core/story_workflow.py` | 649 | method | `Library.read_run` | `self, run` |
-| Other / unclassified | `core/story_workflow.py` | 652 | method | `Library.scan` | `self, *, inspect_ids=None` |
-| Other / unclassified | `core/story_workflow.py` | 732 | method | `Library.snapshot` | `self` |
-| Other / unclassified | `core/story_workflow.py` | 736 | method | `Library.status` | `self, sid` |
-| Other / unclassified | `core/story_workflow.py` | 754 | method | `Library.show` | `self, arc=None` |
-| Other / unclassified | `core/story_workflow.py` | 766 | method | `Library.exchange` | `self, run` |
-| Other / unclassified | `core/story_workflow.py` | 769 | method | `Library.result` | `self, run, sid` |
-| Other / unclassified | `core/story_workflow.py` | 775 | method | `Library.receipt` | `self, run, sid` |
-| Other / unclassified | `core/story_workflow.py` | 778 | method | `Library.create` | `self, ids` |
-| Other / unclassified | `core/story_workflow.py` | 806 | method | `Library.persist` | `self, record` |
-| Other / unclassified | `core/story_workflow.py` | 811 | method | `Library.current` | `self, run` |
-| Other / unclassified | `core/story_workflow.py` | 817 | method | `Library.dispatch` | `self, record, glossary, no_db` |
-| Other / unclassified | `core/story_workflow.py` | 853 | method | `Library.replay` | `self, run, sid, glossary` |
-| Other / unclassified | `core/story_workflow.py` | 876 | method | `Library.prepare` | `self, run, *, dispatch=False, no_db=False` |
-| UI / Tk | `core/story_workflow.py` | 911 | method | `Library.review` | `self, run, sid, glossary, answer` |
-| Other / unclassified | `core/story_workflow.py` | 916 | method | `Library.apply` | `self, run` |
-| Other / unclassified | `core/story_workflow.py` | 968 | method | `Library.web` | `self` |
-| Other / unclassified | `core/story_workflow.py` | 982 | method | `Library.send` | `self, run, via, *, no_db=False` |
-| Other / unclassified | `core/story_workflow.py` | 1048 | method | `Library.collect` | `self, run, archive` |
-| Other / unclassified | `core/story_workflow.py` | 1104 | method | `Library.remove` | `self, run, action, yes` |
-| Other / unclassified | `core/story_workflow.py` | 1133 | function | `sum_counts` | `groups` |
-| Other / unclassified | `core/story_workflow.py` | 1140 | function | `choose` | `message, options` |
-| Other / unclassified | `core/story_workflow.py` | 1151 | function | `main` | `argv=None` |
+| Other / unclassified | `core/story_workflow.py` | 500 | function | `_infer_web_repo` | `remote_url: str` |
+| Other / unclassified | `core/story_workflow.py` | 508 | function | `_validate_web_repo` | `web_repo_dir: Path, web_repo: str \| None, protected_roots: tuple[tuple[Path, str], ...]` |
+| Other / unclassified | `core/story_workflow.py` | 549 | function | `_sync_web_repo` | `web_dir: Path` |
+| Other / unclassified | `core/story_workflow.py` | 553 | function | `_resolve_config_path` | `explicit: Path \| None` |
+| Other / unclassified | `core/story_workflow.py` | 590 | function | `select_targets` | `text, manifest, family=ADV, new=()` |
+| Other / unclassified | `core/story_workflow.py` | 625 | function | `manifest_rows` | `path, family=ADV` |
+| Other / unclassified | `core/story_workflow.py` | 644 | function | `lock` | `root` |
+| Other / unclassified | `core/story_workflow.py` | 656 | function | `checked` | `path` |
+| AST / serialization | `core/story_workflow.py` | 660 | function | `read_record` | `root, run, resources` |
+| Other / unclassified | `core/story_workflow.py` | 669 | class | `Library` | `` |
+| Other / unclassified | `core/story_workflow.py` | 670 | method | `Library.__init__` | `self, paths, word_wrap, family=ADV, *, launch=False` |
+| Other / unclassified | `core/story_workflow.py` | 692 | method | `Library.source` | `self, sid` |
+| Other / unclassified | `core/story_workflow.py` | 699 | method | `Library.read_run` | `self, run` |
+| Other / unclassified | `core/story_workflow.py` | 702 | method | `Library.scan` | `self, *, inspect_ids=None` |
+| Other / unclassified | `core/story_workflow.py` | 772 | method | `Library.inspect` | `self, inspect_ids` |
+| Other / unclassified | `core/story_workflow.py` | 786 | method | `Library.snapshot` | `self` |
+| Other / unclassified | `core/story_workflow.py` | 790 | method | `Library.status` | `self, sid` |
+| Other / unclassified | `core/story_workflow.py` | 808 | method | `Library.show` | `self, arc=None` |
+| Other / unclassified | `core/story_workflow.py` | 820 | method | `Library.exchange` | `self, run` |
+| Other / unclassified | `core/story_workflow.py` | 823 | method | `Library.result` | `self, run, sid` |
+| Other / unclassified | `core/story_workflow.py` | 829 | method | `Library.receipt` | `self, run, sid` |
+| Other / unclassified | `core/story_workflow.py` | 832 | method | `Library.eligible` | `self, ids` |
+| Other / unclassified | `core/story_workflow.py` | 847 | method | `Library.dispatch_db` | `self, no_db` |
+| Other / unclassified | `core/story_workflow.py` | 855 | method | `Library.create` | `self, ids, *, no_db` |
+| Other / unclassified | `core/story_workflow.py` | 874 | method | `Library.persist` | `self, record` |
+| Other / unclassified | `core/story_workflow.py` | 879 | method | `Library.current` | `self, run` |
+| Other / unclassified | `core/story_workflow.py` | 885 | method | `Library.dispatch` | `self, record, glossary, no_db` |
+| Other / unclassified | `core/story_workflow.py` | 936 | method | `Library.replay` | `self, run, sid, glossary` |
+| Other / unclassified | `core/story_workflow.py` | 970 | method | `Library.prepare` | `self, run, *, dispatch=False, no_db=False` |
+| UI / Tk | `core/story_workflow.py` | 998 | method | `Library.review` | `self, run, sid, glossary, answer` |
+| Other / unclassified | `core/story_workflow.py` | 1003 | method | `Library.episodes` | `self, run` |
+| Other / unclassified | `core/story_workflow.py` | 1044 | method | `Library.handoff` | `self, run, *, present=True` |
+| Other / unclassified | `core/story_workflow.py` | 1070 | method | `Library.apply` | `self, run` |
+| Other / unclassified | `core/story_workflow.py` | 1155 | method | `Library.web` | `self` |
+| Other / unclassified | `core/story_workflow.py` | 1169 | method | `Library.send` | `self, run, via, *, no_db=False` |
+| Other / unclassified | `core/story_workflow.py` | 1258 | method | `Library.collect` | `self, run, archive` |
+| Other / unclassified | `core/story_workflow.py` | 1317 | method | `Library.remove` | `self, run, action, yes` |
+| Other / unclassified | `core/story_workflow.py` | 1348 | function | `sum_counts` | `groups` |
+| Other / unclassified | `core/story_workflow.py` | 1355 | function | `choose` | `message, options` |
+| Other / unclassified | `core/story_workflow.py` | 1366 | function | `_pick_path` | `title, *, file=False` |
+| Other / unclassified | `core/story_workflow.py` | 1392 | function | `_configure` | `cfg, key, family, sources` |
+| Other / unclassified | `core/story_workflow.py` | 1414 | function | `_settings` | `cfg, paths, sources, family, wrap` |
+| Other / unclassified | `core/story_workflow.py` | 1431 | function | `_collect_now` | `lib, run` |
+| Other / unclassified | `core/story_workflow.py` | 1461 | function | `_start` | `lib, no_db, run=None` |
+| Undo / document lifecycle | `core/story_workflow.py` | 1487 | function | `_undo_latest` | `lib` |
+| Other / unclassified | `core/story_workflow.py` | 1507 | function | `_browse` | `lib` |
+| Other / unclassified | `core/story_workflow.py` | 1517 | function | `_show_runs` | `lib` |
+| Other / unclassified | `core/story_workflow.py` | 1536 | function | `_menu` | `lib, no_db, active, command` |
+| Other / unclassified | `core/story_workflow.py` | 1571 | function | `_resolve` | `args, cfg, overrides, family` |
+| Other / unclassified | `core/story_workflow.py` | 1581 | function | `_launcher` | `args, cfg, overrides, family` |
+| Other / unclassified | `core/story_workflow.py` | 1642 | function | `main` | `argv=None` |
 | AST / serialization | `core/subtitle_codec.py` | 40 | function | `format_timecode` | `seconds: float, mode: str='mmss_cc'` |
 | AST / serialization | `core/subtitle_codec.py` | 80 | function | `_parse_frac_seconds` | `frac_str: Optional[str]` |
 | AST / serialization | `core/subtitle_codec.py` | 86 | function | `parse_timecode` | `raw: str` |

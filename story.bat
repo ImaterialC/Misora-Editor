@@ -5,6 +5,6 @@ set "PYTHONUTF8=1"
 pushd "%~dp0" || exit /b 1
 py -3.12 -B -m core.story_workflow %*
 set "result=%errorlevel%"
-if "%~1"=="" pause
+if "%~1"=="" if not "%result%"=="0" pause
 popd
 exit /b %result%

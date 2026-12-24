@@ -8,7 +8,8 @@ class StoryFamilyTests(unittest.TestCase):
     def test_adv_names(self):
         self.assertIs(family_for("1001001"), ADV)
         self.assertEqual(ADV.filename("1001001"), "storydata_1001001.unity3d")
-        self.assertEqual(ADV.source_names("1001001"), ("1001001.unity3d",))
+        self.assertEqual(ADV.source_names("1001001"),
+                         ("storydata_1001001.unity3d", "1001001.unity3d"))
 
     def test_movie_names(self):
         self.assertIs(family_for("movie_900672401"), MOVIE)
