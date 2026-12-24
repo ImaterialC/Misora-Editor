@@ -1,0 +1,425 @@
+    def _poll_mtl_queue(self) -> None:
+        """Poll queued machine translation results on the main UI thread (Rule 15 / BUG-27 / BONUS-03)."""
+        self._mtl_poll_job = None
+        if not self.winfo_exists() or getattr(self, "_destroyed", False):
+            return
+
+        try:
+            while True:
+                msg = self._mtl_queue.get_nowait()
+                self._mtl_pending = max(0, getattr(self, "_mtl_pending", 0) - 1)
+                kind = msg[0]
+                if kind in ("box_success", "success"):
+                    if kind == "box_success":
+                        _, req_meta, result, engine_name = msg
+                    else:
+                        _, req_meta, result = msg
+                        engine_name = self.mtl_config.active_engine
+                    file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
+                    req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
+                    req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
+                    cur_rev = vars(self).get("_mtl_provider_rev", 0) if hasattr(self, "__dict__") else 0
+                    if req_rev is not None and req_rev != cur_rev:
+                        continue
+
+                    # Identity guard 1: Verify active document has not changed
+                    if not self.current_doc or id(self.current_doc) != doc_id:
+                        self.logger.info("MTL", f"Discarded stale MTL result for doc_id {doc_id} (active doc switched)")
+                        continue
+                    if str(self.current_file_path or "") != file_path_str:
+                        self.logger.info("MTL", f"Discarded stale MTL result for path {file_path_str} (path changed)")
+                        continue
+
+                    # Identity guard 2: Re-resolve target box by box_uid
+                    found_idx = None
+                    if b_uid is not None:
+                        for idx, b in enumerate(self.current_doc.boxes):
+                            if _get_box_uid(b) == b_uid:
+                                found_idx = idx
+                                break
+                    if found_idx is None:
+                        self.logger.info("MTL", f"Discarded stale MTL result: box_uid {b_uid} not found in document")
+                        continue
+
+                    # Identity guard 3: Re-verify source text has not changed in flight
+                    target_box = self.current_doc.boxes[found_idx]
+                    from ui.xuat_cache import external_gated, lookup, usable
+                    if len(req_meta) > 5:
+                        if (not usable(self) or req_seq != self._mtl_request_seq
+                                or req_meta[5:] != (self._xuat_index_seq, lookup(self, target_box))):
+                            continue
+                    elif external_gated(self):
+                        continue
+                    curr_hash = _hash_mtl_source(target_box.clean_text)
+                    if curr_hash != src_hash:
+                        self.logger.info("MTL", f"Discarded stale MTL result: source text for box {found_idx + 1} changed in flight")
+                        continue
+
+                    # Identity guard 4: Re-verify box is not locked against edits
+                    if self.is_box_locked(found_idx):
+                        self.logger.info("MTL", f"Discarded MTL result: box {found_idx + 1} is locked")
+                        continue
+
+                    # Identity guard 5: Re-verify monotonic request sequence
+                    min_seq = vars(self).get("_mtl_min_request_seq", 0) if hasattr(self, "__dict__") else 0
+                    latest_seq = max(self._latest_applied_mtl_seq.get(b_uid, 0), min_seq)
+                    if req_seq < latest_seq:
+                        self.logger.info("MTL", f"Discarded superseded MTL seq {req_seq} < {latest_seq} for box {b_uid}")
+                        continue
+                    self._latest_applied_mtl_seq[b_uid] = req_seq
+
+                    # Mutate AST first (S07 / BUG-13 mutate-before-undo)
+                    self._flush_quick_edit_session(sync_from_widget=False)
+                    old_speaker = target_box.speaker
+                    old_text = target_box.clean_text
+                    old_segs = [s.text for s in target_box.segs]
+                    try:
+                        self.current_doc.inject_box(found_idx, old_speaker, result)
+                    except Exception as exc:
+                        self.logger.warning(
+                            "MTL",
+                            f"Failed applying translation to Box {found_idx + 1}: {exc}",
+                        )
+                        notice = f"Translation result could not be applied: {exc}"
+                        self.show_toast(notice)
+                        self.lbl_status.config(text=notice)
+                        continue
+                    new_box = self.current_doc.boxes[found_idx]
+                    new_segs = [s.text for s in new_box.segs]
+
+                    self.undo_journal.record(
+                        BoxEditDelta(
+                            box_index=found_idx,
+                            old_speaker=old_speaker,
+                            new_speaker=old_speaker,
+                            old_text=old_text,
+                            new_text=result,
+                            file_path=str(self.current_file_path) if self.current_file_path else "",
+                            box_uid=b_uid,
+                            source="mtl",
+                            old_seg_texts=old_segs,
+                            new_seg_texts=new_segs,
+                        )
+                    )
+                    self._modified_boxes.add(found_idx)
+                    self._track_modified_box_uid(found_idx)
+                    self._mark_document_dirty(self.current_file_path)
+                    self._dirty_state_changed()
+                    self._update_views()
+                    self.show_toast(f"✓ Translated Box {found_idx + 1} via {engine_name}")
+                    self.lbl_status.config(text=f"Box {found_idx + 1} translated via {engine_name}")
+
+                elif kind in ("box_error", "error"):
+                    if kind == "box_error":
+                        _, req_meta, err_str, engine_name = msg
+                    else:
+                        _, req_meta, err_str = msg
+                        engine_name = self.mtl_config.active_engine
+                    file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
+                    req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
+                    req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
+                    cur_rev = vars(self).get("_mtl_provider_rev", 0) if hasattr(self, "__dict__") else 0
+                    if req_rev is not None and req_rev != cur_rev:
+                        continue
+                    from ui.xuat_cache import external_gated
+                    min_seq = vars(self).get("_mtl_min_request_seq", 0) if hasattr(self, "__dict__") else 0
+                    if (req_seq != self._mtl_request_seq
+                            or req_seq < min_seq
+                            or (len(req_meta) > 5 and req_meta[5] != self._xuat_index_seq)
+                            or (len(req_meta) <= 5 and external_gated(self))):
+                        continue
+                    if self.current_doc and id(self.current_doc) == doc_id:
+                        self.logger.error("MTL", f"Translation failed via {engine_name}: {err_str}")
+                        self.show_toast(f"❌ Translation failed: {err_str}")
+                        self.lbl_status.config(text=f"Translation failed: {err_str}")
+
+                elif kind == "box_cancelled":
+                    req_meta = msg[1] if len(msg) > 1 and isinstance(msg[1], tuple) else ()
+                    if len(req_meta) >= 5:
+                        req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
+                        if isinstance(req_revs, dict):
+                            req_revs.pop(req_meta[4], None)
+
+        except queue.Empty:
+            pass
+        finally:
+            if (
+                (getattr(self, "_mtl_pending", 0) > 0 or not self._mtl_queue.empty())
+                and self.winfo_exists()
+                and not getattr(self, "_destroyed", False)
+            ):
+                self._mtl_poll_job = self.after(50, self._poll_mtl_queue)
+
+    def on_batch_translate(self) -> None:
+        """Open automated batch translation dialog."""
+        if not self.current_doc or not self.current_doc.boxes:
+            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
+            return
+        BatchTranslateDialog(self)
+
+    # -------------------------------------------------------------------------
+    # Canonical Glossary v4 Host Integration (Default-OFF)
+    # -------------------------------------------------------------------------
+    def _new_doc_lifetime_id(self) -> str:
+        seq = _safe_host_attr(self, "_doc_lifetime_seq", None)
+        if seq is None:
+            seq = itertools.count(1)
+            self._doc_lifetime_seq = seq
+        return f"doc-{next(seq)}"
+
+    def _get_glossary_config(self) -> GlossaryConfig:
+        cfg = _safe_host_attr(self, "glossary_config", None)
+        return cfg if isinstance(cfg, GlossaryConfig) else GlossaryConfig()
+
+    def _is_glossary_armed(self) -> bool:
+        get_cfg = _safe_host_attr(self, "_get_glossary_config", None)
+        cfg = get_cfg() if callable(get_cfg) else MisoraApp._get_glossary_config(self)
+        return bool(cfg.is_armed) if isinstance(cfg, GlossaryConfig) else False
+
+    def _get_glossary_store(self) -> Optional[GlossarySessionStore]:
+        store = _safe_host_attr(self, "_glossary_store", None)
+        return store if isinstance(store, GlossarySessionStore) else None
+
+    def _invalidate_glossary_lifetime(self, lifetime_id: Optional[str]) -> None:
+        if not lifetime_id:
+            return
+        store = self._get_glossary_store()
+        if store is not None:
+            store.invalidate_document(str(lifetime_id))
+
+    def _invalidate_doc_glossary_by_path(
+        self,
+        file_path: Optional[Union[str, Path]],
+        *,
+        reassign_active: bool = False,
+    ) -> None:
+        if not file_path:
+            return
+        cur_active = _safe_host_attr(self, "_active_doc_lifetime_id", "")
+        is_cur = False
+        cur_fp = _safe_host_attr(self, "current_file_path", None)
+        if cur_fp:
+            try:
+                is_cur = self._norm_meta_path_key(file_path) == self._norm_meta_path_key(cur_fp)
+            except Exception:
+                is_cur = False
+        if is_cur and cur_active:
+            self._invalidate_glossary_lifetime(cur_active)
+            if reassign_active:
+                new_id = self._new_doc_lifetime_id()
+                self._active_doc_lifetime_id = new_id
+            else:
+                new_id = ""
+                self._active_doc_lifetime_id = ""
+        else:
+            new_id = self._new_doc_lifetime_id() if reassign_active else ""
+
+        open_docs = _safe_host_attr(self, "open_documents", None)
+        if isinstance(open_docs, dict):
+            find_key = _safe_host_attr(self, "_find_open_doc_key", None)
+            open_k = find_key(file_path) if callable(find_key) else None
+            if open_k is not None and open_k in open_docs and isinstance(open_docs[open_k], dict):
+                old_id = open_docs[open_k].get("glossary_lifetime_id")
+                self._invalidate_glossary_lifetime(old_id)
+                if reassign_active:
+                    open_docs[open_k]["glossary_lifetime_id"] = new_id or self._new_doc_lifetime_id()
+                else:
+                    open_docs[open_k]["glossary_lifetime_id"] = ""
+
+    def _has_active_glossary_session(self) -> bool:
+        if not self._is_glossary_armed():
+            return False
+        store = self._get_glossary_store()
+        lt_id = _safe_host_attr(self, "_active_doc_lifetime_id", "")
+        if store is None or not lt_id:
+            return False
+        gen = store.get_generation(lt_id)
+        return gen is not None and bool(gen.remaining_target_uids)
+
+    def _refresh_glossary_ui_surfaces(self) -> None:
+        ai_panel = _safe_host_attr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None and callable(getattr(ai_panel, "refresh_glossary_status", None)):
+            try:
+                ai_panel.refresh_glossary_status()
+            except Exception:
+                pass
+        modal = _safe_host_attr(self, "_options_modal", None)
+        if modal is not None and callable(getattr(modal, "refresh_glossary_status", None)):
+            try:
+                modal.refresh_glossary_status()
+            except Exception:
+                pass
+
+    def _commit_glossary_config(
+        self,
+        candidate: GlossaryConfig,
+        *,
+        parent: Optional[tk.Widget] = None,
+    ) -> bool:
+        """Transactional settings commit for GlossaryConfig (DL-01)."""
+        if not isinstance(candidate, GlossaryConfig):
+            return False
+        prev = self._get_glossary_config()
+        store = self._get_glossary_store()
+        try:
+            candidate.validate()
+        except Exception as exc:
+            messagebox.showerror(
+                "Invalid Glossary v4 Directory",
+                f"Could not accept the selected folder.\n\n{exc}\n\nPrevious settings are unchanged.",
+                parent=parent or self,
+            )
+            return False
+
+        if candidate != prev and store is not None and store.has_outstanding_sessions():
+            ok_warn = messagebox.askyesno(
+                "Glossary Session Warning",
+                "Changing or disabling the Canonical Glossary will invalidate active glossary export sessions.\n\n"
+                "Continue and save Glossary settings?",
+                parent=parent or self,
+            )
+            if not ok_warn:
+                return False
+
+        if not self._save_user_prefs(silent=True, glossary_config_override=candidate):
+            show_toast_fn = _safe_host_attr(self, "show_toast", None)
+            if callable(show_toast_fn):
+                show_toast_fn("Failed to save Glossary settings — previous settings preserved.", is_error=True)
+            return False
+
+        self.glossary_config = candidate
+        if store is not None and candidate != prev:
+            store.clear_all()
+        self._glossary_last_load_status = "ready" if candidate.is_armed else "unchecked"
+        self._glossary_last_error = ""
+
+        self._refresh_glossary_ui_surfaces()
+        state_lbl = candidate.runtime_state(_safe_host_attr(self, "_glossary_last_load_status", "unchecked"))
+        show_toast_fn = _safe_host_attr(self, "show_toast", None)
+        if callable(show_toast_fn):
+            show_toast_fn(f"Glossary v4: {state_lbl}")
+        return True
+
+    def _on_toggle_glossary_from_panel(self, desired_enabled: bool) -> bool:
+        prev = self._get_glossary_config()
+        if desired_enabled and not prev.glossary_dir.strip():
+            messagebox.showinfo(
+                "Glossary v4 Folder Required",
+                "Select the folder containing manifest.json in Options → MTL & XUAT Settings first.",
+                parent=self,
+            )
+            self._refresh_glossary_ui_surfaces()
+            return False
+        candidate = GlossaryConfig(enabled=bool(desired_enabled), glossary_dir=prev.glossary_dir)
+        return self._commit_glossary_config(candidate)
+
+    def _guard_save_plain_text_xu003(self, content: str, file_path: Path) -> bool:
+        if not self._is_glossary_armed():
+            return True
+        findings = scan_xu003_text(content or "", location="Plain text")
+        if not findings:
+            return True
+        summary = format_xu003_summary(findings)
+        logger = _safe_host_attr(self, "logger", None)
+        if logger is not None:
+            logger.error("Save Guard", f"Blocked plain-text save for '{file_path.name}' (XU003):\n{summary}")
+        messagebox.showerror(
+            "Save Blocked — Placeholder Leak (XU003)",
+            f"Cannot save '{file_path.name}': unresolved glossary placeholder token(s) detected:\n\n{summary}",
+            parent=self,
+        )
+        set_status_fn = _safe_host_attr(self, "set_status", None)
+        if callable(set_status_fn):
+            set_status_fn(f"Save blocked ({file_path.name}): leaked [[G_...]] placeholder token.", is_error=True)
+        return False
+
+    def _guard_save_story_xu003(
+        self,
+        doc: Any,
+        file_path: Path,
+        *,
+        serialized_v2_text: Optional[str] = None,
+    ) -> bool:
+        if not self._is_glossary_armed():
+            return True
+        if getattr(doc, "doc_kind", None) == "movie_subtitle":
+            return self._guard_save_plain_text_xu003("\n".join(row.text for row in doc.rows), file_path)
+        findings = scan_story_doc_xu003(doc, serialized_v2_text=serialized_v2_text)
+        if not findings:
+            return True
+        summary = format_xu003_summary(findings)
+        logger = _safe_host_attr(self, "logger", None)
+        if logger is not None:
+            logger.error("Save Guard", f"Blocked story save for '{file_path.name}' (XU003):\n{summary}")
+        messagebox.showerror(
+            "Save Blocked — Placeholder Leak (XU003)",
+            f"Cannot save '{file_path.name}': unresolved glossary placeholder token(s) detected:\n\n{summary}",
+            parent=self,
+        )
+        set_status_fn = _safe_host_attr(self, "set_status", None)
+        if callable(set_status_fn):
+            set_status_fn(f"Save blocked ({file_path.name}): leaked [[G_...]] placeholder token.", is_error=True)
+        return False
+
+    def _build_live_glossary_snapshots(self, doc: Any) -> Dict[int, LiveTargetSnapshot]:
+        if doc is None or not getattr(doc, "boxes", None):
+            return {}
+        locked_indices = {i for i in range(len(doc.boxes)) if self.is_box_locked(i)}
+        return build_live_target_snapshots(doc, locked_indices=locked_indices)
+
+    def on_copy_ordinary_script(self) -> None:
+        """Export active story in ordinary CSIF format with active AI Prompt preset header."""
+        current_doc = _safe_host_attr(self, "current_doc", None)
+        if not current_doc:
+            self.show_toast("No story document loaded")
+            return
+
+        flush_qe = _safe_host_attr(self, "_flush_quick_edit_session", None)
+        if callable(flush_qe):
+            flush_qe()
+        commit_edit = _safe_host_attr(self, "_commit_widget_edit", None)
+        if callable(commit_edit):
+            commit_edit()
+
+        ai_panel = _safe_host_attr(self, "_ai_prompt_panel", None)
+        if ai_panel is not None and callable(getattr(ai_panel, "flush_edits", None)):
+            ai_panel.flush_edits(save=True)
+
+        has_boxes = bool(getattr(current_doc, "boxes", None))
+        has_meta = bool(
+            callable(getattr(current_doc, "has_metadata", None))
+            and current_doc.has_metadata()
+        )
+        if not has_boxes and not has_meta:
+            self.show_toast("No story document loaded")
+            return
+
+        csif_body = serialize(current_doc, scope="all", include_metadata="auto")
+        if not csif_body:
+            self.show_toast("No story document loaded")
+            return
+
+        if ai_panel is not None and callable(getattr(ai_panel, "get_current_prompt_text", None)):
+            header_text = ai_panel.get_current_prompt_text()
+        else:
+            header_text = get_active_preset_text(_safe_host_attr(self, "_ai_prompt_presets", None))
+
+        full_prompt = compose_ai_prompt_payload(header_text, csif_body)
+        if self.safe_clipboard_set(full_prompt) is False:
+            self.show_toast("Failed to copy AI prompt to clipboard", is_error=True)
+            set_status_fn = _safe_host_attr(self, "set_status", None)
+            if callable(set_status_fn):
+                set_status_fn("Failed to copy AI prompt to clipboard (OS clipboard busy).", is_error=True)
+            return
+
+        box_count = len(getattr(current_doc, "boxes", ()))
+        if box_count > 0:
+            self.show_toast(f"📋 Copied AI prompt for {box_count} boxes (CSIF)")
+            status_msg = f"Copied AI prompt ({box_count} boxes in CSIF) to clipboard"
+        else:
+            self.show_toast("📋 Copied AI prompt for story metadata (CSIF)")
+            status_msg = "Copied AI prompt (Box 0 metadata in CSIF) to clipboard"
+        lbl_status = _safe_host_attr(self, "lbl_status", None)
+        if lbl_status is not None:
+            lbl_status.config(text=status_msg)
+

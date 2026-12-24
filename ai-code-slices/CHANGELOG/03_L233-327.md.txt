@@ -1,0 +1,95 @@
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/mixins/__init__.py`, `ui/mixins/all_script_view.py`, `misora.py`, and `tests/test_mod_10_ui_mixins_all_script_view_extract.py`; AST & `symtable` audit clean on `ui/mixins/all_script_view.py` (`0` syntax errors, `0` real undefined names, `0` unused runtime imports, `0` `misora` imports anywhere in the file, `0` module-level `resolve_legacy_*` calls, `0` `resolve_legacy_*` lines in `def` parameter lists, `0` `super()` calls in `AllScriptViewMixin` with `super()` only in `_AllScriptPoolCard.__init__` and `_AllScriptBox0Card.__init__`, `0` `after`/`after_idle`/`after_cancel` calls, `0` `tk.*Var` instantiations); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified across all seven changed paths.
+  - Discovered test cases: `698` (`693 + 5` in `tests/test_mod_10_ui_mixins_all_script_view_extract.py`).
+  - Targeted 25-suite gate: `169` tests run (`169/169 PASS`, `0 SKIP / 0 FAIL / 0 ERROR`) across 4 isolated sub-batches — Sub-batch 1 (`51/51`: `test_mod_10_ui_mixins_all_script_view_extract` `5/5`, `test_mod_09_ui_mixins_speaker_autocomplete_extract` `5/5`, `test_mod_08_ui_mixins_side_drawer_extract` `5/5`, `test_mod_07_ui_mixins_panels_extract` `5/5`, `test_mod_06_ui_mixins_chrome_extract` `5/5`, `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`37/37`: `test_v15_s10_all_script_quick_edit`, `test_v15_s03_all_script_preview_paste`, `test_v15_s11c_quick_edit_unified`, `test_stab_w2_01_t03_all_script_highlight`, `test_p3_s15_selection_drawer_open`), Sub-batch 3 (`35/35`: `test_s4_view_model_sync`, `test_p3_s13_ribbon_shortcuts`, `test_stab_w2_03_t08b1_narrow_reachability`, `test_p3_s23_dead_code_cleanup`, `test_p3_s08_search_roots_focus`), and Sub-batch 4 (`46/46`: `test_stab_w0_02_teardown_lifecycle`, `test_stab_w0_03_timer_dialog_hygiene`, `test_stab_w1_08_state_undo_lifecycle_safety`, `test_v15_s04_layout_drawer_controls`, `test_v15_s11d_import_ux_productivity`); `post_pyc_count == pre_pyc_count` (`145`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed (`CHECK PASS`) via `tools/generate_symbol_index.py` in the local N-4 follow-up update.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.29`. `v1.5.0` remains CANCELLED / NOT RELEASED; this is not a public release.
+
+## [1.4.15.28] — 2026-12-04 (MOD-09 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the ninth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 21 Speaker Jump and Speaker Autocomplete Popup methods from MisoraApp into ui/mixins/speaker_autocomplete.py as SpeakerAutocompleteMixin.
+- Updated MisoraApp to inherit (ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, tk.Tk); retained _get_monitor_work_area, speaker-assignment/attribute helpers, transactional speaker-edit and pin/root kernel methods, _TK_VAR_ATTRS, and teardown in misora.py.
+- Preserved call-time best_contrast_fg legacy resolution through ui.legacy_seam, all popup/listbox bindings, focus-out timer cancellation, deferred focus restoration, and _destroyed guards. Exported SpeakerAutocompleteMixin through ui.mixins.
+- Added five headless MOD-09 regression tests. Scope is exactly the seven allowlisted files; existing tests and all forbidden paths remain untouched.
+
+### Verification
+- Source-level allowlist and structural checks were performed while preparing the Git tree.
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/mixins/__init__.py`, `ui/mixins/speaker_autocomplete.py`, `misora.py`, and `tests/test_mod_09_ui_mixins_speaker_autocomplete_extract.py`; AST & `symtable` audit clean on `ui/mixins/speaker_autocomplete.py` (`0` syntax errors, `0` undefined names, `0` unused runtime imports, `0` top-level `misora` imports, `0` module-level `resolve_legacy_*` calls, `0` `super()` calls, `0` `resolve_legacy_*` lines in `def` parameter lists); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified across all seven changed paths.
+  - Discovered test cases: `693` (`688 + 5` in `tests/test_mod_09_ui_mixins_speaker_autocomplete_extract.py`).
+  - Targeted 24-suite gate: `179` tests run (`179/179 PASS`, `0 SKIP / 0 FAIL / 0 ERROR`) across 4 isolated sub-batches — Sub-batch 1 (`46/46`: `test_mod_09_ui_mixins_speaker_autocomplete_extract` `5/5`, `test_mod_08_ui_mixins_side_drawer_extract` `5/5`, `test_mod_07_ui_mixins_panels_extract` `5/5`, `test_mod_06_ui_mixins_chrome_extract` `5/5`, `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`44/44`: `test_v15_s05_speaker_console_about`, `test_v15_s09_core_fixes_54d`, `test_s7_undo_speaker_safety`, `test_stab_w1_03_speaker_paste_undo`, `test_stab_w2_02_t08a_geometry_win64`), Sub-batch 3 (`56/56`: `test_stab_w0_02_teardown_lifecycle`, `test_stab_w0_03_timer_dialog_hygiene`, `test_stab_w1_08_state_undo_lifecycle_safety`, `test_s4_view_model_sync`, `test_s8a_dialog_grab_safety`), and Sub-batch 4 (`33/33`: `test_s8b4_ui_polishing`, `test_stab_w2_01_t03_all_script_highlight`, `test_p3_s13_ribbon_shortcuts`, `test_p3_s14_toolbar_search_ui`, `test_v15_s11e_polish_splash_menu_tooltips`); `post_pyc_count == pre_pyc_count` (`145`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+- Latest public release remains 1.4.15; internal stabilization is 1.4.15.28. v1.5.0 remains CANCELLED / NOT RELEASED; this is not a public release.
+
+## [1.4.15.27] — 2026-12-04 (MOD-08 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the eighth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted exactly 22 Side Drawer methods and the `NGUI_GLOSSARY_ITEMS` data object from `MisoraApp` into `ui/mixins/side_drawer.py` as `SideDrawerMixin`; retained the MTL drawer methods, theme/font kernel, `_insert_text_wrapper`, `_TK_VAR_ATTRS`, and teardown in `misora.py`.
+- Updated `MisoraApp` to inherit `(ChromeMixin, PanelsMixin, SideDrawerMixin, tk.Tk)` and retained the legacy `misora.NGUI_GLOSSARY_ITEMS` re-export as the identical object.
+- Routed the specified legacy font/theme/color/script-directory/tooltip/glossary symbols through call-time `ui.legacy_seam` resolvers inside their consuming method bodies; exported `SideDrawerMixin` and `NGUI_GLOSSARY_ITEMS` from `ui.mixins`.
+- Added five headless MOD-08 regression tests. Scope is exactly the seven allowlisted files; existing tests and all forbidden paths remain untouched.
+
+### Verification
+- Gatekeeper Stage-2b test fix (`tests/test_mod_08_ui_mixins_side_drawer_extract.py`): updated `test_04_tk_vars_master_and_teardown_parity` to recognize `_theme_hex_vars` cleared either directly or via `MisoraApp._teardown_app_resources`'s dynamic container loop.
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/mixins/__init__.py`, `ui/mixins/side_drawer.py`, `misora.py`, and `tests/test_mod_08_ui_mixins_side_drawer_extract.py`; AST & `symtable` audit clean on `ui/mixins/side_drawer.py` (`0` syntax errors, `0` undefined names, `0` unused runtime imports, `0` top-level `misora` imports, `0` module-level `resolve_legacy_*` calls, `0` `super()` calls, `0` `after`/`after_idle`/`after_cancel` calls, `0` `resolve_legacy_*` lines in `def` parameter lists); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified across all changed paths.
+  - Discovered test cases: `688` (`683 + 5` in `tests/test_mod_08_ui_mixins_side_drawer_extract.py`).
+  - Targeted 22-suite + UI integration gate: `149` tests run (`149/149 PASS`, `0 SKIP / 0 FAIL / 0 ERROR`) across 5 isolated sub-batches — Sub-batch 1 (`41/41`: `test_mod_08_ui_mixins_side_drawer_extract` `5/5`, `test_mod_07_ui_mixins_panels_extract` `5/5`, `test_mod_06_ui_mixins_chrome_extract` `5/5`, `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`44/44`: `test_v15_s04_layout_drawer_controls`, `test_v15_s02_fonts_ruler_metrics`, `test_s8b4_ui_polishing`, `test_v15_s11e_polish_splash_menu_tooltips`, `test_v15_s01_stability_remediation`), Sub-batch 3 (`27/27`: `test_p3_s20_mtl_drawer_dialogue`, `test_p3_s21_mtl_drawer_all_script`, `test_p3_s22_import_xuat`, `test_v15_s09_core_fixes_54d`, `test_p3_s13_ribbon_shortcuts`), Sub-batch 4 (`35/35`: `test_stab_w0_02_teardown_lifecycle`, `test_stab_w0_03_timer_dialog_hygiene`, `test_p3_s12_lifecycle_security`, `test_stab_w2_03_t08b1_narrow_reachability`), and Sub-batch 5 (`2/2`: `test_misora_ui_integration.TestMisoraUIIntegration.test_10_theme_swatches_and_commit_hex`, `test_18_custom_theme_apply`); `post_pyc_count == pre_pyc_count` (`145`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.27`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; this is not a public release.
+
+## [1.4.15.26] — 2026-12-04 (MOD-07 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the seventh `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted exactly 13 `MisoraApp` panel, ribbon, preview-presentation, and left-dock presentation methods into `ui/mixins/panels.py` as `PanelsMixin`; retained the original `_build_main_panels` body and widget creation/packing order without splitting it.
+- Updated `MisoraApp` to inherit `(ChromeMixin, PanelsMixin, tk.Tk)`; kept the specified kernel/editor methods, `apply_ngui_wrapper`, shortcuts, preview restore helper, size dropdown handler, dock tab switcher, teardown registry, and legacy facade imports in `misora.py`.
+- Routed the six specified compatibility symbols through call-time `ui.legacy_seam` lookups inside the three consuming method bodies. Exported `PanelsMixin` from `ui.mixins`.
+- Added five headless MOD-07 regression tests; made only the authorized MRO assertion update in the MOD-06 test and icon-source scan extension in the S11e test.
+- Kept the change to the exact nine-file allowlist. `tools/generate_symbol_index.py` already recursively indexes `ui/**/*.py`; its generated index was not edited.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/mixins/__init__.py`, `ui/mixins/panels.py`, `misora.py`, `tests/test_mod_07_ui_mixins_panels_extract.py`, `tests/test_mod_06_ui_mixins_chrome_extract.py`, and `tests/test_v15_s11e_polish_splash_menu_tooltips.py`; AST & `symtable` audit clean on `ui/mixins/panels.py` (`0` syntax errors, `0` undefined names, `0` unused runtime imports, `0` top-level `misora` imports, `0` module-level `resolve_legacy_*` calls, `0` `super()` calls, `0` `resolve_legacy_*` lines in `def` parameter lists); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified across all nine changed paths.
+  - Discovered test cases: `683` (`678 + 5` in `tests/test_mod_07_ui_mixins_panels_extract.py`).
+  - Targeted 27-suite gate: `187` tests run (`187 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) across 5 isolated sub-batches — Sub-batch 1 (`36/36`: `test_mod_07_ui_mixins_panels_extract` `5/5`, `test_mod_06_ui_mixins_chrome_extract` `5/5`, `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`44/44`: `test_v15_s11e_polish_splash_menu_tooltips`, `test_t01_empty_state_overlay`, `test_t02_next_tooltip`, `test_v15_s04_layout_drawer_controls`, `test_s8b4_ui_polishing`), Sub-batch 3 (`23/23`: `test_p3_s13_ribbon_shortcuts`, `test_p3_s14_toolbar_search_ui`, `test_p3_s15_selection_drawer_open`, `test_s7_undo_speaker_safety`), Sub-batch 4 (`42/42`: `test_v15_s03_all_script_preview_paste`, `test_v15_s11c_quick_edit_unified`, `test_p3_s17_pixel_rulers`, `test_p3_s18_game_preview`, `test_p3_s19_raw_commands_edit`, `test_s4_view_model_sync`), and Sub-batch 5 (`42/42`: `test_stab_w2_03_t08b1_narrow_reachability`, `test_stab_w0_02_teardown_lifecycle`, `test_stab_w0_03_timer_dialog_hygiene`, `test_t08a_tooltip_clamping`, `test_p3_s23_dead_code_cleanup`); `post_pyc_count == pre_pyc_count` (`139`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.26`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; this is not a public release.
+
+## [1.4.15.25] — 2026-12-04 (MOD-06 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the sixth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Added `ui/legacy_seam.py`, a minimal non-caching lookup of legacy symbols from the live `misora` host (including the `__main__` script-host fallback), without importing `misora`.
+- Extracted `_ReplaceRowProxy` and the 16 application-chrome methods into `ui/mixins/chrome.py` as `ChromeMixin`; `MisoraApp` now inherits `ChromeMixin` before `tk.Tk` and keeps the legacy `_ReplaceRowProxy` re-export.
+- Added `tests/test_mod_06_ui_mixins_chrome_extract.py` with five headless regression tests for isolated imports, class/MRO and identity, legacy seams, Tk variable and teardown parity, and symbol-index discovery.
+- Kept the change to the exact eight-file allowlist. The existing test suite, generated symbol index, and all forbidden paths remain untouched.
+
+### Verification
+- Gatekeeper Stage-2 fixes: moved `_legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)` from `ChromeMixin._display_toast`'s parameter list into its method body (`ui/mixins/chrome.py`), and updated `test_04_tk_vars_master_and_teardown_parity` to inspect `ast.Constant` timer-ID string tuples in `_teardown_app_resources` (`tests/test_mod_06_ui_mixins_chrome_extract.py`).
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/legacy_seam.py`, `ui/mixins/__init__.py`, `ui/mixins/chrome.py`, `misora.py`, and `tests/test_mod_06_ui_mixins_chrome_extract.py`; AST & `symtable` audit clean (`0` unused imports, `0` undefined names, `0` top-level `misora` imports) on `ui/legacy_seam.py` and `ui/mixins/chrome.py`; pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified on `ui/mixins/chrome.py`, `tests/test_mod_06_ui_mixins_chrome_extract.py`, `PROJECT_STATE.md`, and `CHANGELOG.md`.
+  - Discovered test cases: `678` (`673 + 5` in `tests/test_mod_06_ui_mixins_chrome_extract.py`).
+  - Targeted 22-suite gate: `169` tests run (`169 PASS / 0 SKIP / 0 FAIL / 0 ERROR`) across 4 isolated sub-batches — Sub-batch 1 (`31/31`: `test_mod_06_ui_mixins_chrome_extract` `5/5`, `test_mod_05_ui_dialogs_xuat_extract` `5/5`, `test_mod_04_ui_dialogs_mtl_extract` `5/5`, `test_mod_03_ui_dialogs_common_extract` `5/5`, `test_mod_02_ui_widgets_extract` `5/5`, `test_mod_01_ui_foundation_extract` `6/6`), Sub-batch 2 (`43/43`: `test_v15_s11e_polish_splash_menu_tooltips`, `test_v15_s04_layout_drawer_controls`, `test_v15_s06_tools_word_wrap`, `test_t02_next_tooltip`, `test_t08a_tooltip_clamping`), Sub-batch 3 (`42/42`: `test_p3_s14_toolbar_search_ui`, `test_s8b4_ui_polishing`, `test_v15_s11b_scanner_save_preview`, `test_s7_undo_speaker_safety`, `test_v15_s09_core_fixes_54d`), and Sub-batch 4 (`53/53`: `test_s8b1_notification_manager`, `test_stab_w2_03_t08b1_narrow_reachability`, `test_stab_w0_02_teardown_lifecycle`, `test_stab_w0_03_timer_dialog_hygiene`, `test_stab_w1_08_state_undo_lifecycle_safety`, `test_p3_s23_dead_code_cleanup`); `post_pyc_count == pre_pyc_count` (`139`).
+- `docs/architecture/MISORA_SYMBOL_INDEX.md` is regenerated and `--check`ed via `tools/generate_symbol_index.py` in the N-4 follow-up commit.
+- Latest public release remains `1.4.15`; internal stabilization is `1.4.15.25`. `v1.5.0` remains `CANCELLED / NOT RELEASED`; this is not a public release.
+
+## [1.4.15.24] — 2026-12-03 (MOD-05 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the fifth `DEF-10` Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Refactored
+- Extracted `ImportFromXUATDialog`, `XuatCleanupSettingsDialog`, and `XuatCleanupDialog` from `misora.py` into standalone `ui/dialogs/xuat.py`; re-exported all three through `ui/dialogs/__init__.py` and `misora.py`.
+- Moved `_XuatBoxSnapshot` and `_XuatDocSnapshot` with their only consuming cleanup dialog; neither is used by `MisoraApp` synchronization methods.
+- Preserved dynamic legacy patch seams for XUAT indexing/classification/cleanup helpers, `_get_box_uid`, `make_collision_resistant_backup_path`, Tk helper functions, and the cross-dialog `XuatCleanupDialog` reference; the extracted module has no top-level `misora` import.
+- Added non-Tk headless regression tests for isolated `-B` import, object-identity re-exports, dynamic legacy patch seams, static helper parity, and recursive symbol-index discovery.
+- No unrelated tests, `core/**`, `assets/**`, `tools/**`, `AGENTS.md`, or `docs/architecture/MISORA_SYMBOL_INDEX.md` changes.
+

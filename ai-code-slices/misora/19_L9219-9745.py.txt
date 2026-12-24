@@ -1,0 +1,527 @@
+    def _redraw_pixel_rulers(self) -> None:
+        """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""
+        if hasattr(self, "ruler_clean") and self.ruler_clean.winfo_exists():
+            x0_clean = (self.gutter_clean.winfo_reqwidth() + 2 if getattr(self, "show_line_numbers", True) and hasattr(self, "gutter_clean") else 0) + 11
+            try:
+                if self.txt_dialogue.winfo_ismapped() and self.ruler_clean.winfo_ismapped():
+                    x0_clean = (self.txt_dialogue.winfo_rootx() - self.ruler_clean.winfo_rootx()) + int(self.txt_dialogue.cget("bd") or 1) + int(self.txt_dialogue.cget("padx") or 10)
+            except Exception:
+                pass
+            self._draw_single_pixel_ruler(self.ruler_clean, max(0, x0_clean))
+
+        if hasattr(self, "ruler_cont") and self.ruler_cont.winfo_exists():
+            x0_cont = 33
+            try:
+                vis_cards = getattr(self, "_as_visible_cards", {})
+                first_txt = next(
+                    (c.txt_body for _, c in sorted(vis_cards.items()) if c and c.winfo_exists() and getattr(c, "bound_box_idx", None) is not None and c.txt_body.winfo_exists() and c.txt_body.winfo_width() > 1 and c.txt_body.winfo_ismapped() and c.txt_body.winfo_rootx() >= self.ruler_cont.winfo_rootx()),
+                    None,
+                )
+                if first_txt is not None and self.ruler_cont.winfo_ismapped():
+                    x0_cont = (
+                        (first_txt.winfo_rootx() - self.ruler_cont.winfo_rootx())
+                        + int(first_txt.cget("bd") or 0)
+                        + int(first_txt.cget("highlightthickness") or 0)
+                        + int(first_txt.cget("padx") or 8)
+                    )
+            except Exception:
+                pass
+            self._draw_single_pixel_ruler(self.ruler_cont, max(0, x0_cont))
+
+    def on_revert_box(self) -> None:
+        if self.current_file_path:
+            self.open_file(self.current_file_path, reload_from_disk=True)
+
+    def on_insert_playername(self) -> None:
+        self.apply_ngui_wrapper("{playername}", "")
+
+    def _build_xuat_batch_targets(
+        self,
+        doc: Any,
+        boxes_or_indices: Iterable[Any],
+        orig_jp_map: Dict[int, str],
+    ) -> Tuple[List[BatchSyncTarget], Dict[str, Any]]:
+        """Resolve modified boxes/indices to deterministic BatchSyncTargets and caller metadata."""
+        targets: List[BatchSyncTarget] = []
+        meta: Dict[str, Any] = {
+            "uid_to_indices": {},
+            "index_to_uid": {},
+            "token_to_indices": {},
+            "token_to_uid": {},
+            "ineligible_indices": set(),
+            "ineligible_uids": set(),
+            "ineligible_box_count": 0,
+        }
+        ineligible_tokens: Set[str] = set()
+        boxes = getattr(doc, "boxes", None) if doc else None
+        for seq, item in enumerate(boxes_or_indices):
+            if isinstance(item, int):
+                b_idx = item
+                if not boxes or not (0 <= b_idx < len(boxes)):
+                    meta["ineligible_indices"].add(b_idx)
+                    ineligible_tokens.add(f"idx:{b_idx}")
+                    continue
+                box_obj = boxes[b_idx]
+            else:
+                box_obj = item
+                if box_obj is None:
+                    continue
+                b_idx = getattr(box_obj, "index", -1)
+
+            b_uid = _get_box_uid(box_obj)
+            if b_idx >= 0:
+                meta["index_to_uid"][b_idx] = b_uid
+                if b_uid is not None:
+                    meta["uid_to_indices"].setdefault(b_uid, set()).add(b_idx)
+
+            orig_key = ""
+            if b_uid is not None:
+                # Prefer document's orig_jp_map before global sync_manager cache; no positional fallback
+                orig_key = orig_jp_map.get(b_uid, "") or self.sync_manager.get_jp_key(b_uid, "")
+            elif boxes and hasattr(self, "_original_box_texts") and 0 <= b_idx < len(boxes):
+                orig_key = self._original_box_texts.get(b_idx, "")
+
+            if not orig_key:
+                if b_idx >= 0:
+                    meta["ineligible_indices"].add(b_idx)
+                if b_uid is not None:
+                    meta["ineligible_uids"].add(b_uid)
+                ineligible_tokens.add(f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}"))
+                continue
+
+            token = f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}")
+            meta["token_to_uid"][token] = b_uid
+            if b_idx >= 0:
+                meta["token_to_indices"].setdefault(token, set()).add(b_idx)
+
+            norm_exact = normalize_xuat_key(orig_key, strip_ngui=False)
+            norm_stripped = normalize_xuat_key(orig_key, strip_ngui=True)
+            targets.append(
+                BatchSyncTarget(
+                    target_token=token,
+                    box_uid=b_uid,
+                    jp_key=orig_key,
+                    norm_key=norm_exact,
+                    new_english=box_obj.clean_text,
+                    box_index=b_idx,
+                    norm_key_stripped=norm_stripped,
+                )
+            )
+        meta["ineligible_box_count"] = len(ineligible_tokens)
+        return targets, meta
+
+    @staticmethod
+    def _clearable_xuat_sets(result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]] = None) -> Tuple[Set[int], Set[int], Set[str]]:
+        """Map BatchSyncResult token outcomes back to clearable UIDs, indices, and retained failed tokens."""
+        clearable_tokens = result.succeeded_tokens | result.unmatched_tokens
+        failed_tokens = (
+            result.conflict_skipped_tokens
+            | result.freshness_failed_tokens
+            | result.io_failed_tokens
+        )
+        clearable_uids: Set[int] = {
+            uid for tok, uid in meta["token_to_uid"].items()
+            if uid is not None and tok in clearable_tokens
+        } | set(meta["ineligible_uids"]) | (set(extra_uids) if extra_uids else set())
+
+        clearable_indices: Set[int] = set(meta["ineligible_indices"])
+        for tok in clearable_tokens:
+            clearable_indices.update(meta["token_to_indices"].get(tok, ()))
+        for uid, idxs in meta["uid_to_indices"].items():
+            if uid in clearable_uids:
+                clearable_indices.update(idxs)
+        return clearable_uids, clearable_indices, failed_tokens
+
+    def _sync_modified_boxes_to_xuat(
+        self,
+        doc: Any,
+        boxes_or_indices: Iterable[Any],
+        orig_jp_map: Dict[int, str],
+        backup_dir: Optional[Path] = None,
+    ) -> Tuple[BatchSyncResult, Dict[str, Any]]:
+        """
+        Synchronize modified boxes to XUAT dictionaries in a single bounded pass (S11b2 / Q-02b)
+        with immutable JP keys, strict Translation\\en\\Text alignment, single batched conflict gate,
+        pre-write freshness check, and granular outcome reporting.
+        """
+        targets, meta = self._build_xuat_batch_targets(doc, boxes_or_indices, orig_jp_map)
+        ineligible_count = int(meta.get("ineligible_box_count", 0) or 0)
+        if not self.var_sync_xuat.get() or not self.xuat_search_roots or not doc or not getattr(doc, "boxes", None):
+            return BatchSyncResult(), meta
+        if not targets:
+            if ineligible_count > 0:
+                self.logger.info(
+                    "XUAT Sync",
+                    f"Synced 0/0 box(es) across 0 XUAT file(s) in 0.000s (scanned 0 files, 0 lines); "
+                    f"skipped {ineligible_count} ineligible box(es) without JP key",
+                )
+            return BatchSyncResult(), meta
+
+        def _prompt_c1_batch(conflicts: List[BatchConflictItem]) -> bool:
+            if len(conflicts) == 1:
+                c = conflicts[0]
+                files_str = ", ".join(c.matched_files)
+                prompt_msg = (
+                    f"Conflicting translations found in XUAT dictionaries for:\n"
+                    f"'{c.jp_key}'\n\n"
+                    f"Conflicting file(s): {files_str}\n\n"
+                    f"Do you want to overwrite all occurrences with:\n"
+                    f"'{c.new_english}'?"
+                )
+            else:
+                preview_lines = [
+                    f"- '{c.jp_key}' ({', '.join(c.matched_files)})"
+                    for c in conflicts[:8]
+                ]
+                if len(conflicts) > 8:
+                    preview_lines.append(f"...and {len(conflicts) - 8} more key(s)")
+                prompt_msg = (
+                    f"Conflicting translations found in XUAT dictionaries for {len(conflicts)} keys:\n"
+                    + "\n".join(preview_lines)
+                    + "\n\nDo you want to overwrite all conflicting occurrences with the new translations?"
+                )
+            return bool(messagebox.askyesno("XUAT Translation Conflict", prompt_msg))
+
+        if self._is_glossary_armed():
+            preflight_items = [
+                (
+                    f"Box #{t.box_index + 1}" if t.box_index >= 0 else t.target_token,
+                    t.new_english,
+                    escape_xuat_value(t.new_english),
+                )
+                for t in targets
+            ]
+            xu_findings = scan_xuat_batch_targets_xu003(preflight_items)
+            if xu_findings:
+                summary = format_xu003_summary(xu_findings)
+                logger = _safe_host_attr(self, "logger", None)
+                if logger is not None:
+                    logger.warning(
+                        "XUAT Sync",
+                        f"Aborted secondary XUAT batch due to armed XU003 placeholder leak(s):\n{summary}",
+                    )
+                set_status_fn = _safe_host_attr(self, "set_status", None)
+                if callable(set_status_fn):
+                    set_status_fn(
+                        "Primary Save ok; XUAT Sync aborted due to leaked [[G_...]] placeholder token.",
+                        is_error=True,
+                    )
+                aborted = BatchSyncResult(
+                    io_failed_tokens={t.target_token for t in targets},
+                )
+                return aborted, meta
+
+        result = self.sync_manager.batch_sync(
+            targets=targets,
+            search_roots=self.xuat_search_roots,
+            backup=True,
+            backup_dir=backup_dir,
+            conflict_callback=_prompt_c1_batch,
+            is_excluded_fn=_is_excluded_xuat_file,
+            resolve_roots_fn=resolve_xuat_text_roots,
+            backup_path_fn=make_collision_resistant_backup_path,
+        )
+
+        if result.c3_conflict_keys:
+            self.logger.warning(
+                "XUAT Sync",
+                f"Skipped C3 (Same-JP/Different-EN) conflict key(s) and retained boxes for retry: {', '.join(result.c3_conflict_keys)}",
+            )
+        if result.c1_declined_keys:
+            self.logger.warning(
+                "XUAT Sync",
+                f"Skipped declined C1 conflict key(s) and retained boxes for retry: {', '.join(result.c1_declined_keys)}",
+            )
+        if result.freshness_aborted_files:
+            self.logger.warning(
+                "XUAT Sync",
+                f"Aborted Stage 4 freshness-modified XUAT file(s) and retained boxes for retry: {', '.join(result.freshness_aborted_files)}",
+            )
+        if result.io_failed_files:
+            self.logger.warning(
+                "XUAT Sync",
+                f"Failed atomic write on XUAT file(s) and retained boxes for retry: {', '.join(result.io_failed_files)}",
+            )
+
+        ineligible_suffix = f"; skipped {ineligible_count} ineligible box(es) without JP key" if ineligible_count > 0 else ""
+        self.logger.info(
+            "XUAT Sync",
+            f"Synced {len(result.succeeded_tokens)}/{len(targets)} box(es) across {len(result.synced_files)} XUAT file(s) "
+            f"in {result.elapsed_seconds:.3f}s (scanned {result.files_scanned} files, {result.total_lines_scanned} lines){ineligible_suffix}",
+        )
+        return result, meta
+
+    # -------------------------------------------------------------------------
+    # Save & Patch Actions (Byte-Exact In-Place Repack)
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _box_structural_signature(
+        box: Any,
+        text_override: Optional[str] = None,
+    ) -> Tuple[str, str, int, str, Tuple[int, ...]]:
+        """Build per-box structural identity signature (MAP-011 / DEC-21)."""
+        kind = str(getattr(box, "kind", "") or "")
+        speaker = str(getattr(box, "speaker", "") or "")
+        segs = getattr(box, "segs", None) or []
+        seg_count = len(segs)
+        text_val = getattr(box, "clean_text", "") if text_override is None else text_override
+        cmd_ids = tuple(
+            int(seg.record.cmd_id)
+            if hasattr(seg.record, "cmd_id")
+            else int(getattr(seg.record, "record_index", -1))
+            for seg in segs
+            if getattr(seg, "record", None) is not None
+        )
+        return (kind, speaker, seg_count, text_val, cmd_ids)
+
+    @classmethod
+    def _build_doc_structural_signatures(
+        cls,
+        doc: Any,
+        text_overrides: Optional[Dict[int, str]] = None,
+    ) -> List[Tuple[str, str, int, str, Tuple[int, ...]]]:
+        """Return ordered per-box structural signatures for a StoryDocument (MAP-011)."""
+        if not doc or not getattr(doc, "boxes", None):
+            return []
+        overrides = text_overrides or {}
+        return [
+            cls._box_structural_signature(box, text_override=overrides.get(i))
+            for i, box in enumerate(doc.boxes)
+        ]
+
+    def _snapshot_and_remap_doc_metadata(
+        self,
+        old_doc: Any,
+        old_entry: Optional[Dict[str, Any]],
+        new_doc: Any,
+        expected_doc: Optional[Any] = None,
+        allow_unlocked_mismatch: bool = False,
+    ) -> Tuple[bool, Set[int], Dict[int, str], Set[int], str]:
+        """Verify structural box identity and remap locks, JP keys, and modified UIDs (MAP-011).
+
+        len(new_doc.boxes) == len(old_doc.boxes) is ONLY a necessary pre-check, never
+        sufficient proof of identity. Requires full ordered structural signature parity
+        (allowing ordinal tie-breaking only when the full box sequence is unchanged)
+        alongside get_document_stable_locks() / restore_stable_locks().
+        Returns (ok, new_locked_uids, new_jp_by_uid, new_modified_uids, error_reason).
+        """
+        entry = old_entry if isinstance(old_entry, dict) else {}
+        old_locked_uids = set(entry.get("locked_box_uids", set()) or ())
+        old_jp_by_uid = dict(entry.get("original_jp_by_uid", {}) or {})
+        old_modified_uids = set(entry.get("modified_box_uids", set()) or ())
+
+        new_boxes = getattr(new_doc, "boxes", None) or []
+        if old_doc is None:
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        old_boxes = getattr(old_doc, "boxes", None) or []
+        ref_doc = expected_doc if expected_doc is not None else old_doc
+        ref_boxes = getattr(ref_doc, "boxes", None) or []
+
+        stable_locks = get_document_stable_locks(old_doc, old_locked_uids, old_jp_by_uid)
+
+        if len(new_boxes) != len(ref_boxes):
+            return False, set(), {}, set(), f"box count mismatch ({len(new_boxes)} != {len(ref_boxes)})"
+
+        if len(new_boxes) != len(old_boxes):
+            if old_locked_uids or not allow_unlocked_mismatch:
+                return False, set(), {}, set(), f"box count mismatch ({len(new_boxes)} != {len(old_boxes)})"
+
+        ref_sigs = self._build_doc_structural_signatures(ref_doc)
+        new_sigs = self._build_doc_structural_signatures(new_doc)
+
+        if new_sigs != ref_sigs:
+            if old_locked_uids or expected_doc is not None or not allow_unlocked_mismatch:
+                if sorted(new_sigs) == sorted(ref_sigs):
+                    reason = "boxes reordered or swapped on disk"
+                else:
+                    old_sigs = self._build_doc_structural_signatures(old_doc)
+                    locked_ambiguous = any(
+                        old_sigs.count(old_sigs[i]) > 1 or new_sigs.count(old_sigs[i]) > 1
+                        for i, b in enumerate(old_boxes)
+                        if _get_box_uid(b) in old_locked_uids
+                    )
+                    reason = (
+                        "ambiguous duplicate locked box under changed layout"
+                        if locked_ambiguous
+                        else "structural box signature mismatch"
+                    )
+                return False, set(), {}, set(), reason
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        if not old_locked_uids and allow_unlocked_mismatch:
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        for i, old_box in enumerate(old_boxes):
+            old_uid = _get_box_uid(old_box)
+            if old_uid is not None and old_uid in old_locked_uids:
+                if self._box_structural_signature(new_boxes[i]) != self._box_structural_signature(old_box):
+                    return False, set(), {}, set(), f"locked box {i} changed content or structure"
+
+        new_locked_uids: Set[int] = set()
+        new_jp_by_uid: Dict[int, str] = {}
+        new_modified_uids: Set[int] = set()
+
+        for i, new_box in enumerate(new_boxes):
+            new_uid = _get_box_uid(new_box)
+            if new_uid is None:
+                continue
+            old_box = old_boxes[i]
+            old_uid = _get_box_uid(old_box)
+            if old_uid is not None and old_uid in old_locked_uids:
+                new_locked_uids.add(new_uid)
+            if old_uid is not None and old_uid in old_modified_uids:
+                new_modified_uids.add(new_uid)
+            if old_uid is not None and old_uid in old_jp_by_uid:
+                new_jp_by_uid[new_uid] = old_jp_by_uid[old_uid]
+            else:
+                new_jp_by_uid[new_uid] = new_box.clean_text
+
+        if stable_locks:
+            verified_uids, unresolved = restore_stable_locks(new_doc, stable_locks, new_jp_by_uid)
+            if unresolved or verified_uids != new_locked_uids:
+                return False, set(), {}, set(), "stable lock verification failed"
+
+        return True, new_locked_uids, new_jp_by_uid, new_modified_uids, ""
+
+    def _reload_diverged_entry_from_disk(self, file_path: Path, entry: Dict[str, Any]) -> bool:
+        """Reload an inactive diverged open_documents entry from disk without switching tabs (DEC-21)."""
+        new_env = None
+        try:
+            old_doc = entry.get("doc")
+            old_env = entry.get("env")
+            old_jp = entry.get("original_jp_by_uid", {})
+            old_uids = list(old_jp.keys()) if isinstance(old_jp, dict) else []
+            sync_mgr = getattr(self, "sync_manager", None)
+
+            if entry.get("is_bundle", False):
+                b_doc, new_env, b_obj, _, _bundle_kind = self._load_supported_bundle(file_path)
+                new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, file_path)
+                new_jp = {
+                    _get_box_uid(b): b.clean_text
+                    for b in (getattr(b_doc, "boxes", None) or [])
+                    if _get_box_uid(b) is not None
+                }
+                if sync_mgr is not None:
+                    if hasattr(sync_mgr, "register_jp_keys"):
+                        sync_mgr.register_jp_keys(new_jp)
+                    elif hasattr(sync_mgr, "register_jp_key"):
+                        for b_uid, jp_txt in new_jp.items():
+                            sync_mgr.register_jp_key(b_uid, jp_txt)
+                if old_doc is not b_doc and hasattr(self, "_prune_document_caches"):
+                    self._prune_document_caches(
+                        file_path,
+                        old_doc,
+                        extra_uids=[u for u in old_uids if u not in new_jp],
+                    )
+                if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+                    meta_key = self._norm_meta_path_key(file_path)
+                    if meta_key:
+                        self._original_metadata_by_path.pop(meta_key, None)
+                if old_env is not None and old_env is not new_env:
+                    dispose_unity_env(old_env)
+                sub = SubtitleSession(b_doc) if _bundle_kind == "movie_subtitle" else None
+                if sub or entry.get("subtitle"):
+                    self.undo_journal.prune_file(str(file_path))
+                entry["subtitle"] = sub
+                entry["doc"] = None if sub else b_doc
+                entry["env"] = new_env
+                entry["obj"] = b_obj
+                entry["plain_text"] = ""
+                entry["dirty"] = False
+                entry["stale_disk_diverged"] = False
+                entry["source_fingerprint"] = new_fp
+                entry["boxes_count"] = 0 if sub else len(b_doc.boxes)
+                entry["locked_box_uids"] = set()
+                entry["modified_box_uids"] = set()
+                entry["original_jp_by_uid"] = dict(new_jp)
+                entry["current_box_idx"] = 0
+                entry["is_box0_active"] = False
+                self._record_saved_checkpoint(file_path, b_doc, "")
+                self._refresh_opened_files_list()
+                return True
+
+            decoded = read_text_file_strictly(file_path)
+            v2_doc = StoryDocument.from_v2_text(decoded.text) if decoded.text.startswith("#!priconne-story") else None
+            if v2_doc is not None:
+                new_jp = {
+                    _get_box_uid(b): b.clean_text
+                    for b in (getattr(v2_doc, "boxes", None) or [])
+                    if _get_box_uid(b) is not None
+                }
+                if sync_mgr is not None:
+                    if hasattr(sync_mgr, "register_jp_keys"):
+                        sync_mgr.register_jp_keys(new_jp)
+                    elif hasattr(sync_mgr, "register_jp_key"):
+                        for b_uid, jp_txt in new_jp.items():
+                            sync_mgr.register_jp_key(b_uid, jp_txt)
+            else:
+                new_jp = {}
+
+            if old_doc is not v2_doc and hasattr(self, "_prune_document_caches"):
+                self._prune_document_caches(
+                    file_path,
+                    old_doc,
+                    extra_uids=[u for u in old_uids if u not in new_jp],
+                )
+            if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+                meta_key = self._norm_meta_path_key(file_path)
+                if meta_key:
+                    self._original_metadata_by_path.pop(meta_key, None)
+            if old_env is not None:
+                dispose_unity_env(old_env)
+
+            entry["encoding"] = decoded.encoding
+            entry["has_bom"] = decoded.has_bom
+            entry["newline"] = decoded.newline
+            if v2_doc is not None:
+                entry["doc"] = v2_doc
+                entry["env"] = None
+                entry["obj"] = None
+                entry["plain_text"] = ""
+                entry["boxes_count"] = len(v2_doc.boxes)
+                entry["original_jp_by_uid"] = dict(new_jp)
+                self._record_saved_checkpoint(file_path, v2_doc, "")
+            else:
+                entry["doc"] = None
+                entry["env"] = None
+                entry["obj"] = None
+                entry["plain_text"] = decoded.text
+                entry["boxes_count"] = 0
+                entry["original_jp_by_uid"] = {}
+                self._record_saved_checkpoint(file_path, None, decoded.text)
+            entry["dirty"] = False
+            entry["stale_disk_diverged"] = False
+            self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
+            entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
+            entry["locked_box_uids"] = set()
+            entry["modified_box_uids"] = set()
+            entry["current_box_idx"] = 0
+            entry["is_box0_active"] = False
+            self._refresh_opened_files_list()
+            return True
+        except Exception as ex_reload:
+            if new_env is not None and new_env is not entry.get("env"):
+                try:
+                    dispose_unity_env(new_env)
+                except Exception:
+                    pass
+            self.logger.exception(f"Failed reloading diverged file '{file_path.name}':", ex_reload)
+            messagebox.showerror("Reload Failed", f"Failed to reload '{file_path.name}' from disk:\n{ex_reload}")
+        return False
+

@@ -1,0 +1,428 @@
+    def move(self, direction):
+        if self.session:
+            indices = self.visible if direction > 0 else reversed(self.visible)
+            for i in indices:
+                if (i - self.session.index) * direction > 0:
+                    self.go(i)
+                    return
+            self.flush_pending_edits()
+            self.app.set_status("End of visible cues." if direction > 0 else "First visible cue.")
+
+    def focus_text(self):
+        self.text.focus_set()
+        return "break"
+
+    def advance(self, event):
+        self.move(1)
+        return self.focus_text()
+
+    def newline(self, event):
+        if str(self.text.cget("state")) == "normal":
+            if self.text.tag_ranges("sel"):
+                self.text.delete("sel.first", "sel.last")
+            self.text.insert("insert", "\n")
+        return "break"
+
+    def clipboard_edit(self):
+        self.typing = "paste"
+
+    def edited(self, event):
+        if self.text.edit_modified():
+            self.text.edit_modified(False)
+            if self.session and self.app._widget_owner_matches("subtitle"):
+                self.commit_text()
+
+    def publish(self, draft, index, label, source=None):
+        s, app = self.session, self.app
+        if s is None or app.subtitle_session is not s or app.open_documents.get(app.current_file_path, {}).get("subtitle") is not s:
+            raise ValueError("The active movie changed. Please try again.")
+        if not s.commit(app.undo_journal, app.current_file_path, draft, index, label, source):
+            return False
+        app._mark_document_dirty(app.current_file_path)
+        app._dirty_state_changed()
+        if source in ("keyboard", "paste"):
+            self.cancel_refresh()
+            self.refresh_job = self.frame.after(160, self.populate)
+        else:
+            if index not in self.visible or len(draft.rows) != len(self.diagnostics):
+                s.query, s.filter = "", "All"
+            self.refresh()
+        return True
+
+    def commit_text(self):
+        s, r = self.session, self.row
+        if not r or r.uid in s.locked:
+            return True
+        value = self.text.get("1.0", "end-1c")
+        source, self.typing = self.typing, "keyboard"
+        if value == r.text:
+            return True
+        try:
+            if "\0" in value:
+                raise ValueError("Remove the NUL character from this cue.")
+            draft = s.stage_cue()
+            draft.set_row_text(s.index, value)
+            self.publish(draft, s.index, f"Edit cue {s.index + 1}", source)
+            return True
+        except ValueError as exc:
+            self.app.set_status(str(exc), is_error=True)
+            return False
+
+    def flush_pending_edits(self):
+        s = self.session
+        if not s or s is not self.app.subtitle_session or not self.app._widget_owner_matches("subtitle"):
+            return True
+        if not self.commit_text():
+            return False
+        r = self.row
+        if r and s.timing_unlocked and r.uid not in s.locked:
+            try:
+                a, b = self.start.get(), self.end.get()
+                if (a, b) != (_time(r.start_time), _time(r.end_time)):
+                    draft = s.stage_cue()
+                    draft.set_row_timing(s.index, r.start_time if a == _time(r.start_time) else parse_timecode(a),
+                                         r.end_time if b == _time(r.end_time) else parse_timecode(b))
+                    self.publish(draft, s.index, "Adjust cue timing", "timing")
+                    self.reset_times()
+            except ValueError as exc:
+                self.app.set_status(f"{exc}  Use mm:ss.mmm or seconds. Esc resets both times.", is_error=True)
+                return False
+        return True
+
+    def toggle_lock(self):
+        if self.row and self.flush_pending_edits():
+            self.session.locked.symmetric_difference_update({self.row.uid})
+            self.refresh()
+
+    def toggle_timing(self):
+        if self.flush_pending_edits():
+            self.session.timing_unlocked = not self.session.timing_unlocked
+            self.inspect()
+            self.timing.configure(text="Lock timing" if self.session.timing_unlocked else "Unlock timing")
+
+    def restore_original(self):
+        if not self.flush_pending_edits():
+            return
+        s = self.session
+        old = s.original.by_uid[self.row.uid]
+        draft = s.stage_cue()
+        draft.set_row_text(s.index, old.text)
+        if s.timing_unlocked:
+            draft.set_row_timing(s.index, old.start_time, old.end_time)
+        self.publish(draft, s.index, "Restore original cue", "restore")
+
+    def apply_repeats(self):
+        if not self.flush_pending_edits():
+            return
+        s = self.session
+        siblings = s.doc.analyze_row_diagnostics(s.original)[s.index].repeat_siblings
+        targets = [i for i in siblings if s.doc.rows[i].uid not in s.locked and s.doc.rows[i].text != self.row.text]
+        if not targets:
+            self.app.set_status("All matching cues are locked or already identical.")
+            return
+        if messagebox.askokcancel("Apply to repeats", f"Copy this text to {len(targets)} other unlocked cues?",
+                                  parent=self.app) and s is self.session:
+            draft = s.stage()
+            for i in targets:
+                draft.set_row_text(i, self.row.text)
+            self.publish(draft, s.index, "Apply text to repeated cues")
+
+    def structure(self, action):
+        if not self.session.timing_unlocked or not self.flush_pending_edits():
+            return
+        s, r = self.session, self.row
+        if action == "Shift…":
+            self.populate()
+        draft, idx = s.stage(), s.index
+        try:
+            if action == "Delete":
+                if r.uid in s.locked or not messagebox.askokcancel(
+                    "Delete cue", f"Remove cue {idx + 1} from the track?", parent=self.app
+                ):
+                    return
+                draft.delete_row(idx)
+                idx = max(0, min(idx, len(draft.rows) - 1))
+            elif action == "Shift…":
+                targets = [i for i in self.visible if draft.rows[i].uid not in s.locked]
+                if not targets:
+                    self.app.set_status("No visible unlocked cues to shift.")
+                    return
+                amount = simpledialog.askfloat(
+                    "Shift subtitle timing",
+                    f"Shift {len(targets)} visible, unlocked cue(s) by how many seconds?\n"
+                    "Use a negative value to move earlier. No cue may start before zero.",
+                    parent=self.app,
+                )
+                if not amount or s is not self.session:
+                    return
+                draft.shift_timings(amount, indices=targets)
+            elif action == "Sort":
+                draft.sort_by_start_time()
+                idx = next(i for i, item in enumerate(draft.rows) if item.uid == r.uid)
+            else:
+                idx = idx + 1 if r else 0
+                start = r.end_time if r else 0.0
+                if action == "Duplicate":
+                    draft.rows.insert(idx, r.clone(preserve_uid=False))
+                else:
+                    end = start + 2
+                    if idx < len(draft.rows) and draft.rows[idx].start_time > start:
+                        end = min(end, draft.rows[idx].start_time)
+                    draft.insert_row(idx, start, end)
+            self.publish(draft, idx, f"{action} subtitle cue")
+            if action == "Add":
+                self.focus_text()
+        except ValueError as exc:
+            messagebox.showerror("Cue edit", str(exc), parent=self.app)
+
+    def jump(self, result):
+        if not self.flush_pending_edits():
+            return
+        i = result.box_index
+        if (getattr(result, "file_type", "") != "subtitle_bundle" or not isinstance(i, int)
+                or not 0 <= i < len(self.session.doc.rows) or self.session.doc.rows[i].text != result.full_text):
+            self.app.set_status("That cue changed. Search again for current results.")
+            return
+        self.session.index = i
+        self.session.query, self.session.filter = "", "All"
+        self.refresh()
+        self.text.tag_add("search_hit", f"1.0+{result.start_pos}c", f"1.0+{result.end_pos}c")
+        self.text.see(f"1.0+{result.start_pos}c")
+        self.last_replace = (self.search_key(), self.row.uid, self.row.text, result.start_pos)
+
+    def search_key(self):
+        return (self.app.search_var.get(), self.app.var_regex.get(), self.app.var_case.get(),
+                self.app.var_ignore_ws.get())
+
+    def replace(self, matcher, replacement, regex, ignore_ws, *, all_rows):
+        if not self.flush_pending_edits():
+            return
+        s = self.session
+        draft = s.stage()
+        count = 0
+        first = None
+        try:
+            if all_rows:
+                for i, row in enumerate(draft.rows):
+                    if row.uid in s.locked:
+                        continue
+                    value, n = self.app._apply_compiled_replacement(row.text, matcher, replacement,
+                                                                     is_regex=regex, ignore_ws=ignore_ws)
+                    if n and value != row.text:
+                        draft.set_row_text(i, value)
+                        count += n
+                        if first is None:
+                            first = i
+                self.last_replace = None
+            elif draft.rows:
+                import re
+                key = self.search_key()
+                rx = re.compile(key[0], 0 if key[2] else re.IGNORECASE) if regex else None
+                start = 0
+                if self.last_replace and self.last_replace[:3] == (key, self.row.uid, self.row.text):
+                    start = self.last_replace[3]
+                for step in range(len(draft.rows) + 1):
+                    i = (s.index + step) % len(draft.rows)
+                    r = draft.rows[i]
+                    if r.uid in s.locked:
+                        continue
+                    for a, b, _ in matcher(r.text):
+                        if (not step and a < start) or (step == len(draft.rows) and a >= start):
+                            continue
+                        insert = rx.match(r.text, a).expand(replacement) if rx else replacement
+                        value = r.text[:a] + insert + r.text[b:]
+                        if value == r.text:
+                            continue
+                        draft.set_row_text(i, value)
+                        self.last_replace = (key, r.uid, value, a + len(insert))
+                        first, count = i, 1
+                        break
+                    if count:
+                        break
+            if count:
+                s.query, s.filter = "", "All"
+                self.publish(draft, first, "Replace all subtitles" if all_rows else "Replace in cue")
+            self.app.set_status(f"{count} replacement(s)   ·   {len(s.locked)} locked cue(s) excluded")
+        except Exception as exc:
+            messagebox.showerror("Replace subtitles", str(exc), parent=self.app)
+
+    def raw_tree(self):
+        if not self.flush_pending_edits():
+            return
+        doc = self.session.doc
+        win = tk.Toplevel(self.app)
+        win.title(f"{doc.asset_name}   ·   path {doc.meta.path_id}   ·   Read-only snapshot")
+        win.transient(self.app)
+        text = _scroll_text(win, height=26, width=84)
+        _readonly(text, json.dumps(doc.to_typetree(), ensure_ascii=False, indent=2, default=str))
+
+    def import_script(self, file_path=None):
+        if not self.flush_pending_edits():
+            return
+        self.dismiss_tip()
+        s = self.session
+        chosen = file_path or filedialog.askopenfilename(
+            title="Import subtitles", parent=self.app, initialdir=self.app.current_file_path.parent,
+            filetypes=[("Subtitle scripts", " ".join("*" + ext for ext in FORMATS)),
+                       *((label, "*" + ext) for ext, label in FORMATS.items())])
+        if not chosen or s is not self.session:
+            return
+        try:
+            path = Path(chosen)
+            cues, notes = read_script(path, s.doc)
+            before = s.doc.canonical_checkpoint_digest(), s.locked.copy(), s.timing_unlocked
+            mode = self.preview(path, cues, notes)
+            if mode is None:
+                return
+            if (s is not self.session or s is not self.app.subtitle_session or not self.flush_pending_edits()
+                    or before != (s.doc.canonical_checkpoint_digest(), s.locked, s.timing_unlocked)):
+                raise ValueError("The target changed during preview. Open the script again.")
+            draft = s.stage_import(cues, full=mode == "track")
+            index = s.index if len(cues) == len(s.doc.rows) else 0
+            if self.publish(draft, index, "Import subtitles"):
+                self.app.set_status(f"Imported {path.name}   ·   Ctrl+Z to undo   ·   Save bundle to repack")
+            else:
+                self.app.set_status("No subtitle changes.")
+        except Exception as exc:
+            messagebox.showerror("Could not import subtitles", str(exc), parent=self.app)
+
+    def preview(self, path, cues, notes):
+        s = self.session
+        rows = s.doc.rows
+        equal = len(cues) == len(rows)
+        track_ok = s.timing_unlocked and not s.locked and (equal or not any(r.extra_fields for r in rows))
+        drift = sum(abs(r.start_time - a) > 0.011 or abs(r.end_time - b) > 0.011
+                    for r, (a, b, _) in zip(rows, cues))
+        issues = sum(b <= a or (i > 0 and a < cues[i - 1][1]) for i, (a, b, _) in enumerate(cues))
+        if drift:
+            notes.append(f"{drift} paired cue(s) differ by more than 11 ms. Check alignment by order.")
+        if issues:
+            notes.append(f"{issues} incoming cue(s) overlap or have nonpositive duration.")
+        if not equal:
+            notes.append("Cue counts differ. Replacing the track creates new cues and drops the source pairing.")
+        if not track_ok:
+            if not equal and any(r.extra_fields for r in rows):
+                notes.append("Bundle-specific row fields prevent a cue count change.")
+            else:
+                notes.append("Unlock timing and all cues in the workspace to replace the track.")
+        win = tk.Toplevel(self.app)
+        win.transient(self.app)
+        win.title("Review subtitles")
+        win.geometry(f"{min(850, win.winfo_screenwidth() - 60)}x{min(670, win.winfo_screenheight() - 100)}")
+        win.minsize(480, 400)
+        body = ttk.Frame(win, padding=14)
+        body.pack(fill="both", expand=True)
+        ttk.Label(body, text=f"{path.name}  →  {self.app.current_file_path.name}", font="TkHeadingFont").pack(anchor="w")
+        ttk.Label(body, text=f"{len(cues)} incoming   ·   {len(rows)} in bundle   ·   {len(s.locked)} locked").pack(anchor="w")
+        ttk.Label(body, text="\n".join(notes), wraplength=690, justify="left").pack(anchor="w", pady=8)
+        mode = tk.StringVar(win, "text" if equal else "track" if track_ok else "")
+        result = []
+        page = 0
+        footer = ttk.Frame(body)
+        footer.pack(side="bottom", fill="x", pady=(8, 0))
+        summary = ttk.Label(body)
+        options = ttk.Frame(body)
+        options.pack(fill="x")
+        summary.pack(anchor="w", pady=4)
+        display = _scroll_text(body, width=40, height=6, bg=self.app.theme["bg_editor"], fg=self.app.theme["fg_text"])
+
+        def confirm():
+            result.append(mode.get())
+            win.destroy()
+
+        apply = ttk.Button(footer, text="Apply as one edit", command=confirm)
+        apply.pack(side="right")
+        ttk.Button(footer, text="Cancel", command=win.destroy).pack(side="right", padx=6)
+        previous = _button(footer, "‹ Back", lambda: render(-1))
+        more = _button(footer, "More ›", lambda: render(1))
+
+        def render(direction=0):
+            nonlocal page
+            page = page + direction if direction else 0
+            full = mode.get() == "track"
+            lines = []
+            changed = 0
+            total = max(len(rows), len(cues))
+            for i, (old, cue) in enumerate(zip_longest(rows, cues)):
+                prior = (old.start_time, old.end_time, old.text) if old else None
+                locked = old and old.uid in s.locked
+                new = cue
+                if not full and equal:
+                    new = prior if locked else (prior[0], prior[1], cue[2])
+                if new != prior:
+                    changed += 1
+                if page * 40 <= i < (page + 1) * 40:
+                    tag = "locked · skipped" if locked else "changed" if new != prior else "unchanged"
+                    lines.append(f"#{i + 1}   {tag}")
+                    for prefix, item in (("Before", prior), ("Incoming" if not mode.get() else "After", new)):
+                        if item:
+                            lines.append(f"{prefix}    {_time(item[0])} – {_time(item[1])}    {item[2]}")
+                        else:
+                            lines.append(f"{prefix}    —")
+                    lines.append("")
+            _readonly(display, "\n".join(lines))
+            status = f"{changed} cue(s) would change" if mode.get() else "Preview only · no available import mode"
+            summary.configure(text=f"{status}    ·    {page * 40 + 1}–{min(total, (page + 1) * 40)} of {total}")
+            apply.configure(state="normal" if mode.get() and changed else "disabled")
+            previous.configure(state="normal" if page else "disabled")
+            more.configure(state="normal" if (page + 1) * 40 < total else "disabled")
+
+        for name, caption, enabled in (
+            ("text", "Text by cue order  ·  keep exact bundle times and skip locked cues", equal),
+            ("track", "Replace the entire track  ·  use incoming times and text", track_ok),
+        ):
+            ttk.Radiobutton(options, text=caption, value=name, variable=mode, command=render,
+                            state="normal" if enabled else "disabled").pack(anchor="w")
+        try:
+            render()
+            win.bind("<Escape>", lambda e: win.destroy())
+            win.grab_set()
+            self.app.wait_window(win)
+        finally:
+            if win.winfo_exists():
+                win.destroy()
+        return result[0] if result else None
+
+    def export_script(self, file_path=None):
+        if not self.flush_pending_edits():
+            return None
+        s = self.session
+        if not s.doc.rows:
+            messagebox.showinfo("Empty track", "Add a cue before exporting.", parent=self.app)
+            return None
+        types = {f"{name} (*{ext})": ext for ext, name in FORMATS.items()}
+        choice = tk.StringVar(self.frame, next(iter(types)))
+        selected = file_path or filedialog.asksaveasfilename(
+            parent=self.app, title="Export subtitles", initialdir=self.app.current_file_path.parent,
+            initialfile=self.app.current_file_path.stem, typevariable=choice,
+            filetypes=[(name, "*" + ext) for name, ext in types.items()], confirmoverwrite=False)
+        if not selected or s is not self.session:
+            return None
+        path = Path(selected)
+        if not path.suffix:
+            path = path.with_name(path.name + types.get(choice.get(), ".srt"))
+        elif (path.suffix.lower() == ".json" and not script_format(path)
+              and types.get(choice.get()) == ".subtitle.json"):
+            path = path.with_suffix(".subtitle.json")
+        try:
+            ext = script_format(path)
+            if not ext or path.resolve() in self.app.open_documents or path.is_symlink():
+                raise ValueError("Choose a separate .srt, .ass, .ssa, .vtt or .subtitle.json file.")
+            content, warnings = render_script(s.doc, ext)
+            if warnings and not messagebox.askokcancel(
+                "Export with timing changes?", "\n".join(warnings[:5]) + "\nThe bundle is unchanged.", parent=self.app
+            ):
+                return None
+            if path.exists() and not messagebox.askyesno("Replace script?", f"Overwrite {path}?", parent=self.app):
+                return None
+            if s is not self.session:
+                return None
+            if not self.app._guard_save_plain_text_xu003(content, path):
+                return None
+            write_script(path, content)
+            precision = "exact timing" if ext == ".subtitle.json" else "10 ms" if ext in (".ass", ".ssa") else "1 ms"
+            self.app.set_status(f"Exported {path.name}   ·   {len(s.doc.rows)} cues   ·   {precision}")
+            return path
+        except Exception as exc:
+            messagebox.showerror("Could not export subtitles", str(exc), parent=self.app)
+            return None
