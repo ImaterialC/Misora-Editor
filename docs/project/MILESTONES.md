@@ -1,6 +1,6 @@
 # Completed Milestones
 
-**Current baseline:** `main@9a1b1e6663c433dbf23a3a08cc16994095b8ab48` · internal code `1.4.15.38` · 2026-12-16.
+**Current baseline:** `main@95d81e07892aa2f33c64138f2b0add8d39ce8201` · internal code `1.4.15.38` · 2026-12-25.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
 
 ## DEF-10 — UI modular decomposition
@@ -83,6 +83,36 @@ GitHub Actions run [#49879383086](https://github.com/ImaterialC/Misora-Editor/ac
 
 Historical issue and release detail is in [CHANGELOG.md](../../CHANGELOG.md) and [HISTORY_INDEX.md](../archive/HISTORY_INDEX.md). Load only the one relevant section.
 
-## Story CLI Track 2
+## Post-PR #47 milestones
 
-Added LipSyncOthers and movie subtitle selection and text processing. Windows Python 3.12 model round-trips used disposable copies of love_1812 and movies 900672401 and 513700401. CI and broader integration results are recorded in the delivery report.
+All entries below are merged on `main`. Historical v3 and batch entries have been superseded as described by DEC-27 and DEC-29. Internal code remains `1.4.15.38`.
+
+| Slice | Merge | Completed scope |
+|---|---|---|
+| MTL-RUNTIME-01 | [PR #52](https://github.com/ImaterialC/Misora-Editor/pull/52) | XUAT diagnostics, per-engine refresh isolation, offline readiness and Search highlight lifecycle. |
+| MTL-UX-01 / DEC-28 | [PR #54](https://github.com/ImaterialC/Misora-Editor/pull/54) | Regular-file decode skips become partial scans; Sugoi/YOJET wire compatibility, safe ATLAS auto-detect and unified MTL settings. |
+| GLOSS-01 / DEC-27 | [PR #50](https://github.com/ImaterialC/Misora-Editor/pull/50) | Optional v3 Desktop glossary integration. Superseded by native v4 Desktop in PR #70. |
+| GLOSS-02 | [PR #56](https://github.com/ImaterialC/Misora-Editor/pull/56) | Dynamic glossary-driven prompts and zero-Tk story bridge. Historical v3 path retired in PR #70. |
+| STORY-BATCH-01 / DEC-29 | [PR #57](https://github.com/ImaterialC/Misora-Editor/pull/57) | Headless extract/export/verify/rebuild CLI and API. Package retired by PR #69. |
+| Story workflow inventory | [PR #58](https://github.com/ImaterialC/Misora-Editor/pull/58) | Read-only inventory CLI and Windows launcher. |
+| Story workflow local | [PR #59](https://github.com/ImaterialC/Misora-Editor/pull/59) | Local send/install with episode context and pre-unmasking unchanged-dialogue gate. |
+| Story workflow transports | [PR #60](https://github.com/ImaterialC/Misora-Editor/pull/60) | ZIP and Git-backed Web routes with bounded input and safe publication. |
+| Story workflow desktop | [PR #61](https://github.com/ImaterialC/Misora-Editor/pull/61) | Tools dialog and structured API. Desktop dialog retired by PR #64. |
+| Story workflow discovery | [PR #62](https://github.com/ImaterialC/Misora-Editor/pull/62) | Recursive RedirectedResources scanning, Auto/Misora targeting and zero-friction CLI. |
+| CDN research | [PR #63](https://github.com/ImaterialC/Misora-Editor/pull/63) | Published LipSyncOthers and movie subtitle research ledger. |
+| Story CLI v2 | [PR #64](https://github.com/ImaterialC/Misora-Editor/pull/64) | Unmasked worker protocol and CLI-only workflow; retired desktop dialog. |
+| LIPSYNC-01 | `f77c983c` | LipSyncOthersData core I/O and shared MonoBehaviour TypeTree handling. |
+| SUB-01 | [PR #65](https://github.com/ImaterialC/Misora-Editor/pull/65) | SubtitleData model and TypeTree I/O, codecs, undo and search. |
+| LIPSYNC-02 | [PR #66](https://github.com/ImaterialC/Misora-Editor/pull/66) | Desktop LipSync editing, save/undo and search fallback. |
+| SUB-02 | [PR #67](https://github.com/ImaterialC/Misora-Editor/pull/67) | Dedicated subtitle workspace, multi-format interchange and guarded drag-and-drop import. |
+| GLOSS-V4-01 | [PR #68](https://github.com/ImaterialC/Misora-Editor/pull/68) | Shared pure-stdlib native v4 catalogue, read-only units, masking and offline replay. |
+| GLOSS-V4-ADV | [PR #69](https://github.com/ImaterialC/Misora-Editor/pull/69) | ADV CLI cutover to v4; retired `core/story_batch/` and superseded DEC-29. |
+| GLOSS-V4-DESKTOP | [PR #70](https://github.com/ImaterialC/Misora-Editor/pull/70) | Desktop v4 read-only directory and in-memory sessions; retired v3 and superseded DEC-27. |
+| CLI Track 2 | [PR #71](https://github.com/ImaterialC/Misora-Editor/pull/71) | Extended v4 CLI to LipSync and Movie with exact timing and separator preservation and receipt-only undo. |
+| Mimi-style Story CLI | [PR #72](https://github.com/ImaterialC/Misora-Editor/pull/72) | Persistent launcher, native path pickers, Collect & Apply / Undo Last Apply, offline dashboard, standalone self-auditing worker and Lore-first voice resolution. |
+
+### Post-PR #72 hosted verification
+
+PR #72 audited head `8a9026c0` passed [headless run #51517941817](https://github.com/ImaterialC/Misora-Editor/actions/runs/51517941817) on Ubuntu and Windows Python 3.12 with 43 suites; the recorded local run was 433 PASS / 2 SKIP. [Mirror #51517942346](https://github.com/ImaterialC/Misora-Editor/actions/runs/51517942346) succeeded. Disposable real-CDN pilots included ADV, LipSync and Movie, plus offline DB-removal apply.
+
+The exact post-squash baseline `main@95d81e07` [headless run #51518151549](https://github.com/ImaterialC/Misora-Editor/actions/runs/51518151549) failed N-4 on both platforms before the test step. The index embeds pre-squash revision `4f647fe5`; the [mirror #51518152176](https://github.com/ImaterialC/Misora-Editor/actions/runs/51518152176) succeeded. Revision regeneration requires separate authorization. The prior Package A and 36-suite results above remain historical.
