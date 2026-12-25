@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ast
+import json
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,6 +44,53 @@ def _has_module_scope_misora_import(source: str, path: str) -> bool:
 
 
 class TestPA02BHeadlessContract(unittest.TestCase):
+    def test_paths_page_clear_resets_track4_scalar_refs(self) -> None:
+        modal = type("Modal", (), {
+            "_cancel_mecab_test": lambda self: None,
+            "_set_mecab_spawn_hold": lambda self, _enabled: None,
+            "_trace_ids": [], "_tooltips": [], "_page": None,
+            "_appearance_vars": {}, "_color_vars": {}, "_color_buttons": {},
+            "_ql_vars": {}, "_ql_entries": {}, "_ql_target_labels": {},
+            "_ql_status_labels": {}, "_pa03_icon_refs": {}, "_mecab_vars": {},
+        })()
+        modal._cancel_mtl_background_tasks = None
+        OptionsSettingsModal._clear_page(modal)
+        self.assertIsNone(modal._paths_scroll_canvas)
+        for name in ("_cdn_folder_var", "_cdn_folder_entry", "_cdn_folder_browse_btn",
+                     "_cdn_folder_clear_btn", "_cdn_folder_tooltip", "_cdn_folder_status_lbl"):
+            self.assertIsNone(getattr(modal, name))
+
+    def test_story_workflow_preference_merge_and_clear_are_scoped(self) -> None:
+        import misora
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as td:
+            config = Path(td) / "misora_config.json"
+            original = {"story_workflow": {"master_db": "db", "output_subdir": "out",
+                         "web_repo": "repo", "word_wrap": True, "cdn_root": "old"}}
+            config.write_text(json.dumps(original), encoding="utf-8")
+            from types import MethodType
+            app = SimpleNamespace()
+            app._cleanup_config_tmp_file = MethodType(misora.MisoraApp._cleanup_config_tmp_file, app)
+            app.logger = Mock(); app.prefs = {"dialogue_font_family":"x", "dialogue_font_size":10,
+                "raw_font_size":9, "ui_font_size":9}; app.theme = {}; app.backup_folder = None
+            app.logger.get_config_snapshot.return_value = {}
+            app.project_folder = app.bepinex_project_folder = app.datamine_exe = None
+            app.external_editor_path = app.notepadpp_path = app.last_opened_dir = None
+            app.last_project_dir = app.inject_destination_dir = app.selected_search_folder = None
+            app.inject_mode = "destination"; app.open_documents = {}; app.current_file_path = None
+            app.xuat_archive_strategy = "combined"
+            app.recent_files = []; app.show_line_numbers = False; app.show_column_ruler = False; app.xuat_cache_enabled = {}
+            with patch.object(misora, "CONFIG_PATH", config):
+                self.assertTrue(misora.MisoraApp._save_user_prefs(app, silent=True, story_workflow_updates={"cdn_root":"new"}), app.logger.error.call_args_list)
+                data = json.loads(config.read_text(encoding="utf-8"))["story_workflow"]
+                self.assertEqual(data, {**original["story_workflow"], "cdn_root":"new"})
+                config.write_text("{broken", encoding="utf-8")
+                self.assertTrue(misora.MisoraApp._save_user_prefs(app, silent=True, story_workflow_updates={"cdn_root":"new"}), app.logger.error.call_args_list)
+                config.write_text(json.dumps(original), encoding="utf-8")
+                self.assertTrue(misora.MisoraApp._save_user_prefs(app, silent=True, story_workflow_updates={"cdn_root":None}), app.logger.error.call_args_list)
+                data = json.loads(config.read_text(encoding="utf-8"))["story_workflow"]
+                self.assertEqual(data, {k:v for k,v in original["story_workflow"].items() if k != "cdn_root"})
+
     def test_dual_visibility_narrow_collapse_and_raw_text_deduplication(self) -> None:
         self.assertEqual(DualViewController.MIN_WIDTH, 760)
         self.assertIn("PA01_COMPACT_TOOLBAR_WIDTH", _source("ui/dual_view.py"))

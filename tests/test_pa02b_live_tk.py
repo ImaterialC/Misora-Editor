@@ -500,8 +500,10 @@ class TestPA02bLiveTk(unittest.TestCase):
             modal.show_category(cat)
             app.update_idletasks()
             app.update()
+            frames = (modal._paths_scroll_canvas.winfo_children()[0].winfo_children()
+                      if cat == "paths" else modal._page.winfo_children())
             grid_buttons = [
-                w for f in modal._page.winfo_children()
+                w for f in frames
                 if isinstance(f, tk.Frame)
                 for w in f.winfo_children()
                 if w.winfo_class() == "TButton" and w.winfo_manager() == "grid"

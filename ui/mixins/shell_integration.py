@@ -64,6 +64,16 @@ class ShellIntegrationMixin:
             ]
             shell32.DragQueryFileW.restype = wintypes.UINT
 
+            shell32.DragQueryPoint.argtypes = [
+                wintypes.HANDLE, ctypes.POINTER(wintypes.POINT)
+            ]
+            shell32.DragQueryPoint.restype = wintypes.BOOL
+
+            user32.ClientToScreen.argtypes = [
+                wintypes.HWND, ctypes.POINTER(wintypes.POINT)
+            ]
+            user32.ClientToScreen.restype = wintypes.BOOL
+
             shell32.DragFinish.argtypes = [wintypes.HANDLE]
             shell32.DragFinish.restype = None
 
@@ -110,7 +120,12 @@ class ShellIntegrationMixin:
                         if msg == WM_DROPFILES:
                             hdrop = wintypes.HANDLE(wparam)
                             dropped: List[Path] = []
+                            drop_screen_xy: Optional[Tuple[int, int]] = None
                             try:
+                                pt = wintypes.POINT()
+                                if shell32.DragQueryPoint(hdrop, ctypes.byref(pt)):
+                                    if user32.ClientToScreen(hwnd, ctypes.byref(pt)):
+                                        drop_screen_xy = (int(pt.x), int(pt.y))
                                 count = shell32.DragQueryFileW(hdrop, 0xFFFFFFFF, None, 0)
                                 for idx in range(count):
                                     length = shell32.DragQueryFileW(hdrop, idx, None, 0)
@@ -125,6 +140,7 @@ class ShellIntegrationMixin:
                             if dropped and not self._dnd_in_progress:
                                 self._dnd_in_progress = True
                                 self._dnd_movie_target = vars(self).get("subtitle_session")
+                                self._dnd_drop_screen_xy = drop_screen_xy
                                 self._dnd_after_job = self.after(50, self._handle_dropped_paths, dropped)
                             return 0
                     except Exception as cb_exc:
@@ -312,6 +328,7 @@ class ShellIntegrationMixin:
         _legacy_workspace_ext = resolve_legacy_symbol("MISORA_WORKSPACE_EXT", MISORA_WORKSPACE_EXT)
         self._dnd_in_progress = False  # reset early so crashes don't lock DnD
         try:
+            drop_screen_xy = vars(self).pop("_dnd_drop_screen_xy", None)
             if not paths:
                 return
             self.logger.info("Drag & Drop", f"Received {len(paths)} dropped item(s): {[str(p) for p in paths]}")
@@ -355,6 +372,18 @@ class ShellIntegrationMixin:
                         f"No files were opened, and search/project scopes were left unchanged.",
                         parent=self
                     )
+                    return
+
+            # Single .unity3d/.asset dropped on editor workspace -> disambiguation prompt (WISH-06)
+            if (
+                len(paths) == 1
+                and len(files) == 1
+                and not dirs
+                and files[0].suffix.lower() in (".unity3d", ".asset")
+                and files[0].stat().st_size > 0
+            ):
+                ws_handler = getattr(self, "_handle_workspace_unity3d_drop", None)
+                if callable(ws_handler) and ws_handler(files[0], drop_screen_xy):
                     return
 
             # 1. Process dropped files

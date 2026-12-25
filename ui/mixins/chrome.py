@@ -262,6 +262,7 @@ class ChromeMixin:
         file_menu.add_separator()
         file_menu.add_command(label="Import Script (CSIF / Text)...", command=self.on_import_script, accelerator="Ctrl+Shift+I")
         file_menu.add_command(label="Import from XUAT...", command=self.on_import_from_xuat)
+        file_menu.add_command(label="Import from .unity3d...", command=self.on_import_from_unity3d)
         file_menu.add_command(label="Export Script (CSIF)...", command=self.on_export_script, accelerator="Ctrl+Shift+E")
         file_menu.add_separator()
         file_menu.add_command(label="Exit", command=self._on_app_exit, accelerator="Ctrl+Q")

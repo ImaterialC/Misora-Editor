@@ -22,6 +22,10 @@ from core.inject_workflow import (
     validate_inject_destination_dir,
 )
 from core.undo_journal import BoxEditDelta, MasterUndoJournal
+from core import bundle_import
+from core.bundle_import import build_parse_result_from_document
+from core.bundle_io import NoTextAssetBundleError
+from core.monobehaviour_io import MonoBehaviourNotFoundError
 
 
 V2_TWO_SEGMENTS = (
@@ -29,6 +33,7 @@ V2_TWO_SEGMENTS = (
     "print\nPecorine\nAlpha Beta\nOther\n\n"
     "print\nPecorine\nBeta Gamma\nOther\n"
 )
+V2_PASTE_BOXES = V2_TWO_SEGMENTS + "\nprint\nKokkoro\nOriginal two\nOther\n"
 
 
 class _Value:
@@ -126,6 +131,150 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
             patch.object(misora.messagebox, "showinfo"),
             patch.object(misora.messagebox, "showerror"),
         )
+
+    def test_bundle_paste_targets_zero_preserves_locks_segments_and_single_history_step(self):
+        from core.script_codec import DialogueBlock, ParseResult
+        with tempfile.TemporaryDirectory() as td:
+            app = self._make_app(Path(td))
+            app.current_file_path = Path(td) / "story.txt"
+            app.current_doc = StoryDocument.from_v2_text(V2_PASTE_BOXES)
+            app.current_box_idx = 1
+            app.undo_journal.set_active_file(str(app.current_file_path))
+            app.is_box_locked = lambda idx: idx == 1
+            app._is_glossary_armed = Mock(return_value=True)
+            app._ensure_delta_target_active = Mock(return_value=True)
+            app._should_sync_clean_view_after_history = Mock(return_value=False)
+            app._after_undo_redo_jump = Mock(return_value="")
+            app._original_jp_by_uid = {misora._get_box_uid(b): b.clean_text for b in app.current_doc.boxes}
+            originals = dict(app._original_jp_by_uid)
+            before = app.current_doc.to_v2_text()
+            incoming = ParseResult(blocks=[
+                DialogueBlock("Pecorine", "FirstSecond", seg_texts=("First", "Second")),
+                DialogueBlock("Other", "Locked"),
+                DialogueBlock("Extra", "Excess"),
+            ], format="unity3d")
+            with patch.object(app, "_has_active_glossary_session", side_effect=AssertionError("unexpected prompt")):
+                self.assertTrue(app._show_paste_preview_and_apply(
+                    parsed_result=incoming, start_box_index=0, _force_ordinary=True, confirm=False))
+            self.assertEqual([s.text for s in app.current_doc.boxes[0].segs], ["First", "Second"])
+            self.assertEqual(app.current_doc.boxes[1].clean_text, "Original two")
+            self.assertEqual(app._original_jp_by_uid, originals)
+            after = app.current_doc.to_v2_text()
+            self.assertEqual(app.undo_journal.undo_depth, 1)
+            app.on_undo()
+            self.assertEqual(app.current_doc.to_v2_text(), before)
+            app.on_redo()
+            self.assertEqual(app.current_doc.to_v2_text(), after)
+            self.assertEqual(app._original_jp_by_uid, originals)
+
+    def test_bundle_paste_short_source_flattening_and_placeholder_guard(self):
+        from core.script_codec import DialogueBlock, ParseResult
+        with tempfile.TemporaryDirectory() as td:
+            for wrap, segments in ((False, ("one", "two", "three")), (True, ("one", "two"))):
+                with self.subTest(wrap=wrap):
+                    app = self._make_app(Path(td))
+                    app.current_file_path = Path(td) / "story.txt"
+                    app.current_doc = StoryDocument.from_v2_text(V2_PASTE_BOXES)
+                    app.undo_journal.set_active_file(str(app.current_file_path))
+                    app._is_glossary_armed = Mock(return_value=True)
+                    app._get_word_wrap_params = Mock(return_value=(lambda s: len(s), 100))
+                    app._measure_dialogue_metrics = Mock(return_value={"has_line_overflow": False})
+                    untouched = app.current_doc.boxes[1].clean_text
+                    incoming = ParseResult(blocks=[DialogueBlock("Pecorine", "onetwo", seg_texts=segments)], format="unity3d")
+                    with patch.object(misora, "wrap_text", return_value=SimpleNamespace(wrapped_text="onetwo")):
+                        self.assertTrue(app._show_paste_preview_and_apply(
+                            parsed_result=incoming, start_box_index=0, _force_ordinary=True,
+                            auto_word_wrap=wrap, confirm=False))
+                    self.assertEqual(app.current_doc.boxes[0].clean_text, "onetwo")
+                    self.assertNotEqual([s.text for s in app.current_doc.boxes[0].segs], ["one", "two"])
+                    self.assertEqual(app.current_doc.boxes[1].clean_text, untouched)
+            for field in ("body", "speaker", "segment"):
+                with self.subTest(field=field):
+                    app = self._make_app(Path(td))
+                    app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+                    app._is_glossary_armed = Mock(return_value=True)
+                    block = DialogueBlock("[[G_F_0001]]" if field == "speaker" else "A",
+                                          "[[G_F_0001]]" if field == "body" else "safe",
+                                          seg_texts=("[[G_F_0001]]", "safe") if field == "segment" else None)
+                    before = app.current_doc.to_v2_text()
+                    with patch.object(misora.messagebox, "showerror") as error:
+                        self.assertFalse(app._show_paste_preview_and_apply(
+                            parsed_result=ParseResult(blocks=[block]), start_box_index=0,
+                            _force_ordinary=True, confirm=False))
+                    error.assert_called_once()
+                    self.assertEqual(app.current_doc.to_v2_text(), before)
+
+    def test_import_rejects_cross_kind_before_apply(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "bundle.unity3d"
+            path.write_bytes(b"x")
+            app = self._make_app(Path(td))
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            app._show_paste_preview_and_apply = Mock()
+            for active, incoming in (("story", "lipsync_others"), ("story", "movie_subtitle"),
+                                     ("lipsync_others", "story"), ("movie_subtitle", "story")):
+                with self.subTest(active=active, incoming=incoming), \
+                     patch.object(app, "_is_lipsync_doc", return_value=active == "lipsync_others"), \
+                     patch.object(bundle_import, "extract_bundle_import_payload",
+                                  return_value=SimpleNamespace(bundle_kind=incoming)), \
+                     patch.object(misora, "extract_bundle_import_payload",
+                                  return_value=SimpleNamespace(bundle_kind=incoming)), \
+                     patch.object(misora.messagebox, "showerror") as error:
+                    app.subtitle_session = object() if active == "movie_subtitle" else None
+                    self.assertFalse(app.on_import_from_unity3d(path, confirm=False))
+                    self.assertEqual(error.call_args.args[0], "Bundle Type Mismatch")
+                    app._show_paste_preview_and_apply.assert_not_called()
+
+    def test_bundle_import_projection_preserves_literal_headers_and_segments(self):
+        doc = SimpleNamespace(
+            supports_speaker_edit=True, has_metadata=lambda: False,
+            boxes=[SimpleNamespace(speaker="#Lead", kind="dialogue", clean_text="  @@hello\nbody",
+                                   segs=[SimpleNamespace(text="  @@hello"), SimpleNamespace(text="body")]),
+                   SimpleNamespace(speaker="!Title", kind="dialogue", clean_text="Title", segs=[])],
+        )
+        parsed = build_parse_result_from_document(doc)
+        self.assertEqual([b.speaker for b in parsed.blocks], ["#Lead", "!Title"])
+        self.assertEqual(parsed.blocks[0].text, "  @@hello\nbody")
+        self.assertEqual(parsed.blocks[0].seg_texts, ("  @@hello", "body"))
+        no_speaker = SimpleNamespace(supports_speaker_edit=False, boxes=[doc.boxes[0]], has_metadata=lambda: False)
+        self.assertIsNone(build_parse_result_from_document(no_speaker).blocks[0].seg_texts)
+
+    def test_bundle_import_disposes_env_for_each_kind_on_success_and_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "bundle.unity3d"; path.write_bytes(b"x")
+            doc = SimpleNamespace(boxes=[], supports_speaker_edit=True, has_metadata=lambda: False)
+            class Loaded:
+                asset_name = "movie"
+                doc = SimpleNamespace(rows=[])
+                def __enter__(self): return self
+                def __exit__(self, *_args): return False
+            for fail in (False, True):
+                for kind in ("story", "lipsync_others"):
+                    env = object()
+                    loader = Mock(return_value=(doc, env, None, "asset", None) if kind == "lipsync_others"
+                                                else (doc, env, None, "asset"))
+                    story = Mock(side_effect=NoTextAssetBundleError("no story")) if kind == "lipsync_others" else loader
+                    lip = loader if kind == "lipsync_others" else Mock(side_effect=AssertionError("unexpected"))
+                    with patch.object(bundle_import, "load_bundle_story", story), \
+                         patch.object(bundle_import, "load_bundle_lipsync_with_fingerprint", lip), \
+                         patch.object(bundle_import, "dispose_unity_env") as dispose, \
+                         patch.object(bundle_import, "build_parse_result_from_document", side_effect=RuntimeError("bad") if fail else None):
+                        if not fail:
+                            bundle_import.build_parse_result_from_document.side_effect = lambda *_a, **_k: bundle_import.ParseResult([], bundle_import.MetadataBlock(), False, "unity3d", [])
+                        if fail:
+                            with self.assertRaises(RuntimeError): bundle_import.extract_bundle_import_payload(path)
+                        else:
+                            bundle_import.extract_bundle_import_payload(path)
+                        dispose.assert_called_once_with(env)
+            for fail in (False, True):
+                with patch.object(bundle_import, "load_bundle_story", side_effect=NoTextAssetBundleError("no story")), \
+                     patch.object(bundle_import, "load_bundle_lipsync_with_fingerprint", side_effect=MonoBehaviourNotFoundError("no lip")), \
+                     patch.object(bundle_import, "opened_subtitle", return_value=Loaded()):
+                    if fail:
+                        with patch.object(bundle_import, "opened_subtitle", side_effect=RuntimeError("bad")), self.assertRaises(RuntimeError):
+                            bundle_import.extract_bundle_import_payload(path)
+                    else:
+                        self.assertEqual(bundle_import.extract_bundle_import_payload(path).bundle_kind, "movie_subtitle")
 
     def test_08_redirected_resources_resolution_layouts_priority_and_validation(self):
         with tempfile.TemporaryDirectory(prefix="misora_inject_layouts_") as td:

@@ -52,6 +52,129 @@ def safe_grab_release(dialog: Optional[tk.Toplevel]) -> None:
             pass
 
 
+def ask_workspace_bundle_drop_action(
+    parent: Any,
+    bundle_path: Path,
+    active_file_path: Path,
+    *,
+    active_kind_label: str = "ADV Story",
+) -> str:
+    """Prompt when a single .unity3d/.asset is dropped onto the editor workspace (WISH-06).
+
+    Returns one of: 'replace' | 'open' | 'cancel'.
+    """
+    dlg = tk.Toplevel(parent)
+    dlg.title("Bundle Dropped onto Editor Workspace")
+    dlg.geometry("560x285")
+    dlg.minsize(480, 250)
+    dlg.resizable(False, False)
+    dlg.transient(parent)
+    try:
+        apply_window_icon(dlg)
+    except Exception:
+        pass
+
+    t = dict(getattr(parent, "theme", None) or THEME)
+    dlg.configure(bg=t["bg_panel"])
+    fg_panel = best_contrast_fg(t["bg_panel"], t.get("fg_text", "#111111"), "#ffffff")
+    fg_muted = _wcag_muted_fg(t.get("fg_muted", "#666666"), t["bg_panel"], fg_panel)
+    choice: List[str] = ["cancel"]
+
+    def _finish(val: str) -> None:
+        choice[0] = val
+        safe_grab_release(dlg)
+        try:
+            if dlg.winfo_exists():
+                dlg.destroy()
+        except Exception:
+            pass
+
+    same_file = False
+    try:
+        same_file = bundle_path.resolve() == active_file_path.resolve()
+    except OSError:
+        same_file = str(bundle_path) == str(active_file_path)
+
+    # Bottom action bar packed FIRST for 125% Windows DPI safety.
+    footer = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=12)
+    footer.pack(side="bottom", fill="x")
+    ttk.Separator(dlg, orient="horizontal").pack(side="bottom", fill="x")
+
+    ttk.Button(footer, text="Cancel", style="TButton", command=lambda: _finish("cancel")).pack(side="left")
+    ttk.Button(
+        footer,
+        text="Replace All Blocks in Active File",
+        style="Pink.TButton",
+        command=lambda: _finish("replace"),
+    ).pack(side="right", padx=(8, 0))
+    ttk.Button(
+        footer,
+        text="Open / Add File to Project",
+        style="TButton",
+        command=lambda: _finish("open"),
+    ).pack(side="right")
+
+    body = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=14)
+    body.pack(side="top", fill="both", expand=True)
+
+    tk.Label(
+        body,
+        text=f"Dropped: {bundle_path.name}",
+        bg=t["bg_panel"],
+        fg=t.get("misora_pink", fg_panel),
+        font=("Segoe UI", 11, "bold"),
+        anchor="w",
+        wraplength=520,
+    ).pack(fill="x")
+
+    tk.Label(
+        body,
+        text=(
+            f"Active file ({active_kind_label}): {active_file_path.name}\n\n"
+            "Choose whether to replace all dialogue blocks/rows/cues in the currently open file "
+            "(shows a preview, skips locked boxes, and supports 1-step Undo) or open this bundle as "
+            "a separate file in Opened Files."
+        ),
+        bg=t["bg_panel"],
+        fg=fg_panel,
+        font=("Segoe UI", 9),
+        anchor="w",
+        justify="left",
+        wraplength=520,
+    ).pack(fill="x", pady=(8, 6))
+
+    if same_file:
+        tk.Label(
+            body,
+            text=(
+                "Note: This matches the currently open file — replacing will re-import text "
+                "from disk into your current session with 1-step Undo."
+            ),
+            bg=t["bg_panel"],
+            fg=fg_muted,
+            font=("Segoe UI", 8, "italic"),
+            anchor="w",
+            justify="left",
+            wraplength=520,
+        ).pack(fill="x", pady=(2, 0))
+
+    dlg.protocol("WM_DELETE_WINDOW", lambda: _finish("cancel"))
+    dlg.bind("<Escape>", lambda _e=None: _finish("cancel"))
+    try:
+        dlg.update_idletasks()
+        px = int(parent.winfo_rootx()) + (int(parent.winfo_width()) - int(dlg.winfo_width())) // 2
+        py = int(parent.winfo_rooty()) + (int(parent.winfo_height()) - int(dlg.winfo_height())) // 2
+        dlg.geometry(f"+{max(0, px)}+{max(0, py)}")
+    except Exception:
+        pass
+    try:
+        dlg.grab_set()
+    except Exception:
+        pass
+    parent.wait_window(dlg)
+    return choice[0]
+
+
 
 
 class ProjectDiffDialog(tk.Toplevel):
@@ -461,20 +584,22 @@ class ScriptPastePreviewDialog(tk.Toplevel):
 
         total_doc_boxes = len(self.app.current_doc.boxes) if self.app.current_doc else 0
         blocks = self.result.blocks
+        supports_speaker_edit = bool(getattr(self.app.current_doc, "supports_speaker_edit", True))
         if self.result.is_sparse:
             self.count = len(blocks)
-            has_speakers = any(
+            has_speakers = supports_speaker_edit and any(
                 bool(b.speaker.strip())
-                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
+                or (self.result.format in ("csif", "unity3d") and b.is_narration and bool(b.raw_header))
                 for b in blocks
             )
         else:
             self.count = min(len(blocks), max(0, total_doc_boxes - start_idx))
-            has_speakers = any(
+            has_speakers = supports_speaker_edit and any(
                 bool(b.speaker.strip())
-                or (self.result.format == "csif" and b.is_narration and bool(b.raw_header))
+                or (self.result.format in ("csif", "unity3d") and b.is_narration and bool(b.raw_header))
                 for b in blocks[:self.count]
             )
+        self._supports_speaker_edit = supports_speaker_edit
         has_meta = not self.result.metadata.is_empty()
 
         self.var_apply_speakers = tk.BooleanVar(master=self, value=has_speakers)
@@ -528,6 +653,21 @@ class ScriptPastePreviewDialog(tk.Toplevel):
             if len(blocks) > self.count:
                 excess = len(blocks) - self.count
                 info_lines.append(f"⚠ Notice: {excess} excess block(s) will be skipped as they exceed total boxes.")
+            elif len(blocks) < (total_doc_boxes - self.start_idx):
+                remaining = (total_doc_boxes - self.start_idx) - len(blocks)
+                info_lines.append(
+                    f"ℹ Note: Source has {len(blocks)} block(s) vs {total_doc_boxes - self.start_idx} target box(es) — {remaining} remaining box(es) will stay unchanged."
+                )
+        lock_fn = getattr(self.app, "is_box_locked", None)
+        if callable(lock_fn):
+            target_indices = (
+                [b.index - 1 for b in blocks if b.index is not None and 0 <= (b.index - 1) < total_doc_boxes]
+                if self.result.is_sparse
+                else [self.start_idx + k for k in range(self.count)]
+            )
+            locked_count = sum(1 for bi in target_indices if lock_fn(bi))
+            if locked_count > 0:
+                info_lines.append(f"🔒 {locked_count} locked box(es) will be skipped.")
         if has_meta:
             m = self.result.metadata
             m_parts = []
@@ -558,6 +698,8 @@ class ScriptPastePreviewDialog(tk.Toplevel):
             variable=self.var_apply_speakers,
             command=self._populate_tree,
         )
+        if not getattr(self, "_supports_speaker_edit", True):
+            cb_speakers.configure(state="disabled")
         cb_speakers.pack(side="left", padx=(0, 16))
 
         if has_meta:
@@ -675,8 +817,13 @@ class ScriptPastePreviewDialog(tk.Toplevel):
                     new_txt = " ↵ ".join(w_txt.splitlines())[:80]
                 else:
                     new_txt = " ".join(new_blk.text.splitlines())[:80]
-                self.tree.insert("", "end", values=(f"Box {new_blk.index}", cur_spk, new_spk, cur_txt, new_txt))
+                lock_fn = getattr(self.app, "is_box_locked", None)
+                box_label = f"Box {new_blk.index}"
+                if callable(lock_fn) and lock_fn(b_idx):
+                    box_label = f"{box_label} [LOCKED]"
+                self.tree.insert("", "end", values=(box_label, cur_spk, new_spk, cur_txt, new_txt))
         else:
+            lock_fn = getattr(self.app, "is_box_locked", None)
             for k in range(self.count):
                 b_idx = self.start_idx + k
                 old_box = self.app.current_doc.boxes[b_idx]
@@ -695,7 +842,10 @@ class ScriptPastePreviewDialog(tk.Toplevel):
                 else:
                     new_txt = " ".join(new_blk.text.splitlines())[:80]
 
-                self.tree.insert("", "end", values=(f"Box {b_idx + 1}", cur_spk, new_spk, cur_txt, new_txt))
+                box_label = f"Box {b_idx + 1}"
+                if callable(lock_fn) and lock_fn(b_idx):
+                    box_label = f"{box_label} [LOCKED]"
+                self.tree.insert("", "end", values=(box_label, cur_spk, new_spk, cur_txt, new_txt))
 
     def on_apply(self) -> None:
         self.apply_speakers = self.var_apply_speakers.get()

@@ -651,6 +651,34 @@ class SubtitleWorkspaceController:
         text = _scroll_text(win, height=26, width=84)
         _readonly(text, json.dumps(doc.to_typetree(), ensure_ascii=False, indent=2, default=str))
 
+    def import_cues(self, source_path, cues, notes=None):
+        if not self.flush_pending_edits():
+            return False
+        self.dismiss_tip()
+        s = self.session
+        if s is None:
+            return False
+        try:
+            path = Path(source_path)
+            note_list = list(notes or [])
+            before = s.doc.canonical_checkpoint_digest(), s.locked.copy(), s.timing_unlocked
+            mode = self.preview(path, cues, note_list)
+            if mode is None:
+                return False
+            if (s is not self.session or s is not self.app.subtitle_session or not self.flush_pending_edits()
+                    or before != (s.doc.canonical_checkpoint_digest(), s.locked, s.timing_unlocked)):
+                raise ValueError("The target changed during preview. Open the script again.")
+            draft = s.stage_import(cues, full=mode == "track")
+            index = s.index if len(cues) == len(s.doc.rows) else 0
+            if self.publish(draft, index, "Import subtitles"):
+                self.app.set_status(f"Imported {path.name}   ·   Ctrl+Z to undo   ·   Save bundle to repack")
+                return True
+            self.app.set_status("No subtitle changes.")
+            return False
+        except Exception as exc:
+            messagebox.showerror("Could not import subtitles", str(exc), parent=self.app)
+            return False
+
     def import_script(self, file_path=None):
         if not self.flush_pending_edits():
             return
@@ -665,21 +693,10 @@ class SubtitleWorkspaceController:
         try:
             path = Path(chosen)
             cues, notes = read_script(path, s.doc)
-            before = s.doc.canonical_checkpoint_digest(), s.locked.copy(), s.timing_unlocked
-            mode = self.preview(path, cues, notes)
-            if mode is None:
-                return
-            if (s is not self.session or s is not self.app.subtitle_session or not self.flush_pending_edits()
-                    or before != (s.doc.canonical_checkpoint_digest(), s.locked, s.timing_unlocked)):
-                raise ValueError("The target changed during preview. Open the script again.")
-            draft = s.stage_import(cues, full=mode == "track")
-            index = s.index if len(cues) == len(s.doc.rows) else 0
-            if self.publish(draft, index, "Import subtitles"):
-                self.app.set_status(f"Imported {path.name}   ·   Ctrl+Z to undo   ·   Save bundle to repack")
-            else:
-                self.app.set_status("No subtitle changes.")
         except Exception as exc:
             messagebox.showerror("Could not import subtitles", str(exc), parent=self.app)
+            return
+        self.import_cues(path, cues, notes)
 
     def preview(self, path, cues, notes):
         s = self.session

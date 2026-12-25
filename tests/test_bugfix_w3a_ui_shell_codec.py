@@ -12,6 +12,10 @@ from types import SimpleNamespace
 from unittest import mock
 
 from core.script_codec import parse, sniff_format
+from core.setup_wizard import (
+    should_run_first_run_wizard, validate_game_folder, validate_cdn_folder,
+    validate_glossary_v4_folder, discover_initial_paths,
+)
 from ui.mixins import chrome, shell_integration
 from ui.mixins.chrome import ChromeMixin
 from ui.dialogs.options_modal import OptionsSettingsModal
@@ -34,6 +38,65 @@ class FakeVar:
 
 
 class TestBugfixW3A(unittest.TestCase):
+    def test_setup_wizard_gating_matrix_and_path_validation(self):
+        self.assertTrue(should_run_first_run_wizard(None, config_existed=False))
+        self.assertTrue(should_run_first_run_wizard({}, config_existed=True))
+        self.assertFalse(should_run_first_run_wizard({"setup_wizard_completed": True}, config_existed=True))
+        for key in ("project_folder", "bepinex_project_folder", "inject_destination_dir"):
+            self.assertFalse(should_run_first_run_wizard({key: "configured"}, config_existed=True), key)
+        for config in (
+            {"story_workflow": {"cdn_root": "configured"}},
+            {"glossary": {"glossary_dir": "configured"}},
+        ):
+            self.assertFalse(should_run_first_run_wizard(config, config_existed=True))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self.assertTrue(validate_game_folder(None).ok)
+            self.assertTrue(validate_cdn_folder("").ok)
+            self.assertFalse(validate_game_folder("relative/path").ok)
+            self.assertFalse(validate_cdn_folder(str(root / "missing")).ok)
+            (root / "a").mkdir()
+            self.assertTrue(validate_cdn_folder(root).ok)
+            empty = root / "empty"
+            empty.mkdir()
+            self.assertIn("no CDN manifests", validate_cdn_folder(empty).status)
+            from tests.test_glossary_desktop_preferences import DesktopGlossaryTests
+            fixture = DesktopGlossaryTests()
+            fixture.setUp()
+            self.addCleanup(fixture.temp.cleanup)
+            glossary = fixture.root
+            self.assertTrue(validate_glossary_v4_folder(glossary).ok)
+            self.assertFalse(validate_glossary_v4_folder(empty).ok)
+            found = discover_initial_paths(root, {"story_workflow": {"cdn_root": str(root)}})
+            self.assertEqual(found.cdn_folder, root)
+
+    def test_workspace_drop_delegation_falls_back_and_is_single_file_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            one, two = root / "one.unity3d", root / "two.unity3d"
+            one.write_bytes(b"bundle")
+            two.write_bytes(b"bundle")
+            def app_for(paths, handled):
+                app = SimpleNamespace(
+                    _dnd_in_progress=True, logger=mock.Mock(), subtitle_session=None,
+                    grab_current=lambda: None, _check_batch_safety=lambda _p: True,
+                    _handle_workspace_unity3d_drop=mock.Mock(return_value=handled),
+                    open_file=mock.Mock(), open_files_dialog=mock.Mock(),
+                    _on_search_folder_selected=mock.Mock(),
+                    set_status=mock.Mock(),
+                    lbl_status=mock.Mock(), dnd_filter_binary=False,
+                )
+                ShellIntegrationMixin._handle_dropped_paths(app, paths)
+                return app
+            fallback = app_for([one], False)
+            self.assertEqual(fallback._handle_workspace_unity3d_drop.call_count, 1)
+            self.assertTrue(fallback.open_file.called or fallback.open_files_dialog.called)
+            delegated = app_for([one], True)
+            delegated.open_file.assert_not_called()
+            multi = app_for([one, two], True)
+            multi._handle_workspace_unity3d_drop.assert_not_called()
+
     def test_redirected_resources_opener_uses_configured_override(self):
         with tempfile.TemporaryDirectory() as folder:
             project = Path(folder) / "Game"

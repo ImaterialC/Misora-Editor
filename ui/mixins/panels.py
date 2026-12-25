@@ -256,6 +256,12 @@ class PanelsMixin:
 
         self.txt_opened_files.bind("<Button-1>", self._on_opened_files_click)
         self.txt_opened_files.bind("<Button-3>", self._on_opened_files_right_click)
+        self.txt_opened_files.bind("<Up>", lambda _e: self._on_opened_files_step(-1))
+        self.txt_opened_files.bind("<Down>", lambda _e: self._on_opened_files_step(1))
+        self.txt_opened_files.bind("<Home>", lambda _e: self._on_opened_files_step(-10**9))
+        self.txt_opened_files.bind("<End>", lambda _e: self._on_opened_files_step(10**9))
+        self.txt_opened_files.bind("<Return>", self._on_opened_files_activate)
+        self.txt_opened_files.bind("<KP_Enter>", self._on_opened_files_activate)
 
         # Show initial dock tab
         self._switch_dock_tab(self._left_dock_tab)

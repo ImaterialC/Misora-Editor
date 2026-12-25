@@ -84,6 +84,7 @@ class DialogueBlock:
     is_narration: bool = False
     index: Optional[int] = None  # 1-based index for sparse addressing (@@#N|Speaker)
     raw_header: str = ""
+    seg_texts: Optional[Tuple[str, ...]] = None
 
 
 @dataclass
@@ -546,7 +547,12 @@ def apply_to_document(
                 else:
                     sp = old_box.speaker
 
-                doc.inject_box(curr_idx, new_speaker=sp, new_text=b.text)
+                explicit_segs = (
+                    list(b.seg_texts)
+                    if b.seg_texts is not None and len(b.seg_texts) == len(old_box.segs) > 1
+                    else None
+                )
+                doc.inject_box(curr_idx, new_speaker=sp, new_text=b.text, seg_texts=explicit_segs)
                 applied_count += 1
 
             return applied_count
@@ -581,7 +587,12 @@ def apply_to_document(
                         if (apply_speakers and supports_speaker)
                         else old_box.speaker
                     )
-                    doc.inject_box(curr_idx, new_speaker=sp, new_text=b.text)
+                    explicit_segs = (
+                        list(b.seg_texts)
+                        if b.seg_texts is not None and len(b.seg_texts) == len(old_box.segs) > 1
+                        else None
+                    )
+                    doc.inject_box(curr_idx, new_speaker=sp, new_text=b.text, seg_texts=explicit_segs)
                     curr_idx += 1
                     applied_count += 1
                 elif overflow == "create":

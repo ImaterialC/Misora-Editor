@@ -46,7 +46,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tkinter import colorchooser, filedialog, font as tkfont, messagebox, ttk
-from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple, Union
 
 try:
     from PIL import Image, ImageGrab, ImageTk
@@ -174,7 +174,14 @@ try:
         resolve_redirected_resources_dir,
         validate_inject_destination_dir,
     )
+    from misora.core.bundle_import import bundle_kind_label, extract_bundle_import_payload
+    from misora.core.setup_wizard import (
+        SetupWizardResult,
+        should_run_first_run_wizard,
+        validate_cdn_folder,
+    )
     from misora.core.story_files import StoryError as _StoryPathError, assert_no_reparse_in_path as _assert_no_reparse_in_path
+    from misora.core.story_workflow import normalize_workflow_config
     from misora.core.mtl_engine import _call_with_supported_kwargs
     from misora.core.mecab import MecabConfig, MecabRuntime
     from misora.core.subtitle_session import SubtitleSession
@@ -271,7 +278,14 @@ except ImportError:
         resolve_redirected_resources_dir,
         validate_inject_destination_dir,
     )
+    from core.bundle_import import bundle_kind_label, extract_bundle_import_payload
+    from core.setup_wizard import (
+        SetupWizardResult,
+        should_run_first_run_wizard,
+        validate_cdn_folder,
+    )
     from core.story_files import StoryError as _StoryPathError, assert_no_reparse_in_path as _assert_no_reparse_in_path
+    from core.story_workflow import normalize_workflow_config
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.win_clipboard import win32_clipboard_get, win32_clipboard_set
     from core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
@@ -284,6 +298,7 @@ except ImportError:
 
 from ui.dialogs.common import (
     safe_grab_release,
+    ask_workspace_bundle_drop_action,
     ProjectDiffDialog,
     SupportMeDialog,
     ScriptPastePreviewDialog,
@@ -296,6 +311,7 @@ from ui.dialogs.common import (
     SUPPORT_CAPTION_EN,
     SUPPORT_CAPTION_ID,
 )
+from ui.dialogs.setup_wizard import FirstRunSetupWizard
 
 from ui.dialogs.mtl import (
     MTLSettingsDialog,
@@ -560,11 +576,22 @@ def restore_stable_locks(
 class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, ShellIntegrationMixin, MtlDrawerMixin, SearchReplaceMixin, tk.Tk):
     """Main Application Window for Misora: Story Editor."""
 
-    def __init__(self, initial_path: Optional[str] = None, show_splash: bool = True, _progress_callback=None, restore_session: bool = True):
+    def __init__(
+        self,
+        initial_path: Optional[str] = None,
+        show_splash: bool = True,
+        _progress_callback=None,
+        restore_session: bool = True,
+        allow_first_run_wizard: bool = False,
+    ):
         super().__init__()
         self._startup_init_complete: bool = False
         self._caller_withdrew: bool = False
         self._splash: Optional[MisoraSplashScreen] = None
+        self._allow_first_run_wizard: bool = bool(allow_first_run_wizard)
+        self._setup_wizard_completed: bool = False
+        self._first_run_wizard_needed: bool = False
+        self._loaded_raw_config: Dict[str, Any] = {}
 
         self.title("Misora: Story Editor")
         self.geometry("1280x820")
@@ -1045,6 +1072,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 ):
                     self.deiconify()
                 self._clamp_window_to_work_area()
+                if (
+                    getattr(self, "_allow_first_run_wizard", False)
+                    and getattr(self, "_first_run_wizard_needed", False)
+                    and self.winfo_exists()
+                    and not getattr(self, "_destroyed", False)
+                ):
+                    self.after(50, self._maybe_open_first_run_wizard)
 
         self.after_idle(_deferred_restore)
 
@@ -1687,10 +1721,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             "theme": merged_theme,
             "debug": merged_debug,
         }
-        if CONFIG_PATH.is_file():
+        config_existed = CONFIG_PATH.is_file()
+        loaded_raw: Dict[str, Any] = {}
+        if config_existed:
             try:
                 raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
+                    loaded_raw = raw
+                    self._setup_wizard_completed = raw.get("setup_wizard_completed") is True
                     if isinstance(raw.get("dialogue_font_family"), str) and raw["dialogue_font_family"].strip():
                         raw_fam = raw["dialogue_font_family"].strip()
                         if hasattr(self, "font_manager"):
@@ -1853,6 +1891,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self.logger.info("UI / Theme / Config", f"Preserved corrupt config as {bak_path}")
                 except Exception as bak_err:
                     self.logger.error("UI / Theme / Config", f"Failed to preserve corrupt config: {bak_err}")
+        self._loaded_raw_config = dict(loaded_raw)
+        self._first_run_wizard_needed = should_run_first_run_wizard(
+            loaded_raw, config_existed=config_existed
+        )
         return prefs
 
     @staticmethod
@@ -1975,6 +2017,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         mtl_config_override: Optional[MTLConfig] = None,
         mecab_config_override: Optional[MecabConfig] = None,
         glossary_config_override: Optional[GlossaryConfig] = None,
+        story_workflow_updates: Optional[Mapping[str, Any]] = None,
     ) -> bool:
         """Atomically persist current font, theme, path & MTL preferences to misora_config.json."""
         tmp_path: Optional[Path] = None
@@ -1983,13 +2026,24 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.prefs["debug"] = dbg_snapshot
 
             # The CLI owns this section and may have saved settings since the editor opened.
-            workflow = getattr(self, "_story_workflow_config", {})
+            workflow = dict(getattr(self, "_story_workflow_config", {}) or {})
             if CONFIG_PATH.is_file():
-                current = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
-                if isinstance(current, dict) and isinstance(current.get("story_workflow"), dict):
-                    workflow = current["story_workflow"]
+                try:
+                    current = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
+                    if isinstance(current, dict) and isinstance(current.get("story_workflow"), dict):
+                        workflow = dict(current["story_workflow"])
+                except (OSError, UnicodeError, json.JSONDecodeError):
+                    pass
+            if story_workflow_updates is not None:
+                workflow = normalize_workflow_config(workflow)
+                for wf_key, wf_val in story_workflow_updates.items():
+                    if wf_val is None or not str(wf_val).strip():
+                        workflow.pop(wf_key, None)
+                    else:
+                        workflow[wf_key] = str(wf_val).strip()
             payload = {
                 "config_version": 4,
+                "setup_wizard_completed": bool(getattr(self, "_setup_wizard_completed", False)),
                 "dialogue_font_family": str(self.prefs["dialogue_font_family"]),
                 "dialogue_font_size": int(self.prefs["dialogue_font_size"]),
                 "raw_font_size": int(self.prefs["raw_font_size"]),
@@ -2078,6 +2132,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._cleanup_config_tmp_file(tmp_path)
             tmp_path.write_text(encoded_payload, encoding="utf-8")
             os.replace(tmp_path, CONFIG_PATH)
+            self._story_workflow_config = dict(workflow)
             if not silent:
                 self.logger.debug("UI / Theme / Config", f"Saved config to {CONFIG_PATH}")
             return True
@@ -2102,6 +2157,145 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         finally:
             if tmp_path is not None:
                 self._cleanup_config_tmp_file(tmp_path)
+
+    # -------------------------------------------------------------------------
+    # First-Run Setup Wizard & Unified CDN Folder (WISH-04)
+    # -------------------------------------------------------------------------
+    def get_cdn_folder(self) -> Optional[Path]:
+        """Return story_workflow.cdn_root, reading fresh disk config when available."""
+        workflow = getattr(self, "_story_workflow_config", None)
+        raw_cdn = workflow.get("cdn_root") if isinstance(workflow, dict) else ""
+        if CONFIG_PATH.is_file():
+            try:
+                disk = json.loads(CONFIG_PATH.read_text(encoding="utf-8-sig"))
+                if isinstance(disk, dict) and isinstance(disk.get("story_workflow"), dict):
+                    self._story_workflow_config = dict(disk["story_workflow"])
+                    raw_cdn = disk["story_workflow"].get("cdn_root", "")
+            except (OSError, UnicodeError, json.JSONDecodeError):
+                pass
+        if isinstance(raw_cdn, str) and raw_cdn.strip():
+            return Path(raw_cdn.strip())
+        return None
+
+    def set_cdn_folder(self, folder: Optional[Union[str, Path]]) -> Tuple[bool, str]:
+        """Validate and atomically merge story_workflow.cdn_root into misora_config.json."""
+        res = validate_cdn_folder(folder)
+        if not res.ok:
+            return False, res.error
+        val = str(res.path) if res.path is not None else None
+        ok = self._save_user_prefs(silent=True, story_workflow_updates={"cdn_root": val})
+        if not ok:
+            return False, "Failed to save CDN folder to misora_config.json."
+        return True, res.status or "CDN folder cleared."
+
+    def _maybe_open_first_run_wizard(self) -> bool:
+        """Open the First-Run Setup Wizard safely once startup reveal finishes."""
+        if (
+            not getattr(self, "_allow_first_run_wizard", False)
+            or not getattr(self, "_first_run_wizard_needed", False)
+            or getattr(self, "_destroyed", False)
+            or getattr(self, "_caller_withdrew", False)
+            or getattr(self, "_test_bypass_dialogs", False)
+        ):
+            return False
+        if not self.winfo_exists():
+            return False
+        try:
+            if self.grab_current() is not None:
+                return False
+        except Exception:
+            pass
+        self._first_run_wizard_needed = False
+        self.on_open_setup_wizard(first_run=True, from_options=False)
+        return True
+
+    def on_open_setup_wizard(
+        self,
+        *,
+        first_run: bool = False,
+        from_options: bool = False,
+    ) -> Optional[SetupWizardResult]:
+        """Display the 2-step Setup Wizard and apply the returned SetupWizardResult."""
+        if getattr(self, "_destroyed", False) or not self.winfo_exists():
+            return None
+        raw_cfg = dict(getattr(self, "_loaded_raw_config", {}) or {})
+        if first_run:
+            raw_game = raw_cfg.get("project_folder") or raw_cfg.get("bepinex_project_folder")
+            init_game = Path(raw_game) if isinstance(raw_game, str) and raw_game.strip() else None
+        else:
+            init_game = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        init_cdn = self.get_cdn_folder()
+        gloss_cfg = self._get_glossary_config()
+
+        dlg = FirstRunSetupWizard(
+            self,
+            initial_game_folder=init_game,
+            initial_cdn_folder=init_cdn,
+            initial_glossary_dir=gloss_cfg.glossary_dir,
+            initial_glossary_enabled=gloss_cfg.enabled,
+            repo_root=SCRIPT_DIR,
+            raw_config=raw_cfg,
+            first_run=first_run,
+        )
+        self.wait_window(dlg)
+        res = getattr(dlg, "result", None)
+        self._apply_setup_wizard_result(res, from_options=from_options)
+        return res
+
+    def _apply_setup_wizard_result(
+        self,
+        res: Optional[SetupWizardResult],
+        *,
+        from_options: bool = False,
+    ) -> bool:
+        """Persist core folder selections returned by FirstRunSetupWizard."""
+        self._setup_wizard_completed = True
+        self._first_run_wizard_needed = False
+        if res is None or res.action == "skip":
+            self._save_user_prefs(silent=True)
+            return False
+
+        if res.game_folder is not None:
+            self._set_project_folder(res.game_folder)
+        else:
+            self.project_folder = None
+            self.bepinex_project_folder = None
+            self.xuat_search_roots = []
+            if getattr(self, "_ui_ready", False) and hasattr(self, "_refresh_xuat_index_async"):
+                self._refresh_xuat_index_async(show_progress=False)
+
+        gloss_dir = str(res.glossary_dir or "").strip()
+        gloss_cand = GlossaryConfig(
+            enabled=bool(res.glossary_enabled and gloss_dir),
+            glossary_dir=gloss_dir,
+        )
+        if gloss_cand != self._get_glossary_config():
+            self._commit_glossary_config(gloss_cand, parent=self)
+
+        cdn_val = str(res.cdn_folder) if res.cdn_folder is not None else None
+        ok = self._save_user_prefs(
+            silent=True,
+            story_workflow_updates={"cdn_root": cdn_val},
+        )
+        self._loaded_raw_config["setup_wizard_completed"] = True
+        self._loaded_raw_config["project_folder"] = str(res.game_folder) if res.game_folder else ""
+
+        modal = getattr(self, "_options_modal", None)
+        if modal is not None and getattr(modal, "window", None) is not None:
+            try:
+                if modal.window.winfo_exists():
+                    for sync_name in ("_sync_cdn_folder_row", "_sync_inject_dest_row", "refresh_glossary_status"):
+                        fn = getattr(modal, sync_name, None)
+                        if callable(fn):
+                            fn()
+            except Exception:
+                pass
+
+        if ok and hasattr(self, "show_toast"):
+            self.show_toast("Setup complete — core folders saved.")
+        if res.action == "more_settings" and not from_options and hasattr(self, "_open_options_dialog"):
+            self._open_options_dialog("appearance")
+        return ok
 
     def _detect_active_preset_name(self) -> str:
         """Return matching preset name if current theme equals a preset, else 'Custom'."""
@@ -13374,10 +13568,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         count = len(self.open_documents)
         self.lbl_files_title.config(text=f"Opened Files ({count})")
 
+        active_line: Optional[int] = None
+        cur_key = self._norm_meta_path_key(self.current_file_path) if self.current_file_path else ""
         for idx, (fpath, info) in enumerate(self.open_documents.items(), start=1):
             line_no = idx
             self._opened_files_line_map[line_no] = fpath
-            is_active = (fpath == self.current_file_path)
+            is_active = bool(cur_key and self._norm_meta_path_key(fpath) == cur_key)
+            if is_active:
+                active_line = line_no
             is_dirty = bool(info.get("dirty", False))
 
             prefix = "● " if is_active else "  "
@@ -13396,9 +13594,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.txt_opened_files.insert(tk.END, "  [×]\n", ("file_close",))
 
         self.txt_opened_files.config(state="disabled")
+        if active_line is not None:
+            try:
+                self.txt_opened_files.see(f"{active_line}.0")
+            except tk.TclError:
+                pass
 
     def _on_opened_files_click(self, event: tk.Event) -> str:
         """Clicking an opened file switches to it; clicking [×] closes it."""
+        try:
+            self.txt_opened_files.focus_set()
+        except tk.TclError:
+            pass
         idx_str = self.txt_opened_files.index(f"@{event.x},{event.y}")
         line_no = int(idx_str.split(".")[0])
         col_no = int(idx_str.split(".")[1])
@@ -13412,6 +13619,66 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         else:
             if fpath != self.current_file_path:
                 self.open_file(fpath)
+        return "break"
+
+    def _on_opened_files_step(self, delta: int) -> str:
+        """Navigate opened files via Up/Down/Home/End while keeping focus on the list (WISH-05)."""
+        line_map = getattr(self, "_opened_files_line_map", None) or {}
+        entries = sorted(line_map.items(), key=lambda kv: kv[0])
+        if not entries and getattr(self, "open_documents", None):
+            entries = list(enumerate(self.open_documents.keys(), start=1))
+        if not entries:
+            return "break"
+
+        cur_key = self._norm_meta_path_key(self.current_file_path) if self.current_file_path else ""
+        cur_idx: Optional[int] = None
+        if cur_key:
+            for idx, (_line_no, fpath) in enumerate(entries):
+                if self._norm_meta_path_key(fpath) == cur_key:
+                    cur_idx = idx
+                    break
+
+        if cur_idx is None:
+            target_idx = len(entries) - 1 if delta < 0 else 0
+        else:
+            target_idx = max(0, min(len(entries) - 1, cur_idx + delta))
+
+        target_line, target_path = entries[target_idx]
+        if self._norm_meta_path_key(target_path) != cur_key:
+            self.open_file(target_path)
+
+        if hasattr(self, "txt_opened_files") and self.txt_opened_files.winfo_exists():
+            refreshed = getattr(self, "_opened_files_line_map", {}) or {}
+            tgt_key = self._norm_meta_path_key(target_path)
+            scroll_line = next(
+                (ln for ln, fp in refreshed.items() if self._norm_meta_path_key(fp) == tgt_key),
+                target_line,
+            )
+            try:
+                self.txt_opened_files.see(f"{scroll_line}.0")
+                self.txt_opened_files.focus_set()
+            except tk.TclError:
+                pass
+        return "break"
+
+    def _on_opened_files_activate(self, _event: Optional[tk.Event] = None) -> str:
+        """Transfer keyboard focus from Opened Files into the active editor widget (WISH-05)."""
+        target = None
+        if vars(self).get("subtitle_session"):
+            sub_ws = vars(self).get("_subtitle_workspace")
+            target = getattr(sub_ws, "text", None) if sub_ws is not None else None
+        elif getattr(self, "is_box0_active", False):
+            target = getattr(self, "ent_box0_title", None)
+        elif getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            target = getattr(self, "txt_continuous", None)
+        if target is None:
+            target = getattr(self, "txt_dialogue", None)
+        if target is not None:
+            try:
+                if target.winfo_exists():
+                    target.focus_set()
+            except tk.TclError:
+                pass
         return "break"
 
     def _prune_document_caches(
@@ -15688,57 +15955,63 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _show_paste_preview_and_apply(
         self,
-        script_text: str,
+        script_text: str = "",
         source_label: str = "Script Paste",
         confirm: bool = True,
         auto_word_wrap: bool = False,
         _force_ordinary: bool = False,
+        *,
+        parsed_result: Optional[ParseResult] = None,
+        start_box_index: Optional[int] = None,
     ) -> bool:
         """Unified method to parse, preview, and atomically apply script content to the open document (Phase 4 / Phase 5)."""
         if not self.current_doc or not self.current_doc.boxes:
             messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
             return False
 
-        if not script_text or not script_text.strip():
-            messagebox.showwarning("Empty Script", "The provided script text contains no readable content.")
-            return False
+        if parsed_result is not None:
+            result = parsed_result
+        else:
+            if not script_text or not script_text.strip():
+                messagebox.showwarning("Empty Script", "The provided script text contains no readable content.")
+                return False
 
-        if self._is_glossary_armed():
-            if has_glossary_envelope(script_text):
-                return self.on_paste_glossary_response(
-                    script_text=script_text,
-                    source_label=source_label,
-                    confirm=confirm,
-                    auto_word_wrap=auto_word_wrap,
-                )
-            if not _force_ordinary and self._has_active_glossary_session():
-                if messagebox.askyesno.__module__ != "tkinter.messagebox" or _safe_host_attr(self, "_test_bypass_dialogs", False):
-                    use_glossary = messagebox.askyesno(
-                        "Glossary Session Active",
-                        f"An active Glossary v4 session exists, but {source_label} has no GLOSS-SESSION envelope.\n\n"
-                        "Yes = Validate as Glossary Response\nNo = Paste as Ordinary Script",
-                        parent=self,
+            if self._is_glossary_armed():
+                if has_glossary_envelope(script_text):
+                    return self.on_paste_glossary_response(
+                        script_text=script_text,
+                        source_label=source_label,
+                        confirm=confirm,
+                        auto_word_wrap=auto_word_wrap,
                     )
-                    if use_glossary:
-                        return self.on_paste_glossary_response(
-                            script_text=script_text,
-                            source_label=source_label,
-                            confirm=confirm,
-                            auto_word_wrap=auto_word_wrap,
+                if not _force_ordinary and self._has_active_glossary_session():
+                    if messagebox.askyesno.__module__ != "tkinter.messagebox" or _safe_host_attr(self, "_test_bypass_dialogs", False):
+                        use_glossary = messagebox.askyesno(
+                            "Glossary Session Active",
+                            f"An active Glossary v4 session exists, but {source_label} has no GLOSS-SESSION envelope.\n\n"
+                            "Yes = Validate as Glossary Response\nNo = Paste as Ordinary Script",
+                            parent=self,
                         )
-                else:
-                    route = ask_glossary_or_ordinary_route(self, source_label=source_label)
-                    if route == "cancel":
-                        return False
-                    if route == "glossary":
-                        return self.on_paste_glossary_response(
-                            script_text=script_text,
-                            source_label=source_label,
-                            confirm=confirm,
-                            auto_word_wrap=auto_word_wrap,
-                        )
+                        if use_glossary:
+                            return self.on_paste_glossary_response(
+                                script_text=script_text,
+                                source_label=source_label,
+                                confirm=confirm,
+                                auto_word_wrap=auto_word_wrap,
+                            )
+                    else:
+                        route = ask_glossary_or_ordinary_route(self, source_label=source_label)
+                        if route == "cancel":
+                            return False
+                        if route == "glossary":
+                            return self.on_paste_glossary_response(
+                                script_text=script_text,
+                                source_label=source_label,
+                                confirm=confirm,
+                                auto_word_wrap=auto_word_wrap,
+                            )
 
-        result = parse(script_text)
+            result = parse(script_text)
 
         if self._is_glossary_armed():
             ingress_leaks = []
@@ -15752,6 +16025,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     ingress_leaks.extend(scan_xu003_text(blk.speaker, location=f"Block #{blk.index or (b_i + 1)} speaker"))
                 if getattr(blk, "text", None):
                     ingress_leaks.extend(scan_xu003_text(blk.text, location=f"Block #{blk.index or (b_i + 1)} body"))
+                if getattr(blk, "seg_texts", None):
+                    for s_i, s_val in enumerate(blk.seg_texts):
+                        if s_val:
+                            ingress_leaks.extend(
+                                scan_xu003_text(s_val, location=f"Block #{blk.index or (b_i + 1)} segment {s_i + 1}")
+                            )
             if ingress_leaks:
                 summary = format_xu003_summary(ingress_leaks)
                 messagebox.showerror(
@@ -15832,7 +16111,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             count = len(targets)
             start_idx = 0
         else:
-            start_idx = max(0, self.current_box_idx)
+            start_idx = max(0, self.current_box_idx) if start_box_index is None else max(0, int(start_box_index))
             if start_idx >= total_boxes:
                 start_idx = 0
             count = min(len(result.blocks), total_boxes - start_idx)
@@ -15841,9 +16120,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 return False
             targets = [(start_idx + k, result.blocks[k]) for k in range(count)]
 
-        apply_speakers = any(
+        supports_speaker_edit = bool(getattr(self.current_doc, "supports_speaker_edit", True))
+        apply_speakers = supports_speaker_edit and any(
             bool(b.speaker.strip())
-            or (result.format == "csif" and b.is_narration and bool(b.raw_header))
+            or (result.format in ("csif", "unity3d") and b.is_narration and bool(b.raw_header))
             for _, b in targets
         )
         apply_meta = not result.metadata.is_empty()
@@ -16160,6 +16440,172 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
 
         self._show_paste_preview_and_apply(content, source_label=f"Import ({target_file.name})", confirm=confirm)
+
+    def _is_point_in_editor_workspace(self, drop_screen_xy: Optional[Tuple[int, int]]) -> bool:
+        """Return True iff screen coordinates fall inside the active editor workspace (self.v_paned)."""
+        if drop_screen_xy is None:
+            return False
+        v_paned = getattr(self, "v_paned", None)
+        if v_paned is None:
+            return False
+        try:
+            if not v_paned.winfo_exists() or not v_paned.winfo_ismapped():
+                return False
+            sx, sy = int(drop_screen_xy[0]), int(drop_screen_xy[1])
+            x0 = int(v_paned.winfo_rootx())
+            y0 = int(v_paned.winfo_rooty())
+            w = int(v_paned.winfo_width())
+            h = int(v_paned.winfo_height())
+            if not (x0 <= sx < x0 + w and y0 <= sy < y0 + h):
+                return False
+            hit = self.winfo_containing(sx, sy)
+            excluded = [
+                getattr(self, name, None)
+                for name in ("left_frame", "left_rail", "right_rail", "side_drawer")
+            ]
+            while hit is not None:
+                for ex in excluded:
+                    if ex is not None and hit is ex:
+                        return False
+                if hit is v_paned:
+                    break
+                hit = getattr(hit, "master", None)
+            return True
+        except Exception:
+            return False
+
+    def _handle_workspace_unity3d_drop(
+        self,
+        bundle_path: Path,
+        drop_screen_xy: Optional[Tuple[int, int]],
+    ) -> bool:
+        """Prompt Replace vs Open when one .unity3d/.asset is dropped onto the editor workspace (WISH-06)."""
+        if not self._is_point_in_editor_workspace(drop_screen_xy):
+            return False
+        sub_session = vars(self).get("subtitle_session")
+        has_story = bool(getattr(self, "current_doc", None) and getattr(self.current_doc, "boxes", None))
+        if not sub_session and not has_story:
+            return False
+        if self.current_file_path is None:
+            return False
+        try:
+            if self.grab_current() is not None:
+                self.set_status("Drop cancelled while another dialog is open.")
+                return True
+        except Exception:
+            pass
+
+        if sub_session:
+            active_kind_label = bundle_kind_label("movie_subtitle")
+        elif self._is_lipsync_doc(self.current_doc):
+            active_kind_label = bundle_kind_label("lipsync_others")
+        else:
+            active_kind_label = bundle_kind_label("story")
+
+        choice = ask_workspace_bundle_drop_action(
+            self,
+            bundle_path,
+            self.current_file_path,
+            active_kind_label=active_kind_label,
+        )
+        if choice == "open":
+            return False
+        if choice == "replace":
+            self.on_import_from_unity3d(bundle_path, confirm=True)
+            return True
+        self.set_status("Bundle drop cancelled.")
+        return True
+
+    def on_import_from_unity3d(
+        self,
+        file_path: Optional[Union[str, Path]] = None,
+        confirm: bool = True,
+    ) -> bool:
+        """Import dialogue/rows/cues from another .unity3d/.asset bundle via preview, locks, and 1-step Undo (WISH-06)."""
+        sub_session = vars(self).get("subtitle_session")
+        if sub_session:
+            sub_ws = vars(self).get("_subtitle_workspace")
+            if sub_ws is not None and not sub_ws.flush_pending_edits():
+                return False
+            active_kind = "movie_subtitle"
+        else:
+            self._flush_quick_edit_session()
+            if not self.current_doc or not self.current_doc.boxes:
+                messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
+                return False
+            active_kind = "lipsync_others" if self._is_lipsync_doc(self.current_doc) else "story"
+
+        if not file_path:
+            init_dir = str(self.current_file_path.parent) if self.current_file_path else (
+                str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) else ""
+            )
+            kw: Dict[str, Any] = {
+                "title": "Import from .unity3d Bundle",
+                "filetypes": [
+                    ("Unity3D Bundles", "*.unity3d;*.asset"),
+                    ("All Files (*.*)", "*.*"),
+                ],
+                "parent": self,
+            }
+            if init_dir and Path(init_dir).is_dir():
+                kw["initialdir"] = init_dir
+            selected = filedialog.askopenfilename(**kw)
+            if not selected:
+                return False
+            target_file = Path(selected)
+        else:
+            target_file = Path(file_path)
+
+        if not target_file.is_file():
+            messagebox.showerror("File Not Found", f"Cannot find bundle file:\n{target_file}", parent=self)
+            return False
+
+        try:
+            payload = extract_bundle_import_payload(target_file)
+        except Exception as exc:
+            self.logger.exception("Failed to read import bundle:", exc)
+            messagebox.showerror("Import from .unity3d Failed", f"Could not load bundle:\n{exc}", parent=self)
+            return False
+
+        if payload.bundle_kind != active_kind:
+            messagebox.showerror(
+                "Bundle Type Mismatch",
+                f"Cannot import a {bundle_kind_label(payload.bundle_kind)} bundle into an active "
+                f"{bundle_kind_label(active_kind)} document.",
+                parent=self,
+            )
+            return False
+
+        if active_kind == "movie_subtitle":
+            sub_ws = vars(self).get("_subtitle_workspace")
+            if sub_ws is None:
+                messagebox.showerror("Subtitle Workspace Unavailable", "Open a movie subtitle bundle first.", parent=self)
+                return False
+            return bool(
+                sub_ws.import_cues(
+                    target_file,
+                    list(payload.subtitle_cues),
+                    [f"Imported from .unity3d bundle '{target_file.name}' ({payload.asset_name})."],
+                )
+            )
+
+        parsed = payload.parse_result
+        if parsed is None or (not parsed.blocks and parsed.metadata.is_empty()):
+            messagebox.showwarning(
+                "Empty Bundle",
+                f"No dialogue blocks or metadata found in '{target_file.name}'.",
+                parent=self,
+            )
+            return False
+
+        return self._show_paste_preview_and_apply(
+            script_text="",
+            source_label=f"Import .unity3d ({target_file.name})",
+            confirm=confirm,
+            _force_ordinary=True,
+            parsed_result=parsed,
+            start_box_index=0,
+        )
 
     def _xuat_candidates(self):
         """Capture settings only. Resolve paths inside the scanner."""
@@ -17212,13 +17658,20 @@ def main():
 
     initial_file = None
     show_splash = True
+    no_wizard = False
     for arg in sys.argv[1:]:
         if arg in ("--no-splash", "-ns"):
             show_splash = False
+        elif arg == "--no-wizard":
+            no_wizard = True
         elif not arg.startswith("-") and initial_file is None:
             initial_file = arg
 
-    app = MisoraApp(initial_file, show_splash=show_splash)
+    app = MisoraApp(
+        initial_file,
+        show_splash=show_splash,
+        allow_first_run_wizard=(not no_wizard and initial_file is None),
+    )
     app.mainloop()
 
 
