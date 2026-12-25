@@ -462,6 +462,7 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
                 _sync_clean_view_to_current_box=lambda: None,
                 _dirty_state_changed=lambda: None,
                 _sync_edit_menu_states=lambda: None,
+                _reset_as_selection_anchor=lambda: None,
                 show_toast=lambda msg, **kw: events.append(f"toast:{msg}"),
                 logger=SimpleNamespace(info=lambda *a: None, error=lambda *a: None),
                 _modified_box_uids=set(),

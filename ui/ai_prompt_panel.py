@@ -300,7 +300,7 @@ class AIPromptPanel:
         )
         self.editor_wrap.pack(side="top", fill="both", expand=True, padx=6, pady=(0, 2))
 
-        self._scroll_y: Optional[tk.Scrollbar] = tk.Scrollbar(self.editor_wrap, orient="vertical")
+        self._scroll_y: Optional[ttk.Scrollbar] = ttk.Scrollbar(self.editor_wrap, orient="vertical")
         self._scroll_y.pack(side="right", fill="y")
 
         self.txt_ai_prompt: Optional[tk.Text] = tk.Text(

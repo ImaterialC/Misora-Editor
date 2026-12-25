@@ -272,7 +272,7 @@ class MtlDrawerMixin:
             tk.Canvas(wrap, bg=t["bg_panel"], highlightthickness=0, bd=0),
             "panel",
         )
-        vscroll = tk.Scrollbar(wrap, orient="vertical", command=self._mtl_drawer_canvas.yview)
+        vscroll = ttk.Scrollbar(wrap, orient="vertical", command=self._mtl_drawer_canvas.yview)
         vscroll.pack(side="right", fill="y")
         self._mtl_drawer_canvas.pack(side="left", fill="both", expand=True)
         self._mtl_drawer_canvas.configure(yscrollcommand=vscroll.set)
@@ -396,7 +396,7 @@ class MtlDrawerMixin:
             ),
             "entry_editor",
         )
-        list_scroll = tk.Scrollbar(list_wrap, orient="vertical", command=self.txt_mtl_all_list.yview)
+        list_scroll = ttk.Scrollbar(list_wrap, orient="vertical", command=self.txt_mtl_all_list.yview)
         list_scroll.pack(side="right", fill="y")
         self.txt_mtl_all_list.pack(side="left", fill="both", expand=True)
         self.txt_mtl_all_list.configure(yscrollcommand=list_scroll.set)

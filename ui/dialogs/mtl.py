@@ -1406,7 +1406,7 @@ class AIPromptSettingsDialog(tk.Toplevel):
             padx=8,
             pady=8,
         )
-        sb = tk.Scrollbar(txt_frame, command=self.txt_prompt.yview)
+        sb = ttk.Scrollbar(txt_frame, orient="vertical", command=self.txt_prompt.yview)
         sb.pack(side="right", fill="y")
         self.txt_prompt.pack(side="left", fill="both", expand=True)
         self.txt_prompt.config(yscrollcommand=sb.set)

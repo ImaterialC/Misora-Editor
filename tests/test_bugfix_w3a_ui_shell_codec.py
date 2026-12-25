@@ -445,5 +445,79 @@ class TestBugfixW3A(unittest.TestCase):
         self.assertEqual(result.blocks[1].text, "@@literal")
 
 
+class Track5ChromeAndTitleTests(unittest.TestCase):
+    def test_non_windows_noop(self):
+        from core import win_chrome as chrome
+        with mock.patch.object(chrome.sys, "platform", "linux"):
+            self.assertFalse(chrome.apply_windows_dark_title_bar(10, True))
+            self.assertFalse(chrome.apply_windows_dark_title_bar_to_tk(object(), True))
+
+    def test_win32_attributes_fallback_and_ownership(self):
+        import ctypes
+        import os
+        from core import win_chrome as chrome
+
+        user = mock.Mock()
+        user.IsWindow.side_effect = lambda hwnd: hwnd in (10, 20)
+        user.GetAncestor.return_value = 20
+        user.GetParent.return_value = 0
+        def set_pid(hwnd, pointer):
+            ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ulong)).contents.value = os.getpid()
+            return 1
+        user.GetWindowThreadProcessId.side_effect = set_pid
+        dwm = mock.Mock()
+        with mock.patch.object(chrome.sys, "platform", "win32"), \
+             mock.patch.object(chrome, "_user32", user), mock.patch.object(chrome, "_dwmapi", dwm):
+            for results, expected in (([0], [20]), ([-1, 0], [20, 19])):
+                with self.subTest(expected=expected):
+                    dwm.reset_mock()
+                    user.SetWindowPos.reset_mock()
+                    dwm.DwmSetWindowAttribute.side_effect = results
+                    self.assertTrue(chrome.apply_windows_dark_title_bar(10, True))
+                    self.assertEqual([call.args[1] for call in dwm.DwmSetWindowAttribute.call_args_list], expected)
+                    flag = dwm.DwmSetWindowAttribute.call_args.args[2]
+                    self.assertEqual(ctypes.cast(flag, ctypes.POINTER(ctypes.c_int)).contents.value, 1)
+                    user.SetWindowPos.assert_called_once_with(20, 0, 0, 0, 0, 0, chrome.SWP_FRAMECHANGED_FLAGS)
+            dwm.reset_mock()
+            user.GetWindowThreadProcessId.side_effect = lambda hwnd, pointer: (
+                setattr(ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ulong)).contents, "value", os.getpid() + 1) or 1
+            )
+            self.assertFalse(chrome.apply_windows_dark_title_bar(10, True))
+            self.assertFalse(chrome.apply_windows_dark_title_bar(99, True))
+            dwm.DwmSetWindowAttribute.assert_not_called()
+
+    def test_tk_override_and_state_cache(self):
+        from core import win_chrome as chrome
+        window = SimpleNamespace(winfo_exists=lambda: True, winfo_id=lambda: 10,
+                                 wm_overrideredirect=lambda: True)
+        with mock.patch.object(chrome.sys, "platform", "win32"), \
+             mock.patch.object(chrome, "resolve_top_level_hwnd", return_value=20), \
+             mock.patch.object(chrome, "apply_windows_dark_title_bar", return_value=True) as apply:
+            self.assertFalse(chrome.apply_windows_dark_title_bar_to_tk(window, True))
+            apply.assert_not_called()
+            window.wm_overrideredirect = lambda: False
+            self.assertTrue(chrome.apply_windows_dark_title_bar_to_tk(window, True))
+            self.assertTrue(chrome.apply_windows_dark_title_bar_to_tk(window, True))
+            self.assertTrue(chrome.apply_windows_dark_title_bar_to_tk(window, False))
+            self.assertEqual(apply.call_args_list, [mock.call(20, True), mock.call(20, False)])
+
+    def test_window_title_matrix(self):
+        import misora
+        base = f"Misora: Story Editor v{misora.__version__}"
+        app = SimpleNamespace(current_file_path=None, is_dirty=False, current_doc=None)
+        title = lambda: misora.MisoraApp._build_window_title(app)
+        self.assertEqual(title(), base)
+        app.current_file_path = Path("story.txt")
+        self.assertEqual(title(), f"story.txt — {base}")
+        app.is_dirty = True
+        self.assertEqual(title(), f"*story.txt — {base}")
+        app.current_doc = SimpleNamespace(get_metadata=lambda: {"title": " Episode\nOne ", "subtitle": " Morning\tArc "})
+        self.assertEqual(title(), f"*story.txt — Episode One (Morning Arc) — {base}")
+        app.current_doc = SimpleNamespace(get_metadata=lambda: {"title": "X" * 80, "subtitle": ""})
+        self.assertEqual(title().split(" — "), ["*story.txt", "X" * 64 + "…", base])
+        app.current_doc = SimpleNamespace(get_metadata=lambda: {"subtitle": "Sub"})
+        self.assertEqual(title(), f"*story.txt — Sub — {base}")
+
+
 if __name__ == "__main__":
     unittest.main()

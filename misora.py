@@ -189,6 +189,7 @@ try:
     from misora.core.mtl_plugins import OfflinePluginRuntime
     from misora.core.mtl_plugins.atlas_supervisor import RequestCancelledError
     from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
+    from misora.core.win_chrome import apply_windows_dark_title_bar_to_tk
     from misora.core.win_clipboard import win32_clipboard_get, win32_clipboard_set
     from misora.core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
     from misora.core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
@@ -287,6 +288,7 @@ except ImportError:
     from core.story_files import StoryError as _StoryPathError, assert_no_reparse_in_path as _assert_no_reparse_in_path
     from core.story_workflow import normalize_workflow_config
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
+    from core.win_chrome import apply_windows_dark_title_bar_to_tk
     from core.win_clipboard import win32_clipboard_get, win32_clipboard_set
     from core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
     from core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget, escape_xuat_value
@@ -348,7 +350,13 @@ from ui.mixins.panels import PanelsMixin
 from ui.mixins.bottom_dock import BottomDockMixin
 from ui.mixins.side_drawer import SideDrawerMixin, NGUI_GLOSSARY_ITEMS
 from ui.mixins.speaker_autocomplete import SpeakerAutocompleteMixin
-from ui.mixins.all_script_view import AllScriptViewMixin, _AllScriptPoolCard, _AllScriptBox0Card
+from ui.mixins.all_script_view import (
+    AllScriptViewMixin,
+    _AllScriptBox0Card,
+    _AllScriptPoolCard,
+    _compute_as_selectable_order,
+    _compute_as_shift_selection,
+)
 from ui.mixins.shell_integration import ShellIntegrationMixin
 from ui.mixins.mtl_drawer import MtlDrawerMixin
 from ui.mixins.search_replace import SearchReplaceMixin
@@ -593,7 +601,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._first_run_wizard_needed: bool = False
         self._loaded_raw_config: Dict[str, Any] = {}
 
-        self.title("Misora: Story Editor")
+        self.title(f"Misora: Story Editor v{__version__}")
         self.geometry("1280x820")
         self.minsize(620, 560)
         # Use super().withdraw() internally so initial splash hiding never flips _caller_withdrew (Q-05)
@@ -796,6 +804,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._dialogue_preview_images: List[Any] = []
         self.var_select_box_mode: tk.BooleanVar = tk.BooleanVar(master=self, value=False)
         self._selected_boxes: Set[int] = set()
+        self._as_selection_anchor: Optional[int] = None
+        self._as_shift_range: Optional[Set[int]] = None
         self._locked_boxes: Set[int] = set()
         self._locked_box_uids: Set[int] = set()
         self._modified_box_uids: Set[int] = set()
@@ -1100,6 +1110,28 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def deiconify(self) -> None:  # type: ignore[override]
         self._caller_withdrew = False
         super().deiconify()
+        self._apply_windows_title_bar_theme(self)
+
+    def _apply_windows_title_bar_theme(self, window: Any = None) -> None:
+        """Apply native Windows DWM dark/light title bar to `window` (default: root)."""
+        target = self if window is None else window
+        try:
+            apply_windows_dark_title_bar_to_tk(target, not self._is_light_theme())
+        except Exception:
+            pass
+
+    def _on_toplevel_map_win_chrome(self, event: Any) -> None:
+        """Apply Windows DWM dark/light title bar whenever any child Toplevel maps."""
+        if getattr(self, "_destroyed", False):
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        widget = getattr(event, "widget", None)
+        if isinstance(widget, tk.Toplevel):
+            self._apply_windows_title_bar_theme(widget)
 
     def _clamp_window_to_work_area(self) -> None:
         """Clamp a revealed normal main window strictly inside its monitor work area (MAP-042)."""
@@ -2538,14 +2570,21 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 walk(child)
 
         walk(self)
-        # Also re-theme any currently-open child Toplevel windows
-        for child_win in self.winfo_children():
-            if isinstance(child_win, tk.Toplevel) and child_win.winfo_exists():
-                try:
-                    child_win.configure(bg=t["bg_panel"])
-                except Exception:
-                    pass
-                walk(child_win)
+        self._apply_windows_title_bar_theme(self)
+
+        # Also re-theme any currently-open child (and nested) Toplevel windows
+        def _walk_toplevels(parent_win: tk.Misc) -> None:
+            for child_win in parent_win.winfo_children():
+                if isinstance(child_win, tk.Toplevel) and child_win.winfo_exists():
+                    try:
+                        child_win.configure(bg=t["bg_panel"])
+                    except Exception:
+                        pass
+                    walk(child_win)
+                    self._apply_windows_title_bar_theme(child_win)
+                    _walk_toplevels(child_win)
+
+        _walk_toplevels(self)
 
         self.txt_results.configure(
             bg=t["bg_editor"],
@@ -3424,6 +3463,49 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             background=[("active", heading_hover)],
             foreground=[("active", heading_fg_hover)],
         )
+
+        # Dark/Light Flat Scrollbar Styling for clam ttk.Scrollbar (WISH-10)
+        if dark_panel:
+            sb_trough = self._shift_hex(t["bg_editor"], -4)
+            sb_thumb = self._shift_hex(t["bg_panel"], 26)
+            sb_thumb_hover = self._shift_hex(t["bg_panel"], 44)
+            sb_dark = self._shift_hex(t["bg_panel"], 22)
+            sb_light = self._shift_hex(t["bg_panel"], 32)
+        else:
+            sb_trough = self._shift_hex(t["bg_dark"], 4)
+            sb_thumb = self._shift_hex(t["border"], -10)
+            sb_thumb_hover = self._shift_hex(t["border"], -32)
+            sb_dark = sb_thumb
+            sb_light = sb_thumb
+        sb_press = t["misora_pink_active"]
+        sb_arrow_press = best_contrast_fg(sb_press)
+
+        for sb_style in ("TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"):
+            style.configure(
+                sb_style,
+                troughcolor=sb_trough,
+                background=sb_thumb,
+                bordercolor=t["border"],
+                darkcolor=sb_dark,
+                lightcolor=sb_light,
+                arrowcolor=t["fg_muted"],
+                gripcount=0,
+                relief="flat",
+                borderwidth=1,
+            )
+            style.map(
+                sb_style,
+                background=[
+                    ("disabled", sb_trough),
+                    ("pressed", sb_press),
+                    ("active", sb_thumb_hover),
+                ],
+                arrowcolor=[
+                    ("disabled", t["border"]),
+                    ("pressed", sb_arrow_press),
+                    ("active", t["fg_text"]),
+                ],
+            )
 
     # -------------------------------------------------------------------------
     # Menu Bar (Includes NGUI Glossary Top-Level Menu #6 & Debug Menu #14)
@@ -4912,6 +4994,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind("<Control-Alt-A>", lambda e: self.on_select_whole_story())
         self.bind("<Control-Alt-BackSpace>", lambda e: (self.on_delete_artificial_box(), "break")[1])
         self.bind("<F8>", lambda e: "break" if vars(self).get("subtitle_session") else self.on_translate_current_box())
+        self.bind_class("Toplevel", "<Map>", self._on_toplevel_map_win_chrome, add="+")
 
 
     def _on_ctrl_h(self, _e: Optional[tk.Event] = None) -> str:
@@ -5474,6 +5557,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 }
             else:
                 self._selected_boxes = set()
+            self._reset_as_selection_anchor()
             self._locked_box_uids = set(entry.get("locked_box_uids", set()))
             self._modified_box_uids = set(entry.get("modified_box_uids", set()))
             self._original_jp_by_uid = dict(entry.get("original_jp_by_uid", {}))
@@ -5486,6 +5570,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.current_box_idx = 0
             self.is_box0_active = False
             self._selected_boxes = set()
+            self._reset_as_selection_anchor()
             self.is_dirty = staged["dirty"]
             self._locked_box_uids = set()
             self._modified_box_uids = set()
@@ -6767,6 +6852,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if not self.var_select_box_mode.get():
                     self.var_select_box_mode.set(True)
                 self._selected_boxes = set(range(len(self.current_doc.boxes)))
+                self._reset_as_selection_anchor()
                 self._update_select_all_boxes_ui()
                 if hasattr(self, "_refresh_as_visible_selection_slots"):
                     self._refresh_as_visible_selection_slots()
@@ -6844,14 +6930,109 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if self.current_file_path and Path(self.current_file_path).resolve() == p:
             self.is_dirty = True
 
+    def _reset_as_selection_anchor(self) -> None:
+        """Clear All Script Shift-selection anchor and active shift-range state."""
+        self._as_selection_anchor = None
+        self._as_shift_range = None
+
+    def _as_apply_shift_range(self, target_idx: int, *, move_pointer: bool) -> None:
+        """Apply Excel-like Shift range selection to `target_idx` in All Script (WISH-09)."""
+        doc = getattr(self, "current_doc", None)
+        if not doc:
+            return
+        order = _compute_as_selectable_order(doc)
+        if not order or target_idx not in order:
+            return
+        cur_ptr = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+        anchor = getattr(self, "_as_selection_anchor", None)
+        if anchor is None or anchor not in order:
+            anchor = cur_ptr if cur_ptr in order else target_idx
+        prev_range = getattr(self, "_as_shift_range", None)
+        new_sel, new_range, resolved_anchor = _compute_as_shift_selection(
+            order,
+            set(getattr(self, "_selected_boxes", set()) or ()),
+            anchor,
+            target_idx,
+            prev_shift_range=prev_range,
+        )
+        self._selected_boxes = new_sel
+        self._as_selection_anchor = resolved_anchor
+        self._as_shift_range = new_range
+        if hasattr(self, "var_select_box_mode"):
+            self.var_select_box_mode.set(bool(self._selected_boxes))
+        if move_pointer:
+            self._focus_continuous_box(target_idx, move_cursor=True)
+        if hasattr(self, "_refresh_as_visible_selection_slots"):
+            self._refresh_as_visible_selection_slots()
+        if hasattr(self, "_update_dialogue_select_box_ui"):
+            self._update_dialogue_select_box_ui()
+        if hasattr(self, "_update_select_all_boxes_ui"):
+            self._update_select_all_boxes_ui()
+        count = len(self._selected_boxes)
+        self.show_toast(f"Selected {count} dialogue box{'es' if count != 1 else ''}")
+
+    def _on_as_shift_arrow(self, delta: int) -> str:
+        """Handle Shift+Up / Shift+Down range selection in All Script, preserving focus across pool recycling."""
+        if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
+            return "break"
+        doc = getattr(self, "current_doc", None)
+        if not doc:
+            return "break"
+        order = _compute_as_selectable_order(doc)
+        if not order:
+            return "break"
+        self._flush_quick_edit_session()
+        cur_ptr = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+        if cur_ptr not in order:
+            cur_pos = 0
+        else:
+            cur_pos = order.index(cur_ptr)
+        new_pos = max(0, min(len(order) - 1, cur_pos + (1 if delta > 0 else -1)))
+        new_idx = order[new_pos]
+        if getattr(self, "_as_selection_anchor", None) not in order:
+            self._as_selection_anchor = order[cur_pos]
+        self._as_apply_shift_range(new_idx, move_pointer=True)
+
+        # Keep keyboard focus anchored on the newly active visible card so sustained
+        # Shift+Arrow walks survive virtualized pool recycling.
+        focus_target = None
+        if new_idx == -1:
+            box0 = getattr(self, "_as_box0_card", None)
+            if box0 is not None and box0.winfo_exists() and hasattr(box0, "txt_summary"):
+                focus_target = box0.txt_summary
+        else:
+            vis = getattr(self, "_as_visible_cards", {}) or {}
+            card = vis.get(new_idx)
+            if card is not None and card.winfo_exists() and hasattr(card, "txt_body"):
+                focus_target = card.txt_body
+        if focus_target is None:
+            canvas = getattr(self, "cont_canvas", None)
+            if canvas is not None and canvas.winfo_exists():
+                focus_target = canvas
+        if focus_target is not None:
+            try:
+                focus_target.focus_set()
+            except Exception:
+                pass
+        return "break"
+
+    def _on_as_escape_clear_selection(self) -> Optional[str]:
+        """Clear All Script multi-box selection on Escape when cards/canvas have focus."""
+        if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
+            return None
+        if not getattr(self, "_selected_boxes", None):
+            return None
+        self._on_deselect_all_boxes()
+        return "break"
+
     def _build_window_title(self) -> str:
-        """Build dynamic window title with filename, dirty *, and sanitized <=65-char Box 0 metadata (Q-12)."""
-        base = "Misora: Story Editor"
+        """Build dynamic window title with dirty * prefix, filename, <=65-char Box 0 metadata (Q-12), and right-aligned version (WISH-11)."""
+        app_suffix = f"Misora: Story Editor v{__version__}"
         if not self.current_file_path:
-            return base
+            return app_suffix
         dirty_marker = "*" if self.is_dirty else ""
         file_name = self.current_file_path.name
-        title = f"{base} - {file_name}{dirty_marker}"
+        parts = [f"{dirty_marker}{file_name}"]
         doc = getattr(self, "current_doc", None)
         if doc and callable(getattr(doc, "get_metadata", None)):
             try:
@@ -6869,8 +7050,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     meta_str = ep_sub
                 if len(meta_str) > 65:
                     meta_str = meta_str[:64] + "…"
-                title += f" — {meta_str}"
-        return title
+                parts.append(meta_str)
+        parts.append(app_suffix)
+        return " — ".join(parts)
 
     def _dirty_state_changed(self) -> None:
         """Pure UI synchronization: title *, Opened Files dock, undo/redo menu states (S2).
@@ -7265,6 +7447,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if box0_selected and doc.has_metadata():
             remapped_sel.add(-1)
         self._selected_boxes = remapped_sel
+        self._reset_as_selection_anchor()
 
         if self.current_file_path and hasattr(self, "open_documents"):
             open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
@@ -7499,6 +7682,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if box0_selected and doc.has_metadata():
             remapped_sel.add(-1)
         self._selected_boxes = remapped_sel
+        self._reset_as_selection_anchor()
         self._locked_box_uids = new_locked_uids
 
         if self.current_file_path and hasattr(self, "open_documents"):
@@ -13245,6 +13429,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if prev_box0_sel and self.current_doc.has_metadata():
                 remapped_sel.add(-1)
             self._selected_boxes = remapped_sel
+            self._reset_as_selection_anchor()
             new_box_uids = {_get_box_uid(b) for b in (self.current_doc.boxes or ()) if _get_box_uid(b) is not None}
             outgoing_uids = (prev_box_uids | prev_jp_uids) - (new_box_uids | set(self._original_jp_by_uid.keys()))
             if hasattr(self, "sync_manager") and self.sync_manager is not None:
@@ -13798,6 +13983,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._original_jp_by_uid = {}
         if hasattr(self, "_selected_boxes") and isinstance(self._selected_boxes, set):
             self._selected_boxes.clear()
+        self._reset_as_selection_anchor()
         if hasattr(self, "_clear_hidden_box0_widgets"):
             self._clear_hidden_box0_widgets()
         if hasattr(self, "_reset_speaker_pin"):
@@ -17377,6 +17563,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if box0_selected and doc.has_metadata():
                 remapped_sel.add(-1)
             self._selected_boxes = remapped_sel
+            self._reset_as_selection_anchor()
             self.current_box_idx = max(0, min(new_box_idx, len(doc.boxes) - 1))
             if self.current_file_path and hasattr(self, "open_documents"):
                 open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()

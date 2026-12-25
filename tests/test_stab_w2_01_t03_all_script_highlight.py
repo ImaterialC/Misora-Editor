@@ -30,6 +30,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import misora  # noqa: E402
 from core.story_ast import BoxSnapshot, Record, StoryDocument  # noqa: E402
+from ui.theme_utils import get_all_script_card_palette  # noqa: E402
 
 
 class TestStabW201T03AllScriptHighlight(unittest.TestCase):
@@ -158,7 +159,12 @@ class TestStabW201T03AllScriptHighlight(unittest.TestCase):
         self.assertIn("▶", card.lbl_badge.cget("text"))
         for b_idx, c in self.app._as_visible_cards.items():
             if b_idx != expected_idx and c.winfo_exists():
-                self.assertEqual(c.cget("bg"), self.app.theme["bg_panel"])
+                if b_idx in self.app._selected_boxes:
+                    bg = get_all_script_card_palette(self.app.theme, is_active=False, is_selected=True)["card_bg"]
+                    self.assertNotIn(bg, (self.app.theme["bg_panel"], self.app.theme["highlight_bg"]))
+                else:
+                    bg = self.app.theme["bg_panel"]
+                self.assertEqual(c.cget("bg"), bg)
                 self.assertIn("◆", c.lbl_badge.cget("text"))
 
     def test_01_repro1_repro2_pin_on_navigation_single_active(self) -> None:

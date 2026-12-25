@@ -237,7 +237,7 @@ class SideDrawerMixin:
         list_wrap = self._tag_role(tk.Frame(parent, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
         list_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 4))
 
-        g_scroll = tk.Scrollbar(list_wrap, orient="vertical")
+        g_scroll = ttk.Scrollbar(list_wrap, orient="vertical")
         g_scroll.pack(side="right", fill="y")
 
         self.txt_glossary = tk.Text(

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import Dict
+from typing import Any, Dict
 
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -158,3 +158,86 @@ def _wcag_muted_fg(
         if wcag_contrast_ratio(cand, bg_hex) >= min_ratio:
             return cand
     return fallback_fg
+
+
+def blend_hex_color(base_hex: str, tint_hex: str, alpha: float) -> str:
+    """Linearly blend `base_hex` toward `tint_hex` by `alpha` clamped to [0.0, 1.0]."""
+    if not (HEX_COLOR_RE.match(base_hex) and HEX_COLOR_RE.match(tint_hex)):
+        return base_hex
+    a = max(0.0, min(1.0, float(alpha)))
+    br, bg_c, bb = int(base_hex[1:3], 16), int(base_hex[3:5], 16), int(base_hex[5:7], 16)
+    tr, tg, tb = int(tint_hex[1:3], 16), int(tint_hex[3:5], 16), int(tint_hex[5:7], 16)
+    r = max(0, min(255, int(round(br + (tr - br) * a))))
+    g = max(0, min(255, int(round(bg_c + (tg - bg_c) * a))))
+    b = max(0, min(255, int(round(bb + (tb - bb) * a))))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def get_all_script_card_palette(
+    theme: Dict[str, str],
+    *,
+    is_active: bool,
+    is_selected: bool,
+) -> Dict[str, Any]:
+    """Return distinct WCAG-safe visual tokens for All Script card states (WISH-09 / T-10).
+
+    States:
+      - Normal (inactive, unselected): bg_panel fill, 1px border
+      - Active Pointer only: highlight_bg fill, 2px misora_pink border
+      - Selected only: cool-blue sel_bg fill, sel_rail_bg left rail, 1px accent_blue border
+      - Active Pointer + Selected: highlight_bg fill, 2px misora_pink border,
+        sel_rail_bg left rail stripe, accent_blue body border
+    """
+    bg_panel = theme.get("bg_panel", "#ffffff")
+    hl_bg = theme.get("highlight_bg", bg_panel)
+    accent_pink = theme.get("misora_pink", "#7b42bc")
+    accent_blue = theme.get("accent_blue", "#536dfe")
+    border = theme.get("border", "#d4c4ec")
+    is_light = wcag_relative_luminance(bg_panel) >= 0.179
+
+    sel_bg = blend_hex_color(bg_panel, accent_blue, 0.14 if is_light else 0.22)
+    sel_rail_bg = blend_hex_color(bg_panel, accent_blue, 0.24 if is_light else 0.34)
+    if sel_bg.lower() in {bg_panel.lower(), hl_bg.lower()}:
+        sel_bg = blend_hex_color(bg_panel, "#3b82f6", 0.18 if is_light else 0.28)
+    if sel_rail_bg.lower() in {bg_panel.lower(), hl_bg.lower(), sel_bg.lower()}:
+        sel_rail_bg = blend_hex_color(bg_panel, "#2563eb", 0.28 if is_light else 0.40)
+
+    if is_active and is_selected:
+        card_bg = hl_bg
+        hdr_bg = hl_bg
+        rail_bg = sel_rail_bg
+        border_col = accent_pink
+        border_w = 2
+        body_border = accent_blue
+    elif is_active:
+        card_bg = hl_bg
+        hdr_bg = hl_bg
+        rail_bg = hl_bg
+        border_col = accent_pink
+        border_w = 2
+        body_border = border
+    elif is_selected:
+        card_bg = sel_bg
+        hdr_bg = sel_bg
+        rail_bg = sel_rail_bg
+        border_col = accent_blue
+        border_w = 1
+        body_border = accent_blue
+    else:
+        card_bg = bg_panel
+        hdr_bg = bg_panel
+        rail_bg = bg_panel
+        border_col = border
+        border_w = 1
+        body_border = border
+
+    return {
+        "card_bg": card_bg,
+        "hdr_bg": hdr_bg,
+        "rail_bg": rail_bg,
+        "border_col": border_col,
+        "border_w": border_w,
+        "body_border": body_border,
+        "sel_bg": sel_bg,
+        "sel_rail_bg": sel_rail_bg,
+    }
