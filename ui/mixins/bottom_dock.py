@@ -112,8 +112,8 @@ class BottomDockMixin:
 
         qe_editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
         qe_hl_fg = _legacy_best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
-        self.qe_scroll_y = tk.Scrollbar(self.qe_body_wrap, orient="vertical")
-        self.qe_scroll_x = tk.Scrollbar(self.qe_body_wrap, orient="horizontal")
+        self.qe_scroll_y = ttk.Scrollbar(self.qe_body_wrap, orient="vertical")
+        self.qe_scroll_x = ttk.Scrollbar(self.qe_body_wrap, orient="horizontal")
         self.txt_quick_edit = tk.Text(
             self.qe_body_wrap,
             wrap="none",
@@ -222,9 +222,9 @@ class BottomDockMixin:
         raw_container = self._tag_role(tk.Frame(self.tab_raw_frame, bg=t["bg_panel"]), "panel")
         raw_container.pack(fill="both", expand=True, padx=8, pady=(0, 6))
 
-        raw_scroll_y = tk.Scrollbar(raw_container)
+        raw_scroll_y = ttk.Scrollbar(raw_container, orient="vertical")
         raw_scroll_y.pack(side="right", fill="y")
-        raw_scroll_x = tk.Scrollbar(raw_container, orient="horizontal")
+        raw_scroll_x = ttk.Scrollbar(raw_container, orient="horizontal")
         raw_scroll_x.pack(side="bottom", fill="x")
 
         self.txt_raw = tk.Text(

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tkinter as tk
+from tkinter import ttk
 from typing import Any, Optional
 import weakref
 
@@ -167,7 +168,7 @@ class DualViewController:
         self.source_body_row = tk.Frame(self.source_frame, bg=panel_bg)
         self.source_body_row.pack(fill="both", expand=True, padx=(8, 4), pady=0)
 
-        self.source_scroll_x = tk.Scrollbar(self.source_body_row, orient="horizontal")
+        self.source_scroll_x = ttk.Scrollbar(self.source_body_row, orient="horizontal")
         self.source_scroll_x.pack(side="bottom", fill="x")
 
         self.source_text = tk.Text(

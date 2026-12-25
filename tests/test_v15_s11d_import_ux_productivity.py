@@ -501,7 +501,8 @@ class TestV15S11dImportUxProductivity(S11dTestBase):
         title_a = self.app.title()
         self.assertIn("story_a.v2.txt", title_a)
         self.assertIn("—", title_a)
-        meta_suffix_a = title_a.split(" — ", 1)[1]
+        _, meta_suffix_a, suffix_a = title_a.split(" — ")
+        self.assertEqual(suffix_a, f"Misora: Story Editor v{misora.__version__}")
         self.assertNotIn("\n", meta_suffix_a)
         self.assertNotIn("\t", meta_suffix_a)
         self.assertLessEqual(len(meta_suffix_a), 65)
@@ -562,7 +563,7 @@ class TestV15S11dImportUxProductivity(S11dTestBase):
         if p_a in self.app.open_documents:
             self.app.open_documents[p_a]["dirty"] = False
         self.app.close_file(p_a)
-        self.assertEqual(self.app.title(), "Misora: Story Editor")
+        self.assertEqual(self.app.title(), f"Misora: Story Editor v{misora.__version__}")
 
     # ------------------------------------------------------------------
     # Regression Guards (MUST PASS both pre-patch and post-patch)

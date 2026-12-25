@@ -363,8 +363,8 @@ class DebugConsoleView(tk.Frame):
             self.body, wrap="none", state="disabled",
             font=("Consolas", 9), undo=False, bd=0, relief="flat",
         )
-        ybar = tk.Scrollbar(self.body, orient="vertical", command=self.text.yview)
-        xbar = tk.Scrollbar(self.body, orient="horizontal", command=self.text.xview)
+        ybar = ttk.Scrollbar(self.body, orient="vertical", command=self.text.yview)
+        xbar = ttk.Scrollbar(self.body, orient="horizontal", command=self.text.xview)
         self.text.configure(yscrollcommand=ybar.set, xscrollcommand=xbar.set)
         self.text.grid(row=0, column=0, sticky="nsew")
         ybar.grid(row=0, column=1, sticky="ns")

@@ -239,7 +239,7 @@ class TestV15S10AllScriptQuickEdit(unittest.TestCase):
         lock_x_on = card0.lbl_lock.winfo_rootx()
         self.assertEqual(lock_x_on, lock_x_off, "Lock icon shifted horizontally when toggling Select Box")
 
-        # 54d pixel width invariant across Global — Nunito Bold and Japanese presets
+        # Active-font 54d pixel width calibration across Global — Nunito Bold and Japanese presets (BUG-NEW-01)
         w_global = card0.body_wrap.winfo_reqwidth()
         expected_safe_w = self.app._get_54d_reference_safe_w()
         self.assertGreaterEqual(w_global, expected_safe_w)
@@ -250,7 +250,9 @@ class TestV15S10AllScriptQuickEdit(unittest.TestCase):
         self.app.update_idletasks()
         card0_jp = self._find_visible_card(0)
         w_jp = card0_jp.body_wrap.winfo_reqwidth()
-        self.assertEqual(w_global, w_jp, f"Card body width drifted across font presets: {w_global} vs {w_jp}")
+        expected_jp_safe_w = self.app._get_54d_reference_safe_w()
+        self.assertGreaterEqual(w_jp, expected_jp_safe_w)
+        self.assertLessEqual(w_jp, expected_jp_safe_w + 32)
 
     def test_probe_3_internal_card_scroll_does_not_conflict_with_outer_list_scroll(self) -> None:
         """Probe 3: Plain wheel scrolls outer list; Shift+Wheel and focused Up/Down scroll card body only; recycle resets scroll."""

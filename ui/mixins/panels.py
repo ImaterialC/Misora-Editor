@@ -135,9 +135,9 @@ class PanelsMixin:
         self.tree_container.pack(fill="both", expand=True, padx=4, pady=(0, 6))
         self.tree_container.pack_propagate(False)
 
-        res_scroll_y = tk.Scrollbar(self.tree_container, orient="vertical")
+        res_scroll_y = ttk.Scrollbar(self.tree_container, orient="vertical")
         res_scroll_y.pack(side="right", fill="y")
-        res_scroll_x = tk.Scrollbar(self.tree_container, orient="horizontal")
+        res_scroll_x = ttk.Scrollbar(self.tree_container, orient="horizontal")
         res_scroll_x.pack(side="bottom", fill="x")
 
         self.txt_results = tk.Text(
@@ -222,9 +222,9 @@ class PanelsMixin:
         self.files_container.pack(fill="both", expand=True, padx=4, pady=(0, 6))
         self.files_container.pack_propagate(False)
 
-        files_scroll_y = tk.Scrollbar(self.files_container, orient="vertical")
+        files_scroll_y = ttk.Scrollbar(self.files_container, orient="vertical")
         files_scroll_y.pack(side="right", fill="y")
-        files_scroll_x = tk.Scrollbar(self.files_container, orient="horizontal")
+        files_scroll_x = ttk.Scrollbar(self.files_container, orient="horizontal")
         files_scroll_x.pack(side="bottom", fill="x")
 
         self.txt_opened_files = tk.Text(
@@ -1340,7 +1340,7 @@ class PanelsMixin:
         self.gd_scroll_wrap = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
         self.gd_scroll_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 4))
 
-        gd_vscroll = tk.Scrollbar(self.gd_scroll_wrap, orient="vertical")
+        gd_vscroll = ttk.Scrollbar(self.gd_scroll_wrap, orient="vertical")
         gd_vscroll.pack(side="right", fill="y")
 
         self.gd_canvas = self._tag_role(
@@ -1462,7 +1462,7 @@ class PanelsMixin:
         self.clean_editor_row.pack(fill="both", expand=True)
 
         # Horizontal Scrollbar for wrap="none" Dialogue Editor (packed bottom before side="left" children; Q-03)
-        self.clean_scroll_x = tk.Scrollbar(self.clean_editor_row, orient="horizontal")
+        self.clean_scroll_x = ttk.Scrollbar(self.clean_editor_row, orient="horizontal")
         self.clean_scroll_x.pack(side="bottom", fill="x")
 
         # Vertical Line Numbers Gutter for Clean View (#12)
@@ -1707,7 +1707,7 @@ class PanelsMixin:
 
         # Virtualized All Script Canvas & Scrollbar for Multi-Box Story Documents (S10)
         self.cont_canvas = tk.Canvas(self.cont_editor_row, bg=t["bg_panel"], highlightthickness=0, bd=0)
-        self.cont_scroll_y = tk.Scrollbar(self.cont_editor_row, orient="vertical", command=self._on_as_scrollbar)
+        self.cont_scroll_y = ttk.Scrollbar(self.cont_editor_row, orient="vertical", command=self._on_as_scrollbar)
         self.cont_stream_frame = tk.Frame(self.cont_canvas, bg=t["bg_panel"])
         self.cont_canvas_window = None
 
@@ -1723,6 +1723,9 @@ class PanelsMixin:
                 self._cont_resize_job = self.after(15, lambda w=new_w, h=new_h: self._on_as_viewport_resized(w, h))
         self.cont_canvas.bind("<Configure>", _on_cont_canvas_configure)
         self.cont_canvas.bind("<MouseWheel>", self._on_as_mousewheel)
+        self.cont_canvas.bind("<Shift-Up>", lambda _e: self._on_as_shift_arrow(-1) if hasattr(self, "_on_as_shift_arrow") else "break")
+        self.cont_canvas.bind("<Shift-Down>", lambda _e: self._on_as_shift_arrow(1) if hasattr(self, "_on_as_shift_arrow") else "break")
+        self.cont_canvas.bind("<Escape>", lambda _e: self._on_as_escape_clear_selection() if hasattr(self, "_on_as_escape_clear_selection") else None)
         self.cont_stream_frame.bind("<MouseWheel>", self._on_as_mousewheel)
 
         # Vertical Line Numbers Gutter for Continuous View (Plain text fallback)
@@ -1787,6 +1790,9 @@ class PanelsMixin:
         self._install_shortcuts_bindtag(self.txt_all_script)
         self.txt_all_script.bind("<Up>", lambda e: (self.on_prev_box(), "break")[1])
         self.txt_all_script.bind("<Down>", lambda e: (self.on_next_box(), "break")[1])
+        self.txt_all_script.bind("<Shift-Up>", lambda _e: self._on_as_shift_arrow(-1) if hasattr(self, "_on_as_shift_arrow") else "break")
+        self.txt_all_script.bind("<Shift-Down>", lambda _e: self._on_as_shift_arrow(1) if hasattr(self, "_on_as_shift_arrow") else "break")
+        self.txt_all_script.bind("<Escape>", lambda _e: self._on_as_escape_clear_selection() if hasattr(self, "_on_as_escape_clear_selection") else None)
         # Ctrl+A remains ordinary text Select All; Ctrl+Alt+A is the separate whole-story command.
         self._configure_editor_rich_tags(self.txt_all_script, d_fam, d_sz)
 

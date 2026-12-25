@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import tkinter as tk
 import tkinter.font as tkfont
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.continuation_box import is_artificial_box
 from core.ngui_tags import NGUI_TAG_RE
@@ -15,8 +15,54 @@ from ui.pa01_layout import (
     sync_pa01_box_select_toggle,
     sync_select_box_placement,
 )
-from ui.theme_utils import _ensure_wcag_fg, _wcag_muted_fg, best_contrast_fg
+from ui.theme_utils import (
+    _ensure_wcag_fg,
+    _wcag_muted_fg,
+    best_contrast_fg,
+    get_all_script_card_palette,
+)
 from ui.widgets import create_tooltip
+
+
+def _compute_as_selectable_order(doc: Any) -> List[int]:
+    """Return ordered selectable All Script box indices ([-1, 0..N-1] with metadata, else [0..N-1])."""
+    if doc is None:
+        return []
+    order: List[int] = []
+    has_meta = getattr(doc, "has_metadata", None)
+    if callable(has_meta) and has_meta():
+        order.append(-1)
+    boxes = getattr(doc, "boxes", None) or ()
+    order.extend(range(len(boxes)))
+    return order
+
+
+def _compute_as_shift_selection(
+    order: List[int],
+    current_selected: Set[int],
+    anchor: Optional[int],
+    target: int,
+    prev_shift_range: Optional[Set[int]] = None,
+) -> Tuple[Set[int], Set[int], int]:
+    """Compute (new_selected, new_shift_range, resolved_anchor) for Excel-like Shift selection.
+
+    Preserves disjoint pre-existing selections outside `prev_shift_range` while allowing
+    contiguous range extension, shrinking, and anchor crossing.
+    """
+    if not order or target not in order:
+        return set(current_selected), set(), target
+    resolved_anchor = anchor if (anchor is not None and anchor in order) else target
+    pos_a = order.index(resolved_anchor)
+    pos_t = order.index(target)
+    lo, hi = (pos_a, pos_t) if pos_a <= pos_t else (pos_t, pos_a)
+    new_range = set(order[lo:hi + 1])
+    if prev_shift_range is not None:
+        base = set(current_selected) - set(prev_shift_range)
+    else:
+        base = set(current_selected) - {resolved_anchor}
+    valid_order = set(order)
+    new_selected = (base | new_range) & valid_order
+    return new_selected, new_range, resolved_anchor
 
 
 def _format_box0_meta_header(title: Any, subtitle: Any) -> str:
@@ -241,7 +287,11 @@ class _AllScriptPoolCard(tk.Frame):
         self.txt_source._as_pool_card = self  # type: ignore[attr-defined]
         self.txt_source.bind(
             "<Button-1>",
-            lambda _e, c=self: (c.txt_source.focus_set(), self.app._on_as_card_click(c))[1] if self.app else None,
+            lambda e, c=self: (c.txt_source.focus_set(), self.app._on_as_card_click(c, e))[1] if self.app else None,
+        )
+        self.txt_source.bind(
+            "<Shift-Button-1>",
+            lambda e, c=self: (c.txt_source.focus_set(), self.app._on_as_card_click(c, e), "break")[2] if self.app else "break",
         )
         self.txt_source.bind(
             "<Double-Button-1>",
@@ -253,6 +303,9 @@ class _AllScriptPoolCard(tk.Frame):
         )
         self.txt_source.bind("<Up>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "up") if self.app else "break")
         self.txt_source.bind("<Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "down") if self.app else "break")
+        self.txt_source.bind("<Shift-Up>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "shift_up") if self.app else "break")
+        self.txt_source.bind("<Shift-Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "shift_down") if self.app else "break")
+        self.txt_source.bind("<Escape>", lambda _e: self.app._on_as_escape_clear_selection() if (self.app and hasattr(self.app, "_on_as_escape_clear_selection")) else None)
         self.txt_source.bind("<Prior>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "prior") if self.app else "break")
         self.txt_source.bind("<Next>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "next") if self.app else "break")
         self.app._install_shortcuts_bindtag(self.txt_source)
@@ -289,7 +342,8 @@ class _AllScriptPoolCard(tk.Frame):
                 pass
 
         # Dynamic event bindings reading card.bound_box_idx at event time (zero stale closures)
-        self.lbl_sel.bind("<Button-1>", lambda _e, c=self: self.app._on_as_card_sel_click(c) if self.app else "break")
+        self.lbl_sel.bind("<Button-1>", lambda e, c=self: self.app._on_as_card_sel_click(c, e) if self.app else "break")
+        self.lbl_sel.bind("<Shift-Button-1>", lambda e, c=self: self.app._on_as_card_sel_click(c, e) if self.app else "break")
         self.lbl_lock.bind("<Button-1>", lambda _e, c=self: self.app._on_as_card_lock_click(c) if self.app else "break")
 
         for w in (
@@ -297,7 +351,8 @@ class _AllScriptPoolCard(tk.Frame):
             self.lbl_dual_src_actor, self.lbl_dual_tgt_actor,
             self.lbl_badge, self.lbl_speaker, self.lbl_voice, self.lbl_segs, self.body_wrap,
         ):
-            w.bind("<Button-1>", lambda _e, c=self: self.app._on_as_card_click(c) if self.app else None)
+            w.bind("<Button-1>", lambda e, c=self: (c.txt_body.focus_set(), self.app._on_as_card_click(c, e))[1] if self.app else None)
+            w.bind("<Shift-Button-1>", lambda e, c=self: (c.txt_body.focus_set(), self.app._on_as_card_click(c, e), "break")[2] if self.app else "break")
             w.bind("<Double-Button-1>", lambda _e, c=self: self.app._on_as_card_double_click(c) if self.app else None)
             w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
         for w in (self.sel_slot, self.lock_slot, self.lbl_sel, self.lbl_lock):
@@ -305,7 +360,11 @@ class _AllScriptPoolCard(tk.Frame):
 
         self.txt_body.bind(
             "<Button-1>",
-            lambda _e, c=self: (c.txt_body.focus_set(), self.app._on_as_card_click(c))[1] if self.app else None,
+            lambda e, c=self: (c.txt_body.focus_set(), self.app._on_as_card_click(c, e))[1] if self.app else None,
+        )
+        self.txt_body.bind(
+            "<Shift-Button-1>",
+            lambda e, c=self: (c.txt_body.focus_set(), self.app._on_as_card_click(c, e), "break")[2] if self.app else "break",
         )
         self.txt_body.bind(
             "<Double-Button-1>",
@@ -317,6 +376,9 @@ class _AllScriptPoolCard(tk.Frame):
         self.txt_body.bind("<Shift-MouseWheel>", lambda e, c=self: self.app._on_as_card_shift_mousewheel(e, c) if self.app else "break")
         self.txt_body.bind("<Up>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "up") if self.app else "break")
         self.txt_body.bind("<Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "down") if self.app else "break")
+        self.txt_body.bind("<Shift-Up>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "shift_up") if self.app else "break")
+        self.txt_body.bind("<Shift-Down>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "shift_down") if self.app else "break")
+        self.txt_body.bind("<Escape>", lambda _e: self.app._on_as_escape_clear_selection() if (self.app and hasattr(self.app, "_on_as_escape_clear_selection")) else None)
         self.txt_body.bind("<Prior>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "prior") if self.app else "break")
         self.txt_body.bind("<Next>", lambda _e, c=self: self.app._on_as_card_key_scroll(c, "next") if self.app else "break")
         self.txt_body.bind(
@@ -485,16 +547,24 @@ class _AllScriptBox0Card(tk.Frame):
             except Exception:
                 pass
 
-        self.lbl_sel.bind("<Button-1>", lambda _e: self.app._on_as_box0_sel_click() if self.app else "break")
+        self.lbl_sel.bind("<Button-1>", lambda e: self.app._on_as_box0_sel_click(e) if self.app else "break")
+        self.lbl_sel.bind("<Shift-Button-1>", lambda e: self.app._on_as_box0_sel_click(e) if self.app else "break")
         for w in (
             self, self.left_rail, self.content_col, self.hdr, self.lbl_lock_pad,
             self.lbl_badge, self.lbl_title_tag, self.box0_split, self.src_col,
             self.tgt_col, self.lbl_src_meta, self.lbl_meta,
             self.txt_source_summary, self.txt_summary,
         ):
-            w.bind("<Button-1>", lambda _e: self.app._on_as_box0_click() if self.app else None)
+            w.bind("<Button-1>", lambda e, b=self: (b.txt_summary.focus_set(), self.app._on_as_box0_click(e))[1] if self.app else None)
+            w.bind("<Shift-Button-1>", lambda e, b=self: (b.txt_summary.focus_set(), self.app._on_as_box0_click(e), "break")[2] if self.app else "break")
             w.bind("<Double-Button-1>", lambda _e: (self.app._on_as_box0_double_click(), "break")[1] if self.app else "break")
             w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
+        for w in (self.txt_summary, self.txt_source_summary):
+            w.bind("<Up>", lambda _e: (self.app.on_prev_box(), "break")[1] if self.app else "break")
+            w.bind("<Down>", lambda _e: (self.app.on_next_box(), "break")[1] if self.app else "break")
+            w.bind("<Shift-Up>", lambda _e: self.app._on_as_shift_arrow(-1) if (self.app and hasattr(self.app, "_on_as_shift_arrow")) else "break")
+            w.bind("<Shift-Down>", lambda _e: self.app._on_as_shift_arrow(1) if (self.app and hasattr(self.app, "_on_as_shift_arrow")) else "break")
+            w.bind("<Escape>", lambda _e: self.app._on_as_escape_clear_selection() if (self.app and hasattr(self.app, "_on_as_escape_clear_selection")) else None)
         for w in (self.sel_slot, self.lbl_sel):
             w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
         self.app._install_shortcuts_bindtag(self.txt_source_summary)
@@ -626,6 +696,8 @@ class AllScriptViewMixin:
         enabled = bool(self.var_select_box_mode.get())
         if not enabled:
             self._selected_boxes.clear()
+            self._as_shift_range = None
+            self._as_selection_anchor = None
         if self.var_continuous_view.get():
             if self.current_doc and hasattr(self, "_refresh_as_visible_selection_slots"):
                 self._refresh_as_visible_selection_slots()
@@ -657,6 +729,7 @@ class AllScriptViewMixin:
         if has_meta:
             selected.add(-1)
         self._selected_boxes = selected
+        self._as_shift_range = None
         if hasattr(self, "var_select_box_mode"):
             self.var_select_box_mode.set(bool(self._selected_boxes))
         if self.var_continuous_view.get():
@@ -671,6 +744,8 @@ class AllScriptViewMixin:
     def _on_deselect_all_boxes(self) -> None:
         """Clear all box selections while keeping Translation Lock states untouched (Q-10)."""
         self._selected_boxes.clear()
+        self._as_shift_range = None
+        self._as_selection_anchor = None
         if hasattr(self, "var_select_box_mode"):
             self.var_select_box_mode.set(False)
         if self.var_continuous_view.get():
@@ -958,27 +1033,34 @@ class AllScriptViewMixin:
         is_selected = -1 in self._selected_boxes
         if getattr(box0, "var_selected", None) is not None:
             box0.var_selected.set(is_selected)
-        hdr_bg = t["highlight_bg"] if is_active else ("#dfd1f5" if self._is_light_theme() else "#2d1d29")
-        card_bg = t["bg_panel"]
-        border_col = t["misora_pink"] if is_active else t["border"]
-        border_w = 2 if is_active else 1
+        pal = get_all_script_card_palette(t, is_active=is_active, is_selected=is_selected)
+        hdr_bg = (
+            pal["hdr_bg"]
+            if (is_active or is_selected)
+            else ("#dfd1f5" if self._is_light_theme() else "#2d1d29")
+        )
+        card_bg = pal["card_bg"]
+        rail_bg = pal["rail_bg"]
+        border_col = pal["border_col"]
+        border_w = pal["border_w"]
+        body_border = pal["body_border"]
 
         box0.configure(bg=card_bg, highlightbackground=border_col, highlightcolor=border_col, highlightthickness=border_w)
-        box0.left_rail.configure(bg=card_bg)
+        box0.left_rail.configure(bg=rail_bg)
         box0.content_col.configure(bg=card_bg)
         box0.hdr.configure(bg=hdr_bg)
-        box0.sel_slot.configure(bg=card_bg)
-        ico_sel = load_pa01_icon(self, "box_sel_all" if is_selected else "box_sel_none", bg_hex=card_bg, size=(14, 14))
+        box0.sel_slot.configure(bg=rail_bg)
+        ico_sel = load_pa01_icon(self, "box_sel_all" if is_selected else "box_sel_none", bg_hex=rail_bg, size=(14, 14))
         if ico_sel is not None:
-            box0.lbl_sel.configure(text="", image=ico_sel, compound="none", bg=card_bg)
+            box0.lbl_sel.configure(text="", image=ico_sel, compound="none", bg=rail_bg)
             box0.lbl_sel._pa01_icon_ref = ico_sel
         else:
-            box0.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=card_bg, fg=t["misora_pink"])
+            box0.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=rail_bg, fg=t["misora_pink"])
         set_tooltip_text(
             box0.lbl_sel,
             f"Select Meta (Dialogue Box #0) — {'Selected' if is_selected else 'Not selected'} ({len(self._selected_boxes)} selected)",
         )
-        box0.lbl_lock_pad.configure(bg=card_bg)
+        box0.lbl_lock_pad.configure(bg=rail_bg)
         box0.lbl_badge.configure(
             text="▶ #000" if is_active else "◆ #000",
             bg=hdr_bg,
@@ -1007,8 +1089,8 @@ class AllScriptViewMixin:
             fg=editor_fg,
             selectbackground=t["highlight_bg"],
             selectforeground=t["misora_pink"],
-            highlightbackground=t["border"],
-            highlightcolor=t["border"],
+            highlightbackground=body_border,
+            highlightcolor=body_border,
         )
         box0.txt_summary.delete("1.0", tk.END)
         box0.txt_summary.insert("1.0", meta.get("summary", ""))
@@ -1027,46 +1109,54 @@ class AllScriptViewMixin:
             _sync_box0_meta_widget_height(box0.lbl_meta, font_tuple=meta_font, avail_w=wrap_w)
 
     def _apply_as_card_visual_state(self, card: _AllScriptPoolCard, is_active: bool) -> None:
-        """Apply distinct active highlight vs inactive card styling in-place (U-04)."""
+        """Apply distinct 4-state Pointer-vs-Selected card styling in-place (U-04 / WISH-09 / T-10)."""
         _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
         t = self.theme
-        hdr_bg = t["highlight_bg"] if is_active else t["bg_panel"]
-        card_bg = t["highlight_bg"] if is_active else t["bg_panel"]
-        border_col = t["misora_pink"] if is_active else t["border"]
-        border_w = 2 if is_active else 1
-        hdr_fg = _legacy_best_contrast_fg(hdr_bg, t["fg_text"], "#ffffff")
-
-        card.configure(bg=card_bg, highlightbackground=border_col, highlightcolor=border_col, highlightthickness=border_w)
-        card.left_rail.configure(bg=card_bg)
-        card.content_col.configure(bg=card_bg)
-        card.hdr.configure(bg=hdr_bg)
-        card.sel_slot.configure(bg=card_bg)
-        card.lock_slot.configure(bg=card_bg)
-        card.dual_hdr.configure(bg=card_bg)
-        card.lbl_dual_src_actor.configure(bg=card_bg, fg=hdr_fg)
-        card.lbl_dual_tgt_actor.configure(bg=card_bg, fg=hdr_fg)
-
         b_idx = card.bound_box_idx
         box_num = (b_idx + 1) if b_idx is not None else 0
         is_selected = (b_idx is not None) and (b_idx in self._selected_boxes)
         is_locked = (b_idx is not None) and self.is_box_locked(b_idx)
+
+        pal = get_all_script_card_palette(t, is_active=is_active, is_selected=is_selected)
+        hdr_bg = pal["hdr_bg"]
+        card_bg = pal["card_bg"]
+        rail_bg = pal["rail_bg"]
+        border_col = pal["border_col"]
+        border_w = pal["border_w"]
+        body_border = pal["body_border"]
+        hdr_fg = _legacy_best_contrast_fg(hdr_bg, t["fg_text"], "#ffffff")
+
+        card.configure(bg=card_bg, highlightbackground=border_col, highlightcolor=border_col, highlightthickness=border_w)
+        card.left_rail.configure(bg=rail_bg)
+        card.content_col.configure(bg=card_bg)
+        card.hdr.configure(bg=hdr_bg)
+        card.sel_slot.configure(bg=rail_bg)
+        card.lock_slot.configure(bg=rail_bg)
+        card.dual_hdr.configure(bg=card_bg)
+        card.lbl_dual_src_actor.configure(bg=card_bg, fg=hdr_fg)
+        card.lbl_dual_tgt_actor.configure(bg=card_bg, fg=hdr_fg)
+        if hasattr(card, "txt_body") and card.txt_body.winfo_exists():
+            card.txt_body.configure(highlightbackground=body_border, highlightcolor=body_border)
+        if hasattr(card, "txt_source") and card.txt_source.winfo_exists():
+            card.txt_source.configure(highlightbackground=body_border, highlightcolor=body_border)
+
         if getattr(card, "var_selected", None) is not None:
             card.var_selected.set(is_selected)
 
-        ico_sel = load_pa01_icon(self, "box_sel_all" if is_selected else "box_sel_none", bg_hex=card_bg, size=(14, 14))
+        ico_sel = load_pa01_icon(self, "box_sel_all" if is_selected else "box_sel_none", bg_hex=rail_bg, size=(14, 14))
         if ico_sel is not None:
-            card.lbl_sel.configure(text="", image=ico_sel, compound="none", bg=card_bg)
+            card.lbl_sel.configure(text="", image=ico_sel, compound="none", bg=rail_bg)
             card.lbl_sel._pa01_icon_ref = ico_sel
         else:
-            card.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=card_bg, fg=t["misora_pink"])
+            card.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=rail_bg, fg=t["misora_pink"])
 
-        ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=card_bg, size=(14, 14))
+        ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=rail_bg, size=(14, 14))
         lock_glyph = "🔒" if is_locked else "🔓"
         if ico_lock is not None:
-            card.lbl_lock.configure(text=lock_glyph, image=ico_lock, compound="none", bg=card_bg)
+            card.lbl_lock.configure(text=lock_glyph, image=ico_lock, compound="none", bg=rail_bg)
             card.lbl_lock._pa01_icon_ref = ico_lock
         else:
-            card.lbl_lock.configure(text=lock_glyph, image="", compound="none", bg=card_bg, fg=t["accent_yellow"])
+            card.lbl_lock.configure(text=lock_glyph, image="", compound="none", bg=rail_bg, fg=t["accent_yellow"])
 
         card.lbl_badge.configure(
             text=f"{'▶' if is_active else '◆'} #{box_num:03d}",
@@ -1444,7 +1534,15 @@ class AllScriptViewMixin:
         return "break"
 
     def _on_as_card_key_scroll(self, card: _AllScriptPoolCard, direction: str) -> str:
-        """Focused card body <Up>/<Down>/<Prior>/<Next> scrolls internally when >3 lines (Guardrail #1)."""
+        """Focused card body <Up>/<Down>/<Prior>/<Next> scrolls internally when >3 lines (Guardrail #1); Shift+Up/Down selects ranges (WISH-09)."""
+        if direction == "shift_up":
+            if hasattr(self, "_on_as_shift_arrow"):
+                return self._on_as_shift_arrow(-1)
+            return "break"
+        if direction == "shift_down":
+            if hasattr(self, "_on_as_shift_arrow"):
+                return self._on_as_shift_arrow(1)
+            return "break"
         if not card.txt_body.winfo_exists():
             return "break"
         try:
@@ -1467,9 +1565,12 @@ class AllScriptViewMixin:
             self.on_next_box()
         return "break"
 
-    def _on_as_card_sel_click(self, card: _AllScriptPoolCard) -> str:
+    def _on_as_card_sel_click(self, card: _AllScriptPoolCard, event: Optional[tk.Event] = None) -> str:
         box_idx = card.bound_box_idx
         if box_idx is None:
+            return "break"
+        if event is not None and bool(getattr(event, "state", 0) & 0x0001) and hasattr(self, "_as_apply_shift_range"):
+            self._as_apply_shift_range(box_idx, move_pointer=False)
             return "break"
         if box_idx in self._selected_boxes:
             self._selected_boxes.discard(box_idx)
@@ -1477,6 +1578,8 @@ class AllScriptViewMixin:
         else:
             self._selected_boxes.add(box_idx)
             selected = True
+        self._as_selection_anchor = box_idx
+        self._as_shift_range = None
         # The cards are always interactive; this compatibility state reflects whether
         # there is an active selection and controls only the Row-3 All/None actions.
         self.var_select_box_mode.set(bool(self._selected_boxes))
@@ -1497,13 +1600,18 @@ class AllScriptViewMixin:
         self._on_toggle_card_lock(box_idx)
         return "break"
 
-    def _on_as_box0_sel_click(self) -> str:
+    def _on_as_box0_sel_click(self, event: Optional[tk.Event] = None) -> str:
+        if event is not None and bool(getattr(event, "state", 0) & 0x0001) and hasattr(self, "_as_apply_shift_range"):
+            self._as_apply_shift_range(-1, move_pointer=False)
+            return "break"
         if -1 in self._selected_boxes:
             self._selected_boxes.discard(-1)
             selected = False
         else:
             self._selected_boxes.add(-1)
             selected = True
+        self._as_selection_anchor = -1
+        self._as_shift_range = None
         self.var_select_box_mode.set(bool(self._selected_boxes))
         self._refresh_as_visible_selection_slots()
         self._update_dialogue_select_box_ui()
@@ -1514,12 +1622,18 @@ class AllScriptViewMixin:
         )
         return "break"
 
-    def _on_as_box0_click(self) -> None:
+    def _on_as_box0_click(self, event: Optional[tk.Event] = None) -> None:
         if not self.current_doc or not self.current_doc.has_metadata():
+            return
+        if event is not None and bool(getattr(event, "state", 0) & 0x0001) and hasattr(self, "_as_apply_shift_range"):
+            self._flush_quick_edit_session()
+            self._as_apply_shift_range(-1, move_pointer=True)
             return
         self._flush_quick_edit_session()
         old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
         self.is_box0_active = True
+        self._as_selection_anchor = -1
+        self._as_shift_range = None
         self._set_as_active_card(old_idx, -1)
         self._sync_header_controls_for_card(-1)
         self._update_raw_view()
@@ -1535,14 +1649,20 @@ class AllScriptViewMixin:
         self.var_continuous_view.set(False)
         self._on_toggle_continuous_view()
 
-    def _on_as_card_click(self, card: _AllScriptPoolCard) -> None:
+    def _on_as_card_click(self, card: _AllScriptPoolCard, event: Optional[tk.Event] = None) -> None:
         box_idx = card.bound_box_idx
         if box_idx is None or not self.current_doc or not (0 <= box_idx < len(self.current_doc.boxes)):
+            return
+        if event is not None and bool(getattr(event, "state", 0) & 0x0001) and hasattr(self, "_as_apply_shift_range"):
+            self._flush_quick_edit_session()
+            self._as_apply_shift_range(box_idx, move_pointer=True)
             return
         self._flush_quick_edit_session()
         old_idx = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
         self.is_box0_active = False
         self.current_box_idx = box_idx
+        self._as_selection_anchor = box_idx
+        self._as_shift_range = None
         self._set_as_active_card(old_idx, box_idx)
         self._sync_header_controls_for_card(box_idx)
         self._update_raw_view()

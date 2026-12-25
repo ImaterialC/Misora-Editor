@@ -617,5 +617,62 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertEqual(empty.segments, [])
 
 
+class Track5SelectionAndStyleTests(unittest.TestCase):
+    def test_selectable_order_and_shift_ranges(self):
+        from ui.mixins.all_script_view import _compute_as_selectable_order, _compute_as_shift_selection
+
+        doc = SimpleNamespace(boxes=[None] * 7, has_metadata=lambda: True)
+        order = _compute_as_selectable_order(doc)
+        self.assertEqual(order, [-1, 0, 1, 2, 3, 4, 5, 6])
+        doc.has_metadata = lambda: False
+        self.assertEqual(_compute_as_selectable_order(doc), list(range(7)))
+        self.assertEqual(_compute_as_selectable_order(None), [])
+        selected, span, anchor = _compute_as_shift_selection(order, {0}, 2, 5)
+        self.assertEqual((selected, span, anchor), ({0, 2, 3, 4, 5}, {2, 3, 4, 5}, 2))
+        selected, span, anchor = _compute_as_shift_selection(order, selected, anchor, 4, span)
+        self.assertEqual((selected, span), ({0, 2, 3, 4}, {2, 3, 4}))
+        selected, span, anchor = _compute_as_shift_selection(order, selected, anchor, -1, span)
+        self.assertEqual((selected, span, anchor), ({-1, 0, 1, 2}, {-1, 0, 1, 2}, 2))
+        selected, span, anchor = _compute_as_shift_selection(order, selected, anchor, 3, span)
+        self.assertEqual((selected, span), ({2, 3}, {2, 3}))
+        self.assertEqual(_compute_as_shift_selection(order, {6}, 99, 0), ({0, 6}, {0}, 0))
+        self.assertEqual(_compute_as_shift_selection(order, {6}, 0, 99), ({6}, set(), 99))
+
+    def test_card_palette_states_and_contrast(self):
+        from ui.theme_utils import THEME_PRESETS, best_contrast_fg, get_all_script_card_palette, wcag_contrast_ratio
+
+        self.assertEqual(len(THEME_PRESETS), 4)
+        for name, theme in THEME_PRESETS.items():
+            signatures = set()
+            for active, selected in ((False, False), (True, False), (False, True), (True, True)):
+                with self.subTest(theme=name, active=active, selected=selected):
+                    pal = get_all_script_card_palette(theme, is_active=active, is_selected=selected)
+                    signatures.add(tuple(pal[k] for k in ("card_bg", "rail_bg", "border_col", "border_w", "body_border")))
+                    self.assertEqual(pal["border_w"], 2 if active else 1)
+                    for bg in (pal["card_bg"], pal["rail_bg"]):
+                        fg = best_contrast_fg(bg, "#000000", "#ffffff")
+                        self.assertGreaterEqual(wcag_contrast_ratio(bg, fg), 4.5)
+            self.assertEqual(len(signatures), 4)
+        custom = dict(THEME_PRESETS["Misora Purple & White"], accent_blue="#ffffff")
+        pal = get_all_script_card_palette(custom, is_active=False, is_selected=True)
+        self.assertNotIn(pal["card_bg"], (custom["bg_panel"], custom["highlight_bg"]))
+
+    def test_scrollbars_use_ttk_and_have_styles(self):
+        paths = [ROOT / "misora.py", *(ROOT / "ui").rglob("*.py")]
+        for path in paths:
+            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+            calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+                     and isinstance(node.func, ast.Attribute) and node.func.attr == "Scrollbar"
+                     and isinstance(node.func.value, ast.Name) and node.func.value.id == "tk"]
+            self.assertFalse(calls, str(path))
+        tree = ast.parse(_source("misora.py"))
+        method = _method(tree, "MisoraApp", "_apply_styles")
+        literals = {node.value for node in ast.walk(method) if isinstance(node, ast.Constant)
+                    and isinstance(node.value, str)}
+        self.assertTrue({"TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"} <= literals)
+        self.assertTrue(any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                            and node.func.attr == "configure" for node in ast.walk(method)))
+
+
 if __name__ == "__main__":
     unittest.main()
