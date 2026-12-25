@@ -757,12 +757,12 @@ class AllScriptViewMixin:
         return vw, vh
 
     def _compute_as_card_metrics(self) -> None:
-        """Compute constant 54d body width and active-font 3-line body height (S10 Guardrail #2)."""
+        """Compute active-font 54d body width and 3-line body height (S10 Guardrail #2 / BUG-NEW-01)."""
         safe_w = self._get_54d_reference_safe_w()
         body_bd = 1
         body_padx = 8
         body_pady = 4
-        # Pixel container width locked to canonical Nunito Bold 54d reference (identical across Global/JP presets)
+        # Pixel container width matches the active dialogue font's 54d width.
         self._as_body_w = safe_w + (body_padx * 2) + (body_bd * 2) + 2
         f = self._get_dialogue_measure_font()
         line_h = max(16, int(f.metrics("linespace") or 18))
