@@ -283,11 +283,11 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
             if expect_compact:
                 self.assertEqual(app.cb_sync_xuat.cget("text"), "Sync XUAT")
                 self.assertEqual(app.btn_revert.cget("text"), "Revert")
-                self.assertEqual(app.btn_save.cget("text"), "Save / Patch")
+                self.assertEqual(app.btn_save.cget("text"), "Inject")
             else:
                 self.assertEqual(app.cb_sync_xuat.cget("text"), "Also update matching XUAT .txt dictionary on Save")
                 self.assertEqual(app.btn_revert.cget("text"), " Revert Box")
-                self.assertEqual(app.btn_save.cget("text"), " Save File / Patch Bundle (Ctrl+Shift+S)")
+                self.assertEqual(app.btn_save.cget("text"), " Inject / Export... (Ctrl+Shift+S)")
             self.assertIn("dialogue box", app.btn_revert._tooltip.text.lower())
             self._assert_widget_reachable(app.btn_save, f"btn_save@{geo}", min_width=30)
             self._assert_widget_reachable(app.btn_revert, f"btn_revert@{geo}", min_width=30)

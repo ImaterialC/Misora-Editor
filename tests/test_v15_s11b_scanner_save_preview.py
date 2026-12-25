@@ -12,7 +12,7 @@ Failing-first Defect/Behavior Probes (3):
                     (files_scanned == len(files_indexed) + len(skipped_files)) + UI distinction,
                     canonical _norm_stripped_map metrics, and empty-normalized-key __bool__() /
                     MTLEngine.translate() exact-tier parity.
-  - Probe 2 (Q-02): Ctrl+S -> on_save_project() & Ctrl+Shift+S -> on_save() with single-fire
+  - Probe 2 (Q-02): Ctrl+S -> on_save_project(), Ctrl+Shift+S -> on_inject(), Ctrl+Alt+S -> on_save()
                     "break" dispatch, accurate multi-format menu/toolbar/right-clicked-tab labels,
                     README.md alignment, and full _current_project_path lifecycle (a)-(g) +
                     data-safety safeguards (never clears dirty/mark_saved, honest toast).
@@ -291,17 +291,17 @@ class TestV15S11bScannerSavePreview(S11bTestBase):
         self.assertIn("Skipped: 1", status_txt)
 
     # -------------------------------------------------------------------------
-    # Probe 2 (Q-02): Ctrl+S -> Save Project (.misora), Ctrl+Shift+S -> Save File
+    # Probe 2 (Q-02): Ctrl+S -> Save Project, Ctrl+Shift+S -> Inject, Ctrl+Alt+S -> In-Place
     # -------------------------------------------------------------------------
     def test_probe_2_ctrl_s_saves_project_and_bundle_patch_has_dedicated_shortcut(self) -> None:
         """[Probe 2 — Q-02] Ctrl+S saves .misora project (single-fire 'break', preserves dirty),
-        Ctrl+Shift+S saves active file, labels/README/tab context menu match, and full
+        Ctrl+Shift+S injects, Ctrl+Alt+S saves in-place, labels/README/tab context menu match, and full
         _current_project_path lifecycle (a)-(g) passes.
         """
         doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Original line"])])
         story_v2 = self._open_story(doc, "probe2.v2.txt")
 
-        # 1. Shortcut router single-fire & "break" for Ctrl+S and Ctrl+Shift+S
+        # 1. Shortcut router single-fire & "break" for Ctrl+S, Ctrl+Shift+S, and Ctrl+Alt+S
         ev_s = tk.Event()
         ev_s.keysym = "s"
         ev_s.state = 0x0004  # Control
@@ -311,9 +311,16 @@ class TestV15S11bScannerSavePreview(S11bTestBase):
         ev_ss.keysym = "S"
         ev_ss.state = 0x0004 | 0x0001  # Control | Shift
         ev_ss.widget = self.app.txt_dialogue
+        ev_alt_s = tk.Event()
+        ev_alt_s.keysym = "s"
+        ev_alt_s.state = 0x0004 | 0x0008  # Control | Alt
+        ev_alt_s.widget = self.app.txt_dialogue
 
-        with patch.object(self.app, "on_save_project", return_value=True) as spy_proj, \
-             patch.object(self.app, "on_save", return_value=True) as spy_save:
+        with (
+            patch.object(self.app, "on_save_project", return_value=True) as spy_proj,
+            patch.object(self.app, "on_inject", return_value=True) as spy_inject,
+            patch.object(self.app, "on_save", return_value=True) as spy_save,
+        ):
             res_s = self.app._on_misora_shortcut(ev_s)
             self.assertEqual(res_s, "break")
             spy_proj.assert_called_once()
@@ -324,7 +331,15 @@ class TestV15S11bScannerSavePreview(S11bTestBase):
 
             res_ss = self.app._on_misora_shortcut(ev_ss)
             self.assertEqual(res_ss, "break")
+            spy_inject.assert_called_once()
+            spy_save.assert_not_called()
+            spy_proj.assert_not_called()
+
+            spy_inject.reset_mock()
+            res_alt = self.app._on_misora_shortcut(ev_alt_s)
+            self.assertEqual(res_alt, "break")
             spy_save.assert_called_once()
+            spy_inject.assert_not_called()
             spy_proj.assert_not_called()
 
         # Verify real Tk keypress dispatch on MisoraShortcuts-bound widget fires EXACTLY once (no double-fire)
@@ -332,8 +347,11 @@ class TestV15S11bScannerSavePreview(S11bTestBase):
         self.app.update_idletasks()
         self.app.txt_dialogue.focus_set()
         self.app.update()
-        with patch.object(self.app, "on_save_project", return_value=True) as spy_proj_ev, \
-             patch.object(self.app, "on_save", return_value=True) as spy_save_ev:
+        with (
+            patch.object(self.app, "on_save_project", return_value=True) as spy_proj_ev,
+            patch.object(self.app, "on_inject", return_value=True) as spy_inject_ev,
+            patch.object(self.app, "on_save", return_value=True) as spy_save_ev,
+        ):
             self.app.txt_dialogue.event_generate("<Control-s>")
             self.app.update_idletasks()
             self.assertEqual(spy_proj_ev.call_count, 1, "Ctrl+S must single-fire on_save_project")
@@ -341,8 +359,13 @@ class TestV15S11bScannerSavePreview(S11bTestBase):
 
             self.app.txt_dialogue.event_generate("<Control-Shift-S>")
             self.app.update_idletasks()
-            self.assertEqual(spy_save_ev.call_count, 1, "Ctrl+Shift+S must single-fire on_save")
+            self.assertEqual(spy_inject_ev.call_count, 1, "Ctrl+Shift+S must single-fire on_inject")
+            self.assertEqual(spy_save_ev.call_count, 0)
             self.assertEqual(spy_proj_ev.call_count, 1)
+            self.app.txt_dialogue.event_generate("<KeyPress-s>", state=0x000C)
+            self.app.update_idletasks()
+            self.assertEqual(spy_save_ev.call_count, 1, "Ctrl+Alt+S must single-fire on_save")
+            self.assertEqual(spy_inject_ev.call_count, 1)
         self.app.withdraw()
 
         # 2. Menu labels, accelerators, toolbar button, README.md, and right-clicked tab context menus
@@ -356,9 +379,11 @@ class TestV15S11bScannerSavePreview(S11bTestBase):
 
         self.assertEqual(file_items.get("Save Project (.misora)"), "Ctrl+S")
         self.assertIn("Save Project As (.misora)...", file_items)
-        self.assertEqual(file_items.get("Save File / Patch Bundle"), "Ctrl+Shift+S")
+        self.assertEqual(file_items.get("Inject to Game / Export..."), "Ctrl+Shift+S")
+        self.assertEqual(file_items.get("Save Source File In-Place"), "Ctrl+Alt+S")
+        self.assertIn("Inject All Dirty Files...", file_items)
         self.assertIn("Ctrl+Shift+S", str(self.app.btn_save.cget("text")))
-        self.assertIn("Save File / Patch Bundle", str(self.app.btn_save.cget("text")))
+        self.assertIn("Inject / Export...", str(self.app.btn_save.cget("text")))
         btn_tip = getattr(self.app.btn_save, "_tooltip", None)
         self.assertIsNotNone(btn_tip)
         self.assertIn("Ctrl+Shift+S", btn_tip.text)
@@ -400,17 +425,19 @@ class TestV15S11bScannerSavePreview(S11bTestBase):
         self.app.open_documents[bundle_p.resolve()] = {"doc": doc, "is_bundle": True}
         self.app.open_documents[plain_p.resolve()] = {"doc": None, "is_bundle": False}
 
-        # Right-clicking bundle while active tab is v2 MUST still say Save & Patch Bundle
+        # Right-clicking a bundle while active tab is v2 keeps bundle-specific actions.
         self.assertFalse(self.app.is_bundle_file)
         bundle_labels = _capture_ctx_labels(bundle_p.resolve())
-        self.assertIn("Save & Patch Bundle (Ctrl+Shift+S)", bundle_labels)
+        self.assertIn("Inject File... (Ctrl+Shift+S)", bundle_labels)
+        self.assertIn("Save Source File In-Place (Ctrl+Alt+S)", bundle_labels)
 
-        # Right-clicking v2 while active tab is bundle MUST still say Save File
+        # Right-clicking text while active tab is a bundle keeps text in-place.
         self.app.is_bundle_file = True
         v2_labels = _capture_ctx_labels(story_v2.resolve())
-        self.assertIn("Save File (Ctrl+Shift+S)", v2_labels)
+        self.assertIn("Inject / Save File... (Ctrl+Shift+S)", v2_labels)
+        self.assertIn("Save File In-Place (Ctrl+Alt+S)", v2_labels)
         plain_labels = _capture_ctx_labels(plain_p.resolve())
-        self.assertIn("Save File (Ctrl+Shift+S)", plain_labels)
+        self.assertIn("Inject / Save File... (Ctrl+Shift+S)", plain_labels)
         self.app.is_bundle_file = False
         self.app.open_documents.pop(bundle_p.resolve(), None)
         self.app.open_documents.pop(plain_p.resolve(), None)
@@ -541,6 +568,7 @@ class TestV15S11bScannerSavePreview(S11bTestBase):
         """[Guard 1] core.xuat_index remains 100% free of tkinter and misora imports."""
         cmd = [
             sys.executable,
+            "-B",
             "-c",
             (
                 "import sys; import core.xuat_index; "

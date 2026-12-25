@@ -162,6 +162,19 @@ try:
         format_xu003_summary, scan_story_doc_xu003, scan_xuat_batch_targets_xu003,
         scan_xu003_text, stage_glossary_candidates,
     )
+    from misora.core.inject_workflow import (
+        InjectDestinationInfo,
+        InjectPlan,
+        InjectTarget,
+        OpenDocDescriptor,
+        build_inject_plan,
+        canonical_path_key,
+        is_path_inside_redirected_resources,
+        resolve_default_inject_scope,
+        resolve_redirected_resources_dir,
+        validate_inject_destination_dir,
+    )
+    from misora.core.story_files import StoryError as _StoryPathError, assert_no_reparse_in_path as _assert_no_reparse_in_path
     from misora.core.mtl_engine import _call_with_supported_kwargs
     from misora.core.mecab import MecabConfig, MecabRuntime
     from misora.core.subtitle_session import SubtitleSession
@@ -246,6 +259,19 @@ except ImportError:
         format_xu003_summary, scan_story_doc_xu003, scan_xuat_batch_targets_xu003,
         scan_xu003_text, stage_glossary_candidates,
     )
+    from core.inject_workflow import (
+        InjectDestinationInfo,
+        InjectPlan,
+        InjectTarget,
+        OpenDocDescriptor,
+        build_inject_plan,
+        canonical_path_key,
+        is_path_inside_redirected_resources,
+        resolve_default_inject_scope,
+        resolve_redirected_resources_dir,
+        validate_inject_destination_dir,
+    )
+    from core.story_files import StoryError as _StoryPathError, assert_no_reparse_in_path as _assert_no_reparse_in_path
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.win_clipboard import win32_clipboard_get, win32_clipboard_set
     from core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
@@ -289,6 +315,11 @@ from ui.dialogs.xuat import (
 from ui.dialogs.continuation_warning import (
     ContinuationWarningDialog,
     ask_continuation_box_confirmation,
+)
+
+from ui.dialogs.inject_dialog import (
+    InjectDialog,
+    ask_inject_plan,
 )
 
 from ui.dialogs.glossary_preview import (
@@ -574,6 +605,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.backup_folder: Optional[Path] = None
         self.project_folder: Optional[Path] = None
         self.bepinex_project_folder: Optional[Path] = None  # Backward-compatible alias
+        self.inject_destination_dir: Optional[Path] = None
+        self.inject_mode: str = "destination"
+        self.last_project_dir: Optional[Path] = None
         self.datamine_exe: Optional[Path] = None
         self.external_editor_path: Optional[Path] = None
         self.notepadpp_path: Optional[Path] = None
@@ -1709,6 +1743,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.external_editor_path = _load_path("external_editor_path")
                 self.notepadpp_path = _load_path("notepadpp_path")
                 self.last_opened_dir = _load_path("last_opened_dir")
+                self.last_project_dir = _load_path("last_project_dir")
+                self.inject_destination_dir = _load_path("inject_destination_dir")
+                raw_inject_mode = raw.get("inject_mode")
+                if isinstance(raw_inject_mode, str) and raw_inject_mode in ("destination", "in_place"):
+                    self.inject_mode = raw_inject_mode
                 self.selected_search_folder = _load_path("selected_search_folder")
                 if isinstance(raw.get("saved_opened_files"), list):
                     self._saved_opened_files = [Path(p) for p in raw["saved_opened_files"] if isinstance(p, str) and p and Path(p).exists()]
@@ -1965,6 +2004,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "external_editor_path": str(self.external_editor_path) if self.external_editor_path else "",
                 "notepadpp_path": str(self.notepadpp_path) if self.notepadpp_path else "",
                 "last_opened_dir": str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) else "",
+                "last_project_dir": str(self.last_project_dir) if getattr(self, "last_project_dir", None) else "",
+                "inject_destination_dir": str(self.inject_destination_dir) if getattr(self, "inject_destination_dir", None) else "",
+                "inject_mode": (
+                    self.inject_mode
+                    if getattr(self, "inject_mode", "destination") in ("destination", "in_place")
+                    else "destination"
+                ),
                 "selected_search_folder": str(self.selected_search_folder) if getattr(self, "selected_search_folder", None) else "",
                 "saved_opened_files": [str(p) for p in getattr(self, "open_documents", {}).keys() if p.exists()],
                 "saved_active_file": str(self.current_file_path) if getattr(self, "current_file_path", None) and self.current_file_path.exists() else "",
@@ -4247,12 +4293,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         is_alt = bool((state & 0x0008) or (state & 0x0020))
 
         if vars(self).get("subtitle_session") and is_ctrl:
+            if is_alt and not is_shift and key_lower == "s":
+                self.on_save()
+                return "break"
             if is_alt or (not is_shift and key_lower == "v"):
                 return None
             if key_lower in (("c", "v", "t") if is_shift else ("n", "t", "r", "b", "i", "u", "p")):
                 return "break"
 
-        # 3. Handle explicit Ctrl+Alt application accelerators (X/C/V/A), protect all other keys for AltGr
+        # 3. Handle explicit Ctrl+Alt application accelerators (X/C/V/A/S), protect all other keys for AltGr
         if is_ctrl and is_alt:
             if not is_shift:
                 if key_lower == "x":
@@ -4266,6 +4315,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     return "break"
                 elif key_lower == "a":
                     self.on_select_whole_story()
+                    return "break"
+                elif key_lower == "s":
+                    self.on_save()
                     return "break"
                 elif key_lower == "backspace":
                     self.on_delete_artificial_box()
@@ -4333,7 +4385,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     return "break"
             else:  # is_shift
                 if key_lower == "s":
-                    self.on_save()
+                    self.on_inject()
                     return "break"
                 elif key_lower == "z":
                     self.on_redo()
@@ -4617,8 +4669,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind("<Control-o>", lambda e: self.on_open_file())
         self.bind("<Control-O>", lambda e: self.on_open_folder())
         self.bind("<Control-s>", lambda e: self.on_save_project())
-        self.bind("<Control-Shift-S>", lambda e: self.on_save())
-        self.bind("<Control-Shift-s>", lambda e: self.on_save())
+        self.bind("<Control-Shift-S>", lambda e: (self.on_inject(), "break")[1])
+        self.bind("<Control-Shift-s>", lambda e: (self.on_inject(), "break")[1])
+        self.bind("<Control-Alt-s>", lambda e: (self.on_save(), "break")[1])
+        self.bind("<Control-Alt-S>", lambda e: (self.on_save(), "break")[1])
         self.bind("<Control-q>", lambda e: self._on_app_exit())
         self.bind("<Control-r>", lambda e: self.on_insert_ruby())
         self.bind("<Control-R>", lambda e: self.on_insert_ruby())
@@ -10429,6 +10483,467 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         entry["stale_disk_diverged"] = False
         return True, True
 
+    def _sync_active_doc_from_widgets(self) -> None:
+        """Commit active box0/speaker/dialogue widget edits into current_doc before save/inject."""
+        if not getattr(self, "current_doc", None):
+            return
+        if getattr(self, "is_box0_active", False):
+            self._on_box0_metadata_edited()
+        elif not self.current_doc.boxes:
+            # 0-box metadata-only story (BUG-19)
+            pass
+        elif self.var_preview_compiled.get():
+            if 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                box = self.current_doc.boxes[self.current_box_idx]
+                new_sp = (
+                    box.speaker
+                    if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
+                    else self.speaker_var.get()
+                )
+                if new_sp != box.speaker:
+                    self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
+        elif self.var_continuous_view.get():
+            self._sync_continuous_box_from_widget()
+            if 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                box = self.current_doc.boxes[self.current_box_idx]
+                new_sp = (
+                    box.speaker
+                    if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
+                    else self.speaker_var.get()
+                )
+                if new_sp != box.speaker:
+                    self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
+        else:
+            if 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                box = self.current_doc.boxes[self.current_box_idx]
+                new_sp = (
+                    box.speaker
+                    if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
+                    else self.speaker_var.get()
+                )
+                new_tx = self.txt_dialogue.get("1.0", "end-1c")
+                if new_tx != box.clean_text or new_sp != box.speaker:
+                    self.current_doc.inject_box(self.current_box_idx, new_sp, new_tx)
+                    self._modified_boxes.add(self.current_box_idx)
+                    self._track_modified_box_uid(self.current_box_idx)
+                    box = self.current_doc.boxes[self.current_box_idx]
+                    b_uid = _get_box_uid(box)
+                    if b_uid is not None:
+                        if not hasattr(self, "_modified_box_uids"):
+                            self._modified_box_uids = set()
+                        self._modified_box_uids.add(b_uid)
+
+    def _resolve_inject_destination_info(self) -> InjectDestinationInfo:
+        """Resolve canonical RedirectedResources target folder for Inject / Export."""
+        wf_cfg = getattr(self, "_story_workflow_config", None)
+        wf_root = wf_cfg.get("translation_root") if isinstance(wf_cfg, dict) else None
+        proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        return resolve_redirected_resources_dir(
+            configured_dest=getattr(self, "inject_destination_dir", None),
+            project_folder=proj,
+            story_workflow_translation_root=wf_root,
+            xuat_search_roots=getattr(self, "xuat_search_roots", ()),
+        )
+
+    def _collect_open_doc_descriptors(
+        self, *, preferred_active: Optional[Union[str, Path]] = None
+    ) -> List[OpenDocDescriptor]:
+        """Build deterministic OpenDocDescriptor list for InjectDialog."""
+        cur_p = Path(self.current_file_path).resolve() if getattr(self, "current_file_path", None) else None
+        cur_key = canonical_path_key(cur_p) if cur_p is not None else ""
+        pref_key = canonical_path_key(preferred_active) if preferred_active else cur_key
+
+        descriptors: List[OpenDocDescriptor] = []
+        seen_keys: set[str] = set()
+        open_docs = getattr(self, "open_documents", None) or {}
+        for raw_p, entry in open_docs.items():
+            p = Path(raw_p).resolve()
+            key = canonical_path_key(p)
+            seen_keys.add(key)
+            info = entry if isinstance(entry, dict) else {}
+            is_actual_active = bool(cur_key and key == cur_key)
+            sub = info.get("subtitle") or (vars(self).get("subtitle_session") if is_actual_active else None)
+            doc = sub.doc if sub is not None else (
+                getattr(self, "current_doc", None) if is_actual_active and getattr(self, "current_doc", None) is not None else info.get("doc")
+            )
+            is_bundle = bool(info.get("is_bundle", False) or (is_actual_active and getattr(self, "is_bundle_file", False)) or sub is not None)
+            if sub is not None or getattr(doc, "doc_kind", None) == "movie_subtitle":
+                doc_kind = "movie_subtitle"
+                is_bundle = True
+            elif doc is not None and self._is_lipsync_doc(doc):
+                doc_kind = "lipsync_others"
+                is_bundle = True
+            elif is_bundle:
+                doc_kind = "story"
+            elif doc is not None:
+                doc_kind = "v2_text"
+            else:
+                doc_kind = "plain_text"
+            is_dirty = bool((is_actual_active and getattr(self, "is_dirty", False)) or info.get("dirty", False))
+            descriptors.append(
+                OpenDocDescriptor(
+                    path=p,
+                    is_bundle=is_bundle,
+                    doc_kind=doc_kind,
+                    is_dirty=is_dirty,
+                    is_active=(key == pref_key),
+                    stale_disk_diverged=bool(info.get("stale_disk_diverged", False)),
+                )
+            )
+
+        if cur_p is not None and cur_key not in seen_keys:
+            sub = vars(self).get("subtitle_session")
+            doc = sub.doc if sub is not None else getattr(self, "current_doc", None)
+            is_bundle = bool(getattr(self, "is_bundle_file", False) or sub is not None)
+            if sub is not None or getattr(doc, "doc_kind", None) == "movie_subtitle":
+                doc_kind = "movie_subtitle"
+                is_bundle = True
+            elif doc is not None and self._is_lipsync_doc(doc):
+                doc_kind = "lipsync_others"
+                is_bundle = True
+            elif is_bundle:
+                doc_kind = "story"
+            elif doc is not None:
+                doc_kind = "v2_text"
+            else:
+                doc_kind = "plain_text"
+            descriptors.append(
+                OpenDocDescriptor(
+                    path=cur_p,
+                    is_bundle=is_bundle,
+                    doc_kind=doc_kind,
+                    is_dirty=bool(getattr(self, "is_dirty", False)),
+                    is_active=(cur_key == pref_key),
+                    stale_disk_diverged=False,
+                )
+            )
+
+        if descriptors and not any(d.is_active for d in descriptors) and cur_key:
+            descriptors = [
+                OpenDocDescriptor(
+                    path=d.path,
+                    is_bundle=d.is_bundle,
+                    doc_kind=d.doc_kind,
+                    is_dirty=d.is_dirty,
+                    is_active=(canonical_path_key(d.path) == cur_key),
+                    stale_disk_diverged=d.stale_disk_diverged,
+                )
+                for d in descriptors
+            ]
+        return descriptors
+
+    def _inject_document_entry(
+        self,
+        path: Union[str, Path],
+        *,
+        dest_path: Path,
+        is_active: bool,
+    ) -> Tuple[bool, str]:
+        """Execute a single planned inject target (in-place delegation or separate destination)."""
+        cur_p = Path(path).resolve()
+        target_dest = Path(os.path.abspath(str(dest_path)))
+
+        # Branch A: In-place save preserves 100% of DEC-18, DEC-21, .bak, XU003, registry, and XUAT sync.
+        if canonical_path_key(target_dest) == canonical_path_key(cur_p):
+            ok = self.on_save() if is_active else self._save_document_entry(cur_p)
+            if ok:
+                return True, f"Saved in-place: {cur_p.name}"
+            return False, f"{cur_p.name}: In-place save failed or was cancelled."
+
+        # Branch B: Separate destination bundle inject (source file on disk remains untouched).
+        matched_k = self._find_open_doc_key(cur_p) if hasattr(self, "_find_open_doc_key") else None
+        if matched_k is None and hasattr(self, "open_documents") and cur_p in self.open_documents:
+            matched_k = cur_p
+        entry = self.open_documents.get(matched_k) if (matched_k is not None and hasattr(self, "open_documents")) else None
+        info = entry if isinstance(entry, dict) else {}
+
+        sub = info.get("subtitle") or (vars(self).get("subtitle_session") if is_active else None)
+        doc = sub.doc if sub is not None else (
+            getattr(self, "current_doc", None) if is_active and getattr(self, "current_doc", None) is not None else info.get("doc")
+        )
+        env = info.get("env") if info.get("env") is not None else (getattr(self, "current_unity_env", None) if is_active else None)
+        obj = info.get("obj") if info.get("obj") is not None else (getattr(self, "current_text_obj", None) if is_active else None)
+        is_bundle = bool(info.get("is_bundle", False) or (is_active and getattr(self, "is_bundle_file", False)) or sub is not None)
+        if not is_bundle or doc is None:
+            return False, f"{cur_p.name}: Only .unity3d bundles can be injected to a separate destination."
+
+        valid_dir, dir_err = validate_inject_destination_dir(target_dest.parent)
+        if valid_dir is None or dir_err is not None:
+            return False, f"{cur_p.name}: {dir_err or 'Invalid destination folder.'}"
+        try:
+            safe_dest = _assert_no_reparse_in_path(valid_dir / target_dest.name, must_exist=False)
+        except _StoryPathError as path_exc:
+            return False, f"{cur_p.name}: {path_exc}"
+
+        if not self._guard_save_story_xu003(doc, cur_p):
+            return False, f"{cur_p.name}: Blocked by unresolved glossary placeholder (XU003)."
+
+        backup_dir = self._get_backup_dir()
+        try:
+            safe_dest.parent.mkdir(parents=True, exist_ok=True)
+            if safe_dest.is_file() and backup_dir:
+                bak_path = make_collision_resistant_backup_path(safe_dest, backup_dir, tag="bak")
+                shutil.copy2(safe_dest, bak_path)
+
+            # Pass expected_source_sha256=None so destination is never compared against source_path SHA-256.
+            written_size = self._save_bundle_for_doc(
+                env,
+                obj,
+                doc,
+                safe_dest,
+                backup_dir=None,
+                expected_source_sha256=None,
+            )
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.exception(f"Destination inject failed for '{cur_p}' -> '{safe_dest}':", exc)
+            return False, f"{cur_p.name}: {exc}"
+
+        # Preserve entry["source_fingerprint"] & entry["stale_disk_diverged"] untouched (source file did not change).
+        if isinstance(entry, dict):
+            entry["last_injected_path"] = safe_dest
+
+        if isinstance(doc, StoryDocument):
+            try:
+                dest_sha = compute_file_fingerprint(safe_dest).sha256
+                if dest_sha:
+                    save_artificial_box_registry_entry(
+                        self._get_artificial_box_registry_path(),
+                        dest_sha,
+                        doc,
+                        source_path=str(safe_dest),
+                        is_bundle=True,
+                    )
+            except Exception as reg_exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning(
+                        "PA-04",
+                        f"Could not save artificial-box registry for '{safe_dest.name}': {reg_exc}",
+                    )
+
+        if isinstance(entry, dict):
+            entry["dirty"] = False
+        if is_active:
+            self.is_dirty = False
+        self._record_saved_checkpoint(cur_p, doc, "")
+        self.undo_journal.mark_saved(str(cur_p))
+        if sub is not None:
+            sub.mark_saved()
+
+        if getattr(self, "logger", None):
+            self.logger.info("File I/O", f"Injected bundle '{cur_p}' -> '{safe_dest}' ({written_size} bytes)")
+
+        # Secondary DEC-19 XUAT sync (only sync genuinely modified boxes; never fail verified bundle inject).
+        xuat_note = ""
+        modified_uids = set(info.get("modified_box_uids", set()))
+        if is_active:
+            modified_indices = set(getattr(self, "_modified_boxes", set()))
+            active_uids = set(getattr(self, "_modified_box_uids", set()))
+            modified_uids |= active_uids
+        else:
+            modified_indices = set()
+
+        if (
+            getattr(self, "var_sync_xuat", None) is not None
+            and self.var_sync_xuat.get()
+            and getattr(self, "xuat_search_roots", None)
+            and sub is None
+            and getattr(doc, "boxes", None)
+            and (modified_indices or modified_uids)
+        ):
+            try:
+                if is_active and getattr(self, "_original_jp_by_uid", None) is None:
+                    self._original_jp_by_uid = {
+                        _get_box_uid(b): b.clean_text
+                        for i, b in enumerate(doc.boxes)
+                        if _get_box_uid(b) is not None and not is_artificial_box(doc, i)
+                    }
+                    if getattr(self, "sync_manager", None) is not None:
+                        for b_uid, jp in self._original_jp_by_uid.items():
+                            self.sync_manager.register_jp_key(b_uid, jp)
+
+                orig_map = (
+                    getattr(self, "_original_jp_by_uid", {})
+                    if is_active
+                    else info.get("original_jp_by_uid", {})
+                )
+                if is_active and modified_indices:
+                    boxes_to_sync: Any = sorted(modified_indices)
+                    orphan_uids: set = set()
+                else:
+                    boxes_to_sync = [b for b in doc.boxes if _get_box_uid(b) in modified_uids]
+                    found_uids = {_get_box_uid(b) for b in boxes_to_sync if _get_box_uid(b) is not None}
+                    orphan_uids = modified_uids - found_uids
+
+                result, meta = self._sync_modified_boxes_to_xuat(
+                    doc=doc,
+                    boxes_or_indices=boxes_to_sync,
+                    orig_jp_map=orig_map,
+                    backup_dir=backup_dir,
+                )
+                clearable_uids, clearable_indices, failed_tokens = self._clearable_xuat_sets(
+                    result, meta, extra_uids=orphan_uids
+                )
+                if is_active:
+                    if hasattr(self, "_modified_boxes"):
+                        self._modified_boxes -= clearable_indices
+                    if hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids -= clearable_uids
+                if isinstance(entry, dict):
+                    cached_uids = entry.get("modified_box_uids", set())
+                    entry["modified_box_uids"] = cached_uids - clearable_uids
+                if result.synced_files:
+                    xuat_note = f" | Synced XUAT: {', '.join(sorted(result.synced_files))}"
+                if failed_tokens:
+                    xuat_note += f" | (XUAT retained {len(failed_tokens)} box(es))"
+                ineligible_count = int(meta.get("ineligible_box_count", 0) or 0)
+                if ineligible_count > 0:
+                    xuat_note += f" | (XUAT skipped {ineligible_count} box(es) without JP key)"
+            except Exception as xuat_err:
+                if getattr(self, "logger", None):
+                    self.logger.warning(
+                        "XUAT Sync",
+                        f"Secondary XUAT sync failed after destination inject (bundle succeeded): {xuat_err}",
+                    )
+                xuat_note = f" | (XUAT sync failed: {xuat_err})"
+        else:
+            if is_active:
+                if hasattr(self, "_modified_boxes"):
+                    self._modified_boxes.clear()
+                if hasattr(self, "_modified_box_uids"):
+                    self._modified_box_uids.clear()
+            if isinstance(entry, dict):
+                entry["modified_box_uids"] = set()
+
+        return True, f"Injected {safe_dest.name} ({written_size / 1024:.1f} KB) -> {safe_dest.parent.name}{xuat_note}"
+
+    def on_inject(
+        self,
+        *,
+        default_scope: Optional[str] = None,
+        target_path: Optional[Union[str, Path]] = None,
+    ) -> bool:
+        """Open Inject Confirmation & Scope modal and execute the confirmed InjectPlan."""
+        if not getattr(self, "current_file_path", None) and not getattr(self, "open_documents", None):
+            messagebox.showinfo("Nothing to Inject", "No active file is open.", parent=self)
+            return False
+
+        if not self._flush_active_widget():
+            return False
+        if not vars(self).get("subtitle_session") and getattr(self, "current_doc", None) is not None:
+            self._sync_active_doc_from_widgets()
+        self._save_active_document_state()
+
+        docs = self._collect_open_doc_descriptors(preferred_active=target_path)
+        if not docs:
+            messagebox.showinfo("Nothing to Inject", "No open files are available to inject.", parent=self)
+            return False
+
+        dest_info = self._resolve_inject_destination_info()
+        initial_scope = resolve_default_inject_scope(docs, requested_scope=default_scope)
+        has_any_bundle = any(d.is_bundle for d in docs)
+        saved_mode = getattr(self, "inject_mode", "destination")
+        initial_mode = saved_mode if (has_any_bundle and saved_mode in ("destination", "in_place")) else "in_place"
+
+        plan = ask_inject_plan(
+            self,
+            docs=docs,
+            initial_scope=initial_scope,
+            initial_mode=initial_mode,
+            dest_info=dest_info,
+            theme=getattr(self, "theme", None),
+        )
+        if plan is None or not plan.can_execute:
+            return False
+
+        # Persist user preferences only when changed.
+        prefs_changed = False
+        has_bundle_target = any(t.is_bundle for t in plan.targets)
+        if plan.mode == "destination" and plan.dest_dir is not None and has_bundle_target:
+            same_as_auto = (
+                dest_info.auto_detected
+                and dest_info.path is not None
+                and canonical_path_key(plan.dest_dir) == canonical_path_key(dest_info.path)
+            )
+            if not same_as_auto:
+                cur_cfg = getattr(self, "inject_destination_dir", None)
+                if cur_cfg is None or canonical_path_key(cur_cfg) != canonical_path_key(plan.dest_dir):
+                    self.inject_destination_dir = plan.dest_dir
+                    prefs_changed = True
+            if getattr(self, "inject_mode", "destination") != "destination":
+                self.inject_mode = "destination"
+                prefs_changed = True
+        elif plan.mode == "in_place" and has_bundle_target:
+            if getattr(self, "inject_mode", "destination") != "in_place":
+                self.inject_mode = "in_place"
+                prefs_changed = True
+        if prefs_changed and hasattr(self, "_save_user_prefs"):
+            self._save_user_prefs(silent=True)
+
+        active_key = (
+            canonical_path_key(self.current_file_path)
+            if getattr(self, "current_file_path", None)
+            else ""
+        )
+        succeeded: List[str] = []
+        failed: List[str] = []
+        for target in plan.targets:
+            if target.dest_path is None:
+                failed.append(f"{target.source_path.name}: Missing destination folder.")
+                continue
+            actual_is_active = bool(active_key and canonical_path_key(target.source_path) == active_key)
+            ok, msg = self._inject_document_entry(
+                target.source_path,
+                dest_path=target.dest_path,
+                is_active=actual_is_active,
+            )
+            if ok:
+                succeeded.append(msg)
+            else:
+                failed.append(msg)
+
+        self._dirty_state_changed()
+        if vars(self).get("subtitle_session"):
+            ws = vars(self).get("_subtitle_workspace")
+            if ws is not None and hasattr(ws, "refresh"):
+                try:
+                    ws.refresh()
+                except Exception:
+                    pass
+
+        skipped_n = len(plan.skipped_clean)
+        skip_suffix = f" ({skipped_n} clean skipped)" if skipped_n > 0 else ""
+        if failed:
+            detail = "\n".join(failed[:8])
+            if len(failed) > 8:
+                detail += f"\n... (+{len(failed) - 8} more)"
+            if succeeded:
+                summary = f"Injected {len(succeeded)} file(s), {len(failed)} failed{skip_suffix}."
+                messagebox.showwarning("Inject Completed with Errors", f"{summary}\n\n{detail}", parent=self)
+                if hasattr(self, "lbl_status"):
+                    self.lbl_status.config(text=summary)
+            else:
+                summary = f"Inject failed ({len(failed)} file(s))."
+                messagebox.showerror("Inject Failed", f"{detail}", parent=self)
+                if hasattr(self, "lbl_status"):
+                    self.lbl_status.config(text=summary)
+            return False
+
+        if len(succeeded) == 1:
+            summary = f"[INJECTED] {succeeded[0]}{skip_suffix}"
+        else:
+            dest_label = plan.dest_dir.name if (plan.mode == "destination" and plan.dest_dir is not None) else "in-place"
+            summary = f"[INJECTED] {len(succeeded)} file(s) -> {dest_label}{skip_suffix}"
+        if hasattr(self, "lbl_status"):
+            self.lbl_status.config(text=summary)
+        if hasattr(self, "show_toast"):
+            self.show_toast(summary)
+        return True
+
+    def on_inject_all(self) -> bool:
+        """Open Inject Confirmation modal pre-selected to All Dirty Opened Files."""
+        return self.on_inject(default_scope="all_dirty")
+
     def on_save(self) -> bool:
         """Repack and save the active file in-place, with optional XUAT dictionary sync.
 
@@ -10493,51 +11008,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.logger.info("File I/O", f"Saved plain text file '{self.current_file_path}' (backup in {backup_dir.name if backup_dir else 'none'})")
                 return True
 
-            if getattr(self, "is_box0_active", False):
-                self._on_box0_metadata_edited()
-            elif not self.current_doc.boxes:
-                # 0-box metadata-only story (BUG-19)
-                pass
-            elif self.var_preview_compiled.get():
-                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
-                    box = self.current_doc.boxes[self.current_box_idx]
-                    new_sp = (
-                        box.speaker
-                        if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
-                        else self.speaker_var.get()
-                    )
-                    if new_sp != box.speaker:
-                        self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
-            elif self.var_continuous_view.get():
-                self._sync_continuous_box_from_widget()
-                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
-                    box = self.current_doc.boxes[self.current_box_idx]
-                    new_sp = (
-                        box.speaker
-                        if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
-                        else self.speaker_var.get()
-                    )
-                    if new_sp != box.speaker:
-                        self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
-            else:
-                if 0 <= self.current_box_idx < len(self.current_doc.boxes):
-                    box = self.current_doc.boxes[self.current_box_idx]
-                    new_sp = (
-                        box.speaker
-                        if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
-                        else self.speaker_var.get()
-                    )
-                    new_tx = self.txt_dialogue.get("1.0", "end-1c")
-                    if new_tx != box.clean_text or new_sp != box.speaker:
-                        self.current_doc.inject_box(self.current_box_idx, new_sp, new_tx)
-                        self._modified_boxes.add(self.current_box_idx)
-                        self._track_modified_box_uid(self.current_box_idx)
-                        box = self.current_doc.boxes[self.current_box_idx]
-                        b_uid = _get_box_uid(box)
-                        if b_uid is not None:
-                            if not hasattr(self, "_modified_box_uids"):
-                                self._modified_box_uids = set()
-                            self._modified_box_uids.add(b_uid)
+            self._sync_active_doc_from_widgets()
 
             if self.is_bundle_file:
                 if not self._guard_save_story_xu003(self.current_doc, cur_p):
@@ -10849,7 +11320,26 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         backup_dir=None,
                         expected_source_sha256=None,
                     )
-                self._refresh_entry_source_fingerprint(entry, cur_p)
+                saved_fp = self._refresh_entry_source_fingerprint(entry, cur_p)
+                if isinstance(doc, StoryDocument):
+                    saved_sha = getattr(saved_fp, "sha256", "") if saved_fp is not None else ""
+                    if not saved_sha:
+                        saved_sha = self._get_file_sha256_safe(cur_p, entry)
+                    if saved_sha:
+                        try:
+                            save_artificial_box_registry_entry(
+                                self._get_artificial_box_registry_path(),
+                                saved_sha,
+                                doc,
+                                source_path=str(cur_p),
+                                is_bundle=True,
+                            )
+                        except Exception as reg_exc:
+                            if getattr(self, "logger", None):
+                                self.logger.warning(
+                                    "PA-04",
+                                    f"Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
+                                )
                 entry["dirty"] = False
                 self._record_saved_checkpoint(cur_p, doc, "")
                 self.undo_journal.mark_saved(str(cur_p))
@@ -10874,6 +11364,23 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 has_bom = bool(entry.get("has_bom", False))
                 nl = entry.get("newline", None)
                 write_atomic_encoded(cur_p, v2_text, encoding=enc, has_bom=has_bom, newline=nl)
+                if isinstance(doc, StoryDocument):
+                    saved_sha = self._get_file_sha256_safe(cur_p)
+                    if saved_sha:
+                        try:
+                            save_artificial_box_registry_entry(
+                                self._get_artificial_box_registry_path(),
+                                saved_sha,
+                                doc,
+                                source_path=str(cur_p),
+                                is_bundle=False,
+                            )
+                        except Exception as reg_exc:
+                            if getattr(self, "logger", None):
+                                self.logger.warning(
+                                    "PA-04",
+                                    f"Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
+                                )
                 entry["dirty"] = False
                 self._record_saved_checkpoint(cur_p, doc, "")
                 self.undo_journal.mark_saved(str(cur_p))
@@ -13222,9 +13729,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         cur_ws = getattr(self, "_current_project_path", None)
         if not save_as and cur_ws is not None:
             return self.save_project(cur_ws)
-        init_dir = str(cur_ws.parent) if cur_ws is not None else (
-            str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
-        )
+        last_proj = getattr(self, "last_project_dir", None)
+        last_open = getattr(self, "last_opened_dir", None)
+        if cur_ws is not None:
+            init_dir = str(cur_ws.parent)
+        elif last_proj and last_proj.exists():
+            init_dir = str(last_proj)
+        elif last_open and last_open.exists():
+            init_dir = str(last_open)
+        else:
+            init_dir = None
         init_file = cur_ws.name if cur_ws is not None else ""
         target = filedialog.asksaveasfilename(
             initialdir=init_dir,
@@ -13293,20 +13807,28 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return False
 
         self._current_project_path = ws_path
+        self.last_project_dir = ws_path.parent
         self.lbl_status.config(
             text=(
                 f"Saved project '{ws_path.name}' ({len(file_entries)} file(s)) — "
-                "story edits are not yet written to bundle/XUAT (Ctrl+Shift+S to save file)."
+                "story edits are not yet written to bundle/XUAT (Ctrl+Shift+S to inject)."
             )
         )
         self.show_toast(
-            "Project (.misora) saved — story edits are not yet written to bundle/XUAT (use Ctrl+Shift+S to save file)."
+            "Project (.misora) saved — story edits are not yet written to bundle/XUAT (use Ctrl+Shift+S to inject)."
         )
         return True
 
     def on_open_project(self) -> None:
         """Prompt for a .misora file and open the workspace session."""
-        init_dir = str(self.last_opened_dir) if getattr(self, "last_opened_dir", None) and self.last_opened_dir.exists() else None
+        last_proj = getattr(self, "last_project_dir", None)
+        last_open = getattr(self, "last_opened_dir", None)
+        if last_proj and last_proj.exists():
+            init_dir = str(last_proj)
+        elif last_open and last_open.exists():
+            init_dir = str(last_open)
+        else:
+            init_dir = None
         target = filedialog.askopenfilename(
             initialdir=init_dir,
             title="Open Misora Project",
@@ -13460,6 +13982,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             messagebox.showwarning("Project Open Notice", full_notice, parent=self)
 
         self._current_project_path = ws_path
+        self.last_project_dir = ws_path.parent
         self.lbl_status.config(text=f"Opened project '{ws_path.name}' ({len(opened_entries)} file(s)).")
         return True
 

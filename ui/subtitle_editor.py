@@ -67,7 +67,7 @@ class SubtitleWorkspaceController:
         actions.pack(side="right")
         _button(actions, "Import…", self.import_script)
         _button(actions, "Export…", self.export_script)
-        _button(actions, "Save bundle", app.on_save)
+        _button(actions, "Inject...", app.on_inject)
         self.identity = ttk.Label(head, anchor="w")
         self.identity.pack(fill="x", expand=True)
         bar = ttk.Frame(frame)

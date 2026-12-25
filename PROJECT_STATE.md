@@ -1,6 +1,6 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-25 · `main@95d81e07892aa2f33c64138f2b0add8d39ce8201` (post-PR #72) · internal code `1.4.15.38`.
+**Snapshot:** 2026-12-25 · Track 3 working baseline `main@5d6df2ad47b5ad4a0d073d7645da95850f5bd793` · internal code `1.4.15.38`.
 **Version authority:** root `__init__.py`. Latest public release remains `1.4.15`. `v1.5.0` remains `CANCELLED / NOT RELEASED / promotion not authorized` (DEC-01A).
 
 ## Current architecture
@@ -12,6 +12,7 @@
 - Historical `GLOSS-01/02` (PRs #50/#56) and `STORY-BATCH-01` (PR #57) introduced v3 glossary assistance and headless batching. `GLOSS-V4-01` (PR #68) introduced the shared pure-stdlib native v4 core, read-only catalogue and unit DB access, masking and offline replay. `GLOSS-V4-ADV` (PR #69) moved the ADV CLI to v4 and retired `core/story_batch/`, superseding `DEC-29`. `GLOSS-V4-DESKTOP` (PR #70) moved Desktop to v4, retired v3 and superseded `DEC-27`. Desktop remains default-off with read-only directory selection, in-memory document-bound sparse sessions and armed XU003 write guards.
 - Story workflow evolved through read-only inventory and local/ZIP/Web routes (PRs #58–#60), desktop integration (PR #61), recursive discovery and Auto/Misora targeting (PR #62), and the research ledger (PR #63). PR #64 retired the desktop dialog in favor of the unmasked Story CLI v2 worker protocol. CLI Track 2 (PR #71) extended native v4 workflows to LipSyncOthers and movie subtitles, preserving source addressing, separators and exact float32 timings.
 - PR #72 restored the persistent Mimi-style Story CLI launcher, portable path discovery and native pickers, one-click Collect & Apply and Undo Last Apply, and the offline dashboard. Agent/ZIP jobs carry the standalone self-auditing worker. Lore-first packets resolve unambiguous active speakers and keep ambiguous or composite labels unvoiced unless explicitly attributed with a bound digest. The CLI retains receipt ownership checks and offline replay.
+- Track 3 adds a reviewed Inject flow for one document or all dirty open documents, validated `RedirectedResources` destination resolution, destination backups and SHA-256-bound registry updates. `Ctrl+Shift+S` opens Inject; `Ctrl+Alt+S` saves in-place. Internal code version remains `1.4.15.38`; this engineering milestone does not authorize a public release.
 
 ## Latest verification snapshot
 

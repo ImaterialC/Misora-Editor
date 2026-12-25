@@ -25,11 +25,8 @@ GLOSS-01/02 delivered the historical v3 Desktop and prompt bridge in PRs #50/#56
 | **T-17** | P2 | `PROPOSAL` | Add a pre-scan warning and scope selector before broad Replace All scans (Whole Game / Selected Folder / Opened Files) to prevent unexpected long scans/freezes. |
 | **T-18** | P2 | `PROPOSAL` | Add explicit Current File scope to Replace; coordinate its behavior with Project/Opened Files, Selected Folder and Whole Game/Translation Root scopes. |
 | **T-19** | P2 | `PROPOSAL` | Make Select All include Box 0 metadata by default; coordinate with T-09 selection semantics. |
-| **T-05** | P3 | `PROPOSAL` | Redesign path terminology and expose separate Game Folder, RedirectedResources and XUnity.AutoTranslator Text Folder paths; validate auto-detection across languages/frameworks before deciding UI. |
+| **T-05** | P3 | `PROPOSAL` | Validate path auto-detection across additional languages and framework layouts beyond the supported `RedirectedResources` candidates. |
 | **T-22** | P3 | `PROPOSAL` | Standardize terminology: reserve Project for opened files / dirty state / active `.misora` work; use Game / Game Folder for the full game translation directory. Final wording requires design confirmation. |
-| **T-21** | P3 | `PROPOSAL` | Rename end-to-end bundle Save/Patch action from Apply to Inject, while keeping ordinary in-editor Apply language distinct. |
-| **T-20** | P3 | `PROPOSAL` | Add batch Inject All for opened files. Before execution, list dirty files to inject and clean files to skip. |
-| **T-06** | P3 | `PROPOSAL` | Remember separate default directories for saving `.misora` workspace state and saving/injecting source files. Confirm persistence semantics. |
 | **T-06b** | P3 | `REPORTED` + `NEEDS-REPRO` / `PROPOSAL` | Verify close-button behavior and decide whether closing the final file/window should offer a Save Project prompt. Reproduce current behavior and approve dirty-state UX before implementation. |
 | **T-09** | P3 | `PROPOSAL` | Review explicit Insert Box / Replace Box / tri-state Select All Box controls. First reconcile overlap with shipped controls and T-19. Cross-link: **PA-04** (graduated; merged in PR #39 and completed in Track 2 / [MILESTONES.md](MILESTONES.md)) delivered continuation box insertion without altering legacy `on_box_new()`. |
 | **T-10** | P3 | `PROPOSAL` | Add selected-box card-level visual highlighting in All Script alongside the active-box highlight; measure the virtualized card-pool impact. |
