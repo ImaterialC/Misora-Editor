@@ -543,8 +543,12 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
         self.assertIn("<Escape>", dlg_src)
         self.assertIn("WM_DELETE_WINDOW", dlg_src)
 
-        # 4. Version lock & legacy on_box_new() untouched
-        self.assertIn('__version__ = "1.4.15.38"', _read("__init__.py"))
+        # 4. Single-source version format/parity & legacy on_box_new() untouched
+        import re
+        import core.mtl_engine as mtl_engine
+        m = re.search(r'^__version__\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"\s*$', _read("__init__.py"), re.M)
+        self.assertIsNotNone(m, "Root __init__.py must declare a valid single-source __version__")
+        self.assertEqual(mtl_engine.APP_VERSION, m.group(1))
         host_src = _read("misora.py")
         self.assertIn("def on_box_new(self) -> None:", host_src)
         self.assertIn("def on_insert_continuation_box(self) -> bool:", host_src)

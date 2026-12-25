@@ -202,6 +202,7 @@ class TestV15S08ReleaseGateStress(unittest.TestCase):
         self.app.var_continuous_view.set(True)
         self.app._on_toggle_continuous_view()
         self.app._set_mtl_drawer_mode("all_script")
+        self.app.mtl_config.use_xuat_cache = False
         self.app.var_mtl_all_engine.set("Google")
 
         def _slow_translate(self_eng, text, config=None, xuat_cache=None):

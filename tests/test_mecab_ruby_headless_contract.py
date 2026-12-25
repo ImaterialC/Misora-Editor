@@ -1220,7 +1220,11 @@ class TestMecabIntegrationAndGovernance(unittest.TestCase):
                 self.assertFalse(isinstance(node, ast.Import) and any(a.name == "misora" for a in node.names), rel)
                 self.assertFalse(isinstance(node, ast.ImportFrom) and node.module == "misora", rel)
         self.assertNotIn("import tkinter", self.read("ui/ruby_layout.py"))
-        self.assertIn('__version__ = "1.4.15.38"', self.read("__init__.py"))
+        import re
+        import core.mtl_engine as mtl_engine
+        m = re.search(r'^__version__\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"\s*$', self.read("__init__.py"), re.M)
+        self.assertIsNotNone(m, "Root __init__.py must declare a valid single-source __version__")
+        self.assertEqual(mtl_engine.APP_VERSION, m.group(1))
         self.assertIn("permissions:\n  contents: read", self.read(".github/workflows/ci-headless.yml"))
         ci = self.read(".github/workflows/ci-headless.yml")
         ci_suites = [line.strip().rstrip("\\").strip()

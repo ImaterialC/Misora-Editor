@@ -758,7 +758,11 @@ class TestAtlasSupervisorAndAdapter(unittest.TestCase):
 class TestGovernanceLocks(unittest.TestCase):
     def read(self, rel): return (ROOT / rel).read_text(encoding="utf-8-sig")
     def test_version_decision_spec_feature_and_ci_locks(self):
-        self.assertIn('__version__ = "1.4.15.38"', self.read("__init__.py"))
+        import re
+        import core.mtl_engine as mtl_engine
+        m = re.search(r'^__version__\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"\s*$', self.read("__init__.py"), re.M)
+        self.assertIsNotNone(m, "Root __init__.py must declare a valid single-source __version__")
+        self.assertEqual(mtl_engine.APP_VERSION, m.group(1))
         decisions = self.read("docs/project/DECISIONS.md")
         self.assertIn("DEC-25", decisions)
         self.assertIn("not a security sandbox", decisions.lower())

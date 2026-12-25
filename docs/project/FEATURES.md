@@ -1,6 +1,6 @@
 # Feature & UX Backlog
 
-**Snapshot:** `main@95d81e07892aa2f33c64138f2b0add8d39ce8201` · internal `1.4.15.38` · 2026-12-25.
+**Snapshot:** `v1.5.0` Release Cut (based on `main@df257c4b5a0428217350f0a51ac72e7dee449239`) · public release `1.5.0` · 2026-12-25.
 **Scope:** proposed capabilities and UX changes. These records are not blanket implementation authorization. Per-slice authorization is recorded in the owning issue/decision; all other proposals remain frozen.
 
 ## Package A follow-ons (parked)
@@ -12,6 +12,7 @@ Historical governance pointers (not active/deferred proposals):
 - `PA-05b` (offline translator plugins `core/mtl_plugins/`, Sugoi loopback refactor, ATLAS V14 32-bit supervised subprocess bridge, Custom Offline HTTP adapter) was authorized by `PROJECT-LEAD-GO` under [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40) ([#7710610334](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7710610334), [#7712053472](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7712053472), [#7718916477](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7718916477), [#7725923694](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7725923694); see [DEC-25](DECISIONS.md#dec-25)) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #44 · `80082ecd` · Issue #40 [#7754956444](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7754956444)).
 - **PA-05a** was authorized by `PROJECT-LEAD-GO` · [Issue #40 comment 7582739626](https://github.com/ImaterialC/Misora-Editor/issues/40#issuecomment-7582739626) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #42 · Issue #40 `#issuecomment-7709850692`) alongside the specification-only [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md).
 - **T-09** was reconciled in the PA-04 toolbar follow-up recorded in [MILESTONES.md](MILESTONES.md): Row 3 `Insert` routes to continuation insertion, Edit retains clipboard Paste discoverability, Replace remains direct, and the shipped tri-state selector remains distinct. T-19's separate Box 0 selection proposal remains open.
+- **T-10** (All Script selected-box card highlighting) was reconciled in `v1.5.0` Track 5 (`main@df257c4b`, `WISH-09`), delivering Excel-like range selection and 4 distinct WCAG-verified card states in [MILESTONES.md](MILESTONES.md).
 
 ## Glossary governance history
 
@@ -28,8 +29,6 @@ GLOSS-01/02 delivered the historical v3 Desktop and prompt bridge in PRs #50/#56
 | **T-05** | P3 | `PROPOSAL` | Validate path auto-detection across additional languages and framework layouts beyond the supported `RedirectedResources` candidates. |
 | **T-22** | P3 | `PROPOSAL` | Standardize terminology: reserve Project for opened files / dirty state / active `.misora` work; use Game / Game Folder for the full game translation directory. Final wording requires design confirmation. |
 | **T-06b** | P3 | `REPORTED` + `NEEDS-REPRO` / `PROPOSAL` | Verify close-button behavior and decide whether closing the final file/window should offer a Save Project prompt. Reproduce current behavior and approve dirty-state UX before implementation. |
-| **T-09** | P3 | `PROPOSAL` | Review explicit Insert Box / Replace Box / tri-state Select All Box controls. First reconcile overlap with shipped controls and T-19. Cross-link: **PA-04** (graduated; merged in PR #39 and completed in Track 2 / [MILESTONES.md](MILESTONES.md)) delivered continuation box insertion without altering legacy `on_box_new()`. |
-| **T-10** | P3 | `PROPOSAL` | Add selected-box card-level visual highlighting in All Script alongside the active-box highlight; measure the virtualized card-pool impact. |
 | **T-07** | P4 | `PROPOSAL` | Extend lazy 350 ms tooltips selectively to useful labels/panels. Avoid blanket coverage and timer/lifecycle risk. |
 
 ## Deferred proposals
@@ -39,7 +38,7 @@ GLOSS-01/02 delivered the historical v3 Desktop and prompt bridge in PRs #50/#56
 | **T-11** | `PROPOSAL` · `DEFERRED` | Read-only Original Data panel. Requires identity, provenance, snapshot persistence and restore semantics; not an approved Master Undo design. Governed by the parked/unauthorized `PA-05c` gate above and specification-only [TIER2_BACKUP_CONTRACT.md](../specs/TIER2_BACKUP_CONTRACT.md). |
 | **T-12** | `SOURCE-OBSERVED` · `DEFERRED` | Async XUAT disk scan/write. Historical measurement: about 2.899 s over 1,814 files / 243k lines, accepted under a recorded waiver. Any worker must use immutable snapshots and obey the Tk main-thread boundary. Do not promise zero-latency without measurement. |
 | **T-13** | `PROPOSAL` · `DEFERRED` | Human-readable XUAT backup/revert with provenance, encoding/fingerprint, path mapping, preview and selective re-import. Depends on T-11 and the parked/unauthorized `PA-05c` gate above ([TIER2_BACKUP_CONTRACT.md](../specs/TIER2_BACKUP_CONTRACT.md)). |
-| **T-14** | `PROPOSAL` · `DEFERRED` | GitHub Actions release ZIP/EXE pipeline. The cancelled v1.5.0 campaign does not authorize this; reconsider only with a new release/build/signing/licensing/AV/reproducibility/rollback charter. |
+| **T-14** | `PROPOSAL` · `DEFERRED` | GitHub Actions release ZIP/EXE pipeline. The `v1.5.0` desktop release cut does not authorize automated ZIP/EXE packaging; reconsider only with a new release/build/signing/licensing/AV/reproducibility/rollback charter. |
 
 ## Triage rules
 

@@ -391,8 +391,12 @@ class TestPA03StaticAndGovernanceContracts(unittest.TestCase):
         self.assertIn("AIPromptPanel(self.tab_ai_prompt_frame, self)", drawer_src)
         self.assertIn('self._switch_side_drawer_tab("mtl")', drawer_src)
 
-        # Version lock untouched
-        self.assertIn('__version__ = "1.4.15.38"', _read("__init__.py"))
+        # Single-source version format and parity check
+        import re
+        import core.mtl_engine as mtl_engine
+        m = re.search(r'^__version__\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"\s*$', _read("__init__.py"), re.M)
+        self.assertIsNotNone(m, "Root __init__.py must declare a valid single-source __version__")
+        self.assertEqual(mtl_engine.APP_VERSION, m.group(1))
 
         # CI registration & permissions lock
         ci_src = _read(".github/workflows/ci-headless.yml")

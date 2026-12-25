@@ -8,7 +8,7 @@
   <a href="https://www.python.org/downloads/"><img src="https://img.shields.io/badge/python-3.11+-blue.svg" alt="Python 3.11+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-pink.svg" alt="License: MIT"></a>
   <a href="https://github.com/K0lb3/UnityPy"><img src="https://img.shields.io/badge/UnityPy-1.20+-green.svg" alt="UnityPy"></a>
-  <img src="https://img.shields.io/badge/public%20version-1.4.15-brightgreen.svg" alt="Public version 1.4.15">
+  <img src="https://img.shields.io/badge/public%20version-1.5.0-brightgreen.svg" alt="Public version 1.5.0">
 </p>
 
 > A dedicated revision editor, multi-scope search engine, and interchange suite for Princess Connect! Re:Dive Unity3D story assets and XUAT translation dictionaries.
@@ -22,31 +22,32 @@ Use **Ctrl+S** to save the `.misora` workspace session. Use **Ctrl+Shift+S** to 
 ## Key features
 
 ### Bundle editing and data integrity
-- Open and edit supported `.unity3d` story bundles without a separate extract/repack workflow.
-- Save through verified temporary-file staging and atomic replacement safeguards.
+- Open and edit supported `.unity3d` story bundles (`ADV`, `LipSyncOthersData`, and movie `SubtitleData`) without a separate extract/repack workflow.
+- Save through verified temporary-file staging and atomic replacement safeguards, with external-modification fingerprinting and stale-disk guards.
 - Review single-document or all-dirty inject scope before writing; bundle destinations are validated and existing destination files receive a backup.
-- Configure or auto-detect a `RedirectedResources` destination. Text documents remain in-place saves.
+- First-run setup wizard and configurable `RedirectedResources` / CDN paths, plus reviewed cross-bundle `.unity3d` import with preview, lock-skipping, and 1-step Undo.
 - Synchronize bundle corrections with matching XUAT text dictionaries when applicable.
 - Preserve text encoding and line-ending metadata; use strict decoding rather than silently replacing invalid bytes.
 
 ### Story editing
-- Dialogue View presents player-facing dialogue without technical command cues.
-- All Script View (`Ctrl+Alt+C`) presents a chapter in a scrollable card flow.
+- Dialogue View presents player-facing dialogue with empirical five-tier rulers, Smart Auto Word Wrap, and graduated continuation-box insertion/deletion.
+- All Script View (`Ctrl+Alt+C`) presents a chapter in a virtualized scrollable card flow with Excel-like range selection (`Shift+Up/Down`, `Shift+Click`) and four distinct card states.
 - Raw Commands View exposes the underlying engine command records and decoded arguments.
-- Box 0 supports chapter metadata and synopsis editing.
+- Dedicated movie subtitle workspace supports SRT, ASS/SSA, WebVTT, and subtitle JSON interchange with exact float32 timing preservation.
+- Box 0 supports chapter metadata and synopsis editing; cross-box Undo/Redo and eager Win32 Unicode clipboard support multi-instance workflows.
 - Translation Lock (`Ctrl+L`) protects selected boxes from supported bulk operations.
 
 ### Interchange and search
-- Import/export Clean Story Interchange Format (CSIF).
+- Import/export Clean Story Interchange Format (CSIF) and optional native Glossary v4 masked sessions (default off, read-only manifest directory).
 - Preview multi-line script paste before applying changes.
 - Search across supported file, folder, and project scopes.
 - Regex, Japanese Unicode normalization, result highlighting, and structured Replace All support translation workflows.
 
 ### Translation, formatting, and safety
-- DeepL and local LLM translation integrations.
-- DPAPI credential protection on Windows and secret redaction in logs/diagnostic exports.
-- Shared NGUI tag handling, ruby/gradient formatting, and dialogue overflow indicators.
-- Workspace persistence, undo/redo, file-integrity safeguards, and window-geometry protections.
+- DeepL, local LLM, read-only 3-category XUAT Cache provenance, and static offline translator plugins (Local / Sugoi, Custom Offline HTTP, supervised 32-bit ATLAS V14 bridge).
+- Optional render-only dual-backend MeCab furigana (above-kanji ruby and inline parentheses) and AI Prompt presets / Quick Launch panel.
+- DPAPI credential protection on Windows, secret redaction in logs/diagnostic exports, and Win32 Job Object worker lifecycle containment (not a security sandbox).
+- Windows DWM dark title bars, themed flat `ttk.Scrollbar` controls, shared NGUI tag handling, ruby/gradient formatting, and window-geometry protections.
 
 ## Keyboard shortcuts
 
@@ -106,7 +107,7 @@ Misora-Editor/
 │   ├── theme_utils.py      # Theme palettes and contrast helpers
 │   ├── widgets.py          # Shared Tk widgets and progress manager
 │   ├── dialogs/             # Common, MTL, and XUAT dialogs
-│   ├── mixins/              # Eight MisoraApp UI mixins
+│   ├── mixins/              # Nine MisoraApp UI mixins
 │   └── legacy_seam.py      # Late-bound compatibility lookups
 ├── docs/
 │   ├── ai/                  # Agent context router and migration provenance
