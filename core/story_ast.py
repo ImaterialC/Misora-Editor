@@ -26,6 +26,8 @@ WS_RE = re.compile(r"\s+")
 DASH_MAP = {c: "-" for c in "─—―–−‐‑"}
 BREAK_RE = re.compile(r"\r\n|[\r\n\v\f\x85\u2028\u2029]")
 BREAK_TAIL_RE = re.compile(r"(?:\r\n|[\r\n\v\f\x85\u2028\u2029])+$")
+LITERAL_BREAK_RE = re.compile(r"(?<!\\)(?:\\\\)*\\n")
+_B64_WS_RE = re.compile(rb"[\r\n\t ]+")
 
 # Default command names & categories in Priconne ADV
 DEFAULT_TEXT_CMDS = ("print", "tag")
@@ -91,12 +93,13 @@ def _invert3(b: bytes) -> bytes:
 
 
 def decode_arg(raw: bytes) -> str:
-    """Decode raw binary argument: invert -> base64 decode -> utf-8 text."""
+    """Decode raw binary argument: invert -> strict base64 decode -> utf-8 text."""
     inv = _invert3(raw)
+    cleaned = _B64_WS_RE.sub(b"", inv)
     try:
-        payload = base64.b64decode(inv, validate=True)
-    except (binascii.Error, ValueError):
-        payload = base64.b64decode(inv)
+        payload = base64.b64decode(cleaned, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError(f"Invalid Base64 in ADV argument payload: {exc}") from exc
     return payload.decode("utf-8", "surrogateescape")
 
 
@@ -122,9 +125,7 @@ def xuat_to_game(s: str, br: str = "\n") -> str:
     if not s:
         return s
     s = PLAYER_PLACEHOLDER_RE.sub("{0}", s)
-    if br in (chr(92) + "n", "\\n"):
-        return BREAK_RE.sub(chr(92) + "n", s)
-    return BREAK_RE.sub(br, s)
+    return BREAK_RE.sub(lambda _m: br, s)
 
 
 def norm_search(s: str, match_case: bool = False) -> str:
@@ -369,6 +370,10 @@ class StoryDocument:
             for a in r.args:
                 for m in BREAK_RE.finditer(a):
                     counter[m.group()] += 1
+                if r.cmd_name in DEFAULT_TEXT_CMDS or r.cmd_id == 1:
+                    lit_hits = len(LITERAL_BREAK_RE.findall(a))
+                    if lit_hits:
+                        counter["\\n"] += lit_hits
 
             if r.cmd_name in DEFAULT_TEXT_CMDS:
                 if r.cmd_name == "print" and len(r.args) >= 2:
@@ -705,9 +710,26 @@ class StoryDocument:
             else:
                 rec.args = [converted_text] + rec.args[1:]
         else:
-            core = converted_text.rstrip("\r\n\v\f\x85\u2028\u2029")
-            m = BREAK_TAIL_RE.search(converted_text)
-            tail = m.group() if m else ""
+            if self.break_char == "\\n":
+                tail_count = 0
+                probe = converted_text
+                while probe.endswith("\\n"):
+                    bs = 0
+                    k = len(probe) - 2
+                    while k >= 0 and probe[k] == "\\":
+                        bs += 1
+                        k -= 1
+                    if bs % 2 == 1:
+                        tail_count += 1
+                        probe = probe[:-2]
+                    else:
+                        break
+                core = probe
+                tail = "\\n" * tail_count
+            else:
+                core = converted_text.rstrip("\r\n\v\f\x85\u2028\u2029")
+                m = BREAK_TAIL_RE.search(converted_text)
+                tail = m.group() if m else ""
 
             target_idx = next((k for k, s in enumerate(segs) if s.raw.strip()), 0)
             for k, seg in enumerate(segs):
@@ -787,7 +809,10 @@ class StoryDocument:
         else:
             snap = snapshot
 
-        new_records, _, _ = self._records_from_snapshot(snap)
+        new_records, target_kind, target_sp = self._records_from_snapshot(snap)
+        first_text_uid = next(
+            r.uid for r in new_records if r.cmd_name in DEFAULT_TEXT_CMDS
+        )
 
         if not self.boxes:
             # Document has no boxes yet: append records
@@ -805,13 +830,37 @@ class StoryDocument:
         else:
             # Insert between boxes: anchor BEFORE destination box's start_idx
             dest_start, _, _ = self._get_box_record_span(self.boxes[index])
+            prec_text_cmd = None
+            has_breaker_before = False
+            for i in range(dest_start - 1, -1, -1):
+                r = self.records[i]
+                if r.uid in self.removed_records:
+                    continue
+                if r.cmd_id in DEFAULT_BREAKER_IDS:
+                    has_breaker_before = True
+                    break
+                if r.cmd_name in DEFAULT_TEXT_CMDS:
+                    prec_text_cmd = r
+                    break
+            prefix_records: List[Record] = []
+            if prec_text_cmd is not None and not has_breaker_before:
+                prec_kind = prec_text_cmd.cmd_name
+                prec_sp = (
+                    prec_text_cmd.args[0]
+                    if prec_kind == "print" and len(prec_text_cmd.args) >= 2
+                    else ""
+                )
+                if prec_kind == target_kind and prec_sp == target_sp:
+                    prefix_records.append(Record(cmd_id=10, cmd_name="touch", args=[]))
             breaker_rec = Record(cmd_id=10, cmd_name=breaker_cmd, args=[])
-            self.records[dest_start:dest_start] = new_records + [breaker_rec]
+            self.records[dest_start:dest_start] = prefix_records + new_records + [breaker_rec]
 
         self._collapse_duplicate_breakers()
         self._rebuild_boxes()
-        target_box_idx = max(0, min(index, len(self.boxes) - 1))
-        return self.boxes[target_box_idx]
+        inserted = next((b for b in self.boxes if b.uid == first_text_uid), None)
+        if inserted is None:
+            raise RuntimeError(f"Inserted box (uid={first_text_uid}) not found after rebuild.")
+        return inserted
 
     def replace_box(self, box_index: int, snapshot: BoxSnapshot) -> BoxSnapshot:
         """

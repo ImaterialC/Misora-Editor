@@ -48,9 +48,12 @@ def is_reparse_or_symlink(st: os.stat_result) -> bool:
     return bool(attrs & _FILE_ATTRIBUTE_REPARSE_POINT)
 
 
-def _is_windows_reserved_name(segment: str) -> bool:
+def is_windows_reserved_name(segment: str) -> bool:
     stem = segment.split(".", 1)[0].rstrip(" ").upper()
     return stem in _WINDOWS_RESERVED_NAMES
+
+
+_is_windows_reserved_name = is_windows_reserved_name
 
 
 def validate_safe_relative_path(rel_str: str, *, field_name: str = "relative_path") -> str:

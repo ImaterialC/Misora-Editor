@@ -129,7 +129,7 @@ class WorkspaceSession:
         if not isinstance(data, dict):
             raise WorkspaceError("Workspace JSON root must be an object.")
         schema_ver = data.get("schema_version")
-        if schema_ver != WORKSPACE_SCHEMA_VERSION:
+        if type(schema_ver) is not int or schema_ver != WORKSPACE_SCHEMA_VERSION:
             raise WorkspaceError(
                 f"Unsupported .misora schema_version: {schema_ver!r} (expected {WORKSPACE_SCHEMA_VERSION})."
             )
@@ -146,13 +146,20 @@ class WorkspaceSession:
         if isinstance(active_box_idx, bool) or not isinstance(active_box_idx, int) or active_box_idx < 0:
             active_box_idx = 0
 
-        is_box0_active = bool(data.get("is_box0_active", False))
+        raw_box0 = data.get("is_box0_active", False)
+        if not isinstance(raw_box0, bool):
+            raise WorkspaceError(f"Workspace 'is_box0_active' must be a boolean, got {raw_box0!r}.")
+        is_box0_active = raw_box0
 
         view_mode = data.get("view_mode", "dialogue")
+        if not isinstance(view_mode, str):
+            raise WorkspaceError(f"Workspace 'view_mode' must be a string, got {view_mode!r}.")
         if view_mode not in _VALID_VIEW_MODES:
             view_mode = "dialogue"
 
         search_scope = data.get("search_scope", "project")
+        if not isinstance(search_scope, str):
+            raise WorkspaceError(f"Workspace 'search_scope' must be a string, got {search_scope!r}.")
         if search_scope not in _VALID_SEARCH_SCOPES:
             search_scope = "project"
 

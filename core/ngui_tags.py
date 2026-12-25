@@ -132,15 +132,21 @@ class TagMasker:
         re.IGNORECASE | re.DOTALL,
     )
 
+    _EXISTING_MARKER_ID_RE = re.compile(r"__\s*[Mm]_\s*(\d+)\s*__")
+
     @classmethod
     def mask(cls, text: str) -> Tuple[str, Dict[str, str]]:
-        """Replace all tags and placeholders with safe __M_n__ tokens."""
+        """Replace all tags and placeholders with non-colliding __M_n__ tokens."""
+        used_ids = {int(m.group(1)) for m in cls._EXISTING_MARKER_ID_RE.finditer(text)}
         tag_map: Dict[str, str] = {}
         counter = [0]
 
         def repl(match: re.Match) -> str:
             token = match.group(0)
+            while counter[0] in used_ids:
+                counter[0] += 1
             tag_id = str(counter[0])
+            used_ids.add(counter[0])
             counter[0] += 1
             tag_map[tag_id] = token
             return f"__M_{tag_id}__"
@@ -151,11 +157,11 @@ class TagMasker:
     @classmethod
     def unmask(cls, text: str, tag_map: Dict[str, str]) -> str:
         """
-        Restore original tags from placeholder tokens, resilient to MT engine spacing
-        variations (e.g., '__ M _ 0 __' or '__m_0__').
+        Restore original tags from placeholder tokens in a single pass, resilient to
+        MT engine spacing variations (e.g., '__ M _ 0 __' or '__m_0__').
         """
-        result = text
-        for tag_id, original in tag_map.items():
-            pattern = re.compile(r"__\s*[Mm]_\s*" + re.escape(tag_id) + r"\s*__")
-            result = pattern.sub(lambda m, o=original: o, result)
-        return result
+        if not tag_map:
+            return text
+        keys_alt = "|".join(re.escape(k) for k in sorted(tag_map.keys(), key=len, reverse=True))
+        pattern = re.compile(r"__\s*[Mm]_\s*(" + keys_alt + r")\s*__")
+        return pattern.sub(lambda m: tag_map[m.group(1)], text)

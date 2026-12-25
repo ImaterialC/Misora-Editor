@@ -180,7 +180,11 @@ try:
         should_run_first_run_wizard,
         validate_cdn_folder,
     )
-    from misora.core.story_files import StoryError as _StoryPathError, assert_no_reparse_in_path as _assert_no_reparse_in_path
+    from misora.core.story_files import (
+        StoryError as _StoryPathError,
+        assert_no_reparse_in_path as _assert_no_reparse_in_path,
+        ensure_safe_directory as _ensure_safe_directory,
+    )
     from misora.core.story_workflow import normalize_workflow_config
     from misora.core.mtl_engine import _call_with_supported_kwargs
     from misora.core.mecab import MecabConfig, MecabRuntime
@@ -285,7 +289,11 @@ except ImportError:
         should_run_first_run_wizard,
         validate_cdn_folder,
     )
-    from core.story_files import StoryError as _StoryPathError, assert_no_reparse_in_path as _assert_no_reparse_in_path
+    from core.story_files import (
+        StoryError as _StoryPathError,
+        assert_no_reparse_in_path as _assert_no_reparse_in_path,
+        ensure_safe_directory as _ensure_safe_directory,
+    )
     from core.story_workflow import normalize_workflow_config
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
     from core.win_chrome import apply_windows_dark_title_bar_to_tk
@@ -2093,7 +2101,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "last_project_dir": str(self.last_project_dir) if getattr(self, "last_project_dir", None) else "",
                 "inject_destination_dir": str(self.inject_destination_dir) if getattr(self, "inject_destination_dir", None) else "",
                 "inject_mode": (
-                    self.inject_mode
+                    getattr(self, "inject_mode", "destination")
                     if getattr(self, "inject_mode", "destination") in ("destination", "in_place")
                     else "destination"
                 ),
@@ -2140,7 +2148,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 "sync_xuat": bool(self.var_sync_xuat.get()) if hasattr(self, "var_sync_xuat") else True,
                 "show_edit_ribbon": bool(self.var_show_edit_ribbon.get()) if hasattr(self, "var_show_edit_ribbon") else getattr(self, "_saved_show_edit_ribbon", True),
                 "show_ngui_ribbon": bool(self.var_show_ngui_ribbon.get()) if hasattr(self, "var_show_ngui_ribbon") else getattr(self, "_saved_show_ngui_ribbon", False),
-                "xuat_cache_enabled": dict(self.xuat_cache_enabled),
+                "xuat_cache_enabled": dict(getattr(self, "xuat_cache_enabled", {}) or {}),
                 "mtl_drawer_enabled_engines": dict(getattr(self, "_mtl_drawer_enabled_engines", {})),
                 "xuat_cleanup": {
                     "safety_backup_enabled": bool(
@@ -11058,7 +11066,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         backup_dir = self._get_backup_dir()
         try:
-            safe_dest.parent.mkdir(parents=True, exist_ok=True)
+            safe_parent = _ensure_safe_directory(safe_dest.parent)
+            safe_dest = _assert_no_reparse_in_path(safe_parent / target_dest.name, must_exist=False)
+            if safe_parent.resolve(strict=True) != safe_parent:
+                raise _StoryPathError(
+                    f"Inject destination directory resolved outside validated path: '{safe_parent}'"
+                )
+            if safe_dest.exists() and not safe_dest.is_file():
+                raise _StoryPathError(f"Inject destination is not a regular file: '{safe_dest}'")
             if safe_dest.is_file() and backup_dir:
                 bak_path = make_collision_resistant_backup_path(safe_dest, backup_dir, tag="bak")
                 shutil.copy2(safe_dest, bak_path)
@@ -13409,9 +13424,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             }
             target_recs = delta.old_records if reverse else delta.new_records
             target_removed = delta.old_removed_records if reverse else delta.new_removed_records
-            self.current_doc.records = copy.deepcopy(target_recs)
-            self.current_doc.removed_records = set(target_removed)
-            self.current_doc._rebuild_boxes()
+            prev_records = self.current_doc.records
+            prev_removed = self.current_doc.removed_records
+            try:
+                self.current_doc.records = copy.deepcopy(target_recs)
+                self.current_doc.removed_records = set(target_removed)
+                self.current_doc._rebuild_boxes()
+            except Exception:
+                self.current_doc.records = prev_records
+                self.current_doc.removed_records = prev_removed
+                try:
+                    self.current_doc._rebuild_boxes()
+                except Exception:
+                    pass
+                raise
 
             self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
             self._original_jp_by_uid = dict(delta.old_jp_by_uid if reverse else delta.new_jp_by_uid)
@@ -13511,49 +13537,81 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self._original_jp_by_uid = {}
             if not hasattr(self, "_modified_box_uids"):
                 self._modified_box_uids = set()
-            if is_insert:
-                if indices is not None and len(indices) == len(delta.snapshots):
-                    iter_pairs = list(zip(indices, delta.snapshots))
-                    self.current_box_idx = indices[0] if indices else delta.box_index
+            prev_records = copy.deepcopy(self.current_doc.records)
+            prev_removed = set(self.current_doc.removed_records)
+            prev_box_idx = getattr(self, "current_box_idx", 0)
+            prev_is_box0 = getattr(self, "is_box0_active", False)
+            prev_orig_jp = dict(self._original_jp_by_uid)
+            prev_mod_uids = set(self._modified_box_uids)
+            prev_locked_uids = (
+                set(self._locked_box_uids)
+                if hasattr(self, "_locked_box_uids") and self._locked_box_uids is not None
+                else None
+            )
+            pending_jp_register: List[Tuple[int, str]] = []
+            pending_jp_unregister: List[int] = []
+            try:
+                if is_insert:
+                    if indices is not None and len(indices) == len(delta.snapshots):
+                        iter_pairs = list(zip(indices, delta.snapshots))
+                        self.current_box_idx = indices[0] if indices else delta.box_index
+                    else:
+                        iter_pairs = [(delta.box_index + offset, snap) for offset, snap in enumerate(delta.snapshots)]
+                        self.current_box_idx = delta.box_index
+                    for offset, (idx, snap) in enumerate(iter_pairs):
+                        inserted_box = self.current_doc.insert_box(idx, snap)
+                        new_uid = _get_box_uid(inserted_box)
+                        jp_val = (
+                            delta_jp_keys[offset]
+                            if isinstance(delta_jp_keys, list) and offset < len(delta_jp_keys)
+                            else None
+                        )
+                        if new_uid is not None:
+                            self._modified_box_uids.add(new_uid)
+                            if jp_val:
+                                self._original_jp_by_uid[new_uid] = jp_val
+                                pending_jp_register.append((new_uid, jp_val))
                 else:
-                    iter_pairs = [(delta.box_index + offset, snap) for offset, snap in enumerate(delta.snapshots)]
-                    self.current_box_idx = delta.box_index
-                for offset, (idx, snap) in enumerate(iter_pairs):
-                    inserted_box = self.current_doc.insert_box(idx, snap)
-                    new_uid = _get_box_uid(inserted_box)
-                    jp_val = (
-                        delta_jp_keys[offset]
-                        if isinstance(delta_jp_keys, list) and offset < len(delta_jp_keys)
-                        else None
-                    )
-                    if new_uid is not None:
-                        self._modified_box_uids.add(new_uid)
-                        if jp_val:
-                            self._original_jp_by_uid[new_uid] = jp_val
-                            if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                                self.sync_manager.register_jp_key(new_uid, jp_val)
-            else:
-                if indices is not None:
-                    delete_indices = list(indices)
-                else:
-                    delete_indices = list(range(delta.box_index, delta.box_index + len(delta.snapshots)))
-                deleted_uids = [
-                    _get_box_uid(self.current_doc.boxes[i])
-                    for i in delete_indices
-                    if 0 <= i < len(self.current_doc.boxes)
-                ]
-                self.current_doc.delete_boxes(delete_indices)
-                for duid in deleted_uids:
-                    if duid is not None:
-                        self._original_jp_by_uid.pop(duid, None)
-                        self._modified_box_uids.discard(duid)
-                        if hasattr(self, "_locked_box_uids"):
-                            self._locked_box_uids.discard(duid)
-                if deleted_uids and hasattr(self, "sync_manager") and self.sync_manager is not None:
-                    if hasattr(self.sync_manager, "unregister_jp_keys"):
-                        self.sync_manager.unregister_jp_keys(deleted_uids)
-                target_box = indices[0] if indices else delta.box_index
-                self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1)) if self.current_doc.boxes else 0
+                    if indices is not None:
+                        delete_indices = list(indices)
+                    else:
+                        delete_indices = list(range(delta.box_index, delta.box_index + len(delta.snapshots)))
+                    deleted_uids = [
+                        _get_box_uid(self.current_doc.boxes[i])
+                        for i in delete_indices
+                        if 0 <= i < len(self.current_doc.boxes)
+                    ]
+                    self.current_doc.delete_boxes(delete_indices)
+                    for duid in deleted_uids:
+                        if duid is not None:
+                            self._original_jp_by_uid.pop(duid, None)
+                            self._modified_box_uids.discard(duid)
+                            if hasattr(self, "_locked_box_uids"):
+                                self._locked_box_uids.discard(duid)
+                            pending_jp_unregister.append(duid)
+                    target_box = indices[0] if indices else delta.box_index
+                    self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1)) if self.current_doc.boxes else 0
+            except Exception:
+                self.current_doc.records = prev_records
+                self.current_doc.removed_records = prev_removed
+                try:
+                    self.current_doc._rebuild_boxes()
+                except Exception:
+                    pass
+                self.current_box_idx = prev_box_idx
+                self.is_box0_active = prev_is_box0
+                self._original_jp_by_uid = prev_orig_jp
+                self._modified_box_uids = prev_mod_uids
+                if prev_locked_uids is not None:
+                    self._locked_box_uids = prev_locked_uids
+                if hasattr(self, "_resync_box_indices_from_uids"):
+                    self._resync_box_indices_from_uids()
+                raise
+            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                for new_uid, jp_val in pending_jp_register:
+                    self.sync_manager.register_jp_key(new_uid, jp_val)
+                if pending_jp_unregister and hasattr(self.sync_manager, "unregister_jp_keys"):
+                    self.sync_manager.unregister_jp_keys(pending_jp_unregister)
             self.is_box0_active = bool((not self.current_doc.boxes) and self.current_doc.has_metadata())
             target_p = target_file or self.current_file_path
             if target_p and hasattr(self, "open_documents"):
@@ -17330,10 +17388,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         tier_widths = self._get_tier_reference_widths()
         tol_w = tier_widths[59] if allow_tier2_tolerance else None
 
+        has_state_snapshot = callable(getattr(doc, "snapshot_state", None)) and callable(
+            getattr(doc, "restore_state", None)
+        )
+        old_doc_state: Any = None
         old_records: Optional[List[Any]] = None
         old_removed: Optional[Set[int]] = None
         old_locked_uids: Optional[Set[int]] = None
         old_jp_by_uid: Optional[Dict[int, str]] = None
+        old_modified_boxes: Set[int] = set(getattr(self, "_modified_boxes", set()) or ())
         old_modified_uids: Optional[Set[int]] = None
         old_selected_boxes: Optional[Set[int]] = None
         box0_selected = False
@@ -17342,18 +17405,22 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         old_box_idx = int(getattr(self, "current_box_idx", 0))
         old_is_box0 = bool(getattr(self, "is_box0_active", False))
 
-        if effective_auto_insert:
-            self._sync_modified_uids_from_indices()
-            if not hasattr(self, "_modified_box_uids"):
-                self._modified_box_uids = set()
-            if not hasattr(self, "_selected_boxes") or not isinstance(self._selected_boxes, set):
-                self._selected_boxes = set()
+        self._sync_modified_uids_from_indices()
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        if not hasattr(self, "_selected_boxes") or not isinstance(self._selected_boxes, set):
+            self._selected_boxes = set()
+        if has_state_snapshot:
+            old_doc_state = doc.snapshot_state()
+        else:
             old_records = copy.deepcopy(doc.records)
             old_removed = set(doc.removed_records)
+        old_modified_uids = set(self._modified_box_uids)
+        old_selected_boxes = set(self._selected_boxes)
+
+        if effective_auto_insert:
             old_locked_uids = set(getattr(self, "_locked_box_uids", set()) or ())
             old_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}) or ())
-            old_modified_uids = set(self._modified_box_uids)
-            old_selected_boxes = set(self._selected_boxes)
             box0_selected = (-1 in old_selected_boxes)
             selected_uids = {
                 _get_box_uid(doc.boxes[i])
@@ -17362,6 +17429,21 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             }
             if not old_is_box0 and 0 <= old_box_idx < len(doc.boxes):
                 active_box_uid = _get_box_uid(doc.boxes[old_box_idx])
+
+        def _restore_wrap_snapshot() -> None:
+            if has_state_snapshot:
+                doc.restore_state(old_doc_state)
+            elif old_records is not None and old_removed is not None:
+                doc.records = old_records
+                doc.removed_records = old_removed
+                doc._rebuild_boxes()
+            if hasattr(self, "_modified_boxes"):
+                self._modified_boxes = set(old_modified_boxes)
+            if old_modified_uids is not None:
+                self._modified_box_uids = set(old_modified_uids)
+            if old_selected_boxes is not None:
+                self._selected_boxes = set(old_selected_boxes)
+            self._resync_box_indices_from_uids()
 
         wrapped_count = 0
         skipped_locked = 0
@@ -17499,15 +17581,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     if effective_auto_insert and len(doc.boxes[b_idx].segs) > 1:
                         skipped_multiseg_split += 1
         except Exception as exc:
-            if effective_auto_insert and old_records is not None and old_removed is not None:
-                doc.records = old_records
-                doc.removed_records = old_removed
-                doc._rebuild_boxes()
-                if old_modified_uids is not None:
-                    self._modified_box_uids = old_modified_uids
-                if old_selected_boxes is not None:
-                    self._selected_boxes = old_selected_boxes
-                self._resync_box_indices_from_uids()
+            _restore_wrap_snapshot()
             if getattr(self, "logger", None):
                 self.logger.error("WordWrap", f"Auto Word Wrap failed: {exc}")
             self.show_toast(f"Auto Word Wrap failed: {exc}", is_error=True)
@@ -17572,12 +17646,19 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self.open_documents[open_k]["selected_boxes"] = set(self._selected_boxes)
             self._resync_box_indices_from_uids()
         elif pending_deltas:
-            self.undo_journal.begin_batch("Auto Word Wrap")
             try:
-                for b_delta in pending_deltas:
-                    self.undo_journal.record(b_delta)
-            finally:
-                self.undo_journal.end_batch()
+                with self.undo_journal.batch(
+                    "Auto Word Wrap",
+                    file_path=str(self.current_file_path or ""),
+                ):
+                    for b_delta in pending_deltas:
+                        self.undo_journal.record(b_delta)
+            except Exception as exc:
+                _restore_wrap_snapshot()
+                if getattr(self, "logger", None):
+                    self.logger.error("WordWrap", f"Failed to record Auto Word Wrap undo delta: {exc}")
+                self.show_toast(f"Failed to record Auto Word Wrap undo state: {exc}", is_error=True)
+                return stats
 
         if wrapped_count > 0 or inserted_boxes > 0:
             self._mark_document_dirty(self.current_file_path)

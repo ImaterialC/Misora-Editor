@@ -1159,16 +1159,34 @@ def execute_cleanup(
 
 def delete_empty_xuat_files(
     file_paths: Iterable[Union[str, Path]],
+    *,
+    expected_sha256: Optional[Dict[Path, str]] = None,
 ) -> Tuple[List[Path], List[Tuple[Path, str]]]:
-    """Delete ONLY user-confirmed empty XUAT files cleanly."""
+    """Delete ONLY user-confirmed, still-empty regular XUAT files cleanly."""
+    from .story_files import assert_no_reparse_in_path
+
     deleted: List[Path] = []
     errors: List[Tuple[Path, str]] = []
     for raw_p in file_paths:
         p = Path(raw_p)
         try:
+            abs_p = Path(os.path.abspath(str(p)))
+            assert_no_reparse_in_path(abs_p, must_exist=False)
             lp = _to_long_path(p)
-            if lp.is_file():
-                lp.unlink()
+            if not lp.is_file():
+                errors.append((p, "File does not exist; refusing to report as deleted."))
+                continue
+            raw_bytes = lp.read_bytes()
+            if expected_sha256 is not None:
+                exp = expected_sha256.get(p) or expected_sha256.get(abs_p)
+                if exp and hashlib.sha256(raw_bytes).hexdigest() != exp.lower():
+                    errors.append((p, "File changed since emptiness check; refusing deletion."))
+                    continue
+            decoded = detect_encoding_and_decode(raw_bytes)
+            if not is_xuat_file_meaningfully_empty(decoded.text):
+                errors.append((p, "File is no longer empty; refusing deletion."))
+                continue
+            lp.unlink()
             deleted.append(p)
         except Exception as exc:
             errors.append((p, str(exc)))

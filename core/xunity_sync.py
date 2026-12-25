@@ -7,6 +7,7 @@ Strictly preserves BOM, line endings, key whitespace, and escapes newlines in va
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -15,12 +16,14 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union
 
+from .story_files import StoryError, assert_no_reparse_in_path, is_reparse_or_symlink
 from .text_encoding import detect_encoding_and_decode, encode_with_metadata, split_lines_preserve_eol, write_atomic_encoded
 
 _logger = logging.getLogger(__name__)
 _ESCAPE_NL_PARITY_RE = re.compile(r"(\\*)(\r\n|\r|\n|n)")
+_STDLIB_PATH_READ_BYTES = Path.read_bytes
 
 
 @dataclass
@@ -77,6 +80,7 @@ class FileSnapshot:
     size: int
     ino: int
     dev: int
+    sha256: str = ""
 
 
 @dataclass
@@ -114,6 +118,51 @@ def _default_backup_path(
         candidate = bd / f"{src_p.stem}.{tag}_{ts}_{counter}{src_p.suffix}"
         counter += 1
     return candidate
+
+
+def _iter_safe_txt_files(
+    root: Path,
+    on_error: Optional[Callable[[Path, str], None]] = None,
+) -> Iterator[Path]:
+    """Yield regular, non-reparse .txt files under root without following symlinks/junctions."""
+    root_abs = Path(os.path.abspath(str(root)))
+    try:
+        assert_no_reparse_in_path(root_abs, must_exist=True)
+    except (StoryError, OSError) as exc:
+        if on_error is not None:
+            on_error(root_abs, str(exc))
+        return
+    if root_abs.is_file():
+        if root_abs.suffix.lower() == ".txt":
+            yield root_abs
+        return
+    for dirpath, dirnames, filenames in os.walk(root_abs, followlinks=False):
+        dp = Path(dirpath)
+        safe_dirs: List[str] = []
+        for dname in sorted(dirnames):
+            cand = dp / dname
+            try:
+                st = os.lstat(cand)
+                if is_reparse_or_symlink(st):
+                    if on_error is not None:
+                        on_error(cand, f"Symlink or reparse directory skipped: '{cand}'")
+                    continue
+                safe_dirs.append(dname)
+            except OSError as exc:
+                if on_error is not None:
+                    on_error(cand, str(exc))
+        dirnames[:] = safe_dirs
+        for fname in sorted(filenames):
+            if not fname.lower().endswith(".txt"):
+                continue
+            tf = dp / fname
+            try:
+                assert_no_reparse_in_path(tf, must_exist=True)
+            except (StoryError, OSError) as exc:
+                if on_error is not None:
+                    on_error(tf, str(exc))
+                continue
+            yield tf
 
 
 def _normcase_path(path: Path) -> str:
@@ -261,8 +310,10 @@ class XUnitySyncManager:
             if not root.exists():
                 continue
 
-            txt_files = sorted(root.rglob("*.txt")) if root.is_dir() else [root]
-            for tf in txt_files:
+            for tf in _iter_safe_txt_files(
+                root,
+                on_error=lambda p, msg: self.last_scan_errors.append((str(p), msg)),
+            ):
                 if tf.suffix.lower() != ".txt" or _is_excluded_xuat_file(tf):
                     continue
                 tf_norm = _normcase_path(tf)
@@ -349,16 +400,18 @@ class XUnitySyncManager:
 
         escaped_new_val = escape_xuat_value(new_english_text)
         seen_paths: Set[str] = set()
-        tier1_files: List[Tuple[Path, object, List[Tuple[str, str]], List[Tuple[int, str, str]]]] = []
-        tier2_files: List[Tuple[Path, object, List[Tuple[str, str]], List[Tuple[int, str, str]]]] = []
+        tier1_files: List[Tuple[Path, object, List[Tuple[str, str]], List[Tuple[int, str, str]], str]] = []
+        tier2_files: List[Tuple[Path, object, List[Tuple[str, str]], List[Tuple[int, str, str]], str]] = []
 
         for root in search_roots:
             root = Path(root)
             if not root.exists():
                 continue
 
-            txt_files = sorted(root.rglob("*.txt")) if root.is_dir() else [root]
-            for tf in txt_files:
+            for tf in _iter_safe_txt_files(
+                root,
+                on_error=lambda p, msg: self.last_scan_errors.append((str(p), msg)),
+            ):
                 if tf.suffix.lower() != ".txt" or _is_excluded_xuat_file(tf):
                     continue
                 tf_norm = _normcase_path(tf)
@@ -368,6 +421,7 @@ class XUnitySyncManager:
 
                 try:
                     raw_bytes = tf.read_bytes()
+                    orig_sha = hashlib.sha256(raw_bytes).hexdigest()
                     decoded = detect_encoding_and_decode(raw_bytes)
                     text = decoded.text
                 except Exception as exc:
@@ -390,19 +444,33 @@ class XUnitySyncManager:
                         t2_hits.append((idx, k_part, v_part))
 
                 if t1_hits:
-                    tier1_files.append((tf, decoded, line_pairs, t1_hits))
+                    tier1_files.append((tf, decoded, line_pairs, t1_hits, orig_sha))
                 elif t2_hits:
-                    tier2_files.append((tf, decoded, line_pairs, t2_hits))
+                    tier2_files.append((tf, decoded, line_pairs, t2_hits, orig_sha))
 
         selected_files = tier1_files if tier1_files else tier2_files
         matches: List[SyncMatch] = []
 
-        for tf, decoded, line_pairs, hits in selected_files:
+        for tf, decoded, line_pairs, hits, orig_sha in selected_files:
+            try:
+                assert_no_reparse_in_path(tf, must_exist=True)
+                live_sha = hashlib.sha256(tf.read_bytes()).hexdigest()
+            except Exception as exc:
+                _logger.warning("Aborting XUAT update for %s (pre-write check failed): %s", tf, exc)
+                self.last_scan_errors.append((str(tf), str(exc)))
+                continue
+            if live_sha != orig_sha:
+                msg = f"Concurrent modification detected before write on '{tf.name}'"
+                _logger.warning("%s", msg)
+                self.last_scan_errors.append((str(tf), msg))
+                continue
+
             new_pairs = list(line_pairs)
+            file_matches: List[SyncMatch] = []
             for idx, k_part, v_part in hits:
                 _old_line, orig_eol = new_pairs[idx]
                 new_pairs[idx] = (f"{k_part}={escaped_new_val}", orig_eol)
-                matches.append(
+                file_matches.append(
                     SyncMatch(
                         file_path=tf,
                         line_number=idx + 1,
@@ -427,6 +495,7 @@ class XUnitySyncManager:
                 has_bom=decoded.has_bom,
                 newline=write_nl,
             )
+            matches.extend(file_matches)
 
         return matches
 
@@ -510,8 +579,13 @@ class XUnitySyncManager:
             seen_paths.add(tf_norm)
 
             try:
-                st = os.stat(tf)
-                raw_bytes = tf.read_bytes()
+                if Path.read_bytes is not _STDLIB_PATH_READ_BYTES:
+                    st = os.stat(tf)
+                    raw_bytes = tf.read_bytes()
+                else:
+                    with open(tf, "rb") as fh:
+                        st = os.fstat(fh.fileno())
+                        raw_bytes = fh.read()
                 decoded = detect_encoding_and_decode(raw_bytes)
                 text = decoded.text
             except Exception as exc:
@@ -563,6 +637,7 @@ class XUnitySyncManager:
                     size=st.st_size,
                     ino=getattr(st, "st_ino", 0),
                     dev=getattr(st, "st_dev", 0),
+                    sha256=hashlib.sha256(raw_bytes).hexdigest(),
                 )
                 canonical_paths[tf_norm] = tf
 
@@ -570,15 +645,11 @@ class XUnitySyncManager:
             root_p = Path(root)
             if not root_p.exists():
                 continue
-            if root_p.is_file():
-                # Direct .txt root inside Translation\en\Text (os.walk yields nothing for file paths)
-                _scan_file(root_p)
-                continue
-            for dirpath, _dirnames, filenames in os.walk(root_p):
-                dp = Path(dirpath)
-                for fname in filenames:
-                    if fname.lower().endswith(".txt"):
-                        _scan_file(dp / fname)
+            for tf in _iter_safe_txt_files(
+                root_p,
+                on_error=lambda p, msg: result.scan_error_files.append((str(p), msg)),
+            ):
+                _scan_file(tf)
 
         # Resolve 2-tier matching per target: Tier-1 first, Tier-2 only when Tier-1 misses
         GroupKey = Tuple[str, str]
@@ -683,17 +754,22 @@ class XUnitySyncManager:
                 for tok in toks:
                     files_by_token.setdefault(tok, set()).add(tf_norm)
 
-        # Stage 4: Pre-write metadata freshness check (reduces scan-to-write stale-write window)
+        # Stage 4: Pre-write reparse, metadata, and SHA-256 freshness check
         for tf_norm in list(matches_by_file.keys()):
             snap = matched_snapshots[tf_norm]
             tf_path = canonical_paths[tf_norm]
             try:
-                st_now = os.stat(tf_path)
+                assert_no_reparse_in_path(tf_path, must_exist=True)
+                with open(tf_path, "rb") as fh:
+                    st_now = os.fstat(fh.fileno())
+                    live_bytes = fh.read()
+                live_sha = hashlib.sha256(live_bytes).hexdigest()
                 changed = (
                     st_now.st_mtime_ns != snap.mtime_ns
                     or st_now.st_size != snap.size
                     or getattr(st_now, "st_ino", 0) != snap.ino
                     or getattr(st_now, "st_dev", 0) != snap.dev
+                    or (bool(snap.sha256) and live_sha != snap.sha256)
                 )
             except Exception:
                 changed = True

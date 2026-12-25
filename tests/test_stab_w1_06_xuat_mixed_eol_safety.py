@@ -180,24 +180,24 @@ class TestStabW106XuatMixedEolSafety(unittest.TestCase):
 
         # Unreadable / invalid-encoding file in same Text tree
         f_bad = en_text / "Corrupt.txt"
-        f_bad.write_bytes(b"\xff\xff\xff\x00\x01\x02\x80\x81")
+        f_bad.write_bytes(b"\x81")
 
         # Also simulate an OS read error on a second bad file
         f_perm = en_text / "Locked.txt"
         f_perm.write_bytes(b"LOCKED=Val\n")
-        orig_read_bytes = Path.read_bytes
+        orig_open = open
 
-        def _read_with_perm_err(path_self: Path) -> bytes:
-            if path_self.name == "Locked.txt":
+        def _open_with_perm_err(file, *args, **kwargs):
+            if Path(file).name == "Locked.txt":
                 raise PermissionError("Simulated sharing violation")
-            return orig_read_bytes(path_self)
+            return orig_open(file, *args, **kwargs)
 
         mgr = XUnitySyncManager()
         targets = [
             BatchSyncTarget("t_lf", 1, "JP2", norm_search("JP2"), "UpdatedLF", 0),
             BatchSyncTarget("t_cr", 2, "CR2", norm_search("CR2"), "UpdatedCR", 1),
         ]
-        with patch.object(Path, "read_bytes", _read_with_perm_err):
+        with patch("builtins.open", _open_with_perm_err):
             res = mgr.batch_sync(targets, [en_text], backup=False)
 
         self.assertEqual(res.succeeded_tokens, {"t_lf", "t_cr"})
@@ -421,6 +421,57 @@ class TestStabW106XuatMixedEolSafety(unittest.TestCase):
         self.assertEqual(report_ok.rolled_back_files, [f2])
         self.assertEqual(f2.read_bytes(), f2_orig)
         self.assertEqual(len(report_ok.errors), 1)
+
+    def test_08_aud16_xuat_sync_sha256_freshness_and_delete_empty_toctou(self) -> None:
+        """AUD-16: batch_sync/find_and_update detect same-size/same-mtime SHA-256 drift; delete_empty_xuat_files re-verifies emptiness & existence."""
+        import os
+
+        proj, en_text = self._make_en_text_dir("aud16_proj")
+        target = en_text / "Main.txt"
+        orig_bytes = b"JP1=OLD1\nJP2=KEEP\n"
+        target.write_bytes(orig_bytes)
+        st_orig = os.stat(target)
+
+        # 1. batch_sync Stage 4 aborts when content changes with identical size & preserved mtime_ns
+        mgr = XUnitySyncManager()
+        c1_file = en_text / "Conflict.txt"
+        c1_file.write_bytes(b"JP1=DIFF\n")
+        mutated_bytes = b"JP1=OLD1\nJP2=XXXX\n"  # exact same byte length as orig_bytes
+
+        def tamper_during_conflict(_items):
+            target.write_bytes(mutated_bytes)
+            os.utime(target, ns=(st_orig.st_atime_ns, st_orig.st_mtime_ns))
+            return True
+
+        res = mgr.batch_sync(
+            targets=[
+                BatchSyncTarget(
+                    target_token="tok-1",
+                    box_uid=1,
+                    jp_key="JP1",
+                    norm_key="jp1",
+                    new_english="NEW1",
+                    box_index=0,
+                )
+            ],
+            search_roots=[proj],
+            backup=False,
+            conflict_callback=tamper_during_conflict,
+        )
+        self.assertIn("Main.txt", res.freshness_aborted_files)
+        self.assertIn("tok-1", res.freshness_failed_tokens)
+        self.assertEqual(target.read_bytes(), mutated_bytes)
+
+        # 2. delete_empty_xuat_files refuses repopulated file and never reports absent file as deleted
+        repop = en_text / "Repopulated.txt"
+        repop.write_text("# comment only\n", encoding="utf-8")
+        repop.write_text("NEW_KEY=Restored\n", encoding="utf-8")
+        missing = en_text / "DoesNotExist.txt"
+
+        deleted, errs = delete_empty_xuat_files([repop, missing])
+        self.assertEqual(deleted, [])
+        self.assertEqual(len(errs), 2)
+        self.assertTrue(repop.is_file())
 
 
 if __name__ == "__main__":

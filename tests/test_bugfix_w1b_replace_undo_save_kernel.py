@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import misora
-from core.story_ast import StoryDocument
+from core.story_ast import Record, StoryDocument
 from core.inject_workflow import (
     OpenDocDescriptor,
     build_inject_plan,
@@ -751,6 +751,218 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
             app._mtl_queue.put(("box_success", req_meta, "Queued translation", "Engine"))
             app._poll_mtl_queue()
             self.assertIn(uid, app._modified_box_uids)
+
+    def test_12_aud06_undo_batch_single_file_ownership_and_exception_discard(self):
+        """AUD-06: Single-file batch rejects cross-file deltas and discards partial deltas on exception."""
+        from core.undo_journal import MasterUndoJournal
+
+        j = MasterUndoJournal()
+        j.set_active_file("a.txt")
+
+        with self.assertRaises(ValueError):
+            with j.batch("Mixed", file_path="a.txt"):
+                j.record(BoxEditDelta(0, "P", "P", "old", "new", file_path="a.txt"))
+                j.record(BoxEditDelta(0, "P", "P", "old", "new", file_path="b.txt"))
+        self.assertEqual(j.get_undo_depth("a.txt"), 0)
+        self.assertEqual(j.get_undo_depth("b.txt"), 0)
+
+        # Nested exception caught inside outer batch discards ONLY inner deltas
+        with j.batch("Outer", file_path="a.txt"):
+            j.record(BoxEditDelta(0, "P", "P", "0", "1", file_path="a.txt"))
+            try:
+                with j.batch("Inner", file_path="a.txt"):
+                    j.record(BoxEditDelta(1, "P", "P", "a", "b", file_path="a.txt"))
+                    raise RuntimeError("inner fail")
+            except RuntimeError:
+                pass
+        self.assertEqual(j.get_undo_depth("a.txt"), 1)
+        op = j.pop_undo("a.txt")
+        self.assertEqual(len(op.deltas), 1)
+        self.assertEqual(op.deltas[0].box_index, 0)
+
+    def test_13_aud08_inject_reserved_names_and_post_mkdir_reparse_toctou(self):
+        """AUD-08: validate_inject_destination_dir rejects Windows reserved names and _inject_document_entry re-validates post-mkdir."""
+        import os
+
+        if os.name == "nt":
+            self.assertIsNone(validate_inject_destination_dir("C:\\RedirectedResources\\CON")[0])
+            self.assertIsNone(validate_inject_destination_dir("C:\\RedirectedResources\\NUL.txt")[0])
+            self.assertIsNone(validate_inject_destination_dir("C:\\RedirectedResources\\trailing. ")[0])
+
+        with tempfile.TemporaryDirectory(prefix="misora_aud08_") as td:
+            root = Path(td)
+            src = (root / "src.unity3d").resolve()
+            src.write_bytes(b"SRC")
+            dest = root / "out" / "src.unity3d"
+            app = self._make_app(root)
+            app.current_file_path = src
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            app.current_unity_env = object()
+            app.current_text_obj = object()
+            app.is_bundle_file = True
+            app.open_documents = {
+                src: {"doc": app.current_doc, "env": app.current_unity_env, "obj": app.current_text_obj, "is_bundle": True, "dirty": True}
+            }
+            app._guard_save_story_xu003 = Mock(return_value=True)
+            app._get_backup_dir = Mock(return_value=None)
+            app._save_bundle_for_doc = Mock()
+
+            with patch.object(misora, "_ensure_safe_directory", side_effect=misora._StoryPathError("reparse detected post-mkdir")):
+                ok, msg = app._inject_document_entry(src, dest_path=dest, is_active=True)
+            self.assertFalse(ok)
+            self.assertIn("reparse detected post-mkdir", msg)
+            app._save_bundle_for_doc.assert_not_called()
+
+    def test_14_aud09_auto_word_wrap_unconditional_rollback_when_auto_insert_false(self):
+        """AUD-09: apply_auto_word_wrap rolls back partial mutations even when auto_insert_boxes=False."""
+        with tempfile.TemporaryDirectory(prefix="misora_aud09_") as td:
+            root = Path(td)
+            doc = StoryDocument([
+                Record(cmd_id=6, cmd_name="print", args=["Peco", "This is a fairly long line that will wrap cleanly across two lines"]),
+                Record(cmd_id=10, cmd_name="touch", args=[]),
+                Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Second box triggers failure"]),
+            ])
+            orig_texts = [b.clean_text for b in doc.boxes]
+            app = self._make_app(root)
+            app.current_file_path = root / "wrap.v2.txt"
+            app.current_doc = doc
+            app.current_box_idx = 0
+            app.is_box0_active = False
+            app._selected_boxes = {0, 1}
+            app._modified_boxes = set()
+            app._modified_box_uids = set()
+            app.is_box_locked = Mock(return_value=False)
+            app._commit_widget_edit = Mock()
+            app._flush_quick_edit_session = Mock()
+            app._sync_modified_uids_from_indices = Mock()
+            app._resync_box_indices_from_uids = Mock()
+            app._track_modified_box_uid = Mock()
+            app._get_word_wrap_params = Mock(return_value=(lambda s: len(s) * 10, 200))
+            app._get_tier_reference_widths = Mock(return_value={54: 200, 59: 220})
+            app._measure_dialogue_metrics = Mock(return_value={"has_line_overflow": False})
+            app.undo_journal.set_active_file(str(app.current_file_path))
+
+            orig_inject = doc.inject_box
+            calls = {"n": 0}
+
+            def fail_on_second(box_index, *args, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise RuntimeError("boom on box 2")
+                return orig_inject(box_index, *args, **kwargs)
+
+            doc.inject_box = fail_on_second
+            stats = app.apply_auto_word_wrap(scope="all", auto_insert_boxes=False)
+            self.assertEqual(stats["wrapped"], 0)
+            self.assertEqual([b.clean_text for b in doc.boxes], orig_texts)
+            self.assertEqual(app.undo_journal.get_undo_depth(str(app.current_file_path)), 0)
+            self.assertEqual(app._modified_boxes, set())
+
+    def test_15_aud10_apply_delta_box_structural_and_records_atomicity(self):
+        """AUD-10: Failed BoxStructuralDelta and DocumentRecordsDelta leave zero partial AST mutation."""
+        from core.story_ast import BoxSnapshot
+        from core.undo_journal import BoxStructuralDelta, DocumentRecordsDelta
+
+        with tempfile.TemporaryDirectory(prefix="misora_aud10_") as td:
+            root = Path(td)
+            fp = root / "atomic.v2.txt"
+            doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Peco", "Orig"])])
+            app = self._make_app(root)
+            app.current_file_path = fp
+            app.current_doc = doc
+            app._ensure_delta_target_active = Mock(return_value=True)
+            app._exit_raw_edit_mode = Mock()
+            app._clear_widget_owners = Mock()
+            app._resync_box_indices_from_uids = Mock()
+
+            # 1. BoxStructuralDelta multi-insert fails on 2nd snapshot -> 1st insert rolled back
+            snap1 = BoxSnapshot(speaker="Kokkoro", voice_cue="", kind="print", seg_texts=["S1"])
+            snap2 = BoxSnapshot(speaker="Kyaru", voice_cue="", kind="print", seg_texts=["S2"])
+            delta = BoxStructuralDelta("insert", 1, [snap1, snap2], file_path=str(fp))
+            orig_insert = doc.insert_box
+            count = {"n": 0}
+
+            def fail_second_insert(*args, **kwargs):
+                count["n"] += 1
+                if count["n"] == 2:
+                    raise RuntimeError("insert 2 failed")
+                return orig_insert(*args, **kwargs)
+
+            doc.insert_box = fail_second_insert
+            with self.assertRaises(RuntimeError):
+                app._apply_delta(delta, reverse=False, refresh_ui=False)
+            doc.insert_box = orig_insert
+            self.assertEqual([b.clean_text for b in doc.boxes], ["Orig"])
+
+            # 2. DocumentRecordsDelta fails in _rebuild_boxes -> old records restored
+            rec_delta = DocumentRecordsDelta(
+                file_path=str(fp),
+                old_records=[Record(cmd_id=6, cmd_name="print", args=["Peco", "Orig"])],
+                new_records=[Record(cmd_id=6, cmd_name="print", args=["Kyaru", "Mutated"])],
+            )
+            orig_rebuild = doc._rebuild_boxes
+            rb_calls = {"n": 0}
+
+            def fail_first_rebuild():
+                rb_calls["n"] += 1
+                if rb_calls["n"] == 1:
+                    raise RuntimeError("rebuild boom")
+                return orig_rebuild()
+
+            doc._rebuild_boxes = fail_first_rebuild
+            with self.assertRaises(RuntimeError):
+                app._apply_delta(rec_delta, reverse=False, refresh_ui=False)
+            doc._rebuild_boxes = orig_rebuild
+            self.assertEqual([b.clean_text for b in doc.boxes], ["Orig"])
+
+    def test_16_aud19bc_bundle_io_rollback_and_textasset_disambiguation(self):
+        """AUD-19b/c: save_bundle_story rolls back in-memory script on failure; load_bundle_story_with_fingerprint disambiguates TextAssets."""
+        from types import SimpleNamespace
+        from core import bundle_io
+
+        with tempfile.TemporaryDirectory(prefix="misora_aud19_") as td:
+            root = Path(td)
+            bp = root / "sample.unity3d"
+            bp.write_bytes(b"BUNDLE")
+
+            # AUD-19c: unreadable TextAsset raises BundleIOError (NOT NoTextAssetBundleError)
+            bad_ta = SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=1, read=Mock(side_effect=RuntimeError("corrupt")))
+            fake_env_bad = SimpleNamespace(objects=[bad_ta])
+            with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=lambda _b: fake_env_bad)):
+                with self.assertRaises(bundle_io.BundleIOError) as ctx:
+                    bundle_io.load_bundle_story_with_fingerprint(bp)
+                self.assertNotIsInstance(ctx.exception, bundle_io.NoTextAssetBundleError)
+
+            # AUD-19c: two ambiguous storydata* TextAssets fail closed
+            ta1 = SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=1, read=lambda: SimpleNamespace(m_Name="storydata_1", m_Script=b""))
+            ta2 = SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=2, read=lambda: SimpleNamespace(m_Name="storydata_2", m_Script=b""))
+            fake_env_ambig = SimpleNamespace(objects=[ta1, ta2])
+            with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=lambda _b: fake_env_ambig)):
+                with self.assertRaisesRegex(bundle_io.BundleIOError, "ambiguous"):
+                    bundle_io.load_bundle_story_with_fingerprint(bp)
+
+            # AUD-19b: save_bundle_story restores d.m_Script and calls d.save() on verification failure
+            saved_vals = []
+
+            class _FakeData:
+                m_Name = "storydata_1"
+                m_Script = b"ORIGINAL_BYTES"
+
+                def save(self):
+                    saved_vals.append(self.m_Script)
+
+            fake_data = _FakeData()
+            fake_obj = SimpleNamespace(path_id=1, read=lambda: fake_data)
+            fake_env = SimpleNamespace(
+                objects=[fake_obj],
+                file=SimpleNamespace(save=lambda packer="original": b"REPACKED"),
+            )
+            doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Peco", "Hi"])])
+            with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=Mock(side_effect=RuntimeError("reopen fail")))):
+                with self.assertRaises(bundle_io.BundleIOError):
+                    bundle_io.save_bundle_story(fake_env, fake_obj, doc, bp)
+            self.assertEqual(fake_data.m_Script, b"ORIGINAL_BYTES")
+            self.assertEqual(saved_vals[-1], b"ORIGINAL_BYTES")
 
 
 if __name__ == "__main__":

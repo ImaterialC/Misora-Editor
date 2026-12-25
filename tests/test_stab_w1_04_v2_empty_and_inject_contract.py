@@ -299,6 +299,81 @@ class TestStabW104V2EmptyAndInjectContract(unittest.TestCase):
             [game_to_xuat(s.text) for s in doc.boxes[0].segs],
         )
 
+    def test_08_aud11_insert_and_clone_same_speaker_preceding_breaker_and_voiced_uid(self) -> None:
+        """AUD-11: insert_box/clone_boxes prevents same-speaker merge and returns exact inserted Box even when voiced."""
+        from core.story_ast import BoxSnapshot
+
+        doc = StoryDocument([
+            Record(cmd_id=12, cmd_name="touch", args=["vo_adv_001"]),
+            Record(cmd_id=6, cmd_name="print", args=["Yui", "aaa"]),
+            Record(cmd_id=6, cmd_name="print", args=["Peco", "bbb"]),
+        ])
+        self.assertEqual(len(doc.boxes), 2)
+        cloned = doc.clone_boxes([0], 0)
+        self.assertEqual(len(cloned), 1)
+        self.assertEqual(len(doc.boxes), 3)
+        self.assertEqual(cloned[0].speaker, "Yui")
+        self.assertEqual(cloned[0].clean_text, "aaa")
+        self.assertEqual(cloned[0].voice_cue, "vo_adv_001")
+        self.assertEqual([b.clean_text for b in doc.boxes], ["aaa", "aaa", "bbb"])
+
+        # Direct insert_box between two boxes where preceding has same speaker and no breaker
+        doc2 = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "first"]),
+            Record(cmd_id=6, cmd_name="print", args=["Kyaru", "second"]),
+        ])
+        snap = BoxSnapshot(speaker="Kokkoro", voice_cue="vo_adv_002", kind="print", seg_texts=["middle"])
+        inserted = doc2.insert_box(1, snap)
+        self.assertEqual(len(doc2.boxes), 3)
+        self.assertEqual(inserted.clean_text, "middle")
+        self.assertEqual(inserted.uid, doc2.boxes[1].uid)
+        self.assertEqual([b.clean_text for b in doc2.boxes], ["first", "middle", "second"])
+
+    def test_09_aud12_literal_backslash_n_break_char_and_xuat_to_game_roundtrip(self) -> None:
+        """AUD-12: Literal \\n scripts detect break_char == r'\\n' and preserve literal \\n on inject/multi-seg."""
+        from core.story_ast import xuat_to_game
+
+        self.assertEqual(xuat_to_game("line1\nline2", "\\n"), "line1\\nline2")
+        self.assertNotIn("\n", xuat_to_game("line1\nline2", "\\n"))
+
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Peco", "Hello\\nWorld"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Seg0\\nA"]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Seg1\\nB"]),
+        ])
+        self.assertEqual(doc.break_char, "\\n")
+        orig_bin = doc.to_binary()
+
+        # No-op inject preserves exact binary bytes
+        doc.inject_box(0, None, doc.boxes[0].clean_text)
+        self.assertEqual(doc.to_binary(), orig_bin)
+
+        # Real multi-line edit writes literal \n, never physical LF
+        doc.inject_box(0, None, "Edited 1\nEdited 2")
+        self.assertEqual(doc.boxes[0].segs[0].text, "Edited 1\\nEdited 2")
+        self.assertNotIn("\n", doc.boxes[0].segs[0].text)
+
+        # Multi-segment flat redistribution preserves trailing literal \n on last segment
+        doc.inject_box(1, None, "Merged line\n", seg_texts=None)
+        self.assertEqual(doc.boxes[1].segs[0].text, "Merged line")
+        self.assertEqual(doc.boxes[1].segs[1].text, "\\n")
+
+    def test_10_aud19a_decode_arg_rejects_malformed_base64_and_allows_whitespace(self) -> None:
+        """AUD-19a: decode_arg fails closed on invalid non-Base64 bytes while tolerating ASCII whitespace."""
+        import base64
+        from core.story_ast import _invert3, decode_arg, encode_arg
+
+        valid_raw = encode_arg("Priconne ADV")
+        self.assertEqual(decode_arg(valid_raw), "Priconne ADV")
+
+        ws_b64 = b" " + base64.b64encode(b"Hello") + b"\r\n"
+        self.assertEqual(decode_arg(_invert3(ws_b64)), "Hello")
+
+        corrupt_b64 = base64.b64encode(b"Hello") + b"!"
+        with self.assertRaises(ValueError):
+            decode_arg(_invert3(corrupt_b64))
+
 
 if __name__ == "__main__":
     unittest.main()

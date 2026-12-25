@@ -91,35 +91,43 @@ def win32_clipboard_set(
     if sys.platform != "win32" or _user32 is None or _kernel32 is None:
         return False
     raw = text.encode("utf-16-le") + b"\x00\x00"
+    # Allocate and populate global memory BEFORE opening/emptying the clipboard so
+    # an allocation or lock failure never destroys the user's existing clipboard (AUD-18b).
+    hmem = _kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
+    if not hmem:
+        return False
+    ptr = _kernel32.GlobalLock(hmem)
+    if not ptr:
+        _kernel32.GlobalFree(hmem)
+        return False
+    try:
+        ctypes.memmove(ptr, raw, len(raw))
+    finally:
+        _kernel32.GlobalUnlock(hmem)
+
     # Use the top-level same-process Win32 wrapper HWND rather than Tk's inner
     # client frame: OpenClipboard(top) still sends WM_DESTROYCLIPBOARD to revoke
     # stale owners in other Tk instances, while surviving Tk's inner-frame destroy.
     owner = _resolve_owner_hwnd(hwnd)
     attempts = max(1, int(retries))
-    for attempt in range(attempts):
-        if _user32.OpenClipboard(owner):
-            try:
-                if _user32.EmptyClipboard():
-                    hmem = _kernel32.GlobalAlloc(GMEM_MOVEABLE, len(raw))
-                    if not hmem:
-                        return False
-                    ptr = _kernel32.GlobalLock(hmem)
-                    if not ptr:
-                        _kernel32.GlobalFree(hmem)
-                        return False
-                    try:
-                        ctypes.memmove(ptr, raw, len(raw))
-                    finally:
-                        _kernel32.GlobalUnlock(hmem)
-                    # Once SetClipboardData succeeds, the OS owns hmem; free only on failure.
-                    if _user32.SetClipboardData(CF_UNICODETEXT, hmem):
-                        return True
-                    _kernel32.GlobalFree(hmem)
-            finally:
-                _user32.CloseClipboard()
-        if attempt + 1 < attempts:
-            time.sleep(min(0.1, delay * (attempt + 1)))
-    return False
+    transferred = False
+    try:
+        for attempt in range(attempts):
+            if _user32.OpenClipboard(owner):
+                try:
+                    if _user32.EmptyClipboard():
+                        # Once SetClipboardData succeeds, the OS owns hmem; free only on failure.
+                        if _user32.SetClipboardData(CF_UNICODETEXT, hmem):
+                            transferred = True
+                            return True
+                finally:
+                    _user32.CloseClipboard()
+            if attempt + 1 < attempts:
+                time.sleep(min(0.1, delay * (attempt + 1)))
+        return False
+    finally:
+        if not transferred:
+            _kernel32.GlobalFree(hmem)
 
 
 def win32_clipboard_get(

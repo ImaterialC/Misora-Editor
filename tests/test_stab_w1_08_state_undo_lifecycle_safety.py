@@ -319,9 +319,18 @@ class TestStabW108UndoStateAndCloseLogic(unittest.TestCase):
         self.assertEqual(app.current_file_path, path_a)
 
         # Full on_undo / on_redo stack consistency when target switch fails
+        from core.undo_journal import UndoOperation
         app.undo_journal.set_active_file(str(path_a))
-        with app.undo_journal.batch("Cross-doc", file_path=str(path_a)):
-            app.undo_journal.record(BoxEditDelta(0, "Peco", "Kyaru", "Before A", "Bad", file_path=str(path_b)))
+        with app.undo_journal._lock:
+            app.undo_journal._push_to_state(
+                app.undo_journal._get_state(str(path_a)),
+                UndoOperation(
+                    label="Cross-doc",
+                    timestamp=0.0,
+                    deltas=[BoxEditDelta(0, "Peco", "Kyaru", "Before A", "Bad", file_path=str(path_b))],
+                ),
+                app.undo_journal._get_key(str(path_a)),
+            )
         app.open_file = MagicMock(return_value=False)
         app.on_undo()
         self.assertTrue(app.undo_journal.can_undo(str(path_a)))

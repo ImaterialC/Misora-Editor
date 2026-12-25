@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
-from core.story_files import StoryError, assert_no_reparse_in_path
+from core.story_files import StoryError, assert_no_reparse_in_path, is_windows_reserved_name
 
 _DOC_TYPE_LABELS: Dict[str, str] = {
     "story": "ADV",
@@ -130,6 +130,8 @@ def validate_inject_destination_dir(
         raw_segs = [seg for seg in s_norm[3:].split("\\") if seg]
         if any(seg == ".." for seg in raw_segs):
             return None, "Destination path must not contain '..' traversal segments."
+        if any(seg.endswith((" ", ".")) or is_windows_reserved_name(seg) for seg in raw_segs):
+            return None, "Destination path contains a reserved or ambiguous Windows path segment."
         abs_path = Path(os.path.abspath(s_norm))
     else:
         if not text.startswith("/"):
