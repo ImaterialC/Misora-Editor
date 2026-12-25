@@ -30,10 +30,11 @@ Pre-Commit-1 baseline on clean `HEAD` `70c6f7dd` reproduced `1 FAIL` (`test_07` 
 
 ### E.4 Pre-existing live-Tk test notes (unrelated to `PA-05b` / Issue #46, observed 2026-12-15/16)
 
-1. `tests/test_pa02b_live_tk.py::test_04` — fails on an outdated pre-`PA-03` 3-button assumption for `OptionsSettingsModal(category="mtl")` after `PA-03`/`PA-05a`/`PA-05b`/Issue #46 updates to the `MTL & XUAT Settings` category (re-observed as the same documented baseline failure during Issue #46 live QA: `6 PASS / 1 FAIL`).
-2. `tests/test_v15_s01_stability_remediation.py::test_probe_2` — exhibits a pre-existing `PA-05a` `use_xuat_cache=True` async pump interaction (untouched in `PA-05b` and Issue #46).
+`tests/test_pa02b_live_tk.py::test_04` was resolved on 2026-12-25 by checking the current Paths and MTL scroll-canvas layouts. The earlier failure remains a historical observation.
 
-Both are pre-existing local live-Tk test-hygiene debt items outside the 43 hosted headless suites and require a separate scoped test-reconciliation task rather than silent weakening.
+1. `tests/test_v15_s01_stability_remediation.py::test_probe_2` — exhibits a pre-existing `PA-05a` `use_xuat_cache=True` async pump interaction (untouched in `PA-05b` and Issue #46).
+
+The remaining item is pre-existing local live-Tk test debt outside the 43 hosted headless suites.
 
 ## F. CI / tooling debt — TD-04
 

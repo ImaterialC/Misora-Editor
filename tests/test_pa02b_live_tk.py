@@ -500,8 +500,9 @@ class TestPA02bLiveTk(unittest.TestCase):
             modal.show_category(cat)
             app.update_idletasks()
             app.update()
-            frames = (modal._paths_scroll_canvas.winfo_children()[0].winfo_children()
-                      if cat == "paths" else modal._page.winfo_children())
+            canvas = {"paths": modal._paths_scroll_canvas, "mtl": modal._mtl_scroll_canvas}.get(cat)
+            page = canvas.winfo_children()[0] if canvas is not None else modal._page
+            frames = page.winfo_children()
             grid_buttons = [
                 w for f in frames
                 if isinstance(f, tk.Frame)
@@ -549,6 +550,7 @@ class TestPA02bLiveTk(unittest.TestCase):
 
         # Clean root teardown releases MisoraApp weakref to None
         grid_buttons.clear()
+        del frames, page, canvas
         app.destroy()
         self.app = None
         del grid_buttons, modal, pop, app
