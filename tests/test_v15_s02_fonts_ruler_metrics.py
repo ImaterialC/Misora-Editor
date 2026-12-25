@@ -153,6 +153,7 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
         self.assertEqual(int(f_global.cget("size")), 14)
         self.assertEqual(f_global.cget("family"), self.app.dialogue_font_family)
         safe_w_global = self.app._measure_dialogue_metrics("")["safe_w"]
+        expected_global = f_global.measure("1234567890" * 5 + "1234")
 
         modal._appearance_vars["font_family"].set("JP")
         modal._apply_appearance(save=False)
@@ -160,10 +161,12 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
         self.assertEqual(int(f_jp.cget("size")), 14)
         self.assertEqual(f_jp.cget("family"), self.app.dialogue_font_family)
         safe_w_jp = self.app._measure_dialogue_metrics("")["safe_w"]
+        expected_jp = f_jp.measure("1234567890" * 5 + "1234")
         modal.close(commit=True)
 
-        # Horizontal ruler 54d limit stays constant across Global & JP font switches
-        self.assertEqual(safe_w_global, safe_w_jp)
+        # Horizontal ruler 54d limit tracks the active dialogue font.
+        self.assertEqual(safe_w_global, expected_global)
+        self.assertEqual(safe_w_jp, expected_jp)
 
         # Ruler labels 54d and >54d must not overlap
         self.app.ruler_clean.configure(width=800, height=22)

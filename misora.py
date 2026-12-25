@@ -164,6 +164,7 @@ try:
     from misora.core.mtl_plugins import OfflinePluginRuntime
     from misora.core.mtl_plugins.atlas_supervisor import RequestCancelledError
     from misora.core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
+    from misora.core.win_clipboard import win32_clipboard_get, win32_clipboard_set
     from misora.core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
     from misora.core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget
 except ImportError:
@@ -236,6 +237,7 @@ except ImportError:
         scan_xu003_text, stage_glossary_candidates,
     )
     from core.story_ast import _INV_CMD_MAP as _AST_INV_CMD_MAP, PLAYER_PLACEHOLDER_RE, norm_search, unescape_arg as _ast_unescape_arg
+    from core.win_clipboard import win32_clipboard_get, win32_clipboard_set
     from core.xuat_index import _is_excluded_xuat_file, CacheSnapshot, CacheSources, CacheState
     from core.xunity_sync import BatchConflictItem, BatchSyncResult, BatchSyncTarget, escape_xuat_value
 
@@ -311,6 +313,9 @@ from ui.pa01_layout import (
 )
 
 _ORIG_TRANSLATE_ASYNC = translate_async
+_ORIG_TK_CLIPBOARD_GET = tk.Misc.clipboard_get
+_ORIG_TK_CLIPBOARD_CLEAR = tk.Misc.clipboard_clear
+_ORIG_TK_CLIPBOARD_APPEND = tk.Misc.clipboard_append
 
 CONFIG_PATH = SCRIPT_DIR / "misora_config.json"
 DEBUG_LOG_PATH = SCRIPT_DIR / "misora_debug.log"
@@ -1049,8 +1054,32 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Retrieve an illustrated icon PhotoImage bound to this MisoraApp Tk instance."""
         return get_icon(name, size, master=self, dpi_aware=dpi_aware)
 
+    def _is_tk_clipboard_method_patched(self, *names: str) -> bool:
+        """Return True when tests/callers monkey-patch any named Tk clipboard method."""
+        orig_map = {
+            "clipboard_get": _ORIG_TK_CLIPBOARD_GET,
+            "clipboard_clear": _ORIG_TK_CLIPBOARD_CLEAR,
+            "clipboard_append": _ORIG_TK_CLIPBOARD_APPEND,
+        }
+        inst_vars = vars(self)
+        cls = type(self)
+        for name in names:
+            if name in inst_vars:
+                return True
+            if getattr(cls, name, None) is not orig_map.get(name):
+                return True
+        return False
+
     def safe_clipboard_get(self) -> str:
-        """Read text from clipboard with retry on TclError and CRLF/CR normalization (AGENTS.md Rule 14)."""
+        """Read text from OS clipboard eagerly on Windows with Tk retry fallback and LF normalization."""
+        if sys.platform == "win32" and not self._is_tk_clipboard_method_patched("clipboard_get"):
+            try:
+                hwnd = int(self.winfo_id())
+            except Exception:
+                hwnd = 0
+            w32_val = win32_clipboard_get(hwnd=hwnd)
+            if w32_val is not None:
+                return w32_val
         for _ in range(5):
             try:
                 val = self.clipboard_get()
@@ -1062,7 +1091,25 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return ""
 
     def safe_clipboard_set(self, text: str) -> bool:
-        """Write text to clipboard with retry on TclError; return True on success, False on failure."""
+        """Write text eagerly to OS clipboard on Windows with Tk retry fallback."""
+        if sys.platform == "win32" and not self._is_tk_clipboard_method_patched("clipboard_clear", "clipboard_append"):
+            try:
+                # Drop Tk's local CLIPBOARD ownership synchronously without re-entering update().
+                self.tk.call("selection", "clear", "-selection", "CLIPBOARD")
+            except tk.TclError:
+                pass
+            except Exception:
+                pass
+            try:
+                self.update_idletasks()
+                hwnd = int(self.winfo_id())
+            except Exception:
+                hwnd = 0
+            if win32_clipboard_set(text, hwnd=hwnd):
+                return True
+            if getattr(self, "logger", None):
+                self.logger.warning("Clipboard", "safe_clipboard_set failed via Win32 CF_UNICODETEXT")
+            return False
         last_exc: Optional[BaseException] = None
         for _ in range(5):
             try:
@@ -2334,6 +2381,19 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._configure_editor_rich_tags(self.txt_all_script, d_fam, d_sz)
         if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get() and self.current_doc:
             self._render_continuous_view()
+        elif hasattr(self, "_compute_as_card_metrics"):
+            self._compute_as_card_metrics()
+        if (
+            getattr(self, "var_preview_compiled", None)
+            and self.var_preview_compiled.get()
+            and not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+            and not getattr(self, "is_box0_active", False)
+            and self.current_doc
+            and self.current_doc.boxes
+            and 0 <= self.current_box_idx < len(self.current_doc.boxes)
+        ):
+            cur_box = self.current_doc.boxes[self.current_box_idx]
+            self._render_dialogue_preview_frame(cur_box.speaker, cur_box.clean_text)
         if hasattr(self, "_update_bottom_tab_styles"):
             self._update_bottom_tab_styles()
         if hasattr(self, "qe_body_wrap") and self.qe_body_wrap.winfo_exists():
@@ -3507,7 +3567,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         txt_w.configure(
             wrap="none",
             height=min(line_cnt, max(3, max_inner_h // max(1, line_h))),
-            font=(d_fam, d_sz),
+            font=self._get_dialogue_font_tuple(d_sz),
             bg=cream_bg,
             fg=text_fg,
             selectbackground=t["highlight_bg"],
@@ -4448,8 +4508,81 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 widget.insert(tk.INSERT, clip_text)
                 self._commit_widget_edit(widget)
 
+    @staticmethod
+    def _clamp_text_selection_before_eof(widget: tk.Text) -> None:
+        """Clamp any selection ending at Tk's synthetic EOF sentinel newline back to end-1c."""
+        sel_ranges = widget.tag_ranges("sel")
+        if not sel_ranges:
+            return
+        if widget.compare("sel.last", "==", tk.END):
+            sel_first = widget.index("sel.first")
+            widget.tag_remove("sel", "1.0", tk.END)
+            if widget.compare(sel_first, "<", "end-1c"):
+                widget.tag_add("sel", sel_first, "end-1c")
+
+    def _on_text_select_all(self, event: tk.Event) -> Optional[str]:
+        """Select full Text contents excluding Tk's trailing sentinel newline (BUG-NEW-03)."""
+        w = getattr(event, "widget", None)
+        if not isinstance(w, tk.Text):
+            return None
+        try:
+            if not w.winfo_exists():
+                return "break"
+            w.tag_remove("sel", "1.0", tk.END)
+            if w.compare("1.0", "<", "end-1c"):
+                w.tag_add("sel", "1.0", "end-1c")
+            if str(w.cget("state")) != "disabled":
+                w.mark_set(tk.INSERT, "end-1c")
+                w.see(tk.INSERT)
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _on_text_copy(self, event: tk.Event) -> Optional[str]:
+        """Clamp EOF sentinel selection and copy via eager safe_clipboard_set (BUG-NEW-03/04)."""
+        w = getattr(event, "widget", None)
+        if not isinstance(w, tk.Text):
+            return None
+        try:
+            if not w.winfo_exists():
+                return "break"
+            self._clamp_text_selection_before_eof(w)
+            sel_ranges = w.tag_ranges("sel")
+            if not sel_ranges:
+                return "break"
+            selected = w.get(sel_ranges[0], sel_ranges[1])
+            self.safe_clipboard_set(selected)
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _on_text_cut(self, event: tk.Event) -> Optional[str]:
+        """Clamp EOF sentinel selection and cut via eager safe_clipboard_set (BUG-NEW-03/04)."""
+        w = getattr(event, "widget", None)
+        if not isinstance(w, tk.Text):
+            return None
+        try:
+            if not w.winfo_exists():
+                return "break"
+            if str(w.cget("state")) == "disabled":
+                return "break"
+            self._clamp_text_selection_before_eof(w)
+            sel_ranges = w.tag_ranges("sel")
+            if not sel_ranges:
+                return "break"
+            selected = w.get(sel_ranges[0], sel_ranges[1])
+            if self.safe_clipboard_set(selected) is not False:
+                w.delete(sel_ranges[0], sel_ranges[1])
+                w.see(tk.INSERT)
+        except tk.TclError:
+            pass
+        return "break"
+
     def _bind_shortcuts(self) -> None:
         self.bind_class("MisoraShortcuts", "<KeyPress>", self._on_misora_shortcut)
+        self.bind_class("Text", "<<SelectAll>>", self._on_text_select_all)
+        self.bind_class("Text", "<<Copy>>", self._on_text_copy)
+        self.bind_class("Text", "<<Cut>>", self._on_text_cut)
         for w in (
             getattr(self, "txt_dialogue", None),
             getattr(self, "entry_speaker", None),
@@ -4474,10 +4607,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind_all("<Control-F>", self._on_ctrl_shift_f)
         self.bind_all("<Control-h>", self._on_ctrl_h)
         self.bind_all("<Control-H>", self._on_ctrl_h)
-        self.bind("<Control-z>", lambda e: self.on_undo())
-        self.bind("<Control-y>", lambda e: self.on_redo())
-        self.bind("<Control-Shift-Z>", lambda e: self.on_redo())
-        self.bind("<Control-Shift-z>", lambda e: self.on_redo())
+        self.bind("<Control-z>", lambda e: (self.on_undo(), "break")[1])
+        self.bind("<Control-Z>", lambda e: (self.on_undo(), "break")[1])
+        self.bind("<Control-y>", lambda e: (self.on_redo(), "break")[1])
+        self.bind("<Control-Y>", lambda e: (self.on_redo(), "break")[1])
+        self.bind("<Control-Shift-Z>", lambda e: (self.on_redo(), "break")[1])
+        self.bind("<Control-Shift-z>", lambda e: (self.on_redo(), "break")[1])
         self.bind("<Control-comma>", lambda e: self._open_options_dialog("appearance"))
         self.bind("<F1>", lambda e: "break" if vars(self).get("subtitle_session") else self._toggle_side_drawer("glossary"))
         self.bind("<F5>", lambda e: self.on_reload())
@@ -6338,7 +6473,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_text_cut(self) -> None:
         """Cut text in active editor to clipboard and commit immediately."""
-        target = self.txt_dialogue
+        target = self._get_active_text_widget() or self.txt_dialogue
         if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
             target = self._get_card_text_widget(self.current_box_idx)
         self._current_edit_source = "cut"
@@ -6352,7 +6487,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_text_copy(self) -> None:
         """Copy text in active editor to clipboard."""
-        target = self.txt_dialogue
+        target = self._get_active_text_widget() or self.txt_dialogue
         if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
             target = self._get_card_text_widget(self.current_box_idx)
         try:
@@ -6362,11 +6497,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_text_paste(self) -> None:
         """Paste text in active editor with delimiter-awareness."""
-        target = self.txt_dialogue
+        target = self._get_active_text_widget() or self.txt_dialogue
         idx = self.current_box_idx
         if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
             target = self._get_card_text_widget(self.current_box_idx)
-        res = self._on_card_paste_caret(idx, target)
+        is_aux_editor = (
+            target is getattr(self, "txt_box0_summary", None)
+            or target in getattr(self, "_qe_seg_widgets", ())
+        )
+        res = "" if is_aux_editor else self._on_card_paste_caret(idx, target)
         if res != "break":
             try:
                 target.event_generate("<<Paste>>")
@@ -6567,6 +6706,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         Synchronize Page View dialogue and header controls to current_box_idx
         without tearing down the entire Continuous View canvas.
         """
+        if getattr(self, "is_box0_active", False):
+            return
         if not self.current_doc or not self.current_doc.boxes:
             return
         total = len(self.current_doc.boxes)
@@ -7226,6 +7367,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         snaps_to_apply: List[BoxSnapshot] = []
         clip_jp_keys: List[Optional[str]] = []
+        parsed_meta_only = False
         if getattr(self, "_box_clipboard", None):
             snaps_to_apply = [self._clone_box_snapshot(snap) for snap in self._box_clipboard]
             raw_clip_jp = getattr(self, "_box_clipboard_jp_keys", None)
@@ -7252,8 +7394,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     for b in parsed_blocks
                 ]
                 clip_jp_keys = [None] * len(snaps_to_apply)
+            elif not result.metadata.is_empty() and self.current_doc.has_metadata():
+                parsed_meta_only = True
 
         if not snaps_to_apply:
+            if parsed_meta_only and (mode is None or mode == "replace"):
+                self._show_paste_preview_and_apply(
+                    clip_text, source_label="Box Paste Clipboard", confirm=confirm
+                )
+                return
             self.show_toast("Dialogue Box clipboard is empty")
             return
 
@@ -8786,6 +8935,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if vars(self).get("subtitle_session"):
             return self._subtitle_workspace.move(-1)
         self._flush_quick_edit_session()
+        self._commit_widget_edit()
         self._close_speaker_autocomplete()
         if hasattr(self, "_cancel_mtl_box_requests"):
             self._cancel_mtl_box_requests()
@@ -8815,6 +8965,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if vars(self).get("subtitle_session"):
             return self._subtitle_workspace.move(1)
         self._flush_quick_edit_session()
+        self._commit_widget_edit()
         self._close_speaker_autocomplete()
         if hasattr(self, "_cancel_mtl_box_requests"):
             self._cancel_mtl_box_requests()
@@ -8938,34 +9089,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return cached
 
     def _get_ruler_measure_font(self) -> tkfont.Font:
-        """Return a cached tkfont.Font locked to Nunito Bold for constant 54d ruler calibration (U19)."""
-        if hasattr(self, "font_manager"):
-            r_fam, r_weight = self.font_manager.resolve_font_parts(
-                PRESET_GLOBAL, available_families=self._get_available_font_families()
-            )
-        else:
-            r_fam, r_weight = ("Segoe UI", None)
-        r_sz = self.dialogue_font_size
-        weight = r_weight or "normal"
-        cached = getattr(self, "_ruler_measure_font", None)
-        if cached is None:
-            cached = tkfont.Font(root=self, family=r_fam, size=r_sz, weight=weight)
-            self._ruler_measure_font = cached
-        else:
-            try:
-                if (
-                    cached.cget("family") != r_fam
-                    or int(cached.cget("size")) != r_sz
-                    or cached.cget("weight") != weight
-                ):
-                    cached.configure(family=r_fam, size=r_sz, weight=weight)
-            except Exception:
-                cached = tkfont.Font(root=self, family=r_fam, size=r_sz, weight=weight)
-                self._ruler_measure_font = cached
-        return cached
+        """Return the active dialogue measurement font so 54d ruler/overflow/cards align 1:1 (BUG-NEW-01)."""
+        return self._get_dialogue_measure_font()
 
     def _get_54d_reference_safe_w(self) -> int:
-        """Return canonical 54 digit-width pixel boundary using Nunito Bold reference font (U-07)."""
+        """Return canonical 54 digit-width pixel boundary calibrated to the active dialogue font."""
         rf = self._get_ruler_measure_font()
         sample = "1234567890" * (DIALOGUE_MAX_DIGITS // 10) + "1234567890"[: (DIALOGUE_MAX_DIGITS % 10)]
         return max(1, int(rf.measure(sample)))
@@ -11431,6 +11559,55 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     state.redo_stack.append(op)
                     state.revision -= 1
 
+    def _should_sync_clean_view_after_history(self) -> bool:
+        """Return True only when Page View dialogue editor is active (not Box 0, All Script, or Preview)."""
+        if getattr(self, "is_box0_active", False):
+            return False
+        var_cont = getattr(self, "var_continuous_view", None)
+        if var_cont is not None and var_cont.get():
+            return False
+        var_prev = getattr(self, "var_preview_compiled", None)
+        if var_prev is not None and var_prev.get():
+            return False
+        return True
+
+    def _after_undo_redo_jump(self, prev_target: int) -> str:
+        """Sync open-doc state, scroll/focus jumped editor, and return destination suffix when target changed."""
+        new_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
+        cur_p = getattr(self, "current_file_path", None)
+        open_docs = getattr(self, "open_documents", None)
+        if cur_p and isinstance(open_docs, dict) and open_docs:
+            open_k = self._find_open_doc_key(cur_p) if hasattr(self, "_find_open_doc_key") else Path(cur_p).resolve()
+            if open_k and open_k in open_docs:
+                open_docs[open_k]["current_box_idx"] = max(0, int(getattr(self, "current_box_idx", 0)))
+                open_docs[open_k]["is_box0_active"] = bool(getattr(self, "is_box0_active", False))
+
+        if new_target != prev_target:
+            var_cont = getattr(self, "var_continuous_view", None)
+            var_prev = getattr(self, "var_preview_compiled", None)
+            if not (var_cont is not None and var_cont.get()):
+                grab_fn = getattr(self, "grab_current", None)
+                try:
+                    cur_grab = grab_fn() if callable(grab_fn) else None
+                except Exception:
+                    cur_grab = None
+                if cur_grab is None or cur_grab == self:
+                    target_w = None
+                    if getattr(self, "is_box0_active", False):
+                        target_w = getattr(self, "txt_box0_summary", None)
+                    elif not (var_prev is not None and var_prev.get()):
+                        target_w = getattr(self, "txt_dialogue", None)
+                    if target_w is not None:
+                        try:
+                            if target_w.winfo_exists():
+                                target_w.see("1.0")
+                                if str(target_w.cget("state")) != "disabled":
+                                    target_w.focus_set()
+                        except Exception:
+                            pass
+            return " (Meta)" if new_target < 0 else f" (Box #{new_target + 1})"
+        return ""
+
     def on_undo(self) -> None:
         """Undo the most recent operation, restoring atomicity on partial batch failure."""
         if vars(self).get("subtitle_session"):
@@ -11440,6 +11617,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._flush_quick_edit_session()
             self._commit_widget_edit()
         cur_fp = str(self.current_file_path) if self.current_file_path else None
+        prev_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
 
         with self.undo_journal._lock:
             state = self.undo_journal._get_state(cur_fp)
@@ -11487,7 +11665,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self._restore_failed_undo_op(cur_fp, op, was_undo=True)
 
             self._update_views()
-            self._sync_clean_view_to_current_box()
+            if self._should_sync_clean_view_after_history():
+                self._sync_clean_view_to_current_box()
             self._dirty_state_changed()
             self._sync_edit_menu_states()
             if rollback_ok:
@@ -11508,12 +11687,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
 
         self._update_views()
-        self._sync_clean_view_to_current_box()
+        if self._should_sync_clean_view_after_history():
+            self._sync_clean_view_to_current_box()
+        dest_suffix = self._after_undo_redo_jump(prev_target)
         self._evaluate_checkpoints_for_op(op)
         self._dirty_state_changed()
         self._sync_edit_menu_states()
-        self.lbl_status.config(text=f"Undid: {op.label}")
-        self.logger.info("Edit", f"Undid operation: {op.label}")
+        self.lbl_status.config(text=f"Undid: {op.label}{dest_suffix}")
+        self.logger.info("Edit", f"Undid operation: {op.label}{dest_suffix}")
 
     def on_redo(self) -> None:
         """Redo the most recent operation, restoring atomicity on partial batch failure."""
@@ -11524,6 +11705,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._flush_quick_edit_session()
             self._commit_widget_edit()
         cur_fp = str(self.current_file_path) if self.current_file_path else None
+        prev_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
 
         with self.undo_journal._lock:
             state = self.undo_journal._get_state(cur_fp)
@@ -11571,7 +11753,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self._restore_failed_undo_op(cur_fp, op, was_undo=False)
 
             self._update_views()
-            self._sync_clean_view_to_current_box()
+            if self._should_sync_clean_view_after_history():
+                self._sync_clean_view_to_current_box()
             self._dirty_state_changed()
             self._sync_edit_menu_states()
             if rollback_ok:
@@ -11592,12 +11775,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
 
         self._update_views()
-        self._sync_clean_view_to_current_box()
+        if self._should_sync_clean_view_after_history():
+            self._sync_clean_view_to_current_box()
+        dest_suffix = self._after_undo_redo_jump(prev_target)
         self._evaluate_checkpoints_for_op(op)
         self._dirty_state_changed()
         self._sync_edit_menu_states()
-        self.lbl_status.config(text=f"Redid: {op.label}")
-        self.logger.info("Edit", f"Redid operation: {op.label}")
+        self.lbl_status.config(text=f"Redid: {op.label}{dest_suffix}")
+        self.logger.info("Edit", f"Redid operation: {op.label}{dest_suffix}")
 
     @staticmethod
     def _restore_bundle_atomic(src_bak_path: Union[str, Path], dst_path: Path) -> None:
@@ -11882,6 +12067,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if hasattr(self, "set_status"):
                     self.set_status(msg, is_error=True)
                 return False
+            self.is_box0_active = False
             self.current_box_idx = target_idx
             self._modified_boxes.add(target_idx)
             if modified_uid is not None:
@@ -12069,7 +12255,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     if hasattr(self.sync_manager, "unregister_jp_keys"):
                         self.sync_manager.unregister_jp_keys(deleted_uids)
                 target_box = indices[0] if indices else delta.box_index
-                self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1))
+                self.current_box_idx = max(0, min(target_box, len(self.current_doc.boxes) - 1)) if self.current_doc.boxes else 0
+            self.is_box0_active = bool((not self.current_doc.boxes) and self.current_doc.has_metadata())
             target_p = target_file or self.current_file_path
             if target_p and hasattr(self, "open_documents"):
                 open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
@@ -12082,7 +12269,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._mark_document_dirty(target_file or self.current_file_path)
             if refresh_ui:
                 self._update_views()
-                self._sync_clean_view_to_current_box()
+                if self._should_sync_clean_view_after_history():
+                    self._sync_clean_view_to_current_box()
                 self._dirty_state_changed()
         elif isinstance(delta, PlainTextDelta):
             target_tx = delta.old_content if reverse else delta.new_content

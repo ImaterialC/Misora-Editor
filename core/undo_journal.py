@@ -17,7 +17,7 @@ from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 
 from .story_ast import BoxSnapshot
 
-MAX_HISTORY = 50
+MAX_HISTORY = 200
 COALESCE_WINDOW_SECS = 2.0
 
 

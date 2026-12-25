@@ -462,7 +462,9 @@ def select_active_editor_text(app: Any) -> None:
             return
         widget.focus_set()
         if hasattr(widget, "tag_add"):
-            widget.tag_add("sel", "1.0", "end-1c")
+            widget.tag_remove("sel", "1.0", "end")
+            if widget.compare("1.0", "<", "end-1c"):
+                widget.tag_add("sel", "1.0", "end-1c")
             widget.mark_set("insert", "end-1c")
             widget.see("insert")
         elif hasattr(widget, "selection_range"):

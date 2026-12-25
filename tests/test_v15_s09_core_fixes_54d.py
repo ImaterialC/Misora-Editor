@@ -438,21 +438,19 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
         doc = self._make_sample_doc()
         self._attach_doc(doc)
 
-        # Shared helper must exist and stay constant across Global and Japanese font presets
+        # Shared helper calibrates each preset against its active dialogue font.
         self.assertTrue(hasattr(self.app, "_get_54d_reference_safe_w"))
-        self.app.dialogue_font_family = misora.PRESET_GLOBAL
-        safe_global = self.app._get_54d_reference_safe_w()
-        self.app.dialogue_font_family = misora.PRESET_JP
-        safe_jp = self.app._get_54d_reference_safe_w()
-        self.assertEqual(safe_global, safe_jp, "54d reference width must stay constant across presets")
-
-        # Verify 54 digits in Nunito Bold (Global preset) does NOT overflow, 55 digits DOES overflow
-        self.app.dialogue_font_family = misora.PRESET_GLOBAL
-        m_54 = self.app._measure_dialogue_metrics("1234567890" * 5 + "1234")
-        m_55 = self.app._measure_dialogue_metrics("1234567890" * 5 + "12345")
-        self.assertEqual(m_54["safe_w"], safe_global)
-        self.assertFalse(m_54["has_width_overflow"], "54 digit-widths in Nunito Bold must NOT overflow")
-        self.assertTrue(m_55["has_width_overflow"], "55 digit-widths in Nunito Bold MUST overflow")
+        for preset in (misora.PRESET_GLOBAL, misora.PRESET_JP):
+            with self.subTest(preset=preset):
+                self.app.dialogue_font_family = preset
+                font = self.app._get_dialogue_measure_font()
+                expected = font.measure("1234567890" * 5 + "1234")
+                m_54 = self.app._measure_dialogue_metrics("1234567890" * 5 + "1234")
+                m_55 = self.app._measure_dialogue_metrics("1234567890" * 5 + "12345")
+                self.assertEqual(m_54["safe_w"], expected)
+                self.assertFalse(m_54["has_width_overflow"], "54 digits must fit")
+                self.assertTrue(m_55["has_width_overflow"], "55 digits must overflow")
+                self.assertEqual(m_55["lines"][0]["overflow_raw_start"], 54)
 
         # Ruler labels must say 54d and >54d
         self.app._redraw_pixel_rulers()

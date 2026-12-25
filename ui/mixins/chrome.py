@@ -6,7 +6,7 @@ from tkinter import ttk
 from typing import Any, Optional
 
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
-from ui.pa01_layout import sync_box_actions
+from ui.pa01_layout import set_tooltip_text, sync_box_actions
 from ui.theme_utils import THEME_PRESETS, best_contrast_fg
 from ui.widgets import create_tooltip
 
@@ -778,6 +778,12 @@ class ChromeMixin:
             can_r = self.undo_journal.can_redo(cur_fp)
             r_lbl = self.undo_journal.redo_label(cur_fp)
             self.edit_menu.entryconfigure(1, label=f"Redo {r_lbl}" if r_lbl else "Redo", state="normal" if can_r else "disabled")
+            btn_u = vars(self).get("btn_ribbon_undo")
+            if btn_u is not None:
+                set_tooltip_text(btn_u, f"Undo — {u_lbl} (Ctrl+Z)" if (can_u and u_lbl) else "Undo (Ctrl+Z)")
+            btn_r = vars(self).get("btn_ribbon_redo")
+            if btn_r is not None:
+                set_tooltip_text(btn_r, f"Redo — {r_lbl} (Ctrl+Y)" if (can_r and r_lbl) else "Redo (Ctrl+Y)")
         except Exception:
             pass
 

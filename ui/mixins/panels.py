@@ -1480,7 +1480,7 @@ class PanelsMixin:
             self.dialogue_preview_canvas,
             wrap="none",
             height=3,
-            font=(d_fam, d_sz),
+            font=d_font_tuple,
             bg="#fffcf4",
             fg=_legacy_best_contrast_fg("#fffcf4", "#2b2118", "#1a1a1a"),
             insertbackground=t["misora_pink"],
