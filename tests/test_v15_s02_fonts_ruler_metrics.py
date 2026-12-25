@@ -168,25 +168,25 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
         self.assertEqual(safe_w_global, expected_global)
         self.assertEqual(safe_w_jp, expected_jp)
 
-        # Ruler labels 54d and >54d must not overlap
-        self.app.ruler_clean.configure(width=800, height=22)
-        self.app.update_idletasks()
-        self.app._draw_single_pixel_ruler(self.app.ruler_clean, 40)
-        items_54d = [
-            item for item in self.app.ruler_clean.find_all()
-            if self.app.ruler_clean.type(item) == "text" and self.app.ruler_clean.itemcget(item, "text") == "54d"
-        ]
-        items_gt = [
-            item for item in self.app.ruler_clean.find_all()
-            if self.app.ruler_clean.type(item) == "text" and ">54d" in self.app.ruler_clean.itemcget(item, "text")
-        ]
-        self.assertEqual(len(items_54d), 1)
-        self.assertEqual(len(items_gt), 1)
-        bbox_54d = self.app.ruler_clean.bbox(items_54d[0])
-        bbox_gt = self.app.ruler_clean.bbox(items_gt[0])
-        self.assertIsNotNone(bbox_54d)
-        self.assertIsNotNone(bbox_gt)
-        self.assertLessEqual(bbox_54d[2], bbox_gt[0])
+        # All empirical ruler markers stay pairwise non-overlapping at supported font sizes.
+        self.app.deiconify()
+        self.app.ruler_clean.configure(width=980, height=22)
+        for size in (10, 11, 14, 18):
+            self.app.prefs["dialogue_font_size"] = size
+            self.app._apply_theme_and_fonts_live(save=False)
+            self.app.update_idletasks()
+            self.app._draw_single_pixel_ruler(self.app.ruler_clean, 40)
+            labels = {}
+            for item in self.app.ruler_clean.find_all():
+                if self.app.ruler_clean.type(item) != "text":
+                    continue
+                label = str(self.app.ruler_clean.itemcget(item, "text"))
+                if label in {"54d", "59", "66", "74", "75+"}:
+                    labels[label] = self.app.ruler_clean.bbox(item)
+            self.assertEqual(set(labels), {"54d", "59", "66", "74", "75+"})
+            boxes = sorted(labels.values(), key=lambda box: box[0])
+            for left, right in zip(boxes, boxes[1:]):
+                self.assertLessEqual(left[2] + 2, right[0], f"overlap at font size {size}: {labels}")
 
     def test_probe_4_gutter_updates_font_size_on_pref_change(self):
         """Probe 4: gutter_clean updates font size and spacing in lockstep when dialogue_font_size changes."""
@@ -206,7 +206,7 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
         self.assertEqual(int(self.app.gutter_clean.cget("spacing3")), int(self.app.txt_dialogue.cget("spacing3")))
 
     def test_probe_5_char_overflow_indicator_turns_red_and_no_max_label(self):
-        """Probe 5: lbl_char_overflow has no '(max)', stays normal on 54d/tags, turns red on >54d or 4+ lines."""
+        """Probe 5: empirical multi-tier overflow indicator reports horizontal and vertical tiers."""
         self.assertTrue(hasattr(self.app, "lbl_char_overflow"))
         self.app.prefs["dialogue_font_family"] = "Global — Nunito Bold"
         self.app.prefs["dialogue_font_size"] = 11
@@ -222,13 +222,18 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
         self._load_doc(f"[b][FF0000]{fifty_four_digits}[-][/b]")
         self.assertNotIn(str(self.app.lbl_char_overflow.cget("fg")).lower(), ("#c9184a", "#ff5c7c"))
 
-        # >54d without linebreak turns red
-        self._load_doc("W" * 60)
-        self.assertIn(str(self.app.lbl_char_overflow.cget("fg")).lower(), ("#c9184a", "#ff5c7c"))
+        self._load_doc("1" * 56)
+        self.assertIn("56/59d · 1/3L · T2", str(self.app.lbl_char_overflow.cget("text")))
+        self._load_doc("1" * 62)
+        self.assertIn("62/66d · 1/3L · T3", str(self.app.lbl_char_overflow.cget("text")))
+        self._load_doc("1" * 70)
+        self.assertIn("70/74d · 1/3L · T4", str(self.app.lbl_char_overflow.cget("text")))
+        self._load_doc("1" * 76)
+        self.assertIn("76/75+d · 1/3L · T5", str(self.app.lbl_char_overflow.cget("text")))
 
         # 4 lines turns red
         self._load_doc("L1\nL2\nL3\nL4")
-        self.assertIn(str(self.app.lbl_char_overflow.cget("fg")).lower(), ("#c9184a", "#ff5c7c"))
+        self.assertIn("66d · 4/3L · T3", str(self.app.lbl_char_overflow.cget("text")))
 
     def test_probe_6_measure_dialogue_metrics_fast_path_and_exact_index(self):
         """Probe 6: Fast-path skips overflow on short lines; binary search finds exact overflow_raw_start."""

@@ -5,7 +5,7 @@
 
 ## Package A follow-ons (parked)
 
-`PA-05b2` (optional Custom Offline CLI / arbitrary executable runner), `PA-05c` (Tier-2 `BackUp Translation` sidecar persistence & `Restore Original Source` implementing the [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md) for `T-11`/`T-13` — requires separate Project Lead GO and live *Princess Connect! Re:Dive* client verification of `PA-04`), and `PA-06` (4-scope Find & Replace / `T-17..T-19`) remain parked, frozen, and unauthorized under open [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40). `Q-18` (Game-style Dialogue Preview Ruby) also remains a separate parked, out-of-scope proposal under Feature Freeze.
+`PA-05b2` (optional Custom Offline CLI / arbitrary executable runner), `PA-05c` (Tier-2 `BackUp Translation` sidecar persistence & `Restore Original Source` implementing the [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md) for `T-11`/`T-13` — requires separate Project Lead GO), and `PA-06` (4-scope Find & Replace / `T-17..T-19`) remain parked, frozen, and unauthorized under open [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40). `Q-18` (Game-style Dialogue Preview Ruby) also remains a separate parked, out-of-scope proposal under Feature Freeze.
 
 Historical governance pointers (not active/deferred proposals):
 - **Issue #46 — MeCab Render-Only Furigana & Dual-Backend Tokenizer** was authorized by `PROJECT-LEAD-GO` in [DEC-26](DECISIONS.md#dec-26) ([Issue #46 comment `#issuecomment-7762801798`](https://github.com/ImaterialC/Misora-Editor/issues/46#issuecomment-7762801798)) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #47 · `041bf23f` · Issue #46 closed [#7783328979](https://github.com/ImaterialC/Misora-Editor/issues/46#issuecomment-7783328979); native Windows 125% OS DPI visual QA tracked in [MANUAL_QA.md](MANUAL_QA.md)).
@@ -15,7 +15,7 @@ Historical governance pointers (not active/deferred proposals):
 
 ## Glossary governance history
 
-GLOSS-01/02 delivered the historical v3 Desktop and prompt bridge in PRs #50/#56. Native Glossary v4 superseded them through GLOSS-V4-01, GLOSS-V4-ADV and GLOSS-V4-DESKTOP (PRs #68–#70). DEC-27 and DEC-29 are superseded, and the legacy v3 modules and `core/story_batch/` are retired. Desktop defaults off, selects a read-only v4 directory and keeps document-bound sessions in memory. See [MILESTONES.md](MILESTONES.md) for the completed sequence and [MANUAL_QA.md](MANUAL_QA.md) for native 125% OS DPI verification. PA-04 remains EXPERIMENTAL pending live client sign-off; its continuation action is also surfaced in Row 3 `Insert`.
+GLOSS-01/02 delivered the historical v3 Desktop and prompt bridge in PRs #50/#56. Native Glossary v4 superseded them through GLOSS-V4-01, GLOSS-V4-ADV and GLOSS-V4-DESKTOP (PRs #68–#70). DEC-27 and DEC-29 are superseded, and the legacy v3 modules and `core/story_batch/` are retired. Desktop defaults off, selects a read-only v4 directory and keeps document-bound sessions in memory. See [MILESTONES.md](MILESTONES.md) for the completed sequence and [MANUAL_QA.md](MANUAL_QA.md) for native 125% OS DPI verification. PA-04 graduated after 2026-12-25 live client sign-off; its continuation action is surfaced in Row 3 `Insert`.
 
 ## Active proposals
 
@@ -31,7 +31,7 @@ GLOSS-01/02 delivered the historical v3 Desktop and prompt bridge in PRs #50/#56
 | **T-20** | P3 | `PROPOSAL` | Add batch Inject All for opened files. Before execution, list dirty files to inject and clean files to skip. |
 | **T-06** | P3 | `PROPOSAL` | Remember separate default directories for saving `.misora` workspace state and saving/injecting source files. Confirm persistence semantics. |
 | **T-06b** | P3 | `REPORTED` + `NEEDS-REPRO` / `PROPOSAL` | Verify close-button behavior and decide whether closing the final file/window should offer a Save Project prompt. Reproduce current behavior and approve dirty-state UX before implementation. |
-| **T-09** | P3 | `PROPOSAL` | Review explicit Insert Box / Replace Box / tri-state Select All Box controls. First reconcile overlap with shipped controls and T-19. Cross-link: **PA-04** (`EXPERIMENTAL`, merged in PR #39 / [MILESTONES.md](MILESTONES.md), live-client gate in [MANUAL_QA.md](MANUAL_QA.md)) delivered menu-only continuation box insertion without altering ribbon controls or legacy `on_box_new()`. |
+| **T-09** | P3 | `PROPOSAL` | Review explicit Insert Box / Replace Box / tri-state Select All Box controls. First reconcile overlap with shipped controls and T-19. Cross-link: **PA-04** (graduated; merged in PR #39 and completed in Track 2 / [MILESTONES.md](MILESTONES.md)) delivered continuation box insertion without altering legacy `on_box_new()`. |
 | **T-10** | P3 | `PROPOSAL` | Add selected-box card-level visual highlighting in All Script alongside the active-box highlight; measure the virtualized card-pool impact. |
 | **T-07** | P4 | `PROPOSAL` | Extend lazy 350 ms tooltips selectively to useful labels/panels. Avoid blanket coverage and timer/lifecycle risk. |
 

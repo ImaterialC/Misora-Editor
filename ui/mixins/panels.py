@@ -6,7 +6,7 @@ from typing import List, Optional
 
 from ui.dialogs.common import DIALOGUE_MAX_DIGITS, DIALOGUE_MAX_LINES
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
-from ui.theme_utils import HEX_COLOR_RE, _wcag_muted_fg, best_contrast_fg
+from ui.theme_utils import HEX_COLOR_RE, _wcag_muted_fg, best_contrast_fg, wcag_relative_luminance
 from ui.widgets import NguiColorPickerPopup, create_tooltip
 from ui.pa01_layout import (
     INITIAL_INSERT_TIP,
@@ -513,7 +513,8 @@ class PanelsMixin:
         _legacy_create_tooltip(
             self.lbl_char_overflow,
             f"Advisory dialogue box ruler marker: {_legacy_dialogue_max_digits}d · {_legacy_dialogue_max_lines}L ({_legacy_dialogue_max_digits} digit-widths). It does not change native width, wrapping, segmentation, or serialization rules.\n"
-            "Dialogue box line widths are shown using the active editor font against a fixed reference boundary; NGUI tags are excluded. "
+            "Tiers: T1 ≤54d | T2 55–59d | T3 60–66d (or 4L) | T4 67–74d | T5 ≥75d (or 5L+).\n"
+            "Dialogue box line widths are shown using the active editor font against active-font tier boundaries; NGUI tags are excluded. "
             "Existing native validation remains authoritative; this compact metric is display guidance only.",
         )
 
@@ -607,6 +608,54 @@ class PanelsMixin:
         self.lbl_segs_badge = self._tag_role(
             tk.Label(self.speaker_view_row, text="", bg=t["bg_panel"], fg=t["misora_pink"], font=("Segoe UI", max(7, u_sz - 2), "bold")),
             "label_accent",
+        )
+        # Conditional Row 2 indicator & delete action (packed ONLY when active box is artificial/inserted).
+        ins_badge_bg = "#ede4fa" if wcag_relative_luminance(t["bg_panel"]) >= 0.179 else "#3b2c4f"
+        ins_badge_fg = best_contrast_fg(ins_badge_bg, "#4b2380", "#f0e6ff")
+        self.lbl_inserted_badge = self._tag_role(
+            tk.Label(
+                self.speaker_view_row,
+                text="[Inserted]",
+                bg=ins_badge_bg,
+                fg=ins_badge_fg,
+                font=("Segoe UI", max(7, u_sz - 2), "bold"),
+                padx=5,
+                pady=1,
+                relief="solid",
+                bd=1,
+                highlightthickness=0,
+            ),
+            "label_accent",
+        )
+        _legacy_create_tooltip(
+            self.lbl_inserted_badge,
+            "Inserted continuation box — can be safely deleted (original story boxes remain protected)",
+        )
+        del_bg = "#ffd6dc" if wcag_relative_luminance(t["bg_panel"]) >= 0.179 else "#4a1c24"
+        del_fg = best_contrast_fg(del_bg, "#9b111e", "#ffccd5")
+        self.btn_delete_artificial_box = self._tag_role(
+            tk.Button(
+                self.speaker_view_row,
+                text="Delete Box",
+                font=("Segoe UI", max(7, u_sz - 2), "bold"),
+                bg=del_bg,
+                fg=del_fg,
+                activebackground=t["misora_pink"],
+                activeforeground="#ffffff",
+                disabledforeground=_wcag_muted_fg(t["fg_muted"], del_bg, del_fg),
+                bd=1,
+                relief="solid",
+                highlightthickness=0,
+                padx=5,
+                pady=1,
+                cursor="hand2",
+                command=self.on_delete_artificial_box,
+            ),
+            "ribbon_box_btn",
+        )
+        _legacy_create_tooltip(
+            self.btn_delete_artificial_box,
+            "Delete Inserted Box — Only inserted continuation boxes can be deleted (Ctrl+Alt+Backspace)",
         )
 
         # Row 3 — Text | Box | History clusters, independent of the NGUI row.

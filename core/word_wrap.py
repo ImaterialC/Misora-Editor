@@ -36,6 +36,7 @@ class WrapResult:
     still_overflows_lines: bool
     still_overflows_width: bool
     changed: bool
+    skipped_tolerance: bool = False
 
 
 @dataclass(frozen=True)
@@ -333,16 +334,113 @@ def _join_paragraph_lines(lines: List[str]) -> str:
     return acc
 
 
+def _parse_open_tag_meta(tok: str) -> Optional[Tuple[str, str]]:
+    """Return (tag_kind, closing_raw) for stack-tracked NGUI opening tags, else None."""
+    low = tok.lower()
+    if low in ("[b]", "[i]", "[u]", "[s]", "[sub]", "[sup]", "[c]"):
+        name = low[1:-1]
+        return name, f"[/{name}]"
+    if low.startswith("[url="):
+        return "url", "[/url]"
+    if low.startswith("[size="):
+        return "size", "[/size]"
+    if low.startswith("<size="):
+        return "xml_size", "</size>"
+    if low.startswith("[") and low.endswith("]") and len(tok) in (8, 10, 15, 19):
+        inner = tok[1:-1]
+        hex_chars = set("0123456789abcdefABCDEF")
+        if len(inner) in (6, 8) and all(c in hex_chars for c in inner):
+            return "color", "[-]"
+        for sep in ("-", ","):
+            if sep in inner:
+                parts = inner.split(sep)
+                if len(parts) == 2 and all(len(p) in (6, 8) and all(c in hex_chars for c in p) for p in parts):
+                    return "color", "[-]"
+    return None
+
+
+def _parse_close_tag_kind(tok: str) -> Optional[str]:
+    """Return closing tag kind ('color', 'reset_all', or tag name) for stack-tracked NGUI close tags."""
+    low = tok.lower()
+    if low == "[-]":
+        return "color"
+    if low == "[/]":
+        return "reset_all"
+    if low == "</size>":
+        return "xml_size"
+    if low.startswith("[/") and low.endswith("]"):
+        name = low[2:-1]
+        if name in ("b", "i", "u", "s", "sub", "sup", "c", "url", "size"):
+            return name
+    return None
+
+
+def _advance_tag_stack(stack: List[Tuple[str, str, str]], line: str) -> None:
+    """Update ordered active NGUI tag stack [(kind, open_raw, close_raw), ...] for *line*."""
+    for m in NGUI_TOKEN_RE.finditer(line):
+        tok = m.group(0)
+        if RUBY_RE.fullmatch(tok) or PLACEHOLDER_RE.fullmatch(tok):
+            continue
+        close_kind = _parse_close_tag_kind(tok)
+        if close_kind is not None:
+            if close_kind == "reset_all":
+                stack.clear()
+            else:
+                for idx in range(len(stack) - 1, -1, -1):
+                    if stack[idx][0] == close_kind:
+                        stack.pop(idx)
+                        break
+            continue
+        open_meta = _parse_open_tag_meta(tok)
+        if open_meta is not None:
+            kind, close_raw = open_meta
+            stack.append((kind, tok, close_raw))
+
+
+def split_wrapped_lines_into_boxes(text: str, max_lines: int = 3) -> List[str]:
+    """Split *text* into dialogue-box chunks of at most *max_lines* lines with NGUI tag carry-over."""
+    if not text:
+        return [""]
+    limit = max(1, int(max_lines))
+    lines = text.split("\n")
+    if len(lines) <= limit:
+        return [text]
+
+    raw_chunks = [lines[i : i + limit] for i in range(0, len(lines), limit)]
+    out_chunks: List[str] = []
+    active_stack: List[Tuple[str, str, str]] = []
+
+    for chunk_idx, chunk_lines in enumerate(raw_chunks):
+        reopen_prefix = "".join(item[1] for item in active_stack)
+        adjusted = list(chunk_lines)
+        if chunk_idx > 0 and reopen_prefix:
+            adjusted[0] = reopen_prefix + adjusted[0]
+        for ln in chunk_lines:
+            _advance_tag_stack(active_stack, ln)
+        if chunk_idx < len(raw_chunks) - 1 and active_stack:
+            close_suffix = "".join(item[2] for item in reversed(active_stack))
+            adjusted[-1] = adjusted[-1] + close_suffix
+        out_chunks.append("\n".join(adjusted))
+
+    return out_chunks
+
+
 def wrap_text(
     text: str,
     measure_fn: Callable[[str], int],
     safe_width: int,
     *,
     reflow_existing_breaks: bool = False,
+    tolerance_max_width_px: Optional[int] = None,
+    max_lines: int = 3,
 ) -> WrapResult:
     """
     Losslessly wrap dialogue text to fit within safe_width without dropping characters,
     splitting Unicode grapheme clusters, or corrupting NGUI tags/placeholders.
+
+    When *tolerance_max_width_px* is supplied (e.g., Tier-2 59d width) and the text has
+    at most *max_lines* lines all measuring <= tolerance_max_width_px, wrapping is skipped.
+    Otherwise lines wrap strictly to *safe_width* (e.g., Tier-1 54d width).
     """
     if not text:
         return WrapResult(
@@ -352,10 +450,13 @@ def wrap_text(
             still_overflows_lines=False,
             still_overflows_width=False,
             changed=False,
+            skipped_tolerance=False,
         )
 
     raw_lines = text.split("\n")
     original_lines = len(raw_lines)
+    safe_w = max(1, int(safe_width))
+    line_limit = max(1, int(max_lines))
 
     if reflow_existing_breaks:
         paragraphs: List[List[str]] = []
@@ -374,10 +475,30 @@ def wrap_text(
     else:
         logical_lines = raw_lines
 
+    if tolerance_max_width_px is not None:
+        tol_w = max(safe_w, int(tolerance_max_width_px))
+        if len(logical_lines) <= line_limit:
+            line_widths: List[int] = []
+            for ln in logical_lines:
+                toks = _tokenize_line(ln)
+                line_widths.append(int(measure_fn("".join(t.measured for t in toks))) if toks else 0)
+            if all(w <= tol_w for w in line_widths):
+                preserved = "\n".join(logical_lines)
+                any_over_safe = any(w > safe_w for w in line_widths)
+                return WrapResult(
+                    wrapped_text=preserved,
+                    original_lines=original_lines,
+                    new_lines=len(logical_lines),
+                    still_overflows_lines=False,
+                    still_overflows_width=any_over_safe,
+                    changed=(preserved != text),
+                    skipped_tolerance=any_over_safe,
+                )
+
     wrapped_lines: List[str] = []
     any_wide = False
     for ln in logical_lines:
-        out_lns, line_wide = _wrap_single_line(ln, measure_fn, safe_width)
+        out_lns, line_wide = _wrap_single_line(ln, measure_fn, safe_w)
         wrapped_lines.extend(out_lns)
         if line_wide:
             any_wide = True
@@ -388,7 +509,8 @@ def wrap_text(
         wrapped_text=wrapped_text,
         original_lines=original_lines,
         new_lines=new_lines,
-        still_overflows_lines=(new_lines >= 4),
+        still_overflows_lines=(new_lines > line_limit),
         still_overflows_width=any_wide,
         changed=(wrapped_text != text),
+        skipped_tolerance=False,
     )

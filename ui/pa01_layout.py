@@ -9,6 +9,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from assets.icon import get_icon, get_pa01_icon
+from core.continuation_box import is_artificial_box
 from ui.theme_utils import HEX_COLOR_RE, best_contrast_fg, wcag_relative_luminance
 
 PA01_NARROW_WIDTH = 1000
@@ -30,7 +31,8 @@ def set_tooltip_text(widget: Any, tip_text: str) -> None:
         tooltip.text = tip_text
 
 
-_CONTINUATION_PREFIX = "Insert Continuation Box (Experimental) — "
+_CONTINUATION_PREFIX = "Insert Continuation Box — "
+_DELETE_ARTIFICIAL_PREFIX = "Delete Inserted Box — "
 _OPEN_STORY = "Open a story file first"
 INITIAL_INSERT_TIP = _CONTINUATION_PREFIX + _OPEN_STORY
 
@@ -65,13 +67,111 @@ def box_action_state(app: Any) -> Tuple[Optional[str], bool]:
     return None, True
 
 
+def delete_artificial_action_state(app: Any) -> Tuple[Optional[str], bool, bool]:
+    """Return (disabled_reason, show_row2_delete, can_delete) supporting single pointer and _selected_boxes."""
+    fields = vars(app)
+    if fields.get("subtitle_session"):
+        return "Unavailable in Movie Subtitle mode", False, False
+    doc = fields.get("current_doc")
+    if doc is None:
+        return _OPEN_STORY, False, False
+    if not getattr(doc, "supports_structural_edits", True):
+        return "Unavailable for this document type", False, False
+    boxes = getattr(doc, "boxes", None)
+    if not boxes:
+        return "Select an inserted continuation box to delete", False, False
+
+    def _is_locked_idx(i: int) -> bool:
+        lock_fn = getattr(app, "is_box_locked", None)
+        if callable(lock_fn):
+            try:
+                return bool(lock_fn(i))
+            except Exception:
+                return False
+        locked_set = fields.get("_locked_boxes")
+        return isinstance(locked_set, (set, frozenset)) and i in locked_set
+
+    raw_sel = fields.get("_selected_boxes")
+    selected_indices = (
+        sorted(
+            i for i in raw_sel
+            if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(boxes)
+        )
+        if isinstance(raw_sel, (set, frozenset, list, tuple))
+        else []
+    )
+
+    if selected_indices:
+        art_in_sel = [i for i in selected_indices if is_artificial_box(doc, i)]
+        deletable = [i for i in art_in_sel if not _is_locked_idx(i)]
+        if not art_in_sel:
+            return (
+                "No deletable inserted boxes in selection — original story boxes are protected",
+                False,
+                False,
+            )
+        if not deletable:
+            return "Unlock selected inserted box(es) (Ctrl+L) before deleting", True, False
+        return None, True, True
+
+    if bool(fields.get("is_box0_active")):
+        return "Meta (Dialogue Box #0) cannot be deleted", False, False
+    idx = fields.get("current_box_idx")
+    if isinstance(idx, bool) or not isinstance(idx, int) or not (0 <= idx < len(boxes)):
+        return "Select an inserted continuation box to delete", False, False
+    if not is_artificial_box(doc, idx):
+        return "Only inserted continuation boxes can be deleted (original story boxes are protected)", False, False
+    if _is_locked_idx(idx):
+        return "Unlock this inserted box (Ctrl+L) before deleting", True, False
+    return None, True, True
+
+
 def sync_box_actions(app: Any) -> None:
-    """Keep both experimental entry points and the independent Paste chooser in sync."""
+    """Keep Insert, Delete Inserted Box, and the independent Paste chooser in sync."""
     from tkinter import TclError
 
     reason, can_paste = box_action_state(app)
     can_insert = reason is None
+    del_reason, show_del_btn, can_delete = delete_artificial_action_state(app)
     fields = vars(app)
+    doc = fields.get("current_doc")
+    boxes = getattr(doc, "boxes", None) if doc is not None else None
+    cur_idx = fields.get("current_box_idx")
+    active_is_artificial = (
+        not bool(fields.get("subtitle_session"))
+        and not bool(fields.get("is_box0_active"))
+        and bool(boxes)
+        and isinstance(cur_idx, int)
+        and not isinstance(cur_idx, bool)
+        and 0 <= cur_idx < len(boxes)
+        and is_artificial_box(doc, cur_idx)
+    )
+
+    def _is_locked_idx(i: int) -> bool:
+        lock_fn = getattr(app, "is_box_locked", None)
+        if callable(lock_fn):
+            try:
+                return bool(lock_fn(i))
+            except Exception:
+                return False
+        locked_set = fields.get("_locked_boxes")
+        return isinstance(locked_set, (set, frozenset)) and i in locked_set
+
+    raw_sel = fields.get("_selected_boxes")
+    selected_indices = (
+        sorted(
+            i for i in raw_sel
+            if isinstance(i, int) and not isinstance(i, bool) and boxes and 0 <= i < len(boxes)
+        )
+        if isinstance(raw_sel, (set, frozenset, list, tuple))
+        else []
+    )
+    multi_deletable_count = (
+        len([i for i in selected_indices if is_artificial_box(doc, i) and not _is_locked_idx(i)])
+        if selected_indices
+        else 0
+    )
+
     button = fields.get("btn_box_insert")
     if button is not None:
         try:
@@ -91,10 +191,64 @@ def sync_box_actions(app: Any) -> None:
         except TclError:
             pass  # The menu may outlive the toolbar during teardown.
 
+    badge = fields.get("lbl_inserted_badge")
+    del_btn = fields.get("btn_delete_artificial_box")
+    if badge is not None:
+        try:
+            if badge.winfo_exists():
+                mgr = badge.winfo_manager()
+                if active_is_artificial:
+                    if not mgr:
+                        badge.pack(side="left", padx=(4, 2))
+                elif mgr:
+                    badge.pack_forget()
+        except TclError:
+            pass
+    if del_btn is not None:
+        try:
+            if del_btn.winfo_exists():
+                mgr = del_btn.winfo_manager()
+                if show_del_btn:
+                    label_text = (
+                        f"Delete Selected ({multi_deletable_count})"
+                        if (selected_indices and multi_deletable_count > 0)
+                        else "Delete Box"
+                    )
+                    cursor = "hand2" if can_delete else "arrow"
+                    cfg: Dict[str, Any] = {}
+                    if (del_btn.cget("state") != "disabled") != can_delete:
+                        cfg["state"] = "normal" if can_delete else "disabled"
+                    if del_btn.cget("cursor") != cursor:
+                        cfg["cursor"] = cursor
+                    if str(del_btn.cget("text") or "") != label_text:
+                        cfg["text"] = label_text
+                    if cfg:
+                        del_btn.configure(**cfg)
+                    del_tip = _DELETE_ARTIFICIAL_PREFIX + (
+                        del_reason
+                        or (
+                            f"Remove {multi_deletable_count} selected inserted continuation box(es) (Ctrl+Alt+Backspace)"
+                            if selected_indices
+                            else "Remove this inserted continuation box (Ctrl+Alt+Backspace)"
+                        )
+                    )
+                    if getattr(getattr(del_btn, "_tooltip", None), "text", None) != del_tip:
+                        set_tooltip_text(del_btn, del_tip)
+                    if not mgr:
+                        del_btn.pack(side="left", padx=(2, 4))
+                elif mgr:
+                    del_btn.pack_forget()
+        except TclError:
+            pass
+
     menu = fields.get("edit_menu")
     if menu is None:
         return
-    for key, enabled in (("_idx_edit_insert_continuation", can_insert), ("_idx_edit_paste_boxes", can_paste)):
+    for key, enabled in (
+        ("_idx_edit_insert_continuation", can_insert),
+        ("_idx_edit_delete_artificial", can_delete),
+        ("_idx_edit_paste_boxes", can_paste),
+    ):
         index = fields.get(key)
         if index is None:
             continue

@@ -18,6 +18,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import misora
+from core.continuation_box import is_artificial_box
 from core.story_ast import Record, StoryDocument
 from ui.dialogs.continuation_warning import ContinuationWarningDialog
 from ui.theme_utils import THEME_PRESETS, wcag_contrast_ratio
@@ -119,10 +120,14 @@ class TestPA04LiveTk(unittest.TestCase):
         self.assertEqual(app.edit_menu.entrycget(idx_paste, "state"), "normal")
         self.assertEqual(app.btn_box_insert.cget("state"), "normal")
 
-        # The Row 3 Insert invokes PA-04, while Edit Paste still reaches the chooser.
+        # The Row 3 Insert performs a direct modal-free PA-04 insertion.
         box_count = len(app.current_doc.boxes)
-        with patch.object(misora, "ask_continuation_box_confirmation", return_value=(False, False)):
+        with patch.object(misora, "ask_continuation_box_confirmation", side_effect=AssertionError("Insert must not open a modal")):
             app.btn_box_insert.invoke()
+        self.assertEqual(len(app.current_doc.boxes), box_count + 1)
+        self.assertTrue(is_artificial_box(app.current_doc, app.current_box_idx))
+        app.on_undo()
+        self._pump(app)
         self.assertEqual(len(app.current_doc.boxes), box_count)
         chooser_calls = []
 
@@ -218,53 +223,28 @@ class TestPA04LiveTk(unittest.TestCase):
             gc.collect()
             self.assertIsNone(dlg_ref())
 
-        # Drive real synchronous modal via after(): Cancel -> zero mutation, skip flag still False
-        def _cancel_modal() -> None:
-            for child in app.winfo_children():
-                if isinstance(child, ContinuationWarningDialog):
-                    child.var_skip_session.set(True)
-                    child._on_cancel()
-                    return
-
-        app.after(40, _cancel_modal)
-        self.assertFalse(app.on_insert_continuation_box())
-        self.assertEqual(len(app.current_doc.boxes), 3)
+        # Safe insertion is direct and modal-free. The warning dialog remains a
+        # standalone accessible component, but it is no longer on this action path.
+        app.current_box_idx = 0
+        with patch.object(misora, "ask_continuation_box_confirmation", side_effect=AssertionError("Insert must not open a modal")):
+            self.assertTrue(app.on_insert_continuation_box())
+        self.assertEqual(len(app.current_doc.boxes), 4)
         self.assertFalse(app._pa04_skip_warning_session)
         self.assertEqual(self.config_path.read_bytes(), config_before)
 
-        # Drive real synchronous modal via after(): Confirm with session-skip checked
-        def _confirm_with_skip() -> None:
-            for child in app.winfo_children():
-                if isinstance(child, ContinuationWarningDialog):
-                    child.var_skip_session.set(True)
-                    child._on_confirm()
-                    return
-
-        app.after(40, _confirm_with_skip)
-        self.assertTrue(app.on_insert_continuation_box())
-        self.assertEqual(len(app.current_doc.boxes), 4)
-        self.assertTrue(app._pa04_skip_warning_session)
-        # Session-skip NEVER writes to misora_config.json
-        self.assertEqual(self.config_path.read_bytes(), config_before)
-
-        # Second hazard-free insert skips modal completely
-        app.current_box_idx = 0
-        with patch.object(misora, "ask_continuation_box_confirmation", side_effect=AssertionError("Modal should be skipped on hazard-free insert")):
+        # A hazard-adjacent insert still commits and reports a non-blocking toast.
+        app.current_box_idx = 3  # Original Karyl box shifted after the safe insert.
+        toast_messages = []
+        original_toast = app.show_toast
+        def _capture_toast(message, **kwargs):
+            toast_messages.append(str(message))
+            return original_toast(message, **kwargs)
+        with patch.object(app, "show_toast", side_effect=_capture_toast), patch.object(
+            misora, "ask_continuation_box_confirmation", side_effect=AssertionError("Hazards must not block insert")
+        ):
             self.assertTrue(app.on_insert_continuation_box())
         self.assertEqual(len(app.current_doc.boxes), 5)
-
-        # Hazard-bearing box (index 4: Karyl before choice#91 & end#125) STILL prompts even with session-skip True!
-        app.current_box_idx = 4
-        prompted_hazards = []
-
-        def _capture_hazard_modal(*a, **kw):
-            prompted_hazards.append(kw.get("hazards"))
-            return (False, False)
-
-        with patch.object(misora, "ask_continuation_box_confirmation", side_effect=_capture_hazard_modal):
-            self.assertFalse(app.on_insert_continuation_box())
-        self.assertEqual(len(prompted_hazards), 1)
-        self.assertTrue(any("#91" in h for h in prompted_hazards[0]))
+        self.assertTrue(any("near ADV control command" in message for message in toast_messages))
 
     def test_03_dialogue_all_script_dual_view_locked_boxes_and_flush(self) -> None:
         app = self._make_app()

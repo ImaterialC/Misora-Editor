@@ -8,6 +8,10 @@ Dependencies: Python standard library + core.story_ast only.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.story_ast import (
@@ -16,6 +20,7 @@ from core.story_ast import (
     Record,
     StoryDocument,
 )
+from core.text_encoding import write_atomic_encoded
 
 # Nearby ADV control-flow commands that elevate runtime freeze / desync risk
 # when inserting a continuation dialogue box adjacent to them.
@@ -29,11 +34,26 @@ CONTINUATION_HAZARD_CMDS: Dict[int, Tuple[str, str]] = {
 }
 
 _PA04_CONTINUATION_ATTR = "_pa04_continuation"
+_PA04_OWNER_UID_ATTR = "_pa04_owner_uid"
+ARTIFICIAL_BOX_REGISTRY_SCHEMA = 1
+MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES = 500
 
 
 def is_continuation_record(record: Any) -> bool:
     """Return True if *record* is an ephemeral PA-04 synthetic continuation record."""
     return bool(getattr(record, _PA04_CONTINUATION_ATTR, False))
+
+
+def is_artificial_box(doc: Any, box_idx: int) -> bool:
+    """Return True iff *box_idx* is a valid StoryDocument box whose segments are all PA-04 continuation records."""
+    if not isinstance(doc, StoryDocument) or not doc.boxes:
+        return False
+    if isinstance(box_idx, bool) or not isinstance(box_idx, int):
+        return False
+    if not (0 <= box_idx < len(doc.boxes)):
+        return False
+    segs = doc.boxes[box_idx].segs
+    return bool(segs) and all(is_continuation_record(s.record) for s in segs)
 
 
 def scan_continuation_hazards(doc: Any, source_box_idx: int) -> Tuple[str, ...]:
@@ -200,9 +220,21 @@ def insert_continuation_box(
             need_trailing_breaker = True
 
     leading_breaker = Record(cmd_id=10, cmd_name="touch", args=[])
+    setattr(leading_breaker, _PA04_OWNER_UID_ATTR, new_rec.uid)
     insert_recs: List[Record] = [leading_breaker, new_rec]
     if need_trailing_breaker:
-        insert_recs.append(Record(cmd_id=10, cmd_name="touch", args=[]))
+        trailing_breaker = Record(cmd_id=10, cmd_name="touch", args=[])
+        setattr(trailing_breaker, _PA04_OWNER_UID_ATTR, new_rec.uid)
+        insert_recs.append(trailing_breaker)
+    elif (
+        first_active_after is not None
+        and first_active_after.cmd_id == 10
+        and not first_active_after.args
+        and getattr(first_active_after, _PA04_OWNER_UID_ATTR, None) is not None
+    ):
+        # Transfer synthetic trailing breaker ownership when inserting Cont2 right after Cont1
+        # so nested Delete C2 -> Delete C1 and Delete C1 -> Delete C2 both restore byte-exact originals.
+        setattr(first_active_after, _PA04_OWNER_UID_ATTR, new_rec.uid)
 
     doc.records[anchor:anchor] = insert_recs
     doc._rebuild_boxes()
@@ -219,9 +251,364 @@ def insert_continuation_box(
     return target_idx
 
 
+def delete_artificial_box(
+    doc: StoryDocument,
+    box_idx: int,
+    *,
+    is_box0: bool = False,
+) -> int:
+    """Delete an artificial (PA-04 inserted) dialogue box and its owned synthetic breakers.
+
+    Original story boxes are strictly protected and always fail closed with ValueError.
+    Returns the recommended next active box index (clamped to surviving boxes).
+    """
+    if not isinstance(doc, StoryDocument) or not doc.boxes:
+        raise ValueError("Cannot delete an inserted box from an invalid or empty StoryDocument.")
+    if is_box0:
+        raise ValueError("Cannot delete Meta (Box 0).")
+    if isinstance(box_idx, bool) or not isinstance(box_idx, int):
+        raise ValueError(f"box_idx must be an integer, got {type(box_idx).__name__}.")
+    if not (0 <= box_idx < len(doc.boxes)):
+        raise IndexError(f"box_idx {box_idx} out of range (0..{len(doc.boxes) - 1}).")
+    if not is_artificial_box(doc, box_idx):
+        raise ValueError(f"Dialogue Box #{box_idx + 1} is an original story box and cannot be deleted.")
+
+    old_box_count = len(doc.boxes)
+    target_box = doc.boxes[box_idx]
+    removed = doc.removed_records
+    uid_to_idx = {r.uid: i for i, r in enumerate(doc.records)}
+    owned_uids: set[int] = set()
+    seg_positions: List[int] = []
+    for seg in target_box.segs:
+        s_uid = seg.record.uid
+        if s_uid in removed or s_uid not in uid_to_idx:
+            raise ValueError("Cannot delete box containing records not actively owned by this document.")
+        owned_uids.add(s_uid)
+        seg_positions.append(uid_to_idx[s_uid])
+
+    first_pos = min(seg_positions)
+    last_pos = max(seg_positions)
+    active_uids = {r.uid for r in doc.records if r.uid not in removed}
+
+    def _surviving_would_merge(remove_set: set[int]) -> bool:
+        prec_cmd: Optional[Record] = None
+        for i in range(first_pos - 1, -1, -1):
+            r = doc.records[i]
+            if r.uid in removed or r.uid in remove_set:
+                continue
+            if r.cmd_id in DEFAULT_BREAKER_IDS:
+                return False
+            if r.cmd_name in DEFAULT_TEXT_CMDS:
+                prec_cmd = r
+                break
+        if prec_cmd is None:
+            return False
+        foll_cmd: Optional[Record] = None
+        for i in range(last_pos + 1, len(doc.records)):
+            r = doc.records[i]
+            if r.uid in removed or r.uid in remove_set:
+                continue
+            if r.cmd_id in DEFAULT_BREAKER_IDS:
+                return False
+            if r.cmd_name in DEFAULT_TEXT_CMDS:
+                foll_cmd = r
+                break
+        if foll_cmd is None:
+            return False
+        p_sp = prec_cmd.args[0] if prec_cmd.cmd_name == "print" and len(prec_cmd.args) >= 2 else ""
+        f_sp = foll_cmd.args[0] if foll_cmd.cmd_name == "print" and len(foll_cmd.args) >= 2 else ""
+        return prec_cmd.cmd_name == foll_cmd.cmd_name and p_sp == f_sp
+
+    prev_active: Optional[Record] = next(
+        (doc.records[i] for i in range(first_pos - 1, -1, -1) if doc.records[i].uid not in removed),
+        None,
+    )
+    next_active: Optional[Record] = next(
+        (doc.records[i] for i in range(last_pos + 1, len(doc.records)) if doc.records[i].uid not in removed),
+        None,
+    )
+
+    uids_to_remove: set[int] = set(owned_uids)
+    remaining_active_uids = active_uids - owned_uids
+
+    def _is_empty_tap(rec: Optional[Record]) -> bool:
+        return rec is not None and rec.cmd_id == 10 and not rec.args
+
+    removed_leading = False
+    if _is_empty_tap(prev_active) and prev_active is not None:
+        lead_owner = getattr(prev_active, _PA04_OWNER_UID_ATTR, None)
+        is_owned_lead = lead_owner in owned_uids
+        is_orphan_lead = lead_owner is not None and lead_owner not in remaining_active_uids
+        if (is_owned_lead or is_orphan_lead or lead_owner is None) and not _surviving_would_merge(
+            uids_to_remove | {prev_active.uid}
+        ):
+            uids_to_remove.add(prev_active.uid)
+            removed_leading = True
+
+    if _is_empty_tap(next_active) and next_active is not None:
+        trail_owner = getattr(next_active, _PA04_OWNER_UID_ATTR, None)
+        is_owned_trail = trail_owner in owned_uids
+        is_orphan_trail = trail_owner is not None and trail_owner not in remaining_active_uids
+        is_duplicate_boundary = (not removed_leading) and _is_empty_tap(prev_active)
+        if (is_owned_trail or is_orphan_trail or is_duplicate_boundary) and not _surviving_would_merge(
+            uids_to_remove | {next_active.uid}
+        ):
+            uids_to_remove.add(next_active.uid)
+
+    doc.records = [r for r in doc.records if r.uid not in uids_to_remove]
+    doc.removed_records &= {r.uid for r in doc.records}
+    doc._rebuild_boxes()
+
+    if len(doc.boxes) != old_box_count - 1:
+        raise RuntimeError(
+            f"Artificial box deletion expected {old_box_count - 1} boxes, got {len(doc.boxes)}."
+        )
+    if not doc.boxes:
+        return 0
+    return max(0, min(box_idx - 1, len(doc.boxes) - 1))
+
+
+def _canonical_arg_text(text: str, *, is_bundle: bool) -> str:
+    """Normalize blank args identically to StoryDocument.to_binary() (DEF-01) when saving bundles."""
+    if is_bundle and text == "":
+        return " "
+    return text
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def build_artificial_box_descriptors(
+    doc: StoryDocument,
+    *,
+    is_bundle: bool = True,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Build fail-closed exact descriptors and owned synthetic breaker pointers for artificial boxes."""
+    if not isinstance(doc, StoryDocument) or not doc.boxes:
+        return [], []
+    uid_to_idx = {r.uid: i for i, r in enumerate(doc.records)}
+    removed = doc.removed_records
+    descriptors: List[Dict[str, Any]] = []
+    owner_uid_to_box_idx: Dict[int, int] = {}
+
+    for b_idx, box in enumerate(doc.boxes):
+        if not is_artificial_box(doc, b_idx) or len(box.segs) != 1:
+            continue
+        rec = box.segs[0].record
+        rec_idx = uid_to_idx.get(rec.uid)
+        if rec_idx is None or rec.uid in removed:
+            continue
+        if rec.cmd_name == "print" and len(rec.args) >= 2:
+            speaker = _canonical_arg_text(rec.args[0], is_bundle=is_bundle)
+            raw_text = _canonical_arg_text(rec.args[1], is_bundle=is_bundle)
+            extras = [_canonical_arg_text(a, is_bundle=is_bundle) for a in rec.args[2:]]
+            kind = "print"
+        elif rec.cmd_name == "tag" and len(rec.args) >= 1:
+            speaker = ""
+            raw_text = _canonical_arg_text(rec.args[0], is_bundle=is_bundle)
+            extras = [_canonical_arg_text(a, is_bundle=is_bundle) for a in rec.args[1:]]
+            kind = "tag"
+        else:
+            continue
+        descriptors.append({
+            "box_idx": b_idx,
+            "record_idx": rec_idx,
+            "kind": kind,
+            "speaker": speaker,
+            "text_sha256": _sha256_text(raw_text),
+            "extra_args": extras,
+        })
+        owner_uid_to_box_idx[rec.uid] = b_idx
+
+    synth_breakers: List[Dict[str, Any]] = []
+    if owner_uid_to_box_idx:
+        for r_idx, rec in enumerate(doc.records):
+            if rec.uid in removed:
+                continue
+            if rec.cmd_id == 10 and not rec.args:
+                owner_uid = getattr(rec, _PA04_OWNER_UID_ATTR, None)
+                if owner_uid in owner_uid_to_box_idx:
+                    synth_breakers.append({
+                        "record_idx": r_idx,
+                        "owner_box_idx": owner_uid_to_box_idx[owner_uid],
+                    })
+
+    return descriptors, synth_breakers
+
+
+def _load_registry_payload(registry_path: Path) -> Dict[str, Any]:
+    if not registry_path.is_file():
+        return {"schema_version": ARTIFICIAL_BOX_REGISTRY_SCHEMA, "entries": {}}
+    try:
+        raw = registry_path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+        if (
+            isinstance(data, dict)
+            and data.get("schema_version") == ARTIFICIAL_BOX_REGISTRY_SCHEMA
+            and isinstance(data.get("entries"), dict)
+        ):
+            return data
+    except Exception:
+        pass
+    return {"schema_version": ARTIFICIAL_BOX_REGISTRY_SCHEMA, "entries": {}}
+
+
+def save_artificial_box_registry_entry(
+    registry_path: Path,
+    file_sha256: str,
+    doc: StoryDocument,
+    *,
+    source_path: str = "",
+    is_bundle: bool = True,
+) -> None:
+    """Persist or clear artificial-box descriptors for a saved file keyed strictly by exact file SHA-256."""
+    if not file_sha256 or not isinstance(file_sha256, str):
+        return
+    descriptors, synth_breakers = build_artificial_box_descriptors(doc, is_bundle=is_bundle)
+    data = _load_registry_payload(registry_path)
+    entries: Dict[str, Any] = data["entries"]
+
+    if not descriptors:
+        if file_sha256 not in entries:
+            return
+        entries.pop(file_sha256, None)
+    else:
+        entries[file_sha256] = {
+            "source_path": str(source_path or ""),
+            "is_bundle": bool(is_bundle),
+            "updated_at": float(time.time()),
+            "boxes": descriptors,
+            "synth_breakers": synth_breakers,
+        }
+        if len(entries) > MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES:
+            ordered = sorted(
+                entries.items(),
+                key=lambda kv: float(kv[1].get("updated_at", 0.0)) if isinstance(kv[1], dict) else 0.0,
+            )
+            excess = len(ordered) - MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES
+            for old_key, _ in ordered[:excess]:
+                entries.pop(old_key, None)
+
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    write_atomic_encoded(registry_path, serialized, encoding="utf-8", has_bom=False, newline="\n")
+
+
+def restore_artificial_box_tags(
+    registry_path: Path,
+    file_sha256: str,
+    doc: StoryDocument,
+    *,
+    is_bundle: Optional[bool] = None,
+) -> int:
+    """Re-tag artificial boxes ONLY on exact file SHA-256 and 100% descriptor match (fail-closed)."""
+    if not isinstance(doc, StoryDocument) or not doc.boxes or not file_sha256:
+        return 0
+    if not registry_path.is_file():
+        return 0
+    data = _load_registry_payload(registry_path)
+    entry = data["entries"].get(file_sha256)
+    if not isinstance(entry, dict):
+        return 0
+    raw_boxes = entry.get("boxes")
+    raw_breakers = entry.get("synth_breakers", [])
+    if not isinstance(raw_boxes, list) or not raw_boxes or not isinstance(raw_breakers, list):
+        return 0
+    entry_is_bundle = bool(entry.get("is_bundle", True)) if is_bundle is None else bool(is_bundle)
+    if is_bundle is not None and "is_bundle" in entry and bool(entry["is_bundle"]) != entry_is_bundle:
+        return 0
+
+    removed = doc.removed_records
+    verified_box_records: Dict[int, Record] = {}
+    seen_rec_indices: set[int] = set()
+
+    for desc in raw_boxes:
+        if not isinstance(desc, dict):
+            return 0
+        b_idx = desc.get("box_idx")
+        r_idx = desc.get("record_idx")
+        kind = desc.get("kind")
+        speaker = desc.get("speaker")
+        text_sha = desc.get("text_sha256")
+        extras = desc.get("extra_args")
+        if (
+            isinstance(b_idx, bool) or not isinstance(b_idx, int)
+            or isinstance(r_idx, bool) or not isinstance(r_idx, int)
+            or kind not in ("print", "tag")
+            or not isinstance(speaker, str)
+            or not isinstance(text_sha, str)
+            or not isinstance(extras, list)
+            or not all(isinstance(x, str) for x in extras)
+        ):
+            return 0
+        if not (0 <= b_idx < len(doc.boxes)) or not (0 <= r_idx < len(doc.records)):
+            return 0
+        if b_idx in verified_box_records or r_idx in seen_rec_indices:
+            return 0
+        box = doc.boxes[b_idx]
+        if len(box.segs) != 1 or box.voice_cue != "" or box.kind != kind:
+            return 0
+        rec = doc.records[r_idx]
+        if rec is not box.segs[0].record or rec.uid in removed:
+            return 0
+        if kind == "print":
+            if len(rec.args) < 2:
+                return 0
+            actual_sp = _canonical_arg_text(rec.args[0], is_bundle=entry_is_bundle)
+            actual_tx = _canonical_arg_text(rec.args[1], is_bundle=entry_is_bundle)
+            actual_extras = [_canonical_arg_text(a, is_bundle=entry_is_bundle) for a in rec.args[2:]]
+        else:
+            if len(rec.args) < 1:
+                return 0
+            actual_sp = ""
+            actual_tx = _canonical_arg_text(rec.args[0], is_bundle=entry_is_bundle)
+            actual_extras = [_canonical_arg_text(a, is_bundle=entry_is_bundle) for a in rec.args[1:]]
+        if actual_sp != speaker or _sha256_text(actual_tx) != text_sha or actual_extras != extras:
+            return 0
+        verified_box_records[b_idx] = rec
+        seen_rec_indices.add(r_idx)
+
+    verified_breakers: List[Tuple[Record, int]] = []
+    seen_breaker_indices: set[int] = set()
+    for br in raw_breakers:
+        if not isinstance(br, dict):
+            return 0
+        br_idx = br.get("record_idx")
+        owner_b_idx = br.get("owner_box_idx")
+        if (
+            isinstance(br_idx, bool) or not isinstance(br_idx, int)
+            or isinstance(owner_b_idx, bool) or not isinstance(owner_b_idx, int)
+        ):
+            return 0
+        if not (0 <= br_idx < len(doc.records)) or owner_b_idx not in verified_box_records:
+            return 0
+        if br_idx in seen_rec_indices or br_idx in seen_breaker_indices:
+            return 0
+        br_rec = doc.records[br_idx]
+        if br_rec.uid in removed or br_rec.cmd_id != 10 or br_rec.args:
+            return 0
+        verified_breakers.append((br_rec, verified_box_records[owner_b_idx].uid))
+        seen_breaker_indices.add(br_idx)
+
+    for rec in verified_box_records.values():
+        setattr(rec, _PA04_CONTINUATION_ATTR, True)
+    for br_rec, owner_uid in verified_breakers:
+        setattr(br_rec, _PA04_OWNER_UID_ATTR, owner_uid)
+
+    return len(verified_box_records)
+
+
 __all__ = [
     "CONTINUATION_HAZARD_CMDS",
+    "ARTIFICIAL_BOX_REGISTRY_SCHEMA",
+    "MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES",
     "is_continuation_record",
+    "is_artificial_box",
     "scan_continuation_hazards",
     "insert_continuation_box",
+    "delete_artificial_box",
+    "build_artificial_box_descriptors",
+    "save_artificial_box_registry_entry",
+    "restore_artificial_box_tags",
 ]

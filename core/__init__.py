@@ -85,7 +85,12 @@ from .xuat_cleanup import (
 from .font_manager import (
     FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
 )
-from .word_wrap import WrapResult, iter_graphemes, wrap_text
+from .ruler_tiers import (
+    TIER_1_MAX_DIGITS, TIER_2_MAX_DIGITS, TIER_3_MAX_DIGITS, TIER_4_MAX_DIGITS,
+    TIER_BOUNDARY_DIGITS, DIALOGUE_SAFE_MAX_LINES, DialogueTierResult,
+    digit_sample, compute_tier_reference_widths, compute_dialogue_tier, get_tier_palette,
+)
+from .word_wrap import WrapResult, iter_graphemes, split_wrapped_lines_into_boxes, wrap_text
 
 __all__ = [
     "StoryDocument", "Box", "BoxSnapshot", "Seg", "Record", "game_to_xuat", "xuat_to_game", "norm_search",
@@ -142,5 +147,8 @@ __all__ = [
     "validate_archive_target", "is_xuat_file_meaningfully_empty", "apply_duplicate_scope",
     "classify_cleanup_candidates", "execute_cleanup", "delete_empty_xuat_files",
     "FontManager", "PRESET_GLOBAL", "PRESET_JP", "BUILTIN_FONT_PRESETS",
-    "WrapResult", "iter_graphemes", "wrap_text",
+    "TIER_1_MAX_DIGITS", "TIER_2_MAX_DIGITS", "TIER_3_MAX_DIGITS", "TIER_4_MAX_DIGITS",
+    "TIER_BOUNDARY_DIGITS", "DIALOGUE_SAFE_MAX_LINES", "DialogueTierResult",
+    "digit_sample", "compute_tier_reference_widths", "compute_dialogue_tier", "get_tier_palette",
+    "WrapResult", "iter_graphemes", "split_wrapped_lines_into_boxes", "wrap_text",
 ]

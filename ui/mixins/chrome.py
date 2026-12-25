@@ -302,11 +302,18 @@ class ChromeMixin:
         self.edit_menu.add_command(label="Select Whole Story Dialogue", command=self.on_select_whole_story, accelerator="Ctrl+Alt+A")
         self.edit_menu.add_separator()
         self.edit_menu.add_command(
-            label="Insert Continuation Box (Experimental)...",
+            label="Insert Continuation Box",
             command=self.on_insert_continuation_box,
             state="disabled",
         )
         self._idx_edit_insert_continuation = self.edit_menu.index("end")
+        self.edit_menu.add_command(
+            label="Delete Inserted Box",
+            command=self.on_delete_artificial_box,
+            accelerator="Ctrl+Alt+Backspace",
+            state="disabled",
+        )
+        self._idx_edit_delete_artificial = self.edit_menu.index("end")
         self.edit_menu.add_command(
             label="Paste Dialogue Box(es)...",
             command=self.on_box_paste,

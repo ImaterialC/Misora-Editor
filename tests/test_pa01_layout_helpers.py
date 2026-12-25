@@ -12,6 +12,7 @@ from ui.pa01_layout import (
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
     box_action_state,
+    delete_artificial_action_state,
     collapse_left_panel_if_narrow,
     format_box_counter_text,
     get_pa01_box_cluster_palette,
@@ -106,6 +107,55 @@ class FakeTooltip:
 
 
 class TestPA01LayoutHelpers(unittest.TestCase):
+    def test_delete_artificial_action_state_and_sync_box_actions(self):
+        from core.continuation_box import insert_continuation_box
+        from core.story_ast import Record, StoryDocument
+
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["A", "original"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "second"]),
+        ])
+        insert_continuation_box(doc, 0)
+        insert_continuation_box(doc, 2)
+        app = SimpleNamespace(current_doc=doc, current_box_idx=1, is_box0_active=False, _selected_boxes=set())
+        self.assertEqual(delete_artificial_action_state(app), (None, True, True))
+        app._locked_boxes = {1}
+        self.assertFalse(delete_artificial_action_state(app)[2])
+        app._selected_boxes = {0, 1, 2, 3}
+        app.is_box_locked = lambda i: i == 1
+        self.assertEqual(delete_artificial_action_state(app), (None, True, True))
+        button = FakeWidget(text="Delete Box")
+        badge = FakeWidget()
+        app.btn_delete_artificial_box = button
+        app.lbl_inserted_badge = badge
+        app.btn_box_insert = FakeWidget()
+        sync_box_actions(app)
+        self.assertEqual(button.cget("text"), "Delete Selected (1)")
+        app._selected_boxes = {0, 2}
+        self.assertFalse(delete_artificial_action_state(app)[2])
+        sync_box_actions(app)
+        self.assertEqual(button.winfo_manager(), "")
+
+    def test_empirical_tier_matrix_palette_and_tolerance_wrap(self):
+        from core.ruler_tiers import compute_dialogue_tier, get_tier_palette
+        from core.word_wrap import wrap_text
+        from ui.theme_utils import wcag_contrast_ratio
+
+        widths = {54: 540, 59: 590, 66: 660, 74: 740}
+        cases = ((540, 3, 1), (590, 3, 2), (600, 3, 3), (700, 3, 4), (741, 3, 5), (1, 4, 3), (1, 5, 5))
+        for px, lines, expected in cases:
+            self.assertEqual(compute_dialogue_tier(px, lines, widths).tier, expected)
+        for light in (True, False):
+            palette = get_tier_palette(light)
+            for tier in range(2, 6):
+                self.assertGreaterEqual(wcag_contrast_ratio(palette[tier]["hl_fg"], palette[tier]["hl_bg"]), 4.5)
+        measure = lambda text: len(text) * 10
+        text = "x" * 56
+        self.assertFalse(wrap_text(text, measure, safe_width=540, tolerance_max_width_px=590).changed)
+        self.assertTrue(wrap_text(text, measure, safe_width=540, tolerance_max_width_px=590).still_overflows_width)
+        self.assertTrue(wrap_text("x" * 61, measure, safe_width=540, tolerance_max_width_px=590).changed)
+
     def test_box_action_state_covers_document_and_selection_reasons(self):
         app = SimpleNamespace()
         self.assertEqual(box_action_state(app), ("Open a story file first", False))
@@ -153,7 +203,7 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         sync_box_actions(app)
         self.assertEqual(button.cget("state"), "normal")
         self.assertEqual(button.cget("cursor"), "hand2")
-        self.assertEqual(tooltip.text, "Insert Continuation Box (Experimental) — Add a blank dialogue box after this one with the same speaker and no audio or lip-sync")
+        self.assertEqual(tooltip.text, "Insert Continuation Box — Add a blank dialogue box after this one with the same speaker and no audio or lip-sync")
         self.assertEqual(menu.entries[4]["state"], "normal")
         self.assertEqual(menu.entries[5]["state"], "normal")
         first_tip_count = len(tooltip.calls)

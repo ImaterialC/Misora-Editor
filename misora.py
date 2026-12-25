@@ -132,7 +132,8 @@ try:
         default_archive_dir, validate_archive_target, apply_duplicate_scope,
         classify_cleanup_candidates, execute_cleanup, delete_empty_xuat_files,
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
-        game_to_xuat, WrapResult, wrap_text,
+        TIER_BOUNDARY_DIGITS, compute_dialogue_tier, compute_tier_reference_widths, get_tier_palette,
+        game_to_xuat, WrapResult, split_wrapped_lines_into_boxes, wrap_text,
     )
     from misora.core.ai_prompt_presets import (
         DEFAULT_QUICK_LAUNCH_TARGETS,
@@ -143,8 +144,12 @@ try:
         load_quick_launch_urls,
     )
     from misora.core.continuation_box import (
+        delete_artificial_box,
         insert_continuation_box,
+        is_artificial_box,
         is_continuation_record,
+        restore_artificial_box_tags,
+        save_artificial_box_registry_entry,
         scan_continuation_hazards,
     )
     from misora.core.glossary_v4.desktop import (
@@ -205,7 +210,8 @@ except ImportError:
         default_archive_dir, validate_archive_target, apply_duplicate_scope,
         classify_cleanup_candidates, execute_cleanup, delete_empty_xuat_files,
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
-        game_to_xuat, WrapResult, wrap_text,
+        TIER_BOUNDARY_DIGITS, compute_dialogue_tier, compute_tier_reference_widths, get_tier_palette,
+        game_to_xuat, WrapResult, split_wrapped_lines_into_boxes, wrap_text,
     )
     from core.ai_prompt_presets import (
         DEFAULT_QUICK_LAUNCH_TARGETS,
@@ -222,8 +228,12 @@ except ImportError:
     from core.mtl_plugins import OfflinePluginRuntime
     from core.mtl_plugins.atlas_supervisor import RequestCancelledError
     from core.continuation_box import (
+        delete_artificial_box,
         insert_continuation_box,
+        is_artificial_box,
         is_continuation_record,
+        restore_artificial_box_tags,
+        save_artificial_box_registry_entry,
         scan_continuation_hazards,
     )
     from core.glossary_v4.desktop import (
@@ -573,6 +583,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._subtitle_tip_hidden = False
         self._subtitle_tip_seen = False
         self._pa04_skip_warning_session: bool = False
+        self._last_ruler_tier_state: Tuple[int, int] = (1, 1)
+        self._ww_allow_tier2_tolerance: bool = False
+        self._ww_auto_insert_boxes: bool = False
         self._widget_owners: Dict[str, Optional[Tuple[Any, Any, str]]] = {
             "dialogue": None,
             "box0": None,
@@ -2575,16 +2588,19 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             background=t["highlight_bg"],
             font=(d_fam, d_sz, "bold"),
         )
-        ov_bg = "#4a1c24" if not self._is_light_theme() else "#ffd6dc"
-        ov_fg = best_contrast_fg(
-            ov_bg,
-            "#ff8fa3" if not self._is_light_theme() else "#9b111e",
-            "#ffffff" if not self._is_light_theme() else "#1a1a1a",
-        )
+        tier_pal = get_tier_palette(self._is_light_theme())
+        t2_pal = tier_pal[2]
+        t5_pal = tier_pal[5]
         widget.tag_configure(
             "line_overflow",
-            background=ov_bg,
-            foreground=ov_fg,
+            background=t5_pal["hl_bg"],
+            foreground=t5_pal["hl_fg"],
+            underline=True,
+        )
+        widget.tag_configure(
+            "line_overflow_tier2",
+            background=t2_pal["hl_bg"],
+            foreground=t2_pal["hl_fg"],
             underline=True,
         )
         sh = get_search_hit_palette(t)
@@ -2596,6 +2612,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         )
         self._sweep_cstyle_tags(widget)
         widget.tag_raise("line_overflow")
+        widget.tag_raise("line_overflow_tier2")
         widget.tag_raise("ngui_tag")
         widget.tag_raise("search_hit")
         try:
@@ -4250,6 +4267,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 elif key_lower == "a":
                     self.on_select_whole_story()
                     return "break"
+                elif key_lower == "backspace":
+                    self.on_delete_artificial_box()
+                    return "break"
             return None
 
         # 4. Standard Ctrl+C / Ctrl+X / Ctrl+A: let native widget handlers process them
@@ -4642,6 +4662,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.bind("<Control-Alt-V>", lambda e: self.on_box_paste())
         self.bind("<Control-Alt-a>", lambda e: self.on_select_whole_story())
         self.bind("<Control-Alt-A>", lambda e: self.on_select_whole_story())
+        self.bind("<Control-Alt-BackSpace>", lambda e: (self.on_delete_artificial_box(), "break")[1])
         self.bind("<F8>", lambda e: "break" if vars(self).get("subtitle_session") else self.on_translate_current_box())
 
 
@@ -5005,6 +5026,25 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             entry["source_fingerprint"] = fp
         return fp
 
+    def _get_artificial_box_registry_path(self) -> Path:
+        """Return app-local SHA-256 artificial-box registry path alongside CONFIG_PATH."""
+        return Path(CONFIG_PATH).parent / "misora_artificial_boxes.json"
+
+    def _get_file_sha256_safe(self, file_path: Path, entry: Optional[Dict[str, Any]] = None) -> str:
+        """Reuse entry source_fingerprint SHA-256 when present, else compute safely."""
+        if isinstance(entry, dict):
+            fp_obj = entry.get("source_fingerprint")
+            sha = getattr(fp_obj, "sha256", None)
+            if isinstance(sha, str) and sha:
+                return sha
+        try:
+            p = Path(file_path)
+            if p.is_file():
+                return compute_file_fingerprint(p).sha256
+        except Exception:
+            pass
+        return ""
+
     def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
         """Open and display a .unity3d bundle or plain-text script file."""
         file_path = Path(file_path).resolve()
@@ -5201,12 +5241,32 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.is_dirty = staged["dirty"]
             self._locked_box_uids = set()
             self._modified_box_uids = set()
+            staged_cache = staged.get("cache")
+            if isinstance(doc, StoryDocument) and doc.boxes:
+                try:
+                    open_sha = self._get_file_sha256_safe(file_path, staged_cache)
+                    if open_sha:
+                        restore_artificial_box_tags(
+                            self._get_artificial_box_registry_path(),
+                            open_sha,
+                            doc,
+                            is_bundle=is_bundle,
+                        )
+                except Exception as exc:
+                    if getattr(self, "logger", None):
+                        self.logger.warning(
+                            "PA-04",
+                            f"Could not restore artificial-box registry for '{file_path.name}': {exc}",
+                        )
             self._original_jp_by_uid = (
-                {_get_box_uid(b): b.clean_text for b in doc.boxes if _get_box_uid(b) is not None}
+                {
+                    _get_box_uid(b): b.clean_text
+                    for i, b in enumerate(doc.boxes)
+                    if _get_box_uid(b) is not None and not is_artificial_box(doc, i)
+                }
                 if doc is not None and doc.boxes
                 else {}
             )
-            staged_cache = staged.get("cache")
             new_lifetime_id = self._new_doc_lifetime_id()
             self._active_doc_lifetime_id = new_lifetime_id
             if staged_cache is not None:
@@ -5260,7 +5320,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             if jp_txt:
                                 self.sync_manager.register_jp_key(b_uid, jp_txt)
             else:
-                for b in doc.boxes:
+                for i, b in enumerate(doc.boxes):
+                    if is_artificial_box(doc, i):
+                        continue
                     b_uid = _get_box_uid(b)
                     if b_uid is not None:
                         if b_uid not in self._original_jp_by_uid:
@@ -6825,7 +6887,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.show_toast(f"➕ Created new Dialogue Box #{ins_idx + 1}")
 
     def on_insert_continuation_box(self) -> bool:
-        """Insert an experimental 1-segment continuation box after the active dialogue box (PA-04)."""
+        """Insert a graduated 1-segment continuation box after the active dialogue box (PA-04)."""
         if vars(self).get("subtitle_session"):
             return False
         if not getattr(self, "current_doc", None) or not getattr(self.current_doc, "boxes", None):
@@ -6842,7 +6904,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.show_toast("Invalid active dialogue box for continuation insertion")
             return False
 
-        # Guard against active undo batches before opening any modal or mutating.
+        # Guard against active undo batches before flushing or mutating.
         journal = getattr(self, "undo_journal", None)
         if journal is not None:
             j_lock = getattr(journal, "_lock", None)
@@ -6875,58 +6937,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.show_toast("Invalid active dialogue box after flushing edits")
             return False
 
-        source_box = doc.boxes[source_idx]
-        source_uid = _get_box_uid(source_box)
         hazards = scan_continuation_hazards(doc, source_idx)
-
-        # Capture pre-modal state token to detect mid-modal drift while wait_window() pumps events.
-        pre_modal_fp = str(getattr(self, "current_file_path", "") or "")
-        pre_modal_box_count = len(doc.boxes)
-        pre_modal_rec_count = len(doc.records)
-        pre_modal_removed = frozenset(doc.removed_records)
-
-        # Session-skip never bypasses detected ADV control-flow hazards.
-        must_warn = bool(hazards) or not bool(getattr(self, "_pa04_skip_warning_session", False))
-        if must_warn:
-            confirmed, skip_session = ask_continuation_box_confirmation(
-                self,
-                source_box_idx=source_idx,
-                total_boxes=pre_modal_box_count,
-                hazards=hazards,
-                speaker=source_box.speaker,
-                kind=source_box.kind,
-            )
-            if not confirmed:
-                return False
-
-            # Re-validate state after synchronous modal returns (fail closed on any drift).
-            post_doc = getattr(self, "current_doc", None)
-            post_fp = str(getattr(self, "current_file_path", "") or "")
-            post_idx = getattr(self, "current_box_idx", -1)
-            drifted = (
-                post_doc is not doc
-                or post_fp != pre_modal_fp
-                or bool(getattr(self, "is_box0_active", False))
-                or post_idx != source_idx
-                or not (0 <= source_idx < len(post_doc.boxes))
-                or _get_box_uid(post_doc.boxes[source_idx]) != source_uid
-                or len(post_doc.boxes) != pre_modal_box_count
-                or len(post_doc.records) != pre_modal_rec_count
-                or frozenset(post_doc.removed_records) != pre_modal_removed
-            )
-            if not drifted and journal is not None:
-                j_lock = getattr(journal, "_lock", None)
-                if j_lock is not None:
-                    with j_lock:
-                        drifted = int(getattr(journal, "_batch_depth", 0) or 0) > 0
-                else:
-                    drifted = int(getattr(journal, "_batch_depth", 0) or 0) > 0
-            if drifted:
-                self.show_toast("Continuation box insertion aborted: document state changed while dialog was open", is_error=True)
-                return False
-
-            if skip_session:
-                self._pa04_skip_warning_session = True
 
         # Lift valid modified indices into stable UIDs before structural mutation.
         self._sync_modified_uids_from_indices()
@@ -7041,12 +7052,252 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             except Exception:
                 pass
 
-        self.show_toast(f"Inserted continuation Dialogue Box #{ins_idx + 1} (Experimental)")
+        if hazards:
+            self.show_toast(
+                f"Inserted continuation Dialogue Box #{ins_idx + 1} (near ADV control command)"
+            )
+        else:
+            self.show_toast(f"Inserted continuation Dialogue Box #{ins_idx + 1}")
         if getattr(self, "logger", None):
             self.logger.info(
                 "Edit",
-                f"Inserted experimental continuation box #{ins_idx + 1} after #{source_idx + 1} (hazards={len(hazards)})",
+                f"Inserted continuation box #{ins_idx + 1} after #{source_idx + 1} (hazards={len(hazards)})",
             )
+        return True
+
+    def on_delete_artificial_box(self) -> bool:
+        """Delete artificial (inserted continuation) box(es) only; supports single pointer or _selected_boxes."""
+        if vars(self).get("subtitle_session"):
+            return False
+        if not getattr(self, "current_doc", None) or not getattr(self.current_doc, "boxes", None):
+            self.show_toast("No dialogue box available to delete")
+            return False
+        if self._reject_unsupported_structural_op("Delete inserted box"):
+            return False
+
+        journal = getattr(self, "undo_journal", None)
+        if journal is not None:
+            j_lock = getattr(journal, "_lock", None)
+            if j_lock is not None:
+                with j_lock:
+                    in_batch = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+            else:
+                in_batch = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+            if in_batch:
+                self.show_toast("Cannot delete inserted box while an undo batch is active", is_error=True)
+                return False
+
+        if hasattr(self, "_flush_quick_edit_session"):
+            self._flush_quick_edit_session()
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            if hasattr(self, "_flush_continuous_card_edits"):
+                self._flush_continuous_card_edits()
+        if hasattr(self, "_flush_active_widget"):
+            if self._flush_active_widget() is False:
+                return False
+
+        doc = getattr(self, "current_doc", None)
+        if doc is None or not getattr(doc, "boxes", None):
+            self.show_toast("No active dialogue box available after flushing edits")
+            return False
+
+        if not hasattr(self, "_selected_boxes") or not isinstance(self._selected_boxes, set):
+            self._selected_boxes = set()
+
+        sel_dialogue = sorted(
+            i for i in self._selected_boxes
+            if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(doc.boxes)
+        )
+        old_box_idx = int(getattr(self, "current_box_idx", 0))
+        old_is_box0 = bool(getattr(self, "is_box0_active", False))
+
+        multi_mode = bool(sel_dialogue)
+        skipped_protected = 0
+        if multi_mode:
+            deletable_indices = [
+                i for i in sel_dialogue
+                if is_artificial_box(doc, i) and not self.is_box_locked(i)
+            ]
+            skipped_protected = len(sel_dialogue) - len(deletable_indices)
+            if not deletable_indices:
+                self.show_toast("No deletable inserted boxes in selection — original story boxes are protected")
+                return False
+        else:
+            if old_is_box0:
+                self.show_toast("Meta (Dialogue Box #0) cannot be deleted")
+                return False
+            if not (0 <= old_box_idx < len(doc.boxes)):
+                self.show_toast("Invalid active dialogue box after flushing edits")
+                return False
+            if not is_artificial_box(doc, old_box_idx):
+                self.show_toast("Original story boxes are protected and cannot be deleted")
+                return False
+            if self.is_box_locked(old_box_idx):
+                self.show_toast("Unlock this inserted box (Ctrl+L) before deleting")
+                return False
+            deletable_indices = [old_box_idx]
+
+        self._sync_modified_uids_from_indices()
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+
+        target_uids = {
+            _get_box_uid(doc.boxes[i])
+            for i in deletable_indices
+            if _get_box_uid(doc.boxes[i]) is not None
+        }
+        old_records = copy.deepcopy(doc.records)
+        old_removed = set(doc.removed_records)
+        old_locked_uids = set(getattr(self, "_locked_box_uids", set()) or ())
+        old_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}) or ())
+        old_modified_uids = set(self._modified_box_uids)
+        old_selected_boxes = set(self._selected_boxes)
+        box0_selected = (-1 in old_selected_boxes)
+        surviving_selected_uids = {
+            _get_box_uid(doc.boxes[i])
+            for i in old_selected_boxes
+            if isinstance(i, int) and 0 <= i < len(doc.boxes)
+            and _get_box_uid(doc.boxes[i]) is not None
+            and i not in deletable_indices
+        }
+        active_uid = (
+            _get_box_uid(doc.boxes[old_box_idx])
+            if (not old_is_box0 and 0 <= old_box_idx < len(doc.boxes))
+            else None
+        )
+
+        self._clear_widget_owners()
+        next_idx = 0
+        try:
+            for d_idx in sorted(deletable_indices, reverse=True):
+                next_idx = delete_artificial_box(doc, d_idx)
+        except Exception as exc:
+            doc.records = old_records
+            doc.removed_records = old_removed
+            doc._rebuild_boxes()
+            if getattr(self, "logger", None):
+                self.logger.error("AST", f"Failed to delete inserted box(es): {exc}")
+            self.show_toast(f"Failed to delete inserted box(es): {exc}", is_error=True)
+            return False
+
+        if active_uid is not None and active_uid not in target_uids and doc.boxes:
+            resolved_active = next(
+                (i for i, b in enumerate(doc.boxes) if _get_box_uid(b) == active_uid),
+                None,
+            )
+            if resolved_active is not None:
+                next_idx = resolved_active
+        elif doc.boxes:
+            next_idx = max(0, min(next_idx, len(doc.boxes) - 1))
+        else:
+            next_idx = 0
+
+        for t_uid in target_uids:
+            self._modified_box_uids.discard(t_uid)
+            if hasattr(self, "_original_jp_by_uid") and t_uid in self._original_jp_by_uid:
+                self._original_jp_by_uid.pop(t_uid, None)
+        new_modified_uids = set(self._modified_box_uids)
+        new_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}) or ())
+        new_locked_uids = set(old_locked_uids) - target_uids
+        new_records = copy.deepcopy(doc.records)
+        new_removed = set(doc.removed_records)
+        new_is_box0 = bool(old_is_box0 and doc.has_metadata() and multi_mode)
+
+        label = (
+            f"Delete {len(deletable_indices)} Inserted Boxes"
+            if len(deletable_indices) > 1
+            else f"Delete Inserted Box #{deletable_indices[0] + 1}"
+        )
+        delta = DocumentRecordsDelta(
+            file_path=str(self.current_file_path or ""),
+            old_records=old_records,
+            new_records=new_records,
+            old_removed_records=old_removed,
+            new_removed_records=new_removed,
+            old_box_idx=old_box_idx,
+            new_box_idx=next_idx,
+            old_is_box0=old_is_box0,
+            new_is_box0=new_is_box0,
+            old_locked_uids=old_locked_uids,
+            new_locked_uids=new_locked_uids,
+            old_jp_by_uid=old_jp_by_uid,
+            new_jp_by_uid=new_jp_by_uid,
+            old_modified_uids=old_modified_uids,
+            new_modified_uids=new_modified_uids,
+        )
+        try:
+            self.undo_journal.record(delta, label=label)
+        except Exception as exc:
+            doc.records = old_records
+            doc.removed_records = old_removed
+            doc._rebuild_boxes()
+            self._modified_box_uids = old_modified_uids
+            self._original_jp_by_uid = old_jp_by_uid
+            self._selected_boxes = old_selected_boxes
+            self._resync_box_indices_from_uids()
+            if getattr(self, "logger", None):
+                self.logger.error("AST", f"Failed to record inserted box deletion undo delta: {exc}")
+            self.show_toast(f"Failed to record deletion undo state: {exc}", is_error=True)
+            return False
+
+        if target_uids and hasattr(self, "sync_manager") and self.sync_manager is not None:
+            if hasattr(self.sync_manager, "unregister_jp_keys"):
+                self.sync_manager.unregister_jp_keys(target_uids)
+
+        remapped_sel = {
+            i for i, b in enumerate(doc.boxes)
+            if _get_box_uid(b) in surviving_selected_uids
+        }
+        if box0_selected and doc.has_metadata():
+            remapped_sel.add(-1)
+        self._selected_boxes = remapped_sel
+        self._locked_box_uids = new_locked_uids
+
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["locked_box_uids"] = set(self._locked_box_uids)
+                self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+                self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+                self.open_documents[open_k]["selected_boxes"] = set(self._selected_boxes)
+
+        self._resync_box_indices_from_uids()
+        self.is_box0_active = new_is_box0
+        self.current_box_idx = next_idx
+        self._mark_document_dirty(self.current_file_path)
+
+        self._update_views()
+        self._sync_clean_view_to_current_box()
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None:
+            dual.refresh_source()
+            if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+                sync_cards = getattr(dual, "_sync_pool_cards", None)
+                if callable(sync_cards):
+                    sync_cards()
+        self._dirty_state_changed()
+        self._sync_edit_menu_states()
+
+        if (
+            not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+            and not (getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
+            and hasattr(self, "txt_dialogue")
+        ):
+            try:
+                if self.txt_dialogue.winfo_exists():
+                    self.txt_dialogue.focus_set()
+            except Exception:
+                pass
+
+        if len(deletable_indices) == 1 and not skipped_protected:
+            toast_msg = f"Deleted inserted Dialogue Box #{deletable_indices[0] + 1}"
+        elif skipped_protected:
+            toast_msg = f"Deleted {len(deletable_indices)} inserted Dialogue Box(es) ({skipped_protected} protected/locked skipped)"
+        else:
+            toast_msg = f"Deleted {len(deletable_indices)} inserted Dialogue Box(es)"
+        self.show_toast(toast_msg)
+        if getattr(self, "logger", None):
+            self.logger.info("Edit", toast_msg)
         return True
 
     def on_box_copy(self) -> None:
@@ -9092,21 +9343,25 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Return the active dialogue measurement font so 54d ruler/overflow/cards align 1:1 (BUG-NEW-01)."""
         return self._get_dialogue_measure_font()
 
+    def _get_tier_reference_widths(self) -> Dict[int, int]:
+        """Return empirical auto-resize tier pixel boundaries {54, 59, 66, 74} for the active dialogue font."""
+        rf = self._get_ruler_measure_font()
+        return compute_tier_reference_widths(rf.measure)
+
     def _get_54d_reference_safe_w(self) -> int:
         """Return canonical 54 digit-width pixel boundary calibrated to the active dialogue font."""
-        rf = self._get_ruler_measure_font()
-        sample = "1234567890" * (DIALOGUE_MAX_DIGITS // 10) + "1234567890"[: (DIALOGUE_MAX_DIGITS % 10)]
-        return max(1, int(rf.measure(sample)))
+        return self._get_tier_reference_widths()[DIALOGUE_MAX_DIGITS]
 
     def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
-        """Shared pixel-calibrated dialogue measurement helper (S17 / S02 / S09 U-07).
+        """Shared pixel-calibrated multi-tier dialogue measurement helper (DEC-08 / WISH-01).
 
-        Uses constant Nunito Bold ruler font for `safe_w` (54 digit-widths)
-        and active editor font for rendered line widths, with O(1) fast-path
-        for non-overflowing lines and O(log L) binary search when overflowing.
+        Preserves all 6 legacy keys while adding empirical auto-resize tier metadata
+        (54 / 59 / 66 / 74 / 75+ and 4L -> Tier 3 / 5L+ -> Tier 5 vertical coupling).
         """
         f = self._get_dialogue_measure_font()
-        safe_w = self._get_54d_reference_safe_w()
+        tier_widths = self._get_tier_reference_widths()
+        safe_w = tier_widths[DIALOGUE_MAX_DIGITS]
+        tier2_w = tier_widths[59]
         digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
         placeholder_sample = "PlayerName"
 
@@ -9138,6 +9393,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             full_rendered = "".join(piece for _, piece in units)
             pixel_width = int(f.measure(full_rendered)) if full_rendered else 0
             overflow_raw_start: Optional[int] = None
+            tier2_overflow_raw_start: Optional[int] = None
 
             if pixel_width > safe_w and units:
                 lo, hi = 1, len(units)
@@ -9150,14 +9406,28 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         lo = mid + 1
                 overflow_raw_start = units[lo - 1][0]
 
+            if pixel_width > tier2_w and units:
+                lo, hi = 1, len(units)
+                while lo < hi:
+                    mid = (lo + hi) // 2
+                    w_mid = int(f.measure("".join(piece for _, piece in units[:mid])))
+                    if w_mid > tier2_w:
+                        hi = mid
+                    else:
+                        lo = mid + 1
+                tier2_overflow_raw_start = units[lo - 1][0]
+
             line_metrics.append({
                 "line_no": line_no,
                 "pixel_width": pixel_width,
                 "overflow_raw_start": overflow_raw_start,
+                "tier2_overflow_raw_start": tier2_overflow_raw_start,
                 "raw_len": len(raw_line),
             })
 
         line_count = len(raw_lines)
+        max_px = max((l["pixel_width"] for l in line_metrics), default=0)
+        tier_info = compute_dialogue_tier(max_px, line_count, tier_widths)
         return {
             "safe_w": safe_w,
             "digit_w": digit_w,
@@ -9165,16 +9435,23 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             "has_line_overflow": line_count >= 4,
             "has_width_overflow": any(l["overflow_raw_start"] is not None for l in line_metrics),
             "lines": line_metrics,
+            "tier_widths_px": tier_widths,
+            "tier": tier_info.tier,
+            "horiz_tier": tier_info.horiz_tier,
+            "vert_tier": tier_info.vert_tier,
+            "effective_limit_digits": tier_info.effective_limit_digits,
+            "exceeds_tier2": tier_info.exceeds_tier2,
         }
 
     def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
-        """Update pixel-calibrated 54d x 3L (or Box 0 57d x 5L) advisory indicator in Row 1."""
+        """Update pixel-calibrated multi-tier 54/59/66/74/75+ (or Box 0 57d x 5L) indicator in Row 1."""
         lbl = getattr(self, "lbl_char_overflow", None)
         if not lbl or not lbl.winfo_exists():
             return
         t = self.theme
-        ov_fg = "#c9184a" if self._is_light_theme() else "#ff5c7c"
+        palette = get_tier_palette(self._is_light_theme())
         if getattr(self, "is_box0_active", False):
+            ov_fg = palette[5]["fg"]
             if text is None:
                 if hasattr(self, "txt_box0_summary") and self.txt_box0_summary.winfo_exists():
                     text = self.txt_box0_summary.get("1.0", "end-1c")
@@ -9190,6 +9467,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 bg=t["bg_panel"],
                 fg=ov_fg if is_ov else t["fg_muted"],
             )
+            self._last_ruler_tier_state = (1, 1)
             return
         if text is None:
             if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
@@ -9201,21 +9479,41 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         max_px = max((l["pixel_width"] for l in metrics["lines"]), default=0)
         d_equiv = int(round(max_px / digit_w))
         line_count = metrics["line_count"]
-        is_ov = bool(metrics["has_width_overflow"] or metrics["has_line_overflow"])
+        if "tier" in metrics and "vert_tier" in metrics:
+            tier = int(metrics["tier"])
+            vert_tier = int(metrics["vert_tier"])
+            eff_limit = metrics.get("effective_limit_digits")
+        else:
+            fallback_widths = metrics.get("tier_widths_px") or {
+                DIALOGUE_MAX_DIGITS: int(metrics["safe_w"]),
+            }
+            tier_info = compute_dialogue_tier(max_px, line_count, fallback_widths)
+            tier = tier_info.tier
+            vert_tier = tier_info.vert_tier
+            eff_limit = tier_info.effective_limit_digits
+        limit_str = f"{eff_limit}d" if eff_limit is not None else "75+d"
+        suffix = "" if tier == 1 else f" · T{tier}"
         d_prefix = ">" if (metrics["has_width_overflow"] and d_equiv <= DIALOGUE_MAX_DIGITS) else ""
+        fg = t["fg_muted"] if tier == 1 else palette[min(5, max(2, tier))]["fg"]
         lbl.config(
-            text=f"{d_prefix}{d_equiv}/{DIALOGUE_MAX_DIGITS}d · {line_count}/{DIALOGUE_MAX_LINES}L",
+            text=f"{d_prefix}{d_equiv}/{limit_str} · {line_count}/{DIALOGUE_MAX_LINES}L{suffix}",
             bg=t["bg_panel"],
-            fg=ov_fg if is_ov else t["fg_muted"],
+            fg=fg,
         )
+        new_tier_state = (tier, vert_tier)
+        if new_tier_state != getattr(self, "_last_ruler_tier_state", (1, 1)):
+            self._last_ruler_tier_state = new_tier_state
+            if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
+                self._schedule_pixel_ruler_redraw()
 
     def _apply_overflow_highlights(self, widget: Optional[tk.Text]) -> None:
-        """Apply inline horizontal (>54d) and full-line vertical (>= 4 lines) overflow highlights (Box 0 & Preview immune)."""
+        """Apply inline multi-tier overflow highlights: amber for 55..59d, red for >=60d or >=4L (Box 0 & Preview immune)."""
         if not widget or not widget.winfo_exists():
             return
         if widget is getattr(self, "txt_dialogue_preview", None):
             try:
                 widget.tag_remove("line_overflow", "1.0", tk.END)
+                widget.tag_remove("line_overflow_tier2", "1.0", tk.END)
             except Exception:
                 pass
             return
@@ -9225,20 +9523,30 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         ):
             try:
                 widget.tag_remove("line_overflow", "1.0", tk.END)
+                widget.tag_remove("line_overflow_tier2", "1.0", tk.END)
             except Exception:
                 pass
             return
         try:
             widget.tag_remove("line_overflow", "1.0", tk.END)
+            widget.tag_remove("line_overflow_tier2", "1.0", tk.END)
             text = widget.get("1.0", "end-1c")
             metrics = self._measure_dialogue_metrics(text)
+            line_count = metrics["line_count"]
             for info in metrics["lines"]:
                 ln = info["line_no"]
                 ov_start = info["overflow_raw_start"]
+                t2_end = info.get("tier2_overflow_raw_start")
                 if ln >= 4:
                     widget.tag_add("line_overflow", f"{ln}.0", f"{ln}.end")
                 elif ov_start is not None:
                     widget.tag_add("line_overflow", f"{ln}.{ov_start}", f"{ln}.end")
+                    if line_count <= 3:
+                        if t2_end is not None:
+                            if t2_end > ov_start:
+                                widget.tag_add("line_overflow_tier2", f"{ln}.{ov_start}", f"{ln}.{t2_end}")
+                        else:
+                            widget.tag_add("line_overflow_tier2", f"{ln}.{ov_start}", f"{ln}.end")
         except Exception:
             pass
 
@@ -9267,16 +9575,22 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         except Exception:
             pass
 
-    def _draw_single_pixel_ruler(self, canvas: tk.Canvas, x0: int) -> None:
-        """Render tick marks and constant 54 digit-width overflow zone on a Canvas ruler (U19)."""
+    def _draw_single_pixel_ruler(
+        self,
+        canvas: tk.Canvas,
+        x0: int,
+        *,
+        active_tier: int = 1,
+        active_vert_tier: int = 1,
+    ) -> None:
+        """Render active-font multi-tier auto-resize ruler (54d / 59 / 66 / 74 / 75+) with dynamic 4L/5L highlight."""
         if not canvas or not canvas.winfo_exists():
             return
         t = self.theme
         light = self._is_light_theme()
-        gutter_bg = "#e8e8e8" if light else "#2d2d30"
-        gutter_fg = "#707070" if light else "#858585"
-        red_zone_bg = "#ffd6dc" if light else "#4a1c24"
-        red_fg = "#c9184a" if light else "#ff5c7c"
+        palette = get_tier_palette(light)
+        gutter_bg = palette[1]["band"]
+        gutter_fg = palette[1]["tick"]
         marker_fg = t["misora_pink"]
 
         canvas.configure(bg=gutter_bg)
@@ -9285,43 +9599,93 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if item_id != keep_item:
                 canvas.delete(item_id)
 
-        safe_w = self._get_54d_reference_safe_w()
+        tier_widths = self._get_tier_reference_widths()
+        safe_w = tier_widths[DIALOGUE_MAX_DIGITS]
+        w59 = tier_widths[59]
+        w66 = tier_widths[66]
+        w74 = tier_widths[74]
         digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
         ch = max(20, int(canvas.winfo_height() or 20))
-        cw = max(int(canvas.winfo_width() or 0), int(x0 + safe_w + 180))
+        cw = max(int(canvas.winfo_width() or 0), int(x0 + w74 + 120))
 
-        # Red overflow zone past 54 digit-widths
-        ov_x = x0 + safe_w
-        canvas.create_rectangle(ov_x, 0, cw, ch, fill=red_zone_bg, outline="")
+        x54 = x0 + safe_w
+        x59 = x0 + w59
+        x66 = x0 + w66
+        x74 = x0 + w74
+
+        # Subtle tier bands
+        canvas.create_rectangle(x54, 0, x59, ch, fill=palette[2]["band"], outline="")
+        canvas.create_rectangle(x59, 0, x66, ch, fill=palette[3]["band"], outline="")
+        canvas.create_rectangle(x66, 0, x74, ch, fill=palette[4]["band"], outline="")
+        canvas.create_rectangle(x74, 0, cw, ch, fill=palette[5]["band"], outline="")
         canvas.create_line(x0, ch - 1, cw, ch - 1, fill=gutter_fg)
 
+        # Active coupled-tier capacity bar (highlights 66d on 4L, 75+d on 5L+, or active horiz tier)
+        eff_active = max(1, min(5, int(active_tier or 1)))
+        if eff_active >= 2 or int(active_vert_tier or 1) >= 3:
+            cap_x = {2: x59, 3: x66, 4: x74, 5: cw}.get(eff_active, x54)
+            canvas.create_rectangle(x0, ch - 3, cap_x, ch - 1, fill=palette[eff_active]["tick"], outline="")
+
+        occupied_spans: List[Tuple[int, int]] = []
+
+        def _try_label(x: float, text: str, anchor: str, fill: str, bold: bool = False) -> None:
+            item = canvas.create_text(
+                x,
+                2,
+                text=text,
+                anchor=anchor,
+                fill=fill,
+                font=("Segoe UI", 7, "bold" if bold else "normal"),
+            )
+            bb = canvas.bbox(item)
+            if bb is not None:
+                left, right = bb[0], bb[2]
+                if any(not (right + 2 <= s_left or left >= s_right + 2) for s_left, s_right in occupied_spans):
+                    canvas.delete(item)
+                else:
+                    occupied_spans.append((left, right))
+
+        # Tier boundary vertical lines & priority labels FIRST so decade ticks never suppress them.
+        tier_specs = (
+            (54, x54, f"{DIALOGUE_MAX_DIGITS}d", marker_fg, 1),
+            (59, x59, "59", palette[2]["tick"], 2),
+            (66, x66, "66", palette[3]["tick"], 3),
+            (74, x74, "74", palette[4]["tick"], 4),
+        )
+        for _digits, bx, b_label, b_color, t_num in tier_specs:
+            is_emphasized = (eff_active == t_num and eff_active >= 2) or (
+                t_num == 3 and int(active_vert_tier or 1) == 3
+            )
+            lw = 3 if is_emphasized else (2 if t_num == 1 else 1)
+            canvas.create_line(bx, 0, bx, ch, fill=b_color, width=lw)
+            _try_label(bx - 2, b_label, "ne", b_color, bold=True)
+
+        _try_label(x74 + 4, "75+", "nw", palette[5]["tick"], bold=True)
+
+        # Standard ticks (skip numeric labels near 50/60/70 or any span overlapping tier labels)
         col = 0
         while True:
             tx = x0 + int(round(col * digit_w))
             if tx > cw - 8:
                 break
-            is_major = (col % 10 == 0) or (col == DIALOGUE_MAX_DIGITS)
-            tick_h = 8 if is_major else 4
-            tick_col = red_fg if col > DIALOGUE_MAX_DIGITS else (marker_fg if col == DIALOGUE_MAX_DIGITS else gutter_fg)
-            canvas.create_line(tx, ch - tick_h - 1, tx, ch - 1, fill=tick_col, width=2 if col == DIALOGUE_MAX_DIGITS else 1)
-            if is_major:
-                if col == DIALOGUE_MAX_DIGITS:
-                    canvas.create_text(
-                        ov_x - 3, 2, text=f"{DIALOGUE_MAX_DIGITS}d", anchor="ne", fill=tick_col, font=("Segoe UI", 7, "bold")
-                    )
-                elif col != 50:
-                    canvas.create_text(
-                        tx + 2, 2, text=str(col), anchor="nw", fill=tick_col, font=("Segoe UI", 7, "normal")
-                    )
-            if col == 50:
-                col = DIALOGUE_MAX_DIGITS
-            elif col == DIALOGUE_MAX_DIGITS:
-                col = 55
-            else:
-                col += 5
+            if col not in (54, 59, 66, 74):
+                is_major = col % 10 == 0
+                tick_h = 8 if is_major else 4
+                if col < 54:
+                    t_col = gutter_fg
+                elif col < 59:
+                    t_col = palette[2]["tick"]
+                elif col < 66:
+                    t_col = palette[3]["tick"]
+                elif col < 74:
+                    t_col = palette[4]["tick"]
+                else:
+                    t_col = palette[5]["tick"]
+                canvas.create_line(tx, ch - tick_h - 1, tx, ch - 1, fill=t_col, width=1)
+                if is_major and col not in (50, 60, 70):
+                    _try_label(tx + 2, str(col), "nw", t_col, bold=False)
+            col += 5
 
-        canvas.create_line(ov_x, 0, ov_x, ch, fill=marker_fg, width=2)
-        canvas.create_text(ov_x + 5, 2, text=f">{DIALOGUE_MAX_DIGITS}d", anchor="nw", fill=red_fg, font=("Segoe UI", 7, "bold"))
         if keep_item is not None and canvas is getattr(self, "ruler_clean", None):
             try:
                 canvas.tag_raise(keep_item)
@@ -9370,7 +9734,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     x0_clean = (self.txt_dialogue.winfo_rootx() - self.ruler_clean.winfo_rootx()) + int(self.txt_dialogue.cget("bd") or 1) + int(self.txt_dialogue.cget("padx") or 10)
             except Exception:
                 pass
-            self._draw_single_pixel_ruler(self.ruler_clean, max(0, x0_clean))
+            active_tier, active_vert = (
+                (1, 1)
+                if getattr(self, "is_box0_active", False)
+                else getattr(self, "_last_ruler_tier_state", (1, 1))
+            )
+            self._draw_single_pixel_ruler(
+                self.ruler_clean,
+                max(0, x0_clean),
+                active_tier=active_tier,
+                active_vert_tier=active_vert,
+            )
 
         if hasattr(self, "ruler_cont") and self.ruler_cont.winfo_exists():
             x0_cont = 33
@@ -10201,7 +10575,26 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         backup_dir=None,
                         expected_source_sha256=None,
                     )
-                self._refresh_entry_source_fingerprint(active_entry, cur_p)
+                saved_fp = self._refresh_entry_source_fingerprint(active_entry, cur_p)
+                if isinstance(self.current_doc, StoryDocument):
+                    saved_sha = getattr(saved_fp, "sha256", "") if saved_fp is not None else ""
+                    if not saved_sha:
+                        saved_sha = self._get_file_sha256_safe(cur_p, active_entry)
+                    if saved_sha:
+                        try:
+                            save_artificial_box_registry_entry(
+                                self._get_artificial_box_registry_path(),
+                                saved_sha,
+                                self.current_doc,
+                                source_path=str(cur_p),
+                                is_bundle=True,
+                            )
+                        except Exception as reg_exc:
+                            if getattr(self, "logger", None):
+                                self.logger.warning(
+                                    "PA-04",
+                                    f"Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
+                                )
                 if isinstance(active_entry, dict):
                     active_entry["dirty"] = False
                 elif doc_key in self.open_documents:
@@ -10226,6 +10619,23 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 has_bom = bool(doc_entry.get("has_bom", False))
                 nl = doc_entry.get("newline", None)
                 write_atomic_utf8(self.current_file_path, v2_text, encoding=enc, has_bom=has_bom, newline=nl)
+                if isinstance(self.current_doc, StoryDocument):
+                    saved_sha = self._get_file_sha256_safe(cur_p)
+                    if saved_sha:
+                        try:
+                            save_artificial_box_registry_entry(
+                                self._get_artificial_box_registry_path(),
+                                saved_sha,
+                                self.current_doc,
+                                source_path=str(cur_p),
+                                is_bundle=False,
+                            )
+                        except Exception as reg_exc:
+                            if getattr(self, "logger", None):
+                                self.logger.warning(
+                                    "PA-04",
+                                    f"Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
+                                )
                 if doc_key in self.open_documents:
                     self.open_documents[doc_key]["dirty"] = False
                 self.is_dirty = False
@@ -10239,7 +10649,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 try:
                     if self.current_doc and getattr(self.current_doc, "boxes", None) and getattr(self, "_original_jp_by_uid", None) is None:
                         self._original_jp_by_uid = {
-                            _get_box_uid(b): b.clean_text for b in self.current_doc.boxes if _get_box_uid(b) is not None
+                            _get_box_uid(b): b.clean_text
+                            for i, b in enumerate(self.current_doc.boxes)
+                            if _get_box_uid(b) is not None and not is_artificial_box(self.current_doc, i)
                         }
                         for b_uid, jp in self._original_jp_by_uid.items():
                             self.sync_manager.register_jp_key(b_uid, jp)
@@ -15702,16 +16114,47 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self,
         scope: str = "all",
         reflow_existing_breaks: bool = False,
+        *,
+        allow_tier2_tolerance: bool = False,
+        auto_insert_boxes: bool = False,
     ) -> Dict[str, int]:
-        """Apply lossless pixel-calibrated Auto Word Wrap across selected dialogue scope in ONE Undo batch."""
-        stats = {"wrapped": 0, "skipped_locked": 0, "still_over_3": 0, "total_targets": 0}
+        """Apply lossless active-font Auto Word Wrap with optional Tier-2 tolerance and auto-insert spillover."""
+        stats = {
+            "wrapped": 0,
+            "skipped_locked": 0,
+            "still_over_3": 0,
+            "total_targets": 0,
+            "inserted_boxes": 0,
+            "skipped_tolerance": 0,
+            "skipped_multiseg_split": 0,
+        }
         doc = self.current_doc
         if not doc or not doc.boxes:
             self.show_toast("No story document loaded")
             return stats
 
+        effective_auto_insert = bool(
+            auto_insert_boxes and getattr(doc, "supports_structural_edits", True)
+        )
+        if effective_auto_insert:
+            journal = getattr(self, "undo_journal", None)
+            if journal is not None:
+                j_lock = getattr(journal, "_lock", None)
+                if j_lock is not None:
+                    with j_lock:
+                        in_batch = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+                else:
+                    in_batch = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+                if in_batch:
+                    self.show_toast("Cannot auto-insert continuation boxes while an undo batch is active", is_error=True)
+                    return stats
+
         self._commit_widget_edit()
         self._flush_quick_edit_session()
+        if effective_auto_insert and getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            if hasattr(self, "_flush_continuous_card_edits"):
+                self._flush_continuous_card_edits()
+
         total = len(doc.boxes)
         if scope == "current":
             if getattr(self, "is_box0_active", False):
@@ -15729,13 +16172,53 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return stats
 
         measure_fn, safe_w = self._get_word_wrap_params()
+        tier_widths = self._get_tier_reference_widths()
+        tol_w = tier_widths[59] if allow_tier2_tolerance else None
+
+        old_records: Optional[List[Any]] = None
+        old_removed: Optional[Set[int]] = None
+        old_locked_uids: Optional[Set[int]] = None
+        old_jp_by_uid: Optional[Dict[int, str]] = None
+        old_modified_uids: Optional[Set[int]] = None
+        old_selected_boxes: Optional[Set[int]] = None
+        box0_selected = False
+        selected_uids: Set[int] = set()
+        active_box_uid: Optional[int] = None
+        old_box_idx = int(getattr(self, "current_box_idx", 0))
+        old_is_box0 = bool(getattr(self, "is_box0_active", False))
+
+        if effective_auto_insert:
+            self._sync_modified_uids_from_indices()
+            if not hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids = set()
+            if not hasattr(self, "_selected_boxes") or not isinstance(self._selected_boxes, set):
+                self._selected_boxes = set()
+            old_records = copy.deepcopy(doc.records)
+            old_removed = set(doc.removed_records)
+            old_locked_uids = set(getattr(self, "_locked_box_uids", set()) or ())
+            old_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}) or ())
+            old_modified_uids = set(self._modified_box_uids)
+            old_selected_boxes = set(self._selected_boxes)
+            box0_selected = (-1 in old_selected_boxes)
+            selected_uids = {
+                _get_box_uid(doc.boxes[i])
+                for i in old_selected_boxes
+                if isinstance(i, int) and 0 <= i < len(doc.boxes) and _get_box_uid(doc.boxes[i]) is not None
+            }
+            if not old_is_box0 and 0 <= old_box_idx < len(doc.boxes):
+                active_box_uid = _get_box_uid(doc.boxes[old_box_idx])
+
         wrapped_count = 0
         skipped_locked = 0
         still_over_3 = 0
+        inserted_boxes = 0
+        skipped_tolerance = 0
+        skipped_multiseg_split = 0
+        pending_deltas: List[BoxEditDelta] = []
+        iter_targets = list(reversed(targets)) if effective_auto_insert else targets
 
-        self.undo_journal.begin_batch("Auto Word Wrap")
         try:
-            for b_idx in targets:
+            for b_idx in iter_targets:
                 if not (0 <= b_idx < len(doc.boxes)):
                     continue
                 if self.is_box_locked(b_idx):
@@ -15748,6 +16231,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 old_tx = box.clean_text
 
                 if len(box.segs) > 1:
+                    if tol_w is not None:
+                        combined_check = wrap_text(
+                            old_tx,
+                            measure_fn,
+                            safe_w,
+                            reflow_existing_breaks=reflow_existing_breaks,
+                            tolerance_max_width_px=tol_w,
+                            max_lines=DIALOGUE_MAX_LINES,
+                        )
+                        if combined_check.skipped_tolerance and not combined_check.changed:
+                            skipped_tolerance += 1
+                            continue
                     old_segs = [game_to_xuat(s.text) for s in box.segs]
                     new_segs = [
                         wrap_text(
@@ -15755,6 +16250,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             measure_fn,
                             safe_w,
                             reflow_existing_breaks=reflow_existing_breaks,
+                            max_lines=DIALOGUE_MAX_LINES,
                         ).wrapped_text
                         if seg_tx
                         else ""
@@ -15766,7 +16262,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         refreshed_box = doc.boxes[b_idx]
                         committed_tx = refreshed_box.clean_text
                         committed_new_segs = [game_to_xuat(s.text) for s in refreshed_box.segs]
-                        self.undo_journal.record(
+                        pending_deltas.append(
                             BoxEditDelta(
                                 box_index=b_idx,
                                 old_speaker=old_sp,
@@ -15791,12 +16287,39 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         measure_fn,
                         safe_w,
                         reflow_existing_breaks=reflow_existing_breaks,
+                        tolerance_max_width_px=tol_w,
+                        max_lines=DIALOGUE_MAX_LINES,
                     )
-                    if res.changed:
+                    if res.skipped_tolerance and not res.changed:
+                        skipped_tolerance += 1
+                        continue
+                    chunks = (
+                        split_wrapped_lines_into_boxes(res.wrapped_text, max_lines=DIALOGUE_MAX_LINES)
+                        if (effective_auto_insert and res.new_lines > DIALOGUE_MAX_LINES)
+                        else [res.wrapped_text]
+                    )
+                    if len(chunks) > 1:
+                        doc.inject_box(b_idx, old_sp, chunks[0])
+                        self._modified_boxes.add(b_idx)
+                        self._track_modified_box_uid(b_idx)
+                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
+                            self._modified_box_uids.add(b_uid)
+                        prev_idx = b_idx
+                        for chunk_tx in chunks[1:]:
+                            ins_idx = insert_continuation_box(doc, prev_idx)
+                            ins_box = doc.boxes[ins_idx]
+                            doc.inject_box(ins_idx, ins_box.speaker, chunk_tx)
+                            ins_uid = _get_box_uid(doc.boxes[ins_idx])
+                            if ins_uid is not None and hasattr(self, "_modified_box_uids"):
+                                self._modified_box_uids.add(ins_uid)
+                            prev_idx = ins_idx
+                            inserted_boxes += 1
+                        wrapped_count += 1
+                    elif res.changed:
                         doc.inject_box(b_idx, old_sp, res.wrapped_text)
                         refreshed_box = doc.boxes[b_idx]
                         committed_tx = refreshed_box.clean_text
-                        self.undo_journal.record(
+                        pending_deltas.append(
                             BoxEditDelta(
                                 box_index=b_idx,
                                 old_speaker=old_sp,
@@ -15818,16 +16341,111 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
                 if self._measure_dialogue_metrics(doc.boxes[b_idx].clean_text)["has_line_overflow"]:
                     still_over_3 += 1
-        finally:
-            self.undo_journal.end_batch()
+                    if effective_auto_insert and len(doc.boxes[b_idx].segs) > 1:
+                        skipped_multiseg_split += 1
+        except Exception as exc:
+            if effective_auto_insert and old_records is not None and old_removed is not None:
+                doc.records = old_records
+                doc.removed_records = old_removed
+                doc._rebuild_boxes()
+                if old_modified_uids is not None:
+                    self._modified_box_uids = old_modified_uids
+                if old_selected_boxes is not None:
+                    self._selected_boxes = old_selected_boxes
+                self._resync_box_indices_from_uids()
+            if getattr(self, "logger", None):
+                self.logger.error("WordWrap", f"Auto Word Wrap failed: {exc}")
+            self.show_toast(f"Auto Word Wrap failed: {exc}", is_error=True)
+            return stats
 
-        if wrapped_count > 0:
+        if inserted_boxes > 0 and old_records is not None and old_removed is not None:
+            new_box_idx = old_box_idx
+            if active_box_uid is not None:
+                resolved = next(
+                    (i for i, b in enumerate(doc.boxes) if _get_box_uid(b) == active_box_uid),
+                    None,
+                )
+                if resolved is not None:
+                    new_box_idx = resolved
+            delta = DocumentRecordsDelta(
+                file_path=str(self.current_file_path or ""),
+                old_records=old_records,
+                new_records=copy.deepcopy(doc.records),
+                old_removed_records=old_removed,
+                new_removed_records=set(doc.removed_records),
+                old_box_idx=old_box_idx,
+                new_box_idx=new_box_idx,
+                old_is_box0=old_is_box0,
+                new_is_box0=old_is_box0,
+                old_locked_uids=old_locked_uids or set(),
+                new_locked_uids=set(old_locked_uids or ()),
+                old_jp_by_uid=old_jp_by_uid or {},
+                new_jp_by_uid=dict(old_jp_by_uid or {}),
+                old_modified_uids=old_modified_uids,
+                new_modified_uids=set(self._modified_box_uids),
+            )
+            try:
+                self._clear_widget_owners()
+                self.undo_journal.record(delta, label="Auto Word Wrap (+Insert Boxes)")
+            except Exception as exc:
+                doc.records = old_records
+                doc.removed_records = old_removed
+                doc._rebuild_boxes()
+                if old_modified_uids is not None:
+                    self._modified_box_uids = old_modified_uids
+                if old_selected_boxes is not None:
+                    self._selected_boxes = old_selected_boxes
+                self._resync_box_indices_from_uids()
+                if getattr(self, "logger", None):
+                    self.logger.error("WordWrap", f"Failed to record Auto Word Wrap undo delta: {exc}")
+                self.show_toast(f"Failed to record Auto Word Wrap undo state: {exc}", is_error=True)
+                return stats
+
+            remapped_sel = {
+                i for i, b in enumerate(doc.boxes)
+                if _get_box_uid(b) in selected_uids
+            }
+            if box0_selected and doc.has_metadata():
+                remapped_sel.add(-1)
+            self._selected_boxes = remapped_sel
+            self.current_box_idx = max(0, min(new_box_idx, len(doc.boxes) - 1))
+            if self.current_file_path and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+                    self.open_documents[open_k]["selected_boxes"] = set(self._selected_boxes)
+            self._resync_box_indices_from_uids()
+        elif pending_deltas:
+            self.undo_journal.begin_batch("Auto Word Wrap")
+            try:
+                for b_delta in pending_deltas:
+                    self.undo_journal.record(b_delta)
+            finally:
+                self.undo_journal.end_batch()
+
+        if wrapped_count > 0 or inserted_boxes > 0:
             self._mark_document_dirty(self.current_file_path)
             self._dirty_state_changed()
             self._update_views()
+            if inserted_boxes > 0:
+                dual = getattr(self, "_dual_view_controller", None)
+                if dual is not None:
+                    dual.refresh_source()
+                    if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+                        sync_cards = getattr(dual, "_sync_pool_cards", None)
+                        if callable(sync_cards):
+                            sync_cards()
+                self._sync_edit_menu_states()
             self._update_char_overflow_indicator()
 
-        summary = f"Wrapped {wrapped_count} | Skipped {skipped_locked} locked | {still_over_3} still >3 lines"
+        parts = [f"Wrapped {wrapped_count}"]
+        if inserted_boxes > 0:
+            parts.append(f"Inserted {inserted_boxes} continuation box(es)")
+        if skipped_tolerance > 0:
+            parts.append(f"Kept {skipped_tolerance} in Tier-2 tolerance")
+        parts.append(f"Skipped {skipped_locked} locked")
+        parts.append(f"{still_over_3} still >3 lines")
+        summary = " | ".join(parts)
         self.show_toast(summary)
         if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
             self.lbl_status.config(text=summary)
@@ -15836,6 +16454,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             "skipped_locked": skipped_locked,
             "still_over_3": still_over_3,
             "total_targets": len(targets),
+            "inserted_boxes": inserted_boxes,
+            "skipped_tolerance": skipped_tolerance,
+            "skipped_multiseg_split": skipped_multiseg_split,
         }
 
     def on_open_auto_word_wrap(self) -> Optional["AutoWordWrapDialog"]:
