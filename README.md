@@ -17,13 +17,15 @@
 
 Misora opens compiled Unity3D story bundles (`.unity3d`) directly and presents story content through a Dialogue View, All Script View, and Raw Commands view. It also works with story text files and XUnity.AutoTranslator (XUAT) dictionaries.
 
-Use **Ctrl+S** to save the `.misora` workspace session. Use **Ctrl+Shift+S** to save the active script or patch an opened bundle, subject to the relevant file type and save safeguards.
+Use **Ctrl+S** to save the `.misora` workspace session. Use **Ctrl+Shift+S** to open Inject / Export for the active document, or choose Inject All Dirty Files to review all dirty open documents. Bundle inject can write to a confirmed `RedirectedResources` folder while leaving the raw source bundle untouched. Use **Ctrl+Alt+S** to save the source file in-place.
 
 ## Key features
 
 ### Bundle editing and data integrity
 - Open and edit supported `.unity3d` story bundles without a separate extract/repack workflow.
 - Save through verified temporary-file staging and atomic replacement safeguards.
+- Review single-document or all-dirty inject scope before writing; bundle destinations are validated and existing destination files receive a backup.
+- Configure or auto-detect a `RedirectedResources` destination. Text documents remain in-place saves.
 - Synchronize bundle corrections with matching XUAT text dictionaries when applicable.
 - Preserve text encoding and line-ending metadata; use strict decoding rather than silently replacing invalid bytes.
 
@@ -53,7 +55,8 @@ Use **Ctrl+S** to save the `.misora` workspace session. Use **Ctrl+Shift+S** to 
 | **Ctrl + O** | Open File | Open a `.unity3d` bundle or supported story text file |
 | **Ctrl + Shift + O** | Open Folder | Select a folder scope for multi-file search |
 | **Ctrl + S** | Save Project | Save `.misora` workspace state; does not overwrite bundle/XUAT |
-| **Ctrl + Shift + S** | Save File / Patch Bundle | Save active script or repack an opened bundle |
+| **Ctrl + Shift + S** | Inject / Export | Review the active document's inject destination and scope |
+| **Ctrl + Alt + S** | Save Source File In-Place | Save the source script or bundle in-place |
 | **Ctrl + W** | Close File | Close active document with Save/Discard/Cancel prompts |
 | **Ctrl + Z** | Undo | Undo the last operation |
 | **Ctrl + Y** / **Ctrl + Shift + Z** | Redo | Redo the last reverted operation |

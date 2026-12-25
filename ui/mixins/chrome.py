@@ -255,7 +255,9 @@ class ChromeMixin:
         file_menu.add_command(label="Save Project (.misora)", command=self.on_save_project, accelerator="Ctrl+S")
         file_menu.add_command(label="Save Project As (.misora)...", command=lambda: self.on_save_project(save_as=True))
         file_menu.add_separator()
-        file_menu.add_command(label="Save File / Patch Bundle", command=self.on_save, accelerator="Ctrl+Shift+S")
+        file_menu.add_command(label="Inject to Game / Export...", command=self.on_inject, accelerator="Ctrl+Shift+S")
+        file_menu.add_command(label="Inject All Dirty Files...", command=self.on_inject_all)
+        file_menu.add_command(label="Save Source File In-Place", command=self.on_save, accelerator="Ctrl+Alt+S")
         file_menu.add_command(label="Reload Current File", command=self.on_reload, accelerator="F5")
         file_menu.add_separator()
         file_menu.add_command(label="Import Script (CSIF / Text)...", command=self.on_import_script, accelerator="Ctrl+Shift+I")
@@ -664,13 +666,13 @@ class ChromeMixin:
         action_bar.pack(**pack_kw)
 
         self.ico_save = self.get_icon("save", (15, 15))
-        self.btn_save = ttk.Button(action_bar, text=" Save File / Patch Bundle (Ctrl+Shift+S)", image=self.ico_save, compound="left", style="Pink.TButton", command=self.on_save)
-        self.btn_save._pa01_wide_label = " Save File / Patch Bundle (Ctrl+Shift+S)"
-        self.btn_save._pa01_compact_label = "Save / Patch"
+        self.btn_save = ttk.Button(action_bar, text=" Inject / Export... (Ctrl+Shift+S)", image=self.ico_save, compound="left", style="Pink.TButton", command=self.on_inject)
+        self.btn_save._pa01_wide_label = " Inject / Export... (Ctrl+Shift+S)"
+        self.btn_save._pa01_compact_label = "Inject"
         self.btn_save.pack(side="right", padx=4)
         _legacy_create_tooltip(
             self.btn_save,
-            "Save active story file / patch bundle & sync XUAT (Ctrl+Shift+S). Use Ctrl+S to save the .misora project.",
+            "Inject active or all dirty files to RedirectedResources / destination (Ctrl+Shift+S). Use Ctrl+Alt+S to save source file in-place, or Ctrl+S to save the .misora project.",
         )
 
         self.ico_revert = self.get_icon("revert", (15, 15))

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,6 +34,37 @@ class FakeVar:
 
 
 class TestBugfixW3A(unittest.TestCase):
+    def test_redirected_resources_opener_uses_configured_override(self):
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder) / "Game"
+            project.mkdir()
+            configured = Path(folder) / "custom" / "RedirectedResources"
+            configured.mkdir(parents=True)
+            app = SimpleNamespace(project_folder=project, inject_destination_dir=configured)
+            with (
+                mock.patch.object(shell_integration.subprocess, "Popen") as popen,
+                mock.patch.object(shell_integration.messagebox, "showinfo") as showinfo,
+            ):
+                ShellIntegrationMixin.on_open_redirected_resources_folder(app)
+            popen.assert_called_once_with(["explorer.exe", str(configured.resolve())])
+            showinfo.assert_not_called()
+
+    def test_inject_dialog_standalone_import_has_no_host_or_root_dependency(self):
+        code = (
+            "import sys, tkinter; "
+            "import ui.dialogs.inject_dialog; "
+            "assert 'misora' not in sys.modules; "
+            "assert tkinter._default_root is None"
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", code],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_shell_openers_find_bepinex_english_translation_paths(self):
         with tempfile.TemporaryDirectory() as folder:
             project = Path(folder)

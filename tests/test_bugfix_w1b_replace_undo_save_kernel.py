@@ -14,6 +14,13 @@ from unittest.mock import Mock, patch
 
 import misora
 from core.story_ast import StoryDocument
+from core.inject_workflow import (
+    OpenDocDescriptor,
+    build_inject_plan,
+    resolve_default_inject_scope,
+    resolve_redirected_resources_dir,
+    validate_inject_destination_dir,
+)
 from core.undo_journal import BoxEditDelta, MasterUndoJournal
 
 
@@ -119,6 +126,162 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
             patch.object(misora.messagebox, "showinfo"),
             patch.object(misora.messagebox, "showerror"),
         )
+
+    def test_08_redirected_resources_resolution_layouts_priority_and_validation(self):
+        with tempfile.TemporaryDirectory(prefix="misora_inject_layouts_") as td:
+            root = Path(td)
+            layouts = (
+                ("direct", root, root / "RedirectedResources"),
+                ("src_bepinex", root / "src" / "BepInEx" / "Translation" / "en", root / "src" / "BepInEx" / "Translation" / "en" / "RedirectedResources"),
+                ("bepinex", root / "BepInEx" / "Translation" / "en", root / "BepInEx" / "Translation" / "en" / "RedirectedResources"),
+                ("translation", root / "Translation" / "en", root / "Translation" / "en" / "RedirectedResources"),
+                ("en", root / "en", root / "en" / "RedirectedResources"),
+                ("text_sibling", root / "Translation" / "en" / "Text", root / "Translation" / "en" / "RedirectedResources"),
+                ("userdata", root, root / "UserData" / "RedirectedResources"),
+                ("mods", root, root / "Mods" / "RedirectedResources"),
+            )
+            for label, probe, dest in layouts:
+                with self.subTest(layout=label):
+                    layout_root = root / label
+                    probe = layout_root / probe.relative_to(root)
+                    dest = layout_root / dest.relative_to(root)
+                    dest.mkdir(parents=True, exist_ok=True)
+                    resolved = resolve_redirected_resources_dir(project_folder=probe)
+                    self.assertEqual(resolved.path, dest)
+                    self.assertEqual(resolved.source, "game_folder")
+
+            custom = root / "explicit destination"
+            chosen = root / "Mods" / "RedirectedResources"
+            configured = resolve_redirected_resources_dir(
+                configured_dest=custom,
+                project_folder=root / "Mods",
+            )
+            self.assertEqual(configured.path, custom.resolve())
+            self.assertEqual(configured.source, "configured")
+            self.assertFalse(configured.exists)
+            self.assertEqual(resolve_redirected_resources_dir().source, "unset")
+
+            self.assertEqual(validate_inject_destination_dir("relative/path")[0], None)
+            self.assertEqual(validate_inject_destination_dir(root / "bad" / ".." / "path")[0], None)
+            self.assertEqual(validate_inject_destination_dir(str(root) + "\x00bad")[0], None)
+            file_path = root / "not-a-folder"
+            file_path.write_text("x", encoding="utf-8")
+            self.assertEqual(validate_inject_destination_dir(file_path)[0], None)
+
+    def test_09_inject_plan_scope_defaults_collisions_and_text_safeguard(self):
+        with tempfile.TemporaryDirectory(prefix="misora_inject_plan_") as td:
+            root = Path(td)
+            dest = root / "RedirectedResources"
+            dest.mkdir()
+            bundle_a = root / "a" / "story.unity3d"
+            bundle_b = root / "b" / "story.unity3d"
+            text = root / "dialogue.v2.txt"
+            dirty_bundle = OpenDocDescriptor(bundle_a, True, "story", True, False)
+            clean_bundle = OpenDocDescriptor(bundle_b, True, "story", False, True)
+            text_doc = OpenDocDescriptor(text, False, "v2_text", True, True)
+
+            self.assertEqual(resolve_default_inject_scope([dirty_bundle, clean_bundle]), "all_dirty")
+            dirty_active = OpenDocDescriptor(bundle_a, True, "story", True, True)
+            dirty_sibling = OpenDocDescriptor(bundle_b, True, "story", True, False)
+            self.assertEqual(resolve_default_inject_scope([dirty_active, dirty_sibling]), "current")
+            current = build_inject_plan([dirty_active, dirty_sibling], scope="current", mode="destination", dest_dir=dest)
+            self.assertEqual(len(current.targets), 1)
+            self.assertEqual(current.other_dirty_count, 1)
+            all_dirty = build_inject_plan([dirty_bundle, clean_bundle], scope="all_dirty", mode="in_place", dest_dir=None)
+            self.assertEqual([t.source_path for t in all_dirty.targets], [bundle_a])
+            self.assertEqual([d.path for d in all_dirty.skipped_clean], [bundle_b])
+
+            collision = build_inject_plan([dirty_active, dirty_sibling], scope="all_dirty", mode="destination", dest_dir=dest)
+            self.assertFalse(collision.can_execute)
+            self.assertEqual(len(collision.collisions), 1)
+            forced = build_inject_plan([text_doc], scope="current", mode="destination", dest_dir=dest)
+            self.assertTrue(forced.can_execute)
+            self.assertTrue(forced.targets[0].forced_in_place)
+            self.assertTrue(forced.targets[0].same_as_source)
+            self.assertEqual(forced.targets[0].status_label, "Text -> In-place")
+
+    def test_10_destination_inject_preserves_source_and_tracks_destination_backup_and_hash(self):
+        with tempfile.TemporaryDirectory(prefix="misora_inject_write_") as td:
+            root = Path(td)
+            source = root / "storydata_1001.unity3d"
+            source.write_bytes(b"raw source bytes")
+            destination_dir = root / "RedirectedResources"
+            destination_dir.mkdir()
+            destination = destination_dir / source.name
+            destination.write_bytes(b"previous destination")
+            doc = StoryDocument([])
+            entry = {
+                "doc": doc,
+                "env": object(),
+                "obj": object(),
+                "is_bundle": True,
+                "dirty": True,
+                "source_fingerprint": "source-fingerprint-before",
+                "stale_disk_diverged": True,
+                "modified_box_uids": set(),
+            }
+            app = misora.MisoraApp.__new__(misora.MisoraApp)
+            app.current_file_path = None
+            app.open_documents = {source.resolve(): entry}
+            app.is_bundle_file = False
+            app.is_dirty = True
+            app._modified_boxes = set()
+            app._modified_box_uids = set()
+            app.var_sync_xuat = _Value(False)
+            app.xuat_search_roots = []
+            app.undo_journal = MasterUndoJournal()
+            app.logger = Mock()
+            app._get_backup_dir = Mock(return_value=root / "backups")
+            app._find_open_doc_key = misora.MisoraApp._find_open_doc_key.__get__(app)
+            app._guard_save_story_xu003 = Mock(return_value=True)
+            app._record_saved_checkpoint = Mock()
+            app._save_bundle_for_doc = Mock(side_effect=lambda _e, _o, _d, path, **_kw: (Path(path).write_bytes(b"patched destination") or 23))
+            app._get_artificial_box_registry_path = Mock(return_value=root / "registry.json")
+
+            with (
+                patch.object(misora, "compute_file_fingerprint", return_value=SimpleNamespace(sha256="destination-sha256")) as fingerprint,
+                patch.object(misora, "save_artificial_box_registry_entry") as registry,
+            ):
+                ok, message = app._inject_document_entry(source, dest_path=destination, is_active=False)
+
+            self.assertTrue(ok, message)
+            self.assertEqual(source.read_bytes(), b"raw source bytes")
+            self.assertEqual(destination.read_bytes(), b"patched destination")
+            self.assertEqual(entry["source_fingerprint"], "source-fingerprint-before")
+            self.assertTrue(entry["stale_disk_diverged"])
+            self.assertFalse(entry["dirty"])
+            self.assertEqual(entry["last_injected_path"], destination)
+            backups = list((root / "backups").glob("*.bak_*.unity3d"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_bytes(), b"previous destination")
+            fingerprint.assert_called_once_with(destination)
+            registry.assert_called_once_with(
+                root / "registry.json", "destination-sha256", doc,
+                source_path=str(destination), is_bundle=True,
+            )
+
+    def test_11_xu003_guard_blocks_destination_before_writer(self):
+        with tempfile.TemporaryDirectory(prefix="misora_inject_xu003_") as td:
+            root = Path(td)
+            source = root / "story.unity3d"
+            source.write_bytes(b"source")
+            destination = root / "RedirectedResources" / source.name
+            doc = StoryDocument([])
+            app = misora.MisoraApp.__new__(misora.MisoraApp)
+            app.current_file_path = None
+            app.open_documents = {source.resolve(): {"doc": doc, "is_bundle": True}}
+            app._find_open_doc_key = misora.MisoraApp._find_open_doc_key.__get__(app)
+            app._guard_save_story_xu003 = Mock(return_value=False)
+            app._get_backup_dir = Mock(return_value=root / "backups")
+            app._save_bundle_for_doc = Mock()
+            app.logger = Mock()
+            ok, reason = app._inject_document_entry(source, dest_path=destination, is_active=False)
+            self.assertFalse(ok)
+            self.assertIn("XU003", reason)
+            app._save_bundle_for_doc.assert_not_called()
+            self.assertFalse(destination.exists())
+            self.assertEqual(source.read_bytes(), b"source")
+
 
     def test_01_replace_all_project_scope_uses_resolved_roots_and_skips_plugins_config(self):
         with tempfile.TemporaryDirectory(prefix="misora_w1b_project_") as td:

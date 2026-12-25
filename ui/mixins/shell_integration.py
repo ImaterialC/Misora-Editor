@@ -15,6 +15,7 @@ if sys.platform == "win32":
     import winreg
     from ctypes import wintypes
 
+from core.inject_workflow import resolve_redirected_resources_dir
 from core.workspace import MISORA_WORKSPACE_EXT
 from ui.dialogs.common import safe_grab_release
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
@@ -481,10 +482,19 @@ class ShellIntegrationMixin:
                 (isinstance(doc_info, dict) and bool(doc_info.get("is_bundle", False)))
                 or target_path.suffix.lower() == ".unity3d"
             )
-            save_label = (
-                "Save & Patch Bundle (Ctrl+Shift+S)"
+            inject_label = (
+                "Inject File... (Ctrl+Shift+S)"
                 if is_bundle_target
-                else "Save File (Ctrl+Shift+S)"
+                else "Inject / Save File... (Ctrl+Shift+S)"
+            )
+            menu.add_command(
+                label=inject_label,
+                command=lambda p=target_path: self.on_inject(default_scope="current", target_path=p),
+            )
+            save_label = (
+                "Save Source File In-Place (Ctrl+Alt+S)"
+                if is_bundle_target
+                else "Save File In-Place (Ctrl+Alt+S)"
             )
             save_cmd = (
                 self.on_save
@@ -757,26 +767,20 @@ class ShellIntegrationMixin:
 
     def on_open_redirected_resources_folder(self) -> None:
         """Open the RedirectedResources directory in Windows Explorer (supports BepInEx, MelonLoader, custom)."""
-        p: Optional[Path] = None
         proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-        if proj:
-            proj_path = Path(proj)
-            candidates = [
-                proj_path / "RedirectedResources",
-                proj_path.parent / "RedirectedResources",
-                proj_path / "BepInEx" / "Translation" / "en" / "RedirectedResources",
-                proj_path / "Translation" / "en" / "RedirectedResources",
-                proj_path / "UserData" / "RedirectedResources",
-                proj_path / "Mods" / "RedirectedResources",
-            ]
-            for cand in candidates:
-                if cand.is_dir():
-                    p = cand
-                    break
+        wf_cfg = getattr(self, "_story_workflow_config", None)
+        wf_root = wf_cfg.get("translation_root") if isinstance(wf_cfg, dict) else None
+        info = resolve_redirected_resources_dir(
+            configured_dest=getattr(self, "inject_destination_dir", None),
+            project_folder=proj,
+            story_workflow_translation_root=wf_root,
+            xuat_search_roots=getattr(self, "xuat_search_roots", ()),
+        )
+        p = info.path
         if p and p.exists():
             subprocess.Popen(["explorer.exe", str(p)])
         else:
-            messagebox.showinfo("Redirected Resources Folder", "RedirectedResources folder could not be found. Configure the Project / Mod Folder in 'Configure Paths & Backups...'.")
+            messagebox.showinfo("Redirected Resources Folder", "RedirectedResources folder could not be found. Configure the Project / Mod Folder in 'Configure Paths & Backups...' or set Inject Destination in Options -> Paths & Folders.")
 
     def on_open_selected_search_folder(self) -> None:
         """Open the currently selected search folder in Windows Explorer."""

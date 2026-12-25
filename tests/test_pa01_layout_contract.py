@@ -247,7 +247,7 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('def sync_pa01_footer_labels(', helper)
         self.assertIn('"Sync XUAT"', helper)
         self.assertIn('"Revert"', helper)
-        self.assertIn('"Save / Patch"', helper)
+        self.assertIn('"Inject"', helper)
         self.assertIn('self.minsize(620, 560)', _read("misora.py"))
         self.assertIn('apply_pa01_adaptive_controls(self, event.width)', panels)
         self.assertIn('apply_pa01_responsive_panels(self, event.width)', panels)

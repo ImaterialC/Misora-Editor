@@ -514,7 +514,7 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         lbl_counter = FakeWidget(text="Box 0 / 0")
         cb_xuat = FakeWidget(text="Also update matching XUAT .txt dictionary on Save")
         btn_rev = FakeWidget(text=" Revert Box")
-        btn_sav = FakeWidget(text=" Save File / Patch Bundle (Ctrl+Shift+S)")
+        btn_sav = FakeWidget(text=" Inject / Export... (Ctrl+Shift+S)")
         nav_app = SimpleNamespace(
             _pa01_compact_mode=True,
             _pa01_nav_state=(0, 4, False),
@@ -529,11 +529,11 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         self.assertTrue(sync_pa01_footer_labels(nav_app, 620))
         self.assertEqual(cb_xuat.options["text"], "Sync XUAT")
         self.assertEqual(btn_rev.options["text"], "Revert")
-        self.assertEqual(btn_sav.options["text"], "Save / Patch")
+        self.assertEqual(btn_sav.options["text"], "Inject")
         self.assertFalse(sync_pa01_footer_labels(nav_app, 768))
         self.assertEqual(cb_xuat.options["text"], "Also update matching XUAT .txt dictionary on Save")
         self.assertEqual(btn_rev.options["text"], " Revert Box")
-        self.assertEqual(btn_sav.options["text"], " Save File / Patch Bundle (Ctrl+Shift+S)")
+        self.assertEqual(btn_sav.options["text"], " Inject / Export... (Ctrl+Shift+S)")
 
         events = []
         btn = FakeWidget(text="Select")

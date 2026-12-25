@@ -453,7 +453,7 @@ def sync_pa01_footer_labels(app: Any, width: Optional[int] = None) -> bool:
     footer_specs = (
         ("cb_sync_xuat", "Also update matching XUAT .txt dictionary on Save", "Sync XUAT"),
         ("btn_revert", " Revert Box", "Revert"),
-        ("btn_save", " Save File / Patch Bundle (Ctrl+Shift+S)", "Save / Patch"),
+        ("btn_save", " Inject / Export... (Ctrl+Shift+S)", "Inject"),
     )
     for attr_name, default_wide, default_compact in footer_specs:
         widget = getattr(app, attr_name, None)

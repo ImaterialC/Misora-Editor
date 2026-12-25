@@ -19,6 +19,7 @@ from core.ai_prompt_presets import (
 )
 from core.font_manager import PRESET_GLOBAL, PRESET_JP
 from core.glossary_v4.desktop import GlossaryConfig
+from core.inject_workflow import resolve_redirected_resources_dir, validate_inject_destination_dir
 from core.logger import ALWAYS_ON_CATEGORY, LOG_LEVELS
 from core.mecab import (
     BACKEND_LABEL_TO_MODE,
@@ -218,6 +219,12 @@ class OptionsSettingsModal:
         self._ext_editor_browse_btn: Optional[ttk.Button] = None
         self._ext_editor_clear_btn: Optional[ttk.Button] = None
         self._ext_editor_tooltip: Optional[Any] = None
+        self._inject_dest_var: Optional[tk.StringVar] = None
+        self._inject_dest_entry: Optional[ttk.Entry] = None
+        self._inject_dest_auto_btn: Optional[ttk.Button] = None
+        self._inject_dest_browse_btn: Optional[ttk.Button] = None
+        self._inject_dest_clear_btn: Optional[ttk.Button] = None
+        self._inject_dest_tooltip: Optional[Any] = None
         self._ql_vars: dict[str, tk.StringVar] = {}
         self._ql_entries: dict[str, ttk.Entry] = {}
         self._ql_target_labels: dict[str, tk.Label] = {}
@@ -481,6 +488,12 @@ class OptionsSettingsModal:
         self._ext_editor_browse_btn = None
         self._ext_editor_clear_btn = None
         self._ext_editor_tooltip = None
+        self._inject_dest_var = None
+        self._inject_dest_entry = None
+        self._inject_dest_auto_btn = None
+        self._inject_dest_browse_btn = None
+        self._inject_dest_clear_btn = None
+        self._inject_dest_tooltip = None
         self._ql_vars.clear()
         self._ql_entries.clear()
         self._ql_target_labels.clear()
@@ -1049,6 +1062,55 @@ class OptionsSettingsModal:
         self._tooltips.append(self._ext_editor_tooltip)
         self._sync_external_editor_row()
 
+        self._role(
+            tk.Label(
+                parent,
+                text="INJECT DESTINATION (REDIRECTEDRESOURCES)",
+                bg=theme["bg_panel"],
+                fg=theme["misora_pink"],
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ),
+            "accent",
+        ).pack(fill="x", pady=(10, 4))
+        inj_row = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        inj_row.pack(fill="x", pady=(0, 4))
+        self._inject_dest_var = tk.StringVar(master=self.window, value="")
+        self._inject_dest_entry = ttk.Entry(
+            inj_row,
+            textvariable=self._inject_dest_var,
+            state="readonly",
+        )
+        self._inject_dest_entry.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self._inject_dest_auto_btn = ttk.Button(
+            inj_row,
+            text="Auto",
+            style="Small.TButton",
+            command=self._on_auto_inject_dest,
+        )
+        self._inject_dest_auto_btn.pack(side="left", padx=(0, 4))
+        self._inject_dest_browse_btn = ttk.Button(
+            inj_row,
+            text="Browse...",
+            style="Small.TButton",
+            command=self._on_browse_inject_dest,
+        )
+        self._inject_dest_browse_btn.pack(side="left", padx=(0, 4))
+        self._inject_dest_clear_btn = ttk.Button(
+            inj_row,
+            text="Clear",
+            style="Small.TButton",
+            command=self._on_clear_inject_dest,
+        )
+        self._inject_dest_clear_btn.pack(side="left")
+        self._inject_dest_tooltip = create_tooltip(
+            self._inject_dest_entry,
+            "Inject Destination — (Auto-detect RedirectedResources)",
+            delay_ms=350,
+        )
+        self._tooltips.append(self._inject_dest_tooltip)
+        self._sync_inject_dest_row()
+
     def _sync_external_editor_row(self) -> None:
         app = getattr(self, "app", None)
         if app is None or getattr(self, "_closing", False):
@@ -1093,6 +1155,113 @@ class OptionsSettingsModal:
             return
         app.on_clear_external_editor()
         self._sync_external_editor_row()
+
+    def _sync_inject_dest_row(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        configured = getattr(app, "inject_destination_dir", None)
+        proj = getattr(app, "project_folder", None) or getattr(app, "bepinex_project_folder", None)
+        wf_cfg = getattr(app, "_story_workflow_config", None)
+        wf_root = wf_cfg.get("translation_root") if isinstance(wf_cfg, dict) else None
+        roots = getattr(app, "xuat_search_roots", ()) or ()
+        auto_info = resolve_redirected_resources_dir(
+            configured_dest=None,
+            project_folder=proj,
+            story_workflow_translation_root=wf_root,
+            xuat_search_roots=roots,
+        )
+        has_custom = bool(configured)
+        if has_custom:
+            display_val = str(configured)
+            tip_val = f"Inject Destination (Custom) — {configured}"
+        elif auto_info.path is not None:
+            display_val = f"(Auto-detected: {auto_info.path})"
+            tip_val = f"Inject Destination (Auto-detected) — {auto_info.path}"
+        else:
+            display_val = "(Not detected — choose folder)"
+            tip_val = "Inject Destination — Not detected; click Browse... to choose RedirectedResources"
+        if self._inject_dest_var is not None:
+            try:
+                self._inject_dest_var.set(display_val)
+            except Exception:
+                pass
+        if self._inject_dest_auto_btn is not None:
+            try:
+                if self._inject_dest_auto_btn.winfo_exists():
+                    self._inject_dest_auto_btn.configure(state="normal" if (has_custom or auto_info.path is not None) else "disabled")
+            except Exception:
+                pass
+        if self._inject_dest_clear_btn is not None:
+            try:
+                if self._inject_dest_clear_btn.winfo_exists():
+                    self._inject_dest_clear_btn.configure(state="normal" if has_custom else "disabled")
+            except Exception:
+                pass
+        if self._inject_dest_tooltip is not None and hasattr(self._inject_dest_tooltip, "set_text"):
+            try:
+                self._inject_dest_tooltip.set_text(tip_val)
+            except Exception:
+                pass
+
+    def _on_auto_inject_dest(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        app.inject_destination_dir = None
+        if hasattr(app, "_save_user_prefs"):
+            app._save_user_prefs(silent=True)
+        self._sync_inject_dest_row()
+        if hasattr(app, "show_toast"):
+            app.show_toast("Inject destination reset to auto-detect RedirectedResources.")
+
+    def _on_browse_inject_dest(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        initial = getattr(app, "inject_destination_dir", None)
+        kw: dict[str, Any] = {
+            "title": "Select Inject Destination Folder (RedirectedResources)",
+            "parent": self.window,
+        }
+        if initial:
+            try:
+                p = Path(initial)
+                if p.is_dir():
+                    kw["initialdir"] = str(p)
+            except Exception:
+                pass
+        chosen = filedialog.askdirectory(**kw)
+        if not chosen:
+            return
+        valid_dir, err = validate_inject_destination_dir(chosen)
+        if valid_dir is None or err is not None:
+            if hasattr(app, "set_status"):
+                app.set_status(f"Invalid inject destination: {err}", is_error=True)
+            if hasattr(app, "show_toast"):
+                app.show_toast(f"Invalid inject destination: {err}", is_error=True)
+            return
+        app.inject_destination_dir = valid_dir
+        if hasattr(app, "_save_user_prefs"):
+            app._save_user_prefs(silent=True)
+        self._sync_inject_dest_row()
+        if hasattr(app, "show_toast"):
+            app.show_toast(f"Inject destination set to '{valid_dir.name}'.")
+        if self.window is not None:
+            try:
+                if self.window.winfo_exists():
+                    self.window.lift()
+            except Exception:
+                pass
+
+    def _on_clear_inject_dest(self) -> None:
+        app = getattr(self, "app", None)
+        if app is None or getattr(self, "_closing", False):
+            return
+        app.inject_destination_dir = None
+        if hasattr(app, "_save_user_prefs"):
+            app._save_user_prefs(silent=True)
+        self._sync_inject_dest_row()
 
     def _path_row(self, parent: tk.Widget, label: str, value: Any) -> None:
         app = self.app

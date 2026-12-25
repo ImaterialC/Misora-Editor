@@ -114,6 +114,7 @@ All entries below are merged on `main`. Historical v3 and batch entries have bee
 | GLOSS-V4-DESKTOP | [PR #70](https://github.com/ImaterialC/Misora-Editor/pull/70) | Desktop v4 read-only directory and in-memory sessions; retired v3 and superseded DEC-27. |
 | CLI Track 2 | [PR #71](https://github.com/ImaterialC/Misora-Editor/pull/71) | Extended v4 CLI to LipSync and Movie with exact timing and separator preservation and receipt-only undo. |
 | Mimi-style Story CLI | [PR #72](https://github.com/ImaterialC/Misora-Editor/pull/72) | Persistent launcher, native path pickers, Collect & Apply / Undo Last Apply, offline dashboard, standalone self-auditing worker and Lore-first voice resolution. |
+| v1.5.0 Track 3 | Verification report pending | Safe Inject confirmation, single/all-dirty scope planning, and validated `RedirectedResources` destination inject. Internal version remains `1.4.15.38`; no public release is implied. |
 
 ### Post-PR #72 hosted verification
 
