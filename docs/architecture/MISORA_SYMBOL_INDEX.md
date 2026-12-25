@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `f302c5fbb3d09b81a0832a2302faf5389d629273`
+- Indexed Source Revision: `a4b002b07fef3ee8e6ec28e9e9f15698c388c6d1`
 - Indexed Python files: 73
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -78,7 +78,7 @@
 | `ui/mixins/shell_integration.py` | `a41daad02937519bebc7b88185d0eda8b9c1eff31156f9ac4d44ae65bd7f012e` | 28 |
 | `ui/mixins/side_drawer.py` | `da75fe5521f4051acd3c62e8dd068688378e01232c929e28fd5ea8673d0c907d` | 14 |
 | `ui/mixins/speaker_autocomplete.py` | `9241ed88262e4bcbc3cf4aefc5637e5a35f98568228ef133a126d1e87034bfaa` | 22 |
-| `ui/pa01_layout.py` | `808dbb6d46f1b75e803563c78d1cfdd925157f5e46a8f4c44cce3438fcb7c7c0` | 27 |
+| `ui/pa01_layout.py` | `c5a245652035fec971d9b1cf23ddac47255e61e328ae421d25adca6fbf2ed0bb` | 27 |
 | `ui/ruby_layout.py` | `0925ad916cda19e7dd3cc32cc71bdae3a66a6e23f682089621b5af4c0542c59c` | 8 |
 | `ui/ruby_view.py` | `7a5cfcba4c15e0b7e69a1145bd06365c5c70130f703e5bb115fd04974797b821` | 26 |
 | `ui/subtitle_editor.py` | `b56ba7d7ea0ae18d1846c3190907a92cc92b294a7d15ccf1abf16b220035135e` | 48 |
@@ -1761,19 +1761,19 @@
 | UI / Tk | `ui/pa01_layout.py` | 319 | function | `apply_pa01_adaptive_controls` | `app: Any, width: Optional[int]=None` |
 | UI / Tk | `ui/pa01_layout.py` | 402 | function | `sync_pa01_header_grid` | `app: Any, width: Optional[int]=None` |
 | UI / Tk | `ui/pa01_layout.py` | 452 | function | `select_active_editor_text` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 477 | function | `is_pa01_narrow_mode` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 488 | function | `collapse_left_panel_if_narrow` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 498 | function | `sync_right_rail_visibility` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 522 | function | `apply_pa01_responsive_panels` | `app: Any, width: Optional[int]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 561 | function | `update_voice_cue_badge` | `app: Any, voice_cue: Any, segment_count: int` |
-| UI / Tk | `ui/pa01_layout.py` | 600 | function | `get_pa01_box_cluster_palette` | `theme: Optional[Dict[str, str]]=None, is_light: Optional[bool]=None` |
-| UI / Tk | `ui/pa01_layout.py` | 629 | function | `sync_pa01_view_segments` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 681 | function | `sync_pa01_preview_button` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 730 | function | `get_pa01_select_state` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 751 | function | `sync_pa01_box_select_toggle` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 792 | function | `toggle_pa01_box_selection` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 805 | function | `refresh_pa01_theme_icons` | `app: Any` |
-| UI / Tk | `ui/pa01_layout.py` | 946 | function | `measure_box0_summary_metrics` | `text: str, measure_fn: Any, ref_54d_w: int` |
+| UI / Tk | `ui/pa01_layout.py` | 478 | function | `is_pa01_narrow_mode` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 489 | function | `collapse_left_panel_if_narrow` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 499 | function | `sync_right_rail_visibility` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 523 | function | `apply_pa01_responsive_panels` | `app: Any, width: Optional[int]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 562 | function | `update_voice_cue_badge` | `app: Any, voice_cue: Any, segment_count: int` |
+| UI / Tk | `ui/pa01_layout.py` | 601 | function | `get_pa01_box_cluster_palette` | `theme: Optional[Dict[str, str]]=None, is_light: Optional[bool]=None` |
+| UI / Tk | `ui/pa01_layout.py` | 630 | function | `sync_pa01_view_segments` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 682 | function | `sync_pa01_preview_button` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 731 | function | `get_pa01_select_state` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 752 | function | `sync_pa01_box_select_toggle` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 793 | function | `toggle_pa01_box_selection` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 806 | function | `refresh_pa01_theme_icons` | `app: Any` |
+| UI / Tk | `ui/pa01_layout.py` | 947 | function | `measure_box0_summary_metrics` | `text: str, measure_fn: Any, ref_54d_w: int` |
 | UI / Tk | `ui/ruby_layout.py` | 17 | class | `RubyLayoutMetrics` | `` |
 | UI / Tk | `ui/ruby_layout.py` | 29 | class | `PositionedToken` | `` |
 | UI / Tk | `ui/ruby_layout.py` | 48 | class | `RubyLayoutResult` | `` |
