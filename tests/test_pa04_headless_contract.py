@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import ast
 import copy
+import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,8 +21,12 @@ if str(REPO_ROOT) not in sys.path:
 import misora
 from core.continuation_box import (
     CONTINUATION_HAZARD_CMDS,
+    delete_artificial_box,
     insert_continuation_box,
+    is_artificial_box,
     is_continuation_record,
+    restore_artificial_box_tags,
+    save_artificial_box_registry_entry,
     scan_continuation_hazards,
 )
 from core.raw_text_snapshot import (
@@ -39,6 +45,73 @@ def _read(rel: str) -> str:
 
 
 class TestPA04ContinuationBoxCore(unittest.TestCase):
+    def test_delete_guards_byte_exact_roundtrip_and_nested_continuations(self) -> None:
+        base = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["A", "same speaker"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=35, cmd_name="tag", args=["narration"]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "voiced", "cue"]),
+            Record(cmd_id=12, cmd_name="touch", args=["voice"]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "multi segment"]),
+            Record(cmd_id=91, cmd_name="choice", args=["choice"]),
+            Record(cmd_id=6, cmd_name="print", args=["C", "end neighbor"]),
+            Record(cmd_id=125, cmd_name="end", args=[]),
+        ])
+        original = base.to_binary()
+        for bad, exc in ((True, ValueError), (-1, IndexError), (len(base.boxes), IndexError), (0, ValueError)):
+            with self.assertRaises(exc):
+                delete_artificial_box(base, bad)
+        with self.assertRaises(ValueError):
+            delete_artificial_box(StoryDocument([]), 0)
+
+        inserted = StoryDocument.from_binary(base.to_binary())
+        idx = insert_continuation_box(inserted, 1)
+        self.assertTrue(is_artificial_box(inserted, idx))
+        before = inserted.to_binary()
+        self.assertEqual(delete_artificial_box(inserted, idx), 1)
+        self.assertEqual(inserted.to_binary(), original)
+
+        nested = StoryDocument.from_binary(base.to_binary())
+        idx1 = insert_continuation_box(nested, 1)
+        idx2 = insert_continuation_box(nested, idx1)
+        self.assertTrue(is_artificial_box(nested, idx1))
+        self.assertTrue(is_artificial_box(nested, idx2))
+        delete_artificial_box(nested, idx1)
+        self.assertEqual(sum(is_artificial_box(nested, i) for i in range(len(nested.boxes))), 1)
+        nested2 = StoryDocument.from_binary(base.to_binary())
+        idx1 = insert_continuation_box(nested2, 1)
+        idx2 = insert_continuation_box(nested2, idx1)
+        delete_artificial_box(nested2, idx2)
+        self.assertEqual(sum(is_artificial_box(nested2, i) for i in range(len(nested2.boxes))), 1)
+
+    def test_sha256_registry_reopen_delete_tamper_corruption_and_lru(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            registry = Path(td) / "registry.json"
+            doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["A", " "])])
+            idx = insert_continuation_box(doc, 0)
+            rec = doc.boxes[idx].segs[0].record
+            self.assertEqual(rec.args[1], "")  # Registry canonicalizes the DEF-01 bundle sentinel.
+            save_artificial_box_registry_entry(registry, "sha", doc, source_path="fixture.unity3d")
+            reopened = StoryDocument.from_binary(doc.to_binary())
+            self.assertEqual(restore_artificial_box_tags(registry, "sha", reopened), 1)
+            self.assertTrue(is_artificial_box(reopened, idx))
+            tampered = StoryDocument.from_binary(doc.to_binary())
+            tampered.boxes[idx].segs[0].record.args[1] = "changed"
+            self.assertEqual(restore_artificial_box_tags(registry, "sha", tampered), 0)
+            self.assertFalse(is_artificial_box(tampered, idx))
+            empty = StoryDocument.from_binary(StoryDocument([Record(cmd_id=6, cmd_name="print", args=["A", " "])]).to_binary())
+            save_artificial_box_registry_entry(registry, "sha", empty)
+            self.assertEqual(restore_artificial_box_tags(registry, "sha", reopened), 0)
+
+            save_artificial_box_registry_entry(registry, "sha", doc)
+            registry.write_text("{bad json", encoding="utf-8")
+            self.assertEqual(restore_artificial_box_tags(registry, "sha", reopened), 0)
+            for i in range(501):
+                save_artificial_box_registry_entry(registry, f"{i:04d}", doc)
+            payload = json.loads(registry.read_text(encoding="utf-8"))
+            self.assertEqual(len(payload["entries"]), 500)
+            self.assertNotIn("0000", payload["entries"])
+
     def test_01_strict_source_anchoring_before_staging_control_flow_and_next_voice(self) -> None:
         r_title = Record(cmd_id=0, cmd_name="fade", args=["Episode Title"])
         r_sub = Record(cmd_id=32, cmd_name="cmd_32", args=["Episode Subtitle"])
@@ -403,30 +476,21 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
             self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
         self.assertEqual(len(doc.boxes), 2)
 
-        # 2. Session-skip NEVER bypasses detected hazards; All Script pending edits flush before modal
+        # 2. Hazard-adjacent insertion commits without a modal and reports a toast.
         events.clear()
-        modal_called = []
-        def _fake_modal_cancel(*a, **kw):
-            modal_called.append(kw.get("hazards"))
-            return (False, False)
-
-        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=_fake_modal_cancel):
-            self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
-        self.assertEqual(len(modal_called), 1)
-        self.assertTrue(modal_called[0])
+        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=AssertionError("Insert must be modal-free")):
+            self.assertTrue(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(doc.boxes), 3)
         self.assertEqual(events[:3], ["flush_qe", "flush_cards", "flush_widget"])
-        self.assertEqual(len(doc.boxes), 2)
+        self.assertTrue(any("near ADV control command" in event for event in events))
 
-        # 3. Mid-modal state drift aborts fail-closed
+        # 3. A failed editor flush remains fail-closed.
         events.clear()
-        def _fake_modal_with_drift(*a, **kw):
-            app.current_box_idx = 1  # Simulate mid-modal navigation drift
-            return (True, False)
-
-        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=_fake_modal_with_drift):
+        app.current_box_idx = 0
+        app._flush_active_widget = lambda: False
+        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=AssertionError("No modal expected")):
             self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
-        self.assertEqual(len(doc.boxes), 2)
-        self.assertTrue(any("aborted" in e for e in events))
+        self.assertEqual(len(doc.boxes), 3)
 
     def test_07_wcag_palette_imports_version_ci_governance_and_legacy_assets(self) -> None:
         # 1. WCAG >= 4.5 contrast in both Light and canonical Dark ("Misora Classic (Dark)") presets
@@ -493,11 +557,11 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
 
         # 6. Shipped authorization and outstanding live-client gate have separate owners.
         milestone = next(line for line in _read("docs/project/MILESTONES.md").splitlines()
-                         if line.startswith("| PA-04 ("))
-        for marker in ("PROJECT-LEAD-GO", "Issue #38 comment 7556953059", "T-09", "PR #39"):
+                         if line.startswith("| PA-04 |"))
+        for marker in ("PROJECT-LEAD-GO", "Issue #38 comment 7556953059", "T-09", "PR #39", "WISH-08", "WISH-01", "WISH-07"):
             self.assertIn(marker, milestone)
         qa = _read("docs/project/MANUAL_QA.md")
-        self.assertIn("PA-04 (`EXPERIMENTAL`) — Live Game Client", qa)
+        self.assertIn("PA-04 — Live Game Client: SIGNED OFF", qa)
 
         # 7. DEC-04: zero legacy PNGs modified
         if (REPO_ROOT / ".git").exists():

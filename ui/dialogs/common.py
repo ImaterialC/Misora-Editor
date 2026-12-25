@@ -722,7 +722,7 @@ class AutoWordWrapDialog(tk.Toplevel):
         self.applied_stats: Optional[Dict[str, int]] = None
 
         self.title(f"Auto Word Wrap ({DIALOGUE_MAX_DIGITS}d x {DIALOGUE_MAX_LINES})")
-        self.geometry("460x290")
+        self.geometry("490x400")
         self.resizable(False, False)
         self.transient(parent)
         self.grab_set()
@@ -735,25 +735,43 @@ class AutoWordWrapDialog(tk.Toplevel):
         total_boxes = len(doc.boxes) if doc and doc.boxes else 0
         sel_count = len([i for i in getattr(self.app, "_selected_boxes", set()) if 0 <= i < total_boxes])
         is_box0 = bool(getattr(self.app, "is_box0_active", False))
+        supports_structural = bool(getattr(doc, "supports_structural_edits", True)) if doc is not None else False
 
         default_scope = "selected" if sel_count > 0 else ("all" if is_box0 else "current")
         self.var_scope = tk.StringVar(master=self, value=default_scope)
         self.var_preserve_breaks = tk.BooleanVar(master=self, value=True)
+        self.var_tier2_tolerance = tk.BooleanVar(
+            master=self,
+            value=bool(getattr(parent, "_ww_allow_tier2_tolerance", False)),
+        )
+        self.var_auto_insert_boxes = tk.BooleanVar(
+            master=self,
+            value=bool(getattr(parent, "_ww_auto_insert_boxes", False)) if supports_structural else False,
+        )
 
-        self._build_ui(t, sel_count, is_box0, total_boxes)
+        self._build_ui(t, sel_count, is_box0, total_boxes, supports_structural)
 
         self.update_idletasks()
         try:
-            px = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
-            py = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 2
-            self.geometry(f"+{max(0, px)}+{max(0, py)}")
+            dlg_w = max(490, self.winfo_reqwidth() + 12)
+            dlg_h = max(395, self.winfo_reqheight() + 8)
+            px = parent.winfo_rootx() + (parent.winfo_width() - dlg_w) // 2
+            py = parent.winfo_rooty() + (parent.winfo_height() - dlg_h) // 2
+            self.geometry(f"{dlg_w}x{dlg_h}+{max(0, px)}+{max(0, py)}")
         except Exception:
             pass
 
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bind("<Escape>", lambda _e=None: self._on_close())
 
-    def _build_ui(self, t: dict, sel_count: int, is_box0: bool, total_boxes: int) -> None:
+    def _build_ui(
+        self,
+        t: dict,
+        sel_count: int,
+        is_box0: bool,
+        total_boxes: int,
+        supports_structural: bool = True,
+    ) -> None:
         fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
         container = tk.Frame(self, bg=t["bg_panel"], padx=16, pady=12)
         container.pack(fill="both", expand=True)
@@ -842,6 +860,56 @@ class AutoWordWrapDialog(tk.Toplevel):
             style="Panel.TRadiobutton",
         ).pack(anchor="w", pady=1)
 
+        smart_box = tk.LabelFrame(
+            container,
+            text="Smart Options",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            pady=6,
+        )
+        smart_box.pack(fill="x", pady=(0, 10))
+
+        ttk.Checkbutton(
+            smart_box,
+            text="Allow Tier-2 tolerance (55–59d, ≤3 lines)",
+            variable=self.var_tier2_tolerance,
+            style="Panel.TCheckbutton",
+        ).pack(anchor="w", pady=1)
+        tk.Label(
+            smart_box,
+            text="Leave lines up to 59d (≤3L) unwrapped; wrap ≥60d or ≥4L strictly to 54d.",
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            wraplength=440,
+            justify="left",
+        ).pack(anchor="w", padx=(20, 0), pady=(0, 4))
+
+        chk_auto_ins = ttk.Checkbutton(
+            smart_box,
+            text="Auto-insert continuation box when >3 lines",
+            variable=self.var_auto_insert_boxes,
+            style="Panel.TCheckbutton",
+            state="normal" if supports_structural else "disabled",
+        )
+        chk_auto_ins.pack(anchor="w", pady=1)
+        auto_ins_hint = (
+            "Spill >3 lines into new continuation box(es) (single-seg boxes; 1-step Undo)."
+            if supports_structural
+            else "Unavailable for non-structural bundles (e.g. LipSyncOthers)."
+        )
+        tk.Label(
+            smart_box,
+            text=auto_ins_hint,
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            wraplength=440,
+            justify="left",
+        ).pack(anchor="w", padx=(20, 0), pady=(0, 1))
+
         btn_row = tk.Frame(container, bg=t["bg_panel"])
         btn_row.pack(fill="x", side="bottom")
 
@@ -851,9 +919,15 @@ class AutoWordWrapDialog(tk.Toplevel):
     def _on_apply(self) -> None:
         scope = self.var_scope.get()
         reflow = not bool(self.var_preserve_breaks.get())
+        allow_tol = bool(self.var_tier2_tolerance.get())
+        auto_ins = bool(self.var_auto_insert_boxes.get())
+        self.app._ww_allow_tier2_tolerance = allow_tol
+        self.app._ww_auto_insert_boxes = auto_ins
         self.applied_stats = self.app.apply_auto_word_wrap(
             scope=scope,
             reflow_existing_breaks=reflow,
+            allow_tier2_tolerance=allow_tol,
+            auto_insert_boxes=auto_ins,
         )
         self._on_close()
 

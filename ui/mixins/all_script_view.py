@@ -5,6 +5,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.continuation_box import is_artificial_box
 from core.ngui_tags import NGUI_TAG_RE
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.pa01_layout import (
@@ -1012,6 +1013,7 @@ class AllScriptViewMixin:
         box0.txt_summary.delete("1.0", tk.END)
         box0.txt_summary.insert("1.0", meta.get("summary", ""))
         box0.txt_summary.tag_remove("line_overflow", "1.0", tk.END)
+        box0.txt_summary.tag_remove("line_overflow_tier2", "1.0", tk.END)
         box0.txt_summary.tag_remove("gutter_overflow", "1.0", tk.END)
         box0.txt_summary.config(state="disabled")
         dual = getattr(self, "_dual_view_controller", None)
@@ -1113,8 +1115,9 @@ class AllScriptViewMixin:
             sp_font = (d_fam, max(9, d_sz - 1), "bold") if box.speaker else (d_fam, max(8, d_sz - 2), "italic")
         card.lbl_speaker.config(text=sp_label, font=sp_font)
         card.lbl_voice.config(font=("Segoe UI", max(7, d_sz - 3)))
+        is_inserted = is_artificial_box(self.current_doc, box_idx)
         card.lbl_segs.config(
-            text=f"[{len(box.segs)} segs]" if len(box.segs) > 1 else "",
+            text="[Inserted]" if is_inserted else (f"[{len(box.segs)} segs]" if len(box.segs) > 1 else ""),
             font=("Segoe UI", max(7, d_sz - 3), "bold"),
         )
         set_tooltip_text(
@@ -1164,6 +1167,7 @@ class AllScriptViewMixin:
         body_text = box.clean_text
         txt.insert("1.0", body_text)
         txt.tag_remove("line_overflow", "1.0", tk.END)
+        txt.tag_remove("line_overflow_tier2", "1.0", tk.END)
         txt.tag_remove("gutter_overflow", "1.0", tk.END)
         txt.tag_remove("search_hit", "1.0", tk.END)
         for m in _legacy_ngui_tag_re.finditer(body_text):

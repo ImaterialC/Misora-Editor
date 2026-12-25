@@ -69,7 +69,12 @@ class _T04OverflowTestBase(unittest.TestCase):
         return tuple(str(idx) for idx in widget.tag_ranges(tag_name))
 
     def _expected_ov_fg(self) -> str:
-        return "#c9184a" if self.app._is_light_theme() else "#ff5c7c"
+        from core.ruler_tiers import get_tier_palette
+        return get_tier_palette(self.app._is_light_theme())[2]["fg"]
+
+    def _expected_tier_fg(self, tier: int) -> str:
+        from core.ruler_tiers import get_tier_palette
+        return get_tier_palette(self.app._is_light_theme())[tier]["fg"]
 
 
 class TestT04DefectProbes(_T04OverflowTestBase):
@@ -82,8 +87,8 @@ class TestT04DefectProbes(_T04OverflowTestBase):
         ])
         ranges = self._tag_ranges(self.app.txt_dialogue, "line_overflow")
         self.assertEqual(ranges, ("4.0", "4.6"))
-        self.assertIn("4/3L", str(self.app.lbl_char_overflow.cget("text")))
-        self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_ov_fg())
+        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "5/66d · 4/3L · T3")
+        self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_tier_fg(3))
 
     def test_probe_2_line5_gets_line_overflow_tag_in_dialogue(self) -> None:
         """Probe 2: 5-line short text gets line_overflow highlight on both line 4 and line 5."""
@@ -92,8 +97,8 @@ class TestT04DefectProbes(_T04OverflowTestBase):
         ])
         ranges = self._tag_ranges(self.app.txt_dialogue, "line_overflow")
         self.assertEqual(ranges, ("4.0", "4.6", "5.0", "5.6"))
-        self.assertIn("5/3L", str(self.app.lbl_char_overflow.cget("text")))
-        self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_ov_fg())
+        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "5/75+d · 5/3L · T5")
+        self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_tier_fg(5))
 
     def test_probe_3_boundary_54d_numerator_shows_gt_prefix(self) -> None:
         """Probe 3: Sub-digit overflow (541px -> round 54) shows '>54/54d' RED; 546px -> '55/54d' RED."""
@@ -118,12 +123,12 @@ class TestT04DefectProbes(_T04OverflowTestBase):
         }
         with mock.patch.object(self.app, "_measure_dialogue_metrics", return_value=sub_digit_metrics):
             self.app._update_char_overflow_indicator("x" * 54)
-        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), ">54/54d · 1/3L")
+        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), ">54/59d · 1/3L · T2")
         self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_ov_fg())
 
         with mock.patch.object(self.app, "_measure_dialogue_metrics", return_value=normal_55_metrics):
             self.app._update_char_overflow_indicator("x" * 55)
-        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "55/54d · 1/3L")
+        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "55/59d · 1/3L · T2")
         self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_ov_fg())
 
     def test_probe_4_line4_with_width_overflow_highlights_full_line(self) -> None:
