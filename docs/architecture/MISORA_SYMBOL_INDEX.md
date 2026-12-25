@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `95b6e5cac91bcb224147b4e7682fd438296bfcb3`
+- Indexed Source Revision: `e6c6a5a5fbc14dfb3c83f35ca694fa1d48c98114`
 - Indexed Python files: 80
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -35,7 +35,7 @@
 | `core/script_codec.py` | `3c9edb299f1662f4d0de3a36ece4107751ef0134f67d987e7ead9e803ac9268d` | 14 |
 | `core/search_engine.py` | `edbe2ca09d8c34826277886c4a44fe90e1022c6b4a1d2dacd266c3fe27461274` | 11 |
 | `core/security.py` | `7b6f7f7b6a0315104797b9e437679cb790265c940e87e4c7d9fafcac93e4e670` | 4 |
-| `core/setup_wizard.py` | `656723485b2c8fbb52ab84e5aed73d5012f58941f8e88a9b6faf72f2bb7ea8c7` | 13 |
+| `core/setup_wizard.py` | `6df69bf61e658177f4a8635bd2227ace0c5b0f44673e62b7a366d25798421313` | 14 |
 | `core/story_apply.py` | `89895eaf0b05b01990c1d19f36850823ab898ed8ae03237793937d96ec1e04c9` | 7 |
 | `core/story_ast.py` | `e1058c7b83cb454131b21168d82acf99e6c32fef5b11a4a0ac9f3ea20c25d729` | 44 |
 | `core/story_bundle.py` | `35fbc337f73793556d181b6b9fe39ac0304cc2157294dd2804cd70210d8e992b` | 4 |
@@ -382,12 +382,13 @@
 | Other / unclassified | `core/setup_wizard.py` | 64 | function | `should_run_first_run_wizard` | `raw_config: Optional[Mapping[str, Any]], *, config_existed: bool` |
 | Other / unclassified | `core/setup_wizard.py` | 90 | function | `_format_path_error` | `err: str, label: str` |
 | Other / unclassified | `core/setup_wizard.py` | 94 | function | `_safe_is_dir` | `path: Path` |
-| Other / unclassified | `core/setup_wizard.py` | 101 | function | `_has_cdn_hints` | `path: Path` |
-| Other / unclassified | `core/setup_wizard.py` | 118 | function | `validate_game_folder` | `raw: Optional[Union[str, Path]]` |
-| Other / unclassified | `core/setup_wizard.py` | 158 | function | `validate_cdn_folder` | `raw: Optional[Union[str, Path]]` |
-| Other / unclassified | `core/setup_wizard.py` | 193 | function | `validate_glossary_v4_folder` | `raw: Optional[Union[str, Path]]` |
-| Other / unclassified | `core/setup_wizard.py` | 218 | function | `_discover_glossary_v4_dir` | `repo_root: Path` |
-| Other / unclassified | `core/setup_wizard.py` | 250 | function | `discover_initial_paths` | `repo_root: Path, raw_config: Optional[Mapping[str, Any]]=None` |
+| Other / unclassified | `core/setup_wizard.py` | 101 | function | `_safe_is_file` | `path: Path` |
+| Other / unclassified | `core/setup_wizard.py` | 108 | function | `_has_cdn_hints` | `path: Path` |
+| Other / unclassified | `core/setup_wizard.py` | 125 | function | `validate_game_folder` | `raw: Optional[Union[str, Path]]` |
+| Other / unclassified | `core/setup_wizard.py` | 165 | function | `validate_cdn_folder` | `raw: Optional[Union[str, Path]]` |
+| Other / unclassified | `core/setup_wizard.py` | 200 | function | `validate_glossary_v4_folder` | `raw: Optional[Union[str, Path]]` |
+| Other / unclassified | `core/setup_wizard.py` | 225 | function | `_discover_glossary_v4_dir` | `repo_root: Path` |
+| Other / unclassified | `core/setup_wizard.py` | 260 | function | `discover_initial_paths` | `repo_root: Path, raw_config: Optional[Mapping[str, Any]]=None` |
 | Other / unclassified | `core/story_apply.py` | 20 | function | `wrapper` | `enabled` |
 | Other / unclassified | `core/story_apply.py` | 41 | function | `inject` | `doc, addresses, restored, wrap` |
 | Other / unclassified | `core/story_apply.py` | 57 | function | `patch_rows` | `loaded, family, addresses, restored` |
