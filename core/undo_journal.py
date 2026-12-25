@@ -184,6 +184,7 @@ class MasterUndoJournal:
         self._batch: Optional[UndoOperation] = None
         self._batch_depth: int = 0
         self._batch_file: str = ""
+        self._batch_checkpoints: List[int] = []
 
     def _get_key(self, file_path: Optional[Any] = None) -> str:
         """Resolve normalized key for file_path or active/fallback file."""
@@ -214,16 +215,42 @@ class MasterUndoJournal:
     # ------------------------------------------------------------------
     def begin_batch(self, label: str, file_path: Optional[Any] = None) -> None:
         with self._lock:
+            norm_fp = _norm_path(file_path) if file_path is not None else ""
             if self._batch_depth == 0:
                 self._batch = UndoOperation(label=label, timestamp=time.monotonic())
-                self._batch_file = _norm_path(file_path) if file_path is not None else self._active_file
+                self._batch_file = norm_fp if file_path is not None else self._active_file
+                self._batch_checkpoints = [0]
+            else:
+                if norm_fp and self._batch_file and norm_fp != self._batch_file:
+                    raise ValueError(
+                        f"Cannot nest batch for '{norm_fp}' inside active batch for '{self._batch_file}'."
+                    )
+                if not self._batch_file and norm_fp:
+                    self._batch_file = norm_fp
+                self._batch_checkpoints.append(len(self._batch.deltas) if self._batch is not None else 0)
             self._batch_depth += 1
+
+    def discard_batch(self) -> None:
+        """Discard deltas recorded at the current batch nesting level (AUD-06)."""
+        with self._lock:
+            if self._batch_depth <= 0:
+                return
+            self._batch_depth -= 1
+            cp = self._batch_checkpoints.pop() if self._batch_checkpoints else 0
+            if self._batch is not None:
+                del self._batch.deltas[cp:]
+            if self._batch_depth == 0:
+                self._batch = None
+                self._batch_file = ""
+                self._batch_checkpoints.clear()
 
     def end_batch(self) -> None:
         with self._lock:
             if self._batch_depth <= 0:
                 return
             self._batch_depth -= 1
+            if self._batch_checkpoints:
+                self._batch_checkpoints.pop()
             if self._batch_depth == 0 and self._batch is not None:
                 if self._batch.deltas:
                     target_file = self._batch_file
@@ -238,14 +265,18 @@ class MasterUndoJournal:
                     self._push_to_state(self._get_state(target_file), self._batch, target_file)
                 self._batch = None
                 self._batch_file = ""
+                self._batch_checkpoints.clear()
 
     @contextmanager
     def batch(self, label: str, file_path: Optional[Any] = None) -> Generator[MasterUndoJournal, None, None]:
-        """Exception-safe batch context manager: guarantees end_batch() in finally."""
+        """Exception-safe batch context manager: discards partial deltas on exception, commits on clean exit."""
         self.begin_batch(label, file_path=file_path)
         try:
             yield self
-        finally:
+        except BaseException:
+            self.discard_batch()
+            raise
+        else:
             self.end_batch()
 
     # ------------------------------------------------------------------
@@ -255,13 +286,17 @@ class MasterUndoJournal:
         """Record one delta. If inside a batch, appends to batch; otherwise creates/coalesces."""
         with self._lock:
             if self._batch is not None:
+                delta_fp = _norm_path(getattr(delta, "file_path", ""))
+                if not isinstance(delta, BulkFileDelta):
+                    if delta_fp and self._batch_file and delta_fp != self._batch_file:
+                        raise ValueError(
+                            f"Cannot mix file '{delta_fp}' inside single-file undo batch for '{self._batch_file}'."
+                        )
+                    if not self._batch_file and delta_fp:
+                        self._batch_file = delta_fp
                 self._batch.deltas.append(delta)
                 if label and not self._batch.label:
                     self._batch.label = label
-                if not self._batch_file:
-                    fp = getattr(delta, "file_path", "")
-                    if fp:
-                        self._batch_file = _norm_path(fp)
                 return
 
             delta_fp = getattr(delta, "file_path", "")
@@ -415,6 +450,7 @@ class MasterUndoJournal:
                 self._batch = None
                 self._batch_depth = 0
                 self._batch_file = ""
+                self._batch_checkpoints.clear()
 
     @property
     def undo_depth(self) -> int:

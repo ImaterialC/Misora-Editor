@@ -260,22 +260,50 @@ def load_bundle_story_with_fingerprint(
         raise BundleIOError(f"Failed to open Unity3D bundle '{path.name}': {e}") from e
 
     try:
-        target_obj = None
-        target_name = ""
+        seen_text_assets = 0
+        read_errors: List[str] = []
+        tier1: List[Tuple[Any, str]] = []
+        tier2: List[Tuple[Any, str]] = []
+        tier3: List[Tuple[Any, str]] = []
 
         for obj in env.objects:
-            if obj.type.name == "TextAsset":
-                try:
-                    data = obj.read()
-                    nm = getattr(data, "m_Name", "") or ""
-                    if nm.startswith("storydata") or "story" in nm.lower() or not target_obj:
-                        target_obj = obj
-                        target_name = nm
-                except Exception:
-                    pass
+            obj_type = getattr(obj, "type", None)
+            if getattr(obj_type, "name", None) != "TextAsset":
+                continue
+            seen_text_assets += 1
+            try:
+                data = obj.read()
+                nm = getattr(data, "m_Name", "") or ""
+            except Exception as read_exc:
+                read_errors.append(f"path_id={getattr(obj, 'path_id', '?')}: {read_exc}")
+                continue
+            if nm.startswith("storydata"):
+                tier1.append((obj, nm))
+            elif "story" in nm.lower():
+                tier2.append((obj, nm))
+            else:
+                tier3.append((obj, nm))
 
-        if not target_obj:
+        if seen_text_assets == 0:
             raise NoTextAssetBundleError(f"No TextAsset found inside bundle '{path.name}'.")
+
+        candidates = tier1 or tier2 or tier3
+        if not candidates:
+            raise BundleIOError(
+                f"Failed to read TextAsset(s) inside bundle '{path.name}': {'; '.join(read_errors)}"
+            )
+        if read_errors and not (tier1 or tier2):
+            raise BundleIOError(
+                f"Bundle '{path.name}' has unreadable TextAsset(s) and no unambiguous story asset: "
+                f"{'; '.join(read_errors)}"
+            )
+        if len(candidates) > 1:
+            names = ", ".join(repr(nm) for _o, nm in candidates)
+            raise BundleIOError(
+                f"Bundle '{path.name}' contains {len(candidates)} ambiguous story TextAssets: [{names}]."
+            )
+
+        target_obj, target_name = candidates[0]
 
         raw_bytes = extract_raw_story_bytes(target_obj)
         try:
@@ -421,101 +449,96 @@ def save_bundle_story(
 
         new_data = doc.to_binary()
         d = text_asset_obj.read()
-        attr, cur_val = _script_attr_of(d)
+        attr, orig_val = _script_attr_of(d)
 
-        modes = ["str", "bytes"] if isinstance(cur_val, str) else ["bytes", "str"]
+        modes = ["str", "bytes"] if isinstance(orig_val, str) else ["bytes", "str"]
         success = False
         last_err = ""
+        wrote_in_memory = False
 
-        for mode in modes:
-            try:
-                val_to_set = new_data.decode("utf-8", "surrogateescape") if mode == "str" else new_data
-                setattr(d, attr, val_to_set)
-                d.save()
-
-                saved_bytes = env.file.save(packer="original")
-                tmp_path.write_bytes(saved_bytes)
-
-                # Reopen tmp bytes and verify exact target asset & object count
-                check_tmp_bytes = tmp_path.read_bytes()
-                env_check = get_unitypy().load(check_tmp_bytes)
+        try:
+            for mode in modes:
                 try:
-                    target_in_check = None
+                    val_to_set = new_data.decode("utf-8", "surrogateescape") if mode == "str" else new_data
+                    setattr(d, attr, val_to_set)
+                    d.save()
+                    wrote_in_memory = True
 
-                    for o in env_check.objects:
-                        if o.type.name == "TextAsset":
-                            if target_path_id is not None and getattr(o, "path_id", None) == target_path_id:
-                                target_in_check = o
-                                break
-                            elif getattr(o.read(), "m_Name", "") == target_name:
-                                target_in_check = o
-                                break
+                    saved_bytes = env.file.save(packer="original")
+                    tmp_path.write_bytes(saved_bytes)
 
-                    if not target_in_check:
-                        raise BundleIOError("Verification failed: Target TextAsset not found in repacked bundle.")
+                    # Reopen tmp bytes and verify exact target asset & object count
+                    check_tmp_bytes = tmp_path.read_bytes()
+                    env_check = get_unitypy().load(check_tmp_bytes)
+                    try:
+                        target_in_check = None
 
-                    check_bytes = extract_raw_story_bytes(target_in_check)
-                    if check_bytes != new_data:
-                        raise BundleIOError("Verification failed: Repacked bytes do not match expected binary output.")
+                        for o in env_check.objects:
+                            if o.type.name == "TextAsset":
+                                if target_path_id is not None and getattr(o, "path_id", None) == target_path_id:
+                                    target_in_check = o
+                                    break
+                                elif getattr(o.read(), "m_Name", "") == target_name:
+                                    target_in_check = o
+                                    break
 
-                    if len(list(env_check.objects)) != source_obj_count:
-                        raise BundleIOError(
-                            f"Verification failed: Object count mismatch ({len(list(env_check.objects))} != {source_obj_count})."
-                        )
+                        if not target_in_check:
+                            raise BundleIOError("Verification failed: Target TextAsset not found in repacked bundle.")
 
-                    # Verify all non-target objects are preserved identically without modifications or drops
-                    seen_non_target_keys = set()
-                    for o in env_check.objects:
-                        pid = getattr(o, "path_id", None)
-                        if pid is not None and pid != target_path_id:
-                            key = _obj_key(o)
-                            if key not in non_target_hashes:
-                                raise BundleIOError(f"Verification failed: Unexpected non-target object {key} in repacked bundle.")
-                            h = hashlib.sha256(_get_raw_bytes(o)).hexdigest()
-                            if h != non_target_hashes[key]:
-                                raise BundleIOError(f"Verification failed: Non-target object {key} raw data modified during save.")
-                            seen_non_target_keys.add(key)
+                        check_bytes = extract_raw_story_bytes(target_in_check)
+                        if check_bytes != new_data:
+                            raise BundleIOError("Verification failed: Repacked bytes do not match expected binary output.")
 
-                    missing_keys = set(non_target_hashes.keys()) - seen_non_target_keys
-                    if missing_keys:
-                        raise BundleIOError(f"Verification failed: Non-target objects missing in repacked bundle: {missing_keys}")
+                        if len(list(env_check.objects)) != source_obj_count:
+                            raise BundleIOError(
+                                f"Verification failed: Object count mismatch ({len(list(env_check.objects))} != {source_obj_count})."
+                            )
 
-                    success = True
-                    break
-                finally:
-                    dispose_unity_env(env_check)
-            except Exception as ex:
-                last_err = str(ex)
+                        # Verify all non-target objects are preserved identically without modifications or drops
+                        seen_non_target_keys = set()
+                        for o in env_check.objects:
+                            pid = getattr(o, "path_id", None)
+                            if pid is not None and pid != target_path_id:
+                                key = _obj_key(o)
+                                if key not in non_target_hashes:
+                                    raise BundleIOError(f"Verification failed: Unexpected non-target object {key} in repacked bundle.")
+                                h = hashlib.sha256(_get_raw_bytes(o)).hexdigest()
+                                if h != non_target_hashes[key]:
+                                    raise BundleIOError(f"Verification failed: Non-target object {key} raw data modified during save.")
+                                seen_non_target_keys.add(key)
 
-        if not success:
-            raise BundleIOError(f"Bundle write verification failed for '{out_path.name}': {last_err}")
+                        missing_keys = set(non_target_hashes.keys()) - seen_non_target_keys
+                        if missing_keys:
+                            raise BundleIOError(f"Verification failed: Non-target objects missing in repacked bundle: {missing_keys}")
 
-        # Verification succeeded! Perform backup if requested
-        if backup_dir is not None and out_path.is_file():
-            backup_dir = Path(backup_dir)
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            bak_path = backup_dir / f"{out_path.stem}.bak_{ts}{out_path.suffix}"
-            shutil.copy2(out_path, bak_path)
+                        success = True
+                        break
+                    finally:
+                        dispose_unity_env(env_check)
+                except Exception as ex:
+                    last_err = str(ex)
 
-        # Atomic replace with fingerprint check and bounded retry for Windows sharing violations
-        for attempt in range(5):
-            try:
-                if source_fingerprint and out_path.is_file():
-                    current_stat = out_path.stat()
-                    current_fingerprint = (current_stat.st_mtime_ns, current_stat.st_size)
-                    if current_fingerprint != source_fingerprint:
-                        raise BundleIOError(
-                            f"Source file '{out_path.name}' was modified concurrently on disk during save."
-                        )
-                os.replace(tmp_path, out_path)
-                break
-            except (PermissionError, OSError) as e:
-                if attempt == 4:
-                    raise BundleIOError(
-                        f"Failed to replace bundle '{out_path.name}' after 5 attempts (Windows sharing violation): {e}"
-                    )
-                time.sleep(0.05 * (2 ** attempt))
+            if not success:
+                raise BundleIOError(f"Bundle write verification failed for '{out_path.name}': {last_err}")
+
+            # Verification succeeded! Perform backup if requested
+            if backup_dir is not None and out_path.is_file():
+                backup_dir = Path(backup_dir)
+                backup_dir.mkdir(parents=True, exist_ok=True)
+                ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+                bak_path = backup_dir / f"{out_path.stem}.bak_{ts}{out_path.suffix}"
+                shutil.copy2(out_path, bak_path)
+
+            # Atomic replace with fingerprint check and bounded retry for Windows sharing violations
+            replace_file_with_retry(tmp_path, out_path, source_fingerprint)
+        except Exception:
+            if wrote_in_memory:
+                try:
+                    setattr(d, attr, orig_val)
+                    d.save()
+                except Exception:
+                    pass
+            raise
 
         return out_path.stat().st_size
 

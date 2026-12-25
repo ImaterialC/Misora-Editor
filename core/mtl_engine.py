@@ -15,6 +15,7 @@ import re
 import ssl
 import sys
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -43,6 +44,68 @@ MTL_ENGINES = [
 ]
 
 _MARKER_COLLISION_RE = re.compile(r"__\s*[Mm]_\s*\d+\s*__")
+_STDLIB_URLOPEN = urllib.request.urlopen
+_SENSITIVE_REDIRECT_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
+
+
+def _url_origin(url: str) -> Tuple[str, str, int]:
+    """Return normalized (scheme, host, port) tuple for redirect origin comparison."""
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    port = parsed.port
+    if port is None:
+        port = 443 if scheme == "https" else (80 if scheme == "http" else 0)
+    return scheme, host, port
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Block https->http downgrades, validate redirect targets, and strip auth cross-origin."""
+
+    def __init__(self, validator: Optional[Callable[[urllib.request.Request, str], None]] = None):
+        super().__init__()
+        self._validator = validator
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        orig_scheme, orig_host, orig_port = _url_origin(req.full_url)
+        new_scheme, new_host, new_port = _url_origin(newurl)
+        if orig_scheme == "https" and new_scheme != "https":
+            raise urllib.error.URLError(
+                f"Refusing insecure redirect downgrade from https:// to {new_scheme or '?'}://"
+            )
+        if new_scheme not in ("http", "https") or not new_host:
+            raise urllib.error.URLError("Refusing redirect to unsupported or malformed URL.")
+        if self._validator is not None:
+            try:
+                self._validator(req, newurl)
+            except ValueError as exc:
+                raise urllib.error.URLError(str(exc)) from exc
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        if (orig_scheme, orig_host, orig_port) != (new_scheme, new_host, new_port):
+            for hdr_dict in (new_req.headers, new_req.unredirected_hdrs):
+                for key in list(hdr_dict.keys()):
+                    if key.lower() in _SENSITIVE_REDIRECT_HEADERS:
+                        hdr_dict.pop(key, None)
+        return new_req
+
+
+def _open_url_safe(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+    ssl_ctx: ssl.SSLContext,
+    validator: Optional[Callable[[urllib.request.Request, str], None]] = None,
+):
+    """Open URL with redirect hardening while preserving legacy urllib.request.urlopen test patches."""
+    if urllib.request.urlopen is not _STDLIB_URLOPEN:
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx)
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=ssl_ctx),
+        _SafeRedirectHandler(validator=validator),
+    )
+    return opener.open(req, timeout=timeout)
 
 
 def _call_with_supported_kwargs(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
@@ -360,7 +423,16 @@ class MTLEngine:
                 )
             }
         )
-        with urllib.request.urlopen(req, timeout=cfg.timeout_sec, context=self._ssl_ctx) as resp:
+        def _validate_google_redirect(_req: urllib.request.Request, newurl: str) -> None:
+            if _url_origin(newurl)[0] != "https":
+                raise ValueError("Google Translate redirect must use https://")
+
+        with _open_url_safe(
+            req,
+            timeout=cfg.timeout_sec,
+            ssl_ctx=self._ssl_ctx,
+            validator=_validate_google_redirect,
+        ) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             if not data or not isinstance(data, list) or not data[0]:
                 raise ValueError("Empty response from Google Translate")
@@ -393,7 +465,16 @@ class MTLEngine:
                 "User-Agent": f"Misora-Story-Editor/{APP_VERSION}",
             }
         )
-        with urllib.request.urlopen(req, timeout=cfg.timeout_sec, context=self._ssl_ctx) as resp:
+        def _validate_deepl_redirect(_req: urllib.request.Request, newurl: str) -> None:
+            if _url_origin(newurl)[0] != "https":
+                raise ValueError("DeepL redirect must use https://")
+
+        with _open_url_safe(
+            req,
+            timeout=cfg.timeout_sec,
+            ssl_ctx=self._ssl_ctx,
+            validator=_validate_deepl_redirect,
+        ) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             translations = data.get("translations", [])
             if not translations:
@@ -437,7 +518,15 @@ class MTLEngine:
             headers["Authorization"] = f"Bearer {cfg.llm_api_key.strip()}"
 
         req = urllib.request.Request(endpoint, data=body, headers=headers)
-        with urllib.request.urlopen(req, timeout=cfg.timeout_sec, context=self._ssl_ctx) as resp:
+        def _validate_llm_redirect(_req: urllib.request.Request, newurl: str) -> None:
+            _validate_llm_endpoint_url(newurl, cfg.llm_api_key)
+
+        with _open_url_safe(
+            req,
+            timeout=cfg.timeout_sec,
+            ssl_ctx=self._ssl_ctx,
+            validator=_validate_llm_redirect,
+        ) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             choices = data.get("choices", [])
             if not choices:
@@ -458,7 +547,16 @@ class MTLEngine:
                 "User-Agent": f"Misora-Story-Editor/{APP_VERSION}",
             }
         )
-        with urllib.request.urlopen(req, timeout=cfg.timeout_sec, context=self._ssl_ctx) as resp:
+        def _validate_deepl_usage_redirect(_req: urllib.request.Request, newurl: str) -> None:
+            if _url_origin(newurl)[0] != "https":
+                raise ValueError("DeepL redirect must use https://")
+
+        with _open_url_safe(
+            req,
+            timeout=cfg.timeout_sec,
+            ssl_ctx=self._ssl_ctx,
+            validator=_validate_deepl_usage_redirect,
+        ) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             used = data.get("character_count", 0)
             limit = data.get("character_limit", 0)

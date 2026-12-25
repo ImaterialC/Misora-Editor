@@ -31,8 +31,24 @@ OUTER_FENCE_END_RE = re.compile(r"^\s*(?:```|~~~)\s*$")
 
 HEADER_PREFIX = "@@"
 ESCAPE_PREFIX = r"\@@"
-CSIF_BODY_ESCAPE_RE = re.compile(r"^\\*@@")
-CSIF_BODY_UNESCAPE_RE = re.compile(r"^\\+@@")
+CSIF_BODY_ESCAPE_RE = re.compile(r"^([ \t]*)(\\*@@)")
+CSIF_BODY_UNESCAPE_RE = re.compile(r"^([ \t]*)\\(\\*@@)")
+
+
+def _escape_csif_body_line(line: str) -> str:
+    """Escape a CSIF body line whose first non-horizontal-whitespace chars are \\*@@."""
+    m = CSIF_BODY_ESCAPE_RE.match(line)
+    if not m:
+        return line
+    return f"{m.group(1)}\\{m.group(2)}{line[m.end():]}"
+
+
+def _unescape_csif_body_line(line: str) -> str:
+    """Unescape a CSIF body line by stripping one leading \\ after horizontal whitespace."""
+    m = CSIF_BODY_UNESCAPE_RE.match(line)
+    if not m:
+        return line
+    return f"{m.group(1)}{m.group(2)}{line[m.end():]}"
 
 # CSIF header matching
 SPARSE_HEADER_RE = re.compile(r"^@@#(\d+)\|(.*)$")
@@ -227,10 +243,7 @@ def _parse_csif(lines: List[str], result: ParseResult) -> None:
                 inline_val = m_meta.group(2)
                 current_meta_key = key
                 if inline_val is not None:
-                    if CSIF_BODY_UNESCAPE_RE.match(inline_val):
-                        current_body_lines.append(inline_val[1:])
-                    else:
-                        current_body_lines.append(inline_val)
+                    current_body_lines.append(_unescape_csif_body_line(inline_val))
                 continue
 
             # It is a dialogue header
@@ -276,12 +289,8 @@ def _parse_csif(lines: List[str], result: ParseResult) -> None:
                     raw_header=header_line,
                 )
         else:
-            # Body line: check for escaped header \@@
-            if CSIF_BODY_UNESCAPE_RE.match(line):
-                unescaped = line[1:]  # Strip exactly ONE leading \
-                current_body_lines.append(unescaped)
-            else:
-                current_body_lines.append(line)
+            # Body line: unescape leading horizontal whitespace + \@@ symmetrically
+            current_body_lines.append(_unescape_csif_body_line(line))
 
     flush_current()
 
@@ -378,15 +387,15 @@ def serialize(
         if meta.get("title"):
             out_lines.append("@@!title")
             for l in meta["title"].splitlines():
-                out_lines.append(f"\\{l}" if CSIF_BODY_ESCAPE_RE.match(l) else l)
+                out_lines.append(_escape_csif_body_line(l))
         if meta.get("subtitle"):
             out_lines.append("@@!subtitle")
             for l in meta["subtitle"].splitlines():
-                out_lines.append(f"\\{l}" if CSIF_BODY_ESCAPE_RE.match(l) else l)
+                out_lines.append(_escape_csif_body_line(l))
         if meta.get("summary"):
             out_lines.append("@@!summary")
             for l in meta["summary"].splitlines():
-                out_lines.append(f"\\{l}" if CSIF_BODY_ESCAPE_RE.match(l) else l)
+                out_lines.append(_escape_csif_body_line(l))
 
     if scope == "metadata":
         return "\n".join(out_lines) + ("\n" if out_lines else "")
@@ -440,10 +449,7 @@ def serialize(
         if clean_text:
             body_lines = clean_text.split("\n")
             for bl in body_lines:
-                if CSIF_BODY_ESCAPE_RE.match(bl):
-                    out_lines.append(f"\\{bl}")
-                else:
-                    out_lines.append(bl)
+                out_lines.append(_escape_csif_body_line(bl))
         else:
             out_lines.append("")
 

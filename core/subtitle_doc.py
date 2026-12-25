@@ -388,6 +388,12 @@ class SubtitleDocument:
         row.start_time = st
         row.end_time = en
 
+    def restore_row_timing(self, index: int, start_time: float, end_time: float) -> None:
+        """Restore ``rows[index]`` timing fields during Undo/Redo without rejecting pre-existing negative CDN timings."""
+        row = self._check_index(index)
+        row.start_time = canonical_f32(start_time)
+        row.end_time = canonical_f32(end_time)
+
     def insert_row(
         self,
         index: int,

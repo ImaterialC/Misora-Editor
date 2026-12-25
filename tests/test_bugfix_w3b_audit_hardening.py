@@ -268,6 +268,107 @@ class TestBugfixW3BAuditHardening(unittest.TestCase):
             )
             self.assertEqual(fallback_app.current_file_path, saved[-1])
 
+    def test_07_aud02_tagmasker_preserves_literal_markers_across_engines(self) -> None:
+        """AUD-02: Literal __M_0__ in text is preserved untouched on all non-ATLAS engines while ATLAS stays fail-closed."""
+        from core.ngui_tags import TagMasker
+
+        src = "literal __M_0__ plus [b]bold[/b] and [url=http://x/__M_1__]link[/url]"
+        masked, tag_map = TagMasker.mask(src)
+        self.assertIn("literal __M_0__", masked)
+        self.assertNotIn("0", tag_map)
+        self.assertNotIn("1", tag_map)
+        self.assertEqual(TagMasker.unmask(masked, tag_map), src)
+
+        engine = MTLEngine()
+        for eng_name, method_name in (
+            ("Google", "_translate_google"),
+            ("DeepL", "_translate_deepl"),
+            ("LLM / OpenAI", "_translate_llm"),
+        ):
+            with self.subTest(engine=eng_name):
+                cfg = MTLConfig(active_engine=eng_name, protect_tags=True, use_xuat_cache=False)
+                with patch.object(engine, method_name, side_effect=lambda txt, _c: txt):
+                    out = engine.translate("literal __M_0__ plus [b]formatted[/b]", config=cfg)
+                self.assertEqual(out, "literal __M_0__ plus [b]formatted[/b]")
+
+    def test_08_aud17_safe_redirect_handler_blocks_downgrade_and_strips_cross_origin_auth(self) -> None:
+        """AUD-17: _SafeRedirectHandler blocks https->http downgrade and strips Authorization on cross-origin redirect."""
+        import urllib.error
+        import urllib.request
+        from core.mtl_engine import _SafeRedirectHandler, _validate_llm_endpoint_url
+
+        handler = _SafeRedirectHandler(validator=lambda _req, url: _validate_llm_endpoint_url(url, _SECRET))
+        orig_req = urllib.request.Request(
+            "https://api.example.com/v1/chat/completions",
+            headers={"Authorization": f"Bearer {_SECRET}", "X-Keep": "yes"},
+        )
+
+        # 1. https -> http downgrade is rejected
+        with self.assertRaises(urllib.error.URLError):
+            handler.redirect_request(orig_req, None, 302, "Found", {}, "http://api.example.com/v1/chat/completions")
+
+        # 2. Cross-origin https -> https strips Authorization, keeps safe header
+        redir_cross = handler.redirect_request(
+            orig_req, None, 302, "Found", {}, "https://other.example.net/v1/chat/completions"
+        )
+        self.assertIsNotNone(redir_cross)
+        self.assertIsNone(redir_cross.get_header("Authorization"))
+        self.assertEqual(redir_cross.get_header("X-keep"), "yes")
+
+        # 3. Same-origin https -> https preserves Authorization
+        redir_same = handler.redirect_request(
+            orig_req, None, 302, "Found", {}, "https://api.example.com:443/v2/chat/completions"
+        )
+        self.assertIsNotNone(redir_same)
+        self.assertEqual(redir_same.get_header("Authorization"), f"Bearer {_SECRET}")
+
+    def test_09_aud15_logger_close_drains_cleanly_and_reports_timeout_drops(self) -> None:
+        """AUD-15: MisoraLogger.close() drains within timeout and reports dropped count explicitly on forced timeout."""
+        import contextlib
+        import io
+        import threading
+        import time
+        from core.logger import MisoraLogger
+
+        with tempfile.TemporaryDirectory(prefix="misora_aud15_") as td:
+            # 1. Clean drain within timeout -> returns True, dropped_on_close_count == 0
+            log_ok = MisoraLogger(Path(td) / "ok.log")
+            log_ok.configure(log_to_file=True)
+            wrote = []
+
+            def medium_write(entry):
+                time.sleep(0.03)
+                wrote.append(entry.message)
+
+            log_ok._write_entry_to_file = medium_write  # type: ignore
+            with contextlib.redirect_stdout(io.StringIO()):
+                for i in range(4):
+                    log_ok.info("File I/O", f"ok-{i}")
+                drained = log_ok.close(timeout=1.5)
+            self.assertTrue(drained)
+            self.assertEqual(log_ok.dropped_on_close_count, 0)
+            self.assertEqual(wrote, ["ok-0", "ok-1", "ok-2", "ok-3"])
+
+            # 2. Forced timeout -> returns False and counts abandoned entries instead of silent loss
+            log_to = MisoraLogger(Path(td) / "timeout.log")
+            log_to.configure(log_to_file=True)
+            entered = threading.Event()
+            release = threading.Event()
+
+            def blocked_write(entry):
+                entered.set()
+                release.wait(timeout=0.3)
+
+            log_to._write_entry_to_file = blocked_write  # type: ignore
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                for i in range(5):
+                    log_to.info("File I/O", f"drop-{i}")
+                entered.wait(timeout=1.0)
+                drained_to = log_to.close(timeout=0.05)
+                release.set()
+            self.assertFalse(drained_to)
+            self.assertGreater(log_to.dropped_on_close_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -104,8 +104,8 @@ class SubtitleSession:
                 return False
             draft = self.stage()
             draft.set_row_text(i, delta.old_text if reverse else delta.new_text)
-            draft.set_row_timing(i, delta.old_start_time if reverse else delta.new_start_time,
-                                 delta.old_end_time if reverse else delta.new_end_time)
+            draft.restore_row_timing(i, delta.old_start_time if reverse else delta.new_start_time,
+                                     delta.old_end_time if reverse else delta.new_end_time)
             self.doc.replace_rows(draft.rows)
             self.index = i
         self.filter, self.query = "All", ""

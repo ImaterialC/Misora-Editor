@@ -188,6 +188,37 @@ class TestScriptCodec(unittest.TestCase):
         with self.assertRaises(IndexError):
             apply_to_document(self.doc, res)
 
+    def test_aud01_indented_at_body_escape_roundtrip_symmetry(self):
+        """AUD-01: Indented @@ / \\@@ lines in body and metadata round-trip losslessly."""
+        doc = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["  @@!NotMetaTitle"]),
+            Record(cmd_id=1, cmd_name="log", args=["Line A\n  @@InjectedSummary\n\t\\@@AlreadyEscaped"]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Intro\n  @@Injected\n\t@@Speaker\n  \\@@Escaped"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Second box"]),
+        ])
+        csif = serialize(doc, include_metadata=True)
+        self.assertIn("  \\@@Injected\n", csif)
+        self.assertIn("\t\\@@Speaker\n", csif)
+        self.assertIn("  \\\\@@Escaped\n", csif)
+        self.assertIn("  \\@@!NotMetaTitle\n", csif)
+
+        parsed = parse(csif)
+        self.assertEqual(parsed.metadata.title, "  @@!NotMetaTitle")
+        self.assertEqual(parsed.metadata.summary, "Line A\n  @@InjectedSummary\n\t\\@@AlreadyEscaped")
+        self.assertEqual(len(parsed.blocks), 2)
+        self.assertEqual(parsed.blocks[0].speaker, "Kokkoro")
+        self.assertEqual(parsed.blocks[0].text, "Intro\n  @@Injected\n\t@@Speaker\n  \\@@Escaped")
+        self.assertEqual(parsed.blocks[1].speaker, "Pecorine")
+        self.assertEqual(parsed.blocks[1].text, "Second box")
+
+        # Sparse round-trip preserves indented @@ lines verbatim as well
+        csif_sparse = serialize(doc, box_indices=[0, 1], include_metadata=False, explicit_sparse=True)
+        parsed_sparse = parse(csif_sparse)
+        self.assertTrue(parsed_sparse.is_sparse)
+        self.assertEqual(len(parsed_sparse.blocks), 2)
+        self.assertEqual(parsed_sparse.blocks[0].text, "Intro\n  @@Injected\n\t@@Speaker\n  \\@@Escaped")
+
 
 if __name__ == "__main__":
     unittest.main()

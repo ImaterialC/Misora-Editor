@@ -201,6 +201,35 @@ class TestSearchEngineSubtitleFallback(unittest.TestCase):
         self.assertEqual(hits, [])
         self.assertEqual(errors, [])
 
+    def test_aud19d_subtitle_session_undo_preserves_negative_cdn_timing(self) -> None:
+        """AUD-19d: Undoing text or timing edits on pre-existing negative-timing CDN cues never raises ValueError."""
+        from core.subtitle_session import SubtitleSession
+        from core.undo_journal import MasterUndoJournal
+
+        doc = sd.SubtitleDocument.from_typetree(_make_tree([(-1.25, 2.5, "Original JP")]))
+        session = SubtitleSession(doc)
+        journal = MasterUndoJournal()
+        journal.set_active_file("movie.unity3d")
+
+        # 1. Text-only edit -> undo -> redo on negative-start cue
+        draft = session.stage_cue()
+        draft.set_row_text(0, "Translated EN")
+        self.assertTrue(session.commit(journal, "movie.unity3d", draft, 0, "Edit cue", source="keyboard"))
+        op = journal.pop_undo("movie.unity3d")
+        self.assertIsNotNone(op)
+        self.assertTrue(session.replay(op.deltas[0], reverse=True))
+        self.assertEqual(doc.rows[0].text, "Original JP")
+        self.assertEqual(sd.f32_bytes(doc.rows[0].start_time), sd.f32_bytes(-1.25))
+
+        # 2. Timing edit from negative -> non-negative -> undo back to original negative
+        draft2 = session.stage_cue()
+        draft2.set_row_timing(0, 0.5, 2.5)
+        self.assertTrue(session.commit(journal, "movie.unity3d", draft2, 0, "Fix timing", source="timing"))
+        op2 = journal.pop_undo("movie.unity3d")
+        self.assertIsNotNone(op2)
+        self.assertTrue(session.replay(op2.deltas[0], reverse=True))
+        self.assertEqual(sd.f32_bytes(doc.rows[0].start_time), sd.f32_bytes(-1.25))
+
 
 class TestSubtitleCDNSmokeOptional(unittest.TestCase):
     """Optional real-bundle smoke test gated strictly on MISORA_CDN_ROOT."""

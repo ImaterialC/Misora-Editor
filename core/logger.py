@@ -72,6 +72,7 @@ class MisoraLogger:
         self._writer_lock = threading.Lock()
         self._stop_event = threading.Event()
         self._closed: bool = False
+        self.dropped_on_close_count: int = 0
 
     def _start_writer_thread_if_needed(self) -> None:
         with self._writer_lock:
@@ -119,14 +120,43 @@ class MisoraLogger:
             while self._file_queue.unfinished_tasks and time.monotonic() < deadline:
                 time.sleep(0.005)
 
-    def close(self) -> None:
-        """Stop background log writer thread cleanly and idempotently (BUG-05)."""
+    def close(self, timeout: float = 2.0) -> bool:
+        """Stop background log writer thread cleanly, draining queued entries within timeout (BUG-05 / AUD-15).
+
+        Returns True when all queued file-log entries drained cleanly, or False if the
+        drain timed out and remaining entries were abandoned (counted in dropped_on_close_count).
+        """
         with self._lock:
             self._closed = True
-        self.flush(timeout=1.0)
-        self._stop_event.set()
+
+        # Phase 1: Graceful drain while _stop_event is NOT set so active writes complete.
+        self.flush(timeout=max(0.0, float(timeout)))
+        drained_cleanly = (self._file_queue.unfinished_tasks == 0)
+
         with self._writer_lock:
             t = self._writer_thread
+            if drained_cleanly:
+                if t is not None and t.is_alive():
+                    try:
+                        self._file_queue.put_nowait(None)
+                    except queue.Full:
+                        self._stop_event.set()
+                    try:
+                        t.join(timeout=1.0)
+                    except Exception:
+                        pass
+                if t is None or not t.is_alive():
+                    self._writer_thread = None
+                    while True:
+                        try:
+                            self._file_queue.get_nowait()
+                            self._file_queue.task_done()
+                        except queue.Empty:
+                            break
+                    return True
+
+            # Phase 2: Timeout abort — stop writer and report any dropped entries explicitly.
+            self._stop_event.set()
             if t is not None and t.is_alive():
                 try:
                     self._file_queue.put_nowait(None)
@@ -136,14 +166,32 @@ class MisoraLogger:
                     t.join(timeout=1.0)
                 except Exception:
                     pass
-            if t is None or not t.is_alive():
+            dropped = 0
+            still_alive = bool(t is not None and t.is_alive())
+            if not still_alive:
                 self._writer_thread = None
                 while True:
                     try:
-                        self._file_queue.get_nowait()
+                        item = self._file_queue.get_nowait()
                         self._file_queue.task_done()
+                        if item is not None:
+                            dropped += 1
                     except queue.Empty:
                         break
+            if dropped > 0:
+                self.dropped_on_close_count += dropped
+            if dropped > 0 or still_alive:
+                try:
+                    if sys.stderr is not None:
+                        print(
+                            f"[Misora] MisoraLogger.close() timed out after {timeout:.2f}s "
+                            f"(dropped={dropped}, writer_alive={still_alive})",
+                            file=sys.stderr,
+                        )
+                except Exception:
+                    pass
+                return False
+            return True
 
     def configure(
         self,

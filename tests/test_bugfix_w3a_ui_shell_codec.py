@@ -545,6 +545,49 @@ class Track5ChromeAndTitleTests(unittest.TestCase):
         app.current_doc = SimpleNamespace(get_metadata=lambda: {"subtitle": "Sub"})
         self.assertEqual(title(), f"*story.txt — Sub — {base}")
 
+    def test_aud18a_workspace_from_dict_strict_type_validation(self):
+        """AUD-18a: WorkspaceSession.from_dict rejects bool schema_version, non-bool is_box0_active, and unhashable view_mode/search_scope."""
+        from core.workspace import WorkspaceError, WorkspaceSession
+
+        base = {"schema_version": 1, "files": []}
+        for bad_patch in (
+            {"schema_version": True},
+            {"is_box0_active": "false"},
+            {"view_mode": ["dialogue"]},
+            {"search_scope": {"a": 1}},
+        ):
+            payload = dict(base, **bad_patch)
+            with self.subTest(bad_patch=bad_patch):
+                with self.assertRaises(WorkspaceError):
+                    WorkspaceSession.from_dict(payload)
+
+    def test_aud18b_win32_clipboard_alloc_before_empty_clipboard(self):
+        """AUD-18b: GlobalAlloc/GlobalLock failure returns False without opening or emptying the user clipboard."""
+        from core import win_clipboard as wc
+
+        user32 = mock.Mock()
+        kernel32 = mock.Mock()
+        kernel32.GlobalAlloc.return_value = 0
+        with mock.patch.object(wc.sys, "platform", "win32"), \
+             mock.patch.object(wc, "_user32", user32), \
+             mock.patch.object(wc, "_kernel32", kernel32):
+            self.assertFalse(wc.win32_clipboard_set("hello", retries=1))
+            user32.OpenClipboard.assert_not_called()
+            user32.EmptyClipboard.assert_not_called()
+
+        # GlobalLock failure frees hmem without opening clipboard
+        user32.reset_mock()
+        kernel32.reset_mock()
+        kernel32.GlobalAlloc.return_value = 42
+        kernel32.GlobalLock.return_value = 0
+        with mock.patch.object(wc.sys, "platform", "win32"), \
+             mock.patch.object(wc, "_user32", user32), \
+             mock.patch.object(wc, "_kernel32", kernel32):
+            self.assertFalse(wc.win32_clipboard_set("hello", retries=1))
+            kernel32.GlobalFree.assert_called_once_with(42)
+            user32.OpenClipboard.assert_not_called()
+            user32.EmptyClipboard.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
