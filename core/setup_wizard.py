@@ -98,6 +98,13 @@ def _safe_is_dir(path: Path) -> bool:
         return False
 
 
+def _safe_is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def _has_cdn_hints(path: Path) -> bool:
     if _is_cdn_root(path):
         return True
@@ -232,11 +239,14 @@ def _discover_glossary_v4_dir(repo_root: Path) -> Optional[Path]:
             if scanned >= _MAX_GLOSSARY_SCAN_DIRS:
                 break
             scanned += 1
-            key = str(child.resolve()).casefold() if child.exists() else str(child).casefold()
+            try:
+                key = str(child.resolve()).casefold() if child.exists() else str(child).casefold()
+            except OSError:
+                continue
             if key in seen:
                 continue
             seen.add(key)
-            if not (child / "manifest.json").is_file():
+            if not _safe_is_file(child / "manifest.json"):
                 continue
             if validate_glossary_v4_folder(child).ok:
                 candidates.append(child)

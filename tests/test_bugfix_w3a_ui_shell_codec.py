@@ -71,6 +71,33 @@ class TestBugfixW3A(unittest.TestCase):
             found = discover_initial_paths(root, {"story_workflow": {"cdn_root": str(root)}})
             self.assertEqual(found.cdn_folder, root)
 
+    def test_glossary_discovery_skips_unreadable_sibling_manifest(self):
+        import shutil
+        from core.setup_wizard import _discover_glossary_v4_dir
+        from tests.test_glossary_desktop_preferences import DesktopGlossaryTests
+
+        fixture = DesktopGlossaryTests()
+        fixture.setUp()
+        self.addCleanup(fixture.temp.cleanup)
+        with tempfile.TemporaryDirectory() as td:
+            parent = Path(td)
+            repo = parent / "repo"
+            repo.mkdir()
+            unreadable = parent / "a-unreadable"
+            unreadable.mkdir()
+            valid = parent / "z-valid"
+            shutil.copytree(fixture.root, valid)
+            original_is_file = Path.is_file
+
+            def probe(path):
+                if path == unreadable / "manifest.json":
+                    raise PermissionError("manifest access denied")
+                return original_is_file(path)
+
+            with mock.patch.object(Path, "is_file", autospec=True, side_effect=probe) as is_file:
+                self.assertEqual(_discover_glossary_v4_dir(repo), valid)
+                is_file.assert_any_call(unreadable / "manifest.json")
+
     def test_workspace_drop_delegation_falls_back_and_is_single_file_only(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
