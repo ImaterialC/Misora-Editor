@@ -95,7 +95,7 @@ class MisoraLogger:
                     break
                 continue
             try:
-                if entry is None:
+                if entry is None or self._stop_event.is_set():
                     self._file_queue.task_done()
                     break
                 try:
@@ -138,6 +138,12 @@ class MisoraLogger:
                     pass
             if t is None or not t.is_alive():
                 self._writer_thread = None
+                while True:
+                    try:
+                        self._file_queue.get_nowait()
+                        self._file_queue.task_done()
+                    except queue.Empty:
+                        break
 
     def configure(
         self,

@@ -204,6 +204,7 @@ class TestV15S01StabilityRemediation(unittest.TestCase):
         self.app.current_doc = doc
         self.app.current_box_idx = 0
         self.app.mtl_config.rate_limit_delay = 0.0
+        self.app.mtl_config.use_xuat_cache = False
         self.app._open_side_drawer("mtl")
         self.app._set_mtl_drawer_mode("all_script")
         self.app.var_mtl_all_engine.set("Google")

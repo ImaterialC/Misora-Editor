@@ -1,2 +1,2 @@
 """Misora: Story Editor."""
-__version__ = "1.4.15.38"
+__version__ = "1.5.0"

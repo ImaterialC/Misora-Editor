@@ -562,9 +562,13 @@ class TestPA02aBottomDockCollapse(unittest.TestCase):
 
 class TestPA02aStaticContracts(unittest.TestCase):
     def test_scope_version_launcher_and_ci_locks(self):
+        import re
+        import core.mtl_engine as mtl_engine
         root = Path(__file__).resolve().parent.parent
         version = (root / "__init__.py").read_text(encoding="utf-8")
-        self.assertIn('__version__ = "1.4.15.38"', version)
+        m = re.search(r'^__version__\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"\s*$', version, re.M)
+        self.assertIsNotNone(m, "Root __init__.py must declare a valid single-source __version__")
+        self.assertEqual(mtl_engine.APP_VERSION, m.group(1))
         self.assertIn("pyw -3.12", (root / "misora.bat").read_text(encoding="utf-8"))
         self.assertTrue((root / "misora_console.bat").is_file())
         workflow = (root / ".github/workflows/ci-headless.yml").read_text(encoding="utf-8")

@@ -5,12 +5,56 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses a **project-specific four-part stabilization versioning** scheme (`1.4.15.1`, `1.4.15.2`, ...; NOT SemVer 2.0.0) on top of latest released `1.4.15` (`DEC-16`).
 
-> **Release Authority (`DEC-01A` / `DEC-16`):** Latest released version is `1.4.15`. The `v1.5.0` campaign is `CANCELLED / NOT RELEASED / VERSION PROMOTION NOT AUTHORIZED`. Internal stabilization slices increment the 4th segment (`1.4.15.1`, ...) per completed code-change session; docs-only follow-up commits (including N-4 symbol-index regeneration) do not increment the version.
+> **Release Authority (`DEC-30`):** Latest public release is **`1.5.0`** (superseding historical `DEC-01A` hold). Intermediate engineering slices hold `__version__` flat at the released baseline until an explicit release-cut charter promotes the next version (`v1.5.1` Misora Auto Story queued); docs-only commits never increment `__version__`. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
 ## [Unreleased]
 
-### CI / Tooling
-- Add TD-04 GitHub Actions headless CI on Ubuntu and Windows with BOM-safe Python compile, repository hygiene guards, N-4 symbol-index parity, and verified stdlib-only regression suites. Tk/GUI and proprietary `.unity3d` fixture checks remain outside hosted CI.
+- Queued roadmap target: `v1.5.1` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
+
+## [1.5.0] — 2026-12-25
+
+> Public desktop release promoted from internal `1.4.15.38` under `DEC-30` (`ImaterialC/A@efd2e93a`). Latest prior public release was `1.4.15`. Automated ZIP/EXE packaging (`T-14`) remains deferred; this release covers the source tree / desktop editor baseline.
+
+### Added
+- **Package A UI/UX (`PA-01..PA-05b`) & MeCab Furigana (`Issue #46` / `DEC-26`):**
+  - Six-item menu, four-row adaptive editor and snap rails (`ui/pa01_layout.py`).
+  - Windowless `pyw -3.12` launch & `core/boot_guard.py`, four-tab Bottom Dock (`Raw Commands`, `Raw Text`, `Quick Edit`, `Log`), Debug Console, and immutable in-memory Tier-1 Raw Text snapshot (`core/raw_text_snapshot.py`).
+  - Adaptive Dual View (`ui/dual_view.py`), centralized five-category `OptionsSettingsModal` (`ui/dialogs/options_modal.py`), and `_widget_owners` stale-flush protection.
+  - Translation-focused Right Drawer (`MTL | AI Prompt | NGUI Glossary`), 6-slot `AI Prompt` preset store & fail-closed Quick Launch URL validator (`core/ai_prompt_presets.py`, `ui/ai_prompt_panel.py`), and additive `PA-03` icons (`assets/icons/pa03/`).
+  - Read-only 3-category `XUAT Cache` provenance & bounded conflict review (`core/xuat_index.py`, `ui/xuat_cache.py`), plus static built-in offline translator plugins (`core/mtl_plugins/`: `Local / Sugoi`, `Custom Offline HTTP`, supervised 32-bit `ATLAS V14` bridge) under `DEC-25`.
+  - Clean-room MIT render-only dual-backend MeCab furigana (`core/mecab/`, `ui/ruby_layout.py`, `ui/ruby_view.py`) with above-kanji ruby and inline parentheses modes under `DEC-26`.
+- **`LipSyncOthers` & Movie Subtitle Workspaces (`LIPSYNC-01/02`, `SUB-01/02`):**
+  - Shared verified MonoBehaviour TypeTree layer (`core/monobehaviour_io.py`) and `Elements.LipSyncOthersData` desktop editing, undo, save, and search fallback (`core/lipsync_others.py`).
+  - `Elements.SubtitleData` model, TypeTree I/O, codecs, dedicated cue workspace, SRT/ASS/SSA/WebVTT/JSON interchange, and guarded drag-and-drop import (`core/subtitle_*.py`, `ui/subtitle_editor.py`).
+- **Native Glossary v4 & Story CLI v4 (`GLOSS-V4-01`, `GLOSS-V4-ADV`, `GLOSS-V4-DESKTOP`, PRs #58–#72):**
+  - Pure-stdlib native v4 glossary core (`core/glossary_v4/`), default-off Desktop integration with read-only manifest directory selection, document-bound in-memory sparse CSIF sessions, and armed `XU003` persistence guards.
+  - Persistent Mimi-style `story.bat` launcher, native pickers, `Collect & Apply` / `Undo Last Apply`, offline escaped HTML dashboard (`core/story_dashboard.py`), standalone self-auditing worker (`core/story_worker.py`), and ADV / LipSync / Movie family support.
+- **`v1.5.0` Desktop Tracks 2–5 (`WISH-01..11`):**
+  - Graduated `PA-04` continuation boxes (`WISH-08`) after 2026-12-25 live *Princess Connect! Re:Dive* sign-off, with `Delete Inserted Box` (`Ctrl+Alt+Backspace`), fail-closed SHA-256 registry, empirical five-tier ruler (`core/ruler_tiers.py`, `WISH-01`, `DEC-08`), and Smart Auto Word Wrap (`WISH-07`).
+  - Safe Inject workflow (`core/inject_workflow.py`, `ui/dialogs/inject_dialog.py`, `WISH-02`/`WISH-03`, closing `T-06`, `T-20`, `T-21`) with validated `RedirectedResources` destination inject on `Ctrl+Shift+S`, destination backups, all-dirty review, and explicit in-place save on `Ctrl+Alt+S`.
+  - First-run Setup Wizard (`core/setup_wizard.py`, `ui/dialogs/setup_wizard.py`, `WISH-04`), `Paths & Folders` CDN unification, `Opened Files` keyboard navigation (`WISH-05`), and reviewed `.unity3d` cross-import (`core/bundle_import.py`, `WISH-06`).
+  - Excel-like All Script range selection (`Shift+Up/Down`, `Shift+Click`, `<Escape>`) with 4-state WCAG card palettes (`WISH-09` / `T-10`), Windows DWM dark title bars (`core/win_chrome.py`) and flat `clam` `ttk.Scrollbar` theming across UI modules (`WISH-10`), and right-aligned window title version (`WISH-11`).
+- **CI / Tooling (`TD-04`):**
+  - Cross-platform GitHub Actions headless CI (`.github/workflows/ci-headless.yml`, 43 suites, `ubuntu-latest` + `windows-latest`, Python 3.12) and deterministic N-4 AST symbol index (`tools/generate_symbol_index.py`).
+
+### Changed
+- Promoted root `__init__.__version__` from internal `1.4.15.38` to public release `1.5.0` across all four runtime consumers (`misora.py`, `core/mtl_engine.py`, `assets/splash.py`, `ui/widgets.py`).
+- Converted the 5 hardcoded `"1.4.15.38"` CI contract test pins (`test_pa02a`, `test_pa03`, `test_pa04`, `test_pa05b`, `test_mecab_ruby`) to single-source format + `core.mtl_engine.APP_VERSION` parity checks.
+- Superseded `DEC-01A` with `DEC-30`; marked `DEC-16` as `HISTORICAL-REFERENCE`; retired legacy Glossary v3 modules and `core/story_batch/` (superseded `DEC-27` and `DEC-29`).
+- Reconciled active project ledgers (`README.md`, `PROJECT_STATE.md`, `AGENTS.md`, `MILESTONES.md`, `ROADMAP.md`, `FEATURES.md`, `MANUAL_QA.md`, `BUGS.md`, `ARCHITECTURE.md`, `TECHNICAL_SPEC.md`).
+
+### Fixed
+- Completed `DEF-10` 13-slice UI decomposition (`MOD-01..MOD-13`), stabilization waves `STAB-W0..W2`, and post-modularization bugfixes `BUGFIX-W1A..W3B` (`1.4.15.1..1.4.15.38`, detailed below).
+- `MTL-RUNTIME-01` (PR #52) & `MTL-UX-01` (`DEC-28`, PR #54): XUAT diagnostics, per-engine refresh isolation, non-blocking regular-file decode skips (`ScanHealth.PARTIAL`), Sugoi/YOJET compatibility, and safe ATLAS auto-detection.
+- `v1.5.0` Track 1 (`66a91bfd`, `BUG-NEW-01..04`): active-font `54d` calibration, per-file cross-box Undo/Redo (`MAX_HISTORY = 200`), EOF sentinel clamping on selection/copy/cut, and eager Win32 `CF_UNICODETEXT` cross-instance clipboard (`core/win_clipboard.py`).
+
+### Security & Containment
+- Native Win32 Job Object supervision for `ATLAS V14` (`DEC-25`) and `MeCab` (`DEC-26`) provides process lifecycle containment only — **not a security sandbox**.
+- Dedicated loopback-only HTTP transport (`core/mtl_plugins/http_transport.py`), fail-closed `AUDIT-002` non-loopback Bearer key guard, Windows DPAPI credential storage, secret scrubbing, and zero committed proprietary binaries or dictionaries.
+
+### Verification
+- Track 5 baseline (`main@df257c4b`, `ImaterialC/A` `Misora/Reports/2026-12-25_V150_Track5_Verification_Report.md`): Step A 232 tracked Python files PASS, Step D 43 suites (461 PASS / 2 SKIP / 0 FAIL / 0 ERROR), Live Windows Tk 6 suites (36/36 PASS), N-4 `CHECK PASS` @ `bfa156ff`.
+- `v1.5.0` Release Cut: Step A 234 tracked Python files PASS, Rule 22, runtime version parity and Step B PASS. Headless 43 suites: 461 PASS / 2 SKIP / 0 FAIL / 0 ERROR. Live Windows Tk 9 suites: 62 PASS / 0 SKIP / 0 FAIL / 0 ERROR. PRE/POST bytecode 106. N-4 regeneration and parity follow the source commit. Native Windows 125% OS DPI visual checks and `SUB-02` live-client playback remain tracked in `docs/project/MANUAL_QA.md`.
 
 ## [1.4.15.38] — 2026-12-05 (BUGFIX-W3B — Internal Stabilization Patch, NOT a Public Release)
 

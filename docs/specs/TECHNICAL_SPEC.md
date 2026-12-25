@@ -1,6 +1,6 @@
 # Misora — Technical Specification & Invariants
 
-**Applies to:** `main@5681607755a8aae16c0183ee0971f3056148f833` · internal code baseline `1.4.15.38`.
+**Applies to:** `v1.5.0` Release Cut (based on `main@df257c4b5a0428217350f0a51ac72e7dee449239`) · public release baseline `1.5.0`.
 **Purpose:** current runtime/data contracts only. No issue backlog, milestone log, or research transcript.
 **Authority:** verify implementation in working-tree source and tests before modifying; binding exceptions/waivers live in [DECISIONS.md](../project/DECISIONS.md). Module ownership lives in [ARCHITECTURE.md](../architecture/ARCHITECTURE.md).
 
@@ -81,6 +81,8 @@
 
 ## Canonical Glossary v3 (DEC-27)
 
+> **Superseded / Historical Provenance:** `DEC-27` and legacy Glossary v3 modules are retired and superseded by `### Desktop Glossary v4` below (PR #70). Retained as historical contract provenance only.
+
 This section records the implementation currently present in the local dirty working tree based on `ef5d709f58e1c1b2cdff9a0296ccb3707942077b` (`misora.py` SHA-256 `599A04C14D417992B82F74B40A8E49B3E47EACC9E2C6E7A730026D900AD27923`). Final acceptance is pending; it is not a hosted or released contract yet.
 
 - `core/glossary_plugin/` is a pure-Python, standard-library package with no Tk, Misora-host, or network dependency. It loads an external Canonical Glossary v3 JSON file read-only; bounded acquisition, strict JSON/schema validation, fixed-rule declarations, deterministic matching, and response verification fail closed. The catalogue is never rewritten. Resource bounds are centralized in `core/glossary_plugin/models.py` (including 2 MiB catalogue input, 1,024 export targets, 1 MiB aggregate source/response payloads, and bounded matching/work budgets).
@@ -153,3 +155,19 @@ length, CPS and timing diagnostics to the private review file. Both families use
 existing v4 packet and local replay workflow. Runs retain their family for subsequent
 commands. Outputs use the full manifest filename under `RedirectedResources/Auto/Misora/`.
 Word wrapping applies to ADV only.
+
+## Track 1 editor ergonomics (`BUG-NEW-01..04`)
+- Active-font `54d` calibration applies consistently across Dialogue ruler, overflow highlight, All Script cards, Dialogue Preview, and Auto Word Wrap.
+- Cross-box Undo/Redo (`core/undo_journal.py`, `MAX_HISTORY = 200` per file) jumps, scrolls, and focuses the affected box, flushes edits before navigation, and syncs Undo/Redo button tooltips.
+- `misora.py:_clamp_text_selection_before_eof()` clamps the Tk EOF sentinel newline on `<<SelectAll>>`, `<<Copy>>`, `<<Cut>>`, and `select_active_editor_text()`.
+- `core/win_clipboard.py` provides pure-stdlib eager Win32 `CF_UNICODETEXT` clipboard access (`win32_clipboard_set()` / `win32_clipboard_get()`) enabling cross-instance `Copy Box -> Paste Box` between simultaneously open Misora windows alongside Meta-only CSIF paste routing.
+
+## Track 4 setup wizard, keyboard nav, and `.unity3d` cross-import (`WISH-04..06`)
+- `core/setup_wizard.py` and `FirstRunSetupWizard` (`ui/dialogs/setup_wizard.py`) provide test-safe two-step onboarding (`allow_first_run_wizard=False` default, `--no-wizard`), Game/CDN/Glossary v4 validation, `story_workflow.cdn_root` unification, and scrollable `Options -> Paths & Folders` CDN controls.
+- `Opened Files` supports `<Up>`, `<Down>`, `<Home>`, `<End>`, `<Return>`, and `<KP_Enter>` keyboard navigation and activation.
+- `core/bundle_import.py` extracts ADV, `LipSyncOthers`, and Movie Subtitle content with `dispose_unity_env` in `finally:`; workspace drops use `DragQueryPoint` / `ClientToScreen` disambiguation (`Replace` / `Open` / `Cancel`), and `File -> Import from .unity3d...` runs through preview, lock-skipping, `XU003` gating, and single-step Undo.
+
+## Track 5 All Script selection, dark chrome, and title bar (`WISH-09..11`)
+- **`WISH-09` (`T-10`):** All Script supports Excel-like `Shift+Up/Down` and `Shift+Click` range selection (including Box 0 `-1`, disjoint base selection preservation, `<Escape>` clear, and virtualized card-pool focus continuity without rebuilding cards). `ui/theme_utils.py:get_all_script_card_palette()` defines four distinct WCAG-safe states (`Normal`, `Active Pointer`, `Selected`, and `Active Pointer + Selected`).
+- **`WISH-10`:** `core/win_chrome.py` applies Windows DWM dark title bars (`DwmSetWindowAttribute` `20` fallback `19` + `SWP_FRAMECHANGED`, skipping `overrideredirect` popups, non-Windows no-op) across root and `Toplevel` windows on startup, map, and live theme switch. Classic `tk.Scrollbar` controls across UI modules are replaced by flat `clam` `ttk.Scrollbar` (`TScrollbar`) styling.
+- **`WISH-11`:** `misora.py:_build_window_title()` right-aligns the derived app version (`Misora: Story Editor v<version>` / `<*>filename — Episode Title — Misora: Story Editor v<version>`), preserving `Q-12` 65-character metadata truncation.

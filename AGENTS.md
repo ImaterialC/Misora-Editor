@@ -13,7 +13,7 @@ This contract applies to every coding agent (web, desktop, IDE, or local PC). Do
 - `docs/specs/TECHNICAL_SPEC.md` describes behavior contracts; `docs/project/DECISIONS.md` contains binding Project Lead decisions.
 - `docs/architecture/ARCHITECTURE.md` describes module ownership. Verify the relevant imports, class MRO, and method definition in source before editing.
 - `docs/architecture/MISORA_SYMBOL_INDEX.md` is generated navigation only. It does not prove reachability, ownership, test coverage, or dead code.
-- Root `__init__.py` is the internal code-version authority. The public release version is separate; see `PROJECT_STATE.md`.
+- Root `__init__.py` is the single `__version__` authority. See `PROJECT_STATE.md` and `docs/project/DECISIONS.md` for release status and versioning policy.
 - Evidence and lifecycle are separate. Repeated text is not confirmation.
 
 ## Work classification — do not mix the ledgers
