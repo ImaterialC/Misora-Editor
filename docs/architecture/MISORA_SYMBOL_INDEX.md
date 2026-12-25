@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `bfa156ff94ce4d33285a0adbfff3178a314eac98`
+- Indexed Source Revision: `95b6e5cac91bcb224147b4e7682fd438296bfcb3`
 - Indexed Python files: 80
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,7 +12,7 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `1d70cc5c2488406200e8954ab1b238069ebd6a65e5789dc175f5e6fd0294d9aa` | 0 |
+| `__init__.py` | `e62cb562b627c0bbaded3ab66bc39df1e7617eacb02b56004b788f4b8cffefb2` | 0 |
 | `assets/__init__.py` | `d1ee6b7d89cf17c9445f6d1742643f74d8dd2000343900614faa341699fd753f` | 0 |
 | `assets/icon.py` | `cfa7081e5560f99a127a3cb759e3a935efca0d364f9e30fca696f4ab8b810ce9` | 8 |
 | `assets/preview_frames.py` | `d9e7e434aec3539c5d6301ca2e0f6850604c4f6d868d3dd728f70fca95f620b5` | 13 |
@@ -26,7 +26,7 @@
 | `core/font_manager.py` | `bbf899669cea67735faedfc319a7905192a5f87e24e5a3069bdb31db7f4d9965` | 10 |
 | `core/inject_workflow.py` | `747aac5fce66be548c5a5c1510fffe4bc9e5dfdf169f60f92d51b14e58e6a9f5` | 15 |
 | `core/lipsync_others.py` | `1a8792aac1e3feee6f74141b2a02aee658def0759d8bc0c62a6054de98bcce58` | 54 |
-| `core/logger.py` | `aac6300bd05cc5a67d91e8af7e9d7a03af97c89e73eb6479f1665a5285d855cb` | 22 |
+| `core/logger.py` | `797f23ea6b70afd30a4f93de5436b529b275eec64fbb43e6254a94226be51e8d` | 22 |
 | `core/monobehaviour_io.py` | `fccdbe738790ea466351c1cbc318787869d48704c1cece1a527b05f48d76aefd` | 12 |
 | `core/mtl_engine.py` | `8f8bd55733fc7646373bd78c59c42878592b7beb05cd38f77a4f03cf543a6333` | 17 |
 | `core/ngui_tags.py` | `24d8bf08ff14b32b8028494292ac095957a4a4dd3ffb7012ae72dbd4c0ae7743` | 7 |
@@ -274,20 +274,20 @@
 | Other / unclassified | `core/logger.py` | 88 | method | `MisoraLogger._file_writer_loop` | `self` |
 | Other / unclassified | `core/logger.py` | 108 | method | `MisoraLogger.flush` | `self, timeout: float=1.0` |
 | Other / unclassified | `core/logger.py` | 122 | method | `MisoraLogger.close` | `self` |
-| Other / unclassified | `core/logger.py` | 142 | method | `MisoraLogger.configure` | `self, *, level_name: Optional[str]=None, log_to_file: Optional[bool]=None, categories: Optional[Dict[str, bool]]=None, log_file_path: Optional[Path]=None` |
-| Other / unclassified | `core/logger.py` | 167 | method | `MisoraLogger.get_config_snapshot` | `self` |
-| Other / unclassified | `core/logger.py` | 175 | method | `MisoraLogger.is_category_enabled` | `self, category: str` |
-| Other / unclassified | `core/logger.py` | 180 | method | `MisoraLogger.log` | `self, level: str, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 220 | method | `MisoraLogger._write_entry_to_file` | `self, entry: LogEntry` |
-| Other / unclassified | `core/logger.py` | 241 | method | `MisoraLogger.debug` | `self, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 244 | method | `MisoraLogger.info` | `self, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 247 | method | `MisoraLogger.warning` | `self, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 250 | method | `MisoraLogger.error` | `self, category: str, message: str` |
-| Other / unclassified | `core/logger.py` | 253 | method | `MisoraLogger.exception` | `self, message: str, exc: Optional[BaseException]=None` |
-| Other / unclassified | `core/logger.py` | 261 | method | `MisoraLogger.drain_ui_entries` | `self` |
-| Other / unclassified | `core/logger.py` | 270 | method | `MisoraLogger.get_history` | `self` |
-| Other / unclassified | `core/logger.py` | 274 | method | `MisoraLogger.clear_history` | `self` |
-| Other / unclassified | `core/logger.py` | 279 | method | `MisoraLogger.clear_log_file` | `self` |
+| Other / unclassified | `core/logger.py` | 148 | method | `MisoraLogger.configure` | `self, *, level_name: Optional[str]=None, log_to_file: Optional[bool]=None, categories: Optional[Dict[str, bool]]=None, log_file_path: Optional[Path]=None` |
+| Other / unclassified | `core/logger.py` | 173 | method | `MisoraLogger.get_config_snapshot` | `self` |
+| Other / unclassified | `core/logger.py` | 181 | method | `MisoraLogger.is_category_enabled` | `self, category: str` |
+| Other / unclassified | `core/logger.py` | 186 | method | `MisoraLogger.log` | `self, level: str, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 226 | method | `MisoraLogger._write_entry_to_file` | `self, entry: LogEntry` |
+| Other / unclassified | `core/logger.py` | 247 | method | `MisoraLogger.debug` | `self, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 250 | method | `MisoraLogger.info` | `self, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 253 | method | `MisoraLogger.warning` | `self, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 256 | method | `MisoraLogger.error` | `self, category: str, message: str` |
+| Other / unclassified | `core/logger.py` | 259 | method | `MisoraLogger.exception` | `self, message: str, exc: Optional[BaseException]=None` |
+| Other / unclassified | `core/logger.py` | 267 | method | `MisoraLogger.drain_ui_entries` | `self` |
+| Other / unclassified | `core/logger.py` | 276 | method | `MisoraLogger.get_history` | `self` |
+| Other / unclassified | `core/logger.py` | 280 | method | `MisoraLogger.clear_history` | `self` |
+| Other / unclassified | `core/logger.py` | 285 | method | `MisoraLogger.clear_log_file` | `self` |
 | Other / unclassified | `core/monobehaviour_io.py` | 44 | class | `MonoBehaviourNotFoundError` | `` |
 | Other / unclassified | `core/monobehaviour_io.py` | 51 | function | `_node_attr` | `node: Any, *names: str` |
 | Other / unclassified | `core/monobehaviour_io.py` | 63 | function | `_top_level_field_names` | `node: Any` |
