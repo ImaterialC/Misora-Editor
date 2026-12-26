@@ -225,6 +225,72 @@ class Track5LiveTk(unittest.TestCase):
         app.close_file(first)
         self.assertEqual(app.title(), base)
 
+    def test_aud13_shift_click_checkbox_then_shift_down_uses_selection_cursor(self):
+        self.load_story()
+        self.all_script()
+        app = self.app
+        app._focus_continuous_box(0)
+        app._selected_boxes.clear()
+        app._as_selection_anchor = None
+        app._as_shift_range = None
+        app._as_shift_cursor = None
+        app.update()
+        app._as_visible_cards[2].lbl_sel.event_generate("<Shift-Button-1>")
+        app.update()
+        self.assertEqual((self.pointer(), app._selected_boxes), (0, {0, 1, 2}))
+        self.assertEqual(app._as_shift_cursor, 2)
+        app._as_visible_cards[2].txt_body.focus_force()
+        app.update()
+        self.key_on_focus("<Shift-Down>")
+        self.assertEqual((self.pointer(), app._selected_boxes), (3, {0, 1, 2, 3}))
+        self.assertEqual(app._as_shift_cursor, 3)
+        self.key_on_focus("<Down>")
+        self.assertEqual(self.pointer(), 4)
+        self.assertIsNone(app._as_shift_cursor)
+        self.assertIsNone(app._as_shift_range)
+        self.assertEqual(app._as_selection_anchor, 4)
+        self.assertEqual(app._selected_boxes, {0, 1, 2, 3})
+        self.key_on_focus("<Shift-Down>")
+        self.assertEqual((self.pointer(), app._selected_boxes), (5, {0, 1, 2, 3, 4, 5}))
+        self.assertEqual(app._as_shift_range, {4, 5})
+        self.assertEqual(app._as_shift_cursor, 5)
+
+    def test_aud23a_shift_drag_does_not_select_readonly_card_text(self):
+        self.load_story()
+        self.all_script()
+        app = self.app
+        card = app._as_visible_cards[0]
+        box0 = app._as_box0_card
+        for widget in (card.txt_body, card.txt_source, box0.txt_summary, box0.lbl_meta):
+            with self.subTest(widget=str(widget)):
+                widget.event_generate("<Shift-Button-1>", x=4, y=4)
+                widget.event_generate("<Shift-B1-Motion>", x=30, y=4)
+                app.update()
+                self.assertFalse(widget.tag_ranges("sel"))
+                widget.event_generate("<Button-1>", x=4, y=4)
+                widget.event_generate("<B1-Motion>", x=30, y=4)
+                app.update()
+
+    def test_aud07_custom_midgray_theme_keeps_text_contrast_across_dock_tabs(self):
+        from ui.theme_utils import _ensure_wcag_fg, wcag_contrast_ratio
+
+        self.load_story()
+        self.all_script()
+        app = self.app
+        app.theme = dict(THEME_PRESETS["Misora Purple & White"])
+        app.theme.update(bg_dark="#888888", bg_panel="#888888", bg_editor="#888888",
+                         highlight_bg="#888888", fg_text="#888888", fg_muted="#888888")
+        app._apply_theme_and_fonts_live(save=False)
+        app.update()
+        for bg_key in ("bg_panel", "bg_editor", "highlight_bg", "bg_dark"):
+            fg = _ensure_wcag_fg(app.theme["fg_text"], app.theme[bg_key], "#14141a", "#ffffff")
+            self.assertGreaterEqual(wcag_contrast_ratio(fg, app.theme[bg_key]), 4.5)
+        for tab in ("quick_edit", "raw_text", "all_script"):
+            app._switch_dock_tab(tab)
+            app.update()
+            self.assertGreaterEqual(wcag_contrast_ratio(
+                str(app.txt_quick_edit.cget("fg")), str(app.txt_quick_edit.cget("bg"))), 4.5)
+
 
 if __name__ == "__main__":
     unittest.main()

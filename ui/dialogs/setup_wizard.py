@@ -28,6 +28,28 @@ from ui.theme_utils import _wcag_muted_fg, best_contrast_fg, wcag_relative_lumin
 from ui.widgets import create_tooltip
 
 
+def _safe_previous_grab(parent: Any) -> Optional[tk.Widget]:
+    if parent is None:
+        return None
+    try:
+        prev = parent.grab_current()
+        return prev if prev is not None and prev.winfo_exists() else None
+    except Exception:
+        return None
+
+
+def _restore_grab(prev_grab: Optional[tk.Widget], closing_win: Any) -> None:
+    if prev_grab is None or prev_grab is closing_win:
+        return
+    try:
+        if prev_grab.winfo_exists():
+            prev_grab.grab_set()
+    except tk.TclError:
+        pass
+    except Exception:
+        pass
+
+
 class FirstRunSetupWizard(tk.Toplevel):
     """WCAG-safe, 125% DPI-safe 2-step setup wizard for Game, CDN, and Glossary v4 folders."""
 
@@ -159,6 +181,7 @@ class FirstRunSetupWizard(tk.Toplevel):
 
         self.protocol("WM_DELETE_WINDOW", self._on_skip)
         self.bind("<Escape>", lambda _e=None: self._on_skip())
+        self._previous_grab: Optional[tk.Widget] = _safe_previous_grab(parent)
         try:
             self.grab_set()
         except Exception:
@@ -632,9 +655,12 @@ class FirstRunSetupWizard(tk.Toplevel):
             except Exception:
                 pass
         self._tooltips.clear()
+        prev_grab = getattr(self, "_previous_grab", None)
+        self._previous_grab = None
         safe_grab_release(self)
         try:
             if self.winfo_exists():
                 self.destroy()
         except Exception:
             pass
+        _restore_grab(prev_grab, self)

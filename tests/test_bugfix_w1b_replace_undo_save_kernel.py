@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import misora
-from core.story_ast import Record, StoryDocument
+from core.story_ast import BoxSnapshot, Record, StoryDocument
 from core.inject_workflow import (
     OpenDocDescriptor,
     build_inject_plan,
@@ -963,6 +963,57 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
                     bundle_io.save_bundle_story(fake_env, fake_obj, doc, bp)
             self.assertEqual(fake_data.m_Script, b"ORIGINAL_BYTES")
             self.assertEqual(saved_vals[-1], b"ORIGINAL_BYTES")
+
+    def test_17_aud03_selection_uid_remap_and_subtitle_structural_guards(self):
+        with tempfile.TemporaryDirectory(prefix="misora_aud03_") as td:
+            app = self._make_app(Path(td))
+            app.current_file_path = Path(td) / "selection.v2.txt"
+            app.current_doc = StoryDocument([
+                Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Zero"]),
+                Record(cmd_id=10, cmd_name="touch", args=[]),
+                Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "One"]),
+                Record(cmd_id=10, cmd_name="touch", args=[]),
+                Record(cmd_id=6, cmd_name="print", args=["Kyaru", "Two"]),
+            ])
+            app._selected_boxes = {1, 2}
+            app._as_selection_anchor = 1
+            app._as_shift_range = {1, 2}
+            app._as_shift_cursor = 2
+            app.var_select_box_mode = _Value(True)
+            app.open_documents = {app.current_file_path: {"selected_boxes": {1, 2}}}
+            selected_uids, box0 = app._snapshot_selected_box_uids()
+            app.current_doc.insert_box(
+                0,
+                BoxSnapshot(speaker="Inserted", voice_cue="", kind="print", seg_texts=["new"]),
+            )
+            app._restore_selected_box_uids(selected_uids, box0)
+            self.assertEqual(app._selected_boxes, {2, 3})
+            self.assertEqual(app.open_documents[app.current_file_path]["selected_boxes"], {2, 3})
+            self.assertIsNone(app._as_selection_anchor)
+            self.assertIsNone(app._as_shift_range)
+            self.assertIsNone(app._as_shift_cursor)
+            self.assertTrue(app.var_select_box_mode.get())
+
+        app = self._make_app(Path("."))
+        app.subtitle_session = object()
+        app.on_box_new()
+        app.on_box_copy()
+        app.on_box_cut()
+        app._update_views.assert_not_called()
+
+    def test_18_aud23d_teardown_cancels_pending_dnd_after_job(self):
+        app = SimpleNamespace(
+            _teardown_done=False,
+            _dnd_after_job="after#dnd",
+            _TK_VAR_ATTRS=misora.MisoraApp._TK_VAR_ATTRS,
+            _cleanup_drag_and_drop=Mock(),
+            after_cancel=Mock(),
+            search_cancel_flag=False,
+        )
+        misora.MisoraApp._teardown_app_resources(app)
+        app.after_cancel.assert_any_call("after#dnd")
+        self.assertIsNone(app._dnd_after_job)
+        app._cleanup_drag_and_drop.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -611,8 +611,12 @@ class SubtitleWorkspaceController:
                 self.last_replace = None
             elif draft.rows:
                 import re
+                from core.search_engine import validate_safe_regex_pattern
                 key = self.search_key()
-                rx = re.compile(key[0], 0 if key[2] else re.IGNORECASE) if regex else None
+                flags = 0 if key[2] else re.IGNORECASE
+                if regex:
+                    validate_safe_regex_pattern(key[0], flags)
+                rx = re.compile(key[0], flags) if regex else None
                 start = 0
                 if self.last_replace and self.last_replace[:3] == (key, self.row.uid, self.row.text):
                     start = self.last_replace[3]

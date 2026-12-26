@@ -11,7 +11,12 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core.search_engine import ProjectSearchEngine, SearchOptions, SearchResult
+from core.search_engine import (
+    ProjectSearchEngine,
+    SearchOptions,
+    SearchResult,
+    validate_safe_regex_pattern,
+)
 from core.story_ast import Record, StoryDocument
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 
@@ -225,6 +230,7 @@ class SearchReplaceMixin:
         if self.var_regex.get():
             try:
                 flags = 0 if self.var_case.get() else re.IGNORECASE
+                validate_safe_regex_pattern(query, flags)
                 re.compile(query, flags)
             except re.error as e:
                 self._is_searching = False
@@ -902,6 +908,7 @@ class SearchReplaceMixin:
             if rx is None:
                 q = getattr(self, "search_var", None).get() if getattr(self, "search_var", None) else ""
                 flags = 0 if getattr(self, "var_case", None) and self.var_case.get() else re.IGNORECASE
+                validate_safe_regex_pattern(q, flags)
                 rx = re.compile(q, flags)
             matches = [m for m in rx.finditer(text) if m.end() > m.start()]
             if count > 0:

@@ -44,6 +44,33 @@ def _has_module_scope_misora_import(source: str, path: str) -> bool:
 
 
 class TestPA02BHeadlessContract(unittest.TestCase):
+    def test_aud07_custom_theme_foregrounds_meet_wcag_and_presets_keep_identity(self) -> None:
+        from ui.theme_utils import _ensure_wcag_fg, wcag_contrast_ratio
+        from ui.theme_utils import best_contrast_fg
+        from ui.theme_utils import THEME_PRESETS
+
+        custom = ("#888888", "#777777", "#9a9a9a", "#111111", "#eeeeee")
+        for color in custom:
+            for bg in custom:
+                chosen = _ensure_wcag_fg(color, bg, "#14141a", "#ffffff", min_ratio=4.5)
+                with self.subTest(preferred=color, background=bg):
+                    self.assertGreaterEqual(wcag_contrast_ratio(chosen, bg), 4.5)
+
+        fallback_calls = []
+        def fallback(bg, dark, light):
+            fallback_calls.append((bg, dark, light))
+            return best_contrast_fg(bg, dark, light)
+        self.assertEqual(_ensure_wcag_fg("#888888", "#888888", fallback_fn=fallback), "#14141a")
+        self.assertEqual(fallback_calls, [("#888888", "#14141a", "#ffffff")])
+
+        for name, preset in THEME_PRESETS.items():
+            fg = preset["fg_text"]
+            for key in ("bg_panel", "bg_editor", "highlight_bg", "bg_dark"):
+                actual = _ensure_wcag_fg(fg, preset[key], "#14141a", "#ffffff", min_ratio=4.5)
+                with self.subTest(theme=name, background=key):
+                    self.assertEqual(actual, fg)
+                    self.assertGreaterEqual(wcag_contrast_ratio(actual, preset[key]), 4.5)
+
     def test_paths_page_clear_resets_track4_scalar_refs(self) -> None:
         modal = type("Modal", (), {
             "_cancel_mecab_test": lambda self: None,
