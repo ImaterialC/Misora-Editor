@@ -182,7 +182,7 @@ class TestV15S03AllScriptPreviewPaste(unittest.TestCase):
 
     def test_probe_3_preview_clean_room_frames_and_narration_no_nameplate(self) -> None:
         """Probe 3: Dialogue Preview renders clean-room Pillow capsule, omits nameplate for narration, preserves bleed & cstyle sweep."""
-        overwide = "1234567890" * 6
+        overwide = "1234567890" * 7
         self._load_synthetic_v2([
             Record(cmd_id=35, cmd_name="tag", args=[f"[FF0000]Narrator line[-]\n{overwide}"]),
             Record(cmd_id=10, cmd_name="touch", args=[]),

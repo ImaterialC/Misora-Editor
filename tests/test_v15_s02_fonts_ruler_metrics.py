@@ -223,17 +223,17 @@ class TestV15S02FontsRulerMetrics(unittest.TestCase):
         self.assertNotIn(str(self.app.lbl_char_overflow.cget("fg")).lower(), ("#c9184a", "#ff5c7c"))
 
         self._load_doc("1" * 56)
-        self.assertIn("56/59d · 1/3L · T2", str(self.app.lbl_char_overflow.cget("text")))
+        self.assertIn("~56/57d · 1/3L", str(self.app.lbl_char_overflow.cget("text")))
         self._load_doc("1" * 62)
-        self.assertIn("62/66d · 1/3L · T3", str(self.app.lbl_char_overflow.cget("text")))
+        self.assertIn("~62/67d · 1/4L", str(self.app.lbl_char_overflow.cget("text")))
         self._load_doc("1" * 70)
-        self.assertIn("70/74d · 1/3L · T4", str(self.app.lbl_char_overflow.cget("text")))
+        self.assertIn("~70/72d · 1/4L", str(self.app.lbl_char_overflow.cget("text")))
         self._load_doc("1" * 76)
-        self.assertIn("76/75+d · 1/3L · T5", str(self.app.lbl_char_overflow.cget("text")))
+        self.assertIn("~76/96d · 1/5L", str(self.app.lbl_char_overflow.cget("text")))
 
-        # 4 lines turns red
+        # 4 lines selects the 67d x 4L fitted step
         self._load_doc("L1\nL2\nL3\nL4")
-        self.assertIn("66d · 4/3L · T3", str(self.app.lbl_char_overflow.cget("text")))
+        self.assertIn("67d · 4/4L", str(self.app.lbl_char_overflow.cget("text")))
 
     def test_probe_6_measure_dialogue_metrics_fast_path_and_exact_index(self):
         """Probe 6: Fast-path skips overflow on short lines; binary search finds exact overflow_raw_start."""

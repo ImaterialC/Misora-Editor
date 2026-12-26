@@ -622,5 +622,185 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         self.assertEqual(btn.config_calls, [])
 
 
+class TestV153DialogueResize(unittest.TestCase):
+    """V153-STEP1 calibrated Normal resize profile (core/ruler_tiers.py)."""
+
+    @staticmethod
+    def _widths():
+        from core.ruler_tiers import measure_resize_widths, PROFILE_CALIBRATED_S23_NORMAL
+
+        return measure_resize_widths(lambda s: len(s) * 10, PROFILE_CALIBRATED_S23_NORMAL)
+
+    def test_measure_resize_widths_and_invalid_measure(self):
+        from core.ruler_tiers import (
+            PROFILE_CALIBRATED_S23_NORMAL, PROFILE_LEGACY_54,
+            compute_tier_reference_widths, measure_resize_widths,
+        )
+
+        widths = self._widths()
+        self.assertEqual(widths, {57: 570, 60: 600, 67: 670, 72: 720, 96: 960, 115: 1150, 144: 1440})
+
+        # Non-monotonic or non-positive measurements invalidate the whole profile.
+        self.assertEqual(measure_resize_widths(lambda s: 0, PROFILE_CALIBRATED_S23_NORMAL), {})
+        self.assertEqual(
+            measure_resize_widths(lambda s: -len(s), PROFILE_CALIBRATED_S23_NORMAL), {})
+        decreasing = iter([1000, 500, 400, 300, 200, 100, 50])
+        self.assertEqual(
+            measure_resize_widths(lambda s: next(decreasing), PROFILE_CALIBRATED_S23_NORMAL), {})
+        # Non-decreasing (flat) measurements remain valid; only regressions invalidate.
+        flat = measure_resize_widths(lambda s: 10, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual(flat, {d: 10 for d in (57, 60, 67, 72, 96, 115, 144)})
+
+        legacy = measure_resize_widths(lambda s: len(s) * 10, PROFILE_LEGACY_54)
+        self.assertEqual(legacy, compute_tier_reference_widths(lambda s: len(s) * 10))
+
+    def test_profile_validation(self):
+        from core.ruler_tiers import (
+            PROFILE_LEGACY_54, ResizeStepSpec, RulerCalibrationProfile,
+        )
+
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("empty", ())
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("bad", (ResizeStepSpec(1, 1, 0, 1, 1),))
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("bad", (ResizeStepSpec(1, 1, 10, 1, 6),))
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("bad", (ResizeStepSpec(1, 1, 10, 1, 1),
+                                             ResizeStepSpec(1, 1, 9, 1, 1)))
+        with self.assertRaises(ValueError):
+            RulerCalibrationProfile("legacy-54", (ResizeStepSpec(1, 1, 10, 1, 1),))
+        self.assertEqual(PROFILE_LEGACY_54.profile_id, "legacy-54")
+
+    def test_horizontal_boundaries_exact_and_pm1(self):
+        from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize
+
+        widths = self._widths()
+        edges = [(570, 1), (571, 2), (600, 2), (601, 3), (670, 3), (671, 4),
+                 (720, 4), (721, 5), (960, 5), (961, 6), (1150, 6), (1151, 7),
+                 (1440, 7), (1441, None)]
+        for px, expected in edges:
+            with self.subTest(px=px):
+                result = evaluate_dialogue_resize(px, 1, widths, PROFILE_CALIBRATED_S23_NORMAL)
+                self.assertEqual(result.horiz_step, expected)
+        # 145 digits x 3 lines stays out of range: no cap, no predicted step.
+        result = evaluate_dialogue_resize(1450, 3, widths, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual(result.range_status, "out-of-range")
+        self.assertIsNone(result.selected_step)
+        self.assertIsNone(result.effective_limit_digits)
+        self.assertIsNone(result.q)
+
+    def test_vertical_boundaries_and_selected_step(self):
+        from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize
+
+        widths = self._widths()
+        for lines, expected_v in ((1, 1), (3, 1), (4, 3), (5, 5), (6, 7), (7, None)):
+            with self.subTest(lines=lines):
+                result = evaluate_dialogue_resize(100, lines, widths, PROFILE_CALIBRATED_S23_NORMAL)
+                self.assertEqual(result.vert_step, expected_v)
+        # Width step 1 + 5 lines -> selected is the 96x5 fitted row.
+        result = evaluate_dialogue_resize(100, 5, widths, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual((result.horiz_step, result.vert_step, result.selected_step), (1, 5, 5))
+        self.assertEqual((result.effective_limit_digits, result.effective_cap_w, result.q), (96, 960, 13))
+        self.assertTrue(result.vertical_pressure)
+        self.assertFalse(result.width_pressure)
+        self.assertEqual(result.tier, 5)
+        # 7 lines can never fit -> out-of-range even at minimal width.
+        result = evaluate_dialogue_resize(10, 7, widths, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual(result.range_status, "out-of-range")
+        self.assertIsNone(result.selected_step)
+
+    def test_confidence_gates(self):
+        from core.adv_commands import resolve_document_adv_state
+        from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize
+        from core.story_ast import Record, StoryDocument
+
+        widths = self._widths()
+        # No ADV state at all still yields an estimate marked estimated.
+        plain = evaluate_dialogue_resize(100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL)
+        self.assertEqual(plain.confidence, "estimated")
+        self.assertEqual(plain.selected_step, 1)
+
+        doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["A", "hi"])])
+        state = resolve_document_adv_state(doc)[0]
+        assumed = evaluate_dialogue_resize(100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL, state)
+        self.assertEqual(assumed.confidence, "assumed")
+        self.assertEqual(assumed.assumptions, ("Size ~23", "Window ~Normal"))
+        self.assertEqual(assumed.selected_step, 1)
+
+        doc2 = StoryDocument([
+            Record(cmd_id=36, cmd_name="situation", args=["38"]),
+            Record(cmd_id=6, cmd_name="print", args=["A", "hi"]),
+        ])
+        state2 = resolve_document_adv_state(doc2)[0]
+        inherited = evaluate_dialogue_resize(100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL, state2)
+        self.assertEqual(inherited.confidence, "uncalibrated")
+        self.assertIsNone(inherited.selected_step)
+        self.assertIsNone(inherited.effective_limit_digits)
+        self.assertTrue(any("38" in r for r in inherited.reasons))
+
+        inline = evaluate_dialogue_resize(
+            100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL, state, inline_size=True)
+        self.assertIsNone(inline.selected_step)
+        self.assertIn("Inline size tag", inline.reasons)
+
+    def test_unavailable_inputs_and_legacy_adapter(self):
+        from core.ruler_tiers import (
+            PROFILE_CALIBRATED_S23_NORMAL, PROFILE_LEGACY_54,
+            compute_dialogue_tier, evaluate_dialogue_resize,
+        )
+
+        widths = self._widths()
+        for bad_px, bad_lines, bad_widths in (
+            (-1, 1, widths), ("x", 1, widths), (100, 0, widths),
+            (100, 1, {}), (100, 1, {57: 570}),
+        ):
+            with self.subTest(px=bad_px, lines=bad_lines):
+                result = evaluate_dialogue_resize(bad_px, bad_lines, bad_widths, PROFILE_CALIBRATED_S23_NORMAL)
+                self.assertEqual(result.range_status, "unavailable")
+                self.assertIsNone(result.selected_step)
+
+        legacy_widths = {54: 540, 59: 590, 66: 660, 74: 740}
+        got = evaluate_dialogue_resize(700, 4, legacy_widths, PROFILE_LEGACY_54)
+        want = compute_dialogue_tier(700, 4, legacy_widths)
+        self.assertEqual(got.range_status, "legacy")
+        self.assertEqual(got.confidence, "legacy")
+        self.assertEqual((got.tier, got.horiz_tier, got.vert_tier),
+                         (want.tier, want.horiz_tier, want.vert_tier))
+        self.assertEqual(got.effective_limit_digits, want.effective_limit_digits)
+
+    def test_adv_inspector_describe_and_help_text(self):
+        from core.adv_commands import TEXT_SIZE, resolve_document_adv_state
+        from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize
+        from core.story_ast import Record, StoryDocument
+        from ui.adv_inspector import describe_sources, ruler_help
+
+        doc = StoryDocument([
+            Record(cmd_id=36, cmd_name="situation", args=["38"]),
+            Record(cmd_id=6, cmd_name="print", args=["A", "hi"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "yo"]),
+        ])
+        states = resolve_document_adv_state(doc)
+        text = describe_sources(states[1], TEXT_SIZE)
+        self.assertIn("36 TEXT_SIZE", text)
+        self.assertIn("38", text)
+        self.assertIn("projected boxes #1–#2", text)
+
+        widths = self._widths()
+        result = evaluate_dialogue_resize(100, 2, widths, PROFILE_CALIBRATED_S23_NORMAL, states[1])
+        metrics = {
+            "resize_result": result,
+            "adv_state": states[1],
+            "lines": [{"pixel_width": 100}],
+            "line_count": 2,
+        }
+        help_text = ruler_help(metrics)
+        self.assertIn("Normal reference", help_text)
+        self.assertIn("57×3", help_text)
+        self.assertIn("Size 38 · Inherited", help_text)
+        self.assertIn("Visibility unknown", help_text)
+
+
 if __name__ == "__main__":
     unittest.main()

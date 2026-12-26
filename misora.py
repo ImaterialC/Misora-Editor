@@ -116,7 +116,9 @@ try:
         MTLConfig, MTLEngine, TagMasker, translate_async, MTL_ENGINES, DEFAULT_LLM_PROMPT,
         serialize, parse, sniff_format, apply_to_document, sanitize_speaker,
         DialogueBlock, MetadataBlock, ParseResult,
-        NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
+        BoxAdvState, TEXT_SIZE, resolve_document_adv_state, format_official_command_label,
+        PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize, measure_resize_widths,
+        NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, SIZE_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
         protect_secret, unprotect_secret, redact_secret,
         DecodedText, detect_encoding_and_decode, encode_with_metadata,
         read_text_file_strictly, write_atomic_encoded,
@@ -219,7 +221,9 @@ except ImportError:
         MTLConfig, MTLEngine, TagMasker, translate_async, MTL_ENGINES, DEFAULT_LLM_PROMPT,
         serialize, parse, sniff_format, apply_to_document, sanitize_speaker,
         DialogueBlock, MetadataBlock, ParseResult,
-        NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
+        BoxAdvState, TEXT_SIZE, resolve_document_adv_state, format_official_command_label,
+        PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize, measure_resize_widths,
+        NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, SIZE_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
         protect_secret, unprotect_secret, redact_secret,
         DecodedText, detect_encoding_and_decode, encode_with_metadata,
         read_text_file_strictly, write_atomic_encoded,
@@ -368,7 +372,10 @@ from ui.mixins.all_script_view import (
 from ui.mixins.shell_integration import ShellIntegrationMixin
 from ui.mixins.mtl_drawer import MtlDrawerMixin
 from ui.mixins.search_replace import SearchReplaceMixin
+from ui.adv_inspector import ruler_help
+from ui.dialogue_ruler import draw_calibrated_ruler
 from ui.pa01_layout import (
+    set_tooltip_text,
     BOX0_SUMMARY_MAX_DIGITS,
     BOX0_SUMMARY_MAX_LINES,
     box_action_state,
@@ -661,6 +668,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._subtitle_tip_seen = False
         self._pa04_skip_warning_session: bool = False
         self._last_ruler_tier_state: Tuple[int, int] = (1, 1)
+        self._clean_metrics = None
+        self._adv_projection = None
         self._ww_allow_tier2_tolerance: bool = False
         self._ww_auto_insert_boxes: bool = False
         self._widget_owners: Dict[str, Optional[Tuple[Any, Any, str]]] = {
@@ -2900,6 +2909,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             underline=True,
         )
         self._sweep_cstyle_tags(widget)
+        if widget is getattr(self, "txt_dialogue", None):
+            widget.tag_configure("line_overflow", underline="")
+            widget.tag_configure("line_overflow_tier2", underline="")
+            widget.tag_configure("line_overflow_vertical", underline=True)
+            backgrounds = (t["bg_editor"], t2_pal["hl_bg"], t5_pal["hl_bg"])
+            candidates = (t["accent_yellow"], t2_pal["hl_fg"], "#000000", "#ffffff")
+            for color in candidates:
+                if all(wcag_contrast_ratio(bg, color) >= 4.5 for bg in backgrounds):
+                    widget.tag_configure("ngui_tag", foreground=color)
+                    break
+            self._raise_dialogue_tags(widget)
+            return
         widget.tag_raise("line_overflow")
         widget.tag_raise("line_overflow_tier2")
         widget.tag_raise("ngui_tag")
@@ -5732,6 +5753,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _update_views(self) -> None:
         """Update Game Display View (Page or Continuous, Raw or Compiled Preview) and Raw AST View."""
+        if getattr(self, "_adv_projection", None) and self._adv_projection[0] is not self.current_doc:
+            self._adv_projection = None
+        if self._current_adv_state() is None:
+            self._clear_dialogue_estimate()
         if vars(self).get("subtitle_session"):
             if vars(self).get("_subtitle_workspace") is None:
                 from ui.subtitle_editor import SubtitleWorkspaceController
@@ -6029,7 +6054,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if is_active and first_active_line is None:
                     first_active_line = i + 1
                 marker = " >> " if is_active else "    "
-                raw_lines.append(f"{marker}[{i:03d}] {r.cmd_name:<14} {args_str}")
+                official = format_official_command_label(r.cmd_id)
+                raw_lines.append(f"{marker}[{i:03d}] {r.cmd_name:<14} {args_str} | {official}")
 
             self.txt_raw.insert("1.0", "\n".join(raw_lines))
             if first_active_line is not None:
@@ -6396,6 +6422,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         old_clean_by_ordinal = {i: b.clean_text for i, b in enumerate(old_boxes_snap)}
 
         # Mutate AST & rebuild Box projection
+        self._adv_projection = None
         self.current_doc.records = copy.deepcopy(candidate.records)
         self.current_doc.removed_records = set()
         self.current_doc._rebuild_boxes()
@@ -6778,7 +6805,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         for m in NGUI_TAG_RE.finditer(tx):
             w.tag_add("ngui_tag", f"1.0 + {m.start()}c", f"1.0 + {m.end()}c")
         self._apply_overflow_highlights(w)
-        w.tag_raise("ngui_tag")
+        if w is self.txt_dialogue:
+            self._raise_dialogue_tags(w)
+        else:
+            w.tag_raise("ngui_tag")
 
     def on_copy_script(self) -> None:
         """Copy dialogue across all boxes using CSIF format (Part C.3)."""
@@ -8579,17 +8609,25 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return "break"
 
     def _on_size_dropdown_clicked(self) -> None:
-        """Show dropdown menu for selecting font size scaling tags."""
-        menu = tk.Menu(self, tearoff=0)
-        menu.add_command(label="Small (80%)", command=lambda: self.on_insert_font_size("80%"))
-        menu.add_command(label="Normal (100% / Reset)", command=lambda: self.on_insert_font_size(None))
-        menu.add_command(label="Large (130%)", command=lambda: self.on_insert_font_size("130%"))
-        menu.add_command(label="Extra Large / Roar (160%)", command=lambda: self.on_insert_font_size("160%"))
-        menu.add_command(label="Huge (200%)", command=lambda: self.on_insert_font_size("200%"))
+        """Inspect native size first. Inline markup remains an explicit legacy choice."""
+        previous = getattr(self, "_size_menu", None)
+        if previous is not None:
+            previous.destroy()
+        menu = self._size_menu = tk.Menu(self, tearoff=0)
+        state = self._current_adv_state()
+        if state is not None:
+            menu.add_command(label="Inspect native size…", accelerator=f"{state.field(TEXT_SIZE)} · Locked",
+                             command=lambda: self.adv_inspector.open(TEXT_SIZE))
+            menu.add_separator()
+        legacy = tk.Menu(menu, tearoff=0)
+        for title, value in (("Small (80%)", "80%"), ("Large (130%)", "130%"),
+                             ("Extra Large / Roar (160%)", "160%"), ("Huge (200%)", "200%"),
+                             ("Close size tag", None)):
+            legacy.add_command(label=title, command=lambda size=value: self.on_insert_font_size(size))
+        menu.add_cascade(label="Inline size (Legacy)", menu=legacy)
         try:
-            x = self.winfo_pointerx()
-            y = self.winfo_pointery()
-            menu.tk_popup(x, y)
+            menu.tk_popup(self.btn_size.winfo_rootx(),
+                          self.btn_size.winfo_rooty() + self.btn_size.winfo_height())
         finally:
             menu.grab_release()
 
@@ -9535,12 +9573,23 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 return False
             box_uid = box.segs[0].record.uid if box.segs else None
             old_segs = [s.text for s in box.segs] if len(box.segs) > 1 else None
+            previous_boxes = self.current_doc.boxes
             try:
                 self.current_doc.inject_box(idx, None, new_tx)
             except Exception as e:
                 self.logger.exception(f"Failed to inject box {idx}:", e)
                 self.set_status(f"Error updating box #{idx + 1}: {e}", is_error=True)
                 return False
+
+            # inject_box rebuilds even for typing. Only carry over a projection
+            # for this text-only write to unchanged PRINT / narration records.
+            projection = getattr(self, "_adv_projection", None)
+            updated = self.current_doc.boxes
+            if (projection and projection[0] is self.current_doc and projection[1] is previous_boxes
+                    and len(previous_boxes) == len(updated)
+                    and all(seg.record.cmd_id in (6, 35) for seg in box.segs)
+                    and [seg.record.uid for seg in box.segs] == [seg.record.uid for seg in updated[idx].segs]):
+                self._adv_projection = (self.current_doc, updated, projection[2])
 
             new_segs = None
             if old_segs is not None:
@@ -9881,17 +9930,72 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         """Return canonical 54 digit-width pixel boundary calibrated to the active dialogue font."""
         return self._get_tier_reference_widths()[DIALOGUE_MAX_DIGITS]
 
-    def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
-        """Shared pixel-calibrated multi-tier dialogue measurement helper (DEC-08 / WISH-01).
+    def _current_adv_state(self) -> Optional[BoxAdvState]:
+        """The box list is replaced on every structural rebuild, even at equal count."""
+        doc = getattr(self, "current_doc", None)
+        if (not isinstance(doc, StoryDocument) or not doc.boxes
+                or getattr(self, "is_box0_active", False) or vars(self).get("subtitle_session")
+                or self.var_continuous_view.get() or self.var_preview_compiled.get()):
+            return None
+        index = self.current_box_idx
+        if not 0 <= index < len(doc.boxes):
+            return None
+        cache = getattr(self, "_adv_projection", None)
+        if cache is None or cache[0] is not doc or cache[1] is not doc.boxes:
+            self._adv_projection = (doc, doc.boxes, resolve_document_adv_state(doc))
+        return self._adv_projection[2].get(index)
 
-        Preserves all 6 legacy keys while adding empirical auto-resize tier metadata
-        (54 / 59 / 66 / 74 / 75+ and 4L -> Tier 3 / 5L+ -> Tier 5 vertical coupling).
-        """
-        f = self._get_dialogue_measure_font()
-        tier_widths = self._get_tier_reference_widths()
-        safe_w = tier_widths[DIALOGUE_MAX_DIGITS]
-        tier2_w = tier_widths[59]
-        digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
+    def _clear_dialogue_estimate(self) -> None:
+        inspector = getattr(self, "adv_inspector", None)
+        if inspector is not None:
+            inspector.hide()
+        if getattr(self, "_clean_metrics", None) is not None:
+            self._clean_metrics = None
+            self._last_ruler_tier_state = (1, 1)
+            self._schedule_pixel_ruler_redraw()
+            widget = self.txt_dialogue
+            for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow"):
+                widget.tag_remove(tag, "1.0", "end")
+        if hasattr(self, "lbl_char_overflow"):
+            set_tooltip_text(self.lbl_char_overflow, "Dialogue · legacy wrap target 54d")
+            self.lbl_char_overflow.configure(text="—", fg=self.theme["fg_muted"])
+
+    def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
+        """Legacy fixed-view, preview, wrap and import contract."""
+        widths = self._get_tier_reference_widths()
+        return self._measure_dialogue_lines(text, self._get_dialogue_measure_font(), widths)
+
+    def _measure_clean_dialogue(self, text: str, state: BoxAdvState) -> Dict[str, Any]:
+        """Share one measurement across overlays, indicator and ruler."""
+        font = self._get_dialogue_measure_font()
+        try:
+            widths = measure_resize_widths(font.measure, PROFILE_CALIBRATED_S23_NORMAL)
+        except (tk.TclError, ValueError, TypeError, OverflowError):
+            widths = {}
+        key = (text, font, self._resolve_active_dialogue_font_parts(), self.dialogue_font_size,
+               self.tk.call("tk", "scaling"),
+               tuple(widths.items()))
+        cache = getattr(self, "_clean_metrics", None)
+        if (cache and cache["adv_state"] is state and cache["key"] == key
+                and cache["resize_result"].range_status != "unavailable"):
+            return cache
+        try:
+            metrics = self._measure_dialogue_lines(text, font, widths, state)
+        except (tk.TclError, ValueError, TypeError, OverflowError):
+            metrics = self._measure_dialogue_lines(text, font, {}, state)
+        metrics["key"] = key
+        metrics["paint_key"] = (metrics["resize_result"], key[1:])
+        if not cache or cache["paint_key"] != metrics["paint_key"]:
+            self._schedule_pixel_ruler_redraw()
+        self._clean_metrics = metrics
+        return metrics
+
+    def _measure_dialogue_lines(self, text, f, tier_widths, state=None):
+        clean = state is not None
+        baseline, warning = (57, 60) if clean else (DIALOGUE_MAX_DIGITS, 59)
+        safe_w = tier_widths.get(baseline, 0)
+        tier2_w = tier_widths.get(warning, 0)
+        digit_w = safe_w / float(baseline)
         placeholder_sample = "PlayerName"
 
         raw_lines = text.split("\n") if text else [""]
@@ -9920,7 +10024,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     units.append((j, raw_line[j]))
 
             full_rendered = "".join(piece for _, piece in units)
-            pixel_width = int(f.measure(full_rendered)) if full_rendered else 0
+            pixel_width = int(f.measure(full_rendered)) if full_rendered and safe_w else 0
             overflow_raw_start: Optional[int] = None
             tier2_overflow_raw_start: Optional[int] = None
 
@@ -9956,8 +10060,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         line_count = len(raw_lines)
         max_px = max((l["pixel_width"] for l in line_metrics), default=0)
-        tier_info = compute_dialogue_tier(max_px, line_count, tier_widths)
-        return {
+        if clean:
+            tier_info = evaluate_dialogue_resize(
+                max_px, line_count, tier_widths, PROFILE_CALIBRATED_S23_NORMAL,
+                state, inline_size=bool(SIZE_RE.search(text)),
+            )
+        else:
+            tier_info = compute_dialogue_tier(max_px, line_count, tier_widths)
+        metrics = {
             "safe_w": safe_w,
             "digit_w": digit_w,
             "line_count": line_count,
@@ -9971,15 +10081,23 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             "effective_limit_digits": tier_info.effective_limit_digits,
             "exceeds_tier2": tier_info.exceeds_tier2,
         }
+        if clean:
+            metrics.update(resize_result=tier_info, adv_state=state,
+                           effective_cap_w=tier_info.effective_cap_w)
+        return metrics
 
     def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
-        """Update pixel-calibrated multi-tier 54/59/66/74/75+ (or Box 0 57d x 5L) indicator in Row 1."""
+        """Show a fitted estimate only for clean story Dialogue."""
         lbl = getattr(self, "lbl_char_overflow", None)
         if not lbl or not lbl.winfo_exists():
             return
         t = self.theme
         palette = get_tier_palette(self._is_light_theme())
+        state = self._current_adv_state()
+        if state is None:
+            self._clear_dialogue_estimate()
         if getattr(self, "is_box0_active", False):
+            set_tooltip_text(lbl, "Box 0 summary · 57d × 5 lines")
             ov_fg = palette[5]["fg"]
             if text is None:
                 if hasattr(self, "txt_box0_summary") and self.txt_box0_summary.winfo_exists():
@@ -9999,15 +10117,38 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._last_ruler_tier_state = (1, 1)
             return
         if text is None:
-            if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+            if (state is None and getattr(self, "current_doc", None)
+                    and self.current_doc.boxes and 0 <= self.current_box_idx < len(self.current_doc.boxes)):
+                text = self.current_doc.boxes[self.current_box_idx].clean_text
+            elif hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
                 text = self.txt_dialogue.get("1.0", "end-1c")
             else:
                 text = ""
-        metrics = self._measure_dialogue_metrics(text)
+        metrics = (self._measure_clean_dialogue(text, state) if state is not None
+                   else self._measure_dialogue_metrics(text))
         digit_w = max(1e-6, float(metrics["digit_w"]))
         max_px = max((l["pixel_width"] for l in metrics["lines"]), default=0)
         d_equiv = int(round(max_px / digit_w))
         line_count = metrics["line_count"]
+        fit = metrics.get("resize_result")
+        if fit is not None:
+            help_text = ruler_help(metrics)
+            set_tooltip_text(lbl, help_text)
+            self.adv_inspector.refresh(state, help_text, bool(SIZE_RE.search(text)))
+            observed = ">57" if fit.width_pressure and d_equiv <= 57 else str(d_equiv)
+            if fit.range_status == "unavailable":
+                observed = "?"
+            prefix = "~" if fit.assumptions and fit.selected_step else ""
+            limit = fit.effective_limit_digits or "?"
+            cap_lines = (PROFILE_CALIBRATED_S23_NORMAL.steps[fit.selected_step - 1].lines
+                         if fit.selected_step else None)
+            lines_label = f"{line_count}/{cap_lines}L" if cap_lines else f"{line_count}L"
+            color = t["fg_muted"] if fit.tier == 1 else palette[fit.tier]["fg"]
+            if wcag_contrast_ratio(t["bg_panel"], color) < 4.5:
+                color = best_contrast_fg(t["bg_panel"])
+            lbl.config(text=f"{prefix}{observed}/{limit}d · {lines_label}",
+                       bg=t["bg_panel"], fg=color)
+            return
         if "tier" in metrics and "vert_tier" in metrics:
             tier = int(metrics["tier"])
             vert_tier = int(metrics["vert_tier"])
@@ -10035,49 +10176,46 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
                 self._schedule_pixel_ruler_redraw()
 
+    @staticmethod
+    def _raise_dialogue_tags(widget: tk.Text) -> None:
+        available = widget.tag_names()
+        for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow",
+                    "ngui_tag", "search_hit", "sel"):
+            if tag in available:
+                widget.tag_raise(tag)
+
     def _apply_overflow_highlights(self, widget: Optional[tk.Text]) -> None:
-        """Apply inline multi-tier overflow highlights: amber for 55..59d, red for >=60d or >=4L (Box 0 & Preview immune)."""
+        """Draw disjoint width bands and an independent logical-line underline."""
         if not widget or not widget.winfo_exists():
             return
-        if widget is getattr(self, "txt_dialogue_preview", None):
-            try:
-                widget.tag_remove("line_overflow", "1.0", tk.END)
-                widget.tag_remove("line_overflow_tier2", "1.0", tk.END)
-            except Exception:
-                pass
+        if widget is not getattr(self, "txt_dialogue", None):
+            if widget is getattr(self, "txt_dialogue_preview", None):
+                for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow"):
+                    widget.tag_remove(tag, "1.0", "end")
             return
-        if getattr(self, "is_box0_active", False) and widget in (
-            getattr(self, "txt_dialogue", None),
-            getattr(self, "txt_dialogue_preview", None),
-        ):
-            try:
-                widget.tag_remove("line_overflow", "1.0", tk.END)
-                widget.tag_remove("line_overflow_tier2", "1.0", tk.END)
-            except Exception:
-                pass
+        for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow"):
+            widget.tag_remove(tag, "1.0", "end")
+        state = self._current_adv_state()
+        if state is None:
             return
-        try:
-            widget.tag_remove("line_overflow", "1.0", tk.END)
-            widget.tag_remove("line_overflow_tier2", "1.0", tk.END)
-            text = widget.get("1.0", "end-1c")
-            metrics = self._measure_dialogue_metrics(text)
-            line_count = metrics["line_count"]
-            for info in metrics["lines"]:
-                ln = info["line_no"]
-                ov_start = info["overflow_raw_start"]
-                t2_end = info.get("tier2_overflow_raw_start")
-                if ln >= 4:
-                    widget.tag_add("line_overflow", f"{ln}.0", f"{ln}.end")
-                elif ov_start is not None:
-                    widget.tag_add("line_overflow", f"{ln}.{ov_start}", f"{ln}.end")
-                    if line_count <= 3:
-                        if t2_end is not None:
-                            if t2_end > ov_start:
-                                widget.tag_add("line_overflow_tier2", f"{ln}.{ov_start}", f"{ln}.{t2_end}")
-                        else:
-                            widget.tag_add("line_overflow_tier2", f"{ln}.{ov_start}", f"{ln}.end")
-        except Exception:
-            pass
+        text = widget.get("1.0", "end-1c")
+        metrics = self._measure_clean_dialogue(text, state)
+        if metrics["resize_result"].range_status == "unavailable":
+            return
+        for line in metrics["lines"]:
+            number = line["line_no"]
+            end = f"{number}.end"
+            amber = line["overflow_raw_start"]
+            red = line["tier2_overflow_raw_start"]
+            if number >= 4 and line["raw_len"]:
+                widget.tag_add("line_overflow_vertical", f"{number}.0", end)
+            # Tk's +Nc walks characters even when line.column counts UTF-16 units.
+            if amber is not None and (red is None or amber < red):
+                stop = end if red is None else f"{number}.0 + {red}c"
+                widget.tag_add("line_overflow_tier2", f"{number}.0 + {amber}c", stop)
+            if red is not None:
+                widget.tag_add("line_overflow", f"{number}.0 + {red}c", end)
+        self._raise_dialogue_tags(widget)
 
     def _apply_gutter_overflow_tag(self, gutter_widget: Optional[tk.Text]) -> None:
         """Color vertical line-number gutter red from line 4+ (3 or more linebreaks)."""
@@ -10123,10 +10261,19 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         marker_fg = t["misora_pink"]
 
         canvas.configure(bg=gutter_bg)
-        keep_item = getattr(self, "_pa01_select_box_canvas_item", None)
+        clean = canvas is getattr(self, "ruler_clean", None)
+        keep_item = getattr(self, "_pa01_select_box_canvas_item", None) if clean else None
         for item_id in canvas.find_all():
             if item_id != keep_item:
                 canvas.delete(item_id)
+
+        state = self._current_adv_state() if clean else None
+        if state is not None:
+            metrics = self._measure_clean_dialogue(self.txt_dialogue.get("1.0", "end-1c"), state)
+            canvas.configure(bg=t["bg_panel"])
+            draw_calibrated_ruler(canvas, x0, metrics["tier_widths_px"], metrics["resize_result"],
+                                  palette, self._get_ruler_measure_font(), keep_item)
+            return
 
         tier_widths = self._get_tier_reference_widths()
         safe_w = tier_widths[DIALOGUE_MAX_DIGITS]
@@ -14175,6 +14322,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.subtitle_session = None
         self.current_file_path = None
         self.current_doc = None
+        self._adv_projection = None
         self.current_unity_env = None
         self.current_text_obj = None
         self.is_bundle_file = False
@@ -14363,6 +14511,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.subtitle_session = None
         self.current_file_path = None
         self.current_doc = None
+        self._adv_projection = None
         self.current_unity_env = None
         self.current_text_obj = None
         self.is_bundle_file = False

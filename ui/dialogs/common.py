@@ -1023,7 +1023,7 @@ class AutoWordWrapDialog(tk.Toplevel):
 
         ttk.Checkbutton(
             smart_box,
-            text="Allow Tier-2 tolerance (55–59d, ≤3 lines)",
+            text="Allow wrap tolerance (55–59d, up to 3 lines)",
             variable=self.var_tier2_tolerance,
             style="Panel.TCheckbutton",
         ).pack(anchor="w", pady=1)

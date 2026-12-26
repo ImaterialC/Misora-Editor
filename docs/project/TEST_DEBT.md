@@ -34,7 +34,13 @@ Pre-Commit-1 baseline on clean `HEAD` `70c6f7dd` reproduced `1 FAIL` (`test_07` 
 
 1. `tests/test_v15_s01_stability_remediation.py::test_probe_2` — exhibits a pre-existing `PA-05a` `use_xuat_cache=True` async pump interaction (untouched in `PA-05b` and Issue #46).
 
-The remaining item is pre-existing local live-Tk test debt outside the 43 hosted headless suites.
+Recorded 2026-12-27 during `v1.5.3` Step 1 verification (baseline `13038ba3`, reproduced identically in a clean base worktree unless noted):
+
+2. `tests/test_v15_s09_core_fixes_54d.py::test_probe_2` — `_pinned_speaker_name` resolves `'Pecorine'` where the fixture expects `'Kokkoro'`; pre-existing at `13038ba3`, unrelated to the Step 1 diff.
+3. `tests/test_stab_w2_03_t08b1_narrow_reachability.py::test_06_map045_withdrawn_select_box_and_ruler_disposition` — AST contract expects 4 `winfo_ismapped` call sites in `misora.py`; the file already contains 8 at `13038ba3` (owners `_redraw_pixel_rulers`, `_is_point_in_editor_workspace`, `_focusable`). Stale contract predating Step 1.
+4. Order-dependent live-Tk flakes observed once inside a 20-suite batch on `feat/v153-cat-adv-ruler`: `tests/test_v15_track5_live_tk.py::test_aud13_shift_click_checkbox_then_shift_down_uses_selection_cursor` (empty selection set) and `tests/test_misora_ui_integration.py::test_11_ribbon_compact_buttons_and_undo_redo` (ribbon `winfo_reqwidth` 615 > 550). Both pass in isolation on the branch and at base; suspected cross-test state pollution, not a Step 1 regression.
+
+The remaining items are pre-existing local live-Tk test debt outside the 43 hosted headless suites.
 
 ## F. CI / tooling debt — TD-04
 

@@ -1,0 +1,74 @@
+"""Viewport-limited reference scale for the clean Dialogue canvas."""
+from __future__ import annotations
+
+from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, digit_sample
+
+
+def draw_calibrated_ruler(canvas, origin, widths, result, palette, font, selector):
+    width, height = canvas.winfo_width(), canvas.winfo_height()
+    if not canvas.winfo_ismapped() or width <= origin + 2 or height < 6 or not widths:
+        return
+    steps = PROFILE_CALIBRATED_S23_NORMAL.steps
+    cap = result.effective_limit_digits
+    lane = height - 2
+    bounds = []
+    if selector is not None and canvas.itemcget(selector, "state") != "hidden":
+        box = canvas.bbox(selector)
+        if box:
+            bounds.append(box)
+    positions = {s.digits: origin + widths[s.digits] for s in steps}
+    tiers = {s.digits: s.tier for s in steps}
+    left = origin
+    for step in steps:
+        right = min(width, positions[step.digits])
+        if left < right:
+            canvas.create_rectangle(left, 0, right, height, outline="",
+                                    fill=palette[step.tier]["band"], tags="reference_band")
+        left = right
+    if cap and positions[57] < min(positions[cap], width):
+        canvas.create_rectangle(positions[57], lane, min(width, positions[cap]), height,
+                                outline="", fill=palette[tiers[cap]]["hl_fg"], tags="extension")
+
+    ticks = set()
+    for digits, x in positions.items():
+        if x >= width:
+            continue
+        active = digits == cap
+        color = palette[tiers[digits]]["hl_fg"]
+        canvas.create_rectangle(max(origin, x - int(active)), 0 if active else lane - 5,
+                                x + 1, lane, fill=color, outline="", tags="boundary")
+        ticks.add(x)
+    decades = []
+    for digits in range(5, 145, 5):
+        if digits in positions:
+            continue
+        x = origin + font.measure(digit_sample(digits))
+        if x >= width or x in ticks:
+            continue
+        ticks.add(x)
+        tier = next(s.tier for s in steps if digits <= s.digits)
+        color = palette[tier]["hl_fg"]
+        canvas.create_rectangle(x, lane - (4 if digits % 10 == 0 else 2),
+                                x + 1, lane, fill=color, outline="", tags="minor_tick")
+        if digits % 10 == 0:
+            decades.append(digits)
+            tiers[digits] = tier
+            positions[digits] = x
+
+    for digits in dict.fromkeys([57, 60, cap, *widths, *decades]):
+        if not digits or positions[digits] >= width:
+            continue
+        x = positions[digits]
+        label = "57d" if digits == 57 else str(digits)
+        color = palette[tiers[digits]]["hl_fg"]
+        weight = "bold" if digits in widths else "normal"
+        item = canvas.create_text(x - 2, 0, text=label, anchor="ne", fill=color,
+                                  font=("Segoe UI", -min(12, lane - 2), weight), tags="ruler_label")
+        box = canvas.bbox(item)
+        if (not box or box[0] < origin or box[2] > width or box[1] < 0 or box[3] > lane
+                or any(box[0] < b[2] + 2 and box[2] + 2 > b[0] for b in bounds)):
+            canvas.delete(item)
+        else:
+            bounds.append(box)
+    if selector is not None:
+        canvas.tag_raise(selector)

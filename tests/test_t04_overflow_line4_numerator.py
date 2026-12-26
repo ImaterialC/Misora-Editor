@@ -80,24 +80,25 @@ class _T04OverflowTestBase(unittest.TestCase):
 class TestT04DefectProbes(_T04OverflowTestBase):
     """4 failing-first Probes for T-04 (MUST fail pre-patch with 0 errors, pass post-patch)."""
 
-    def test_probe_1_line4_gets_line_overflow_tag_in_dialogue(self) -> None:
-        """Probe 1: 4-line short text gets line_overflow highlight across line 4 and red 4/3L header."""
+    def test_probe_1_line4_gets_vertical_underline_and_fitted_header(self) -> None:
+        """Probe 1: 4-line short text gets line_overflow_vertical underline on line 4 and fitted 67d/4L header."""
         self._open_story([
             Record(cmd_id=6, cmd_name="print", args=["Pecorine", "L1\nL2\nL3\nLine 4"]),
         ])
-        ranges = self._tag_ranges(self.app.txt_dialogue, "line_overflow")
+        ranges = self._tag_ranges(self.app.txt_dialogue, "line_overflow_vertical")
         self.assertEqual(ranges, ("4.0", "4.6"))
-        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "5/66d · 4/3L · T3")
+        self.assertEqual(self._tag_ranges(self.app.txt_dialogue, "line_overflow"), ())
+        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "~5/67d · 4/4L")
         self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_tier_fg(3))
 
-    def test_probe_2_line5_gets_line_overflow_tag_in_dialogue(self) -> None:
-        """Probe 2: 5-line short text gets line_overflow highlight on both line 4 and line 5."""
+    def test_probe_2_line5_gets_vertical_underline_on_lines_4_and_5(self) -> None:
+        """Probe 2: 5-line short text underlines both line 4 and line 5 with a fitted 96d/5L header."""
         self._open_story([
             Record(cmd_id=6, cmd_name="print", args=["Pecorine", "L1\nL2\nL3\nLine 4\nLine 5"]),
         ])
-        ranges = self._tag_ranges(self.app.txt_dialogue, "line_overflow")
+        ranges = self._tag_ranges(self.app.txt_dialogue, "line_overflow_vertical")
         self.assertEqual(ranges, ("4.0", "4.6", "5.0", "5.6"))
-        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "5/75+d · 5/3L · T5")
+        self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "~5/96d · 5/5L")
         self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_tier_fg(5))
 
     def test_probe_3_boundary_54d_numerator_shows_gt_prefix(self) -> None:
@@ -121,40 +122,61 @@ class TestT04DefectProbes(_T04OverflowTestBase):
             "has_width_overflow": True,
             "lines": [{"line_no": 1, "pixel_width": 546, "overflow_raw_start": 54, "raw_len": 55}],
         }
-        with mock.patch.object(self.app, "_measure_dialogue_metrics", return_value=sub_digit_metrics):
+        with mock.patch.object(self.app, "_current_adv_state", return_value=None), \
+                mock.patch.object(self.app, "_measure_dialogue_metrics", return_value=sub_digit_metrics):
             self.app._update_char_overflow_indicator("x" * 54)
         self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), ">54/59d · 1/3L · T2")
         self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_ov_fg())
 
-        with mock.patch.object(self.app, "_measure_dialogue_metrics", return_value=normal_55_metrics):
+        with mock.patch.object(self.app, "_current_adv_state", return_value=None), \
+                mock.patch.object(self.app, "_measure_dialogue_metrics", return_value=normal_55_metrics):
             self.app._update_char_overflow_indicator("x" * 55)
         self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "55/59d · 1/3L · T2")
         self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self._expected_ov_fg())
 
-    def test_probe_4_line4_with_width_overflow_highlights_full_line(self) -> None:
-        """Probe 4: Line 4 that also exceeds 54d highlights from 4.0..4.end (not only 4.<ov_start>..4.end)."""
+    def test_probe_4_line4_with_width_overflow_underlines_full_line(self) -> None:
+        """Probe 4: Line 4 past 57d underlines fully and takes the amber band from the 57d offset."""
         overwide_l4 = "1234567890" * 6
         self._open_story([
             Record(cmd_id=6, cmd_name="print", args=["Pecorine", f"L1\nL2\nL3\n{overwide_l4}"]),
         ])
-        ranges = self._tag_ranges(self.app.txt_dialogue, "line_overflow")
-        self.assertEqual(ranges, ("4.0", f"4.{len(overwide_l4)}"))
+        state = self.app._current_adv_state()
+        metrics = self.app._measure_clean_dialogue(
+            self.app.txt_dialogue.get("1.0", "end-1c"), state)
+        line4 = metrics["lines"][3]
+        amber = line4["overflow_raw_start"]
+        self.assertIsNotNone(amber)
+        self.assertEqual(
+            self._tag_ranges(self.app.txt_dialogue, "line_overflow_vertical"),
+            ("4.0", f"4.{len(overwide_l4)}"),
+        )
+        self.assertEqual(
+            self._tag_ranges(self.app.txt_dialogue, "line_overflow_tier2"),
+            (f"4.{amber}", f"4.{len(overwide_l4)}"),
+        )
 
 
 class TestT04RegressionGuards(_T04OverflowTestBase):
     """8 Regression Guards for T-04 (MUST pass both pre-patch and post-patch)."""
 
     def test_guard_1_width_overflow_still_tagged(self) -> None:
-        """Guard 1: Horizontal width overflow on line 1 remains tagged from overflow_raw_start to 1.end."""
+        """Guard 1: Width past 57d keeps the amber band; exactly 60d stays out of the red band."""
         overwide = "1234567890" * 6
         self._open_story([
             Record(cmd_id=6, cmd_name="print", args=["Pecorine", overwide]),
         ])
-        metrics = self.app._measure_dialogue_metrics(overwide)
-        ov_start = metrics["lines"][0]["overflow_raw_start"]
-        self.assertIsNotNone(ov_start)
-        ranges = self._tag_ranges(self.app.txt_dialogue, "line_overflow")
-        self.assertEqual(ranges, (f"1.{ov_start}", f"1.{len(overwide)}"))
+        state = self.app._current_adv_state()
+        metrics = self.app._measure_clean_dialogue(overwide, state)
+        line = metrics["lines"][0]
+        amber = line["overflow_raw_start"]
+        red = line["tier2_overflow_raw_start"]
+        self.assertIsNotNone(amber)
+        self.assertIsNone(red)
+        self.assertEqual(
+            self._tag_ranges(self.app.txt_dialogue, "line_overflow_tier2"),
+            (f"1.{amber}", f"1.{len(overwide)}"),
+        )
+        self.assertEqual(self._tag_ranges(self.app.txt_dialogue, "line_overflow"), ())
 
     def test_guard_2_gutter_overflow_line4_still_tagged(self) -> None:
         """Guard 2: Gutter line-number widget keeps gutter_overflow tag on lines 4+."""
@@ -227,7 +249,8 @@ class TestT04RegressionGuards(_T04OverflowTestBase):
             "has_width_overflow": False,
             "lines": [{"line_no": 1, "pixel_width": 540, "overflow_raw_start": None, "raw_len": 54}],
         }
-        with mock.patch.object(self.app, "_measure_dialogue_metrics", return_value=exact_54_metrics):
+        with mock.patch.object(self.app, "_current_adv_state", return_value=None), \
+                mock.patch.object(self.app, "_measure_dialogue_metrics", return_value=exact_54_metrics):
             self.app._update_char_overflow_indicator("x" * 54)
         self.assertEqual(str(self.app.lbl_char_overflow.cget("text")), "54/54d · 1/3L")
         self.assertEqual(str(self.app.lbl_char_overflow.cget("fg")), self.app.theme["fg_muted"])
