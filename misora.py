@@ -814,6 +814,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._selected_boxes: Set[int] = set()
         self._as_selection_anchor: Optional[int] = None
         self._as_shift_range: Optional[Set[int]] = None
+        self._as_shift_cursor: Optional[int] = None
         self._locked_boxes: Set[int] = set()
         self._locked_box_uids: Set[int] = set()
         self._modified_box_uids: Set[int] = set()
@@ -1490,6 +1491,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             "_cont_resize_job",
             "_pixel_ruler_redraw_job",
             "_eyedropper_after_id",
+            "_dnd_after_job",
         ):
             if hasattr(self, job_attr):
                 job_id = getattr(self, job_attr)
@@ -2426,9 +2428,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         u_sz = int(self.prefs["ui_font_size"])
 
         accent_fg = best_contrast_fg(t["misora_pink"])
-        panel_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
-        editor_fg = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
-        hl_fg = best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
+        panel_fg = _ensure_wcag_fg(t["fg_text"], t["bg_panel"], "#14141a", "#ffffff", min_ratio=4.5)
+        editor_fg = _ensure_wcag_fg(t["fg_text"], t["bg_editor"], "#14141a", "#ffffff", min_ratio=4.5)
+        hl_fg = _ensure_wcag_fg(t["fg_text"], t["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5)
 
         self.configure(bg=t["bg_dark"])
 
@@ -2486,7 +2488,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     dark_p = self._is_dark_color(t["bg_panel"])
                     r_btn_bg = self._shift_hex(t["bg_panel"], 10 if dark_p else -8)
                     r_btn_h = self._shift_hex(t["bg_panel"], 22 if dark_p else -16)
-                    r_btn_fg = best_contrast_fg(r_btn_bg, t["fg_text"], "#ffffff")
+                    r_btn_fg = _ensure_wcag_fg(t["fg_text"], r_btn_bg, "#14141a", "#ffffff", min_ratio=4.5)
                     w.configure(
                         bg=r_btn_bg,
                         fg=r_btn_fg,
@@ -2518,7 +2520,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     )
                 elif role == "check_panel":
                     panel_dis_fg = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], panel_fg)
-                    panel_chk_fg = _ensure_wcag_fg(panel_fg, t["bg_dark"], t["fg_text"], "#ffffff")
+                    panel_chk_fg = _ensure_wcag_fg(panel_fg, t["bg_dark"], "#14141a", "#ffffff")
                     w.configure(
                         bg=t["bg_panel"],
                         fg=panel_chk_fg,
@@ -2530,8 +2532,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     )
                 elif role == "check_accent":
                     panel_dis_fg = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], panel_fg)
-                    panel_chk_fg = _ensure_wcag_fg(panel_fg, t["bg_dark"], t["fg_text"], "#ffffff")
-                    accent_chk_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_panel"], t["fg_text"], "#ffffff")
+                    panel_chk_fg = _ensure_wcag_fg(panel_fg, t["bg_dark"], "#14141a", "#ffffff")
+                    accent_chk_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_panel"], "#14141a", "#ffffff")
                     w.configure(
                         bg=t["bg_panel"],
                         fg=panel_chk_fg,
@@ -2543,8 +2545,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     )
                 elif role == "check_ribbon":
                     editor_dis_fg = _wcag_muted_fg(t["fg_muted"], t["bg_editor"], editor_fg)
-                    editor_chk_fg = _ensure_wcag_fg(editor_fg, t["bg_panel"], t["fg_text"], "#ffffff")
-                    ribbon_act_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_editor"], t["fg_text"], "#ffffff")
+                    editor_chk_fg = _ensure_wcag_fg(editor_fg, t["bg_panel"], "#14141a", "#ffffff")
+                    ribbon_act_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_editor"], "#14141a", "#ffffff")
                     w.configure(
                         bg=t["bg_editor"],
                         fg=editor_chk_fg,
@@ -6939,9 +6941,52 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.is_dirty = True
 
     def _reset_as_selection_anchor(self) -> None:
-        """Clear All Script Shift-selection anchor and active shift-range state."""
+        """Clear All Script Shift-selection anchor, range, and logical cursor state."""
         self._as_selection_anchor = None
         self._as_shift_range = None
+        self._as_shift_cursor = None
+
+    def _snapshot_selected_box_uids(self) -> Tuple[Set[int], bool]:
+        """Lift valid `_selected_boxes` indices to surviving box UIDs plus Box 0 flag (AUD-03)."""
+        raw_sel = getattr(self, "_selected_boxes", None)
+        if not isinstance(raw_sel, set) or not raw_sel:
+            return set(), False
+        doc = getattr(self, "current_doc", None)
+        boxes = getattr(doc, "boxes", None) or ()
+        uids: Set[int] = set()
+        for idx in raw_sel:
+            if isinstance(idx, int) and 0 <= idx < len(boxes):
+                b_uid = _get_box_uid(boxes[idx])
+                if b_uid is not None:
+                    uids.add(b_uid)
+        return uids, (-1 in raw_sel)
+
+    def _restore_selected_box_uids(self, selected_uids: Set[int], box0_selected: bool) -> None:
+        """Rebuild `_selected_boxes` from surviving UIDs after structural box mutation (AUD-03)."""
+        doc = getattr(self, "current_doc", None)
+        remapped: Set[int] = set()
+        if doc is not None:
+            for idx, box in enumerate(getattr(doc, "boxes", None) or ()):
+                b_uid = _get_box_uid(box)
+                if b_uid is not None and b_uid in selected_uids:
+                    remapped.add(idx)
+            if box0_selected and callable(getattr(doc, "has_metadata", None)) and doc.has_metadata():
+                remapped.add(-1)
+        if hasattr(self, "_selected_boxes"):
+            self._selected_boxes = remapped
+        if hasattr(self, "_reset_as_selection_anchor"):
+            self._reset_as_selection_anchor()
+        var_sel = getattr(self, "var_select_box_mode", None)
+        if var_sel is not None and hasattr(var_sel, "set"):
+            try:
+                var_sel.set(bool(remapped))
+            except Exception:
+                pass
+        fp = getattr(self, "current_file_path", None)
+        if fp and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(fp) if hasattr(self, "_find_open_doc_key") else Path(fp).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["selected_boxes"] = set(remapped)
 
     def _as_apply_shift_range(self, target_idx: int, *, move_pointer: bool) -> None:
         """Apply Excel-like Shift range selection to `target_idx` in All Script (WISH-09)."""
@@ -6966,6 +7011,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._selected_boxes = new_sel
         self._as_selection_anchor = resolved_anchor
         self._as_shift_range = new_range
+        self._as_shift_cursor = target_idx
         if hasattr(self, "var_select_box_mode"):
             self.var_select_box_mode.set(bool(self._selected_boxes))
         if move_pointer:
@@ -6991,10 +7037,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return "break"
         self._flush_quick_edit_session()
         cur_ptr = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
-        if cur_ptr not in order:
-            cur_pos = 0
+        active_range = getattr(self, "_as_shift_range", None)
+        shift_cursor = getattr(self, "_as_shift_cursor", None)
+        if active_range is not None and shift_cursor in order:
+            cur_end = shift_cursor
         else:
-            cur_pos = order.index(cur_ptr)
+            cur_end = cur_ptr
+        cur_pos = order.index(cur_end) if cur_end in order else 0
         new_pos = max(0, min(len(order) - 1, cur_pos + (1 if delta > 0 else -1)))
         new_idx = order[new_pos]
         if getattr(self, "_as_selection_anchor", None) not in order:
@@ -7275,6 +7324,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_box_new(self) -> None:
         """Create and insert a new dialogue box after current box."""
+        if vars(self).get("subtitle_session"):
+            return
         if not self.current_doc:
             self.show_toast("No story document loaded")
             return
@@ -7282,6 +7333,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
         self._flush_quick_edit_session()
         self._sync_modified_uids_from_indices()
+        sel_uids, box0_sel = self._snapshot_selected_box_uids()
 
         if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
             cur_sp = self._pinned_speaker_name
@@ -7315,6 +7367,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             label="New Box"
         )
         self.current_box_idx = ins_idx
+        self._restore_selected_box_uids(sel_uids, box0_sel)
+        self._resync_box_indices_from_uids()
         self._mark_document_dirty(self.current_file_path)
         self._modified_boxes.add(ins_idx)
         self._track_modified_box_uid(ins_idx)
@@ -7742,6 +7796,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_box_copy(self) -> None:
         """Copy selected box(es) or current box to box clipboard using CSIF format (Part C.1)."""
+        if vars(self).get("subtitle_session"):
+            return
         if not self.current_doc or not self.current_doc.boxes:
             self.show_toast("No story document loaded")
             return
@@ -7799,6 +7855,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_box_cut(self) -> None:
         """Cut selected box(es) or current box in one undo batch."""
+        if vars(self).get("subtitle_session"):
+            return
         if not self.current_doc or not self.current_doc.boxes:
             self.show_toast("No story document loaded")
             return
@@ -7857,6 +7915,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             label="Cut Box(es)"
         )
         self._selected_boxes.clear()
+        if hasattr(self, "_reset_as_selection_anchor"):
+            self._reset_as_selection_anchor()
+        var_sel = getattr(self, "var_select_box_mode", None)
+        if var_sel is not None and hasattr(var_sel, "set"):
+            try:
+                var_sel.set(False)
+            except Exception:
+                pass
+        if self.current_file_path and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["selected_boxes"] = set()
         self._resync_box_indices_from_uids()
         if self.current_box_idx >= len(self.current_doc.boxes):
             self.current_box_idx = max(0, len(self.current_doc.boxes) - 1)
@@ -8146,6 +8216,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if self._reject_unsupported_structural_op("Insert dialogue box(es)"):
                 return
             self._sync_modified_uids_from_indices()
+            sel_uids, box0_sel = self._snapshot_selected_box_uids()
             if is_box0 or not self.current_doc.boxes:
                 ins_idx = 0
             else:
@@ -8191,6 +8262,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
             self.is_box0_active = False
             self.current_box_idx = ins_idx + len(snaps_to_apply) - 1
+            self._restore_selected_box_uids(sel_uids, box0_sel)
             self._resync_box_indices_from_uids()
             self._mark_document_dirty(self.current_file_path)
             self._dirty_state_changed()
@@ -8402,8 +8474,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return "break"
 
         mutated_count = 0
+        structural_inserted = False
         self._flush_quick_edit_session()
         self._sync_modified_uids_from_indices()
+        sel_uids, box0_sel = self._snapshot_selected_box_uids()
         self.undo_journal.begin_batch("Multi-box Delimiter Paste")
         try:
             if not self.is_box_locked(box_idx):
@@ -8481,11 +8555,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     )
                     self._modified_boxes.add(target_idx)
                     self._track_modified_box_uid(target_idx)
+                    structural_inserted = True
                     mutated_count += 1
         finally:
             self.undo_journal.end_batch()
 
         if mutated_count > 0:
+            if structural_inserted:
+                self._restore_selected_box_uids(sel_uids, box0_sel)
             if self.current_file_path and hasattr(self, "open_documents") and hasattr(self, "_modified_box_uids"):
                 open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
                 if open_k and open_k in self.open_documents:
@@ -9640,6 +9717,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if self.current_doc.has_metadata():
                 self.is_box0_active = True
                 if self.var_continuous_view.get():
+                    self._as_shift_range = None
+                    self._as_shift_cursor = None
+                    self._as_selection_anchor = -1
                     self._focus_continuous_box(-1, move_cursor=True)
                 else:
                     self._update_views()
@@ -9648,6 +9728,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if self.current_doc and self.current_box_idx > 0:
             self.current_box_idx -= 1
             if self.var_continuous_view.get():
+                self._as_shift_range = None
+                self._as_shift_cursor = None
+                self._as_selection_anchor = self.current_box_idx
                 self._focus_continuous_box(self.current_box_idx, move_cursor=True)
             else:
                 self._update_views()
@@ -9667,6 +9750,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.is_box0_active = False
             self.current_box_idx = 0
             if self.var_continuous_view.get():
+                self._as_shift_range = None
+                self._as_shift_cursor = None
+                self._as_selection_anchor = 0
                 self._focus_continuous_box(0, move_cursor=True)
             else:
                 self._update_views()
@@ -9675,6 +9761,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if self.current_doc and self.current_box_idx < len(self.current_doc.boxes) - 1:
             self.current_box_idx += 1
             if self.var_continuous_view.get():
+                self._as_shift_range = None
+                self._as_shift_cursor = None
+                self._as_selection_anchor = self.current_box_idx
                 self._focus_continuous_box(self.current_box_idx, move_cursor=True)
             else:
                 self._update_views()
@@ -13548,6 +13637,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if hasattr(self, "_locked_box_uids") and self._locked_box_uids is not None
                 else None
             )
+            has_selected_boxes = hasattr(self, "_selected_boxes") and isinstance(self._selected_boxes, set)
+            prev_selected_boxes = set(self._selected_boxes) if has_selected_boxes else None
+            prev_anchor = getattr(self, "_as_selection_anchor", None)
+            raw_prev_range = getattr(self, "_as_shift_range", None)
+            prev_shift_range = set(raw_prev_range) if isinstance(raw_prev_range, set) else raw_prev_range
+            prev_shift_cursor = getattr(self, "_as_shift_cursor", None)
+            if has_selected_boxes and hasattr(self, "_snapshot_selected_box_uids"):
+                sel_uids, box0_sel = self._snapshot_selected_box_uids()
+            else:
+                sel_uids, box0_sel = set(), False
             pending_jp_register: List[Tuple[int, str]] = []
             pending_jp_unregister: List[int] = []
             try:
@@ -13604,6 +13703,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self._modified_box_uids = prev_mod_uids
                 if prev_locked_uids is not None:
                     self._locked_box_uids = prev_locked_uids
+                if prev_selected_boxes is not None:
+                    self._selected_boxes = prev_selected_boxes
+                if hasattr(self, "_as_selection_anchor"):
+                    self._as_selection_anchor = prev_anchor
+                if hasattr(self, "_as_shift_range"):
+                    self._as_shift_range = prev_shift_range
+                if hasattr(self, "_as_shift_cursor"):
+                    self._as_shift_cursor = prev_shift_cursor
                 if hasattr(self, "_resync_box_indices_from_uids"):
                     self._resync_box_indices_from_uids()
                 raise
@@ -13613,6 +13720,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if pending_jp_unregister and hasattr(self.sync_manager, "unregister_jp_keys"):
                     self.sync_manager.unregister_jp_keys(pending_jp_unregister)
             self.is_box0_active = bool((not self.current_doc.boxes) and self.current_doc.has_metadata())
+            if has_selected_boxes and hasattr(self, "_restore_selected_box_uids"):
+                self._restore_selected_box_uids(sel_uids, box0_sel)
+            elif hasattr(self, "_reset_as_selection_anchor"):
+                self._reset_as_selection_anchor()
             target_p = target_file or self.current_file_path
             if target_p and hasattr(self, "open_documents"):
                 open_k = self._find_open_doc_key(target_p) if hasattr(self, "_find_open_doc_key") else Path(target_p).resolve()
@@ -13905,23 +14016,59 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return "break"
 
     def _on_opened_files_activate(self, _event: Optional[tk.Event] = None) -> str:
-        """Transfer keyboard focus from Opened Files into the active editor widget (WISH-05)."""
-        target = None
+        """Transfer keyboard focus from Opened Files into the active mapped editor widget (WISH-05 / AUD-04)."""
+        def _focusable(w: Any) -> bool:
+            if w is None:
+                return False
+            try:
+                return bool(w.winfo_exists() and w.winfo_ismapped())
+            except tk.TclError:
+                return False
+
+        candidates: List[Any] = []
         if vars(self).get("subtitle_session"):
             sub_ws = vars(self).get("_subtitle_workspace")
-            target = getattr(sub_ws, "text", None) if sub_ws is not None else None
-        elif getattr(self, "is_box0_active", False):
-            target = getattr(self, "ent_box0_title", None)
+            candidates.append(getattr(sub_ws, "text", None) if sub_ws is not None else None)
         elif getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
-            target = getattr(self, "txt_continuous", None)
-        if target is None:
-            target = getattr(self, "txt_dialogue", None)
-        if target is not None:
-            try:
-                if target.winfo_exists():
+            canvas = getattr(self, "cont_canvas", None)
+            if _focusable(canvas):
+                if getattr(self, "is_box0_active", False):
+                    box0_card = getattr(self, "_as_box0_card", None)
+                    if not _focusable(getattr(box0_card, "txt_summary", None)) and hasattr(self, "_focus_continuous_box"):
+                        try:
+                            self._focus_continuous_box(-1)
+                        except Exception:
+                            pass
+                        box0_card = getattr(self, "_as_box0_card", None)
+                    candidates.append(getattr(box0_card, "txt_summary", None))
+                else:
+                    vis = getattr(self, "_as_visible_cards", {}) or {}
+                    cur_idx = getattr(self, "current_box_idx", 0)
+                    card = vis.get(cur_idx)
+                    if not _focusable(getattr(card, "txt_body", None)) and hasattr(self, "_focus_continuous_box"):
+                        try:
+                            self._focus_continuous_box(cur_idx)
+                        except Exception:
+                            pass
+                        vis = getattr(self, "_as_visible_cards", {}) or {}
+                        card = vis.get(cur_idx)
+                    candidates.append(getattr(card, "txt_body", None))
+                candidates.append(canvas)
+            else:
+                candidates.append(getattr(self, "txt_continuous", None))
+        elif getattr(self, "is_box0_active", False):
+            candidates.append(getattr(self, "txt_box0_summary", None))
+            candidates.append(getattr(self, "entry_box0_title", None))
+        else:
+            candidates.append(getattr(self, "txt_dialogue", None))
+
+        for target in candidates:
+            if _focusable(target):
+                try:
                     target.focus_set()
-            except tk.TclError:
-                pass
+                    break
+                except tk.TclError:
+                    continue
         return "break"
 
     def _prune_document_caches(
@@ -16702,19 +16849,59 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             h = int(v_paned.winfo_height())
             if not (x0 <= sx < x0 + w and y0 <= sy < y0 + h):
                 return False
-            hit = self.winfo_containing(sx, sy)
             excluded = [
-                getattr(self, name, None)
+                ex
                 for name in ("left_frame", "left_rail", "right_rail", "side_drawer")
+                if (ex := getattr(self, name, None)) is not None
             ]
+            hit = self.winfo_containing(sx, sy)
+            if hit is None:
+                # On Windows, winfo_containing returns None when another OS window covers (sx, sy)
+                # (e.g., Explorer during drag-and-drop or a backgrounded test window). Still reject
+                # excluded docks and any mapped child Toplevel covering the drop point.
+                for ex in excluded:
+                    try:
+                        if ex.winfo_exists() and ex.winfo_ismapped():
+                            ex0, ey0 = int(ex.winfo_rootx()), int(ex.winfo_rooty())
+                            ew, eh = int(ex.winfo_width()), int(ex.winfo_height())
+                            if ex0 <= sx < ex0 + ew and ey0 <= sy < ey0 + eh:
+                                return False
+                    except Exception:
+                        pass
+                pending = list(self.winfo_children())
+                while pending:
+                    child = pending.pop()
+                    if isinstance(child, tk.Toplevel):
+                        try:
+                            if (
+                                child.winfo_exists()
+                                and child.winfo_ismapped()
+                                and child.state() not in ("withdrawn", "iconic")
+                            ):
+                                tx0, ty0 = int(child.winfo_rootx()), int(child.winfo_rooty())
+                                tw, th = int(child.winfo_width()), int(child.winfo_height())
+                                if tx0 <= sx < tx0 + tw and ty0 <= sy < ty0 + th:
+                                    return False
+                        except Exception:
+                            pass
+                        try:
+                            pending.extend(child.winfo_children())
+                        except Exception:
+                            pass
+                return True
+            top_fn = getattr(hit, "winfo_toplevel", None)
+            if callable(top_fn) and top_fn() is not self:
+                return False
+            saw_v_paned = False
             while hit is not None:
                 for ex in excluded:
-                    if ex is not None and hit is ex:
+                    if hit is ex:
                         return False
                 if hit is v_paned:
+                    saw_v_paned = True
                     break
                 hit = getattr(hit, "master", None)
-            return True
+            return saw_v_paned
         except Exception:
             return False
 

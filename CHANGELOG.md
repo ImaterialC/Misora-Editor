@@ -3,13 +3,26 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-This project uses a **project-specific four-part stabilization versioning** scheme (`1.4.15.1`, `1.4.15.2`, ...; NOT SemVer 2.0.0) on top of latest released `1.4.15` (`DEC-16`).
+Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; documentation and symbol-index commits do not increment the version. Historical four-part stabilization entries remain provenance (`DEC-16`).
 
-> **Release Authority (`DEC-30`):** Latest public release is **`1.5.0`** (superseding historical `DEC-01A` hold). Intermediate engineering slices hold `__version__` flat at the released baseline until an explicit release-cut charter promotes the next version (`v1.5.1` Misora Auto Story queued); docs-only commits never increment `__version__`. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
+> **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
 ## [Unreleased]
 
-- Queued roadmap target: `v1.5.1` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
+- Queued roadmap target: `v1.5.3+` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
+
+## [1.5.2] — 2026-12-26 (Audit Hardening Wave B)
+
+### Fixed
+- Hardened custom-theme WCAG contrast, All Script selection remapping and focus, setup wizard grab restoration, safe regex validation, workspace drop hit-testing, and teardown cancellation.
+
+### Verification
+- See the Wave B verification report in `ImaterialC/A` for exact local and Hosted CI results.
+
+## [1.5.1] — 2026-12-26 (Audit Hardening Wave A)
+
+### Fixed
+- Recorded the post-`v1.5.0` baseline at `add947e1`; Wave A audit fixes precede Wave B.
 
 ## [1.5.0] — 2026-12-25
 

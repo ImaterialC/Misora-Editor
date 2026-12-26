@@ -12,14 +12,17 @@ Verification test suite for Slice S9a:
 """
 
 import sys
+import re
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from core.search_engine import ProjectSearchEngine
+from core.search_engine import ProjectSearchEngine, validate_safe_regex_pattern
 from core.story_ast import norm_search
 
 
@@ -129,6 +132,52 @@ class TestS9aSearchUnicode(unittest.TestCase):
                 norm_direct,
                 f"_norm_search_with_spans and norm_search mismatch on {s!r}: '{norm_from_spans}' != '{norm_direct}'",
             )
+
+    def test_07_aud21_rejects_backtracking_and_keeps_translator_patterns(self):
+        unsafe = [
+            (r"(a+)+$", 0), (r"([a-z]+)*$", 0), (r"(a|a)+$", 0),
+            (r"(a|aa)+$", 0), (r"(a|A)+$", re.IGNORECASE),
+            (r"(\w|[a-z])+$", 0), (r"(a|.)+$", 0), (r"(ab|a)+$", 0),
+            (r"(\w+){2,}$", 0), (r"(a+)\1+", 0), (r".*.*.*x", 0),
+            ("a" * 513, 0), ("(" * 17 + "a" + ")" * 17, 0), (r"a{1,5000}", 0),
+        ]
+        for pattern, flags in unsafe:
+            with self.subTest(pattern=pattern):
+                started = time.perf_counter()
+                with self.assertRaises(re.error):
+                    validate_safe_regex_pattern(pattern, flags)
+                self.assertLess(time.perf_counter() - started, 0.05)
+        for pattern in (
+            r"[ぁ-ん]+", r"\[[0-9A-Fa-f]{6}\]", r"\[rub:[^\]]+\].+?\[/rub\]",
+            r"(?:Pecorine|Kokkoro)\d+", r"(foo|bar)+", r"(ab|ac)+",
+            r"[a+]+", r"\+\+", r"(\d{2}-)+",
+        ):
+            with self.subTest(allowed=pattern):
+                validate_safe_regex_pattern(pattern)
+                re.compile(pattern)
+
+    def test_08_aud21_compile_matcher_rejects_unsafe_regex(self):
+        from core.search_engine import SearchOptions
+
+        with self.assertRaisesRegex(ValueError, "Invalid regex"):
+            ProjectSearchEngine._compile_matcher(SearchOptions(query="(a+)+$", use_regex=True))
+
+    def test_09_aud21_ui_preflight_rejects_before_worker_start(self):
+        import ui.mixins.search_replace as search_replace
+
+        mixin = object.__new__(search_replace.SearchReplaceMixin)
+        mixin.search_var = Mock(get=lambda: "(a+)+$")
+        mixin.var_regex = Mock(get=lambda: True)
+        mixin.var_case = Mock(get=lambda: False)
+        mixin._is_searching = False
+        mixin._search_thread = None
+        mixin._search_highlights_active = False
+        with patch.object(search_replace.messagebox, "showerror") as showerror, \
+             patch("threading.Thread.start") as start:
+            mixin.on_start_search()
+        showerror.assert_called_once()
+        start.assert_not_called()
+        self.assertFalse(mixin._is_searching)
 
 
 if __name__ == "__main__":

@@ -128,7 +128,7 @@ def _set_box0_meta_header_widget(
     s_str = str(subtitle or "").strip()
     card_bg = theme.get("bg_panel", "#ffffff")
     fg_title = _ensure_wcag_fg(theme.get("fg_text", "#221833"), card_bg, min_ratio=4.5)
-    fg_sep = theme.get("misora_pink", "#7b42bc")
+    fg_sep = _wcag_muted_fg(theme.get("misora_pink", "#7b42bc"), card_bg, fg_title, min_ratio=4.5)
     fg_sub = _wcag_muted_fg(theme.get("fg_muted", fg_title), card_bg, fg_title, min_ratio=4.5)
     base_fam = font_tuple[0] if isinstance(font_tuple, (tuple, list)) and len(font_tuple) >= 1 else "Segoe UI"
     base_sz = int(font_tuple[1]) if isinstance(font_tuple, (tuple, list)) and len(font_tuple) >= 2 else 9
@@ -293,6 +293,7 @@ class _AllScriptPoolCard(tk.Frame):
             "<Shift-Button-1>",
             lambda e, c=self: (c.txt_source.focus_set(), self.app._on_as_card_click(c, e), "break")[2] if self.app else "break",
         )
+        self.txt_source.bind("<Shift-B1-Motion>", lambda _e: "break")
         self.txt_source.bind(
             "<Double-Button-1>",
             lambda _e, c=self: (self.app._on_as_card_double_click(c), "break")[1] if self.app else "break",
@@ -366,6 +367,7 @@ class _AllScriptPoolCard(tk.Frame):
             "<Shift-Button-1>",
             lambda e, c=self: (c.txt_body.focus_set(), self.app._on_as_card_click(c, e), "break")[2] if self.app else "break",
         )
+        self.txt_body.bind("<Shift-B1-Motion>", lambda _e: "break")
         self.txt_body.bind(
             "<Double-Button-1>",
             lambda _e, c=self: (self.app._on_as_card_double_click(c), "break")[1] if self.app else "break",
@@ -559,6 +561,8 @@ class _AllScriptBox0Card(tk.Frame):
             w.bind("<Shift-Button-1>", lambda e, b=self: (b.txt_summary.focus_set(), self.app._on_as_box0_click(e), "break")[2] if self.app else "break")
             w.bind("<Double-Button-1>", lambda _e: (self.app._on_as_box0_double_click(), "break")[1] if self.app else "break")
             w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
+        for w in (self.txt_summary, self.txt_source_summary, self.lbl_meta, self.lbl_src_meta):
+            w.bind("<Shift-B1-Motion>", lambda _e: "break")
         for w in (self.txt_summary, self.txt_source_summary):
             w.bind("<Up>", lambda _e: (self.app.on_prev_box(), "break")[1] if self.app else "break")
             w.bind("<Down>", lambda _e: (self.app.on_next_box(), "break")[1] if self.app else "break")
@@ -698,6 +702,7 @@ class AllScriptViewMixin:
             self._selected_boxes.clear()
             self._as_shift_range = None
             self._as_selection_anchor = None
+            self._as_shift_cursor = None
         if self.var_continuous_view.get():
             if self.current_doc and hasattr(self, "_refresh_as_visible_selection_slots"):
                 self._refresh_as_visible_selection_slots()
@@ -730,6 +735,7 @@ class AllScriptViewMixin:
             selected.add(-1)
         self._selected_boxes = selected
         self._as_shift_range = None
+        self._as_shift_cursor = None
         if hasattr(self, "var_select_box_mode"):
             self.var_select_box_mode.set(bool(self._selected_boxes))
         if self.var_continuous_view.get():
@@ -746,6 +752,7 @@ class AllScriptViewMixin:
         self._selected_boxes.clear()
         self._as_shift_range = None
         self._as_selection_anchor = None
+        self._as_shift_cursor = None
         if hasattr(self, "var_select_box_mode"):
             self.var_select_box_mode.set(False)
         if self.var_continuous_view.get():
@@ -1028,7 +1035,9 @@ class AllScriptViewMixin:
         t = self.theme
         d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
         d_font_tuple = self._get_dialogue_font_tuple(d_sz)
-        editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+        editor_fg = _ensure_wcag_fg(
+            t["fg_text"], t["bg_editor"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
         is_active = bool(getattr(self, "is_box0_active", False))
         is_selected = -1 in self._selected_boxes
         if getattr(box0, "var_selected", None) is not None:
@@ -1044,6 +1053,14 @@ class AllScriptViewMixin:
         border_col = pal["border_col"]
         border_w = pal["border_w"]
         body_border = pal["body_border"]
+        hdr_fg = _ensure_wcag_fg(
+            t["fg_text"], hdr_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
+        rail_fallback = _legacy_best_contrast_fg(rail_bg, "#14141a", "#ffffff")
+        sel_glyph_fg = _wcag_muted_fg(t["misora_pink"], rail_bg, rail_fallback, min_ratio=4.5)
+        badge_fg = _wcag_muted_fg(t["misora_pink"], hdr_bg, hdr_fg, min_ratio=4.5)
+        hl_fallback = _legacy_best_contrast_fg(t["highlight_bg"], "#14141a", "#ffffff")
+        hl_fg = _wcag_muted_fg(t["misora_pink"], t["highlight_bg"], hl_fallback, min_ratio=4.5)
 
         box0.configure(bg=card_bg, highlightbackground=border_col, highlightcolor=border_col, highlightthickness=border_w)
         box0.left_rail.configure(bg=rail_bg)
@@ -1055,7 +1072,7 @@ class AllScriptViewMixin:
             box0.lbl_sel.configure(text="", image=ico_sel, compound="none", bg=rail_bg)
             box0.lbl_sel._pa01_icon_ref = ico_sel
         else:
-            box0.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=rail_bg, fg=t["misora_pink"])
+            box0.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=rail_bg, fg=sel_glyph_fg)
         set_tooltip_text(
             box0.lbl_sel,
             f"Select Meta (Dialogue Box #0) — {'Selected' if is_selected else 'Not selected'} ({len(self._selected_boxes)} selected)",
@@ -1064,10 +1081,10 @@ class AllScriptViewMixin:
         box0.lbl_badge.configure(
             text="▶ #000" if is_active else "◆ #000",
             bg=hdr_bg,
-            fg=t["misora_pink"],
+            fg=badge_fg,
         )
         set_tooltip_text(box0.lbl_badge, "Meta (Dialogue Box #0) — Story metadata & synopsis (double-click to open)")
-        box0.lbl_title_tag.configure(bg=hdr_bg, fg=_legacy_best_contrast_fg(hdr_bg, t["fg_text"], "#ffffff"))
+        box0.lbl_title_tag.configure(bg=hdr_bg, fg=hdr_fg)
 
         meta = self.current_doc.get_metadata()
         if hasattr(box0, "box0_split"):
@@ -1088,7 +1105,7 @@ class AllScriptViewMixin:
             bg=t["bg_editor"],
             fg=editor_fg,
             selectbackground=t["highlight_bg"],
-            selectforeground=t["misora_pink"],
+            selectforeground=hl_fg,
             highlightbackground=body_border,
             highlightcolor=body_border,
         )
@@ -1124,7 +1141,18 @@ class AllScriptViewMixin:
         border_col = pal["border_col"]
         border_w = pal["border_w"]
         body_border = pal["body_border"]
-        hdr_fg = _legacy_best_contrast_fg(hdr_bg, t["fg_text"], "#ffffff")
+        hdr_fg = _ensure_wcag_fg(
+            t["fg_text"], hdr_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
+        card_fg = _ensure_wcag_fg(
+            t["fg_text"], card_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
+        rail_fallback = _legacy_best_contrast_fg(rail_bg, "#14141a", "#ffffff")
+        sel_glyph_fg = _wcag_muted_fg(t["misora_pink"], rail_bg, rail_fallback, min_ratio=4.5)
+        lock_glyph_fg = _wcag_muted_fg(t["accent_yellow"], rail_bg, rail_fallback, min_ratio=4.5)
+        badge_fg = _wcag_muted_fg(t["misora_pink"], hdr_bg, hdr_fg, min_ratio=4.5)
+        voice_fg = _wcag_muted_fg(t["accent_blue"], hdr_bg, hdr_fg, min_ratio=4.5)
+        muted_speaker_fg = _wcag_muted_fg(t["fg_muted"], hdr_bg, hdr_fg, min_ratio=4.5)
 
         card.configure(bg=card_bg, highlightbackground=border_col, highlightcolor=border_col, highlightthickness=border_w)
         card.left_rail.configure(bg=rail_bg)
@@ -1133,8 +1161,8 @@ class AllScriptViewMixin:
         card.sel_slot.configure(bg=rail_bg)
         card.lock_slot.configure(bg=rail_bg)
         card.dual_hdr.configure(bg=card_bg)
-        card.lbl_dual_src_actor.configure(bg=card_bg, fg=hdr_fg)
-        card.lbl_dual_tgt_actor.configure(bg=card_bg, fg=hdr_fg)
+        card.lbl_dual_src_actor.configure(bg=card_bg, fg=card_fg)
+        card.lbl_dual_tgt_actor.configure(bg=card_bg, fg=card_fg)
         if hasattr(card, "txt_body") and card.txt_body.winfo_exists():
             card.txt_body.configure(highlightbackground=body_border, highlightcolor=body_border)
         if hasattr(card, "txt_source") and card.txt_source.winfo_exists():
@@ -1148,7 +1176,7 @@ class AllScriptViewMixin:
             card.lbl_sel.configure(text="", image=ico_sel, compound="none", bg=rail_bg)
             card.lbl_sel._pa01_icon_ref = ico_sel
         else:
-            card.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=rail_bg, fg=t["misora_pink"])
+            card.lbl_sel.configure(text="☑" if is_selected else "☐", image="", compound="none", bg=rail_bg, fg=sel_glyph_fg)
 
         ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=rail_bg, size=(14, 14))
         lock_glyph = "🔒" if is_locked else "🔓"
@@ -1156,12 +1184,12 @@ class AllScriptViewMixin:
             card.lbl_lock.configure(text=lock_glyph, image=ico_lock, compound="none", bg=rail_bg)
             card.lbl_lock._pa01_icon_ref = ico_lock
         else:
-            card.lbl_lock.configure(text=lock_glyph, image="", compound="none", bg=rail_bg, fg=t["accent_yellow"])
+            card.lbl_lock.configure(text=lock_glyph, image="", compound="none", bg=rail_bg, fg=lock_glyph_fg)
 
         card.lbl_badge.configure(
             text=f"{'▶' if is_active else '◆'} #{box_num:03d}",
             bg=hdr_bg,
-            fg=t["misora_pink"],
+            fg=badge_fg,
         )
         is_spoken = False
         voice_cue = ""
@@ -1169,18 +1197,18 @@ class AllScriptViewMixin:
             box = self.current_doc.boxes[b_idx]
             is_spoken = bool(box.speaker) or getattr(self.current_doc, "doc_kind", "") == "lipsync_others"
             voice_cue = str(getattr(box, "voice_cue", "") or "")
-        card.lbl_speaker.configure(bg=hdr_bg, fg=hdr_fg if is_spoken else t["fg_muted"])
+        card.lbl_speaker.configure(bg=hdr_bg, fg=hdr_fg if is_spoken else muted_speaker_fg)
         if voice_cue:
             ico_voice = load_pa01_icon(self, "voice_cue", bg_hex=hdr_bg, size=(14, 14))
             if ico_voice is not None:
-                card.lbl_voice.configure(text=f" {voice_cue}", image=ico_voice, compound="left", bg=hdr_bg, fg=t["accent_blue"])
+                card.lbl_voice.configure(text=f" {voice_cue}", image=ico_voice, compound="left", bg=hdr_bg, fg=voice_fg)
                 card.lbl_voice._pa01_icon_ref = ico_voice
             else:
-                card.lbl_voice.configure(text=f"🔊 {voice_cue}", image="", compound="none", bg=hdr_bg, fg=t["accent_blue"])
+                card.lbl_voice.configure(text=f"🔊 {voice_cue}", image="", compound="none", bg=hdr_bg, fg=voice_fg)
         else:
-            card.lbl_voice.configure(text="", image="", compound="none", bg=hdr_bg, fg=t["accent_blue"])
+            card.lbl_voice.configure(text="", image="", compound="none", bg=hdr_bg, fg=voice_fg)
             card.lbl_voice._pa01_icon_ref = None
-        card.lbl_segs.configure(bg=hdr_bg, fg=t["misora_pink"])
+        card.lbl_segs.configure(bg=hdr_bg, fg=badge_fg)
         card.body_wrap.configure(bg=card_bg)
 
     def _patch_as_card_header(self, card: _AllScriptPoolCard, box_idx: int) -> None:
@@ -1236,7 +1264,11 @@ class AllScriptViewMixin:
         d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
         d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
         d_font_tuple = self._get_dialogue_font_tuple(d_sz)
-        editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+        editor_fg = _ensure_wcag_fg(
+            t["fg_text"], t["bg_editor"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
+        hl_fallback = _legacy_best_contrast_fg(t["highlight_bg"], "#14141a", "#ffffff")
+        hl_fg = _wcag_muted_fg(t["misora_pink"], t["highlight_bg"], hl_fallback, min_ratio=4.5)
 
         card.body_wrap.configure(width=self._as_body_w, height=self._as_body_h)
         txt = card.txt_body
@@ -1248,7 +1280,7 @@ class AllScriptViewMixin:
             bg=t["bg_editor"],
             fg=editor_fg,
             selectbackground=t["highlight_bg"],
-            selectforeground=t["misora_pink"],
+            selectforeground=hl_fg,
             highlightbackground=t["border"],
             highlightcolor=t["border"],
         )
@@ -1580,6 +1612,7 @@ class AllScriptViewMixin:
             selected = True
         self._as_selection_anchor = box_idx
         self._as_shift_range = None
+        self._as_shift_cursor = None
         # The cards are always interactive; this compatibility state reflects whether
         # there is an active selection and controls only the Row-3 All/None actions.
         self.var_select_box_mode.set(bool(self._selected_boxes))
@@ -1612,6 +1645,7 @@ class AllScriptViewMixin:
             selected = True
         self._as_selection_anchor = -1
         self._as_shift_range = None
+        self._as_shift_cursor = None
         self.var_select_box_mode.set(bool(self._selected_boxes))
         self._refresh_as_visible_selection_slots()
         self._update_dialogue_select_box_ui()
@@ -1634,6 +1668,7 @@ class AllScriptViewMixin:
         self.is_box0_active = True
         self._as_selection_anchor = -1
         self._as_shift_range = None
+        self._as_shift_cursor = None
         self._set_as_active_card(old_idx, -1)
         self._sync_header_controls_for_card(-1)
         self._update_raw_view()
@@ -1663,6 +1698,7 @@ class AllScriptViewMixin:
         self.current_box_idx = box_idx
         self._as_selection_anchor = box_idx
         self._as_shift_range = None
+        self._as_shift_cursor = None
         self._set_as_active_card(old_idx, box_idx)
         self._sync_header_controls_for_card(box_idx)
         self._update_raw_view()
@@ -1687,7 +1723,9 @@ class AllScriptViewMixin:
         t = self.theme
         d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
         d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
-        editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+        editor_fg = _ensure_wcag_fg(
+            t["fg_text"], t["bg_editor"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
 
         try:
             self._as_highlighted_idx = None

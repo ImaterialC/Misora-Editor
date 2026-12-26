@@ -1,6 +1,6 @@
 # Completed Milestones
 
-**Current baseline:** `v1.5.0` Release Cut (based on `main@df257c4b5a0428217350f0a51ac72e7dee449239`) · public release `1.5.0` · 2026-12-25.
+**Current baseline:** `v1.5.2` Audit Hardening Wave B · public release `1.5.0` · 2026-12-26.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
 
 ## DEF-10 — UI modular decomposition
@@ -82,7 +82,7 @@ GitHub Actions run [#49879383086](https://github.com/ImaterialC/Misora-Editor/ac
 
 - Latest public release: **`1.5.0`** (`DEC-30`, superseding historical `DEC-01A` hold; prior public release `1.4.15`).
 - Internal stabilization (historical): **1.4.15.1 through 1.4.15.19** for STAB-W0..W2, **1.4.15.20 through 1.4.15.32** for MOD-01..MOD-13, and **1.4.15.33 through 1.4.15.38** for BUGFIX-W1A..W3B. These are project-internal increments, not public releases or SemVer patch releases.
-- Next queued roadmap target: **`v1.5.1`** (Misora Auto Story CLI). Docs-only commits never increment `__version__` (`DEC-30`).
+- Next queued roadmap target: **`v1.5.3+`** (Misora Auto Story CLI). Docs-only and N-4 commits never increment `__version__` (`DEC-31`).
 
 Historical issue and release detail is in [CHANGELOG.md](../../CHANGELOG.md) and [HISTORY_INDEX.md](../archive/HISTORY_INDEX.md). Load only the one relevant section.
 
@@ -119,6 +119,8 @@ All entries below are merged on `main`. Historical v3 and batch entries have bee
 | v1.5.0 Track 4 | `40033c80` · [Verification report](https://github.com/ImaterialC/A/blob/main/Misora/Reports/2026-12-25_V150_Track4_Verification_Retry_Report.md) | `WISH-04..06`: setup wizard, CDN path settings, reviewed bundle import and Opened Files keyboard navigation. Native DPI and Explorer drag-and-drop sign-off remain pending. |
 | v1.5.0 Track 5 | `df257c4b` · [Verification report](https://github.com/ImaterialC/A/blob/main/Misora/Reports/2026-12-25_V150_Track5_Verification_Report.md) | `WISH-09` (`T-10` Excel-like All Script range selection & 4-state card palette), `WISH-10` (Windows DWM dark title bar `core/win_chrome.py` & flat `clam` `ttk.Scrollbar`), and `WISH-11` (right-aligned window title version). |
 | `v1.5.0` Release Cut | Staged (`DEC-30`) | Promoted `__init__.__version__` to `1.5.0`, converted 5 version-pin tests to dynamic parity, superseded `DEC-01A` with `DEC-30`, and reconciled active release docs. Final verification/merge/tag pending Chores/Test Agent. |
+| `v1.5.1` Wave A | `add947e1` | Post-release audit hardening baseline; compact patch increment under `DEC-31`. |
+| `v1.5.2` Audit Hardening Wave B | Verification report | Closed AUD-03/04/07/13/14/21/23 with regression coverage for selection, focus, contrast, regex safety, grabs, hit-testing and teardown. |
 
 ### `v1.5.0` verification snapshot
 

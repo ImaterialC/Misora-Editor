@@ -16,7 +16,7 @@ from core.raw_text_snapshot import (
 from core.undo_journal import BoxSnapshotReplaceDelta
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.ruby_view import RubyCanvasView
-from ui.theme_utils import HEX_COLOR_RE, best_contrast_fg, wcag_relative_luminance
+from ui.theme_utils import HEX_COLOR_RE, _ensure_wcag_fg, best_contrast_fg, wcag_relative_luminance
 
 
 def _compute_readonly_tint(bg_hex: str) -> str:
@@ -110,8 +110,12 @@ class BottomDockMixin:
         self.qe_body_wrap = self._tag_role(tk.Frame(self.tab_quick_edit_frame, bg=t["bg_panel"]), "panel")
         self.qe_body_wrap.pack(fill="both", expand=True, padx=8, pady=(0, 6))
 
-        qe_editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
-        qe_hl_fg = _legacy_best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
+        qe_editor_fg = _ensure_wcag_fg(
+            t["fg_text"], t["bg_editor"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
+        qe_hl_fg = _ensure_wcag_fg(
+            t["fg_text"], t["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
         self.qe_scroll_y = ttk.Scrollbar(self.qe_body_wrap, orient="vertical")
         self.qe_scroll_x = ttk.Scrollbar(self.qe_body_wrap, orient="horizontal")
         self.txt_quick_edit = tk.Text(
@@ -258,7 +262,9 @@ class BottomDockMixin:
         )
         self.lbl_raw_text_title.pack(side="left")
         readonly_bg = _compute_readonly_tint(t["bg_editor"])
-        readonly_fg = _legacy_best_contrast_fg(readonly_bg, t["fg_text"], "#ffffff")
+        readonly_fg = _ensure_wcag_fg(
+            t["fg_text"], readonly_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
         self.raw_text_body = tk.Frame(self.tab_raw_text_frame, bg=readonly_bg, bd=1, relief="solid")
         self.raw_text_body.pack(fill="both", expand=True, padx=8, pady=(0, 6))
         self.txt_raw_text = tk.Text(
@@ -286,7 +292,9 @@ class BottomDockMixin:
             fg=readonly_fg,
             ruby_fg=t["fg_muted"],
             select_bg=t["highlight_bg"],
-            select_fg=_legacy_best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff"),
+            select_fg=_ensure_wcag_fg(
+                t["fg_text"], t["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+            ),
             border_col=t["border"],
             base_font_spec=d_font_tuple,
         )
@@ -419,7 +427,13 @@ class BottomDockMixin:
         active_bg = theme.get("misora_pink", "#c45ca8")
         panel_bg = theme.get("bg_panel", "#ffffff")
         bg = active_bg if is_on else panel_bg
-        fg = legacy_best(active_bg) if is_on else legacy_best(panel_bg, theme.get("fg_text", "#221833"), "#ffffff")
+        fg = (
+            legacy_best(active_bg)
+            if is_on
+            else _ensure_wcag_fg(
+                theme.get("fg_text", "#221833"), panel_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
+            )
+        )
         try:
             btn.configure(
                 text="MeCab",
@@ -489,7 +503,9 @@ class BottomDockMixin:
         active_bg = theme["misora_pink"]
         active_fg = legacy_best(active_bg)
         normal_bg = theme["bg_panel"]
-        normal_fg = legacy_best(normal_bg, theme["fg_text"], "#ffffff")
+        normal_fg = _ensure_wcag_fg(
+            theme["fg_text"], normal_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
+        )
         active_tab = getattr(self, "_bottom_tab", "raw")
         buttons = {
             "raw": getattr(self, "btn_tab_raw_commands", None),
@@ -529,10 +545,14 @@ class BottomDockMixin:
                 if widget.winfo_exists():
                     widget.configure(
                         bg=theme["bg_editor"],
-                        fg=legacy_best(theme["bg_editor"], theme["fg_text"], "#ffffff"),
+                        fg=_ensure_wcag_fg(
+                            theme["fg_text"], theme["bg_editor"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
+                        ),
                         insertbackground=theme["misora_pink"],
                         selectbackground=theme["highlight_bg"],
-                        selectforeground=legacy_best(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
+                        selectforeground=_ensure_wcag_fg(
+                            theme["fg_text"], theme["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
+                        ),
                     )
             except Exception:
                 pass
@@ -545,12 +565,18 @@ class BottomDockMixin:
                     raw_text_body = getattr(self, "raw_text_body", None)
                     if raw_text_body is not None and raw_text_body.winfo_exists():
                         raw_text_body.configure(bg=readonly_bg)
+                    raw_fg = _ensure_wcag_fg(
+                        theme["fg_text"], readonly_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
+                    )
+                    raw_sel_fg = _ensure_wcag_fg(
+                        theme["fg_text"], theme["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
+                    )
                     raw_text.configure(
                         bg=readonly_bg,
-                        fg=legacy_best(readonly_bg, theme["fg_text"], "#ffffff"),
+                        fg=raw_fg,
                         insertbackground=theme["misora_pink"],
                         selectbackground=theme["highlight_bg"],
-                        selectforeground=legacy_best(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
+                        selectforeground=raw_sel_fg,
                     )
                     get_font = getattr(self, "_get_dialogue_font_tuple", None)
                     font_spec = get_font(getattr(self, "dialogue_font_size", 10)) if callable(get_font) else raw_text.cget("font")
@@ -560,10 +586,10 @@ class BottomDockMixin:
                     if ruby_view is not None and ruby_view.winfo_exists():
                         ruby_view.apply_theme(
                             bg=readonly_bg,
-                            fg=legacy_best(readonly_bg, theme["fg_text"], "#ffffff"),
+                            fg=raw_fg,
                             ruby_fg=theme["fg_muted"],
                             select_bg=theme["highlight_bg"],
-                            select_fg=legacy_best(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
+                            select_fg=raw_sel_fg,
                             border_col=theme["border"],
                             base_font_spec=font_spec,
                         )
@@ -771,9 +797,13 @@ class BottomDockMixin:
             theme = getattr(self, "theme", {}) or {}
             legacy_best = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
             readonly_bg = _compute_readonly_tint(theme.get("bg_editor", "#faf8fe"))
-            fg = legacy_best(readonly_bg, theme.get("fg_text", "#221833"), "#ffffff")
+            fg = _ensure_wcag_fg(
+                theme.get("fg_text", "#221833"), readonly_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
+            )
             sel_bg = theme.get("highlight_bg", "#e8dbfa")
-            sel_fg = legacy_best(sel_bg, theme.get("fg_text", "#221833"), "#ffffff")
+            sel_fg = _ensure_wcag_fg(
+                theme.get("fg_text", "#221833"), sel_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
+            )
             raw_txt = getattr(self, "txt_raw_text", None)
             get_font = getattr(self, "_get_dialogue_font_tuple", None)
             if callable(get_font):

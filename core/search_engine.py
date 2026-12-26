@@ -39,6 +39,531 @@ _TOKEN_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+MAX_REGEX_PATTERN_LEN = 512
+MAX_REGEX_GROUP_DEPTH = 16
+MAX_FINITE_REPEAT = 1000
+
+try:
+    import re._parser as _re_parser  # type: ignore[attr-defined]
+except Exception:
+    try:
+        import sre_parse as _re_parser  # type: ignore[no-redef]
+    except Exception:
+        _re_parser = None  # type: ignore[assignment]
+
+
+_CharSig = Tuple[bool, Tuple[Tuple[int, int], ...]]
+
+
+def _merge_ranges(ranges: List[Tuple[int, int]]) -> Tuple[Tuple[int, int], ...]:
+    if not ranges:
+        return ()
+    ordered = sorted(ranges)
+    merged: List[Tuple[int, int]] = [ordered[0]]
+    for lo, hi in ordered[1:]:
+        prev_lo, prev_hi = merged[-1]
+        if lo <= prev_hi + 1:
+            merged[-1] = (prev_lo, max(prev_hi, hi))
+        else:
+            merged.append((lo, hi))
+    return tuple(merged)
+
+
+def _expand_ignorecase_ranges(ranges: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    out = list(ranges)
+    for lo, hi in ranges:
+        if lo <= ord("Z") and hi >= ord("A"):
+            out.append((max(lo, ord("A")) + 32, min(hi, ord("Z")) + 32))
+        if lo <= ord("z") and hi >= ord("a"):
+            out.append((max(lo, ord("a")) - 32, min(hi, ord("z")) - 32))
+        if hi == lo and lo > 127:
+            ch = chr(lo)
+            for alt in (ch.lower(), ch.upper()):
+                if len(alt) == 1 and ord(alt) != lo:
+                    out.append((ord(alt), ord(alt)))
+    return out
+
+
+def _ranges_overlap(a: Tuple[Tuple[int, int], ...], b: Tuple[Tuple[int, int], ...]) -> bool:
+    ia = ib = 0
+    while ia < len(a) and ib < len(b):
+        alo, ahi = a[ia]
+        blo, bhi = b[ib]
+        if alo <= bhi and blo <= ahi:
+            return True
+        if ahi < blo:
+            ia += 1
+        else:
+            ib += 1
+    return False
+
+
+def _sig_overlaps(a: _CharSig, b: _CharSig) -> bool:
+    if a[0] or b[0]:
+        return True
+    return _ranges_overlap(a[1], b[1])
+
+
+def _category_sig(cat: Any) -> _CharSig:
+    name = str(cat).upper()
+    if name.endswith("NOT_DIGIT") or name.endswith("NOT_SPACE") or name.endswith("NOT_WORD"):
+        return (True, ())
+    if name.endswith("DIGIT"):
+        return (False, ((ord("0"), ord("9")),))
+    if name.endswith("SPACE"):
+        return (False, _merge_ranges([(ord(c), ord(c)) for c in " \t\n\r\f\v"]))
+    if name.endswith("WORD"):
+        return (
+            False,
+            _merge_ranges([
+                (ord("0"), ord("9")),
+                (ord("A"), ord("Z")),
+                (ord("_"), ord("_")),
+                (ord("a"), ord("z")),
+            ]),
+        )
+    return (True, ())
+
+
+def _item_sig(op: Any, av: Any, ignorecase: bool) -> _CharSig:
+    op_name = str(op).upper()
+    if op_name == "LITERAL":
+        rs = [(int(av), int(av))]
+        if ignorecase:
+            rs = _expand_ignorecase_ranges(rs)
+        return (False, _merge_ranges(rs))
+    if op_name == "IN":
+        ranges: List[Tuple[int, int]] = []
+        for sub_op, sub_av in av:
+            sub_name = str(sub_op).upper()
+            if sub_name == "NEGATE":
+                return (True, ())
+            if sub_name == "LITERAL":
+                ranges.append((int(sub_av), int(sub_av)))
+            elif sub_name == "RANGE":
+                ranges.append((int(sub_av[0]), int(sub_av[1])))
+            elif sub_name == "CATEGORY":
+                c_any, c_ranges = _category_sig(sub_av)
+                if c_any:
+                    return (True, ())
+                ranges.extend(c_ranges)
+            else:
+                return (True, ())
+        if ignorecase:
+            ranges = _expand_ignorecase_ranges(ranges)
+        return (False, _merge_ranges(ranges))
+    if op_name == "CATEGORY":
+        return _category_sig(av)
+    if op_name in ("ANY", "NOT_LITERAL"):
+        return (True, ())
+    if op_name == "SUBPATTERN":
+        sub_ic = (ignorecase or bool(av[1] & re.IGNORECASE)) and not bool(av[2] & re.IGNORECASE)
+        return _seq_first_sig(av[3], sub_ic)
+    if op_name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+        return _seq_first_sig(av[2], ignorecase)
+    if op_name == "ATOMIC_GROUP":
+        return _seq_first_sig(av, ignorecase)
+    if op_name == "BRANCH":
+        ranges = []
+        for branch in av[1]:
+            b_any, b_ranges = _seq_first_sig(branch, ignorecase)
+            if b_any:
+                return (True, ())
+            ranges.extend(b_ranges)
+        return (False, _merge_ranges(ranges))
+    return (True, ())
+
+
+def _is_zero_width_op(op_name: str) -> bool:
+    return op_name in ("AT", "ASSERT", "ASSERT_NOT")
+
+
+def _is_nullable_seq(seq: Any) -> bool:
+    for op, av in seq:
+        op_name = str(op).upper()
+        if _is_zero_width_op(op_name):
+            continue
+        if op_name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+            if av[0] == 0 or _is_nullable_seq(av[2]):
+                continue
+            return False
+        if op_name == "SUBPATTERN":
+            if _is_nullable_seq(av[3]):
+                continue
+            return False
+        if op_name == "ATOMIC_GROUP":
+            if _is_nullable_seq(av):
+                continue
+            return False
+        if op_name == "BRANCH":
+            if any(_is_nullable_seq(b) for b in av[1]):
+                continue
+            return False
+        return False
+    return True
+
+
+def _seq_first_sig(seq: Any, ignorecase: bool) -> _CharSig:
+    ranges: List[Tuple[int, int]] = []
+    for op, av in seq:
+        op_name = str(op).upper()
+        if _is_zero_width_op(op_name):
+            continue
+        s_any, s_ranges = _item_sig(op, av, ignorecase)
+        if s_any:
+            return (True, ())
+        ranges.extend(s_ranges)
+        if op_name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT") and av[0] == 0:
+            continue
+        if op_name == "SUBPATTERN" and _is_nullable_seq(av[3]):
+            continue
+        if op_name == "BRANCH" and any(_is_nullable_seq(b) for b in av[1]):
+            continue
+        break
+    return (False, _merge_ranges(ranges))
+
+
+def _leading_literal_prefix(seq: Any, ignorecase: bool) -> Optional[str]:
+    chars: List[str] = []
+    for op, av in seq:
+        op_name = str(op).upper()
+        if _is_zero_width_op(op_name):
+            continue
+        if op_name == "LITERAL":
+            ch = chr(int(av))
+            chars.append(ch.lower() if ignorecase else ch)
+        else:
+            break
+    return "".join(chars) if chars else None
+
+
+def _is_pure_literal_seq(seq: Any) -> bool:
+    seen = False
+    for op, _av in seq:
+        op_name = str(op).upper()
+        if _is_zero_width_op(op_name):
+            continue
+        if op_name != "LITERAL":
+            return False
+        seen = True
+    return seen
+
+
+def _check_branch_list_overlap(branches: Any, ignorecase: bool) -> None:
+    if len(branches) < 2:
+        return
+    if any(_is_nullable_seq(b) for b in branches):
+        raise re.error(
+            "Unsafe regex pattern (potential catastrophic backtracking): "
+            "quantified nullable alternation."
+        )
+    sigs = [_seq_first_sig(b, ignorecase) for b in branches]
+    lit_prefixes = [
+        _leading_literal_prefix(b, ignorecase) if _is_pure_literal_seq(b) else None
+        for b in branches
+    ]
+    for i in range(len(branches)):
+        for j in range(i + 1, len(branches)):
+            if not _sig_overlaps(sigs[i], sigs[j]):
+                continue
+            pi, pj = lit_prefixes[i], lit_prefixes[j]
+            if pi is not None and pj is not None:
+                if not pi.startswith(pj) and not pj.startswith(pi):
+                    continue
+            raise re.error(
+                "Unsafe regex pattern (potential catastrophic backtracking): "
+                "quantified overlapping alternation."
+            )
+
+
+def _quantifier_is_repeated(pattern: str, pos: int) -> bool:
+    n = len(pattern)
+    if pos >= n:
+        return False
+    ch = pattern[pos]
+    if ch in ("*", "+"):
+        return True
+    if ch == "?":
+        return False
+    if ch != "{":
+        return False
+    close = pattern.find("}", pos + 1)
+    if close == -1:
+        return False
+    body = pattern[pos + 1:close]
+    if "," not in body:
+        return body.isdigit() and int(body) > 1
+    lo_s, hi_s = body.split(",", 1)
+    if lo_s and not lo_s.isdigit():
+        return False
+    if not hi_s:
+        return True
+    if not hi_s.isdigit():
+        return False
+    return int(hi_s) > 1
+
+
+def _check_raw_folded_alternations(pattern: str, flags: int, root_ic: bool) -> None:
+    """Catch quantified overlapping alternations even when re._parser folds single-char branches into IN."""
+    if "|" not in pattern:
+        return
+    base_flags = flags & (re.ASCII | re.DOTALL | re.MULTILINE | re.UNICODE)
+    frames: List[Dict[str, Any]] = [{
+        "ignorecase": root_ic,
+        "parent": None,
+        "is_atomic": False,
+        "is_lookaround": False,
+        "quantified": False,
+        "branches": [],  # list of (start, end)
+        "branch_start": 0,
+        "has_pipe": False,
+    }]
+    all_frames: List[Dict[str, Any]] = []
+    i = 0
+    n = len(pattern)
+    in_charclass = False
+    cc_just_opened = False
+
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\":
+            i += 2
+            cc_just_opened = False
+            continue
+        if in_charclass:
+            if ch == "]" and not cc_just_opened:
+                in_charclass = False
+            elif cc_just_opened and ch == "^":
+                i += 1
+                continue
+            cc_just_opened = False
+            i += 1
+            continue
+        if ch == "[":
+            in_charclass = True
+            cc_just_opened = True
+            i += 1
+            continue
+        if ch == "(":
+            parent = frames[-1]
+            cur_ic = parent["ignorecase"]
+            is_atomic = False
+            is_lookaround = False
+            body_start = i + 1
+            if i + 1 < n and pattern[i + 1] == "?":
+                if i + 2 < n and pattern[i + 2] == "#":
+                    close = pattern.find(")", i + 3)
+                    i = close + 1 if close != -1 else n
+                    continue
+                if i + 2 < n and pattern[i + 2] == ":":
+                    body_start = i + 3
+                elif i + 2 < n and pattern[i + 2] == ">":
+                    is_atomic = True
+                    body_start = i + 3
+                elif i + 2 < n and pattern[i + 2] in ("=", "!"):
+                    is_lookaround = True
+                    body_start = i + 3
+                elif i + 3 < n and pattern[i + 2] == "<" and pattern[i + 3] in ("=", "!"):
+                    is_lookaround = True
+                    body_start = i + 4
+                elif i + 2 < n and pattern[i + 2] == "P":
+                    if i + 3 < n and pattern[i + 3] == "=":
+                        close = pattern.find(")", i + 4)
+                        i = close + 1 if close != -1 else n
+                        continue
+                    if i + 3 < n and pattern[i + 3] == "<":
+                        close = pattern.find(">", i + 4)
+                        body_start = close + 1 if close != -1 else i + 4
+                elif i + 2 < n and pattern[i + 2] == "(":
+                    # Conditional group (?(id/name)yes|no): skip condition header.
+                    close = pattern.find(")", i + 3)
+                    body_start = close + 1 if close != -1 else i + 3
+                else:
+                    j = i + 2
+                    add_f = ""
+                    del_f = ""
+                    in_del = False
+                    while j < n and pattern[j] not in (":", ")"):
+                        if pattern[j] == "-":
+                            in_del = True
+                        elif in_del:
+                            del_f += pattern[j]
+                        else:
+                            add_f += pattern[j]
+                        j += 1
+                    if j < n and pattern[j] == ")":
+                        if "i" in add_f:
+                            parent["ignorecase"] = True
+                        if "i" in del_f:
+                            parent["ignorecase"] = False
+                        i = j + 1
+                        continue
+                    if j < n and pattern[j] == ":":
+                        if "i" in add_f:
+                            cur_ic = True
+                        if "i" in del_f:
+                            cur_ic = False
+                        body_start = j + 1
+            frame = {
+                "ignorecase": cur_ic,
+                "parent": parent,
+                "is_atomic": is_atomic,
+                "is_lookaround": is_lookaround,
+                "quantified": False,
+                "branches": [],
+                "branch_start": body_start,
+                "has_pipe": False,
+            }
+            frames.append(frame)
+            all_frames.append(frame)
+            i = body_start
+            continue
+        if ch == "|":
+            top = frames[-1]
+            top["has_pipe"] = True
+            top["branches"].append((top["branch_start"], i))
+            top["branch_start"] = i + 1
+            i += 1
+            continue
+        if ch == ")" and len(frames) > 1:
+            top = frames.pop()
+            if top["has_pipe"]:
+                top["branches"].append((top["branch_start"], i))
+            top["quantified"] = _quantifier_is_repeated(pattern, i + 1)
+            i += 1
+            continue
+        i += 1
+
+    def _effective_in_repeat(frame: Dict[str, Any]) -> bool:
+        if frame["is_atomic"] or frame["is_lookaround"]:
+            return False
+        if frame["quantified"]:
+            return True
+        cur = frame["parent"]
+        while cur is not None:
+            if cur["is_atomic"] or cur["is_lookaround"]:
+                return False
+            if cur["quantified"]:
+                return True
+            cur = cur["parent"]
+        return False
+
+    for frame in all_frames:
+        if not frame["has_pipe"] or len(frame["branches"]) < 2:
+            continue
+        if not _effective_in_repeat(frame):
+            continue
+        b_flags = base_flags | (re.IGNORECASE if frame["ignorecase"] else 0)
+        parsed_branches = []
+        parse_ok = True
+        for b_start, b_end in frame["branches"]:
+            b_src = pattern[b_start:b_end]
+            try:
+                parsed_branches.append(_re_parser.parse(b_src, b_flags))
+            except re.error:
+                parse_ok = False
+                break
+        if parse_ok:
+            _check_branch_list_overlap(parsed_branches, frame["ignorecase"])
+
+
+def validate_safe_regex_pattern(pattern: str, flags: int = 0) -> None:
+    """Validate a user-supplied regex against catastrophic backtracking (ReDoS).
+
+    Raises `re.error` on overly long, overly nested, or backtracking-prone patterns
+    while permitting normal translator regexes (character classes, NGUI tags,
+    disjoint alternations, fixed repeats).
+    """
+    if not isinstance(pattern, str):
+        raise re.error("Regex pattern must be a string.")
+    if len(pattern) > MAX_REGEX_PATTERN_LEN:
+        raise re.error(f"Regex pattern is too long (max {MAX_REGEX_PATTERN_LEN} characters).")
+    if not pattern:
+        return
+
+    if _re_parser is None:
+        # Minimal pure-stdlib fallback if re._parser/sre_parse is unavailable.
+        re.compile(pattern, flags)
+        return
+
+    parsed = _re_parser.parse(pattern, flags)
+    maxrepeat = getattr(_re_parser, "MAXREPEAT", 4294967295)
+    root_ic = bool((flags | getattr(parsed.state, "flags", 0)) & re.IGNORECASE)
+
+    def _check_seq(seq: Any, *, in_repeat: bool, depth: int, ignorecase: bool) -> None:
+        if depth > MAX_REGEX_GROUP_DEPTH:
+            raise re.error(
+                f"Unsafe regex pattern: nesting depth exceeds {MAX_REGEX_GROUP_DEPTH} levels."
+            )
+        unbounded_run: List[_CharSig] = []
+        for op, av in seq:
+            op_name = str(op).upper()
+            if op_name in ("MAX_REPEAT", "MIN_REPEAT"):
+                min_c, max_c, inner = av
+                if min_c > MAX_FINITE_REPEAT or (max_c != maxrepeat and max_c > MAX_FINITE_REPEAT):
+                    raise re.error(
+                        f"Unsafe regex pattern: repetition bound too large (max {MAX_FINITE_REPEAT})."
+                    )
+                is_variable = (max_c == maxrepeat) or (max_c > min_c)
+                if in_repeat and is_variable:
+                    raise re.error(
+                        "Unsafe regex pattern (potential catastrophic backtracking): "
+                        "nested variable quantifiers."
+                    )
+                if max_c == maxrepeat:
+                    cur_sig = _seq_first_sig(inner, ignorecase)
+                    if unbounded_run and all(_sig_overlaps(prev, cur_sig) for prev in unbounded_run):
+                        unbounded_run.append(cur_sig)
+                        if len(unbounded_run) >= 3:
+                            raise re.error(
+                                "Unsafe regex pattern (potential catastrophic backtracking): "
+                                "chained unbounded overlapping quantifiers."
+                            )
+                    else:
+                        unbounded_run = [cur_sig]
+                else:
+                    unbounded_run = []
+                child_in_repeat = in_repeat or (max_c == maxrepeat or max_c > 1)
+                _check_seq(inner, in_repeat=child_in_repeat, depth=depth + 1, ignorecase=ignorecase)
+            elif op_name == "POSSESSIVE_REPEAT":
+                min_c, max_c, inner = av
+                if min_c > MAX_FINITE_REPEAT or (max_c != maxrepeat and max_c > MAX_FINITE_REPEAT):
+                    raise re.error(
+                        f"Unsafe regex pattern: repetition bound too large (max {MAX_FINITE_REPEAT})."
+                    )
+                unbounded_run = []
+                _check_seq(inner, in_repeat=in_repeat, depth=depth + 1, ignorecase=ignorecase)
+            elif op_name == "ATOMIC_GROUP":
+                unbounded_run = []
+                _check_seq(av, in_repeat=False, depth=depth + 1, ignorecase=ignorecase)
+            elif op_name == "SUBPATTERN":
+                unbounded_run = []
+                _grp, add_f, del_f, inner = av
+                sub_ic = (ignorecase or bool(add_f & re.IGNORECASE)) and not bool(del_f & re.IGNORECASE)
+                _check_seq(inner, in_repeat=in_repeat, depth=depth + 1, ignorecase=sub_ic)
+            elif op_name == "BRANCH":
+                unbounded_run = []
+                branches = av[1]
+                if in_repeat and len(branches) >= 2:
+                    _check_branch_list_overlap(branches, ignorecase)
+                for b in branches:
+                    _check_seq(b, in_repeat=in_repeat, depth=depth + 1, ignorecase=ignorecase)
+            elif op_name == "GROUPREF":
+                unbounded_run = []
+                if in_repeat:
+                    raise re.error(
+                        "Unsafe regex pattern (potential catastrophic backtracking): "
+                        "quantified backreference."
+                    )
+            elif op_name in ("ASSERT", "ASSERT_NOT"):
+                _check_seq(av[1], in_repeat=False, depth=depth + 1, ignorecase=ignorecase)
+            else:
+                if not _is_zero_width_op(op_name):
+                    unbounded_run = []
+
+    _check_seq(parsed, in_repeat=False, depth=0, ignorecase=root_ic)
+    _check_raw_folded_alternations(pattern, flags, root_ic)
+
 
 @dataclass
 class SearchOptions:
@@ -190,6 +715,7 @@ class ProjectSearchEngine:
 
         if options.use_regex:
             try:
+                validate_safe_regex_pattern(q, flags)
                 rx = re.compile(q, flags)
             except re.error as e:
                 raise ValueError(f"Invalid regex '{q}': {e}")

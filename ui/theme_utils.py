@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict
+from typing import Any, Callable, Dict, Optional
 
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 
@@ -131,12 +131,25 @@ def _ensure_wcag_fg(
     dark_fg: str = "#14141a",
     light_fg: str = "#ffffff",
     min_ratio: float = 4.5,
+    *,
+    fallback_fn: Optional[Callable[[str, str, str], str]] = None,
 ) -> str:
-    """Return `preferred_hex` if it achieves >= `min_ratio` on `bg_hex`, else `best_contrast_fg`."""
+    """Return `preferred_hex` if it achieves >= `min_ratio` on `bg_hex`, else fallback contrast pick."""
     if HEX_COLOR_RE.match(preferred_hex) and HEX_COLOR_RE.match(bg_hex):
         if wcag_contrast_ratio(preferred_hex, bg_hex) >= min_ratio:
             return preferred_hex
-    return best_contrast_fg(bg_hex, dark_fg, light_fg)
+    resolver = fallback_fn if callable(fallback_fn) else best_contrast_fg
+    picked = resolver(bg_hex, dark_fg, light_fg)
+    if (
+        HEX_COLOR_RE.match(bg_hex)
+        and (
+            not isinstance(picked, str)
+            or not HEX_COLOR_RE.match(picked)
+            or wcag_contrast_ratio(picked, bg_hex) < min_ratio
+        )
+    ):
+        return best_contrast_fg(bg_hex, "#000000", "#ffffff")
+    return picked
 
 
 def _wcag_muted_fg(

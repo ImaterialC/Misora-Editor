@@ -148,11 +148,37 @@ class Track4LiveTk(unittest.TestCase):
                 app.update()
                 widget.event_generate("<Return>")
                 app.update()
-                target = (app.ent_box0_title if app.is_box0_active else
+                target = (app.txt_box0_summary if app.is_box0_active else
                           app.txt_continuous if app.var_continuous_view.get() else app.txt_dialogue)
                 self.assertIs(app.focus_get(), target)
         finally:
             widget.tk.call("bind", str(widget), "<Return>", return_binding)
+
+    def test_aud14_setup_wizard_restores_options_grab_and_handles_dead_grab(self):
+        app = self.make_app()
+        modal = OptionsSettingsModal(app, "paths")
+        app.update()
+        self.assertIs(app.grab_current(), modal.window)
+        wizard = FirstRunSetupWizard(app, repo_root=self.root, first_run=False)
+        app.update()
+        self.assertIs(app.grab_current(), wizard)
+        wizard._close()
+        app.update()
+        self.assertIs(app.grab_current(), modal.window)
+        # A stale previous grab must be ignored safely after its owner is destroyed.
+        modal.window.destroy()
+        wizard = FirstRunSetupWizard(app, repo_root=self.root, first_run=False)
+        wizard._previous_grab = modal.window
+        wizard._close()
+        self.assertIsNone(app.grab_current())
+
+    def test_aud23b_drop_hit_test_rejects_overlapping_nonmodal_toplevel(self):
+        app = self.make_app()
+        popup = __import__("tkinter").Toplevel(app)
+        popup.geometry("260x120+60+60")
+        popup.update()
+        with patch.object(app, "winfo_containing", return_value=popup):
+            self.assertFalse(app._is_point_in_editor_workspace((80, 80)))
 
     def test_workspace_drop_choices_and_replace_undo(self):
         app = self.make_app()
