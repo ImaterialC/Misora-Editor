@@ -9,7 +9,21 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 ## [Unreleased]
 
-- Queued roadmap target: `v1.5.3+` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
+- Queued roadmap target: `v1.5.4+` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
+
+## [1.5.3] — 2026-12-27 (CAT ADV Inspector + Calibrated Dialogue Ruler, Step 1)
+
+### Added
+- **Read-only native ADV command projection (`core/adv_commands.py`):** all 129 official ADV command labels (`-1..127`) transcribed from the 2026-12-26 Assembly-CSharp study; script-order projection of TRACKED setters (`36 TEXT_SIZE`, `85 CHANGE_WINDOW`, `41 WINDOW_VISIBLE`, color/offset/start/spacing commands) onto PRINT/tag boxes with per-segment source rows, box reach, and `Default (~23)` / `Default (~Normal)` / `· Script` / `· Inherited` / `Invalid` / `Mixed` / `Unknown` field semantics. Inspection never mutates records, undo, dirty state, export, XUAT or serialization.
+- **Locked ADV inspector (`ui/adv_inspector.py`):** Size/Window fields in clean Dialogue page view with single-pointer/keyboard activation (click, double-click, Enter/Space, `ADV locked ▾` menu), read-only Details with per-segment `[row] UID args` provenance, Escape/focus restore, and WCAG-contrasted theming. Native ADV command editing remains unavailable regardless of `adv_command_editing`.
+- **Calibrated Dialogue ruler (`core/ruler_tiers.py`, `ui/dialogue_ruler.py`):** `PROFILE_CALIBRATED_S23_NORMAL` fitted steps `57×3 / 60×3 / 67×4 / 72×4 / 96×5 / 115×5 / 144×6` with `evaluate_dialogue_resize()`; mapped-canvas-only drawing with tier bands, boundary ticks, extension highlight and independent line-4+ marker; fitted `~observed/limit d · lines/cap L` estimate; disjoint amber (>57d) / red (>60d) overflow bands. `Size` ribbon button gains `Inspect native size…` and `Inline size (Legacy)` cascade.
+
+### Changed
+- `DEC-08` narrowly amended: the calibrated profile and read-only inspector apply to clean story Dialogue page view only; legacy 54d wrap, 59d tolerance, tier boundaries, Preview, continuous/All Script, Box 0, Quick Edit and inline-size paths are unchanged.
+- Auto Word Wrap tolerance label reworded to `Allow wrap tolerance (55–59d, up to 3 lines)`.
+
+### Verification
+- Headless Step A/B/D/E gates, live Windows Tk probes and the pre-existing `test_v15_s09 probe_2` / `test_stab_w2_03 test_06` baseline failures are recorded in the v1.5.3 Step 1 verification report (`ImaterialC/A` → `Misora/Reports`).
 
 ## [1.5.2] — 2026-12-26 (Audit Hardening Wave B)
 

@@ -236,7 +236,7 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('Insert Continuation Box — ', helper)
         self.assertIn('same speaker and no audio or lip-sync', helper)
         self.assertIn('Replace Dialogue Box(es) — Overwrite the selection from the clipboard', panels)
-        self.assertIn('Advisory dialogue box ruler marker:', panels)
+        self.assertIn('Dialogue estimate · wrap stays at 54d with optional 59d tolerance.', panels)
         self.assertIn(
             'Revert Dialogue Box — Discard unsaved edits on the active dialogue box',
             chrome,

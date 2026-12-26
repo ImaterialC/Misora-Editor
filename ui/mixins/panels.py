@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import List, Optional
 
+from ui.adv_inspector import AdvInspector
 from ui.dialogs.common import DIALOGUE_MAX_DIGITS, DIALOGUE_MAX_LINES
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import HEX_COLOR_RE, _wcag_muted_fg, best_contrast_fg, wcag_relative_luminance
@@ -518,10 +519,7 @@ class PanelsMixin:
         self.lbl_char_overflow.pack(side="right", padx=(4, 2))
         _legacy_create_tooltip(
             self.lbl_char_overflow,
-            f"Advisory dialogue box ruler marker: {_legacy_dialogue_max_digits}d · {_legacy_dialogue_max_lines}L ({_legacy_dialogue_max_digits} digit-widths). It does not change native width, wrapping, segmentation, or serialization rules.\n"
-            "Tiers: T1 ≤54d | T2 55–59d | T3 60–66d (or 4L) | T4 67–74d | T5 ≥75d (or 5L+).\n"
-            "Dialogue box line widths are shown using the active editor font against active-font tier boundaries; NGUI tags are excluded. "
-            "Existing native validation remains authoritative; this compact metric is display guidance only.",
+            "Dialogue estimate · wrap stays at 54d with optional 59d tolerance.",
         )
 
         # Compatibility references retained but intentionally omitted from PA-01 UI surfaces.
@@ -932,7 +930,7 @@ class PanelsMixin:
         self.btn_size = self._tag_role(
             tk.Button(
                 self.ribbon_frame,
-                text="Size",
+                text="Size ▾",
                 font=("Segoe UI", 8, "bold"),
                 bg=btn_bg,
                 fg=btn_fg,
@@ -960,9 +958,9 @@ class PanelsMixin:
         self.btn_grad._pa01_compact_label = "G"
         self.btn_ruby._pa01_wide_label = "Ruby"
         self.btn_ruby._pa01_compact_label = "R"
-        self.btn_size._pa01_wide_label = "Size"
+        self.btn_size._pa01_wide_label = "Size ▾"
         self.btn_size._pa01_compact_label = "Sz"
-        _legacy_create_tooltip(self.btn_size, "Font Size — Choose a size for the selection or caret")
+        _legacy_create_tooltip(self.btn_size, "Inspect native size in Dialogue or insert an inline size tag (Legacy)")
 
         # Edit Group Toolbar (Row 3: Text | Box | History)
         self.actions_bar = self._tag_role(tk.Frame(self.edit_toolbar_row, bg=t["bg_panel"]), "actions_toolbar")
@@ -1388,6 +1386,8 @@ class PanelsMixin:
             "label",
         )
         # DualViewController packs this label only while Dual View is active.
+
+        self.adv_inspector = AdvInspector(self)
 
         # Pixel-Calibrated Horizontal Ruler for Clean View (S17 / BUG-40, FEAT-09)
         self.ruler_clean = tk.Canvas(

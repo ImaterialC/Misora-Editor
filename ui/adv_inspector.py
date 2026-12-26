@@ -1,0 +1,267 @@
+"""Read-only native command fields for the clean story editor."""
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import font as tkfont, ttk
+
+from core.adv_commands import CHANGE_WINDOW, TEXT_SIZE, WINDOW_VISIBLE, BoxAdvState
+from ui.theme_utils import _wcag_muted_fg, best_contrast_fg
+from ui.widgets import create_tooltip
+
+
+def describe_sources(state: BoxAdvState, command: int) -> str:
+    lines = []
+    for i, segment in enumerate(state.segments, 1):
+        setting = segment.get(command)
+        prefix = f"Segment {i} · UID {segment.uid}"
+        if segment.unresolved:
+            prefix += " · unresolved"
+        if segment.branch:
+            prefix += " · branch uncertain"
+        if setting is None:
+            lines.append(f"{prefix} · no preceding setter")
+            continue
+        reach = f"#{setting.first_box + 1}"
+        if setting.first_box != setting.last_box:
+            reach += f"–#{setting.last_box + 1}"
+        lines.append(f"{prefix} · {setting.label} · {setting.display}\n"
+                     f"  [{setting.row:03d}] UID {setting.source_uid} · args {setting.args!r}"
+                     f" · projected boxes {reach}")
+    return "\n".join(lines)
+
+
+def ruler_help(metrics: dict) -> str:
+    fit = metrics["resize_result"]
+    state = metrics["adv_state"]
+    maximum = max(line["pixel_width"] for line in metrics["lines"])
+    rows = [
+        f"Normal reference · {maximum}px · {metrics['line_count']} lines · {fit.range_status}",
+        f"Width step {fit.horiz_step or '?'} · height step {fit.vert_step or '?'}",
+    ]
+    if fit.selected_step:
+        rows.append(f"Estimated step {fit.selected_step} · q{fit.q} · "
+                    f"{fit.effective_limit_digits}d ({fit.effective_cap_w}px)")
+    else:
+        rows.append("Normal reference only · no capacity prediction")
+    if fit.assumptions:
+        rows.append("Assumed defaults · " + ", ".join(fit.assumptions))
+    if fit.range_status == "out-of-range":
+        rows.append("Outside model · no fit inferred beyond 144d or six lines")
+    rows.extend(fit.reasons)
+    rows.extend([
+        "57×3 · 60×3 · 67×4 · 72×4 · 96×5 · 115×5 · 144×6 (digits × lines)",
+        "Estimates interpolate 73–94, 97–113 and 116–139d. Game fit may vary.",
+        "Amber past 57d · red past 60d · underline from line 4",
+        "Wrap stays at 54d with optional 59d tolerance up to 3 lines.",
+    ])
+    if state:
+        rows.append(f"Size {state.field(TEXT_SIZE)} · Window {state.field(CHANGE_WINDOW)}")
+        seen = set()
+        for segment in state.segments:
+            for item in segment.settings:
+                if item.row not in seen:
+                    seen.add(item.row)
+                    suffix = "" if item.cmd_id in (TEXT_SIZE, CHANGE_WINDOW, WINDOW_VISIBLE) else " · unmodelled"
+                    rows.append(f"[{item.row:03d}] UID {item.source_uid} · {item.label} {item.args!r}{suffix}")
+        if not any(s.get(WINDOW_VISIBLE) for s in state.segments):
+            rows.append("Visibility unknown")
+    return "\n".join(rows)
+
+
+class AdvInspector(tk.Frame):
+    """One keyboard and pointer activation path. Inspection never acquires an edit lock."""
+
+    def __init__(self, app):
+        super().__init__(app.dual_target_frame, bd=0, highlightthickness=0)
+        self.app = app
+        self.state = None
+        self.active = None
+        self.pressed = None
+        self.fields = {}
+        self.info = ""
+        self.bar = tk.Frame(self)
+        self.bar.pack(fill="x")
+        self.font = tkfont.nametofont("TkDefaultFont", root=self)
+        self.menu_button = tk.Menubutton(self.bar, text="ADV locked ▾", takefocus=True,
+                                         highlightthickness=2, relief="flat", padx=4, pady=1,
+                                         font=self.font, cursor="hand2")
+        menu = tk.Menu(self.menu_button, tearoff=False)
+        self.menu_button.configure(menu=menu)
+        self.menu = menu
+        for command, title in ((TEXT_SIZE, "Size"), (CHANGE_WINDOW, "Window")):
+            field = tk.Label(self.bar, takefocus=True, highlightthickness=2, anchor="w",
+                             font=self.font, cursor="hand2", padx=4, pady=1)
+            self.fields[command] = field
+            tip = create_tooltip(field, f"Double-click or press Enter/Space for {title} details")
+            field.bind("<FocusIn>", tip.on_enter)
+            field.bind("<FocusOut>", tip.on_leave)
+            field.bind("<Button-1>", lambda e, c=command: self._focus(c))
+            field.bind("<Double-Button-1>", lambda e, c=command: self._double(c))
+            for key in ("<Return>", "<space>", "<KP_Enter>"):
+                field.bind(key, lambda e, c=command: self.open(c))
+            field.bind("<Escape>", self.close)
+            menu.add_command(label=f"{title} details…", command=lambda c=command: self.open(c))
+        self.menu_button.lift()
+        self.menu_button.bind("<Return>", self._post_menu)
+        self.menu_button.bind("<space>", self._post_menu)
+        self.notice = tk.Label(self, font=self.font, anchor="w", padx=6, justify="left")
+        create_tooltip(self.menu_button, "Inspect native Size or Window · read-only")
+        self.details = tk.Frame(self)
+        self.dismiss = tk.Button(self.details, text="Close", command=self.close, takefocus=True)
+        self.dismiss.pack(side="right", padx=2, anchor="n")
+        self.body = tk.Text(self.details, width=1, height=4, wrap="word", font=self.font,
+                            bd=0, padx=3, pady=1, state="disabled", takefocus=True)
+        scroll = ttk.Scrollbar(self.details, command=self.body.yview)
+        scroll.pack(side="right", fill="y")
+        self.body.configure(yscrollcommand=scroll.set)
+        self.body.pack(fill="both", expand=True)
+        self.body.bind("<Tab>", lambda e: self._traverse(True))
+        self.body.bind("<Shift-Tab>", lambda e: self._traverse(False))
+        for widget in (self.dismiss, self.body, self.menu_button):
+            widget.bind("<Escape>", self.close)
+        for widget in (self, self.bar, self.menu_button, self.notice, *self.fields.values()):
+            widget.bind("<MouseWheel>", app._on_gd_mousewheel)
+        self.bind("<Configure>", self._layout)
+        self._shape = None
+        self._rendered = None
+
+    def _post_menu(self, event):
+        btn = self.menu_button
+        self.menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height(), 0)
+        return "break"
+
+    def _traverse(self, forward):
+        target = self.body.tk_focusNext() if forward else self.body.tk_focusPrev()
+        if target:
+            target.focus_set()
+        return "break"
+
+    def _layout(self, event=None):
+        width = max(1, self.winfo_width())
+        fields = list(self.fields.values())
+        sizes = [self.font.measure(w.cget("text")) + 16 for w in fields]
+        menu_width = self.menu_button.winfo_reqwidth()
+        shape = (width, *sizes, menu_width)
+        if shape == self._shape:
+            return
+        self._shape = shape
+        self.notice.configure(wraplength=max(32, width - 16))
+        for widget in (*fields, self.menu_button):
+            widget.grid_forget()
+        for col in range(3):
+            self.bar.columnconfigure(col, weight=0)
+        one_row = sum(sizes) + menu_width <= width
+        separate_menu = max(sizes) + menu_width > width
+        field_width = width if separate_menu else width - menu_width
+        for i, field in enumerate(fields):
+            field.configure(wraplength=max(32, field_width - 16))
+            field.grid(row=0 if one_row else i, column=i if one_row else 0, sticky="ew")
+        self.bar.columnconfigure(int(one_row), weight=1)
+        self.menu_button.grid(row=2 if separate_menu else 0,
+                              column=0 if separate_menu else (2 if one_row else 1), sticky="e")
+
+    def _align(self):
+        dual = getattr(self.app, "_dual_view_controller", None)
+        if dual is not None:
+            dual._sync_source_ruler_alignment()
+
+    def hide(self):
+        if self.state is not None:
+            self.state = self.active = self.pressed = None
+            self.info = ""
+            self._rendered = None
+            self.body.configure(state="normal")
+            self.body.delete("1.0", "end")
+            self.body.configure(state="disabled")
+            self.details.pack_forget()
+            self.pack_forget()
+            for field in self.fields.values():
+                field._tooltip.on_leave()
+            self._align()
+
+    def refresh(self, state: BoxAdvState, help_text: str, inline_size: bool):
+        if state is not self.state:
+            self.active = self.pressed = None
+            self.details.pack_forget()
+        self.state = state
+        self.info = help_text
+        theme = self.app.theme
+        bg = theme["bg_panel"]
+        fg = best_contrast_fg(bg)
+        muted = _wcag_muted_fg("#687587" if self.app._is_light_theme() else "#adb7c6", bg, fg)
+        for widget in (self, self.bar, self.details):
+            widget.configure(bg=bg)
+        for command, field in self.fields.items():
+            value = state.field(command)
+            name = "Size" if command == TEXT_SIZE else "Window"
+            color = muted if value.startswith("Default") else theme["fg_text"]
+            if value in ("Unknown", "Mixed", "Invalid"):
+                color = theme["accent_yellow"]
+            field.configure(text=f"{name} {value}", bg=bg, fg=_wcag_muted_fg(color, bg, fg),
+                            highlightbackground=bg, highlightcolor=fg)
+        self.menu_button.configure(bg=bg, fg=muted, highlightbackground=bg, highlightcolor=fg,
+                                   activebackground=bg, activeforeground=fg)
+        self.body.configure(bg=theme["bg_editor"], fg=theme["fg_text"])
+        if inline_size:
+            self.notice.configure(text="Inline size · Normal reference only", bg=bg, fg=muted)
+            if not self.notice.winfo_manager():
+                self.notice.pack(fill="x", after=self.bar)
+        else:
+            self.notice.pack_forget()
+        self.dismiss.configure(bg=bg, fg=fg)
+        if not self.winfo_manager():
+            anchor = next((w for w in self.master.pack_slaves()
+                           if w is not self.app.lbl_dual_target), None)
+            self.pack(fill="x", before=anchor)
+            self._align()
+        self._layout()
+        if self.active:
+            self._render()
+
+    def _focus(self, command):
+        self.pressed = (command, self.state)
+        self.fields[command].focus_set()
+        return "break"
+
+    def _double(self, command):
+        if self.pressed and self.pressed[0] == command and self.pressed[1] is self.state:
+            return self.open(command)
+        return "break"
+
+    def open(self, command):
+        if self.state is None or self.app._current_adv_state() is not self.state:
+            return "break"
+        self.active = command
+        self.fields[command]._tooltip.on_leave()
+        self._render()
+        self.details.pack(fill="x", pady=(0, 2))
+        self.body.focus_set()
+        self._align()
+        return "break"
+
+    def _render(self):
+        command = self.active
+        title = "Size" if command == TEXT_SIZE else "Window"
+        value = self.state.field(command)
+        text = (f"{title} {value} · native editing unavailable in this version\n"
+                + describe_sources(self.state, command))
+        if value.startswith("Default"):
+            text += "\nAssumed starting value. No command is stored for this default."
+        text += "\nScript order only. Actual reach may differ.\n" + self.info
+        if self._rendered == text:
+            return
+        self._rendered = text
+        self.body.configure(state="normal")
+        self.body.delete("1.0", "end")
+        self.body.insert("1.0", text)
+        self.body.configure(state="disabled")
+        self.body.yview_moveto(0)
+
+    def close(self, event=None):
+        if self.active:
+            field = self.fields[self.active]
+            self.active = None
+            self.details.pack_forget()
+            field.focus_set()
+            self._align()
+        return "break"

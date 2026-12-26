@@ -96,7 +96,7 @@ class DualViewController:
         # Spacer aligned with Target's ruler_clean / selection_fallback_strip so top borders match.
         self.source_ruler_spacer = tk.Frame(self.source_frame, bg=panel_bg, height=16)
         self.source_ruler_spacer.pack_propagate(False)
-        self.source_ruler_spacer.pack(fill="x", padx=8, pady=(0, 2))
+        self.source_ruler_spacer.pack(fill="x", padx=8)
 
         # Read-only Box 0 metadata header (packed above source_body_row strictly when Box 0 is active).
         self.source_box0_meta = tk.Frame(self.source_frame, bg=panel_bg)
@@ -212,6 +212,7 @@ class DualViewController:
         )
 
         for target_w in (
+            getattr(app, "adv_inspector", None),
             getattr(app, "ruler_clean", None),
             getattr(app, "selection_fallback_strip", None),
             getattr(app, "txt_dialogue", None),
@@ -294,7 +295,7 @@ class DualViewController:
         self._sync_pool_cards()
 
     def _sync_source_ruler_alignment(self) -> None:
-        """Keep Source top spacer height pixel-identical to Target's ruler or fallback strip."""
+        """Keep Source top spacer height pixel-identical to all packed Target strips."""
         app = self.app
         spacer = getattr(self, "source_ruler_spacer", None)
         if app is None or spacer is None or self.destroyed:
@@ -305,20 +306,24 @@ class DualViewController:
             ruler = getattr(app, "ruler_clean", None)
             fallback = getattr(app, "selection_fallback_strip", None)
             is_box0 = bool(getattr(app, "is_box0_active", False))
-            strip = None
-            if not is_box0 and ruler is not None and ruler.winfo_exists() and ruler.winfo_manager() == "pack":
-                strip = ruler
-            elif fallback is not None and fallback.winfo_exists() and fallback.winfo_manager() == "pack":
-                strip = fallback
-
+            inspector = getattr(app, "adv_inspector", None)
             target_h = 0
-            if strip is not None:
-                h = int(strip.winfo_height() or 0)
-                if h <= 1:
-                    h = int(strip.winfo_reqheight() or 0)
-                target_h = max(0, h)
+            spacer_bg = app.theme["bg_panel"]
+            for strip in (inspector, ruler, fallback):
+                if strip is None or (is_box0 and strip is not fallback):
+                    continue
+                if not strip.winfo_exists() or strip.winfo_manager() != "pack":
+                    continue
+                h = strip.winfo_height()
+                pady = strip.pack_info().get("pady", 0)
+                padding = strip.tk.splitlist(pady) if isinstance(pady, str) else (
+                    pady if isinstance(pady, tuple) else (pady,)
+                )
+                target_h += h if h > 1 else strip.winfo_reqheight()
+                target_h += sum(map(int, padding)) * (2 if len(padding) == 1 else 1)
+                if strip is ruler:
+                    spacer_bg = strip.cget("bg")
 
-            spacer_bg = strip.cget("bg") if (strip is ruler and ruler is not None) else app.theme["bg_panel"]
             if spacer.cget("bg") != spacer_bg:
                 spacer.configure(bg=spacer_bg)
 
@@ -331,7 +336,7 @@ class DualViewController:
                         if getattr(self, "source_box0_meta", None) is not None and self.source_box0_meta.winfo_manager() == "pack"
                         else self.source_body_row
                     )
-                    spacer.pack(fill="x", padx=8, pady=(0, 2), before=anchor)
+                    spacer.pack(fill="x", padx=8, before=anchor)
             elif spacer.winfo_manager() == "pack":
                 spacer.pack_forget()
         except Exception:
@@ -485,7 +490,7 @@ class DualViewController:
                 if enabled:
                     target_frame = getattr(app, "dual_target_frame", self.target_frame)
                     first_packed = next(
-                        (child for child in target_frame.winfo_children()
+                        (child for child in target_frame.pack_slaves()
                          if child is not target_header and child.winfo_manager() == "pack"),
                         None,
                     )

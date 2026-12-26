@@ -319,5 +319,259 @@ class TestStabW105AstVoiceSpan(unittest.TestCase):
             self.assertTrue(any(r.cmd_id == 35 and r.args == ["Narr"] for r in rt.records))
 
 
+class TestV153AdvCommandProjection(unittest.TestCase):
+    """V153-STEP1 read-only native ADV command projection (core/adv_commands.py)."""
+
+    @staticmethod
+    def _print(speaker: str, text: str) -> Record:
+        return Record(cmd_id=6, cmd_name="print", args=[speaker, text])
+
+    @staticmethod
+    def _size(*args: str) -> Record:
+        return Record(cmd_id=36, cmd_name="situation", args=list(args))
+
+    @staticmethod
+    def _window(*args: str) -> Record:
+        return Record(cmd_id=85, cmd_name="cmd_85", args=list(args))
+
+    @staticmethod
+    def _cmd(cid: int, *args: str) -> Record:
+        return Record(cmd_id=cid, cmd_name=f"cmd_{cid}", args=list(args))
+
+    def test_official_labels_cover_all_129_ids(self) -> None:
+        from core.adv_commands import OFFICIAL_COMMAND_NAMES, format_official_command_label
+
+        self.assertEqual(len(OFFICIAL_COMMAND_NAMES), 129)
+        self.assertEqual(set(OFFICIAL_COMMAND_NAMES), set(range(-1, 128)))
+        self.assertEqual(OFFICIAL_COMMAND_NAMES[36], "TEXT_SIZE")
+        self.assertEqual(OFFICIAL_COMMAND_NAMES[85], "CHANGE_WINDOW")
+        self.assertEqual(OFFICIAL_COMMAND_NAMES[123], "TEXT_SPACING_Y")
+        self.assertEqual(format_official_command_label(36), "36 TEXT_SIZE")
+        self.assertEqual(format_official_command_label(999), "999 UNKNOWN_999")
+
+    def test_default_state_is_assumption_only_and_never_writes(self) -> None:
+        from core.adv_commands import CHANGE_WINDOW, TEXT_SIZE, resolve_document_adv_state
+
+        doc = StoryDocument([
+            self._print("A", "one"), self._cmd(10),
+            self._print("B", "two"), self._cmd(10),
+            self._print("C", "three"),
+        ])
+        self.assertEqual(len(doc.boxes), 3)
+        before_records = [(r.uid, r.cmd_id, r.cmd_name, list(r.args)) for r in doc.records]
+        before_v2 = doc.to_v2_text()
+
+        states = resolve_document_adv_state(doc)
+        self.assertEqual(set(states), {0, 1, 2})
+        for state in states.values():
+            self.assertEqual(state.field(TEXT_SIZE), "Default (~23)")
+            self.assertEqual(state.field(CHANGE_WINDOW), "Default (~Normal)")
+            self.assertEqual(state.assumptions, ("Size ~23", "Window ~Normal"))
+            self.assertEqual(state.reasons, ())
+
+        # Inspection is pure: no record, argument, UID or serialization drift.
+        self.assertEqual(
+            [(r.uid, r.cmd_id, r.cmd_name, list(r.args)) for r in doc.records],
+            before_records,
+        )
+        self.assertEqual(doc.to_v2_text(), before_v2)
+        self.assertEqual(len(doc.records), 5)
+
+    def test_script_then_inherited_and_explicit_23(self) -> None:
+        from core.adv_commands import TEXT_SIZE, resolve_document_adv_state
+
+        doc = StoryDocument([
+            self._print("A", "one"),
+            self._size("38"),
+            self._print("B", "two"),
+            self._print("C", "three"),
+            self._size("23"),
+            self._print("D", "four"),
+        ])
+        self.assertEqual(len(doc.boxes), 4)
+        states = resolve_document_adv_state(doc)
+
+        self.assertEqual(states[0].field(TEXT_SIZE), "Default (~23)")
+        self.assertEqual(states[1].field(TEXT_SIZE), "38 · Script")
+        self.assertEqual(states[2].field(TEXT_SIZE), "38 · Inherited")
+        self.assertEqual(states[3].field(TEXT_SIZE), "23 · Script")
+
+        setting = states[2].segments[0].get(TEXT_SIZE)
+        self.assertIsNotNone(setting)
+        self.assertEqual((setting.first_box, setting.last_box), (1, 2))
+        self.assertEqual(setting.display, "38")
+        later = states[3].segments[0].get(TEXT_SIZE)
+        self.assertEqual((later.first_box, later.last_box), (3, 3))
+
+    def test_invalid_size_is_labelled_not_substituted(self) -> None:
+        from core.adv_commands import TEXT_SIZE, resolve_document_adv_state
+
+        for bad_args in ((), ("abc",), ("23", "extra"), ("0",), ("+5",), (" 38",), ("５",)):
+            with self.subTest(args=bad_args):
+                doc = StoryDocument([
+                    self._size(*bad_args),
+                    self._print("A", "one"),
+                ])
+                state = resolve_document_adv_state(doc)[0]
+                self.assertEqual(state.field(TEXT_SIZE), "Invalid")
+                self.assertIn("Invalid 36 TEXT_SIZE", state.reasons)
+                self.assertIsNone(state.segments[0].get(TEXT_SIZE).value)
+
+    def test_window_values_names_and_invalid(self) -> None:
+        from core.adv_commands import CHANGE_WINDOW, WINDOW_VISIBLE, resolve_document_adv_state
+
+        doc = StoryDocument([
+            self._window("2"),
+            self._print("A", "one"),
+            self._window("3"),
+            self._print("B", "two"),
+            self._window("9"),
+            self._print("C", "three"),
+        ])
+        states = resolve_document_adv_state(doc)
+        self.assertEqual(states[0].field(CHANGE_WINDOW), "Feeling · Script")
+        self.assertEqual(states[1].field(CHANGE_WINDOW), "Emphasis · Script")
+        self.assertEqual(states[2].field(CHANGE_WINDOW), "Invalid")
+        self.assertIn("Invalid 85 CHANGE_WINDOW", states[2].reasons)
+
+        vis = StoryDocument([
+            self._cmd(41, "true"),
+            self._print("A", "one"),
+        ])
+        seg = resolve_document_adv_state(vis)[0].segments[0]
+        self.assertIs(seg.get(WINDOW_VISIBLE).value, True)
+        bad_vis = StoryDocument([
+            self._cmd(41, "maybe"),
+            self._print("A", "one"),
+        ])
+        bad_state = resolve_document_adv_state(bad_vis)[0]
+        self.assertIn("Invalid 41 WINDOW_VISIBLE", bad_state.reasons)
+
+    def test_mixed_segments_and_branch_uncertainty(self) -> None:
+        from core.adv_commands import CHANGE_WINDOW, resolve_document_adv_state
+
+        # 85 lands between two segments of the same box -> Mixed, not a guess.
+        mixed = StoryDocument([
+            self._print("A", "seg one "),
+            self._window("2"),
+            self._print("A", "seg two"),
+        ])
+        self.assertEqual(len(mixed.boxes), 1)
+        self.assertEqual(len(mixed.boxes[0].segs), 2)
+        state = resolve_document_adv_state(mixed)[0]
+        self.assertEqual(state.field(CHANGE_WINDOW), "Mixed")
+        self.assertIn("Mixed CHANGE_WINDOW sources", state.reasons)
+        # Size stays an explicit assumption; the mixed window still suppresses fit.
+        self.assertEqual(state.field(36), "Default (~23)")
+
+        # Official branch commands (TAG=7, GOTO=8, CHOICE=11) taint later boxes.
+        for branch_id in (7, 8, 11):
+            with self.subTest(branch=branch_id):
+                doc = StoryDocument([
+                    self._print("A", "before"),
+                    self._cmd(branch_id),
+                    self._print("B", "after"),
+                ])
+                states = resolve_document_adv_state(doc)
+                self.assertEqual(states[0].field(36), "Default (~23)")
+                self.assertEqual(states[1].field(36), "Unknown")
+                self.assertIn("Branch path unknown", states[1].reasons)
+
+    def test_unresolved_duplicate_uid_is_unknown(self) -> None:
+        from core.adv_commands import TEXT_SIZE, resolve_document_adv_state
+
+        doc = StoryDocument([
+            self._print("A", "one"),
+            self._print("B", "two"),
+        ])
+        dup = doc.records[0]
+        doc.records.append(dup)
+        doc._rebuild_boxes()
+        states = resolve_document_adv_state(doc)
+        touched = [s for s in states.values() if any(seg.uid == dup.uid for seg in s.segments)]
+        self.assertTrue(touched)
+        for state in touched:
+            self.assertEqual(state.field(TEXT_SIZE), "Unknown")
+
+    def test_independent_36_and_85_reach(self) -> None:
+        from core.adv_commands import CHANGE_WINDOW, TEXT_SIZE, resolve_document_adv_state
+
+        doc = StoryDocument([
+            self._print("A", "one"),
+            self._size("38"),
+            self._print("B", "two"),
+            self._window("2"),
+            self._print("C", "three"),
+            self._print("D", "four"),
+        ])
+        self.assertEqual(len(doc.boxes), 4)
+        states = resolve_document_adv_state(doc)
+        self.assertEqual(states[1].field(TEXT_SIZE), "38 · Script")
+        self.assertEqual(states[1].field(CHANGE_WINDOW), "Default (~Normal)")
+        self.assertEqual(states[2].field(TEXT_SIZE), "38 · Inherited")
+        self.assertEqual(states[2].field(CHANGE_WINDOW), "Feeling · Script")
+        self.assertEqual(states[3].field(TEXT_SIZE), "38 · Inherited")
+        self.assertEqual(states[3].field(CHANGE_WINDOW), "Feeling · Inherited")
+        win = states[3].segments[0].get(CHANGE_WINDOW)
+        self.assertEqual((win.first_box, win.last_box), (2, 3))
+
+    def test_spacing_y_and_unmodelled_commands_suppress_fit(self) -> None:
+        from core.adv_commands import TEXT_SPACING_Y, resolve_document_adv_state
+
+        for args in (("2",), ("0",)):
+            with self.subTest(args=args):
+                doc = StoryDocument([
+                    self._cmd(TEXT_SPACING_Y, *args),
+                    self._print("A", "one"),
+                ])
+                state = resolve_document_adv_state(doc)[0]
+                self.assertTrue(state.reasons)
+                self.assertTrue(any("123 TEXT_SPACING_Y" in r for r in state.reasons))
+
+        doc = StoryDocument([
+            self._cmd(113, "1"),
+            self._print("A", "one"),
+        ])
+        state = resolve_document_adv_state(doc)[0]
+        seg = state.segments[0]
+        self.assertIsNotNone(seg.get(113))
+        self.assertEqual(seg.get(113).label, "113 TEXT_COLOR")
+
+    def test_removed_setter_is_inactive(self) -> None:
+        from core.adv_commands import CHANGE_WINDOW, TEXT_SIZE, resolve_document_adv_state
+
+        keep = self._size("38")
+        drop = self._window("2")
+        doc = StoryDocument([
+            keep,
+            self._print("A", "one"),
+            drop,
+            self._print("B", "two"),
+        ])
+        doc.removed_records.add(drop.uid)
+        doc._rebuild_boxes()
+        states = resolve_document_adv_state(doc)
+        self.assertEqual(states[0].field(TEXT_SIZE), "38 · Script")
+        self.assertEqual(states[1].field(CHANGE_WINDOW), "Default (~Normal)")
+        self.assertIsNone(states[1].segments[0].get(CHANGE_WINDOW))
+        # Serialization still honours the inactive record.
+        self.assertNotIn("cmd_85", doc.to_v2_text())
+
+    def test_projection_is_per_uid_for_repeated_display_ids(self) -> None:
+        from core.adv_commands import TEXT_SIZE, resolve_document_adv_state
+
+        doc = StoryDocument([
+            self._print("A", "one"),
+            self._size("30"),
+            self._print("B", "two"),
+            self._print("C", "three"),
+        ])
+        states = resolve_document_adv_state(doc)
+        uids = {seg.uid for s in states.values() for seg in s.segments}
+        self.assertEqual(len(uids), 3)
+        self.assertEqual(states[1].field(TEXT_SIZE), "30 · Script")
+        self.assertEqual(states[2].field(TEXT_SIZE), "30 · Inherited")
+
+
 if __name__ == "__main__":
     unittest.main()

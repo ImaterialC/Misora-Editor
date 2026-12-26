@@ -452,8 +452,11 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
                 self.assertTrue(m_55["has_width_overflow"], "55 digits must overflow")
                 self.assertEqual(m_55["lines"][0]["overflow_raw_start"], 54)
 
-        # Ruler labels must expose the empirical tier boundaries.
+        # Ruler labels must expose the fitted Normal step boundaries.
+        self.app.var_show_column_ruler.set(True)
+        self.app._on_toggle_column_ruler()
         self.app.deiconify()
+        self.app.update()
         self.app.update_idletasks()
         self.app._redraw_pixel_rulers()
         ruler_texts = [
@@ -461,13 +464,14 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
             for item in self.app.ruler_clean.find_all()
             if self.app.ruler_clean.type(item) == "text"
         ]
-        for marker in ("54d", "59", "66", "74", "75+"):
-            self.assertIn(marker, ruler_texts)
-        self.assertNotIn("50d", ruler_texts)
+        self.assertIn("57d", ruler_texts)
+        self.assertIn("60", ruler_texts)
+        self.assertNotIn("54d", ruler_texts)
+        self.assertNotIn("75+", ruler_texts)
 
-        # Header indicator uses /54d · /3L
+        # Header indicator uses the fitted /57d · /NL estimate
         self.app._update_char_overflow_indicator("1234567890" * 5 + "1234")
-        self.assertIn("54/54d · 1/3L", self.app.lbl_char_overflow.cget("text"))
+        self.assertIn("~54/57d · 1/3L", self.app.lbl_char_overflow.cget("text"))
 
         # Box 0 immunity: no red overflow, no Auto Word Wrap
         self.app.is_box0_active = True

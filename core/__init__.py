@@ -85,7 +85,18 @@ from .xuat_cleanup import (
 from .font_manager import (
     FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
 )
+from .adv_commands import (
+    OFFICIAL_COMMAND_NAMES, TEXT_SIZE, WINDOW_VISIBLE,
+    CHANGE_WINDOW, TEXT_COLOR, CHOICE_TEXT_COLOR,
+    NAME_COLOR, TEXT_OFFSET, TEXT_START,
+    TEXT_SPACING_Y, BRANCH_COMMANDS, AdvSetting,
+    SegmentAdvState, BoxAdvState, format_official_command_label,
+    resolve_document_adv_state,
+)
 from .ruler_tiers import (
+    ResizeStepSpec, RulerCalibrationProfile, DialogueResizeResult,
+    PROFILE_LEGACY_54, PROFILE_CALIBRATED_S23_NORMAL, measure_resize_widths,
+    evaluate_dialogue_resize,
     TIER_1_MAX_DIGITS, TIER_2_MAX_DIGITS, TIER_3_MAX_DIGITS, TIER_4_MAX_DIGITS,
     TIER_BOUNDARY_DIGITS, DIALOGUE_SAFE_MAX_LINES, DialogueTierResult,
     digit_sample, compute_tier_reference_widths, compute_dialogue_tier, get_tier_palette,
@@ -93,6 +104,14 @@ from .ruler_tiers import (
 from .word_wrap import WrapResult, iter_graphemes, split_wrapped_lines_into_boxes, wrap_text
 
 __all__ = [
+    "ResizeStepSpec", "RulerCalibrationProfile", "DialogueResizeResult",
+    "PROFILE_LEGACY_54", "PROFILE_CALIBRATED_S23_NORMAL", "measure_resize_widths",
+    "evaluate_dialogue_resize", "OFFICIAL_COMMAND_NAMES", "TEXT_SIZE",
+    "WINDOW_VISIBLE", "CHANGE_WINDOW", "TEXT_COLOR",
+    "CHOICE_TEXT_COLOR", "NAME_COLOR", "TEXT_OFFSET",
+    "TEXT_START", "TEXT_SPACING_Y", "BRANCH_COMMANDS",
+    "AdvSetting", "SegmentAdvState", "BoxAdvState",
+    "format_official_command_label", "resolve_document_adv_state",
     "StoryDocument", "Box", "BoxSnapshot", "Seg", "Record", "game_to_xuat", "xuat_to_game", "norm_search",
     "DEFAULT_FALLBACK_UNITY_VERSION",
     "FileFingerprint", "ExternalBundleModifiedError", "compute_file_fingerprint",

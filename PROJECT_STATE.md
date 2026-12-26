@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-26 · `v1.5.2` Audit Hardening Wave B (baseline `main@add947e1`; delivered merge recorded in Milestones).
-**Version authority:** root `__init__.py` (`1.5.2`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`). Next planned target: **`v1.5.3+`** (Misora Auto Story CLI).
+**Snapshot:** 2026-12-27 · `v1.5.3` Step 1 — CAT ADV inspector + calibrated Dialogue ruler (branch `feat/v153-cat-adv-ruler`; merge recorded in Milestones).
+**Version authority:** root `__init__.py` (`1.5.3`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`). Next planned target: **`v1.5.4+`** (Misora Auto Story CLI; Steps 2/3 of the CAT ADV ruler track follow separately).
 
 ## Current architecture
 
@@ -16,6 +16,7 @@
 - Track 3 (`417c40f0`) adds a reviewed Inject flow for one document or all dirty open documents, validated `RedirectedResources` destination resolution, destination backups and SHA-256-bound registry updates. `Ctrl+Shift+S` opens Inject; `Ctrl+Alt+S` saves in-place.
 - Track 4 (`40033c80`) adds first-run setup, CDN configuration in Paths & Folders, reviewed workspace bundle import and Opened Files keyboard navigation. Native 125% DPI and Explorer drag-and-drop sign-off remain pending. See [Milestones](docs/project/MILESTONES.md) and [Manual QA](docs/project/MANUAL_QA.md).
 - Track 5 (`df257c4b`) adds Excel-like All Script range selection (`Shift+Up/Down`, `Shift+Click`, `<Escape>`) with 4-state WCAG card palettes (`WISH-09` / `T-10`), Windows DWM dark title bars (`core/win_chrome.py`) and flat `clam` `ttk.Scrollbar` theming across UI surfaces (`WISH-10`), and right-aligned window title versions (`WISH-11`).
+- `v1.5.3` Step 1 adds read-only native ADV command projection (`core/adv_commands.py`, all 129 official labels), a locked `AdvInspector` (`ui/adv_inspector.py`) showing Size/Window `Default/Script/Inherited/Invalid/Mixed/Unknown` fields with Details, and a calibrated `s23-normal` Dialogue ruler (`core/ruler_tiers.py`, `ui/dialogue_ruler.py`) with fitted 57/60/67/72/96/115/144d steps under the narrow `DEC-08` amendment. Legacy 54d wrap/tolerance, Preview, All Script, Box 0 and inline-size paths are unchanged.
 
 ## Latest verification snapshot
 
@@ -28,7 +29,7 @@
 - Feature Freeze remains active for `PA-05b2`, `PA-05c`, `PA-06`, `Q-18`, and deferred `T-14` automated ZIP/EXE packaging. Each needs a separate charter and explicit Project Lead GO. `PERF-01` / `T-12` remains deferred.
 - `PA-04` is graduated. `PA-05c` remains parked/frozen and still requires separate Project Lead authorization. `SUB-02` live subtitle playback verification is pending. `Track 4`, Issue #46, `PA-05a`, and Desktop Glossary v4 native Windows 125% OS DPI checks remain open.
 - `T-08b` remains ACTIVE pending formal M-1/M-2 sign-off. `T-16` remains ACTIVE — REPRO NEEDED. See [BUGS.md](docs/project/BUGS.md) and [MANUAL_QA.md](docs/project/MANUAL_QA.md).
-- Next queued roadmap target: **`v1.5.3+`** (Misora Auto Story CLI enhancements; roadmap presence is not implementation authorization). Proposals live in [FEATURES.md](docs/project/FEATURES.md), test caveats in [TEST_DEBT.md](docs/project/TEST_DEBT.md), and completed engineering in [MILESTONES.md](docs/project/MILESTONES.md). Docs-only and N-4 commits do not increment `__version__` (`DEC-31`).
+- Next queued roadmap target: **`v1.5.4+`** (Misora Auto Story CLI enhancements; roadmap presence is not implementation authorization). Proposals live in [FEATURES.md](docs/project/FEATURES.md), test caveats in [TEST_DEBT.md](docs/project/TEST_DEBT.md), and completed engineering in [MILESTONES.md](docs/project/MILESTONES.md). Docs-only and N-4 commits do not increment `__version__` (`DEC-31`).
 
 ## How to start an AI task
 

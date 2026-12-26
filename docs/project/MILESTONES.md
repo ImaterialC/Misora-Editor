@@ -82,7 +82,7 @@ GitHub Actions run [#49879383086](https://github.com/ImaterialC/Misora-Editor/ac
 
 - Latest public release: **`1.5.0`** (`DEC-30`, superseding historical `DEC-01A` hold; prior public release `1.4.15`).
 - Internal stabilization (historical): **1.4.15.1 through 1.4.15.19** for STAB-W0..W2, **1.4.15.20 through 1.4.15.32** for MOD-01..MOD-13, and **1.4.15.33 through 1.4.15.38** for BUGFIX-W1A..W3B. These are project-internal increments, not public releases or SemVer patch releases.
-- Next queued roadmap target: **`v1.5.3+`** (Misora Auto Story CLI). Docs-only and N-4 commits never increment `__version__` (`DEC-31`).
+- Next queued roadmap target: **`v1.5.4+`** (Misora Auto Story CLI). Docs-only and N-4 commits never increment `__version__` (`DEC-31`).
 
 Historical issue and release detail is in [CHANGELOG.md](../../CHANGELOG.md) and [HISTORY_INDEX.md](../archive/HISTORY_INDEX.md). Load only the one relevant section.
 
@@ -121,6 +121,7 @@ All entries below are merged on `main`. Historical v3 and batch entries have bee
 | `v1.5.0` Release Cut | Staged (`DEC-30`) | Promoted `__init__.__version__` to `1.5.0`, converted 5 version-pin tests to dynamic parity, superseded `DEC-01A` with `DEC-30`, and reconciled active release docs. Final verification/merge/tag pending Chores/Test Agent. |
 | `v1.5.1` Wave A | `add947e1` | Post-release audit hardening baseline; compact patch increment under `DEC-31`. |
 | `v1.5.2` Audit Hardening Wave B | Verification report | Closed AUD-03/04/07/13/14/21/23 with regression coverage for selection, focus, contrast, regex safety, grabs, hit-testing and teardown. |
+| `v1.5.3` Step 1 — CAT ADV inspector + calibrated Dialogue ruler | `feat/v153-cat-adv-ruler` · verification report | Read-only ADV command projection (`core/adv_commands.py`, 129 official labels), locked `AdvInspector` Size/Window fields + Details, calibrated `s23-normal` ruler/estimate (`core/ruler_tiers.py`, `ui/dialogue_ruler.py`) under narrow `DEC-08` amendment. Legacy wrap/tier/Preview/All Script/Box 0/inline-size contracts preserved. Steps 2/3, tags and release builds out of scope. |
 
 ### `v1.5.0` verification snapshot
 

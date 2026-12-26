@@ -212,7 +212,7 @@ class TestPA02bLiveTk(unittest.TestCase):
         self.assertEqual(app.txt_dialogue.get("1.0", "end-1c"), "  ")
         self.assertEqual(dual.source_title.cget("text"), "？？？")
         self.assertEqual(app.lbl_dual_target.cget("text"), "？？？")
-        self.assertEqual(app.lbl_char_overflow.cget("text"), "1/54d · 1/3L")
+        self.assertEqual(app.lbl_char_overflow.cget("text"), "~1/57d · 1/3L")
 
         # Box 2 (5 inline-pause segments): zero Shadow-Enter mismatch, Source == Target line-for-line!
         app.on_next_box()
