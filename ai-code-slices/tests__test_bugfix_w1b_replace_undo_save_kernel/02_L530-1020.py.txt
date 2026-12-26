@@ -1,0 +1,491 @@
+    def test_03_replace_next_guards_box0_active_without_mutating_dialogue_box(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_box0_") as td:
+            app = self._make_app(Path(td), query="Alpha", replacement="Changed", scope="current")
+            app.current_file_path = Path(td) / "story.txt"
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            before = app.current_doc.to_v2_text()
+            app.is_box0_active = True
+            app.on_replace_next()
+            self.assertEqual(app.current_doc.to_v2_text(), before)
+            app.show_toast.assert_called_once()
+            self.assertIn("Box 0 metadata", app.show_toast.call_args.args[0])
+            app.set_status.assert_called_once()
+
+    def test_04_replace_next_preserves_multisegment_boundaries_and_records_uid(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_segments_") as td:
+            app = self._make_app(Path(td), query="Beta", replacement="Zeta", scope="current")
+            app.current_file_path = Path(td) / "story.txt"
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            app.undo_journal.set_active_file(str(app.current_file_path))
+            box_uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app.on_replace_next()
+            self.assertEqual(len(app.current_doc.boxes[0].segs), 2)
+            self.assertEqual([misora.game_to_xuat(s.text) for s in app.current_doc.boxes[0].segs], ["Alpha Zeta", "Beta Gamma"])
+            operation = app.undo_journal._get_state(str(app.current_file_path)).undo_stack[-1]
+            delta = operation.deltas[0]
+            self.assertIsInstance(delta, BoxEditDelta)
+            self.assertEqual(delta.old_seg_texts, ["Alpha Beta", "Beta Gamma"])
+            self.assertEqual(delta.new_seg_texts, ["Alpha Zeta", "Beta Gamma"])
+            self.assertEqual(delta.new_text, "Alpha ZetaBeta Gamma")
+            self.assertEqual(box_uid, delta.box_uid)
+            self.assertIn(box_uid, app._modified_box_uids)
+
+            # A query that exists only in the flattened text must not flatten the
+            # AST or destroy its pause boundary when no individual segment matches.
+            app = self._make_app(Path(td), query="BetaBeta", replacement="Joined", scope="current")
+            app.current_file_path = Path(td) / "cross-boundary.txt"
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            before = app.current_doc.to_v2_text()
+            app.on_replace_next()
+            self.assertEqual(app.current_doc.to_v2_text(), before)
+            self.assertEqual(len(app.current_doc.boxes[0].segs), 2)
+            self.assertTrue(
+                any("pause boundaries were preserved" in str(call) for call in app.show_toast.call_args_list)
+            )
+
+    def _make_atomic_undo_app(self, root: Path, *, redo=False):
+        app = self._make_app(root)
+        app.current_file_path = root / "undo.txt"
+        app.undo_journal.set_active_file(str(app.current_file_path))
+        app.undo_journal.begin_batch("two-delta operation", file_path=str(app.current_file_path))
+        # Undo traverses in reverse; redo traverses forward. Arrange the pair so the
+        # first attempted delta succeeds in either direction.
+        if redo:
+            app.undo_journal.record("first")
+            app.undo_journal.record("second")
+        else:
+            app.undo_journal.record("second")
+            app.undo_journal.record("first")
+        app.undo_journal.end_batch()
+        if redo:
+            op = app.undo_journal.pop_undo(str(app.current_file_path))
+            self.assertIsNotNone(op)
+        return app
+
+    def test_05_on_undo_and_on_redo_rollback_atomic_on_mid_batch_false_or_exception(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_undo_") as td:
+            root = Path(td)
+            for action in ("undo", "redo"):
+                for failure in ("false", "exception"):
+                    with self.subTest(action=action, failure=failure):
+                        app = self._make_atomic_undo_app(root, redo=(action == "redo"))
+                        state = {"first": 0 if action == "redo" else 1}
+                        calls = []
+
+                        def apply(delta, reverse=False, refresh_ui=True):
+                            calls.append((delta, reverse, refresh_ui))
+                            if delta == "first":
+                                state["first"] = 0 if reverse else 1
+                                return True
+                            if failure == "false":
+                                return False
+                            raise RuntimeError("second delta failed")
+
+                        app._apply_delta = apply
+                        restore = app._restore_failed_undo_op = Mock(wraps=app._restore_failed_undo_op)
+                        getattr(app, "on_redo" if action == "redo" else "on_undo")()
+                        self.assertEqual(state["first"], 0 if action == "redo" else 1)
+                        self.assertEqual(calls[-1], ("first", action == "redo", False))
+                        restore.assert_called_once()
+                        journal_state = app.undo_journal._get_state(str(app.current_file_path))
+                        if action == "redo":
+                            self.assertEqual(journal_state.redo_stack[-1].label, "two-delta operation")
+                        else:
+                            self.assertEqual(journal_state.undo_stack[-1].label, "two-delta operation")
+
+            for action in ("undo", "redo"):
+                with self.subTest(action=action, rollback="fails"):
+                    app = self._make_atomic_undo_app(root, redo=(action == "redo"))
+                    state = {"first": 0 if action == "redo" else 1}
+                    calls = []
+
+                    def apply_with_failed_rollback(delta, reverse=False, refresh_ui=True):
+                        calls.append((delta, reverse, refresh_ui))
+                        if delta == "first":
+                            if reverse == (action == "redo"):
+                                return False
+                            state["first"] = 0 if reverse else 1
+                            return True
+                        return False
+
+                    app._apply_delta = apply_with_failed_rollback
+                    restore = app._restore_failed_undo_op = Mock(wraps=app._restore_failed_undo_op)
+                    getattr(app, "on_redo" if action == "redo" else "on_undo")()
+                    restore.assert_not_called()
+                    journal_state = app.undo_journal._get_state(str(app.current_file_path))
+                    # pop_undo/pop_redo leaves the half-applied op on the opposite
+                    # stack; the failure guard must not transfer it back again.
+                    if action == "undo":
+                        self.assertEqual([o.label for o in journal_state.redo_stack], ["two-delta operation"])
+                    else:
+                        self.assertEqual([o.label for o in journal_state.undo_stack], ["two-delta operation"])
+                    self.assertIn("rollback failed", app.set_status.call_args.args[0].lower())
+
+    def test_06_on_save_uses_canonical_matched_key_for_case_variant_open_documents(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_save_") as td:
+            root = Path(td)
+            file_path = root / "story.txt"
+            file_path.write_bytes(b"old")
+            stored_key = Path(str(file_path).upper())
+            entry = {
+                "doc": None,
+                "encoding": "utf-8",
+                "has_bom": True,
+                "newline": "\r\n",
+                "dirty": True,
+                "plain_text": "old",
+            }
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = None
+            app.is_bundle_file = False
+            app.open_documents = {stored_key: entry}
+            app._find_open_doc_key = Mock(return_value=stored_key)
+            app._get_backup_dir.return_value = None
+            app._handle_stale_disk_diverged_before_save = Mock(return_value=(True, False))
+            app.txt_dialogue = _Text("alpha\nbeta")
+            app.txt_continuous = _Text("")
+            app.var_continuous_view = _Value(False)
+            app.var_preview_compiled = _Value(False)
+            app.on_save()
+            self.assertFalse(entry["dirty"])
+            self.assertEqual(entry["plain_text"], "alpha\nbeta")
+            self.assertTrue(file_path.read_bytes().startswith(b"\xef\xbb\xbf"))
+            self.assertEqual(file_path.read_bytes()[3:].decode("utf-8"), "alpha\r\nbeta")
+            app._find_open_doc_key.assert_called_once()
+
+    def test_07_modified_box_uids_updated_on_mtl_apply_and_undo_box_edit_delta(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_uid_") as td:
+            root = Path(td)
+            file_path = root / "story.txt"
+
+            # Undo delta mutation registers the stable UID, even if no UID cache existed yet.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            delta = BoxEditDelta(0, "Pecorine", "Pecorine", "Alpha BetaBeta Gamma", "Updated", str(file_path), uid)
+            app._ensure_delta_target_active = Mock(return_value=True)
+            app._modified_box_uids = set()
+            self.assertTrue(app._apply_delta(delta, refresh_ui=False))
+            self.assertIn(uid, app._modified_box_uids)
+
+            # MTL drawer card apply.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app._get_mtl_drawer_active_box = Mock(return_value=(0, app.current_doc.boxes[0]))
+            app._mtl_drawer_cards = {"Engine": {"scratchpad": _Text("Card translation")}}
+            app._on_mtl_drawer_apply_engine("Engine")
+            self.assertIn(uid, app._modified_box_uids)
+
+            # MTL All Script Apply Selected.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app._mtl_all_selected_uid = uid
+            app._find_box_index_by_uid = Mock(return_value=(0, app.current_doc.boxes[0]))
+            app._flush_mtl_all_scratchpad = Mock()
+            app.txt_mtl_all_scratchpad = _Text("Selected translation")
+            self.assertTrue(app._on_mtl_all_script_apply_selected())
+            self.assertIn(uid, app._modified_box_uids)
+
+            # MTL All Script Apply All.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app.var_mtl_all_engine = _Value("Engine")
+            app._mtl_all_statuses = {}
+            app._mtl_all_results = {app._mtl_all_ctx_key(uid, "Engine"): "Batch translation"}
+            app._mtl_drawer_cache = {}
+            app._find_box_index_by_uid = Mock(return_value=(0, app.current_doc.boxes[0]))
+            app._flush_mtl_all_scratchpad = Mock()
+            self.assertEqual(app._on_mtl_all_script_apply_all(), 1)
+            self.assertIn(uid, app._modified_box_uids)
+
+            # Async MTL queue completion also tracks the same stable UID.
+            app = self._make_app(root)
+            app.current_file_path = file_path
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            uid = misora._get_box_uid(app.current_doc.boxes[0])
+            app.winfo_exists = Mock(return_value=True)
+            app._mtl_queue = queue.Queue()
+            app._mtl_pending = 1
+            app._mtl_poll_job = None
+            app._destroyed = False
+            app._latest_applied_mtl_seq = {}
+            app.is_box_locked = Mock(return_value=False)
+            req_meta = (str(file_path), id(app.current_doc), uid, misora._hash_mtl_source(app.current_doc.boxes[0].clean_text), 1)
+            app._mtl_queue.put(("box_success", req_meta, "Queued translation", "Engine"))
+            app._poll_mtl_queue()
+            self.assertIn(uid, app._modified_box_uids)
+
+    def test_12_aud06_undo_batch_single_file_ownership_and_exception_discard(self):
+        """AUD-06: Single-file batch rejects cross-file deltas and discards partial deltas on exception."""
+        from core.undo_journal import MasterUndoJournal
+
+        j = MasterUndoJournal()
+        j.set_active_file("a.txt")
+
+        with self.assertRaises(ValueError):
+            with j.batch("Mixed", file_path="a.txt"):
+                j.record(BoxEditDelta(0, "P", "P", "old", "new", file_path="a.txt"))
+                j.record(BoxEditDelta(0, "P", "P", "old", "new", file_path="b.txt"))
+        self.assertEqual(j.get_undo_depth("a.txt"), 0)
+        self.assertEqual(j.get_undo_depth("b.txt"), 0)
+
+        # Nested exception caught inside outer batch discards ONLY inner deltas
+        with j.batch("Outer", file_path="a.txt"):
+            j.record(BoxEditDelta(0, "P", "P", "0", "1", file_path="a.txt"))
+            try:
+                with j.batch("Inner", file_path="a.txt"):
+                    j.record(BoxEditDelta(1, "P", "P", "a", "b", file_path="a.txt"))
+                    raise RuntimeError("inner fail")
+            except RuntimeError:
+                pass
+        self.assertEqual(j.get_undo_depth("a.txt"), 1)
+        op = j.pop_undo("a.txt")
+        self.assertEqual(len(op.deltas), 1)
+        self.assertEqual(op.deltas[0].box_index, 0)
+
+    def test_13_aud08_inject_reserved_names_and_post_mkdir_reparse_toctou(self):
+        """AUD-08: validate_inject_destination_dir rejects Windows reserved names and _inject_document_entry re-validates post-mkdir."""
+        import os
+
+        if os.name == "nt":
+            self.assertIsNone(validate_inject_destination_dir("C:\\RedirectedResources\\CON")[0])
+            self.assertIsNone(validate_inject_destination_dir("C:\\RedirectedResources\\NUL.txt")[0])
+            self.assertIsNone(validate_inject_destination_dir("C:\\RedirectedResources\\trailing. ")[0])
+
+        with tempfile.TemporaryDirectory(prefix="misora_aud08_") as td:
+            root = Path(td)
+            src = (root / "src.unity3d").resolve()
+            src.write_bytes(b"SRC")
+            dest = root / "out" / "src.unity3d"
+            app = self._make_app(root)
+            app.current_file_path = src
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            app.current_unity_env = object()
+            app.current_text_obj = object()
+            app.is_bundle_file = True
+            app.open_documents = {
+                src: {"doc": app.current_doc, "env": app.current_unity_env, "obj": app.current_text_obj, "is_bundle": True, "dirty": True}
+            }
+            app._guard_save_story_xu003 = Mock(return_value=True)
+            app._get_backup_dir = Mock(return_value=None)
+            app._save_bundle_for_doc = Mock()
+
+            with patch.object(misora, "_ensure_safe_directory", side_effect=misora._StoryPathError("reparse detected post-mkdir")):
+                ok, msg = app._inject_document_entry(src, dest_path=dest, is_active=True)
+            self.assertFalse(ok)
+            self.assertIn("reparse detected post-mkdir", msg)
+            app._save_bundle_for_doc.assert_not_called()
+
+    def test_14_aud09_auto_word_wrap_unconditional_rollback_when_auto_insert_false(self):
+        """AUD-09: apply_auto_word_wrap rolls back partial mutations even when auto_insert_boxes=False."""
+        with tempfile.TemporaryDirectory(prefix="misora_aud09_") as td:
+            root = Path(td)
+            doc = StoryDocument([
+                Record(cmd_id=6, cmd_name="print", args=["Peco", "This is a fairly long line that will wrap cleanly across two lines"]),
+                Record(cmd_id=10, cmd_name="touch", args=[]),
+                Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Second box triggers failure"]),
+            ])
+            orig_texts = [b.clean_text for b in doc.boxes]
+            app = self._make_app(root)
+            app.current_file_path = root / "wrap.v2.txt"
+            app.current_doc = doc
+            app.current_box_idx = 0
+            app.is_box0_active = False
+            app._selected_boxes = {0, 1}
+            app._modified_boxes = set()
+            app._modified_box_uids = set()
+            app.is_box_locked = Mock(return_value=False)
+            app._commit_widget_edit = Mock()
+            app._flush_quick_edit_session = Mock()
+            app._sync_modified_uids_from_indices = Mock()
+            app._resync_box_indices_from_uids = Mock()
+            app._track_modified_box_uid = Mock()
+            app._get_word_wrap_params = Mock(return_value=(lambda s: len(s) * 10, 200))
+            app._get_tier_reference_widths = Mock(return_value={54: 200, 59: 220})
+            app._measure_dialogue_metrics = Mock(return_value={"has_line_overflow": False})
+            app.undo_journal.set_active_file(str(app.current_file_path))
+
+            orig_inject = doc.inject_box
+            calls = {"n": 0}
+
+            def fail_on_second(box_index, *args, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 2:
+                    raise RuntimeError("boom on box 2")
+                return orig_inject(box_index, *args, **kwargs)
+
+            doc.inject_box = fail_on_second
+            stats = app.apply_auto_word_wrap(scope="all", auto_insert_boxes=False)
+            self.assertEqual(stats["wrapped"], 0)
+            self.assertEqual([b.clean_text for b in doc.boxes], orig_texts)
+            self.assertEqual(app.undo_journal.get_undo_depth(str(app.current_file_path)), 0)
+            self.assertEqual(app._modified_boxes, set())
+
+    def test_15_aud10_apply_delta_box_structural_and_records_atomicity(self):
+        """AUD-10: Failed BoxStructuralDelta and DocumentRecordsDelta leave zero partial AST mutation."""
+        from core.story_ast import BoxSnapshot
+        from core.undo_journal import BoxStructuralDelta, DocumentRecordsDelta
+
+        with tempfile.TemporaryDirectory(prefix="misora_aud10_") as td:
+            root = Path(td)
+            fp = root / "atomic.v2.txt"
+            doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Peco", "Orig"])])
+            app = self._make_app(root)
+            app.current_file_path = fp
+            app.current_doc = doc
+            app._ensure_delta_target_active = Mock(return_value=True)
+            app._exit_raw_edit_mode = Mock()
+            app._clear_widget_owners = Mock()
+            app._resync_box_indices_from_uids = Mock()
+
+            # 1. BoxStructuralDelta multi-insert fails on 2nd snapshot -> 1st insert rolled back
+            snap1 = BoxSnapshot(speaker="Kokkoro", voice_cue="", kind="print", seg_texts=["S1"])
+            snap2 = BoxSnapshot(speaker="Kyaru", voice_cue="", kind="print", seg_texts=["S2"])
+            delta = BoxStructuralDelta("insert", 1, [snap1, snap2], file_path=str(fp))
+            orig_insert = doc.insert_box
+            count = {"n": 0}
+
+            def fail_second_insert(*args, **kwargs):
+                count["n"] += 1
+                if count["n"] == 2:
+                    raise RuntimeError("insert 2 failed")
+                return orig_insert(*args, **kwargs)
+
+            doc.insert_box = fail_second_insert
+            with self.assertRaises(RuntimeError):
+                app._apply_delta(delta, reverse=False, refresh_ui=False)
+            doc.insert_box = orig_insert
+            self.assertEqual([b.clean_text for b in doc.boxes], ["Orig"])
+
+            # 2. DocumentRecordsDelta fails in _rebuild_boxes -> old records restored
+            rec_delta = DocumentRecordsDelta(
+                file_path=str(fp),
+                old_records=[Record(cmd_id=6, cmd_name="print", args=["Peco", "Orig"])],
+                new_records=[Record(cmd_id=6, cmd_name="print", args=["Kyaru", "Mutated"])],
+            )
+            orig_rebuild = doc._rebuild_boxes
+            rb_calls = {"n": 0}
+
+            def fail_first_rebuild():
+                rb_calls["n"] += 1
+                if rb_calls["n"] == 1:
+                    raise RuntimeError("rebuild boom")
+                return orig_rebuild()
+
+            doc._rebuild_boxes = fail_first_rebuild
+            with self.assertRaises(RuntimeError):
+                app._apply_delta(rec_delta, reverse=False, refresh_ui=False)
+            doc._rebuild_boxes = orig_rebuild
+            self.assertEqual([b.clean_text for b in doc.boxes], ["Orig"])
+
+    def test_16_aud19bc_bundle_io_rollback_and_textasset_disambiguation(self):
+        """AUD-19b/c: save_bundle_story rolls back in-memory script on failure; load_bundle_story_with_fingerprint disambiguates TextAssets."""
+        from types import SimpleNamespace
+        from core import bundle_io
+
+        with tempfile.TemporaryDirectory(prefix="misora_aud19_") as td:
+            root = Path(td)
+            bp = root / "sample.unity3d"
+            bp.write_bytes(b"BUNDLE")
+
+            # AUD-19c: unreadable TextAsset raises BundleIOError (NOT NoTextAssetBundleError)
+            bad_ta = SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=1, read=Mock(side_effect=RuntimeError("corrupt")))
+            fake_env_bad = SimpleNamespace(objects=[bad_ta])
+            with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=lambda _b: fake_env_bad)):
+                with self.assertRaises(bundle_io.BundleIOError) as ctx:
+                    bundle_io.load_bundle_story_with_fingerprint(bp)
+                self.assertNotIsInstance(ctx.exception, bundle_io.NoTextAssetBundleError)
+
+            # AUD-19c: two ambiguous storydata* TextAssets fail closed
+            ta1 = SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=1, read=lambda: SimpleNamespace(m_Name="storydata_1", m_Script=b""))
+            ta2 = SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=2, read=lambda: SimpleNamespace(m_Name="storydata_2", m_Script=b""))
+            fake_env_ambig = SimpleNamespace(objects=[ta1, ta2])
+            with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=lambda _b: fake_env_ambig)):
+                with self.assertRaisesRegex(bundle_io.BundleIOError, "ambiguous"):
+                    bundle_io.load_bundle_story_with_fingerprint(bp)
+
+            # AUD-19b: save_bundle_story restores d.m_Script and calls d.save() on verification failure
+            saved_vals = []
+
+            class _FakeData:
+                m_Name = "storydata_1"
+                m_Script = b"ORIGINAL_BYTES"
+
+                def save(self):
+                    saved_vals.append(self.m_Script)
+
+            fake_data = _FakeData()
+            fake_obj = SimpleNamespace(path_id=1, read=lambda: fake_data)
+            fake_env = SimpleNamespace(
+                objects=[fake_obj],
+                file=SimpleNamespace(save=lambda packer="original": b"REPACKED"),
+            )
+            doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Peco", "Hi"])])
+            with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=Mock(side_effect=RuntimeError("reopen fail")))):
+                with self.assertRaises(bundle_io.BundleIOError):
+                    bundle_io.save_bundle_story(fake_env, fake_obj, doc, bp)
+            self.assertEqual(fake_data.m_Script, b"ORIGINAL_BYTES")
+            self.assertEqual(saved_vals[-1], b"ORIGINAL_BYTES")
+
+    def test_17_aud03_selection_uid_remap_and_subtitle_structural_guards(self):
+        with tempfile.TemporaryDirectory(prefix="misora_aud03_") as td:
+            app = self._make_app(Path(td))
+            app.current_file_path = Path(td) / "selection.v2.txt"
+            app.current_doc = StoryDocument([
+                Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Zero"]),
+                Record(cmd_id=10, cmd_name="touch", args=[]),
+                Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "One"]),
+                Record(cmd_id=10, cmd_name="touch", args=[]),
+                Record(cmd_id=6, cmd_name="print", args=["Kyaru", "Two"]),
+            ])
+            app._selected_boxes = {1, 2}
+            app._as_selection_anchor = 1
+            app._as_shift_range = {1, 2}
+            app._as_shift_cursor = 2
+            app.var_select_box_mode = _Value(True)
+            app.open_documents = {app.current_file_path: {"selected_boxes": {1, 2}}}
+            selected_uids, box0 = app._snapshot_selected_box_uids()
+            app.current_doc.insert_box(
+                0,
+                BoxSnapshot(speaker="Inserted", voice_cue="", kind="print", seg_texts=["new"]),
+            )
+            app._restore_selected_box_uids(selected_uids, box0)
+            self.assertEqual(app._selected_boxes, {2, 3})
+            self.assertEqual(app.open_documents[app.current_file_path]["selected_boxes"], {2, 3})
+            self.assertIsNone(app._as_selection_anchor)
+            self.assertIsNone(app._as_shift_range)
+            self.assertIsNone(app._as_shift_cursor)
+            self.assertTrue(app.var_select_box_mode.get())
+
+        app = self._make_app(Path("."))
+        app.subtitle_session = object()
+        app.on_box_new()
+        app.on_box_copy()
+        app.on_box_cut()
+        app._update_views.assert_not_called()
+
+    def test_18_aud23d_teardown_cancels_pending_dnd_after_job(self):
+        app = SimpleNamespace(
+            _teardown_done=False,
+            _dnd_after_job="after#dnd",
+            _TK_VAR_ATTRS=misora.MisoraApp._TK_VAR_ATTRS,
+            _cleanup_drag_and_drop=Mock(),
+            after_cancel=Mock(),
+            search_cancel_flag=False,
+        )
+        misora.MisoraApp._teardown_app_resources(app)
+        app.after_cancel.assert_any_call("after#dnd")
+        self.assertIsNone(app._dnd_after_job)
+        app._cleanup_drag_and_drop.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

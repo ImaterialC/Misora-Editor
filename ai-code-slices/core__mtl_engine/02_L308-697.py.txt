@@ -1,0 +1,390 @@
+class MTLEngine:
+    """
+    Unified translation client executing HTTP requests to various MTL providers.
+    All calls are synchronous; use translate_async() or threading for UI responsiveness.
+    """
+
+    def __init__(
+        self,
+        config: Optional[MTLConfig] = None,
+        *,
+        plugin_runtime: Optional[OfflinePluginRuntime] = None,
+    ):
+        self.config: MTLConfig = config or MTLConfig()
+        self._plugin_runtime: Optional[OfflinePluginRuntime] = plugin_runtime
+        # Enforce valid TLS certificate and hostname verification on all outbound requests (Rule 18)
+        self._ssl_ctx = _get_shared_ssl_context()
+
+    def translate(
+        self,
+        text: str,
+        config: Optional[MTLConfig] = None,
+        xuat_cache: Optional[Any] = None,
+        *,
+        cancel_event: Optional[threading.Event] = None,
+        plugin_runtime: Optional[OfflinePluginRuntime] = None,
+    ) -> str:
+        """Translate a single text string using the configured active engine."""
+        cfg = config or self.config
+        runtime = plugin_runtime if plugin_runtime is not None else self._plugin_runtime
+        if cancel_event is not None and cancel_event.is_set():
+            raise RequestCancelledError("Translation request cancelled.")
+        if not isinstance(text, str) or not text.strip():
+            return ""
+        raw = text.strip()
+
+        if cfg.use_xuat_cache or cfg.active_engine == "XUAT Cache":
+            if xuat_cache is None or not getattr(xuat_cache, "complete", True):
+                raise ValueError("XUAT discovery incomplete. Refresh before translating.")
+            if hasattr(xuat_cache, "lookup_provenance"):
+                values = {entry.value for entry in xuat_cache.lookup_provenance(text)}
+            elif hasattr(xuat_cache, "lookup_candidates"):
+                values = {entry.value for entry in xuat_cache.lookup_candidates(raw).candidates}
+            elif hasattr(xuat_cache, "lookup_translation"):
+                values = {xuat_cache.lookup_translation(raw)}
+            else:
+                norm = re.sub(r"[\s\u3000]+", "", raw)
+                values = {v for k, v in xuat_cache.items() if re.sub(r"[\s\u3000]+", "", k) == norm}
+            values.discard(None)
+            if len(values) > 1:
+                raise ValueError("Conflicting XUAT translations. Review the sources in the MTL drawer.")
+            if values:
+                return values.pop()
+
+        engine_name = getattr(cfg, "active_engine", None)
+        if not isinstance(engine_name, str) or not engine_name.strip():
+            raise ValueError(f"Unsupported or unknown MTL engine: {engine_name!r}")
+
+        # 2. Tag protection (single pass)
+        tag_map: Dict[str, str] = {}
+        to_translate = text
+        if cfg.protect_tags:
+            if engine_name == "ATLAS V14 (32-bit Bridge)" and _MARKER_COLLISION_RE.search(text):
+                raise ValueError(
+                    "Input contains literal '__M_<n>__' text that collides with protected tag placeholders."
+                )
+            to_translate, tag_map = TagMasker.mask(text)
+
+        # 3. Fail-closed route to engine (zero implicit Google fallback)
+        if engine_name == "Google":
+            translated = self._translate_google(to_translate, cfg)
+        elif engine_name == "DeepL":
+            translated = self._translate_deepl(to_translate, cfg)
+        elif engine_name == "LLM / OpenAI":
+            translated = self._translate_llm(to_translate, cfg)
+        elif engine_name == "XUAT Cache":
+            raise ValueError("No matching translation found in loaded XUAT dictionary.")
+        else:
+            offline_fn = get_offline_plugin(engine_name)
+            if offline_fn is None:
+                raise ValueError(f"Unsupported or unknown MTL engine: {engine_name!r}")
+            expected_markers = tuple(f"__M_{k}__" for k in tag_map) if cfg.protect_tags else None
+            translated = _call_with_supported_kwargs(
+                offline_fn,
+                to_translate,
+                cfg,
+                plugin_runtime=runtime,
+                ssl_ctx=self._ssl_ctx,
+                cancel_event=cancel_event,
+                expected_markers=expected_markers,
+            )
+
+        # 4. Demask tags
+        if cfg.protect_tags and tag_map:
+            translated = TagMasker.unmask(translated, tag_map)
+
+        return translated
+
+    def _translate_google(self, text: str, cfg: MTLConfig) -> str:
+        """Call free Google Translate (GTX) endpoint."""
+        url = (
+            "https://translate.googleapis.com/translate_a/single?"
+            + urllib.parse.urlencode({
+                "client": "gtx",
+                "sl": cfg.src_lang,
+                "tl": cfg.tgt_lang,
+                "dt": "t",
+                "q": text,
+            })
+        )
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                )
+            }
+        )
+        def _validate_google_redirect(_req: urllib.request.Request, newurl: str) -> None:
+            if _url_origin(newurl)[0] != "https":
+                raise ValueError("Google Translate redirect must use https://")
+
+        with _open_url_safe(
+            req,
+            timeout=cfg.timeout_sec,
+            ssl_ctx=self._ssl_ctx,
+            validator=_validate_google_redirect,
+        ) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if not data or not isinstance(data, list) or not data[0]:
+                raise ValueError("Empty response from Google Translate")
+            chunks = []
+            for item in data[0]:
+                if item and isinstance(item, list) and len(item) > 0 and item[0]:
+                    chunks.append(item[0])
+            return "".join(chunks)
+
+    def _translate_deepl(self, text: str, cfg: MTLConfig) -> str:
+        """Call DeepL API (Free or Pro)."""
+        if not cfg.deepl_api_key.strip():
+            raise ValueError("DeepL API Key is not configured. Please set it in Translator settings.")
+
+        base_url = "https://api.deepl.com/v2/translate" if cfg.deepl_use_pro else "https://api-free.deepl.com/v2/translate"
+        payload = {
+            "text": [text],
+            "target_lang": cfg.tgt_lang.upper(),
+        }
+        if cfg.src_lang and cfg.src_lang.lower() != "auto":
+            payload["source_lang"] = cfg.src_lang.upper()
+
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            base_url,
+            data=body,
+            headers={
+                "Authorization": f"DeepL-Auth-Key {cfg.deepl_api_key.strip()}",
+                "Content-Type": "application/json",
+                "User-Agent": f"Misora-Story-Editor/{APP_VERSION}",
+            }
+        )
+        def _validate_deepl_redirect(_req: urllib.request.Request, newurl: str) -> None:
+            if _url_origin(newurl)[0] != "https":
+                raise ValueError("DeepL redirect must use https://")
+
+        with _open_url_safe(
+            req,
+            timeout=cfg.timeout_sec,
+            ssl_ctx=self._ssl_ctx,
+            validator=_validate_deepl_redirect,
+        ) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            translations = data.get("translations", [])
+            if not translations:
+                raise ValueError("No translation returned by DeepL API")
+            return translations[0].get("text", "")
+
+    def _translate_local(self, text: str, cfg: MTLConfig) -> str:
+        """Delegate Local / Sugoi translation through DEC-25 S1/S8 offline plugin."""
+        from core.mtl_plugins.sugoi_plugin import translate as sugoi_translate
+
+        return sugoi_translate(
+            text,
+            cfg,
+            plugin_runtime=self._plugin_runtime,
+            ssl_ctx=self._ssl_ctx,
+        )
+
+    def _translate_llm(self, text: str, cfg: MTLConfig) -> str:
+        """Call OpenAI-compatible chat completion endpoint (Ollama, OpenRouter, etc.)."""
+        base_url = cfg.llm_base_url.strip().rstrip("/")
+        _validate_llm_endpoint_url(base_url, cfg.llm_api_key)
+        if not base_url.endswith("/chat/completions"):
+            endpoint = f"{base_url}/chat/completions"
+        else:
+            endpoint = base_url
+
+        payload = {
+            "model": cfg.llm_model.strip() or "qwen2.5:7b",
+            "messages": [
+                {"role": "system", "content": cfg.llm_system_prompt},
+                {"role": "user", "content": text},
+            ],
+            "temperature": 0.3,
+        }
+        body = json.dumps(payload).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "Misora-LLM-Client",
+        }
+        if cfg.llm_api_key.strip():
+            headers["Authorization"] = f"Bearer {cfg.llm_api_key.strip()}"
+
+        req = urllib.request.Request(endpoint, data=body, headers=headers)
+        def _validate_llm_redirect(_req: urllib.request.Request, newurl: str) -> None:
+            _validate_llm_endpoint_url(newurl, cfg.llm_api_key)
+
+        with _open_url_safe(
+            req,
+            timeout=cfg.timeout_sec,
+            ssl_ctx=self._ssl_ctx,
+            validator=_validate_llm_redirect,
+        ) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            choices = data.get("choices", [])
+            if not choices:
+                raise ValueError("No completions returned by LLM endpoint.")
+            msg = choices[0].get("message", {})
+            return (msg.get("content") or "").strip()
+
+    def _test_deepl_usage(self, cfg: MTLConfig) -> Tuple[bool, str]:
+        """Test DeepL connectivity using free /v2/usage endpoint without consuming character quota (DEEPL-TEST-COST)."""
+        key = cfg.deepl_api_key.strip()
+        if not key:
+            return False, "DeepL API Key is not configured."
+        base_url = "https://api.deepl.com/v2/usage" if cfg.deepl_use_pro else "https://api-free.deepl.com/v2/usage"
+        req = urllib.request.Request(
+            base_url,
+            headers={
+                "Authorization": f"DeepL-Auth-Key {key}",
+                "User-Agent": f"Misora-Story-Editor/{APP_VERSION}",
+            }
+        )
+        def _validate_deepl_usage_redirect(_req: urllib.request.Request, newurl: str) -> None:
+            if _url_origin(newurl)[0] != "https":
+                raise ValueError("DeepL redirect must use https://")
+
+        with _open_url_safe(
+            req,
+            timeout=cfg.timeout_sec,
+            ssl_ctx=self._ssl_ctx,
+            validator=_validate_deepl_usage_redirect,
+        ) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            used = data.get("character_count", 0)
+            limit = data.get("character_limit", 0)
+            return True, f"DeepL Connected: {used:,} / {limit:,} characters used"
+
+    def test_connection(
+        self,
+        config: Optional[MTLConfig] = None,
+        xuat_cache: Optional[Any] = None,
+        *,
+        cancel_event: Optional[threading.Event] = None,
+        plugin_runtime: Optional[OfflinePluginRuntime] = None,
+    ) -> Tuple[bool, str]:
+        """Test the specified or active engine with a sample query or usage check."""
+        cfg = config or self.config
+        runtime = plugin_runtime if plugin_runtime is not None else self._plugin_runtime
+        engine_name = getattr(cfg, "active_engine", None)
+        if not isinstance(engine_name, str) or engine_name not in MTL_ENGINES:
+            return False, f"Unsupported or unknown MTL engine: {engine_name!r}"
+
+        if engine_name == "DeepL":
+            try:
+                return self._test_deepl_usage(cfg)
+            except Exception as exc:
+                return False, f"DeepL Connection Failed: {scrub_secrets(str(exc), (cfg.deepl_api_key,))}"
+
+        if engine_name == "XUAT Cache":
+            if not getattr(xuat_cache, "complete", True):
+                return False, "XUAT discovery incomplete. Refresh before translating."
+            if xuat_cache is None or not xuat_cache:
+                return False, "XUAT Cache is empty or not loaded. Load a XUAT dictionary first."
+            if hasattr(xuat_cache, "lookup_provenance") or hasattr(xuat_cache, "lookup_translation"):
+                entry_count = getattr(xuat_cache, "entry_count", None)
+                suffix = f" ({entry_count} entries)" if entry_count is not None else ""
+                return True, f"XUAT Cache is ready{suffix}."
+            try:
+                sample_source, sample_translation = next(iter(xuat_cache.items()))
+            except (AttributeError, StopIteration, TypeError):
+                return False, "XUAT Cache is empty or invalid."
+            if not sample_translation:
+                return False, "XUAT Cache has no usable translations."
+            return True, f"XUAT Cache ready: '{sample_source}' -> '{sample_translation}'"
+
+        if engine_name in OFFLINE_ENGINES:
+            if runtime is None:
+                return False, f"{engine_name} requires saved user consent and active plugin runtime."
+            try:
+                runtime.require_consent(engine_name, cfg)
+            except Exception as exc:
+                return False, str(exc)
+
+        # A connection test must exercise the selected provider without XUAT bypass.
+        probe_cfg = MTLConfig.from_dict(cfg.to_dict())
+        probe_cfg.use_xuat_cache = False
+        test_phrase = "こんにちは、騎士君！"
+        try:
+            res = _call_with_supported_kwargs(
+                self.translate,
+                test_phrase,
+                config=probe_cfg,
+                xuat_cache=xuat_cache,
+                cancel_event=cancel_event,
+                plugin_runtime=runtime,
+            )
+            if res:
+                return True, f"Success: '{test_phrase}' -> '{res}'"
+            return False, "Engine returned empty response."
+        except Exception as exc:
+            cleaned = scrub_secrets(
+                str(exc),
+                (cfg.deepl_api_key, cfg.llm_api_key, cfg.custom_offline_http_token),
+            )
+            return False, f"Connection Failed: {cleaned}"
+
+
+def translate_async(
+    text: str,
+    config: MTLConfig,
+    on_success: Optional[Callable[[str], None]] = None,
+    on_error: Optional[Callable[[str], None]] = None,
+    xuat_cache: Optional[Dict[str, str]] = None,
+    *,
+    out_queue: Optional[queue.Queue] = None,
+    metadata: Optional[Any] = None,
+    cancel_event: Optional[threading.Event] = None,
+    plugin_runtime: Optional[OfflinePluginRuntime] = None,
+    on_cancel: Optional[Callable[[], None]] = None,
+) -> threading.Thread:
+    """Run translation in a background worker thread (Rule 15 Tk-free contract)."""
+    def _emit_cancelled() -> None:
+        if out_queue is not None:
+            out_queue.put(("cancelled", metadata, "Cancelled"))
+        if on_cancel is not None:
+            on_cancel()
+
+    def worker():
+        if cancel_event is not None and cancel_event.is_set():
+            _emit_cancelled()
+            return
+        try:
+            engine = _call_with_supported_kwargs(MTLEngine, config, plugin_runtime=plugin_runtime)
+            result = _call_with_supported_kwargs(
+                engine.translate,
+                text,
+                config=config,
+                xuat_cache=xuat_cache,
+                cancel_event=cancel_event,
+                plugin_runtime=plugin_runtime,
+            )
+            if cancel_event is not None and cancel_event.is_set():
+                _emit_cancelled()
+                return
+            if out_queue is not None:
+                out_queue.put(("success", metadata, result))
+            if on_success is not None:
+                on_success(result)
+        except RequestCancelledError:
+            _emit_cancelled()
+        except Exception as exc:
+            if cancel_event is not None and cancel_event.is_set():
+                _emit_cancelled()
+                return
+            cleaned = scrub_secrets(
+                str(exc),
+                (
+                    getattr(config, "deepl_api_key", ""),
+                    getattr(config, "llm_api_key", ""),
+                    getattr(config, "custom_offline_http_token", ""),
+                ),
+            )
+            if out_queue is not None:
+                out_queue.put(("error", metadata, cleaned))
+            if on_error is not None:
+                on_error(cleaned)
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    return t

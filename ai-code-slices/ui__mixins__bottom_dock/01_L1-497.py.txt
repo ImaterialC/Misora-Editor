@@ -1,0 +1,497 @@
+"""Unified Bottom Dock composition and controller (PA-02a)."""
+from __future__ import annotations
+
+import tkinter as tk
+from tkinter import messagebox, ttk
+from pathlib import Path
+from typing import Any
+import weakref
+
+from core.raw_text_snapshot import (
+    build_restore_snapshot,
+    format_snapshot_clean_text,
+    original_for_current_index,
+    transform_raw_text,
+)
+from core.undo_journal import BoxSnapshotReplaceDelta
+from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.ruby_view import RubyCanvasView
+from ui.theme_utils import HEX_COLOR_RE, _ensure_wcag_fg, best_contrast_fg, wcag_relative_luminance
+
+
+def _compute_readonly_tint(bg_hex: str) -> str:
+    """Return a subtle read-only background tint distinguishable from editable bg_editor."""
+    if not HEX_COLOR_RE.match(str(bg_hex or "")):
+        return bg_hex
+    delta = 8 if wcag_relative_luminance(bg_hex) < 0.179 else -8
+    r = max(0, min(255, int(bg_hex[1:3], 16) + delta))
+    g = max(0, min(255, int(bg_hex[3:5], 16) + delta))
+    b = max(0, min(255, int(bg_hex[5:7], 16) + delta))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+class BottomDockMixin:
+    def _build_bottom_dock(
+        self, bottom_view: tk.Frame, t: dict[str, Any], d_font_tuple: Any,
+        r_sz: int, u_sz: int, _legacy_best_contrast_fg: Any,
+        _legacy_create_tooltip: Any,
+    ) -> None:
+        """Build all four Bottom Dock tabs; PanelsMixin remains the composition point."""
+        # The caller (PanelsMixin._build_main_panels) owns bottom_view and its PanedWindow slot.
+        self.bottom_tab_bar = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        self.bottom_tab_bar.pack(fill="x", padx=8, pady=(4, 0))
+
+        self.btn_tab_quick_edit = tk.Button(
+            self.bottom_tab_bar,
+            text="Quick Edit",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            command=lambda: self._switch_bottom_tab("quick_edit"),
+        )
+        _legacy_create_tooltip(self.btn_tab_quick_edit, "Quick Edit — Edit active segment text without changing raw command layout")
+
+        self.btn_tab_raw_commands = tk.Button(
+            self.bottom_tab_bar,
+            text="Raw Commands",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=0,
+            padx=10,
+            pady=3,
+            cursor="hand2",
+            command=lambda: self._switch_bottom_tab("raw"),
+        )
+        self.btn_tab_raw_commands.pack(side="left", padx=(0, 4))
+        _legacy_create_tooltip(self.btn_tab_raw_commands, "Raw Commands — Inspect or edit low-level binary/v2 command arguments")
+
+        self.btn_tab_raw_text = tk.Button(
+            self.bottom_tab_bar, text="Raw Text",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat", bd=0, padx=10, pady=3, cursor="hand2",
+            command=lambda: self._switch_bottom_tab("raw_text"),
+        )
+        self.btn_tab_raw_text.pack(side="left", padx=(0, 4))
+        _legacy_create_tooltip(self.btn_tab_raw_text, "Raw Text — Inspect the original Dialogue Box actor and dialogue snapshot")
+
+        self.btn_tab_quick_edit.pack(side="left", padx=(0, 4))
+        self.btn_tab_debug_console = tk.Button(
+            self.bottom_tab_bar, text="Log",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat", bd=0, padx=10, pady=3, cursor="hand2",
+            command=lambda: self._switch_bottom_tab("debug_console"),
+        )
+        self.btn_tab_debug_console.pack(side="left", padx=(0, 4))
+        _legacy_create_tooltip(self.btn_tab_debug_console, "Log — View application diagnostics")
+
+        # Quick Edit Tab Body (Q-22 unified single-box surface parity with Dialogue Editor; zero ruler / red overflow)
+        self.tab_quick_edit_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        qe_header = self._tag_role(tk.Frame(self.tab_quick_edit_frame, bg=t["bg_panel"]), "panel")
+        qe_header.pack(fill="x", padx=8, pady=(4, 2))
+        self.lbl_qe_title = self._tag_role(
+            tk.Label(qe_header, text="Quick Edit", font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["fg_muted"]),
+            "label_muted",
+        )
+        self.lbl_qe_title.pack(side="left")
+
+        self.lbl_qe_segs_badge = tk.Label(
+            qe_header,
+            text="",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            fg=t["fg_muted"],
+            bg=t["bg_panel"],
+            anchor="e",
+        )
+        self.lbl_qe_segs_badge.pack(side="right", padx=(0, 6))
+
+        self.qe_body_wrap = self._tag_role(tk.Frame(self.tab_quick_edit_frame, bg=t["bg_panel"]), "panel")
+        self.qe_body_wrap.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+
+        qe_editor_fg = _ensure_wcag_fg(
+            t["fg_text"], t["bg_editor"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
+        qe_hl_fg = _ensure_wcag_fg(
+            t["fg_text"], t["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
+        self.qe_scroll_y = ttk.Scrollbar(self.qe_body_wrap, orient="vertical")
+        self.qe_scroll_x = ttk.Scrollbar(self.qe_body_wrap, orient="horizontal")
+        self.txt_quick_edit = tk.Text(
+            self.qe_body_wrap,
+            wrap="none",
+            undo=False,
+            exportselection=True,
+            font=d_font_tuple,
+            bg=t["bg_editor"],
+            fg=qe_editor_fg,
+            insertbackground=t["misora_pink"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=qe_hl_fg,
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+            padx=8,
+            pady=4,
+            state="normal",
+            xscrollcommand=self.qe_scroll_x.set,
+            yscrollcommand=self.qe_scroll_y.set,
+        )
+        self.qe_scroll_y.config(command=self.txt_quick_edit.yview)
+        self.qe_scroll_x.config(command=self.txt_quick_edit.xview)
+
+        self.lbl_qe_placeholder = tk.Label(
+            self.qe_body_wrap,
+            text="Select a dialogue box to edit",
+            font=("Segoe UI", u_sz),
+            fg=t["fg_muted"],
+            bg=t["bg_panel"],
+            anchor="center",
+        )
+        self.lbl_qe_placeholder.pack(fill="both", expand=True)
+
+        self._install_shortcuts_bindtag(self.txt_quick_edit)
+        self.txt_quick_edit.bind("<KeyRelease>", lambda _e: self._on_quick_edit_changed())
+        self.txt_quick_edit.bind("<<Paste>>", lambda _e: self.after_idle(self._on_quick_edit_changed))
+        self.txt_quick_edit.bind("<<Cut>>", lambda _e: self.after_idle(self._on_quick_edit_changed))
+        self.txt_quick_edit.bind("<FocusOut>", self._on_quick_edit_focus_out)
+        self.txt_quick_edit.bind("<Control-z>", lambda e: self._shortcut_undo())
+        self.txt_quick_edit.bind("<Control-y>", lambda e: self._shortcut_redo())
+        self.txt_quick_edit.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
+        self.txt_quick_edit.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
+        self._qe_seg_widgets: list[tk.Text] = []
+
+        # Raw Commands Tab Body (preserves lbl_raw_title == "Raw Commands" & S19 Edit Raw v2)
+        self.tab_raw_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        raw_header = self._tag_role(tk.Frame(self.tab_raw_frame, bg=t["bg_panel"]), "panel")
+        raw_header.pack(fill="x", padx=8, pady=4)
+        self._raw_edit_mode: bool = False
+        self.lbl_raw_title = self._tag_role(
+            tk.Label(raw_header, text="Raw Commands", font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["fg_muted"]),
+            "label_muted"
+        )
+        self.lbl_raw_title.pack(side="left")
+
+        self.btn_edit_raw = self._tag_role(
+            tk.Button(
+                raw_header,
+                text="Edit Raw (v2)",
+                font=("Segoe UI", max(8, u_sz - 1)),
+                relief="flat",
+                bd=0,
+                padx=8,
+                pady=2,
+                cursor="hand2",
+                command=self.on_enter_raw_edit_mode,
+                state="disabled",
+            ),
+            "ribbon_btn",
+        )
+        self.btn_edit_raw.pack(side="right", padx=(4, 0))
+        _legacy_create_tooltip(self.btn_edit_raw, "Edit whole file as lossless v2 Raw Commands (S19)")
+
+        self.btn_cancel_raw = self._tag_role(
+            tk.Button(
+                raw_header,
+                text="Revert / Cancel",
+                font=("Segoe UI", max(8, u_sz - 1)),
+                relief="flat",
+                bd=0,
+                padx=8,
+                pady=2,
+                cursor="hand2",
+                command=self.on_cancel_raw_edit_mode,
+            ),
+            "ribbon_btn",
+        )
+        _legacy_create_tooltip(self.btn_cancel_raw, "Discard Raw Commands edits and return to read-only view")
+
+        self.btn_apply_raw = self._tag_role(
+            tk.Button(
+                raw_header,
+                text="Apply Raw",
+                font=("Segoe UI", max(8, u_sz - 1), "bold"),
+                relief="flat",
+                bd=0,
+                padx=8,
+                pady=2,
+                cursor="hand2",
+                command=self.on_apply_raw_commands,
+            ),
+            "ribbon_primary_btn",
+        )
+        _legacy_create_tooltip(self.btn_apply_raw, "Validate and apply Raw Commands v2 edits to workspace")
+
+        raw_container = self._tag_role(tk.Frame(self.tab_raw_frame, bg=t["bg_panel"]), "panel")
+        raw_container.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+
+        raw_scroll_y = ttk.Scrollbar(raw_container, orient="vertical")
+        raw_scroll_y.pack(side="right", fill="y")
+        raw_scroll_x = ttk.Scrollbar(raw_container, orient="horizontal")
+        raw_scroll_x.pack(side="bottom", fill="x")
+
+        self.txt_raw = tk.Text(
+            raw_container,
+            wrap="none",
+            state="disabled",
+            font=("Consolas", r_sz),
+            bg=self._shift_hex(t["bg_editor"], -6),
+            fg=t["fg_muted"],
+            insertbackground=t["misora_pink"],
+            padx=8,
+            pady=6,
+            bd=1,
+            relief="solid",
+            yscrollcommand=raw_scroll_y.set,
+            xscrollcommand=raw_scroll_x.set
+        )
+        self.txt_raw.pack(fill="both", expand=True)
+        raw_scroll_y.config(command=self.txt_raw.yview)
+        raw_scroll_x.config(command=self.txt_raw.xview)
+        # Raw Text is a session-only, read-only Tier-1 snapshot surface.
+        self.tab_raw_text_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        raw_text_header = self._tag_role(tk.Frame(self.tab_raw_text_frame, bg=t["bg_panel"]), "panel")
+        raw_text_header.pack(fill="x", padx=8, pady=(4, 2))
+        self.lbl_raw_text_title = self._tag_role(
+            tk.Label(
+                raw_text_header, text="Raw Text — Original Dialogue Box Snapshot",
+                font=("Segoe UI", u_sz, "bold"), bg=t["bg_panel"], fg=t["fg_muted"],
+            ),
+            "label_muted",
+        )
+        self.lbl_raw_text_title.pack(side="left")
+        readonly_bg = _compute_readonly_tint(t["bg_editor"])
+        readonly_fg = _ensure_wcag_fg(
+            t["fg_text"], readonly_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+        )
+        self.raw_text_body = tk.Frame(self.tab_raw_text_frame, bg=readonly_bg, bd=1, relief="solid")
+        self.raw_text_body.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+        self.txt_raw_text = tk.Text(
+            self.raw_text_body, wrap="word", state="disabled", font=d_font_tuple,
+            bg=readonly_bg, fg=readonly_fg, padx=8, pady=6,
+            bd=0, relief="flat", exportselection=False,
+        )
+        raw_text_scroll = ttk.Scrollbar(self.raw_text_body, orient="vertical", command=self.txt_raw_text.yview)
+        self._raw_text_scroll = raw_text_scroll
+        self.txt_raw_text.configure(yscrollcommand=raw_text_scroll.set)
+        self.txt_raw_text.pack(side="left", fill="both", expand=True)
+        raw_text_scroll.pack(side="right", fill="y")
+
+        _app_ref = weakref.ref(self)
+
+        def _copy_raw_ruby(txt: str, _ref=_app_ref) -> None:
+            host = _ref()
+            if host is not None and callable(getattr(host, "safe_clipboard_set", None)):
+                host.safe_clipboard_set(txt)
+
+        self.raw_text_ruby_view = RubyCanvasView(
+            self.raw_text_body,
+            copy_callback=_copy_raw_ruby,
+            bg=readonly_bg,
+            fg=readonly_fg,
+            ruby_fg=t["fg_muted"],
+            select_bg=t["highlight_bg"],
+            select_fg=_ensure_wcag_fg(
+                t["fg_text"], t["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=_legacy_best_contrast_fg
+            ),
+            border_col=t["border"],
+            base_font_spec=d_font_tuple,
+        )
+        self._raw_text_current_original = None
+        self._mecab_raw_text_gen = 0
+        self._mecab_raw_text_inflight = None
+
+        # The controller starts after AUDIT-007 session restore, never per-file.
+        self.tab_debug_console_frame = self._tag_role(tk.Frame(bottom_view, bg=t["bg_panel"]), "panel")
+        from ui.dialogs.debug_console import DebugConsoleController, DebugConsoleView
+        self._debug_console_controller = DebugConsoleController(
+            self, self.logger, getattr(self.logger, "log_file_path", None),
+        )
+        self.debug_console_view = DebugConsoleView(
+            self.tab_debug_console_frame, self._debug_console_controller, is_popout=False,
+        )
+        self.debug_console_view.pack(fill="both", expand=True)
+        self._debug_console_controller.attach(self.debug_console_view)
+
+        # Unified contextual right control bar on bottom_tab_bar (left-to-right):
+        #   Raw Text (Dual OFF):               [MeCab]  [↺]  |  [v/^]
+        #   Raw Commands & Quick Edit (OFF):            [↺]  |  [v/^]
+        #   Raw Commands & Quick Edit (ON):    [MeCab]  [↺]  |  [v/^]
+        #   Log (Dual OFF or ON):              [↗ Pop-out]   |  [v/^]
+        self.btn_restore_dialogue_box = ttk.Button(
+            self.bottom_tab_bar, text="↺", width=3,
+            command=self._restore_raw_text_dialogue_box, style="Small.TButton",
+        )
+        self._raw_text_restore_tooltip = _legacy_create_tooltip(
+            self.btn_restore_dialogue_box,
+            "Restore Dialogue Box — Restore the original actor and dialogue as one undoable edit",
+            delay_ms=350,
+        )
+        self.var_raw_text_transform = tk.StringVar(self, value="Original")
+        self._mecab_transform_trace_id = self.var_raw_text_transform.trace_add(
+            "write", self._on_raw_text_transform_var_changed
+        )
+        self.btn_raw_text_mecab = tk.Button(
+            self.bottom_tab_bar,
+            text="MeCab",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            relief="flat",
+            bd=1,
+            highlightthickness=0,
+            padx=7,
+            pady=2,
+            cursor="hand2",
+            command=self._toggle_raw_text_mecab,
+        )
+        self.cmb_raw_text_transform = self.btn_raw_text_mecab
+        self._raw_text_mecab_tooltip = _legacy_create_tooltip(
+            self.btn_raw_text_mecab,
+            "MeCab — Toggle render-only Japanese word spacing (currently OFF)",
+            delay_ms=350,
+        )
+        self.bottom_dock_ctrl_sep = tk.Frame(
+            self.bottom_tab_bar, width=1, height=16, bg=t["border"], bd=0, highlightthickness=0,
+        )
+        self.btn_bottom_collapse = ttk.Button(
+            self.bottom_tab_bar, text="v", style="Small.TButton", width=2,
+            command=self._toggle_bottom_dock,
+        )
+        self._bottom_collapse_tooltip = _legacy_create_tooltip(
+            self.btn_bottom_collapse, "Collapse Bottom Dock", delay_ms=350,
+        )
+        self.btn_debug_popout = ttk.Button(
+            self.bottom_tab_bar, text="↗ Pop-out", style="Small.TButton",
+            command=self._open_debug_console_popout,
+        )
+        _legacy_create_tooltip(
+            self.btn_debug_popout,
+            "Pop out the Log; activate it to open or focus the separate window",
+            delay_ms=350,
+        )
+
+        self._bottom_dock_collapsed = False
+        self._switch_bottom_tab("raw", flush=False)
+        self._update_quick_edit_tab_visibility()
+        self._sync_raw_text_mecab_button()
+        self._sync_bottom_dock_right_controls()
+
+    def _on_raw_text_transform_var_changed(self, *_args: Any) -> None:
+        """Unified single trace for var_raw_text_transform changes (toggle button or programmatic .set())."""
+        if getattr(self, "_destroyed", False):
+            return
+        var = getattr(self, "var_raw_text_transform", None)
+        is_mecab = str(var.get() if var is not None else "Original").strip().lower() == "mecab"
+        self._mecab_last_surfaced_error = None
+        runtime = getattr(self, "_mecab_runtime", None)
+        if not is_mecab:
+            self._mecab_raw_text_inflight = None
+            self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
+            if runtime is not None and callable(getattr(runtime, "stop_worker", None)):
+                try:
+                    runtime.stop_worker(reason="MeCab disabled")
+                except Exception:
+                    pass
+        self._sync_raw_text_mecab_button()
+        self._refresh_raw_text_panel()
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and not getattr(dual, "destroyed", False):
+            all_script = bool(getattr(getattr(self, "var_continuous_view", None), "get", lambda: False)())
+            if getattr(dual, "active", False) and all_script and hasattr(dual, "_sync_pool_cards"):
+                dual._sync_pool_cards()
+
+    def _toggle_raw_text_mecab(self) -> None:
+        """Toggle render-only MeCab transform between OFF ('Original') and ON ('MeCab')."""
+        var = getattr(self, "var_raw_text_transform", None)
+        if var is not None:
+            current = str(var.get() or "Original").strip().lower()
+            var.set("Original" if current == "mecab" else "MeCab")
+        if getattr(self, "_mecab_transform_trace_id", None) is None:
+            self._sync_raw_text_mecab_button()
+            self._refresh_raw_text_panel()
+
+    def _sync_raw_text_mecab_button(self) -> None:
+        """Sync MeCab toggle button styling and tooltip with var_raw_text_transform."""
+        btn = getattr(self, "btn_raw_text_mecab", None) or getattr(self, "cmb_raw_text_transform", None)
+        if btn is None:
+            return
+        try:
+            if not btn.winfo_exists():
+                return
+        except Exception:
+            return
+        var = getattr(self, "var_raw_text_transform", None)
+        is_on = str(var.get() if var is not None else "Original").strip().lower() == "mecab"
+        legacy_best = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        theme = getattr(self, "theme", {}) or {}
+        active_bg = theme.get("misora_pink", "#c45ca8")
+        panel_bg = theme.get("bg_panel", "#ffffff")
+        bg = active_bg if is_on else panel_bg
+        fg = (
+            legacy_best(active_bg)
+            if is_on
+            else _ensure_wcag_fg(
+                theme.get("fg_text", "#221833"), panel_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
+            )
+        )
+        try:
+            btn.configure(
+                text="MeCab",
+                relief="sunken" if is_on else "flat",
+                bg=bg,
+                fg=fg,
+                activebackground=active_bg if is_on else theme.get("highlight_bg", panel_bg),
+                activeforeground=fg,
+            )
+        except Exception:
+            pass
+        tooltip = getattr(btn, "_tooltip", None) or getattr(self, "_raw_text_mecab_tooltip", None)
+        if tooltip is not None and hasattr(tooltip, "set_text"):
+            tooltip.set_text(
+                "MeCab — Render-only Japanese furigana / tokenization is ON (click to disable)"
+                if is_on else
+                "MeCab — Toggle render-only Japanese furigana / tokenization (currently OFF)"
+            )
+
+    def _sync_bottom_dock_right_controls(self) -> None:
+        """Keep [v/^] far-most right, | divider left of it, and contextual [Pop-out] / [MeCab] [↺] left of |."""
+        active_tab = getattr(self, "_bottom_tab", "raw")
+        dual = getattr(self, "_dual_view_controller", None)
+        dual_active = bool(dual is not None and getattr(dual, "active", False))
+        show_popout = active_tab == "debug_console"
+        show_restore = active_tab in ("raw", "quick_edit", "raw_text")
+        show_mecab = (
+            (active_tab == "raw_text" and not dual_active)
+            or (dual_active and active_tab in ("raw", "quick_edit"))
+        )
+        show_sep = show_popout or show_restore or show_mecab
+
+        btn_restore = getattr(self, "btn_restore_dialogue_box", None)
+        btn_mecab = getattr(self, "btn_raw_text_mecab", None) or getattr(self, "cmb_raw_text_transform", None)
+        sep = getattr(self, "bottom_dock_ctrl_sep", None)
+        btn_collapse = getattr(self, "btn_bottom_collapse", None)
+        btn_popout = getattr(self, "btn_debug_popout", None)
+
+        for widget in (btn_restore, btn_mecab, sep, btn_collapse, btn_popout):
+            if widget is None:
+                continue
+            try:
+                if widget.winfo_exists() and widget.winfo_manager() == "pack":
+                    widget.pack_forget()
+            except Exception:
+                pass
+
+        # Pack right-to-left: [v/^] always stays at the far-most right corner, with | immediately to its left.
+        try:
+            if btn_collapse is not None and btn_collapse.winfo_exists():
+                btn_collapse.pack(side="right", padx=(2, 2))
+            if show_sep and sep is not None and sep.winfo_exists():
+                sep.pack(side="right", fill="y", padx=(8, 8), pady=3)
+            if show_popout and btn_popout is not None and btn_popout.winfo_exists():
+                btn_popout.pack(side="right", padx=(2, 2))
+            if show_restore and btn_restore is not None and btn_restore.winfo_exists():
+                btn_restore.pack(side="right", padx=(2, 0))
+            if show_mecab and btn_mecab is not None and btn_mecab.winfo_exists():
+                btn_mecab.pack(side="right", padx=(0, 4))
+        except Exception:
+            pass

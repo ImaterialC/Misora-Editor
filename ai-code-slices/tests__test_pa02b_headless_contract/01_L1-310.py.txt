@@ -1,0 +1,310 @@
+"""PA-02b static/headless integration contracts for Dual View and centralized Options."""
+from __future__ import annotations
+
+import ast
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from core.raw_text_snapshot import (
+    capture_raw_text_snapshot,
+    format_snapshot_clean_text,
+)
+from core.story_ast import Record, StoryDocument
+from ui.dialogs.options_modal import APPEARANCE_COLORS, CATEGORIES, OptionsSettingsModal
+from ui.dual_view import DualViewController, format_dual_actor_label
+from ui.widgets import ToolTip
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _source(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def _class(tree: ast.Module, name: str) -> ast.ClassDef:
+    return next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == name)
+
+
+def _method(tree: ast.Module, class_name: str, method_name: str) -> ast.FunctionDef:
+    cls = _class(tree, class_name)
+    return next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == method_name)
+
+
+def _has_module_scope_misora_import(source: str, path: str) -> bool:
+    tree = ast.parse(source, filename=path)
+    return any(
+        isinstance(node, ast.Import) and any(alias.name == "misora" for alias in node.names)
+        or isinstance(node, ast.ImportFrom) and node.module == "misora"
+        for node in tree.body
+    )
+
+
+class TestPA02BHeadlessContract(unittest.TestCase):
+    def test_aud07_custom_theme_foregrounds_meet_wcag_and_presets_keep_identity(self) -> None:
+        from ui.theme_utils import _ensure_wcag_fg, wcag_contrast_ratio
+        from ui.theme_utils import best_contrast_fg
+        from ui.theme_utils import THEME_PRESETS
+
+        custom = ("#888888", "#777777", "#9a9a9a", "#111111", "#eeeeee")
+        for color in custom:
+            for bg in custom:
+                chosen = _ensure_wcag_fg(color, bg, "#14141a", "#ffffff", min_ratio=4.5)
+                with self.subTest(preferred=color, background=bg):
+                    self.assertGreaterEqual(wcag_contrast_ratio(chosen, bg), 4.5)
+
+        fallback_calls = []
+        def fallback(bg, dark, light):
+            fallback_calls.append((bg, dark, light))
+            return best_contrast_fg(bg, dark, light)
+        self.assertEqual(_ensure_wcag_fg("#888888", "#888888", fallback_fn=fallback), "#14141a")
+        self.assertEqual(fallback_calls, [("#888888", "#14141a", "#ffffff")])
+
+        for name, preset in THEME_PRESETS.items():
+            fg = preset["fg_text"]
+            for key in ("bg_panel", "bg_editor", "highlight_bg", "bg_dark"):
+                actual = _ensure_wcag_fg(fg, preset[key], "#14141a", "#ffffff", min_ratio=4.5)
+                with self.subTest(theme=name, background=key):
+                    self.assertEqual(actual, fg)
+                    self.assertGreaterEqual(wcag_contrast_ratio(actual, preset[key]), 4.5)
+
+    def test_paths_page_clear_resets_track4_scalar_refs(self) -> None:
+        modal = type("Modal", (), {
+            "_cancel_mecab_test": lambda self: None,
+            "_set_mecab_spawn_hold": lambda self, _enabled: None,
+            "_trace_ids": [], "_tooltips": [], "_page": None,
+            "_appearance_vars": {}, "_color_vars": {}, "_color_buttons": {},
+            "_ql_vars": {}, "_ql_entries": {}, "_ql_target_labels": {},
+            "_ql_status_labels": {}, "_pa03_icon_refs": {}, "_mecab_vars": {},
+        })()
+        modal._cancel_mtl_background_tasks = None
+        OptionsSettingsModal._clear_page(modal)
+        self.assertIsNone(modal._paths_scroll_canvas)
+        for name in ("_cdn_folder_var", "_cdn_folder_entry", "_cdn_folder_browse_btn",
+                     "_cdn_folder_clear_btn", "_cdn_folder_tooltip", "_cdn_folder_status_lbl"):
+            self.assertIsNone(getattr(modal, name))
+
+    def test_story_workflow_preference_merge_and_clear_are_scoped(self) -> None:
+        import misora
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as td:
+            config = Path(td) / "misora_config.json"
+            original = {"story_workflow": {"master_db": "db", "output_subdir": "out",
+                         "web_repo": "repo", "word_wrap": True, "cdn_root": "old"}}
+            config.write_text(json.dumps(original), encoding="utf-8")
+            from types import MethodType
+            app = SimpleNamespace()
+            app._cleanup_config_tmp_file = MethodType(misora.MisoraApp._cleanup_config_tmp_file, app)
+            app.logger = Mock(); app.prefs = {"dialogue_font_family":"x", "dialogue_font_size":10,
+                "raw_font_size":9, "ui_font_size":9}; app.theme = {}; app.backup_folder = None
+            app.logger.get_config_snapshot.return_value = {}
+            app.project_folder = app.bepinex_project_folder = app.datamine_exe = None
+            app.external_editor_path = app.notepadpp_path = app.last_opened_dir = None
+            app.last_project_dir = app.inject_destination_dir = app.selected_search_folder = None
+            app.inject_mode = "destination"; app.open_documents = {}; app.current_file_path = None
+            app.xuat_archive_strategy = "combined"
+            app.recent_files = []; app.show_line_numbers = False; app.show_column_ruler = False; app.xuat_cache_enabled = {}
+            with patch.object(misora, "CONFIG_PATH", config):
+                self.assertTrue(misora.MisoraApp._save_user_prefs(app, silent=True, story_workflow_updates={"cdn_root":"new"}), app.logger.error.call_args_list)
+                data = json.loads(config.read_text(encoding="utf-8"))["story_workflow"]
+                self.assertEqual(data, {**original["story_workflow"], "cdn_root":"new"})
+                config.write_text("{broken", encoding="utf-8")
+                self.assertTrue(misora.MisoraApp._save_user_prefs(app, silent=True, story_workflow_updates={"cdn_root":"new"}), app.logger.error.call_args_list)
+                config.write_text(json.dumps(original), encoding="utf-8")
+                self.assertTrue(misora.MisoraApp._save_user_prefs(app, silent=True, story_workflow_updates={"cdn_root":None}), app.logger.error.call_args_list)
+                data = json.loads(config.read_text(encoding="utf-8"))["story_workflow"]
+                self.assertEqual(data, {k:v for k,v in original["story_workflow"].items() if k != "cdn_root"})
+
+    def test_dual_visibility_narrow_collapse_and_raw_text_deduplication(self) -> None:
+        self.assertEqual(DualViewController.MIN_WIDTH, 760)
+        self.assertIn("PA01_COMPACT_TOOLBAR_WIDTH", _source("ui/dual_view.py"))
+        state = {"active": True, "requested": True, "set": [], "sync": 0}
+
+        class Button:
+            def __init__(self) -> None:
+                self.options = {}
+
+            def configure(self, **kwargs) -> None:
+                self.options.update(kwargs)
+
+        app = SimpleNamespace(btn_dual_view=Button(), _as_card_pool=[])
+        controller = object.__new__(DualViewController)
+        controller.app = app
+        controller.destroyed = False
+        controller.requested = True
+        controller.button_tooltip = None
+        controller.active = True
+        controller._set_active = lambda enabled: (
+            state["set"].append(enabled),
+            setattr(controller, "active", bool(enabled)),
+        )
+        controller._sync_pool_cards = lambda: state.__setitem__("sync", state["sync"] + 1)
+
+        controller.on_width_changed(1)
+        self.assertNotIn("state", app.btn_dual_view.options)
+        self.assertEqual(state["set"], [])
+        self.assertEqual(state["sync"], 0)
+
+        controller.on_width_changed(759)
+        self.assertFalse(controller.requested)
+        self.assertFalse(controller.active)
+        self.assertEqual(app.btn_dual_view.options["state"], "disabled")
+        self.assertEqual(state["set"], [False])
+        self.assertEqual(state["sync"], 1)
+
+        controller.on_width_changed(760)
+        self.assertEqual(app.btn_dual_view.options["state"], "normal")
+        self.assertEqual(state["set"], [False], "Dual must not silently re-open after a narrow auto-collapse")
+
+        raw_state = {"manager": "pack", "calls": []}
+
+        class TabButton:
+            def winfo_exists(self) -> bool:
+                return True
+
+            def winfo_manager(self) -> str:
+                return raw_state["manager"]
+
+            def pack_forget(self) -> None:
+                raw_state["manager"] = ""
+                raw_state["calls"].append(("forget",))
+
+            def pack(self, **kwargs) -> None:
+                raw_state["manager"] = "pack"
+                raw_state["calls"].append(("pack", kwargs))
+
+        raw = TabButton()
+        anchor = TabButton()
+        app._bottom_tab = "raw_text"
+        app._switch_bottom_tab = lambda tab, flush=False: raw_state["calls"].append(("switch", tab, flush))
+        app.btn_tab_raw_text = raw
+        app.btn_tab_quick_edit = anchor
+        controller._hide_raw_tab()
+        self.assertEqual(raw_state["calls"][0], ("switch", "raw", False))
+        self.assertEqual(raw_state["calls"][1], ("forget",))
+        controller._restore_raw_tab_visibility()
+        self.assertEqual(raw_state["manager"], "pack")
+        self.assertEqual(raw_state["calls"][-1][0], "pack")
+
+        dual_source = _source("ui/dual_view.py")
+        dock_source = _source("ui/mixins/bottom_dock.py")
+        self.assertIn('if tab_name == "raw_text" and dual is not None', dock_source)
+        self.assertIn("self._hide_raw_tab()", dual_source)
+        self.assertIn("self._restore_raw_tab_visibility()", dual_source)
+        self.assertIn('switch("raw", flush=False)', dual_source)
+
+    def test_dialogue_dual_reuses_canonical_snapshot_restore_and_editor_host(self) -> None:
+        dual = _source("ui/dual_view.py")
+        panels = _source("ui/mixins/panels.py")
+        dock = _source("ui/mixins/bottom_dock.py")
+        chrome = _source("ui/mixins/chrome.py")
+        pa01 = _source("ui/pa01_layout.py")
+        all_script = _source("ui/mixins/all_script_view.py")
+
+        # Pure-Python snapshot formatting parity with Box.clean_text (no Shadow-Enter, DEC-07 spaces preserved)
+        doc_space = StoryDocument([
+            Record(cmd_id=12, cmd_name="touch", args=["vo_adv_0000011_000"]),
+            Record(cmd_id=6, cmd_name="print", args=["？？？", " "]),
+            Record(cmd_id=6, cmd_name="print", args=["？？？", " "]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+        ])
+        snap_space = capture_raw_text_snapshot(doc_space).boxes[0]
+        self.assertEqual(format_snapshot_clean_text(snap_space), doc_space.boxes[0].clean_text)
+        self.assertEqual(snap_space.clean_text, "  ")
+
+        doc_multi = StoryDocument([
+            Record(cmd_id=12, cmd_name="touch", args=["vo_adv_0000011_001"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "プリンセスナイト……"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "\\nまさかアナタたちがここまでやるなんて……"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "\\nでもこれが最後よ。"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "全て……"]),
+            Record(cmd_id=6, cmd_name="print", args=["覇瞳皇帝", "終わらせてあげる！"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+        ])
+        snap_multi = capture_raw_text_snapshot(doc_multi).boxes[0]
+        self.assertEqual(format_snapshot_clean_text(snap_multi), doc_multi.boxes[0].clean_text)
+        self.assertEqual(
+            snap_multi.clean_text,
+            "プリンセスナイト……\nまさかアナタたちがここまでやるなんて……\nでもこれが最後よ。全て……終わらせてあげる！",
+        )
+        self.assertEqual(format_dual_actor_label("Source", "覇瞳皇帝"), "覇瞳皇帝")
+        self.assertEqual(format_dual_actor_label("Target", ""), "(Narration)")
+        self.assertEqual(format_dual_actor_label("Source", "", is_box0=True), "Meta (Box 0)")
+        self.assertEqual(format_dual_actor_label("Source", "X", snapshot_available=False), "Snapshot Unavailable")
+        self.assertNotIn("Source — ", dual)
+        self.assertNotIn("Target — ", dual)
+        self.assertNotIn("Source — ", all_script)
+        self.assertNotIn("Target — ", all_script)
+
+        self.assertIn("format_snapshot_clean_text(original)", dual)
+        self.assertIn("format_snapshot_clean_text(original)", dock)
+        self.assertNotIn('"\n\n".join', dual)
+        self.assertNotIn('"\n\n".join', dock)
+        self.assertNotIn("ttk.Combobox(", dual, "Dual header must not duplicate MeCab combobox")
+        self.assertNotIn("ttk.Button(", dual, "Dual header must not duplicate Restore button")
+        self.assertIn("Target (Editable Translation)", panels)
+        self.assertIn('text="◫ Dual"', panels)
+        self.assertNotIn('text="[ ◫ Dual ]"', panels)
+        self.assertNotIn("self.lbl_dual_target.pack(", panels)
+        self.assertIn("target_header.pack(**pack_options)", dual)
+        self.assertIn("target_header.pack_forget()", dual)
+        self.assertIn("self.ruler_clean", panels)
+        self.assertIn("self.cb_sel_box_gutter", panels)
+        self.assertIn("sync_dialogue_select_checkbox_icons", panels)
+        self.assertIn("sync_dialogue_select_checkbox_icons", pa01)
+        self.assertIn("sync_edit_ribbon_visibility", pa01)
+        self.assertIn('label="Edit Toolbar"', chrome)
+        self.assertIn('label="NGUI Formatting Toolbar"', chrome)
+        self.assertNotIn('label="Toggle Edit Ribbon"', chrome)
+        self.assertNotIn('label="NGUI Formatting Row"', chrome)
+        self.assertIn("self.txt_dialogue", panels)
+        self.assertIn("self.dual_split", panels)
+        self.assertIn("str(self.source_frame) in pane_names", dual)
+        self.assertNotIn("ttk.Combobox(", dock, "Bottom Dock must use a compact MeCab toggle button, not a dropdown")
+        self.assertIn('text="MeCab"', dock)
+        self.assertIn("self.cmb_raw_text_transform = self.btn_raw_text_mecab", dock)
+        self.assertIn('active_tab in ("raw", "quick_edit")', dock)
+        self.assertIn('text="↺"', dock)
+        self.assertIn("_sync_bottom_dock_right_controls", dock)
+        self.assertIn('text="Log"', dock)
+        self.assertIn("mb.askyesno(", dock)
+        self.assertNotIn("Title: ", all_script)
+        self.assertNotIn("Subtitle: ", all_script)
+        self.assertNotIn("Title: ", dual)
+        self.assertNotIn("Subtitle: ", dual)
+        self.assertIn("is_box0 = bool(getattr(self, \"is_box0_active\", False))", panels)
+        self.assertIn("is_box0 = bool(getattr(app, \"is_box0_active\", False))", pa01)
+        from ui.mixins.all_script_view import _format_box0_meta_header, _set_box0_meta_header_widget
+        self.assertEqual(_format_box0_meta_header("Ch 1", "Intro"), "Ch 1  |  Intro")
+        self.assertEqual(_format_box0_meta_header("Ch 1", ""), "Ch 1")
+        self.assertEqual(_format_box0_meta_header("", "Intro"), "Intro")
+        self.assertEqual(_format_box0_meta_header("", ""), "")
+        self.assertNotIn("  ·  ", _format_box0_meta_header("Ch 1", "Intro"))
+        self.assertNotIn("  ·  ", all_script)
+        self.assertNotIn("  ·  ", dual)
+        self.assertIn("_set_box0_meta_header_widget(", all_script)
+        self.assertIn("_set_box0_meta_header_widget(", dual)
+        self.assertIn('widget.tag_configure("meta_sep", foreground=fg_sep', all_script)
+        self.assertIn('self.lbl_src_meta = tk.Text(', all_script)
+        self.assertIn('self.lbl_meta = tk.Text(', all_script)
+        self.assertIn("original_for_current_index", dual)
+        self.assertIn("transform_raw_text", dual)
+        self.assertIn("restore = getattr(app, \"_restore_raw_text_dialogue_box\", None)", dual)
+        self.assertIn("self._restore_raw_text_dialogue_box", dock)
+        self.assertIn("bool(getattr(app, \"is_box0_active\", False))", dual)
+        self.assertIn("_original_box0_metadata", dual)
+        self.assertIn("_original_metadata_by_path", dual)
+        self.assertIn("self.source_box0_title", dual)
+        self.assertIn("self.source_box0_subtitle", dual)
+        self.assertIn('wrap="word"', dual)
+        self.assertIn("_compute_readonly_tint", dual)
+        self.assertIn("highlightthickness=1", dual)
+        self.assertIn("Restore is disabled (fail-closed)", dual)
+        self.assertNotIn("[BOX #", all_script)
+        self.assertNotIn('"[ ] "', all_script)
+        self.assertNotIn('"[x] "', all_script)
+        self.assertNotIn("♪ ", all_script)
+

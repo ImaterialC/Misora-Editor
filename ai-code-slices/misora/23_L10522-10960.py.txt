@@ -1,0 +1,439 @@
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _box_structural_signature(
+        box: Any,
+        text_override: Optional[str] = None,
+    ) -> Tuple[str, str, int, str, Tuple[int, ...]]:
+        """Build per-box structural identity signature (MAP-011 / DEC-21)."""
+        kind = str(getattr(box, "kind", "") or "")
+        speaker = str(getattr(box, "speaker", "") or "")
+        segs = getattr(box, "segs", None) or []
+        seg_count = len(segs)
+        text_val = getattr(box, "clean_text", "") if text_override is None else text_override
+        cmd_ids = tuple(
+            int(seg.record.cmd_id)
+            if hasattr(seg.record, "cmd_id")
+            else int(getattr(seg.record, "record_index", -1))
+            for seg in segs
+            if getattr(seg, "record", None) is not None
+        )
+        return (kind, speaker, seg_count, text_val, cmd_ids)
+
+    @classmethod
+    def _build_doc_structural_signatures(
+        cls,
+        doc: Any,
+        text_overrides: Optional[Dict[int, str]] = None,
+    ) -> List[Tuple[str, str, int, str, Tuple[int, ...]]]:
+        """Return ordered per-box structural signatures for a StoryDocument (MAP-011)."""
+        if not doc or not getattr(doc, "boxes", None):
+            return []
+        overrides = text_overrides or {}
+        return [
+            cls._box_structural_signature(box, text_override=overrides.get(i))
+            for i, box in enumerate(doc.boxes)
+        ]
+
+    def _snapshot_and_remap_doc_metadata(
+        self,
+        old_doc: Any,
+        old_entry: Optional[Dict[str, Any]],
+        new_doc: Any,
+        expected_doc: Optional[Any] = None,
+        allow_unlocked_mismatch: bool = False,
+    ) -> Tuple[bool, Set[int], Dict[int, str], Set[int], str]:
+        """Verify structural box identity and remap locks, JP keys, and modified UIDs (MAP-011).
+
+        len(new_doc.boxes) == len(old_doc.boxes) is ONLY a necessary pre-check, never
+        sufficient proof of identity. Requires full ordered structural signature parity
+        (allowing ordinal tie-breaking only when the full box sequence is unchanged)
+        alongside get_document_stable_locks() / restore_stable_locks().
+        Returns (ok, new_locked_uids, new_jp_by_uid, new_modified_uids, error_reason).
+        """
+        entry = old_entry if isinstance(old_entry, dict) else {}
+        old_locked_uids = set(entry.get("locked_box_uids", set()) or ())
+        old_jp_by_uid = dict(entry.get("original_jp_by_uid", {}) or {})
+        old_modified_uids = set(entry.get("modified_box_uids", set()) or ())
+
+        new_boxes = getattr(new_doc, "boxes", None) or []
+        if old_doc is None:
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        old_boxes = getattr(old_doc, "boxes", None) or []
+        ref_doc = expected_doc if expected_doc is not None else old_doc
+        ref_boxes = getattr(ref_doc, "boxes", None) or []
+
+        stable_locks = get_document_stable_locks(old_doc, old_locked_uids, old_jp_by_uid)
+
+        if len(new_boxes) != len(ref_boxes):
+            return False, set(), {}, set(), f"box count mismatch ({len(new_boxes)} != {len(ref_boxes)})"
+
+        if len(new_boxes) != len(old_boxes):
+            if old_locked_uids or not allow_unlocked_mismatch:
+                return False, set(), {}, set(), f"box count mismatch ({len(new_boxes)} != {len(old_boxes)})"
+
+        ref_sigs = self._build_doc_structural_signatures(ref_doc)
+        new_sigs = self._build_doc_structural_signatures(new_doc)
+
+        if new_sigs != ref_sigs:
+            if old_locked_uids or expected_doc is not None or not allow_unlocked_mismatch:
+                if sorted(new_sigs) == sorted(ref_sigs):
+                    reason = "boxes reordered or swapped on disk"
+                else:
+                    old_sigs = self._build_doc_structural_signatures(old_doc)
+                    locked_ambiguous = any(
+                        old_sigs.count(old_sigs[i]) > 1 or new_sigs.count(old_sigs[i]) > 1
+                        for i, b in enumerate(old_boxes)
+                        if _get_box_uid(b) in old_locked_uids
+                    )
+                    reason = (
+                        "ambiguous duplicate locked box under changed layout"
+                        if locked_ambiguous
+                        else "structural box signature mismatch"
+                    )
+                return False, set(), {}, set(), reason
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        if not old_locked_uids and allow_unlocked_mismatch:
+            new_jp = {
+                _get_box_uid(b): b.clean_text
+                for b in new_boxes
+                if _get_box_uid(b) is not None
+            }
+            return True, set(), new_jp, set(), ""
+
+        for i, old_box in enumerate(old_boxes):
+            old_uid = _get_box_uid(old_box)
+            if old_uid is not None and old_uid in old_locked_uids:
+                if self._box_structural_signature(new_boxes[i]) != self._box_structural_signature(old_box):
+                    return False, set(), {}, set(), f"locked box {i} changed content or structure"
+
+        new_locked_uids: Set[int] = set()
+        new_jp_by_uid: Dict[int, str] = {}
+        new_modified_uids: Set[int] = set()
+
+        for i, new_box in enumerate(new_boxes):
+            new_uid = _get_box_uid(new_box)
+            if new_uid is None:
+                continue
+            old_box = old_boxes[i]
+            old_uid = _get_box_uid(old_box)
+            if old_uid is not None and old_uid in old_locked_uids:
+                new_locked_uids.add(new_uid)
+            if old_uid is not None and old_uid in old_modified_uids:
+                new_modified_uids.add(new_uid)
+            if old_uid is not None and old_uid in old_jp_by_uid:
+                new_jp_by_uid[new_uid] = old_jp_by_uid[old_uid]
+            else:
+                new_jp_by_uid[new_uid] = new_box.clean_text
+
+        if stable_locks:
+            verified_uids, unresolved = restore_stable_locks(new_doc, stable_locks, new_jp_by_uid)
+            if unresolved or verified_uids != new_locked_uids:
+                return False, set(), {}, set(), "stable lock verification failed"
+
+        return True, new_locked_uids, new_jp_by_uid, new_modified_uids, ""
+
+    def _reload_diverged_entry_from_disk(self, file_path: Path, entry: Dict[str, Any]) -> bool:
+        """Reload an inactive diverged open_documents entry from disk without switching tabs (DEC-21)."""
+        new_env = None
+        try:
+            old_doc = entry.get("doc")
+            old_env = entry.get("env")
+            old_jp = entry.get("original_jp_by_uid", {})
+            old_uids = list(old_jp.keys()) if isinstance(old_jp, dict) else []
+            sync_mgr = getattr(self, "sync_manager", None)
+
+            if entry.get("is_bundle", False):
+                b_doc, new_env, b_obj, _, _bundle_kind = self._load_supported_bundle(file_path)
+                new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, file_path)
+                new_jp = {
+                    _get_box_uid(b): b.clean_text
+                    for b in (getattr(b_doc, "boxes", None) or [])
+                    if _get_box_uid(b) is not None
+                }
+                if sync_mgr is not None:
+                    if hasattr(sync_mgr, "register_jp_keys"):
+                        sync_mgr.register_jp_keys(new_jp)
+                    elif hasattr(sync_mgr, "register_jp_key"):
+                        for b_uid, jp_txt in new_jp.items():
+                            sync_mgr.register_jp_key(b_uid, jp_txt)
+                if old_doc is not b_doc and hasattr(self, "_prune_document_caches"):
+                    self._prune_document_caches(
+                        file_path,
+                        old_doc,
+                        extra_uids=[u for u in old_uids if u not in new_jp],
+                    )
+                if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+                    meta_key = self._norm_meta_path_key(file_path)
+                    if meta_key:
+                        self._original_metadata_by_path.pop(meta_key, None)
+                if old_env is not None and old_env is not new_env:
+                    dispose_unity_env(old_env)
+                sub = SubtitleSession(b_doc) if _bundle_kind == "movie_subtitle" else None
+                if sub or entry.get("subtitle"):
+                    self.undo_journal.prune_file(str(file_path))
+                entry["subtitle"] = sub
+                entry["doc"] = None if sub else b_doc
+                entry["env"] = new_env
+                entry["obj"] = b_obj
+                entry["plain_text"] = ""
+                entry["dirty"] = False
+                entry["stale_disk_diverged"] = False
+                entry["source_fingerprint"] = new_fp
+                entry["boxes_count"] = 0 if sub else len(b_doc.boxes)
+                entry["locked_box_uids"] = set()
+                entry["modified_box_uids"] = set()
+                entry["original_jp_by_uid"] = dict(new_jp)
+                entry["current_box_idx"] = 0
+                entry["is_box0_active"] = False
+                self._record_saved_checkpoint(file_path, b_doc, "")
+                self._refresh_opened_files_list()
+                return True
+
+            decoded = read_text_file_strictly(file_path)
+            v2_doc = StoryDocument.from_v2_text(decoded.text) if decoded.text.startswith("#!priconne-story") else None
+            if v2_doc is not None:
+                new_jp = {
+                    _get_box_uid(b): b.clean_text
+                    for b in (getattr(v2_doc, "boxes", None) or [])
+                    if _get_box_uid(b) is not None
+                }
+                if sync_mgr is not None:
+                    if hasattr(sync_mgr, "register_jp_keys"):
+                        sync_mgr.register_jp_keys(new_jp)
+                    elif hasattr(sync_mgr, "register_jp_key"):
+                        for b_uid, jp_txt in new_jp.items():
+                            sync_mgr.register_jp_key(b_uid, jp_txt)
+            else:
+                new_jp = {}
+
+            if old_doc is not v2_doc and hasattr(self, "_prune_document_caches"):
+                self._prune_document_caches(
+                    file_path,
+                    old_doc,
+                    extra_uids=[u for u in old_uids if u not in new_jp],
+                )
+            if hasattr(self, "_norm_meta_path_key") and hasattr(self, "_original_metadata_by_path"):
+                meta_key = self._norm_meta_path_key(file_path)
+                if meta_key:
+                    self._original_metadata_by_path.pop(meta_key, None)
+            if old_env is not None:
+                dispose_unity_env(old_env)
+
+            entry["encoding"] = decoded.encoding
+            entry["has_bom"] = decoded.has_bom
+            entry["newline"] = decoded.newline
+            if v2_doc is not None:
+                entry["doc"] = v2_doc
+                entry["env"] = None
+                entry["obj"] = None
+                entry["plain_text"] = ""
+                entry["boxes_count"] = len(v2_doc.boxes)
+                entry["original_jp_by_uid"] = dict(new_jp)
+                self._record_saved_checkpoint(file_path, v2_doc, "")
+            else:
+                entry["doc"] = None
+                entry["env"] = None
+                entry["obj"] = None
+                entry["plain_text"] = decoded.text
+                entry["boxes_count"] = 0
+                entry["original_jp_by_uid"] = {}
+                self._record_saved_checkpoint(file_path, None, decoded.text)
+            entry["dirty"] = False
+            entry["stale_disk_diverged"] = False
+            self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
+            entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
+            entry["locked_box_uids"] = set()
+            entry["modified_box_uids"] = set()
+            entry["current_box_idx"] = 0
+            entry["is_box0_active"] = False
+            self._refresh_opened_files_list()
+            return True
+        except Exception as ex_reload:
+            if new_env is not None and new_env is not entry.get("env"):
+                try:
+                    dispose_unity_env(new_env)
+                except Exception:
+                    pass
+            self.logger.exception(f"Failed reloading diverged file '{file_path.name}':", ex_reload)
+            messagebox.showerror("Reload Failed", f"Failed to reload '{file_path.name}' from disk:\n{ex_reload}")
+        return False
+
+    def _prompt_external_bundle_conflict(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+        is_missing: bool = False,
+    ) -> bool:
+        """Prompt user on external .unity3d modification/deletion before save (DEC-18).
+
+        Returns True ONLY when user explicitly chooses Overwrite Anyway (No).
+        Returns False on Reload (Yes) or Cancel (None).
+        """
+        if is_missing:
+            title = "Bundle Missing on Disk"
+            prompt_msg = (
+                f"'{file_path.name}' no longer exists on disk (deleted or moved externally).\n\n"
+                "Yes = Reload from Disk (unavailable while missing; keeps edits in memory)\n"
+                "No = Overwrite Anyway (recreates bundle from current in-memory edits)\n"
+                "Cancel = Cancel Save"
+            )
+        else:
+            title = "External Bundle Modified"
+            prompt_msg = (
+                f"'{file_path.name}' was modified externally on disk since it was loaded.\n\n"
+                "Yes = Reload from Disk (discards unsaved edits)\n"
+                "No = Overwrite Anyway (overwrites external changes on disk)\n"
+                "Cancel = Cancel Save"
+            )
+        ans = messagebox.askyesnocancel(
+            title,
+            prompt_msg,
+            default=messagebox.CANCEL,
+            icon=messagebox.WARNING,
+            parent=self,
+        )
+        if ans is None:
+            return False
+        if ans:
+            if is_missing or not Path(file_path).is_file():
+                if isinstance(entry, dict):
+                    entry["dirty"] = True
+                    entry["stale_disk_diverged"] = True
+                if is_active:
+                    self.is_dirty = True
+                err_msg = (
+                    f"Cannot reload '{file_path.name}' because the file is missing on disk. "
+                    "Unsaved edits in memory have been preserved."
+                )
+                if getattr(self, "logger", None):
+                    self.logger.warning("File I/O", err_msg)
+                messagebox.showerror("Reload Failed", err_msg, parent=self)
+                return False
+            if is_active:
+                old_doc = entry.get("doc") if isinstance(entry, dict) else None
+                reloaded = self.open_file(file_path, reload_from_disk=True)
+                if reloaded:
+                    matched_k = self._find_open_doc_key(file_path) if hasattr(self, "_find_open_doc_key") else None
+                    if matched_k and matched_k in self.open_documents:
+                        reloaded_entry = self.open_documents[matched_k]
+                        if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
+                            reloaded_entry["stale_disk_diverged"] = False
+            elif isinstance(entry, dict):
+                self._reload_diverged_entry_from_disk(file_path, entry)
+            return False
+        return True
+
+    def _check_external_bundle_conflict_before_save(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+    ) -> Tuple[bool, Optional[str]]:
+        """Run Layer 1 DEC-18 external modification preflight for .unity3d bundles.
+
+        Returns (proceed_with_save, expected_source_sha256).
+        """
+        stored = entry.get("source_fingerprint") if isinstance(entry, dict) else None
+        if not isinstance(stored, FileFingerprint):
+            return True, None
+
+        try:
+            st = file_path.stat()
+        except FileNotFoundError:
+            overwrite = self._prompt_external_bundle_conflict(
+                file_path, entry, is_active=is_active, is_missing=True
+            )
+            return (True, None) if overwrite else (False, None)
+        except OSError as exc:
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", f"Failed inspecting bundle '{file_path}': {exc}")
+            messagebox.showerror(
+                "Save Failed",
+                f"Cannot inspect bundle '{file_path.name}' on disk:\n{exc}",
+                parent=self,
+            )
+            return False, None
+
+        if (st.st_size, st.st_mtime_ns) == (stored.size, stored.mtime_ns):
+            return True, stored.sha256
+
+        try:
+            live = compute_file_fingerprint(file_path)
+        except FileNotFoundError:
+            overwrite = self._prompt_external_bundle_conflict(
+                file_path, entry, is_active=is_active, is_missing=True
+            )
+            return (True, None) if overwrite else (False, None)
+        except (OSError, BundleIOError) as exc:
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", f"Failed hashing bundle '{file_path}': {exc}")
+            messagebox.showerror(
+                "Save Failed",
+                f"Cannot read bundle '{file_path.name}' on disk:\n{exc}",
+                parent=self,
+            )
+            return False, None
+
+        if live.sha256 == stored.sha256:
+            if isinstance(entry, dict):
+                entry["source_fingerprint"] = live
+            return True, live.sha256
+
+        overwrite = self._prompt_external_bundle_conflict(
+            file_path, entry, is_active=is_active, is_missing=False
+        )
+        return (True, None) if overwrite else (False, None)
+
+    def _handle_stale_disk_diverged_before_save(
+        self,
+        file_path: Path,
+        entry: Optional[Dict[str, Any]],
+        is_active: bool,
+    ) -> Tuple[bool, bool]:
+        """Enforce DEC-21 save guard before DEC-18 or disk write when stale_disk_diverged is set.
+
+        Returns (proceed_with_save, restore_flag_if_save_fails).
+        """
+        if not isinstance(entry, dict) or not entry.get("stale_disk_diverged", False):
+            return True, False
+
+        ans = messagebox.askyesnocancel(
+            "Disk Copy Diverged",
+            f"'{file_path.name}' was updated on disk, but reloading its in-memory cache failed.\n\n"
+            "Yes: Reload from Disk (discard stale in-memory state)\n"
+            "No: Overwrite Disk with Stale Memory\n"
+            "Cancel: Abort Save",
+            default=messagebox.CANCEL,
+            icon=messagebox.WARNING,
+        )
+        if ans is None:
+            return False, False
+        if ans:
+            if is_active:
+                old_doc = entry.get("doc")
+                self.open_file(file_path, reload_from_disk=True)
+                matched_k = self._find_open_doc_key(file_path)
+                if matched_k and matched_k in self.open_documents:
+                    reloaded_entry = self.open_documents[matched_k]
+                    if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
+                        reloaded_entry["stale_disk_diverged"] = False
+            else:
+                self._reload_diverged_entry_from_disk(file_path, entry)
+            return False, False
+
+        entry["stale_disk_diverged"] = False
+        return True, True
+

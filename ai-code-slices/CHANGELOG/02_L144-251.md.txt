@@ -1,0 +1,108 @@
+### Scope and release status
+- Exact seven-file allowlist prior to N-4: `__init__.py`, `CHANGELOG.md`, `PROJECT_STATE.md`, `core/mtl_engine.py`, `misora.py`, `tests/test_bugfix_w2b_mtl_concurrency_drawer.py`, and `ui/mixins/mtl_drawer.py`.
+- Internal code version is `1.4.15.36`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
+## [1.4.15.35] — 2026-12-05 (BUGFIX-W2A — Internal Stabilization Patch, NOT a Public Release)
+
+> Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **CON-07 / CON-09 / CON-11 / CON-12 (`core/search_engine.py`, `ui/mixins/search_replace.py`):**
+  - Flush viewable editor widgets and save active document state before search snapshots; filter `removed_records` UIDs when cloning `StoryDocument` snapshots; search open v2 `.txt` `StoryDocument` snapshots even when `include_bundles=False` (with `include_text=True`); preserve empty-string `""` in-memory buffers (`is None` check) so cleared unsaved buffers shadow stale disk files.
+  - Include `.csv` and `.tsv` in `ProjectSearchEngine.search_directory()` and prune `BepInEx/plugins` and `BepInEx/config`; split plain-text lines with `split_lines_preserve_eol()` so Unicode line separators (such as `U+2028`) do not increment ASCII line numbers; preserve original offsets for expanding lowercase characters (e.g., `U+0130`) via `re.IGNORECASE`; skip zero-length regex matches in `_apply_compiled_replacement()` while expanding backreferences and honoring `count`.
+  - Re-enable `btn_find` immediately on `on_cancel_search()`, clear `_search_poll_job` and repair controls in `_process_search_queue()` `try...finally`, guard `_select_result_index()` against failed/unswitched `open_file()` and out-of-range `box_index`, and ignore partial/unchanged paths in `_on_folder_path_var_trace()`.
+- Added `tests/test_bugfix_w2a_search_engine_mixin.py` (`15` headless `unittest` cases; includes Gatekeeper Stage-2b `newline=""` fix on line 147 so `\r\n` bytes are written verbatim across Windows and POSIX `os.linesep`).
+
+### Verification
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) and `ast.parse()` **PASS** across `core/search_engine.py`, `ui/mixins/search_replace.py`, `tests/test_bugfix_w2a_search_engine_mixin.py`, and `__init__.py`.
+  - Discovered test cases: `740` (`725 + 15`; discovery count is not a full-suite pass claim). Targeted 12-suite sequential gate: **`92/92 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) across 3 isolated sub-batches — Sub-batch 1 (**`38/38 PASS`**: `test_bugfix_w2a_search_engine_mixin` `15/15`, `test_mod_13_ui_mixins_search_replace_extract` `5/5`, `test_s9a_search_unicode` `6/6`, `test_bugfix_w1b_replace_undo_save_kernel` `7/7`, `test_bugfix_w1a_core_data_safety` `5/5`), Sub-batch 2 (**`30/30 PASS`**: `test_p3_s08_search_roots_focus`, `test_p3_s14_toolbar_search_ui`, `test_s6_threading_decoupling`, `test_v15_s01_stability_remediation`), and Sub-batch 3 (**`24/24 PASS`**: `test_p3_s09_replace_all_backups` confirming Windows `test_guard_2_open_doc_key_normalizer` PASS, `test_stab_w1_01_multifile_replace_safety`, `test_stab_w1_02_singlefile_replace_undo`).
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`).
+  - **N-4 symbol index:** `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration runs immediately after Commit 1.
+
+### Scope and release status
+- Exact six-file allowlist prior to N-4: `__init__.py`, `CHANGELOG.md`, `PROJECT_STATE.md`, `core/search_engine.py`, `ui/mixins/search_replace.py`, and `tests/test_bugfix_w2a_search_engine_mixin.py`.
+- Internal code version is `1.4.15.35`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
+## [1.4.15.34] — 2026-12-05 (BUGFIX-W1B — Internal Stabilization Patch, NOT a Public Release)
+
+> Release authority: internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **CON-01:** Align project-scoped Replace All with the bounded project search roots, include `Text` and `RedirectedResources`, skip excluded XUAT text files, and refresh open v2 `.txt` documents by reparsing their AST and remapping metadata. Failed v2 reparsing retains dirty state and marks the cache as disk-diverged per DEC-21.
+- **CON-02:** Guard Replace Next while Box 0 metadata is active; preserve multi-segment pause boundaries, replace only one occurrence, skip cross-segment-only matches without flattening, and record segment-aware undo data plus the stable box UID.
+- **CON-03:** Make multi-delta Undo and Redo failure atomic by rolling back already-applied deltas in reverse order; do not restore the operation to history when rollback itself fails.
+- **CON-10:** Resolve Save cache entries using the canonical open-document key and consistently track modified box UIDs at mutation sites, including MTL and undo/redo paths. Existing widget-flush behavior is retained.
+- Added `tests/test_bugfix_w1b_replace_undo_save_kernel.py` with seven headless `unittest` regressions; no Tk root or Toplevel is created.
+
+### Verification
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) and `ast.parse()` **3/3 PASS** across `__init__.py`, `misora.py`, and `tests/test_bugfix_w1b_replace_undo_save_kernel.py`.
+  - Gatekeeper Stage-2b test-only fix in `tests/test_bugfix_w1b_replace_undo_save_kernel.py` (lines 241, 307, 332): switched raw `app.undo_journal._file_states[str(app.current_file_path)]` lookups to `app.undo_journal._get_state(str(app.current_file_path))` so Windows `os.path.normcase` path normalization matches `MasterUndoJournal` keys.
+  - Discovered test cases: `725` (`718 + 7`). Targeted 29-suite sequential gate: **`177/177 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) across 4 isolated sub-batches — Sub-batch 1 (**`78/78 PASS`**: `test_bugfix_w1b_replace_undo_save_kernel` `7/7`, `test_bugfix_w1a_core_data_safety` `5/5`, `test_mod_01`..`test_mod_13` `66/66`), Sub-batch 2 (**`42/42 PASS`**: `test_p3_s09_replace_all_backups` including `test_guard_2_open_doc_key_normalizer` PASS on Windows, `test_s5_bulk_replace_safety`, `test_s8b3_encoding_detection`, `test_stab_w1_01_multifile_replace_safety`, `test_stab_w1_02_singlefile_replace_undo`), Sub-batch 3 (**`36/36 PASS`**: `test_p3_s06_doc_state_save`, `test_p3_s07_undo_locks_raw`, `test_stab_w1_03_speaker_paste_undo`, `test_stab_w1_08_state_undo_lifecycle_safety`, `test_stab_w1_11_bundle_external_fingerprint`), and Sub-batch 4 (**`21/21 PASS`**: `test_p3_s08_search_roots_focus`, `test_p3_s20_mtl_drawer_dialogue`, `test_p3_s21_mtl_drawer_all_script`, `test_p3_s11_mtl_threading`).
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`).
+  - **N-4 symbol index:** `docs/architecture/MISORA_SYMBOL_INDEX.md` regenerated via `tools/generate_symbol_index.py` and verified (`--check`: `CHECK PASS`).
+- **Linux / Python 3.13.5 (initial PR sandbox):** BOM-safe in-memory compile **3/3 PASS**; BUGFIX-W1B regressions **7/7 PASS**; BUGFIX-W1A core data-safety suite **5/5 PASS**; 13 `test_mod_*` suites **66/66 PASS**; nine mandated existing contract suites plus `test_s2_dirty_contract` under Xvfb **83/83 PASS, 3 SKIP** after excluding the Windows-specific `test_guard_2_open_doc_key_normalizer` (`os.path.normcase()` is a no-op on Linux).
+
+### Scope and release status
+- Exact six-file allowlist: `__init__.py`, `misora.py`, `tests/test_bugfix_w1b_replace_undo_save_kernel.py`, `PROJECT_STATE.md`, `CHANGELOG.md`, and N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md`. No existing tests, `core/`, `ui/`, `assets/`, `tools/`, `MILESTONES.md`, or agent instruction files are changed.
+- Internal code version is `1.4.15.34`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
+## [1.4.15.33] — 2026-12-05 (BUGFIX-W1A — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific internal stabilization increment only. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED / promotion not authorized.
+
+### Fixed
+- **CON-06:** Prevent `MasterUndoJournal.record()` from coalescing across a saved revision or a non-empty redo stack, preserving dirty-state tracking, the saved text's Undo boundary, and normal rapid-typing coalescing.
+- **CON-05:** Accept strict CP932 verification for empty/ASCII-only output only when bytes are ASCII, BOM-free, and decode exactly to the expected text; apply the same guard to per-source archive verification. Detect archive trailing EOLs from decoded text so UTF-16 byte order cannot cause false positives or duplicate separators.
+- Added `tests/test_bugfix_w1a_core_data_safety.py` (`5` pure-Python headless `unittest` cases with no Tk root or Toplevel).
+- **Retracted (`CON-04`):** Retracted the `core/story_ast.py` `inject_box()` neighbor-breaker insertion during Gatekeeper Windows audit because `print -> print` same-speaker merges are intentional multi-segment AST behavior already protected via `DocumentRecordsDelta` under `STAB-W1-03` (`tests/test_stab_w1_03_speaker_paste_undo.py::test_06`); `core/story_ast.py` remains unchanged from `main@0fcfbc3a`.
+
+### Verification
+- **Windows 11 / Python 3.12.10 (`py -3.12 -B -W error::SyntaxWarning`):**
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) and `ast.parse()` clean across `__init__.py`, `core/undo_journal.py`, `core/story_ast.py`, `core/xuat_cleanup.py`, and `tests/test_bugfix_w1a_core_data_safety.py` (**5/5 PASS**; `0` unused imports in the new test module; pure native `CRLF`, `bare_cr=0`, `bare_lf=0`, `bom=False`).
+  - Discovered test cases: `718` (`713 + 5` in `tests/test_bugfix_w1a_core_data_safety.py`).
+  - Targeted 19-suite sequential gate: **`130/130 PASS`** (`0 SKIP / 0 FAIL / 0 ERROR`) across 4 isolated sub-batches — Sub-batch 1 (**`34/34 PASS`**: `test_bugfix_w1a_core_data_safety` `5/5`, `test_p3_s03_binary_v2`, `test_p3_s04_ast_mutations`, `test_stab_w1_04_v2_empty_and_inject_contract`, `test_stab_w1_05_ast_voice_span`), Sub-batch 2 (**`40/40 PASS`**: `test_p3_s07_undo_locks_raw`, `test_s7_undo_speaker_safety`, `test_stab_w1_02_singlefile_replace_undo`, `test_stab_w1_03_speaker_paste_undo`, `test_stab_w1_08_state_undo_lifecycle_safety`), Sub-batch 3 (**`37/37 PASS`**: `test_v15_s07_xuat_cleanup_archive`, `test_v15_s11_xuat_archiving_progress`, `test_s8b3_encoding_detection`, `test_stab_w1_06_xuat_mixed_eol_safety`, `test_p3_s10_xuat_integrity`), and Sub-batch 4 (**`19/19 PASS`**: `test_p3_s19_raw_commands_edit`, `test_p3_s05_treeview_csif`, `test_stab_w1_07_xuat_norm_escape_index`, `test_mod_05_ui_dialogs_xuat_extract`).
+  - Bytecode audit: `pre_pyc_count == post_pyc_count == 151` (`0` new `.pyc`).
+  - **N-4 pending Commit 1:** `docs/architecture/MISORA_SYMBOL_INDEX.md` regeneration & `--check` via `tools/generate_symbol_index.py` will run immediately after Commit 1.
+- **Linux / Python 3.13.5 (initial PR sandbox pre-retraction):** BOM-safe `compile()` **5/5 PASS**, pre-retraction `tests.test_bugfix_w1a_core_data_safety` **7/7 PASS**, and **13/13 PASS** on selected headless tests from `test_p3_s03_binary_v2` (8) and `test_p3_s04_ast_mutations` (5); Tk-dependent suites (`DISPLAY=:0` unavailable) were not run in that sandbox.
+
+### Scope and release status
+- Six-file net allowlist: `__init__.py`, `core/undo_journal.py`, `core/xuat_cleanup.py`, `tests/test_bugfix_w1a_core_data_safety.py`, `PROJECT_STATE.md`, and `CHANGELOG.md` (plus N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` in follow-up commit). `core/story_ast.py`, `MILESTONES.md`, `misora.py`, UI/assets/tools, and existing tests remain untouched.
+- Internal code version is `1.4.15.33`; this is not a public release. Latest public release remains `1.4.15`; `v1.5.0` remains CANCELLED / NOT RELEASED.
+
+## [Unreleased]
+### Documentation
+- Split AI-maintainer context into technical specification, active issues/QA, test debt, deferrals, roadmap, milestones, research findings, and closed-issue history.
+- Reduced `OPEN_ISSUES.md` to a routing index; kept Layer 0 compact and historical snapshots immutable.
+
+## [1.4.15.32] — 2026-12-04 (MOD-13 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the thirteenth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 20 Search & Find/Replace scope, bar visibility, background search worker, queue polling, results rendering/navigation, and pure compiled replacement-transform methods into ui/mixins/search_replace.py as SearchReplaceMixin.
+- Added SearchReplaceMixin to MisoraApp immediately before tk.Tk. Kept _highlight_dialogue_matches, _confirm_closed_files_for_op, _replace_box_preserving_segments, on_replace_next, on_replace_all, legacy facade imports/helpers, _TK_VAR_ATTRS, and teardown in misora.py.
+- Added five headless regression tests in tests/test_mod_13_ui_mixins_search_replace_extract.py; no existing tests or forbidden paths are changed. Exact changed-file allowlist: seven files — __init__.py, ui/mixins/__init__.py, new ui/mixins/search_replace.py, misora.py, new tests/test_mod_13_ui_mixins_search_replace_extract.py, PROJECT_STATE.md, and CHANGELOG.md.
+
+### Verification
+- Windows 11 / Python 3.12.10 verification (`py -3.12 -B -W error::SyntaxWarning`):
+  - BOM-safe in-memory `compile()` (`encoding="utf-8-sig"`) clean across `__init__.py`, `ui/mixins/__init__.py`, `ui/mixins/search_replace.py`, `misora.py`, and `tests/test_mod_13_ui_mixins_search_replace_extract.py`; AST & `symtable` audit clean on `ui/mixins/search_replace.py` (`0` syntax errors, `0` undefined names, `0` unused runtime imports, `0` `misora` imports anywhere in the file, `0` module-level `resolve_legacy_*` calls, `0` `resolve_legacy_*` lines in `def` parameter lists, `0` `super()` calls, `0` `after_idle`/`after_cancel` calls, `0` `tk.*Var` instantiations, `0` `inject_box`/`undo_journal`/`_modified_boxes`/`save_bundle_story`/`write_atomic_utf8` references); pure native `CRLF` (`bare_cr=0`, `bare_lf=0`, `BOM=False`) verified across all 7 PR #17 paths.
+  - Discovered test cases: `713` (`708 + 5` in `tests/test_mod_13_ui_mixins_search_replace_extract.py`).
+  - Targeted 30-suite gate: `196` tests run (`196/196 PASS`, `0 SKIP / 0 FAIL / 0 ERROR`) across 5 isolated sub-batches — Sub-batch 1 (`66/66`: `test_mod_13_ui_mixins_search_replace_extract` `5/5` + `test_mod_12`..`test_mod_01`), Sub-batch 2 (`31/31`: `test_p3_s08_search_roots_focus`, `test_p3_s13_ribbon_shortcuts`, `test_p3_s14_toolbar_search_ui`, `test_s6_threading_decoupling`, `test_v15_s04_layout_drawer_controls`), Sub-batch 3 (`35/35`: `test_p3_s09_replace_all_backups`, `test_s5_bulk_replace_safety`, `test_s8b3_encoding_detection`, `test_stab_w1_01_multifile_replace_safety`), Sub-batch 4 (`29/29`: `test_stab_w1_02_singlefile_replace_undo`, `test_p3_s16_misora_workspace`, `test_v15_s01_stability_remediation`, `test_phase5_mtl_security_preview`), and Sub-batch 5 (`35/35`: `test_s4_view_model_sync`, `test_stab_w1_11_bundle_external_fingerprint`, `test_v15_s08_release_gate_stress`, `test_p3_s02_hygiene`).
+  - Bytecode audit: all direct commands invoked with `py -3.12 -B`; `pre_pyc_count=145`, `post_pyc_count=151` (`+6` `.pyc` written by `test_p3_s02_hygiene`'s internal `sys.executable` subprocess without `-B`).
+- N-4 `docs/architecture/MISORA_SYMBOL_INDEX.md` regenerated and `--check`ed via `tools/generate_symbol_index.py` (`CHECK PASS`).
+- Latest public release remains 1.4.15; internal stabilization is 1.4.15.32. v1.5.0 remains CANCELLED / NOT RELEASED; this is not a public release.
+
+## [1.4.15.31] — 2026-12-04 (MOD-12 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific four-part internal stabilization increment for the twelfth DEF-10 Strangler Fig slice, NOT SemVer 2.0.0. Latest public release remains 1.4.15; v1.5.0 remains CANCELLED / NOT RELEASED.
+
+### Refactored
+- Extracted exactly 26 docked MTL Drawer presentation, cache, scratchpad, and UI-thread queue-polling methods plus four class constants into ui/mixins/mtl_drawer.py as MtlDrawerMixin.
+- Updated MisoraApp MRO to (ChromeMixin, PanelsMixin, SideDrawerMixin, SpeakerAutocompleteMixin, AllScriptViewMixin, ShellIntegrationMixin, MtlDrawerMixin, tk.Tk).
+- Kept AST/undo mutation, worker-pool, F8 single-box, and modal-launcher/kernel methods in misora.py, including _on_mtl_drawer_apply_engine, _cancel_mtl_all_batch, all apply/translate paths, on_translate_current_box, _poll_mtl_queue, settings launchers, _get_box_uid, _hash_mtl_source, legacy facade imports, _ORIG_TRANSLATE_ASYNC, _TK_VAR_ATTRS, and teardown.
+- Added five headless regression tests in `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`. Updated only the authorized MOD-08 assertion block to recognize `_build_mtl_tab` through `MtlDrawerMixin`.
+- Gatekeeper Stage-2b test-stub fix in `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`: added `_MTL_GLOBE_URLS=MtlDrawerMixin._MTL_GLOBE_URLS` to `globe_app` in `test_03_legacy_seam_and_behavioral_interception`.
+- Exact changed-file allowlist: `__init__.py`, `ui/mixins/__init__.py`, new `ui/mixins/mtl_drawer.py`, `misora.py`, new `tests/test_mod_12_ui_mixins_mtl_drawer_extract.py`, `tests/test_mod_08_ui_mixins_side_drawer_extract.py` (authorized assertion update only), `PROJECT_STATE.md`, and `CHANGELOG.md`.
+

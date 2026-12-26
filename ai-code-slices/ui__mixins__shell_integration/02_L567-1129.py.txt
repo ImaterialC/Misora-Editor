@@ -1,0 +1,563 @@
+    def _launch_editor_on_file(self, exe: str, target_path: Path) -> None:
+        """Launch an external editor on target_path, warning if unsaved in Misora."""
+        is_active_file = target_path == getattr(self, "current_file_path", None)
+        has_unsaved_changes = bool(is_active_file and getattr(self, "is_dirty", False))
+        open_documents = getattr(self, "open_documents", {})
+        matched_k = None
+        find_key = getattr(self, "_find_open_doc_key", None)
+        if callable(find_key):
+            matched_k = find_key(target_path)
+        elif target_path in open_documents:
+            matched_k = target_path
+        if not is_active_file and matched_k is not None:
+            has_unsaved_changes = bool(open_documents.get(matched_k, {}).get("dirty", False))
+
+        if has_unsaved_changes:
+            warn = messagebox.askokcancel(
+                "Unsaved Changes",
+                f"'{target_path.name}' has unsaved changes in Misora.\nOpening in an external editor will show the version currently on disk.\nContinue?"
+            )
+            if not warn:
+                return
+        try:
+            subprocess.Popen([exe, str(target_path)], shell=False)
+            self.logger.info("External Tools", f"Opened {target_path.name} in {exe}")
+        except Exception as ex:
+            self.logger.exception(f"Failed to launch {exe}:", ex)
+            messagebox.showerror("Launch Error", f"Failed to launch external editor:\n{ex}")
+
+    def _choose_app_and_open(self, target_path: Path) -> None:
+        """One-time browse for application to open file."""
+        app = filedialog.askopenfilename(title="Choose Application to Open File", filetypes=[("Executables", "*.exe;*.bat;*.cmd"), ("All Files", "*.*")])
+        if app:
+            self._launch_editor_on_file(app, target_path)
+
+    def _copy_to_clipboard(self, text: str) -> None:
+        safe_set = getattr(self, "safe_clipboard_set", None)
+        if callable(safe_set):
+            try:
+                copied = safe_set(text)
+            except tk.TclError:
+                copied = False
+        else:
+            try:
+                self.clipboard_clear()
+                self.clipboard_append(text)
+                copied = True
+            except tk.TclError:
+                copied = False
+
+        if copied is False:
+            message = "Clipboard copy failed."
+            if hasattr(self, "lbl_status"):
+                self.lbl_status.config(text=message)
+            show_toast = getattr(self, "show_toast", None)
+            if callable(show_toast):
+                show_toast("⚠ " + message)
+            return
+
+        self.lbl_status.config(text=f"Copied to clipboard: {text}")
+
+    def on_set_external_editor(self) -> None:
+        f = filedialog.askopenfilename(
+            title="Select External Text Editor Executable",
+            filetypes=[("Executables", "*.exe;*.bat;*.cmd"), ("All Files", "*.*")]
+        )
+        if f:
+            self.external_editor_path = Path(f)
+            self._save_user_prefs(silent=True)
+            self.lbl_status.config(text=f"External editor set to: {self.external_editor_path.name}")
+            self.logger.info("External Tools", f"Configured external editor: {self.external_editor_path}")
+
+    def on_clear_external_editor(self) -> None:
+        self.external_editor_path = None
+        self._save_user_prefs(silent=True)
+        self.lbl_status.config(text="External editor selection cleared.")
+
+    # ------------------------------------------------------------------
+    # D. Datamine launcher, folder openers, and Paths dialog
+    # ------------------------------------------------------------------
+
+    def on_launch_datamine(self) -> None:
+        """Launch the external Datamine executable or Python script with confirmation."""
+        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        _legacy_safe_grab_release = resolve_legacy_callable("safe_grab_release", safe_grab_release)
+        if not self.datamine_exe or not Path(self.datamine_exe).exists():
+            ans = messagebox.askyesno("Datamine Tool Not Set", "No datamine executable has been configured yet.\nWould you like to select one now?")
+            if ans:
+                self.on_select_datamine_exe()
+            return
+
+        exe_path = Path(self.datamine_exe)
+        if not self._datamine_confirm_skip:
+            dlg = tk.Toplevel(self)
+            dlg.title("Confirm Datamine Launch")
+            dlg.geometry("440x180")
+            dlg.transient(self)
+            dlg.grab_set()
+            dlg.resizable(False, False)
+            t = self.theme
+            dlg.configure(bg=t["bg_panel"])
+
+            confirmed = [False]
+            skip_var = tk.BooleanVar(master=dlg, value=False)
+
+            msg = f"Launch external datamine tool?\n\nProgram: {exe_path.name}\nPath: {exe_path}"
+            tk.Label(dlg, text=msg, bg=t["bg_panel"], fg=_legacy_best_contrast_fg(t["bg_panel"]), justify="left", wraplength=400).pack(padx=16, pady=(16, 8), fill="x")
+
+            cb = tk.Checkbutton(dlg, text="Don't ask again this session", variable=skip_var, bg=t["bg_panel"], fg=_legacy_best_contrast_fg(t["bg_panel"]), selectcolor=t["bg_dark"])
+            cb.pack(padx=16, pady=4, anchor="w")
+
+            btn_frame = tk.Frame(dlg, bg=t["bg_panel"])
+            btn_frame.pack(fill="x", padx=16, pady=(8, 12), side="bottom")
+
+            def _cancel(_e: Optional[tk.Event] = None) -> None:
+                _legacy_safe_grab_release(dlg)
+                if dlg.winfo_exists():
+                    dlg.destroy()
+
+            def _ok() -> None:
+                confirmed[0] = True
+                if skip_var.get():
+                    self._datamine_confirm_skip = True
+                _legacy_safe_grab_release(dlg)
+                if dlg.winfo_exists():
+                    dlg.destroy()
+
+            dlg.protocol("WM_DELETE_WINDOW", _cancel)
+            dlg.bind("<Escape>", _cancel)
+
+            btn_cancel = ttk.Button(btn_frame, text="Cancel", style="TButton", command=_cancel)
+            btn_cancel.pack(side="right", padx=4)
+            btn_ok = ttk.Button(btn_frame, text="Launch Tool", style="Pink.TButton", command=_ok)
+            btn_ok.pack(side="right", padx=4)
+            btn_cancel.focus_set()
+
+            self.wait_window(dlg)
+            if not confirmed[0]:
+                return
+
+        try:
+            cwd = str(exe_path.parent)
+            if exe_path.suffix.lower() == ".py":
+                cmd = [sys.executable, str(exe_path)]
+            else:
+                cmd = [str(exe_path)]
+            subprocess.Popen(cmd, cwd=cwd, shell=False)
+            self.logger.info("External Tools", f"Launched datamine tool: {exe_path}")
+            self.lbl_status.config(text=f"Launched datamine tool: {exe_path.name}")
+        except Exception as exc:
+            self.logger.exception("Failed to launch datamine tool:", exc)
+            messagebox.showerror("Datamine Launch Failed", f"Could not launch {exe_path.name}:\n{exc}")
+
+    def on_select_datamine_exe(self) -> None:
+        f = filedialog.askopenfilename(
+            title="Select Datamine Executable or Script",
+            filetypes=[
+                ("Executables & Scripts", "*.exe;*.py;*.bat;*.cmd"),
+                ("Applications", "*.exe"),
+                ("Python Scripts", "*.py"),
+                ("All Files", "*.*")
+            ]
+        )
+        if f:
+            self.datamine_exe = Path(f)
+            self._save_user_prefs(silent=True)
+            self.lbl_status.config(text=f"Datamine tool set to: {self.datamine_exe.name}")
+            self.logger.info("External Tools", f"Configured datamine executable: {self.datamine_exe}")
+
+    def on_open_datamine_folder(self) -> None:
+        if self.datamine_exe and Path(self.datamine_exe).exists():
+            subprocess.Popen(["explorer.exe", str(Path(self.datamine_exe).parent)])
+        else:
+            messagebox.showinfo("Datamine Folder", "No datamine executable is currently configured.")
+
+    def on_open_backups_folder(self) -> None:
+        bak_dir = self._get_backup_dir()
+        subprocess.Popen(["explorer.exe", str(bak_dir)])
+
+    def on_open_project_folder(self) -> None:
+        """Open the Project Root / Mod Translation directory in Windows Explorer."""
+        p = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        if not p or not Path(p).exists():
+            if getattr(self, "xuat_search_roots", None) and self.xuat_search_roots:
+                p = self.xuat_search_roots[0]
+        if p and Path(p).exists():
+            subprocess.Popen(["explorer.exe", str(p)])
+        else:
+            ans = messagebox.askyesno("Project Folder", "Project / Mod translation folder is not set. Configure it now?")
+            if ans:
+                self.on_open_paths_dialog()
+
+    def on_open_bepinex_folder(self) -> None:
+        """Backward-compatible alias for on_open_project_folder."""
+        self.on_open_project_folder()
+
+    def on_open_program_folder(self) -> None:
+        _legacy_script_dir = resolve_legacy_symbol("SCRIPT_DIR", _DEFAULT_SCRIPT_DIR)
+        subprocess.Popen(["explorer.exe", str(_legacy_script_dir)])
+
+    def on_open_xuat_text_folder(self) -> None:
+        """Open the Text translation directory in Windows Explorer (supports XUAT, MelonLoader, BepInEx)."""
+        p: Optional[Path] = None
+        proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        if proj:
+            proj_path = Path(proj)
+            candidates = [
+                proj_path / "Text",
+                proj_path if proj_path.name.lower() == "text" else None,
+                proj_path / "BepInEx" / "Translation" / "en" / "Text",
+                proj_path / "Translation" / "en" / "Text",
+                proj_path / "UserData" / "Text",
+            ]
+            for cand in candidates:
+                if cand and cand.is_dir():
+                    p = cand
+                    break
+        if not p and getattr(self, "xuat_search_roots", None):
+            for r in self.xuat_search_roots:
+                if r.is_dir():
+                    if r.name.lower() == "text":
+                        p = r
+                        break
+                    if (r / "Text").is_dir():
+                        p = r / "Text"
+                        break
+        if p and p.exists():
+            subprocess.Popen(["explorer.exe", str(p)])
+        else:
+            messagebox.showinfo("Text Translation Folder", "Text translation folder could not be found. Configure the Project / Mod Folder in 'Configure Paths & Backups...'.")
+
+    def on_open_redirected_resources_folder(self) -> None:
+        """Open the RedirectedResources directory in Windows Explorer (supports BepInEx, MelonLoader, custom)."""
+        proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        wf_cfg = getattr(self, "_story_workflow_config", None)
+        wf_root = wf_cfg.get("translation_root") if isinstance(wf_cfg, dict) else None
+        info = resolve_redirected_resources_dir(
+            configured_dest=getattr(self, "inject_destination_dir", None),
+            project_folder=proj,
+            story_workflow_translation_root=wf_root,
+            xuat_search_roots=getattr(self, "xuat_search_roots", ()),
+        )
+        p = info.path
+        if p and p.exists():
+            subprocess.Popen(["explorer.exe", str(p)])
+        else:
+            messagebox.showinfo("Redirected Resources Folder", "RedirectedResources folder could not be found. Configure the Project / Mod Folder in 'Configure Paths & Backups...' or set Inject Destination in Options -> Paths & Folders.")
+
+    def on_open_selected_search_folder(self) -> None:
+        """Open the currently selected search folder in Windows Explorer."""
+        if getattr(self, "selected_search_folder", None) and Path(self.selected_search_folder).is_dir():
+            subprocess.Popen(["explorer.exe", str(self.selected_search_folder)])
+        else:
+            messagebox.showinfo("Search Folder", "No search folder is currently set. Choose one using the [...] button in the search bar or drag & drop a folder.")
+
+    def on_open_paths_dialog(self) -> None:
+        """Dialog to configure Backup Folder, Project/Mod Folder, Datamine Tool, External Editors, Config, and Debug Log."""
+        _legacy_script_dir = resolve_legacy_symbol("SCRIPT_DIR", _DEFAULT_SCRIPT_DIR)
+        _legacy_config_path = resolve_legacy_symbol("CONFIG_PATH", _DEFAULT_CONFIG_PATH)
+        _legacy_debug_log_path = resolve_legacy_symbol("DEBUG_LOG_PATH", _DEFAULT_DEBUG_LOG_PATH)
+        _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        _legacy_safe_grab_release = resolve_legacy_callable("safe_grab_release", safe_grab_release)
+        t = self.theme
+        dlg = tk.Toplevel(self)
+        dlg.title("Configure Paths, Backups & Folders")
+        dlg.geometry("660x540")
+        dlg.minsize(600, 480)
+        dlg.transient(self)
+        dlg.grab_set()
+        dlg.configure(bg=t["bg_panel"])
+
+        fg_panel = _legacy_best_contrast_fg(t["bg_panel"])
+        fg_editor = _legacy_best_contrast_fg(t["bg_editor"])
+
+        # 1. Pack bottom button bar FIRST so it stays anchored and visible
+        btn_bar = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=12)
+        btn_bar.pack(side="bottom", fill="x")
+
+        # 2. Main content frame
+        content = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=12)
+        content.pack(side="top", fill="both", expand=True)
+
+        def make_row(parent, label_text: str, browse_cmd=None, open_cmd=None, browse_text="Browse..."):
+            r = tk.Frame(parent, bg=t["bg_panel"])
+            r.pack(fill="x", pady=4)
+            lbl = tk.Label(r, text=label_text, font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], width=24, anchor="w")
+            lbl.pack(side="left")
+            if browse_cmd:
+                btn_b = ttk.Button(r, text=browse_text, style="Small.TButton", command=browse_cmd)
+                btn_b.pack(side="right", padx=(4, 0))
+            if open_cmd:
+                btn_o = ttk.Button(r, text="Open", style="Small.TButton", command=open_cmd)
+                btn_o.pack(side="right", padx=(4, 0))
+            ent = tk.Entry(r, font=("Segoe UI", 9), bg=t["bg_editor"], fg=fg_editor, bd=1, relief="solid")
+            ent.pack(side="left", fill="x", expand=True, padx=4)
+            return r, ent
+
+        # 1. Backup Folder
+        def _browse_bak():
+            d = filedialog.askdirectory(title="Select Backup Folder")
+            if d:
+                ent_backup.delete(0, tk.END)
+                ent_backup.insert(0, d)
+                var_use_default_bak.set(False)
+
+        def _open_bak_folder():
+            b = ent_backup.get().strip() or str(_legacy_script_dir / "backups")
+            p = Path(b)
+            p.mkdir(parents=True, exist_ok=True)
+            subprocess.Popen(["explorer.exe", str(p)])
+
+        r1, ent_backup = make_row(content, "Backup Folder:", browse_cmd=_browse_bak, open_cmd=_open_bak_folder)
+        cur_bak = str(self.backup_folder) if self.backup_folder else str(_legacy_script_dir / "backups")
+        ent_backup.insert(0, cur_bak)
+        var_use_default_bak = tk.BooleanVar(master=dlg, value=(self.backup_folder is None))
+
+        cb_bak = tk.Checkbutton(
+            content,
+            text="Use default backups folder (SCRIPT_DIR/backups)",
+            variable=var_use_default_bak,
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            selectcolor=t["bg_dark"],
+            activebackground=t["bg_panel"],
+            activeforeground=fg_panel,
+        )
+        cb_bak.pack(anchor="w", padx=(170, 0), pady=(0, 6))
+
+        # 2. Project / Mod Root Folder (BepInEx, MelonLoader, XUAT, custom)
+        def _browse_project():
+            init_d = ent_project.get().strip() or self._get_project_display_path()
+            d = filedialog.askdirectory(initialdir=init_d, title="Select Project Root / Mod Folder (BepInEx, MelonLoader, etc.)")
+            if d:
+                ent_project.delete(0, tk.END)
+                ent_project.insert(0, d)
+
+        def _open_project_folder_ui():
+            b = ent_project.get().strip() or self._get_project_display_path()
+            if b and Path(b).exists():
+                subprocess.Popen(["explorer.exe", str(b)])
+            else:
+                messagebox.showinfo("Project Folder", "Folder does not exist.")
+
+        r2, ent_project = make_row(content, "Project / Mod Folder:", browse_cmd=_browse_project, open_cmd=_open_project_folder_ui)
+        cur_proj = str(self.project_folder) if getattr(self, "project_folder", None) else self._get_project_display_path()
+        ent_project.insert(0, cur_proj)
+
+        lbl_proj_hint = tk.Label(
+            content,
+            text="Root directory for translation/mod project (BepInEx, MelonLoader, XUAT, etc.)",
+            font=("Segoe UI", 8),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"]
+        )
+        lbl_proj_hint.pack(anchor="w", padx=(170, 0), pady=(0, 6))
+
+        # 3. Universal Datamine Tool
+        def _browse_datamine():
+            f = filedialog.askopenfilename(
+                title="Select Datamine Tool",
+                filetypes=[("Executables & Scripts", "*.exe;*.py;*.bat;*.cmd"), ("All Files", "*.*")]
+            )
+            if f:
+                ent_datamine.delete(0, tk.END)
+                ent_datamine.insert(0, f)
+
+        r3, ent_datamine = make_row(content, "Datamine Tool:", browse_cmd=_browse_datamine)
+        if self.datamine_exe:
+            ent_datamine.insert(0, str(self.datamine_exe))
+
+        # 4. Notepad++ Path
+        def _browse_npp():
+            f = filedialog.askopenfilename(
+                title="Select Notepad++ Executable",
+                filetypes=[("Executables", "*.exe"), ("All Files", "*.*")]
+            )
+            if f:
+                ent_npp.delete(0, tk.END)
+                ent_npp.insert(0, f)
+
+        r4, ent_npp = make_row(content, "Notepad++ Executable:", browse_cmd=_browse_npp)
+        if self.notepadpp_path:
+            ent_npp.insert(0, str(self.notepadpp_path))
+
+        # 5. External Text Editor
+        def _browse_editor():
+            f = filedialog.askopenfilename(
+                title="Select External Text Editor",
+                filetypes=[("Executables & Scripts", "*.exe;*.bat;*.cmd"), ("All Files", "*.*")]
+            )
+            if f:
+                ent_editor.delete(0, tk.END)
+                ent_editor.insert(0, f)
+
+        r5, ent_editor = make_row(content, "External Text Editor:", browse_cmd=_browse_editor)
+        if self.external_editor_path:
+            ent_editor.insert(0, str(self.external_editor_path))
+
+        # Separator & File references
+        ttk.Separator(content, orient="horizontal").pack(fill="x", pady=10)
+
+        # 6. Config File
+        r_cfg = tk.Frame(content, bg=t["bg_panel"])
+        r_cfg.pack(fill="x", pady=2)
+        tk.Label(r_cfg, text="Config File:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["fg_muted"], width=24, anchor="w").pack(side="left")
+        ttk.Button(r_cfg, text="Reveal", style="Small.TButton", command=lambda: subprocess.Popen(["explorer.exe", f"/select,{_legacy_config_path}"])).pack(side="right", padx=(4, 0))
+        tk.Label(r_cfg, text=str(_legacy_config_path), font=("Consolas", 8), bg=t["bg_panel"], fg=fg_panel, anchor="w").pack(side="left", fill="x", expand=True)
+
+        # 7. Debug Log
+        r_log = tk.Frame(content, bg=t["bg_panel"])
+        r_log.pack(fill="x", pady=2)
+        tk.Label(r_log, text="Debug Log:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["fg_muted"], width=24, anchor="w").pack(side="left")
+        ttk.Button(r_log, text="Open", style="Small.TButton", command=self._on_open_debug_log_file).pack(side="right", padx=(4, 0))
+        tk.Label(r_log, text=str(_legacy_debug_log_path), font=("Consolas", 8), bg=t["bg_panel"], fg=fg_panel, anchor="w").pack(side="left", fill="x", expand=True)
+
+        # Buttons at bottom
+        def _safe_close(_e: Optional[tk.Event] = None) -> None:
+            _legacy_safe_grab_release(dlg)
+            if dlg.winfo_exists():
+                dlg.destroy()
+
+        def _save_and_close():
+            if var_use_default_bak.get():
+                self.backup_folder = None
+            else:
+                b_val = ent_backup.get().strip()
+                self.backup_folder = Path(b_val) if b_val else None
+
+            proj_val = ent_project.get().strip()
+            if proj_val:
+                p = Path(proj_val)
+                self._set_project_folder(p)
+                if self.scope_var.get() == "project":
+                    self.folder_path_var.set(str(self.project_folder))
+            else:
+                self.project_folder = None
+                self.bepinex_project_folder = None
+                self.xuat_search_roots = []
+
+            dm_val = ent_datamine.get().strip()
+            self.datamine_exe = Path(dm_val) if dm_val else None
+
+            npp_val = ent_npp.get().strip()
+            self.notepadpp_path = Path(npp_val) if npp_val else None
+
+            ed_val = ent_editor.get().strip()
+            self.external_editor_path = Path(ed_val) if ed_val else None
+
+            self._save_user_prefs()
+            self.lbl_status.config(text="Updated paths and backup configuration.")
+            self.show_toast("Paths and backup settings saved successfully!")
+            _safe_close()
+            messagebox.showinfo(
+                "Settings Saved",
+                "Paths, backups, and preferences have been saved successfully.",
+                parent=self,
+            )
+
+        dlg.protocol("WM_DELETE_WINDOW", _safe_close)
+        dlg.bind("<Escape>", _safe_close)
+
+        ttk.Button(btn_bar, text="Cancel", style="TButton", command=_safe_close).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Save & Apply", style="Pink.TButton", command=_save_and_close).pack(side="right", padx=4)
+
+    # ------------------------------------------------------------------
+    # E. .unity3d file association
+    # ------------------------------------------------------------------
+
+    def on_register_unity3d_association(self) -> None:
+        """Register or verify .unity3d file association for current Windows user (#8)."""
+        if sys.platform != "win32":
+            messagebox.showinfo(
+                "Windows Only",
+                ".unity3d file association is available only on Windows.",
+            )
+            return
+        _legacy_script_dir = resolve_legacy_symbol("SCRIPT_DIR", _DEFAULT_SCRIPT_DIR)
+        bat_path = _legacy_script_dir / "misora.bat"
+        if not bat_path.exists():
+            messagebox.showerror("Association Error", f"Cannot find {bat_path}")
+            return
+
+        cmd_str = f'"{bat_path}" "%1"'
+        try:
+            already_registered = False
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d") as key:
+                    val, _ = winreg.QueryValueEx(key, "")
+                    if val == "Misora.Unity3dBundle":
+                        already_registered = True
+            except OSError:
+                pass
+
+            if already_registered:
+                ans = messagebox.askyesno(
+                    ".unity3d File Association",
+                    ".unity3d files are currently associated with Misora.\n\nDo you want to unregister (remove) this association?"
+                )
+                if ans:
+                    try:
+                        # Remove only Misora-owned ProgID keys. The shared .unity3d
+                        # extension key may contain other applications' OpenWithList.
+                        prog_id_keys = (
+                            r"Software\Classes\Misora.Unity3dBundle\shell\open\command",
+                            r"Software\Classes\Misora.Unity3dBundle\shell\open",
+                            r"Software\Classes\Misora.Unity3dBundle\shell",
+                            r"Software\Classes\Misora.Unity3dBundle",
+                        )
+                        for subkey in prog_id_keys:
+                            try:
+                                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, subkey)
+                            except FileNotFoundError:
+                                pass
+
+                        try:
+                            with winreg.OpenKey(
+                                winreg.HKEY_CURRENT_USER,
+                                r"Software\Classes\.unity3d",
+                                0,
+                                winreg.KEY_SET_VALUE,
+                            ) as extension_key:
+                                try:
+                                    extension_value, _ = winreg.QueryValueEx(extension_key, "")
+                                except FileNotFoundError:
+                                    extension_value = None
+                                if extension_value == "Misora.Unity3dBundle":
+                                    winreg.DeleteValue(extension_key, "")
+                        except FileNotFoundError:
+                            pass
+
+                        self.show_toast("✓ Removed .unity3d file association")
+                        messagebox.showinfo("Success", ".unity3d association removed successfully.")
+                    except Exception as exc:
+                        self.logger.exception("Failed to remove .unity3d association:", exc)
+                        messagebox.showerror("Error", f"Failed to remove association:\n{exc}")
+                return
+
+            ans = messagebox.askyesno(
+                "Register .unity3d File Association",
+                f"Associate .unity3d story files with Misora for the current user?\n\nTarget launcher:\n{bat_path}\n\nThis does not require Administrator privileges."
+            )
+            if not ans:
+                return
+
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\.unity3d") as k1:
+                winreg.SetValueEx(k1, "", 0, winreg.REG_SZ, "Misora.Unity3dBundle")
+
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle") as k2:
+                winreg.SetValueEx(k2, "", 0, winreg.REG_SZ, "Unity3D Story Bundle (Misora)")
+
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\Misora.Unity3dBundle\shell\open\command") as k3:
+                winreg.SetValueEx(k3, "", 0, winreg.REG_SZ, cmd_str)
+
+            try:
+                ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, 0, 0)
+            except Exception:
+                pass
+
+            self.logger.info("Config", "Registered .unity3d file association for HKCU")
+            self.show_toast("✓ Registered .unity3d file association")
+            messagebox.showinfo("Success", ".unity3d story bundles are now associated with Misora!")
+        except Exception as exc:
+            self.logger.exception("Failed to register .unity3d association:", exc)
+            messagebox.showerror("Registration Failed", f"Could not write registry keys:\n{exc}")

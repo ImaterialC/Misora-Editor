@@ -1,0 +1,418 @@
+    # -------------------------------------------------------------------------
+    # Menu Bar (Includes NGUI Glossary Top-Level Menu #6 & Debug Menu #14)
+    # -------------------------------------------------------------------------
+
+    # -------------------------------------------------------------------------
+    # Search & Replace Bar (Collapsible Notepad++ Style)
+    # -------------------------------------------------------------------------
+
+
+
+    # -------------------------------------------------------------------------
+    # Main Workspace (#4 Distinct Nav Buttons, #5/#6 Clean Header, #7 Inline Ribbon)
+    # -------------------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # Debug File Logging & Diagnostics (#14)
+    # -------------------------------------------------------------------------
+    def _on_debug_settings_changed(self) -> None:
+        cats = {cat: (True if cat == ALWAYS_ON_CATEGORY else bool(var.get())) for cat, var in self.var_log_categories.items()}
+        self.logger.configure(
+            level_name=self.var_log_level.get(),
+            log_to_file=bool(self.var_log_to_file.get()),
+            categories=cats,
+        )
+        self._save_user_prefs(silent=True)
+        self.logger.info(
+            "UI / Theme / Config",
+            f"Debug settings updated (level={self.var_log_level.get()}, log_to_file={self.var_log_to_file.get()})",
+        )
+
+
+    def _on_clear_debug_log_file(self) -> None:
+        if self.logger.clear_log_file():
+            self.logger.info("UI / Theme / Config", f"Cleared debug log file: {DEBUG_LOG_PATH}")
+            self.show_toast("✓ Cleared debug log file")
+
+    # -------------------------------------------------------------------------
+    # Speaker Cyclic Jump & Focus-Safe Autocomplete (U-3, U-4)
+    # -------------------------------------------------------------------------
+    def _get_monitor_work_area(self, x: int, y: int) -> Tuple[int, int, int, int]:
+        """Return (work_left, work_top, work_right, work_bottom) for the monitor containing (x, y) (MAP-044)."""
+        try:
+            return _get_work_area(int(x), int(y), fallback_widget=self)
+        except Exception:
+            try:
+                sw = int(self.winfo_screenwidth() or 1920)
+                sh = int(self.winfo_screenheight() or 1080)
+            except Exception:
+                sw, sh = 1920, 1080
+            return (0, 0, sw, sh)
+
+    def _assign_speaker_to_current_box(self, new_speaker: str) -> None:
+        if getattr(self, "is_box0_active", False):
+            return
+        self.speaker_var.set(new_speaker)
+        self._commit_speaker_edit(source="menu")
+
+    def _append_speaker_attribute(self, attr_suffix: str) -> None:
+        cur = self.speaker_var.get().strip()
+        new_val = f"{cur}{attr_suffix}" if cur else attr_suffix
+        self.speaker_var.set(new_val)
+        self._on_speaker_edited()
+        self.show_toast(f"Updated speaker: {new_val}")
+
+    def _prompt_append_speaker_attribute(self) -> None:
+        """Modal prompt to append a custom attribute/variant to current speaker."""
+        t = self.theme
+        dlg = tk.Toplevel(self)
+        dlg.title("Append Speaker Attribute")
+        dlg.geometry("380x150")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.grab_set()
+        dlg.configure(bg=t["bg_panel"])
+        apply_window_icon(dlg)
+
+        tk.Label(dlg, text="Enter Attribute (e.g. （サマー） or (Summer)):", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=best_contrast_fg(t["bg_panel"])).pack(padx=14, pady=(14, 6), anchor="w")
+        var_attr = tk.StringVar(master=dlg, value="（サマー）")
+        ent = tk.Entry(dlg, textvariable=var_attr, font=("Segoe UI", 10), bg=t["bg_editor"], fg=best_contrast_fg(t["bg_editor"]))
+        ent.pack(fill="x", padx=14, pady=4)
+        ent.focus_set()
+        ent.select_range(0, tk.END)
+
+        btn_row = tk.Frame(dlg, bg=t["bg_panel"])
+        btn_row.pack(fill="x", padx=14, pady=10)
+
+        def _safe_close(_e: Optional[tk.Event] = None):
+            safe_grab_release(dlg)
+            dlg.destroy()
+
+        def _commit():
+            val = var_attr.get().strip()
+            if val:
+                self._append_speaker_attribute(val)
+            _safe_close()
+
+        dlg.protocol("WM_DELETE_WINDOW", _safe_close)
+        dlg.bind("<Escape>", _safe_close)
+        ent.bind("<Return>", lambda e: _commit())
+        ttk.Button(btn_row, text="Append", style="Pink.TButton", command=_commit).pack(side="right", padx=(4, 0))
+        ttk.Button(btn_row, text="Cancel", style="TButton", command=_safe_close).pack(side="right")
+
+    # -------------------------------------------------------------------------
+    # Line Numbers Gutter & Column Ruler Synchronization (#12)
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _is_widget_packed(w: tk.Widget) -> bool:
+        try:
+            return bool(w.pack_info())
+        except Exception:
+            return False
+
+    def _on_toggle_edit_ribbon(self) -> None:
+        """Toggle Row 3 (Edit Ribbon) via View > Toggle Edit Ribbon without altering PanelsMixin callables."""
+        sync_edit_ribbon_visibility(self, save_prefs=True)
+
+    def _on_toggle_line_numbers(self) -> None:
+        """Toggle line number gutter visibility with safe layout anchoring."""
+        visible = bool(self.var_show_line_numbers.get())
+        self.show_line_numbers = visible
+
+        # Clean View gutter
+        if hasattr(self, "gutter_clean"):
+            if visible:
+                if hasattr(self, "txt_dialogue") and not self._is_widget_packed(self.gutter_clean):
+                    try:
+                        self.gutter_clean.pack(before=self.txt_dialogue, side="left", fill="y", padx=(0, 2))
+                    except Exception:
+                        self.gutter_clean.pack(side="left", fill="y", padx=(0, 2))
+                self._update_gutter_clean()
+            else:
+                if self._is_widget_packed(self.gutter_clean):
+                    self.gutter_clean.pack_forget()
+
+        # Continuous View card gutters
+        if hasattr(self, "_card_widgets"):
+            for idx, cdata in self._card_widgets.items():
+                gutter = cdata.get("gutter")
+                txt = cdata.get("txt")
+                if gutter and txt:
+                    if visible:
+                        if not self._is_widget_packed(gutter):
+                            try:
+                                gutter.pack(before=txt, side="left", fill="y", padx=(0, 2))
+                            except Exception:
+                                gutter.pack(side="left", fill="y", padx=(0, 2))
+                    else:
+                        if self._is_widget_packed(gutter):
+                            gutter.pack_forget()
+
+        # Plain text fallback gutter
+        if hasattr(self, "gutter_cont") and hasattr(self, "txt_continuous"):
+            if visible and self._is_widget_packed(self.txt_continuous) and not self._is_widget_packed(self.gutter_cont):
+                try:
+                    self.gutter_cont.pack(before=self.txt_continuous, side="left", fill="y", padx=(0, 2))
+                except Exception:
+                    self.gutter_cont.pack(side="left", fill="y", padx=(0, 2))
+            elif not visible and self._is_widget_packed(self.gutter_cont):
+                self.gutter_cont.pack_forget()
+
+        if hasattr(self, "cont_canvas"):
+            self.cont_canvas.configure(scrollregion=self.cont_canvas.bbox("all"))
+        if hasattr(self, "gd_inner"):
+            self.gd_inner.update_idletasks()
+            self._sync_gd_scroll_bounds()
+        self._redraw_pixel_rulers()
+        self._schedule_pixel_ruler_redraw()
+        sync_select_box_placement(self)
+        self.show_toast(f"Line numbers {'enabled' if visible else 'hidden'}")
+        self._save_user_prefs(silent=True)
+
+    def _on_toggle_column_ruler(self) -> None:
+        """Toggle column ruler visibility with safe layout anchoring."""
+        visible = bool(self.var_show_column_ruler.get())
+        self.show_column_ruler = visible
+        if hasattr(self, "ruler_clean"):
+            if visible:
+                if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.ruler_clean):
+                    try:
+                        self.ruler_clean.pack(before=self.clean_editor_row, side="top", fill="x", pady=(0, 2))
+                    except Exception:
+                        self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
+            else:
+                if self._is_widget_packed(self.ruler_clean):
+                    self.ruler_clean.pack_forget()
+        if hasattr(self, "ruler_cont"):
+            if visible:
+                if hasattr(self, "cont_editor_row") and not self._is_widget_packed(self.ruler_cont):
+                    try:
+                        self.ruler_cont.pack(before=self.cont_editor_row, side="top", fill="x", padx=8, pady=(2, 2))
+                    except Exception:
+                        self.ruler_cont.pack(side="top", fill="x", padx=8, pady=(2, 2))
+            else:
+                if self._is_widget_packed(self.ruler_cont):
+                    self.ruler_cont.pack_forget()
+        if hasattr(self, "gd_inner"):
+            self.gd_inner.update_idletasks()
+            self._sync_gd_scroll_bounds()
+        if visible:
+            self._redraw_pixel_rulers()
+            self._schedule_pixel_ruler_redraw()
+        sync_select_box_placement(self)
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and hasattr(dual, "_sync_source_ruler_alignment"):
+            dual._sync_source_ruler_alignment()
+        self.show_toast(f"Column ruler {'enabled' if visible else 'hidden'}")
+        self._save_user_prefs(silent=True)
+
+    def _update_gutter_clean(self) -> None:
+        """Update line numbers in clean dialogue view gutter."""
+        if not hasattr(self, "gutter_clean"):
+            return
+        try:
+            total_lines = int(self.txt_dialogue.index("end-1c").split(".")[0])
+            numbers = "\n".join(f"{i:>2} " for i in range(1, max(1, total_lines) + 1))
+            self.gutter_clean.config(state="normal")
+            self.gutter_clean.delete("1.0", tk.END)
+            self.gutter_clean.insert("1.0", numbers)
+            self._apply_gutter_overflow_tag(self.gutter_clean)
+            self.gutter_clean.config(state="disabled")
+        except Exception:
+            pass
+
+
+
+    def _highlight_secret_whitespace(self, text_widget: tk.Text) -> None:
+        """Clear any residual whitespace highlighting to prevent visual artifacts."""
+        try:
+            text_widget.tag_remove("secret_whitespace", "1.0", tk.END)
+        except Exception:
+            pass
+
+    # -------------------------------------------------------------------------
+    # NGUI Attributes Ribbon Actions & Compiled Preview Compiler
+    # -------------------------------------------------------------------------
+    def _shortcut_wrap(self, open_tag: str, close_tag: str) -> str:
+        self.apply_ngui_wrapper(open_tag, close_tag)
+        return "break"
+
+    def _shortcut_undo(self) -> str:
+        self.on_undo()
+        return "break"
+
+    def _shortcut_redo(self) -> str:
+        self.on_redo()
+        return "break"
+
+    def apply_ngui_wrapper(self, open_tag: str, close_tag: str, default_inner: str = "") -> None:
+        """Ensure Raw Edit mode is active, then wrap selection or insert NGUI tags at caret."""
+        if not getattr(self, "is_box0_active", False) and self.current_doc and self.is_box_locked(self.current_box_idx):
+            self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
+            return
+
+        if self.var_preview_compiled.get():
+            self.var_preview_compiled.set(False)
+            self._update_views()
+        if self.var_continuous_view.get() and self.current_doc:
+            self.var_continuous_view.set(False)
+            self._on_toggle_continuous_view()
+        if self.var_continuous_view.get() and self.current_doc:
+            self.var_continuous_view.set(False)
+            self._on_toggle_continuous_view()
+        cur_target = self._get_active_text_widget()
+        if cur_target not in getattr(self, "_qe_seg_widgets", ()):
+            self._flush_quick_edit_session()
+        self._insert_text_wrapper(open_tag, close_tag, default_inner=default_inner)
+        target = self._get_active_text_widget()
+        if target:
+            self._commit_widget_edit(target)
+
+    def _hide_dialogue_preview_and_restore_editor(self) -> None:
+        """Hide Dialogue Preview canvas and restore ruler_clean above clean_editor_row in exact pack order."""
+        if hasattr(self, "dialogue_preview_canvas") and self._is_widget_packed(self.dialogue_preview_canvas):
+            self.dialogue_preview_canvas.pack_forget()
+        if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
+            if self.show_column_ruler and hasattr(self, "ruler_clean"):
+                if self._is_widget_packed(self.ruler_clean):
+                    self.ruler_clean.pack_forget()
+                self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
+            self.clean_editor_row.pack(fill="both", expand=True)
+
+    def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
+        """Render clean-room Pillow Priconne-style dialogue frame on single Canvas + embedded read-only Text."""
+        if not hasattr(self, "dialogue_preview_canvas") or not self.dialogue_preview_canvas.winfo_exists():
+            return
+
+        canvas = self.dialogue_preview_canvas
+        txt_w = self.txt_dialogue_preview
+        t = self.theme
+        d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
+        d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
+
+        canvas.configure(bg=t["bg_panel"])
+        canvas.delete("preview_frame")
+        canvas.delete("preview_nameplate")
+        if hasattr(self, "_dialogue_preview_images"):
+            self._dialogue_preview_images.clear()
+        else:
+            self._dialogue_preview_images = []
+
+        metrics = self._measure_dialogue_metrics(raw_text)
+        f = self._get_dialogue_measure_font()
+        safe_w = metrics["safe_w"]
+        line_h = max(16, int(f.metrics("linespace") or 18) + 4)
+        safe_h = line_h * 3
+
+        pad_x = 18
+        pad_y = 12
+        arrow_safe_zone = 28
+        frame_x = 12
+        frame_y = 26
+        frame_w = safe_w + pad_x * 2 + arrow_safe_zone
+        frame_h = safe_h + pad_y * 2
+
+        cream_bg = "#F8F6F0"
+        outer_gold = "#C8A86B"
+        inner_rim = "#FFFFFF"
+        plate_bg = "#C24270"
+        plate_fg = best_contrast_fg(plate_bg, "#FFFFFF", "#1A1A1A")
+        text_fg = best_contrast_fg(cream_bg, "#333333", "#1A1A1A")
+        arrow_fg = "#FF6B9E"
+
+        # Clean-room Pillow rounded capsule (zero AtlasAdv sprites; NO-02)
+        cap_img = get_dialogue_capsule_image(
+            frame_w, frame_h,
+            fill_hex=cream_bg, border_hex=outer_gold, inner_rim_hex=inner_rim,
+            radius=16, master=canvas,
+        )
+        if cap_img is not None:
+            self._dialogue_preview_images.append(cap_img)
+            canvas.create_image(frame_x, frame_y, image=cap_img, anchor="nw", tags=("preview_frame", "preview_capsule"))
+        else:
+            canvas.create_rectangle(
+                frame_x, frame_y, frame_x + frame_w, frame_y + frame_h,
+                fill=cream_bg, outline=outer_gold, width=2, tags=("preview_frame", "preview_capsule"),
+            )
+
+        # Subtle safe-area bottom guide inside capsule (ensures >=3 preview_frame items even for narration)
+        canvas.create_line(
+            frame_x + pad_x, frame_y + frame_h - 4,
+            frame_x + frame_w - pad_x, frame_y + frame_h - 4,
+            fill="#EAE4D7", width=1, tags="preview_frame",
+        )
+
+        # Name plate ONLY when speaker is non-empty (narration has NO nameplate)
+        sp_clean = (speaker or "").strip()
+        if sp_clean:
+            plate_w = max(96, int(f.measure(sp_clean)) + 28)
+            plate_h = 24
+            plate_x1 = frame_x + 16
+            plate_y1 = frame_y - 14
+            plate_img = get_dialogue_nameplate_image(
+                plate_w, plate_h, fill_hex=plate_bg, border_hex=outer_gold, radius=10, master=canvas,
+            )
+            if plate_img is not None:
+                self._dialogue_preview_images.append(plate_img)
+                canvas.create_image(
+                    plate_x1, plate_y1, image=plate_img, anchor="nw",
+                    tags=("preview_frame", "preview_nameplate"),
+                )
+            else:
+                canvas.create_rectangle(
+                    plate_x1, plate_y1, plate_x1 + plate_w, plate_y1 + plate_h,
+                    fill=plate_bg, outline=outer_gold, width=1,
+                    tags=("preview_frame", "preview_nameplate"),
+                )
+            canvas.create_text(
+                plate_x1 + plate_w // 2, plate_y1 + plate_h // 2,
+                text=sp_clean, fill=plate_fg, font=(d_fam, max(8, d_sz - 1), "bold"),
+                tags=("preview_frame", "preview_nameplate"),
+            )
+
+        # Anti-aliased pink downward triangle with white outline at bottom-right safe corner
+        tri_img = get_dialogue_triangle_image(size=16, fill_hex=arrow_fg, outline_hex="#FFFFFF", master=canvas)
+        if tri_img is not None:
+            self._dialogue_preview_images.append(tri_img)
+            canvas.create_image(
+                frame_x + frame_w - 18, frame_y + frame_h - 14,
+                image=tri_img, anchor="center", tags=("preview_frame", "preview_arrow"),
+            )
+        else:
+            canvas.create_text(
+                frame_x + frame_w - 16, frame_y + frame_h - 12,
+                text="▼", fill=arrow_fg, font=(d_fam, max(8, d_sz - 2), "bold"),
+                tags=("preview_frame", "preview_arrow"),
+            )
+
+        # Keep embedded Text strictly inside inner safe zone so it never overlaps ▼ or right/bottom gold border (U-19)
+        max_px = max(safe_w, max((ln["pixel_width"] for ln in metrics["lines"]), default=0))
+        line_cnt = max(3, metrics["line_count"])
+        max_inner_w = max(40, frame_w - pad_x - arrow_safe_zone - 6)
+        win_w = min(max_px + 24, max_inner_w)
+        max_inner_h = max(24, frame_h - pad_y * 2 - 2)
+        txt_x = frame_x + pad_x
+        txt_y = frame_y + pad_y
+
+        txt_w.config(state="normal")
+        txt_w.configure(
+            wrap="none",
+            height=min(line_cnt, max(3, max_inner_h // max(1, line_h))),
+            font=self._get_dialogue_font_tuple(d_sz),
+            bg=cream_bg,
+            fg=text_fg,
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["misora_pink"],
+        )
+        txt_w.delete("1.0", tk.END)
+        self._configure_editor_rich_tags(txt_w, d_fam, d_sz)
+        self._insert_compiled_ngui_text(txt_w, "1.0", raw_text)
+        txt_w.config(state="disabled")
+
+        canvas.coords(self._dialogue_preview_win, txt_x, txt_y)
+        canvas.itemconfigure(self._dialogue_preview_win, width=win_w, height=max_inner_h)
+        canvas.tag_raise(self._dialogue_preview_win)
+
+        total_w = frame_x + frame_w + 16
+        total_h = frame_y + frame_h + 16
+        canvas.configure(width=total_w, height=total_h, scrollregion=(0, 0, total_w, total_h))
+

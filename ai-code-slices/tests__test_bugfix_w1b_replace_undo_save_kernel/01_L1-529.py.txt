@@ -1,0 +1,529 @@
+"""Headless behavior regressions for BUGFIX-W1B (Replace / Undo / Save kernels).
+
+These tests deliberately use MisoraApp.__new__ and lightweight stubs. They never
+instantiate a Tk root or toplevel widget, so the suite is runnable on a display-less host.
+"""
+from __future__ import annotations
+
+import queue
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import misora
+from core.story_ast import BoxSnapshot, Record, StoryDocument
+from core.inject_workflow import (
+    OpenDocDescriptor,
+    build_inject_plan,
+    resolve_default_inject_scope,
+    resolve_redirected_resources_dir,
+    validate_inject_destination_dir,
+)
+from core.undo_journal import BoxEditDelta, MasterUndoJournal
+from core import bundle_import
+from core.bundle_import import build_parse_result_from_document
+from core.bundle_io import NoTextAssetBundleError
+from core.monobehaviour_io import MonoBehaviourNotFoundError
+
+
+V2_TWO_SEGMENTS = (
+    "#!priconne-story v2\n\n"
+    "print\nPecorine\nAlpha Beta\nOther\n\n"
+    "print\nPecorine\nBeta Gamma\nOther\n"
+)
+V2_PASTE_BOXES = V2_TWO_SEGMENTS + "\nprint\nKokkoro\nOriginal two\nOther\n"
+
+
+class _Value:
+    def __init__(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+    def set(self, value):
+        self.value = value
+
+
+class _Text:
+    def __init__(self, value=""):
+        self.value = value
+
+    def get(self, *_args):
+        return self.value
+
+    def winfo_exists(self):
+        return True
+
+
+class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
+    """Seven behavior-focused regressions; no real Tk root or Toplevel."""
+
+    def _make_app(self, root: Path, *, query="old", replacement="new", scope="project"):
+        app = misora.MisoraApp.__new__(misora.MisoraApp)
+        app.current_file_path = None
+        app.current_doc = None
+        app.current_box_idx = 0
+        app.is_box0_active = False
+        app.is_bundle_file = False
+        app.is_dirty = False
+        app._plain_text_content = ""
+        app.open_documents = {}
+        app.project_folder = None
+        app.bepinex_project_folder = None
+        app.xuat_search_roots = []
+        app.search_var = _Value(query)
+        app.replace_var = _Value(replacement)
+        app.scope_var = _Value(scope)
+        app.folder_path_var = _Value("")
+        app.var_case = _Value(False)
+        app.var_regex = _Value(False)
+        app.var_ignore_ws = _Value(False)
+        app.var_inc_text = _Value(True)
+        app.var_inc_bundles = _Value(False)
+        app.var_preview_compiled = _Value(False)
+        app.var_continuous_view = _Value(False)
+        app.var_sync_xuat = _Value(False)
+        app._modified_boxes = set()
+        app._modified_box_uids = set()
+        app._locked_box_uids = set()
+        app._original_jp_by_uid = {}
+        app.undo_journal = MasterUndoJournal()
+        app._saved_state_checkpoints = {}
+        app.sync_manager = None
+        app.search_engine = None
+        app.logger = Mock()
+        app.lbl_status = Mock()
+        app.set_status = Mock()
+        app.show_toast = Mock()
+        app._flush_quick_edit_session = Mock()
+        app._save_active_document_state = Mock()
+        app._get_backup_dir = Mock(return_value=root / "backups")
+        app._dirty_state_changed = Mock()
+        app._update_views = Mock()
+        app._sync_clean_view_to_current_box = Mock()
+        app._sync_edit_menu_states = Mock()
+        app._evaluate_checkpoints_for_op = Mock()
+        app._commit_widget_edit = Mock()
+        app._confirm_closed_files_for_op = Mock(return_value=True)
+        app._mark_document_dirty = Mock()
+        app._get_active_text_widget = Mock(return_value=None)
+        app.is_box_locked = Mock(return_value=False)
+        app._record_saved_checkpoint = Mock()
+        app._prune_document_caches = Mock()
+        app._resync_box_indices_from_uids = Mock()
+        app._snapshot_and_remap_doc_metadata = Mock(
+            side_effect=lambda old_doc, _entry, new_doc, **_kwargs: (
+                True,
+                set(),
+                {misora._get_box_uid(b): b.clean_text for b in new_doc.boxes if misora._get_box_uid(b) is not None},
+                set(),
+                "",
+            )
+        )
+        return app
+
+    def _replace_all_dialogs(self):
+        return (
+            patch.object(misora.messagebox, "askyesno", return_value=True),
+            patch.object(misora.messagebox, "showinfo"),
+            patch.object(misora.messagebox, "showerror"),
+        )
+
+    def test_bundle_paste_targets_zero_preserves_locks_segments_and_single_history_step(self):
+        from core.script_codec import DialogueBlock, ParseResult
+        with tempfile.TemporaryDirectory() as td:
+            app = self._make_app(Path(td))
+            app.current_file_path = Path(td) / "story.txt"
+            app.current_doc = StoryDocument.from_v2_text(V2_PASTE_BOXES)
+            app.current_box_idx = 1
+            app.undo_journal.set_active_file(str(app.current_file_path))
+            app.is_box_locked = lambda idx: idx == 1
+            app._is_glossary_armed = Mock(return_value=True)
+            app._ensure_delta_target_active = Mock(return_value=True)
+            app._should_sync_clean_view_after_history = Mock(return_value=False)
+            app._after_undo_redo_jump = Mock(return_value="")
+            app._original_jp_by_uid = {misora._get_box_uid(b): b.clean_text for b in app.current_doc.boxes}
+            originals = dict(app._original_jp_by_uid)
+            before = app.current_doc.to_v2_text()
+            incoming = ParseResult(blocks=[
+                DialogueBlock("Pecorine", "FirstSecond", seg_texts=("First", "Second")),
+                DialogueBlock("Other", "Locked"),
+                DialogueBlock("Extra", "Excess"),
+            ], format="unity3d")
+            with patch.object(app, "_has_active_glossary_session", side_effect=AssertionError("unexpected prompt")):
+                self.assertTrue(app._show_paste_preview_and_apply(
+                    parsed_result=incoming, start_box_index=0, _force_ordinary=True, confirm=False))
+            self.assertEqual([s.text for s in app.current_doc.boxes[0].segs], ["First", "Second"])
+            self.assertEqual(app.current_doc.boxes[1].clean_text, "Original two")
+            self.assertEqual(app._original_jp_by_uid, originals)
+            after = app.current_doc.to_v2_text()
+            self.assertEqual(app.undo_journal.undo_depth, 1)
+            app.on_undo()
+            self.assertEqual(app.current_doc.to_v2_text(), before)
+            app.on_redo()
+            self.assertEqual(app.current_doc.to_v2_text(), after)
+            self.assertEqual(app._original_jp_by_uid, originals)
+
+    def test_bundle_paste_short_source_flattening_and_placeholder_guard(self):
+        from core.script_codec import DialogueBlock, ParseResult
+        with tempfile.TemporaryDirectory() as td:
+            for wrap, segments in ((False, ("one", "two", "three")), (True, ("one", "two"))):
+                with self.subTest(wrap=wrap):
+                    app = self._make_app(Path(td))
+                    app.current_file_path = Path(td) / "story.txt"
+                    app.current_doc = StoryDocument.from_v2_text(V2_PASTE_BOXES)
+                    app.undo_journal.set_active_file(str(app.current_file_path))
+                    app._is_glossary_armed = Mock(return_value=True)
+                    app._get_word_wrap_params = Mock(return_value=(lambda s: len(s), 100))
+                    app._measure_dialogue_metrics = Mock(return_value={"has_line_overflow": False})
+                    untouched = app.current_doc.boxes[1].clean_text
+                    incoming = ParseResult(blocks=[DialogueBlock("Pecorine", "onetwo", seg_texts=segments)], format="unity3d")
+                    with patch.object(misora, "wrap_text", return_value=SimpleNamespace(wrapped_text="onetwo")):
+                        self.assertTrue(app._show_paste_preview_and_apply(
+                            parsed_result=incoming, start_box_index=0, _force_ordinary=True,
+                            auto_word_wrap=wrap, confirm=False))
+                    self.assertEqual(app.current_doc.boxes[0].clean_text, "onetwo")
+                    self.assertNotEqual([s.text for s in app.current_doc.boxes[0].segs], ["one", "two"])
+                    self.assertEqual(app.current_doc.boxes[1].clean_text, untouched)
+            for field in ("body", "speaker", "segment"):
+                with self.subTest(field=field):
+                    app = self._make_app(Path(td))
+                    app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+                    app._is_glossary_armed = Mock(return_value=True)
+                    block = DialogueBlock("[[G_F_0001]]" if field == "speaker" else "A",
+                                          "[[G_F_0001]]" if field == "body" else "safe",
+                                          seg_texts=("[[G_F_0001]]", "safe") if field == "segment" else None)
+                    before = app.current_doc.to_v2_text()
+                    with patch.object(misora.messagebox, "showerror") as error:
+                        self.assertFalse(app._show_paste_preview_and_apply(
+                            parsed_result=ParseResult(blocks=[block]), start_box_index=0,
+                            _force_ordinary=True, confirm=False))
+                    error.assert_called_once()
+                    self.assertEqual(app.current_doc.to_v2_text(), before)
+
+    def test_import_rejects_cross_kind_before_apply(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "bundle.unity3d"
+            path.write_bytes(b"x")
+            app = self._make_app(Path(td))
+            app.current_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            app._show_paste_preview_and_apply = Mock()
+            for active, incoming in (("story", "lipsync_others"), ("story", "movie_subtitle"),
+                                     ("lipsync_others", "story"), ("movie_subtitle", "story")):
+                with self.subTest(active=active, incoming=incoming), \
+                     patch.object(app, "_is_lipsync_doc", return_value=active == "lipsync_others"), \
+                     patch.object(bundle_import, "extract_bundle_import_payload",
+                                  return_value=SimpleNamespace(bundle_kind=incoming)), \
+                     patch.object(misora, "extract_bundle_import_payload",
+                                  return_value=SimpleNamespace(bundle_kind=incoming)), \
+                     patch.object(misora.messagebox, "showerror") as error:
+                    app.subtitle_session = object() if active == "movie_subtitle" else None
+                    self.assertFalse(app.on_import_from_unity3d(path, confirm=False))
+                    self.assertEqual(error.call_args.args[0], "Bundle Type Mismatch")
+                    app._show_paste_preview_and_apply.assert_not_called()
+
+    def test_bundle_import_projection_preserves_literal_headers_and_segments(self):
+        doc = SimpleNamespace(
+            supports_speaker_edit=True, has_metadata=lambda: False,
+            boxes=[SimpleNamespace(speaker="#Lead", kind="dialogue", clean_text="  @@hello\nbody",
+                                   segs=[SimpleNamespace(text="  @@hello"), SimpleNamespace(text="body")]),
+                   SimpleNamespace(speaker="!Title", kind="dialogue", clean_text="Title", segs=[])],
+        )
+        parsed = build_parse_result_from_document(doc)
+        self.assertEqual([b.speaker for b in parsed.blocks], ["#Lead", "!Title"])
+        self.assertEqual(parsed.blocks[0].text, "  @@hello\nbody")
+        self.assertEqual(parsed.blocks[0].seg_texts, ("  @@hello", "body"))
+        no_speaker = SimpleNamespace(supports_speaker_edit=False, boxes=[doc.boxes[0]], has_metadata=lambda: False)
+        self.assertIsNone(build_parse_result_from_document(no_speaker).blocks[0].seg_texts)
+
+    def test_bundle_import_disposes_env_for_each_kind_on_success_and_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "bundle.unity3d"; path.write_bytes(b"x")
+            doc = SimpleNamespace(boxes=[], supports_speaker_edit=True, has_metadata=lambda: False)
+            class Loaded:
+                asset_name = "movie"
+                doc = SimpleNamespace(rows=[])
+                def __enter__(self): return self
+                def __exit__(self, *_args): return False
+            for fail in (False, True):
+                for kind in ("story", "lipsync_others"):
+                    env = object()
+                    loader = Mock(return_value=(doc, env, None, "asset", None) if kind == "lipsync_others"
+                                                else (doc, env, None, "asset"))
+                    story = Mock(side_effect=NoTextAssetBundleError("no story")) if kind == "lipsync_others" else loader
+                    lip = loader if kind == "lipsync_others" else Mock(side_effect=AssertionError("unexpected"))
+                    with patch.object(bundle_import, "load_bundle_story", story), \
+                         patch.object(bundle_import, "load_bundle_lipsync_with_fingerprint", lip), \
+                         patch.object(bundle_import, "dispose_unity_env") as dispose, \
+                         patch.object(bundle_import, "build_parse_result_from_document", side_effect=RuntimeError("bad") if fail else None):
+                        if not fail:
+                            bundle_import.build_parse_result_from_document.side_effect = lambda *_a, **_k: bundle_import.ParseResult([], bundle_import.MetadataBlock(), False, "unity3d", [])
+                        if fail:
+                            with self.assertRaises(RuntimeError): bundle_import.extract_bundle_import_payload(path)
+                        else:
+                            bundle_import.extract_bundle_import_payload(path)
+                        dispose.assert_called_once_with(env)
+            for fail in (False, True):
+                with patch.object(bundle_import, "load_bundle_story", side_effect=NoTextAssetBundleError("no story")), \
+                     patch.object(bundle_import, "load_bundle_lipsync_with_fingerprint", side_effect=MonoBehaviourNotFoundError("no lip")), \
+                     patch.object(bundle_import, "opened_subtitle", return_value=Loaded()):
+                    if fail:
+                        with patch.object(bundle_import, "opened_subtitle", side_effect=RuntimeError("bad")), self.assertRaises(RuntimeError):
+                            bundle_import.extract_bundle_import_payload(path)
+                    else:
+                        self.assertEqual(bundle_import.extract_bundle_import_payload(path).bundle_kind, "movie_subtitle")
+
+    def test_08_redirected_resources_resolution_layouts_priority_and_validation(self):
+        with tempfile.TemporaryDirectory(prefix="misora_inject_layouts_") as td:
+            root = Path(td)
+            layouts = (
+                ("direct", root, root / "RedirectedResources"),
+                ("src_bepinex", root / "src" / "BepInEx" / "Translation" / "en", root / "src" / "BepInEx" / "Translation" / "en" / "RedirectedResources"),
+                ("bepinex", root / "BepInEx" / "Translation" / "en", root / "BepInEx" / "Translation" / "en" / "RedirectedResources"),
+                ("translation", root / "Translation" / "en", root / "Translation" / "en" / "RedirectedResources"),
+                ("en", root / "en", root / "en" / "RedirectedResources"),
+                ("text_sibling", root / "Translation" / "en" / "Text", root / "Translation" / "en" / "RedirectedResources"),
+                ("userdata", root, root / "UserData" / "RedirectedResources"),
+                ("mods", root, root / "Mods" / "RedirectedResources"),
+            )
+            for label, probe, dest in layouts:
+                with self.subTest(layout=label):
+                    layout_root = root / label
+                    probe = layout_root / probe.relative_to(root)
+                    dest = layout_root / dest.relative_to(root)
+                    dest.mkdir(parents=True, exist_ok=True)
+                    resolved = resolve_redirected_resources_dir(project_folder=probe)
+                    self.assertEqual(resolved.path, dest)
+                    self.assertEqual(resolved.source, "game_folder")
+
+            custom = root / "explicit destination"
+            chosen = root / "Mods" / "RedirectedResources"
+            configured = resolve_redirected_resources_dir(
+                configured_dest=custom,
+                project_folder=root / "Mods",
+            )
+            self.assertEqual(configured.path, custom.resolve())
+            self.assertEqual(configured.source, "configured")
+            self.assertFalse(configured.exists)
+            self.assertEqual(resolve_redirected_resources_dir().source, "unset")
+
+            self.assertEqual(validate_inject_destination_dir("relative/path")[0], None)
+            self.assertEqual(validate_inject_destination_dir(root / "bad" / ".." / "path")[0], None)
+            self.assertEqual(validate_inject_destination_dir(str(root) + "\x00bad")[0], None)
+            file_path = root / "not-a-folder"
+            file_path.write_text("x", encoding="utf-8")
+            self.assertEqual(validate_inject_destination_dir(file_path)[0], None)
+
+    def test_09_inject_plan_scope_defaults_collisions_and_text_safeguard(self):
+        with tempfile.TemporaryDirectory(prefix="misora_inject_plan_") as td:
+            root = Path(td)
+            dest = root / "RedirectedResources"
+            dest.mkdir()
+            bundle_a = root / "a" / "story.unity3d"
+            bundle_b = root / "b" / "story.unity3d"
+            text = root / "dialogue.v2.txt"
+            dirty_bundle = OpenDocDescriptor(bundle_a, True, "story", True, False)
+            clean_bundle = OpenDocDescriptor(bundle_b, True, "story", False, True)
+            text_doc = OpenDocDescriptor(text, False, "v2_text", True, True)
+
+            self.assertEqual(resolve_default_inject_scope([dirty_bundle, clean_bundle]), "all_dirty")
+            dirty_active = OpenDocDescriptor(bundle_a, True, "story", True, True)
+            dirty_sibling = OpenDocDescriptor(bundle_b, True, "story", True, False)
+            self.assertEqual(resolve_default_inject_scope([dirty_active, dirty_sibling]), "current")
+            current = build_inject_plan([dirty_active, dirty_sibling], scope="current", mode="destination", dest_dir=dest)
+            self.assertEqual(len(current.targets), 1)
+            self.assertEqual(current.other_dirty_count, 1)
+            all_dirty = build_inject_plan([dirty_bundle, clean_bundle], scope="all_dirty", mode="in_place", dest_dir=None)
+            self.assertEqual([t.source_path for t in all_dirty.targets], [bundle_a])
+            self.assertEqual([d.path for d in all_dirty.skipped_clean], [bundle_b])
+
+            collision = build_inject_plan([dirty_active, dirty_sibling], scope="all_dirty", mode="destination", dest_dir=dest)
+            self.assertFalse(collision.can_execute)
+            self.assertEqual(len(collision.collisions), 1)
+            forced = build_inject_plan([text_doc], scope="current", mode="destination", dest_dir=dest)
+            self.assertTrue(forced.can_execute)
+            self.assertTrue(forced.targets[0].forced_in_place)
+            self.assertTrue(forced.targets[0].same_as_source)
+            self.assertEqual(forced.targets[0].status_label, "Text -> In-place")
+
+    def test_10_destination_inject_preserves_source_and_tracks_destination_backup_and_hash(self):
+        with tempfile.TemporaryDirectory(prefix="misora_inject_write_") as td:
+            root = Path(td)
+            source = root / "storydata_1001.unity3d"
+            source.write_bytes(b"raw source bytes")
+            destination_dir = root / "RedirectedResources"
+            destination_dir.mkdir()
+            destination = destination_dir / source.name
+            destination.write_bytes(b"previous destination")
+            doc = StoryDocument([])
+            entry = {
+                "doc": doc,
+                "env": object(),
+                "obj": object(),
+                "is_bundle": True,
+                "dirty": True,
+                "source_fingerprint": "source-fingerprint-before",
+                "stale_disk_diverged": True,
+                "modified_box_uids": set(),
+            }
+            app = misora.MisoraApp.__new__(misora.MisoraApp)
+            app.current_file_path = None
+            app.open_documents = {source.resolve(): entry}
+            app.is_bundle_file = False
+            app.is_dirty = True
+            app._modified_boxes = set()
+            app._modified_box_uids = set()
+            app.var_sync_xuat = _Value(False)
+            app.xuat_search_roots = []
+            app.undo_journal = MasterUndoJournal()
+            app.logger = Mock()
+            app._get_backup_dir = Mock(return_value=root / "backups")
+            app._find_open_doc_key = misora.MisoraApp._find_open_doc_key.__get__(app)
+            app._guard_save_story_xu003 = Mock(return_value=True)
+            app._record_saved_checkpoint = Mock()
+            app._save_bundle_for_doc = Mock(side_effect=lambda _e, _o, _d, path, **_kw: (Path(path).write_bytes(b"patched destination") or 23))
+            app._get_artificial_box_registry_path = Mock(return_value=root / "registry.json")
+
+            with (
+                patch.object(misora, "compute_file_fingerprint", return_value=SimpleNamespace(sha256="destination-sha256")) as fingerprint,
+                patch.object(misora, "save_artificial_box_registry_entry") as registry,
+            ):
+                ok, message = app._inject_document_entry(source, dest_path=destination, is_active=False)
+
+            self.assertTrue(ok, message)
+            self.assertEqual(source.read_bytes(), b"raw source bytes")
+            self.assertEqual(destination.read_bytes(), b"patched destination")
+            self.assertEqual(entry["source_fingerprint"], "source-fingerprint-before")
+            self.assertTrue(entry["stale_disk_diverged"])
+            self.assertFalse(entry["dirty"])
+            self.assertEqual(entry["last_injected_path"], destination)
+            backups = list((root / "backups").glob("*.bak_*.unity3d"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_bytes(), b"previous destination")
+            fingerprint.assert_called_once_with(destination)
+            registry.assert_called_once_with(
+                root / "registry.json", "destination-sha256", doc,
+                source_path=str(destination), is_bundle=True,
+            )
+
+    def test_11_xu003_guard_blocks_destination_before_writer(self):
+        with tempfile.TemporaryDirectory(prefix="misora_inject_xu003_") as td:
+            root = Path(td)
+            source = root / "story.unity3d"
+            source.write_bytes(b"source")
+            destination = root / "RedirectedResources" / source.name
+            doc = StoryDocument([])
+            app = misora.MisoraApp.__new__(misora.MisoraApp)
+            app.current_file_path = None
+            app.open_documents = {source.resolve(): {"doc": doc, "is_bundle": True}}
+            app._find_open_doc_key = misora.MisoraApp._find_open_doc_key.__get__(app)
+            app._guard_save_story_xu003 = Mock(return_value=False)
+            app._get_backup_dir = Mock(return_value=root / "backups")
+            app._save_bundle_for_doc = Mock()
+            app.logger = Mock()
+            ok, reason = app._inject_document_entry(source, dest_path=destination, is_active=False)
+            self.assertFalse(ok)
+            self.assertIn("XU003", reason)
+            app._save_bundle_for_doc.assert_not_called()
+            self.assertFalse(destination.exists())
+            self.assertEqual(source.read_bytes(), b"source")
+
+
+    def test_01_replace_all_project_scope_uses_resolved_roots_and_skips_plugins_config(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_project_") as td:
+            root = Path(td)
+            base = root / "BepInEx" / "Translation" / "en"
+            text_root = base / "Text"
+            redirected_root = base / "RedirectedResources"
+            plugins_root = root / "BepInEx" / "plugins"
+            config_root = root / "BepInEx" / "config"
+            for directory in (text_root, redirected_root, plugins_root, config_root):
+                directory.mkdir(parents=True, exist_ok=True)
+
+            text_file = text_root / "story.txt"
+            redirected_file = redirected_root / "resource.txt"
+            plugin_file = plugins_root / "plugin.txt"
+            config_file = config_root / "config.txt"
+            backup_file = text_root / "story.bak_20261205.txt"
+            missing_file = text_root / "story.missing.txt"
+            for path in (text_file, redirected_file, plugin_file, config_file, backup_file, missing_file):
+                path.write_text("old text\n", encoding="utf-8")
+
+            app = self._make_app(root)
+            app.project_folder = root
+            app._get_backup_dir.return_value.mkdir(parents=True, exist_ok=True)
+            original_resolver = app._resolve_project_search_roots
+            app._resolve_project_search_roots = Mock(wraps=original_resolver)
+
+            with patch.object(misora.messagebox, "askyesno", return_value=True), patch.object(
+                misora.messagebox, "showinfo"
+            ), patch.object(misora.messagebox, "showerror"):
+                app.on_replace_all()
+
+            app._resolve_project_search_roots.assert_called_once_with(root)
+            self.assertIn(text_root.resolve(), [Path(p).resolve() for p in original_resolver(root)])
+            self.assertIn(redirected_root.resolve(), [Path(p).resolve() for p in original_resolver(root)])
+            self.assertEqual(text_file.read_text(encoding="utf-8"), "new text\n")
+            self.assertEqual(redirected_file.read_text(encoding="utf-8"), "new text\n")
+            self.assertEqual(plugin_file.read_text(encoding="utf-8"), "old text\n")
+            self.assertEqual(config_file.read_text(encoding="utf-8"), "old text\n")
+            self.assertEqual(backup_file.read_text(encoding="utf-8"), "old text\n")
+            self.assertEqual(missing_file.read_text(encoding="utf-8"), "old text\n")
+
+    def test_02_replace_all_open_v2_script_reparses_doc_and_preserves_dirty_on_parse_failure(self):
+        with tempfile.TemporaryDirectory(prefix="misora_w1b_v2_") as td:
+            root = Path(td)
+            file_path = root / "chapter.v2.txt"
+            file_path.write_text(V2_TWO_SEGMENTS, encoding="utf-8")
+            old_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            app = self._make_app(root, query="Beta", replacement="new")
+            app.project_folder = root
+            app.current_file_path = file_path
+            app.current_doc = old_doc
+            app.undo_journal.set_active_file(str(file_path))
+            entry = {
+                "doc": old_doc,
+                "plain_text": "",
+                "dirty": False,
+                "stale_disk_diverged": False,
+                "locked_box_uids": set(),
+                "original_jp_by_uid": {},
+                "modified_box_uids": set(),
+            }
+            app.open_documents = {file_path.resolve(): entry}
+            app.is_dirty = False
+
+            with patch.object(misora.messagebox, "askyesno", return_value=True), patch.object(
+                misora.messagebox, "showinfo"
+            ), patch.object(misora.messagebox, "showerror"):
+                app.on_replace_all()
+
+            self.assertIsNot(entry["doc"], old_doc)
+            self.assertIs(app.current_doc, entry["doc"])
+            self.assertIn("Alpha new", app.current_doc.boxes[0].clean_text)
+            self.assertEqual(file_path.read_text(encoding="utf-8"), app.current_doc.to_v2_text())
+            self.assertFalse(entry["dirty"])
+            self.assertFalse(entry["stale_disk_diverged"])
+            self.assertFalse(app.is_dirty)
+            app._record_saved_checkpoint.assert_called()
+            self.assertTrue(any(call.args[1] is not None for call in app._record_saved_checkpoint.call_args_list))
+
+            # A v2 parse failure must retain the pre-existing dirty state and mark the cache divergent.
+            file_path.write_text(V2_TWO_SEGMENTS, encoding="utf-8")
+            failed_doc = StoryDocument.from_v2_text(V2_TWO_SEGMENTS)
+            entry.update({"doc": failed_doc, "dirty": True, "stale_disk_diverged": False})
+            app.current_doc = failed_doc
+            app.is_dirty = True
+            app.undo_journal = MasterUndoJournal()
+            app.undo_journal.set_active_file(str(file_path))
+            with patch.object(misora.StoryDocument, "from_v2_text", side_effect=ValueError("bad v2 payload")), patch.object(
+                misora.messagebox, "askyesno", return_value=True
+            ), patch.object(misora.messagebox, "showinfo"), patch.object(misora.messagebox, "showerror"):
+                app.on_replace_all()
+            self.assertTrue(entry["stale_disk_diverged"])
+            self.assertTrue(entry["dirty"])
+            self.assertTrue(app.is_dirty)
+

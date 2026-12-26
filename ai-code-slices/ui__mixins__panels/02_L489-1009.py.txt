@@ -1,0 +1,521 @@
+        self.lbl_box_counter.pack(side="left", fill="y")
+        _add_vsep(self.nav_capsule)
+        self.ico_next = load_pa01_icon(self, "nav_next", bg_hex=btn_bg, size=(18, 18))
+        self.btn_next = self._tag_role(
+            tk.Button(
+                self.nav_capsule, text="Next", image=self.ico_next,
+                compound="right" if self.ico_next is not None else "none",
+                font=("Segoe UI", 9, "bold"),
+                bg=btn_bg, fg=btn_fg, activebackground=btn_hover, activeforeground=btn_fg,
+                disabledforeground=t["fg_muted"], bd=0, relief="flat", highlightthickness=0,
+                padx=6, pady=5, cursor="hand2", command=self.on_next_box,
+            ),
+            "ribbon_btn",
+        )
+        self.btn_next._pa01_wide_label = "Next"
+        self.btn_next._pa01_compact_label = "▶"
+        self.btn_next._pa01_compound = "right"
+        self.btn_next._pa01_wide_padx = 6
+        self.btn_next._pa01_pady = 5
+        self.btn_next.pack(side="left", fill="y")
+        sync_pa01_nav_capsule(self, 0, 0, False)
+        _legacy_create_tooltip(self.btn_prev, "Previous Dialogue Box (Alt+Left / Alt+Up)")
+        _legacy_create_tooltip(self.btn_next, "Next Dialogue Box (Alt+Right / Alt+Down)")
+
+        self.lbl_char_overflow = tk.Label(
+            header_right, text=f"0/{_legacy_dialogue_max_digits}d · 1/{_legacy_dialogue_max_lines}L",
+            font=("Segoe UI", 9), bg=t["bg_panel"], fg=t["fg_muted"],
+            padx=6, pady=4, relief="solid", bd=1, highlightthickness=0,
+        )
+        self.lbl_char_overflow.pack(side="right", padx=(4, 2))
+        _legacy_create_tooltip(
+            self.lbl_char_overflow,
+            f"Advisory dialogue box ruler marker: {_legacy_dialogue_max_digits}d · {_legacy_dialogue_max_lines}L ({_legacy_dialogue_max_digits} digit-widths). It does not change native width, wrapping, segmentation, or serialization rules.\n"
+            "Tiers: T1 ≤54d | T2 55–59d | T3 60–66d (or 4L) | T4 67–74d | T5 ≥75d (or 5L+).\n"
+            "Dialogue box line widths are shown using the active editor font against active-font tier boundaries; NGUI tags are excluded. "
+            "Existing native validation remains authoritative; this compact metric is display guidance only.",
+        )
+
+        # Compatibility references retained but intentionally omitted from PA-01 UI surfaces.
+        self.ico_ai = self.get_icon("ai", (16, 16))
+        self.btn_ai_prompt = ttk.Button(gd_header, text="AI Prompt", image=self.ico_ai, command=self.on_copy_ai_prompt)
+        _legacy_create_tooltip(self.btn_ai_prompt, "Copy AI Translation Prompt (Ctrl+Shift+T)")
+        self.ico_mtl = self.get_icon("language-translation-icon", (20, 20), dpi_aware=True)
+        self.btn_translate = ttk.Button(gd_header, text="MTL", image=self.ico_mtl, command=self.on_open_translator_assistant)
+        _legacy_create_tooltip(self.btn_translate, "Open Machine Translation Drawer (Ctrl+T)")
+
+        self.var_dialogue_box_sel = tk.BooleanVar(master=self, value=False)
+
+        # Row 2: Speaker Controls (Left) + Edit Group Toolbar (Right) (U09, U10, U12, 4.2)
+        self.speaker_view_row = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
+        self.speaker_view_row.pack(fill="x", padx=6, pady=(2, 4))
+
+        self._tag_role(
+            tk.Label(self.speaker_view_row, text="Actor:", bg=t["bg_panel"], fg=t["fg_muted"]),
+            "label_muted"
+        ).pack(side="left", padx=(0, 4))
+
+        self.speaker_var = tk.StringVar(master=self)
+        self.entry_speaker = self._tag_role(
+            tk.Entry(
+                self.speaker_view_row,
+                textvariable=self.speaker_var,
+                font=(d_fam, max(9, d_sz - 1), "bold"),
+                bg=t["bg_editor"],
+                fg=t["fg_text"],
+                insertbackground=t["misora_pink"],
+                selectbackground=t["highlight_bg"],
+                selectforeground=t["misora_pink"],
+                bd=1,
+                relief="solid",
+                width=13
+            ),
+            "entry_speaker"
+        )
+        self.entry_speaker.pack(side="left")
+        self.entry_speaker.bind("<FocusIn>", lambda e: self._on_speaker_focus_in())
+        self.entry_speaker.bind("<Button-1>", lambda e: self.after_idle(self._on_speaker_entry_clicked))
+        self.entry_speaker.bind("<KeyRelease>", self._on_speaker_key_release)
+        self.entry_speaker.bind("<Down>", self._on_speaker_nav_down)
+        self.entry_speaker.bind("<Up>", self._on_speaker_nav_up)
+        self.entry_speaker.bind("<Return>", self._on_speaker_enter)
+        self.entry_speaker.bind("<KP_Enter>", self._on_speaker_enter)
+        self.entry_speaker.bind("<Escape>", self._on_speaker_escape)
+        self.entry_speaker.bind("<FocusOut>", self._on_speaker_focus_out)
+        self.entry_speaker.bind("<<Cut>>", lambda e: self.after_idle(self._on_speaker_virtual_edit))
+        self.entry_speaker.bind("<<Paste>>", lambda e: self.after_idle(self._on_speaker_virtual_edit))
+
+        self.btn_speaker_dropdown = ttk.Button(
+            self.speaker_view_row,
+            text="▼",
+            style="Small.TButton",
+            width=2,
+            command=self._on_speaker_dropdown_clicked,
+        )
+        self.btn_speaker_dropdown.pack(side="left", padx=(2, 2))
+        _legacy_create_tooltip(self.btn_speaker_dropdown, "Jump to Speaker Box (click again to cycle next)")
+
+        self.ico_pin = self.get_icon("pin", (16, 16), dpi_aware=True)
+        self.btn_pin_speaker = tk.Button(
+            self.speaker_view_row,
+            text="📌",
+            image=self.ico_pin,
+            compound="none" if self.ico_pin is not None else "left",
+            fg=t["fg_text"],
+            bg=t["bg_panel"],
+            activebackground=t["highlight_bg"],
+            activeforeground=t["fg_text"],
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            cursor="hand2",
+            command=self._on_toggle_pin_speaker,
+        )
+        self.btn_pin_speaker._pa01_icon_ref = self.ico_pin
+        self.btn_pin_speaker.pack(side="left", padx=(1, 4))
+        _legacy_create_tooltip(self.btn_pin_speaker, "Pin Speaker — Use the pin for navigation and Ctrl+N. Insert keeps the active speaker")
+
+        self.lbl_voice_cue = self._tag_role(
+            tk.Label(self.speaker_view_row, text="", anchor="w", bg=t["bg_panel"], fg=t["accent_blue"], font=("Segoe UI", max(8, u_sz - 1))),
+            "label_voice",
+        )
+        self.lbl_voice_cue._pa01_uses_vector_icon = True
+        self.lbl_voice_cue.pack(side="left", padx=(2, 4))
+        _legacy_create_tooltip(self.lbl_voice_cue, "Voice Cue — Full command is shown here when a dialogue box has a cue")
+        # Compatibility reference; segment count is now rendered in the voice-cue badge.
+        self.lbl_segs_badge = self._tag_role(
+            tk.Label(self.speaker_view_row, text="", bg=t["bg_panel"], fg=t["misora_pink"], font=("Segoe UI", max(7, u_sz - 2), "bold")),
+            "label_accent",
+        )
+        # Conditional Row 2 indicator & delete action (packed ONLY when active box is artificial/inserted).
+        ins_badge_bg = "#ede4fa" if wcag_relative_luminance(t["bg_panel"]) >= 0.179 else "#3b2c4f"
+        ins_badge_fg = best_contrast_fg(ins_badge_bg, "#4b2380", "#f0e6ff")
+        self.lbl_inserted_badge = self._tag_role(
+            tk.Label(
+                self.speaker_view_row,
+                text="[Inserted]",
+                bg=ins_badge_bg,
+                fg=ins_badge_fg,
+                font=("Segoe UI", max(7, u_sz - 2), "bold"),
+                padx=5,
+                pady=1,
+                relief="solid",
+                bd=1,
+                highlightthickness=0,
+            ),
+            "label_accent",
+        )
+        _legacy_create_tooltip(
+            self.lbl_inserted_badge,
+            "Inserted continuation box — can be safely deleted (original story boxes remain protected)",
+        )
+        del_bg = "#ffd6dc" if wcag_relative_luminance(t["bg_panel"]) >= 0.179 else "#4a1c24"
+        del_fg = best_contrast_fg(del_bg, "#9b111e", "#ffccd5")
+        self.btn_delete_artificial_box = self._tag_role(
+            tk.Button(
+                self.speaker_view_row,
+                text="Delete Box",
+                font=("Segoe UI", max(7, u_sz - 2), "bold"),
+                bg=del_bg,
+                fg=del_fg,
+                activebackground=t["misora_pink"],
+                activeforeground="#ffffff",
+                disabledforeground=_wcag_muted_fg(t["fg_muted"], del_bg, del_fg),
+                bd=1,
+                relief="solid",
+                highlightthickness=0,
+                padx=5,
+                pady=1,
+                cursor="hand2",
+                command=self.on_delete_artificial_box,
+            ),
+            "ribbon_box_btn",
+        )
+        _legacy_create_tooltip(
+            self.btn_delete_artificial_box,
+            "Delete Inserted Box — Only inserted continuation boxes can be deleted (Ctrl+Alt+Backspace)",
+        )
+
+        # Row 3 — Text | Box | History clusters, independent of the NGUI row.
+        self.edit_toolbar_row = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
+        self.edit_toolbar_row.pack(fill="x", padx=6, pady=(0, 3))
+        # Row 4 — Player insertion and NGUI formatting controls.
+
+
+        # Row 4: Player insertion and NGUI formatting. [Dual] remains unrendered until PA-02.
+        self.ribbon_actions_row = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
+        self.ribbon_actions_row.pack(fill="x", padx=6, pady=(0, 4))
+        self.ico_player = load_pa01_icon(self, "player", bg_hex=btn_bg)
+        self.btn_player = self._tag_role(
+            tk.Button(
+                self.ribbon_actions_row, text="Player", image=self.ico_player,
+                compound="left" if self.ico_player is not None else "none",
+                font=("Segoe UI", 8, "bold"),
+                bg=btn_bg, fg=btn_fg, activebackground=btn_hover,
+                activeforeground=btn_fg, bd=1, relief="solid", highlightthickness=0,
+                padx=6, pady=2, cursor="hand2", command=self.on_insert_playername,
+            ),
+            "ribbon_btn",
+        )
+        self.btn_player._pa01_wide_label = "Player"
+        self.btn_player._pa01_compact_label = "P"
+        self.btn_player._pa01_wide_padx = 6
+        self.btn_player._pa01_pady = 2
+        self.btn_player._pa01_min_compact_px = 24
+        self.btn_player.pack(side="left", fill="y", padx=(0, 4), pady=0)
+        _legacy_create_tooltip(self.btn_player, "Player — Insert {playername} / legacy {0} tag (Ctrl+P)")
+
+        self.ribbon_frame = self._tag_role(
+            tk.Frame(self.ribbon_actions_row, bg=t["bg_editor"], bd=1, relief="solid", highlightthickness=0),
+            "ribbon"
+        )
+        self.ribbon_frame.pack(side="left", fill="y", padx=(0, 4), pady=0)
+
+        self.btn_ribbon_swatch = tk.Button(
+            self.ribbon_frame,
+            width=3,
+            font=("Segoe UI", 8),
+            bg=self._active_ngui_color,
+            activebackground=self._active_ngui_color,
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            padx=0,
+            pady=0,
+            cursor="hand2",
+            command=self.on_open_color_picker,
+        )
+        self.btn_ribbon_swatch.pack(side="left", fill="y", padx=0, pady=0)
+        _legacy_create_tooltip(self.btn_ribbon_swatch, "Active NGUI Color (Click to open Color Picker)")
+        _add_vsep(self.ribbon_frame)
+
+        self.ico_palette = load_pa01_icon(self, "palette", bg_hex=btn_bg)
+        self.btn_color = self._tag_role(
+            tk.Button(
+                self.ribbon_frame,
+                text="Color",
+                image=self.ico_palette,
+                compound="left" if self.ico_palette is not None else "none",
+                font=("Segoe UI", 8, "bold"),
+                bg=btn_bg,
+                fg=btn_fg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=0,
+                relief="flat",
+                highlightthickness=0,
+                padx=5,
+                pady=2,
+                cursor="hand2",
+                command=self._apply_active_ribbon_color,
+            ),
+            "ribbon_btn",
+        )
+        self.btn_color._pa01_wide_padx = 5
+        self.btn_color._pa01_pady = 2
+        self.btn_color._pa01_min_compact_px = 24
+        self.btn_color.pack(side="left", fill="y", padx=0, pady=0)
+        _legacy_create_tooltip(self.btn_color, "NGUI Color — Apply the active hex color [RRGGBB]")
+        _add_vsep(self.ribbon_frame)
+
+        self.ico_grad = load_pa01_icon(self, "grad", bg_hex=btn_bg)
+        self.btn_grad = self._tag_role(
+            tk.Button(
+                self.ribbon_frame,
+                text="Grad",
+                image=self.ico_grad,
+                compound="left" if self.ico_grad is not None else "none",
+                font=("Segoe UI", 8, "bold"),
+                bg=btn_bg,
+                fg=btn_fg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=0,
+                relief="flat",
+                highlightthickness=0,
+                padx=5,
+                pady=2,
+                cursor="hand2",
+                command=self._apply_active_ribbon_gradient,
+            ),
+            "ribbon_btn",
+        )
+        self.btn_grad._pa01_wide_padx = 5
+        self.btn_grad._pa01_pady = 2
+        self.btn_grad._pa01_min_compact_px = 24
+        self.btn_grad.pack(side="left", fill="y", padx=0, pady=0)
+        _legacy_create_tooltip(self.btn_grad, "NGUI Gradient — Apply the active vertical gradient [top-bottom]")
+        _add_vsep(self.ribbon_frame)
+
+        self.btn_clear_color = self._tag_role(
+            tk.Button(
+                self.ribbon_frame, text="⌫ Clear", font=("Segoe UI", 8, "bold"),
+                bg=btn_bg, fg=btn_fg, activebackground=btn_hover, activeforeground=btn_fg,
+                bd=0, relief="flat", highlightthickness=0, padx=5, pady=2, cursor="hand2",
+                command=lambda: self.apply_ngui_wrapper("[-]", ""),
+            ),
+            "ribbon_btn",
+        )
+        self.btn_clear_color._pa01_wide_padx = 5
+        self.btn_clear_color._pa01_pady = 2
+        self.btn_clear_color._pa01_compact_width = 3
+        self.btn_clear_color._pa01_compact_padx = 3
+        self.btn_clear_color._pa01_min_compact_px = 24
+        self.btn_clear_color.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_clear_color._pa01_wide_label = "⌫ Clear"
+        self.btn_clear_color._pa01_compact_label = "⌫"
+        _legacy_create_tooltip(self.btn_clear_color, "Clear NGUI Color — Insert the default color reset tag ([-])")
+        _add_vsep(self.ribbon_frame)
+
+        self.ico_eyedropper = self.get_icon("eyedropper", (16, 16))
+        self.btn_eyedropper = self._tag_role(
+            tk.Button(
+                self.ribbon_frame,
+                text="🎨",
+                image=self.ico_eyedropper,
+                fg=btn_fg,
+                bg=btn_bg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=0,
+                relief="flat",
+                highlightthickness=0,
+                cursor="hand2",
+                command=self.on_open_color_picker,
+            ),
+            "ribbon_btn",
+        )
+        # Legacy eyedropper remains available through the active swatch; avoid a duplicate picker button.
+        _legacy_create_tooltip(self.btn_eyedropper, "Open NGUI Color & Gradient Picker")
+
+        # NGUI Formatting Buttons
+        self.ico_ruby = load_pa01_icon(self, "ruby", bg_hex=btn_bg)
+        self.btn_ruby = self._tag_role(
+            tk.Button(
+                self.ribbon_frame,
+                text="Ruby",
+                image=self.ico_ruby,
+                compound="left" if self.ico_ruby is not None else "none",
+                font=("Segoe UI", 8, "bold"),
+                bg=btn_bg,
+                fg=btn_fg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=0,
+                relief="flat",
+                highlightthickness=0,
+                padx=5,
+                pady=2,
+                cursor="hand2",
+                command=self.on_insert_ruby,
+            ),
+            "ribbon_btn",
+        )
+        self.btn_ruby._pa01_wide_padx = 5
+        self.btn_ruby._pa01_pady = 2
+        self.btn_ruby._pa01_min_compact_px = 24
+        self.btn_ruby.pack(side="left", fill="y", padx=0, pady=0)
+        _legacy_create_tooltip(self.btn_ruby, "Wrap Selection with Ruby / Furigana ([rub:...]...[/rub]) (Ctrl+R)")
+        _add_vsep(self.ribbon_frame)
+
+        # Standalone [-] compatibility button parented OUTSIDE ribbon_frame and unmapped (Safeguard 1)
+        self.btn_dash = self._tag_role(
+            tk.Button(
+                self,
+                text="[-]",
+                font=("Segoe UI", 8, "bold"),
+                bg=btn_bg,
+                fg=btn_fg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=1,
+                relief="raised",
+                padx=2,
+                pady=0,
+                cursor="hand2",
+                command=lambda: self.apply_ngui_wrapper("[-]", ""),
+            ),
+            "ribbon_btn",
+        )
+        _legacy_create_tooltip(self.btn_dash, "Reset Color to Default ([-])")
+
+        self.ico_fmt_sub = load_pa01_icon(self, "fmt_sub", bg_hex=btn_bg)
+        self.ico_fmt_sup = load_pa01_icon(self, "fmt_sup", bg_hex=btn_bg)
+        fmt_fonts = {
+            "B": ("Segoe UI", 8, "bold"),
+            "I": ("Segoe UI", 8, "italic"),
+            "U": ("Segoe UI", 8, "underline"),
+            "S": ("Segoe UI", 8, "overstrike"),
+            "Sub": ("Segoe UI", 8, "bold"),
+            "Sup": ("Segoe UI", 8, "bold"),
+        }
+        fmt_icons = {
+            "Sub": self.ico_fmt_sub,
+            "Sup": self.ico_fmt_sup,
+        }
+        mini_style_buttons = [
+            ("B", "[b]", "[/b]", "Bold Text ([b]...[/b]) (Ctrl+B)"),
+            ("I", "[i]", "[/i]", "Italic Text ([i]...[/i]) (Ctrl+I)"),
+            ("U", "[u]", "[/u]", "Underline Text ([u]...[/u]) (Ctrl+U)"),
+            ("S", "[s]", "[/s]", "Strikethrough Text ([s]...[/s])"),
+            ("Sub", "[sub]", "[/sub]", "Subscript Text ([sub]...[/sub])"),
+            ("Sup", "[sup]", "[/sup]", "Superscript Text ([sup]...[/sup])"),
+        ]
+        self.btn_format_buttons = {}
+        for lbl, o_tag, c_tag, tip_txt in mini_style_buttons:
+            fmt_ico = fmt_icons.get(lbl)
+            w_val = 0 if fmt_ico is not None else 3
+            px_val = 4 if fmt_ico is not None else 2
+            b_mini = self._tag_role(
+                tk.Button(
+                    self.ribbon_frame,
+                    text=lbl,
+                    image=fmt_ico,
+                    compound="left" if fmt_ico is not None else "none",
+                    font=fmt_fonts[lbl],
+                    bg=btn_bg,
+                    fg=btn_fg,
+                    activebackground=btn_hover,
+                    activeforeground=btn_fg,
+                    bd=0,
+                    relief="flat",
+                    highlightthickness=0,
+                    width=w_val,
+                    padx=px_val,
+                    pady=2,
+                    cursor="hand2",
+                    command=lambda ot=o_tag, ct=c_tag: self.apply_ngui_wrapper(ot, ct),
+                ),
+                "ribbon_btn",
+            )
+            b_mini.pack(side="left", fill="y", padx=0, pady=0)
+            b_mini._pa01_wide_label = lbl
+            b_mini._pa01_compact_label = {"Sub": "Sb", "Sup": "Sp"}.get(lbl, lbl[:1])
+            b_mini._pa01_wide_padx = px_val
+            b_mini._pa01_pady = 2
+            if fmt_ico is None:
+                b_mini._pa01_compact_width = 3
+                b_mini._pa01_compact_padx = 3
+            b_mini._pa01_min_compact_px = 24
+            _legacy_create_tooltip(b_mini, tip_txt)
+            self.btn_format_buttons[lbl] = b_mini
+            _add_vsep(self.ribbon_frame)
+
+        self.btn_size = self._tag_role(
+            tk.Button(
+                self.ribbon_frame,
+                text="Size",
+                font=("Segoe UI", 8, "bold"),
+                bg=btn_bg,
+                fg=btn_fg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=0,
+                relief="flat",
+                highlightthickness=0,
+                padx=5,
+                pady=2,
+                cursor="hand2",
+                command=self._on_size_dropdown_clicked,
+            ),
+            "ribbon_btn"
+        )
+        self.btn_size._pa01_wide_padx = 5
+        self.btn_size._pa01_pady = 2
+        self.btn_size._pa01_compact_width = 3
+        self.btn_size._pa01_compact_padx = 3
+        self.btn_size._pa01_min_compact_px = 24
+        self.btn_size.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_color._pa01_wide_label = "Color"
+        self.btn_color._pa01_compact_label = "C"
+        self.btn_grad._pa01_wide_label = "Grad"
+        self.btn_grad._pa01_compact_label = "G"
+        self.btn_ruby._pa01_wide_label = "Ruby"
+        self.btn_ruby._pa01_compact_label = "R"
+        self.btn_size._pa01_wide_label = "Size"
+        self.btn_size._pa01_compact_label = "Sz"
+        _legacy_create_tooltip(self.btn_size, "Font Size — Choose a size for the selection or caret")
+
+        # Edit Group Toolbar (Row 3: Text | Box | History)
+        self.actions_bar = self._tag_role(tk.Frame(self.edit_toolbar_row, bg=t["bg_panel"]), "actions_toolbar")
+        self.actions_bar.pack(side="left", fill="x", expand=True)
+        self.text_actions_cluster = self._tag_role(
+            tk.Frame(self.actions_bar, bg=t["bg_editor"], bd=1, relief="solid", highlightthickness=0), "ribbon")
+        self.text_actions_cluster.pack(side="left", fill="y", padx=(0, 4))
+        self.box_actions_cluster = self._tag_role(
+            tk.Frame(
+                self.actions_bar,
+                bg=box_pal["cluster_bg"],
+                bd=1,
+                relief="solid",
+                highlightthickness=0,
+            ),
+            "box_cluster",
+        )
+        self.box_actions_cluster.pack(side="left", fill="y", padx=(0, 4))
+        self.history_actions_cluster = self._tag_role(
+            tk.Frame(self.actions_bar, bg=t["bg_editor"], bd=1, relief="solid", highlightthickness=0), "ribbon")
+        self.history_actions_cluster.pack(side="left", fill="y", padx=(0, 0))
+
+        # Unmapped compatibility buttons preserved for legacy callers/seams.
+        self.ico_sel_box = self.get_icon("box", (14, 14))
+        self.ico_box_select_all = self.get_icon("BoxSelectAll", (20, 20), dpi_aware=True)
+        self.btn_select_all_boxes = ttk.Button(
+            self, text="All",
+            image=self.ico_box_select_all if self.ico_box_select_all else "",
+            compound="none" if self.ico_box_select_all else "left",
+            style="Small.TButton", width=3 if self.ico_box_select_all else 4,
+            command=self._on_select_all_boxes,
+        )
+        self.ico_box_select_none = self.get_icon("BoxSelectNone", (20, 20), dpi_aware=True)
+        self.btn_deselect_all_boxes = ttk.Button(
+            self, text="None",
+            image=self.ico_box_select_none if self.ico_box_select_none else "",
+            compound="none" if self.ico_box_select_none else "left",
+            style="Small.TButton", width=3 if self.ico_box_select_none else 5,
+            command=self._on_deselect_all_boxes,
+        )
+        _legacy_create_tooltip(self.btn_select_all_boxes, "Select All Boxes — Select all boxes including Meta (Box 0)")
+        _legacy_create_tooltip(self.btn_deselect_all_boxes, "Deselect All Boxes — Clear multi-box selection")
+
+        # Text Actions Group (Select All, Cut, Copy, Paste)

@@ -1,0 +1,288 @@
+    def test_04_guard_rejections_and_hazard_scanner(self) -> None:
+        empty_doc = StoryDocument([])
+        meta_only = StoryDocument([Record(cmd_id=0, cmd_name="fade", args=["Title"])])
+        one_box = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Hi"])])
+
+        for bad_doc, idx, kw in [
+            (None, 0, {}),
+            ("not_a_doc", 0, {}),
+            (empty_doc, 0, {}),
+            (meta_only, 0, {}),
+            (one_box, -1, {}),
+            (one_box, -5, {}),
+            (one_box, 0, {"is_box0": True}),
+            (one_box, True, {}),
+            (one_box, False, {}),
+            (one_box, "0", {}),
+        ]:
+            with self.subTest(bad_doc=type(bad_doc).__name__, idx=idx, kw=kw):
+                with self.assertRaises(ValueError):
+                    insert_continuation_box(bad_doc, idx, **kw)  # type: ignore[arg-type]
+
+        with self.assertRaises(IndexError):
+            insert_continuation_box(one_box, 1)
+
+        # Hazard scanner detects all 6 nearby ADV control-flow commands, skips tombstones & distant boxes
+        self.assertEqual(set(CONTINUATION_HAZARD_CMDS.keys()), {91, 92, 122, 14, 80, 125})
+        r_movie = Record(cmd_id=14, cmd_name="movie", args=["mv_01"])
+        r_win = Record(cmd_id=80, cmd_name="window_visible", args=["0"])
+        r_b0 = Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Box 0"])
+        r_choice = Record(cmd_id=91, cmd_name="choice", args=["A"])
+        r_cjump = Record(cmd_id=92, cmd_name="choice_jump", args=["1"])
+        r_fjump = Record(cmd_id=122, cmd_name="flag_jump", args=["flag_x"])
+        r_dead_end = Record(cmd_id=125, cmd_name="end", args=[])
+        r_b1 = Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Box 1"])
+        r_b2 = Record(cmd_id=6, cmd_name="print", args=["Karyl", "Box 2"])
+        r_end = Record(cmd_id=125, cmd_name="end", args=[])
+
+        hdoc = StoryDocument([r_movie, r_win, r_b0, r_choice, r_cjump, r_fjump, r_dead_end, r_b1, r_b2, r_end])
+        hdoc.removed_records.add(r_dead_end.uid)
+        hdoc._rebuild_boxes()
+
+        h0 = scan_continuation_hazards(hdoc, 0)
+        joined0 = "\n".join(h0)
+        for token in ("#14", "#80", "#91", "#92", "#122"):
+            self.assertIn(token, joined0)
+        self.assertNotIn("#125", joined0, "Tombstoned and distant end#125 must not trigger on Box 0")
+
+        h2 = scan_continuation_hazards(hdoc, 2)
+        self.assertEqual(len(h2), 1)
+        self.assertIn("#125", h2[0])
+
+        # Invalid inputs return empty tuple safely
+        self.assertEqual(scan_continuation_hazards(None, 0), ())
+        self.assertEqual(scan_continuation_hazards(empty_doc, 0), ())
+        self.assertEqual(scan_continuation_hazards(hdoc, -1), ())
+        self.assertEqual(scan_continuation_hazards(hdoc, 99), ())
+        self.assertEqual(scan_continuation_hazards(hdoc, True), ())
+
+    def test_05_byte_exact_insert_undo_redo_and_raw_text_snapshot_fail_closed(self) -> None:
+        r_dead = Record(cmd_id=5, cmd_name="face", args=["dead_face"])
+        doc = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["Ep"]),
+            r_dead,
+            Record(cmd_id=12, cmd_name="touch", args=["vo_001"]),
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Hello"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "World"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+        ])
+        doc.removed_records.add(r_dead.uid)
+        doc._rebuild_boxes()
+
+        snapshot = capture_raw_text_snapshot(doc)
+        orig_bin = doc.to_binary()
+        orig_uids = [r.uid for r in doc.records]
+        old_records = copy.deepcopy(doc.records)
+        old_removed = set(doc.removed_records)
+
+        ins = insert_continuation_box(doc, 0)
+        self.assertEqual(ins, 1)
+        inserted_bin = doc.to_binary()
+        inserted_uids = [r.uid for r in doc.records]
+        new_records = copy.deepcopy(doc.records)
+        new_removed = set(doc.removed_records)
+
+        delta = DocumentRecordsDelta(
+            file_path="story.v2.txt",
+            old_records=old_records,
+            new_records=new_records,
+            old_removed_records=old_removed,
+            new_removed_records=new_removed,
+            old_box_idx=0,
+            new_box_idx=1,
+            old_modified_uids=set(),
+            new_modified_uids={doc.boxes[1].uid},
+        )
+        journal = MasterUndoJournal()
+        journal.record(delta, label="Insert Continuation Box #2")
+
+        # Shifted original resolves; new continuation box fails closed
+        self.assertEqual(original_for_current_index(snapshot, doc, 0).speaker, "Pecorine")
+        self.assertIsNone(original_for_current_index(snapshot, doc, 1))
+        self.assertEqual(original_for_current_index(snapshot, doc, 2).speaker, "Kokkoro")
+
+        # Tempered #6: Even if original Box 0 is converted to `tag` OR deleted (making total len == snapshot len),
+        # the synthetic continuation box MUST STILL fail closed!
+        doc_mut = StoryDocument(copy.deepcopy(new_records))
+        doc_mut.removed_records = set(new_removed)
+        doc_mut._rebuild_boxes()
+        doc_mut.delete_boxes([2])  # Now len(doc_mut.boxes) == 2 == len(snapshot.boxes)
+        self.assertIsNone(original_for_current_index(snapshot, doc_mut, 1))
+        doc_mut.set_box_kind(0, "tag")
+        self.assertIsNone(original_for_current_index(snapshot, doc_mut, 1))
+
+        # Byte-exact Undo -> Redo round-trip preserving untouched UIDs & removed_records tombstones
+        op_u = journal.pop_undo()
+        d_u = op_u.deltas[0]
+        doc.records = copy.deepcopy(d_u.old_records)
+        doc.removed_records = set(d_u.old_removed_records)
+        doc._rebuild_boxes()
+        self.assertEqual(doc.to_binary(), orig_bin)
+        self.assertEqual([r.uid for r in doc.records], orig_uids)
+        self.assertIn(r_dead.uid, doc.removed_records)
+
+        op_r = journal.pop_redo()
+        d_r = op_r.deltas[0]
+        doc.records = copy.deepcopy(d_r.new_records)
+        doc.removed_records = set(d_r.new_removed_records)
+        doc._rebuild_boxes()
+        self.assertEqual(doc.to_binary(), inserted_bin)
+        self.assertEqual([r.uid for r in doc.records], inserted_uids)
+        self.assertIn(r_dead.uid, doc.removed_records)
+        self.assertIsNone(original_for_current_index(snapshot, doc, 1))
+
+
+class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
+    def test_06_headless_host_guards_batch_hazards_drift_and_flush(self) -> None:
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Line 1"]),
+            Record(cmd_id=91, cmd_name="choice", args=["A"]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Line 2"]),
+        ])
+        events: list[str] = []
+        journal = MasterUndoJournal()
+
+        def _make_stub():
+            return SimpleNamespace(
+                current_doc=doc,
+                current_file_path=Path("story.v2.txt"),
+                current_box_idx=0,
+                is_box0_active=False,
+                undo_journal=journal,
+                _pa04_skip_warning_session=True,  # Even when True, hazards must still prompt!
+                _reject_unsupported_structural_op=lambda _label: False,
+                var_continuous_view=SimpleNamespace(get=lambda: True),
+                var_preview_compiled=SimpleNamespace(get=lambda: False),
+                _flush_quick_edit_session=lambda: events.append("flush_qe"),
+                _flush_continuous_card_edits=lambda: events.append("flush_cards"),
+                _flush_active_widget=lambda: (events.append("flush_widget"), True)[1],
+                _sync_modified_uids_from_indices=lambda: None,
+                _clear_widget_owners=lambda *a: None,
+                _resync_box_indices_from_uids=lambda: None,
+                _mark_document_dirty=lambda *a: None,
+                _update_views=lambda: None,
+                _sync_clean_view_to_current_box=lambda: None,
+                _dirty_state_changed=lambda: None,
+                _sync_edit_menu_states=lambda: None,
+                _reset_as_selection_anchor=lambda: None,
+                show_toast=lambda msg, **kw: events.append(f"toast:{msg}"),
+                logger=SimpleNamespace(info=lambda *a: None, error=lambda *a: None),
+                _modified_box_uids=set(),
+                _locked_box_uids=set(),
+                _original_jp_by_uid={},
+                _selected_boxes=set(),
+            )
+
+        # 1. Active undo batch fails closed immediately
+        app = _make_stub()
+        with journal.batch("outer"):
+            self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(doc.boxes), 2)
+
+        # 2. Hazard-adjacent insertion commits without a modal and reports a toast.
+        events.clear()
+        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=AssertionError("Insert must be modal-free")):
+            self.assertTrue(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(doc.boxes), 3)
+        self.assertEqual(events[:3], ["flush_qe", "flush_cards", "flush_widget"])
+        self.assertTrue(any("near ADV control command" in event for event in events))
+
+        # 3. A failed editor flush remains fail-closed.
+        events.clear()
+        app.current_box_idx = 0
+        app._flush_active_widget = lambda: False
+        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=AssertionError("No modal expected")):
+            self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(doc.boxes), 3)
+
+    def test_07_wcag_palette_imports_version_ci_governance_and_legacy_assets(self) -> None:
+        # 1. WCAG >= 4.5 contrast in both Light and canonical Dark ("Misora Classic (Dark)") presets
+        for preset_name in ("Misora Purple & White", "Misora Classic (Dark)"):
+            pal = _compute_dialog_palette(THEME_PRESETS[preset_name])
+            pairs = [
+                ("fg_main/bg_main", pal["fg_main"], pal["bg_main"]),
+                ("fg_panel/bg_panel", pal["fg_panel"], pal["bg_panel"]),
+                ("fg_muted/bg_panel", pal["fg_muted"], pal["bg_panel"]),
+                ("badge", pal["badge_fg"], pal["accent"]),
+                ("hazard_title", pal["hazard_title_fg"], pal["hazard_bg"]),
+                ("hazard_body", pal["hazard_body_fg"], pal["hazard_bg"]),
+                ("safe_fg", pal["safe_fg"], pal["safe_bg"]),
+                ("cancel_btn", pal["cancel_fg"], pal["cancel_bg"]),
+                ("confirm_btn", pal["confirm_fg"], pal["confirm_bg"]),
+            ]
+            for label, fg, bg in pairs:
+                with self.subTest(preset=preset_name, pair=label):
+                    ratio = wcag_contrast_ratio(fg, bg)
+                    self.assertGreaterEqual(ratio, 4.5, f"{preset_name} {label}: {fg} on {bg} = {ratio:.2f}")
+
+        # 2. core/continuation_box.py: stdlib + core.story_ast only
+        core_tree = ast.parse(_read("core/continuation_box.py"), filename="core/continuation_box.py")
+        imported = set()
+        for node in ast.walk(core_tree):
+            if isinstance(node, ast.Import):
+                imported.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module)
+                imported.add(node.module.split(".")[0])
+        self.assertNotIn("tkinter", imported)
+        self.assertNotIn("misora", imported)
+        self.assertNotIn("ui", imported)
+
+        # 3. ui/dialogs/continuation_warning.py: zero module-scope import misora, uses legacy_seam, master=, grab/wait
+        dlg_src = _read("ui/dialogs/continuation_warning.py")
+        dlg_tree = ast.parse(dlg_src, filename="ui/dialogs/continuation_warning.py")
+        for node in dlg_tree.body:
+            if isinstance(node, ast.Import):
+                self.assertFalse(any(a.name.split(".")[0] == "misora" for a in node.names))
+            elif isinstance(node, ast.ImportFrom):
+                self.assertNotEqual((node.module or "").split(".")[0], "misora")
+        self.assertIn("from ui.legacy_seam import", dlg_src)
+        self.assertIn("master=self", dlg_src)
+        self.assertIn("safe_grab_release", dlg_src)
+        self.assertIn("apply_window_icon", dlg_src)
+        self.assertIn("grab_set()", dlg_src)
+        self.assertIn("wait_window(", dlg_src)
+        self.assertIn("<Escape>", dlg_src)
+        self.assertIn("WM_DELETE_WINDOW", dlg_src)
+
+        # 4. Single-source version format/parity & legacy on_box_new() untouched
+        import re
+        import core.mtl_engine as mtl_engine
+        m = re.search(r'^__version__\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"\s*$', _read("__init__.py"), re.M)
+        self.assertIsNotNone(m, "Root __init__.py must declare a valid single-source __version__")
+        self.assertEqual(mtl_engine.APP_VERSION, m.group(1))
+        host_src = _read("misora.py")
+        self.assertIn("def on_box_new(self) -> None:", host_src)
+        self.assertIn("def on_insert_continuation_box(self) -> bool:", host_src)
+
+        # 5. CI registration (43 suites) & permissions lock
+        ci_src = _read(".github/workflows/ci-headless.yml")
+        self.assertIn("tests.test_pa04_headless_contract", ci_src)
+        self.assertIn("permissions:\n  contents: read", ci_src)
+        registered = [ln.strip().rstrip("\\").strip() for ln in ci_src.splitlines() if ln.strip().startswith("tests.test_")]
+        self.assertEqual(len(registered), 43)
+
+        # 6. Shipped authorization and outstanding live-client gate have separate owners.
+        milestone = next(line for line in _read("docs/project/MILESTONES.md").splitlines()
+                         if line.startswith("| PA-04 |"))
+        for marker in ("PROJECT-LEAD-GO", "Issue #38 comment 7556953059", "T-09", "PR #39", "WISH-08", "WISH-01", "WISH-07"):
+            self.assertIn(marker, milestone)
+        qa = _read("docs/project/MANUAL_QA.md")
+        self.assertIn("PA-04 — Live Game Client: SIGNED OFF", qa)
+
+        # 7. DEC-04: zero legacy PNGs modified
+        if (REPO_ROOT / ".git").exists():
+            proc = subprocess.run(
+                ["git", "diff", "--name-only", "HEAD", "--", "assets/icons"],
+                cwd=str(REPO_ROOT),
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.assertEqual(proc.stdout.strip(), "", "Legacy icon PNGs must never be modified (DEC-04)")
+
+
+if __name__ == "__main__":
+    unittest.main()

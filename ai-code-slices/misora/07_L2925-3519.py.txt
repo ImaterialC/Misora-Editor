@@ -1,0 +1,595 @@
+    def _process_opened_folder(self, folder: Path, source_label: str = "Folder") -> None:
+        """Handle opening a folder with consistent multi-file prompt, batch safety, and scope assignment."""
+        folder = Path(folder).resolve()
+        try:
+            story_files = (
+                sorted(folder.glob("*.unity3d")) +
+                sorted(folder.glob("*.asset")) +
+                sorted(folder.glob("*.txt"))
+            )
+        except (OSError, PermissionError) as scan_err:
+            self.logger.error(source_label, f"Error scanning folder '{folder}': {scan_err}")
+            messagebox.showerror("Folder Access Error", f"Could not access folder '{folder.name}':\n{scan_err}", parent=self)
+            return
+
+        if not story_files:
+            if source_label == "Drag & Drop":
+                self.lbl_status.config(
+                    text=f"Dropped folder '{folder.name}' contains no story files (.unity3d/.asset/.txt). Scope unchanged."
+                )
+                self.show_toast(f"No story files in: {folder.name}")
+                messagebox.showwarning(
+                    "No Story Files Found",
+                    f"Folder '{folder.name}' contains no Princess Connect story files (.unity3d, .asset, .txt).\n\n"
+                    f"Search and project scopes were left completely unchanged.",
+                    parent=self
+                )
+                return
+
+            ans = True
+            if source_label not in ("Test", "unittest"):
+                ans = messagebox.askyesno(
+                    "Set Search Scope",
+                    f"No story files (.unity3d, .asset, .txt) were found in '{folder.name}'.\n\n"
+                    f"Do you want to set your search scope to this folder anyway?",
+                    parent=self,
+                    default=messagebox.NO
+                )
+            if ans:
+                self.selected_search_folder = folder
+                self.last_opened_dir = folder
+                self.folder_path_var.set(str(folder))
+                self.scope_var.set("folder")
+                self._sync_scope_widgets()
+                self._save_user_prefs(silent=True)
+                self.lbl_status.config(text=f"Search scope set to folder: '{folder.name}' (no story files found to open)")
+                self.show_toast(f"Search folder set to: {folder.name}")
+            return
+
+        self.last_opened_dir = folder
+        if len(story_files) == 1:
+            try:
+                self.open_file(story_files[0])
+                self.scope_var.set("current")
+                self._sync_scope_widgets()
+                self._save_user_prefs(silent=True)
+                self.lbl_status.config(
+                    text=f"Opened \"{story_files[0].name}\" from folder. Search scope set to Current File(s)."
+                )
+            except Exception as exc:  # noqa: BLE001
+                self.logger.error(source_label, f"Could not open {story_files[0].name}: {exc}")
+        else:
+            ans = messagebox.askyesnocancel(
+                "Open Folder Story Files",
+                f"Found {len(story_files)} story file(s) in folder '{folder.name}'.\n\n"
+                f"  Yes    – Open all {len(story_files)} files as editor tabs\n"
+                f"  No     – Set search scope to this folder only (open nothing)\n"
+                f"  Cancel – Abort: do nothing, keep current state",
+                default=messagebox.YES,
+            )
+            if ans is True:
+                if self._check_batch_safety(story_files):
+                    opened = 0
+                    for sf in story_files:
+                        try:
+                            self.open_file(sf)
+                            opened += 1
+                        except Exception as exc:  # noqa: BLE001
+                            self.logger.error(source_label, f"Could not open {sf.name}: {exc}")
+                    # When all files are opened into tabs, switch scope to Current File(s)
+                    self.scope_var.set("current")
+                    self._sync_scope_widgets()
+                    self._save_user_prefs(silent=True)
+                    self.lbl_status.config(
+                        text=f"Opened {opened} file(s) into tabs. Search scope set to Current File(s)."
+                    )
+                else:
+                    self.lbl_status.config(text=f"{source_label} cancelled by user.")
+            elif ans is False:
+                # "No" = Set search scope to this folder only (open nothing)
+                self.selected_search_folder = folder
+                self.folder_path_var.set(str(folder))
+                self.scope_var.set("folder")
+                self._sync_scope_widgets()
+                self._save_user_prefs(silent=True)
+                self.lbl_status.config(
+                    text=f"Search scope set to folder: '{folder.name}' ({len(story_files)} story file(s) found). No files opened."
+                )
+                self.show_toast(f"Search folder set to: {folder.name}")
+            else:
+                # "Cancel" = Abort: do nothing, touch nothing!
+                self.lbl_status.config(text=f"{source_label} cancelled. No changes made.")
+
+    # -------------------------------------------------------------------------
+    # Environment & WCAG Contrast-Safe ttk Styling (#13, #4, #7)
+    # -------------------------------------------------------------------------
+    def _set_project_folder(self, folder: Union[str, Path]) -> None:
+        """Central setter for project_folder; replaces XUAT search roots cleanly (Rule 1)."""
+        p = Path(folder)
+        self.project_folder = p
+        self.bepinex_project_folder = p
+        xuat_dir = self._resolve_xuat_text_root(p)
+        self.xuat_search_roots = [xuat_dir] if (xuat_dir and xuat_dir.exists()) else []
+        if getattr(self, "_ui_ready", False) and hasattr(self, "_refresh_xuat_index_async"):
+            self._refresh_xuat_index_async()
+
+    def _resolve_xuat_text_root(self, proj_dir: Optional[Path]) -> Optional[Path]:
+        """Resolve XUAT text root strictly to Translation\\en\\Text (or Text)."""
+        if not proj_dir:
+            return None
+        candidates = [
+            proj_dir / "src" / "BepInEx" / "Translation" / "en" / "Text",
+            proj_dir / "BepInEx" / "Translation" / "en" / "Text",
+            proj_dir / "Translation" / "en" / "Text",
+            proj_dir / "Text",
+        ]
+        for c in candidates:
+            if c.is_dir():
+                return c
+        return proj_dir if proj_dir.is_dir() else None
+
+
+    def _detect_environment(self) -> None:
+        """Auto-detect Priconne mod/translation project roots (BepInEx, MelonLoader, XUAT) and Notepad++."""
+        candidates = [
+            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx\Translation\en"),
+            Path(r"C:\[Gacha]\PriconneRe-TL\src\BepInEx"),
+        ]
+        active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        if active_proj and active_proj.exists():
+            candidates.insert(0, active_proj)
+
+        found_proj = None
+        for c in candidates:
+            if c.exists():
+                found_proj = c
+                break
+
+        # If user has not explicitly configured project_folder, adopt the detected mod root
+        if not getattr(self, "project_folder", None) and found_proj:
+            self._set_project_folder(found_proj)
+        elif getattr(self, "project_folder", None):
+            self._set_project_folder(self.project_folder)
+
+        # Auto-detect Notepad++ if not already set
+        if not self.notepadpp_path or not Path(self.notepadpp_path).exists():
+            for npp_dir in (os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")):
+                candidate = Path(npp_dir) / "Notepad++" / "notepad++.exe"
+                if candidate.is_file():
+                    self.notepadpp_path = candidate
+                    break
+
+    def _get_backup_dir(self) -> Path:
+        """Return user-configured backup folder, defaulting to SCRIPT_DIR / 'backups'."""
+        if self.backup_folder:
+            p = Path(self.backup_folder)
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+        default_bak = SCRIPT_DIR / "backups"
+        default_bak.mkdir(parents=True, exist_ok=True)
+        return default_bak
+
+    def _apply_styles(self) -> None:
+        """Apply WCAG contrast-safe theme colors & UI font sizing to all ttk widgets."""
+        t = self.theme
+        u_sz = int(self.prefs["ui_font_size"])
+        dark_panel = self._is_dark_color(t["bg_panel"])
+
+        # Compute WCAG optimal foregrounds for every surface & interactive state
+        fg_on_dark = best_contrast_fg(t["bg_dark"], t["fg_text"], "#ffffff")
+        fg_on_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        fg_on_editor = best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+
+        accent_bg = t["misora_pink"]
+        accent_hover = t["misora_pink_hover"]
+        accent_press = t["misora_pink_active"]
+        fg_accent = best_contrast_fg(accent_bg)
+        fg_accent_hover = best_contrast_fg(accent_hover)
+        fg_accent_press = best_contrast_fg(accent_press)
+
+        btn_bg = self._shift_hex(t["bg_panel"], 10 if dark_panel else -8)
+        btn_hover = self._shift_hex(t["bg_panel"], 22 if dark_panel else -16)
+        btn_press = self._shift_hex(t["bg_panel"], -6 if dark_panel else -24)
+        fg_btn = best_contrast_fg(btn_bg, t["fg_text"], "#ffffff")
+        fg_btn_hover = best_contrast_fg(btn_hover, t["fg_text"], "#ffffff")
+        fg_btn_press = best_contrast_fg(btn_press, t["fg_text"], "#ffffff")
+
+        small_bg = t["bg_editor"]
+        fg_small = best_contrast_fg(small_bg, t["fg_text"], "#ffffff")
+
+        hl_bg = t["highlight_bg"]
+        fg_hl = best_contrast_fg(hl_bg, t["misora_pink"], "#ffffff")
+
+        style = ttk.Style(self)
+        try:
+            style.theme_use("clam")
+        except Exception:
+            pass
+
+        style.configure(".", background=t["bg_dark"], foreground=fg_on_dark, borderwidth=0)
+        style.configure("TFrame", background=t["bg_dark"])
+        style.configure("Panel.TFrame", background=t["bg_panel"])
+
+        style.configure("TLabel", background=t["bg_dark"], foreground=fg_on_dark, font=("Segoe UI", u_sz))
+        style.configure("Panel.TLabel", background=t["bg_panel"], foreground=fg_on_panel, font=("Segoe UI", u_sz))
+        style.configure("Header.TLabel", font=("Segoe UI", u_sz + 1, "bold"), foreground=t["misora_pink"])
+        style.configure("Muted.TLabel", foreground=t["fg_muted"], font=("Segoe UI", max(8, u_sz - 1)))
+
+        # WCAG-safe Checkbox & Radiobutton clarity across Light & Dark themes (U21)
+        ind_bg_unsel = t["bg_editor"]
+        ind_fg_unsel = best_contrast_fg(ind_bg_unsel, t["fg_text"], "#ffffff")
+        ind_bg_sel = t["misora_pink"]
+        ind_fg_sel = best_contrast_fg(ind_bg_sel)
+        ind_bg_dis = self._shift_hex(t["bg_panel"], 18 if dark_panel else -18)
+        ind_fg_dis = _wcag_muted_fg(t["fg_muted"], ind_bg_dis, best_contrast_fg(ind_bg_dis, t["fg_text"], "#ffffff"))
+
+        def _configure_toggle_style(
+            style_name: str,
+            surface_bg: str,
+            fg_norm: str,
+            fg_act: str,
+            font_spec: Tuple[Any, ...],
+        ) -> None:
+            fg_dis = _wcag_muted_fg(t["fg_muted"], surface_bg, fg_norm)
+            style.configure(
+                style_name,
+                background=surface_bg,
+                foreground=fg_norm,
+                font=font_spec,
+                focuscolor=t["misora_pink"],
+                indicatorsize=14,
+                indicatormargin=(2, 2, 6, 2),
+                indicatorrelief="flat",
+                indicatorbackground=ind_bg_unsel,
+                indicatorforeground=ind_fg_unsel,
+                upperbordercolor=t["border"],
+                lowerbordercolor=t["border"],
+            )
+            style.map(
+                style_name,
+                background=[("disabled", surface_bg), ("active", surface_bg), ("!active", surface_bg)],
+                foreground=[("disabled", fg_dis), ("active", fg_act), ("focus", fg_act), ("!active", fg_norm)],
+                indicatorbackground=[
+                    ("disabled", ind_bg_dis),
+                    ("selected", ind_bg_sel),
+                    ("!selected", ind_bg_unsel),
+                ],
+                indicatorforeground=[
+                    ("disabled", ind_fg_dis),
+                    ("selected", ind_fg_sel),
+                    ("!selected", ind_fg_unsel),
+                ],
+                upperbordercolor=[
+                    ("selected", accent_press),
+                    ("active", t["misora_pink"]),
+                    ("!selected", t["border"]),
+                ],
+                lowerbordercolor=[
+                    ("selected", accent_press),
+                    ("active", t["misora_pink"]),
+                    ("!selected", t["border"]),
+                ],
+            )
+
+        accent_panel_fg = _ensure_contrast_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_panel"], t["fg_text"], "#ffffff")
+        accent_panel_hover = _ensure_wcag_fg(t["misora_pink_hover"], t["bg_panel"], t["fg_text"], "#ffffff")
+        panel_hover_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_panel"], t["fg_text"], "#ffffff")
+        dark_hover_fg = _ensure_wcag_fg(t["misora_pink"], t["bg_dark"], t["fg_text"], "#ffffff")
+
+        _configure_toggle_style("TCheckbutton", t["bg_dark"], fg_on_dark, dark_hover_fg, ("Segoe UI", u_sz))
+        _configure_toggle_style("Panel.TCheckbutton", t["bg_panel"], fg_on_panel, panel_hover_fg, ("Segoe UI", u_sz))
+        _configure_toggle_style("Accent.TCheckbutton", t["bg_panel"], accent_panel_fg, accent_panel_hover, ("Segoe UI", max(8, u_sz - 1), "bold"))
+        _configure_toggle_style("TRadiobutton", t["bg_dark"], fg_on_dark, dark_hover_fg, ("Segoe UI", u_sz))
+        _configure_toggle_style("Panel.TRadiobutton", t["bg_panel"], fg_on_panel, panel_hover_fg, ("Segoe UI", u_sz))
+
+        # Primary Accent Action Button
+        style.configure(
+            "Pink.TButton",
+            background=accent_bg,
+            foreground=fg_accent,
+            bordercolor=accent_press,
+            darkcolor=accent_press,
+            lightcolor=accent_hover,
+            borderwidth=1,
+            relief="raised",
+            font=("Segoe UI", u_sz, "bold"),
+            padding=(10, 4),
+        )
+        style.map(
+            "Pink.TButton",
+            background=[
+                ("disabled", btn_bg),
+                ("pressed", accent_press),
+                ("active", accent_hover),
+            ],
+            foreground=[
+                ("disabled", t["fg_muted"]),
+                ("pressed", fg_accent_press),
+                ("active", fg_accent_hover),
+            ],
+        )
+
+        # Distinct Box Navigation Buttons (< Prev / Next >) (#4 / U13 compact)
+        style.configure(
+            "Nav.TButton",
+            background=btn_bg,
+            foreground=fg_btn,
+            bordercolor=t["misora_pink"],
+            darkcolor=t["border"],
+            lightcolor=t["misora_pink"],
+            borderwidth=1,
+            relief="raised",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            padding=(5, 2),
+        )
+        style.map(
+            "Nav.TButton",
+            background=[
+                ("disabled", t["bg_editor"]),
+                ("pressed", accent_press),
+                ("active", accent_bg),
+            ],
+            foreground=[
+                ("disabled", t["fg_muted"]),
+                ("pressed", fg_accent_press),
+                ("active", fg_accent),
+            ],
+        )
+
+        # Standard Button
+        style.configure(
+            "TButton",
+            background=btn_bg,
+            foreground=fg_btn,
+            bordercolor=t["border"],
+            darkcolor=t["border"],
+            lightcolor=btn_hover,
+            borderwidth=1,
+            relief="raised",
+            font=("Segoe UI", u_sz),
+            padding=(7, 3),
+        )
+        style.map(
+            "TButton",
+            background=[
+                ("disabled", t["bg_editor"]),
+                ("pressed", btn_press),
+                ("active", btn_hover),
+            ],
+            foreground=[
+                ("disabled", t["fg_muted"]),
+                ("pressed", fg_btn_press),
+                ("active", fg_btn_hover),
+            ],
+        )
+
+        # Search Panel Action Buttons (BUG-38 parity: identical font & padding)
+        style.configure(
+            "Search.TButton",
+            background=btn_bg,
+            foreground=fg_btn,
+            bordercolor=t["border"],
+            darkcolor=t["border"],
+            lightcolor=btn_hover,
+            borderwidth=1,
+            relief="raised",
+            font=("Segoe UI", u_sz),
+            padding=(6, 2),
+        )
+        style.map(
+            "Search.TButton",
+            background=[
+                ("disabled", t["bg_editor"]),
+                ("pressed", btn_press),
+                ("active", btn_hover),
+            ],
+            foreground=[
+                ("disabled", t["fg_muted"]),
+                ("active", fg_btn),
+            ],
+        )
+        style.configure(
+            "SearchPink.TButton",
+            background=accent_bg,
+            foreground=fg_accent,
+            bordercolor=accent_press,
+            darkcolor=accent_press,
+            lightcolor=accent_hover,
+            borderwidth=1,
+            relief="raised",
+            font=("Segoe UI", u_sz),
+            padding=(6, 2),
+        )
+        style.map(
+            "SearchPink.TButton",
+            background=[
+                ("disabled", btn_bg),
+                ("pressed", accent_press),
+                ("active", accent_hover),
+            ],
+            foreground=[
+                ("disabled", t["fg_muted"]),
+                ("pressed", fg_accent_press),
+                ("active", fg_accent_hover),
+            ],
+        )
+
+        # Compact Utility Button
+        style.configure(
+            "Small.TButton",
+            background=small_bg,
+            foreground=fg_small,
+            bordercolor=t["border"],
+            borderwidth=1,
+            relief="raised",
+            font=("Segoe UI", max(8, u_sz - 1)),
+            padding=(6, 1),
+        )
+        style.map(
+            "Small.TButton",
+            background=[("active", btn_hover), ("pressed", btn_press)],
+            foreground=[("active", fg_btn_hover), ("pressed", fg_btn_press)],
+        )
+
+        # NGUI Ribbon — Prominent Action Buttons (Color, Grad, Ruby) (#7)
+        style.configure(
+            "RibbonPrimary.TButton",
+            background=accent_bg,
+            foreground=fg_accent,
+            bordercolor=accent_press,
+            borderwidth=1,
+            relief="raised",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            padding=(3, 1),
+        )
+        style.map(
+            "RibbonPrimary.TButton",
+            background=[("active", accent_hover), ("pressed", accent_press)],
+            foreground=[("active", fg_accent_hover), ("pressed", fg_accent_press)],
+        )
+
+        # NGUI Ribbon — Standard Secondary Button ([-], {player}) (#7)
+        style.configure(
+            "Ribbon.TButton",
+            background=btn_bg,
+            foreground=fg_btn,
+            bordercolor=t["border"],
+            borderwidth=1,
+            relief="raised",
+            font=("Segoe UI", max(8, u_sz - 1), "bold"),
+            padding=(2, 1),
+        )
+        style.map(
+            "Ribbon.TButton",
+            background=[("active", hl_bg), ("pressed", btn_press)],
+            foreground=[("active", fg_hl), ("pressed", fg_btn_press)],
+        )
+
+        # NGUI Ribbon — Tiny Mini-Buttons (B, I, U, S, Sub, Sup, Undo, Redo) (#7)
+        style.configure(
+            "RibbonMini.TButton",
+            background=btn_bg,
+            foreground=fg_btn,
+            bordercolor=t["border"],
+            borderwidth=1,
+            relief="raised",
+            font=("Segoe UI", max(7, u_sz - 2), "bold"),
+            padding=(1, 0),
+        )
+        style.map(
+            "RibbonMini.TButton",
+            background=[("active", hl_bg), ("pressed", btn_press)],
+            foreground=[("active", fg_hl), ("pressed", fg_btn_press)],
+        )
+
+        style.configure(
+            "TEntry",
+            fieldbackground=t["bg_editor"],
+            foreground=fg_on_editor,
+            insertcolor=t["misora_pink"],
+            bordercolor=t["border"],
+            lightcolor=t["border"],
+            darkcolor=t["border"],
+        )
+        style.map(
+            "TEntry",
+            fieldbackground=[("disabled", t["bg_panel"]), ("readonly", t["bg_panel"])],
+            foreground=[("disabled", t["fg_muted"]), ("readonly", fg_on_panel)],
+        )
+
+        style.configure(
+            "TCombobox",
+            fieldbackground=t["bg_editor"],
+            background=btn_bg,
+            foreground=fg_on_editor,
+            arrowcolor=t["misora_pink"],
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", t["bg_editor"])],
+            foreground=[("readonly", fg_on_editor)],
+            selectbackground=[("readonly", t["bg_editor"])],
+            selectforeground=[("readonly", fg_on_editor)],
+        )
+
+        # Treeview & Treeview.Heading Styling (BUG-31 / DEP-1 FIRST)
+        tree_bg = t["bg_editor"]
+        tree_fg = best_contrast_fg(tree_bg, t["fg_text"], "#ffffff")
+        sel_bg = t["misora_pink"]
+        sel_fg = best_contrast_fg(sel_bg)
+        heading_bg = btn_bg
+        heading_fg = best_contrast_fg(heading_bg, t["fg_text"], "#ffffff")
+        heading_hover = btn_hover
+        heading_fg_hover = best_contrast_fg(heading_hover, t["fg_text"], "#ffffff")
+
+        style.configure(
+            "Treeview",
+            background=tree_bg,
+            fieldbackground=tree_bg,
+            foreground=tree_fg,
+            font=("Segoe UI", u_sz),
+            rowheight=max(20, u_sz * 2),
+        )
+        style.map(
+            "Treeview",
+            background=[("selected", sel_bg)],
+            foreground=[("selected", sel_fg)],
+        )
+
+        style.configure(
+            "Treeview.Heading",
+            background=heading_bg,
+            foreground=heading_fg,
+            font=("Segoe UI", u_sz, "bold"),
+            relief="raised",
+            borderwidth=1,
+        )
+        style.map(
+            "Treeview.Heading",
+            background=[("active", heading_hover)],
+            foreground=[("active", heading_fg_hover)],
+        )
+
+        # Dark/Light Flat Scrollbar Styling for clam ttk.Scrollbar (WISH-10)
+        if dark_panel:
+            sb_trough = self._shift_hex(t["bg_editor"], -4)
+            sb_thumb = self._shift_hex(t["bg_panel"], 26)
+            sb_thumb_hover = self._shift_hex(t["bg_panel"], 44)
+            sb_dark = self._shift_hex(t["bg_panel"], 22)
+            sb_light = self._shift_hex(t["bg_panel"], 32)
+        else:
+            sb_trough = self._shift_hex(t["bg_dark"], 4)
+            sb_thumb = self._shift_hex(t["border"], -10)
+            sb_thumb_hover = self._shift_hex(t["border"], -32)
+            sb_dark = sb_thumb
+            sb_light = sb_thumb
+        sb_press = t["misora_pink_active"]
+        sb_arrow_press = best_contrast_fg(sb_press)
+
+        for sb_style in ("TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"):
+            style.configure(
+                sb_style,
+                troughcolor=sb_trough,
+                background=sb_thumb,
+                bordercolor=t["border"],
+                darkcolor=sb_dark,
+                lightcolor=sb_light,
+                arrowcolor=t["fg_muted"],
+                gripcount=0,
+                relief="flat",
+                borderwidth=1,
+            )
+            style.map(
+                sb_style,
+                background=[
+                    ("disabled", sb_trough),
+                    ("pressed", sb_press),
+                    ("active", sb_thumb_hover),
+                ],
+                arrowcolor=[
+                    ("disabled", t["border"]),
+                    ("pressed", sb_arrow_press),
+                    ("active", t["fg_text"]),
+                ],
+            )
+

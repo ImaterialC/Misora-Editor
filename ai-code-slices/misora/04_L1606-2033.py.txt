@@ -1,0 +1,428 @@
+    def _on_root_destroy(self, event: tk.Event) -> None:
+        if event.widget is self:
+            self._teardown_app_resources()
+
+    def destroy(self) -> None:
+        self._teardown_app_resources()
+
+        # S8b-2: Dispose all open document environments and prune icon cache
+        try:
+            for entry in list(getattr(self, "open_documents", {}).values()):
+                if isinstance(entry, dict) and entry.get("env"):
+                    dispose_unity_env(entry["env"])
+            if getattr(self, "current_unity_env", None):
+                dispose_unity_env(self.current_unity_env)
+                self.current_unity_env = None
+            prune_icon_cache(self)
+            prune_preview_cache(self)
+            if hasattr(self, "_all_script_render_images"):
+                self._all_script_render_images.clear()
+            if hasattr(self, "_dialogue_preview_images"):
+                self._dialogue_preview_images.clear()
+            if hasattr(self, "_clear_card_registry"):
+                self._clear_card_registry()
+            if hasattr(self, "_as_card_pool"):
+                self._as_card_pool.clear()
+            self._as_box0_card = None
+            if hasattr(self, "_qe_seg_widgets"):
+                self._qe_seg_widgets.clear()
+            self._qe_session = None
+        except Exception:
+            pass
+
+        if hasattr(self, "font_manager") and self.font_manager:
+            try:
+                self.font_manager.dispose()
+            except Exception:
+                pass
+
+        # Collect descendant widget refs before super().destroy() clears children dicts
+        _dead_widgets: List[Any] = []
+        _w_stack = list(getattr(self, "children", {}).values())
+        while _w_stack:
+            _w = _w_stack.pop()
+            _dead_widgets.append(_w)
+            _ch = getattr(_w, "children", None)
+            if isinstance(_ch, dict) and _ch:
+                _w_stack.extend(_ch.values())
+
+        # Collect detached Tk variables/images/fonts on the live Tcl main thread before super().destroy()
+        gc.collect()
+        try:
+            super().destroy()
+        except tk.TclError:
+            pass
+        finally:
+            # Break remaining widget/helper cycles so self.app = None frees _tkinter.tkapp synchronously on main thread
+            self._progress_mgr = None
+            if hasattr(self, "_all_menus") and isinstance(self._all_menus, list):
+                self._all_menus.clear()
+            for _w in _dead_widgets:
+                _ch = getattr(_w, "children", None)
+                if isinstance(_ch, dict):
+                    _ch.clear()
+                _tip = getattr(_w, "_tooltip", None)
+                if _tip is not None:
+                    try:
+                        _tip.cancel_timer()
+                        _tip.hide_tip()
+                    except Exception:
+                        pass
+                    _tip.widget = None
+                    _tip._label = None
+                    _tip.tip_window = None
+                    try:
+                        _w._tooltip = None
+                    except Exception:
+                        pass
+                if hasattr(_w, "_pa01_icon_ref"):
+                    try:
+                        _w._pa01_icon_ref = None
+                    except Exception:
+                        pass
+                if hasattr(_w, "master"):
+                    _w.master = None
+                if hasattr(_w, "_tclCommands"):
+                    _w._tclCommands = None
+                if hasattr(_w, "tk"):
+                    _w.tk = None
+            _dead_widgets.clear()
+            if hasattr(self, "children") and isinstance(self.children, dict):
+                self.children.clear()
+            for attr, val in list(self.__dict__.items()):
+                if val is not self and (
+                    isinstance(val, tk.Misc)
+                    or type(val).__name__ in ("_ProgressTaskManager", "_ReplaceRowProxy", "ToolTip", "DebugConsoleController", "AIPromptPanel")
+                ):
+                    setattr(self, attr, None)
+            gc.collect()
+            # Terminate background logger last inside safe try/except (BUG-32)
+            if hasattr(self, "logger") and self.logger:
+                try:
+                    self.logger.close()
+                except Exception:
+                    pass
+
+    # -------------------------------------------------------------------------
+    # Persistent Preferences & Contrast-Safe Theme Helpers (#2 & #13)
+    # -------------------------------------------------------------------------
+    def _cleanup_config_tmp_file(self, tmp_path: Path) -> bool:
+        """Remove an orphaned config .tmp file safely, clearing read-only bits on Windows (STAB-EXTRA-02)."""
+        try:
+            if not tmp_path.exists():
+                return True
+        except OSError as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", f"Could not stat config temp file '{tmp_path}': {exc}")
+            return False
+        try:
+            tmp_path.unlink(missing_ok=True)
+            return True
+        except PermissionError as first_err:
+            try:
+                os.chmod(tmp_path, 0o666)
+                tmp_path.unlink(missing_ok=True)
+                return True
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning(
+                        "UI / Theme / Config",
+                        f"Failed removing orphan config temp file '{tmp_path}': {exc or first_err}",
+                    )
+                return False
+        except Exception as exc:
+            if getattr(self, "logger", None):
+                self.logger.warning("UI / Theme / Config", f"Failed removing orphan config temp file '{tmp_path}': {exc}")
+            return False
+
+    def _load_user_prefs(self) -> Dict[str, Any]:
+        """Load saved font, theme & debug settings from misora_config.json."""
+        orphan_tmp = CONFIG_PATH.with_suffix(".json.tmp")
+        try:
+            if orphan_tmp.exists():
+                if self._cleanup_config_tmp_file(orphan_tmp) and getattr(self, "logger", None):
+                    self.logger.info("UI / Theme / Config", f"Removed orphaned config temp file '{orphan_tmp}'")
+        except OSError:
+            pass
+        merged_theme = dict(DEFAULT_PREFS["theme"])
+        merged_debug: Dict[str, Any] = {
+            "log_to_file": False,
+            "level": "Info",
+            "categories": {cat: True for cat in LOG_CATEGORIES},
+        }
+        prefs: Dict[str, Any] = {
+            "dialogue_font_family": DEFAULT_PREFS["dialogue_font_family"],
+            "dialogue_font_size": DEFAULT_PREFS["dialogue_font_size"],
+            "raw_font_size": DEFAULT_PREFS["raw_font_size"],
+            "ui_font_size": DEFAULT_PREFS["ui_font_size"],
+            "theme": merged_theme,
+            "debug": merged_debug,
+        }
+        config_existed = CONFIG_PATH.is_file()
+        loaded_raw: Dict[str, Any] = {}
+        if config_existed:
+            try:
+                raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    loaded_raw = raw
+                    self._setup_wizard_completed = raw.get("setup_wizard_completed") is True
+                    if isinstance(raw.get("dialogue_font_family"), str) and raw["dialogue_font_family"].strip():
+                        raw_fam = raw["dialogue_font_family"].strip()
+                        if hasattr(self, "font_manager"):
+                            migrated_fam, was_migrated = self.font_manager.migrate_legacy_font(raw_fam)
+                            prefs["dialogue_font_family"] = migrated_fam
+                            if was_migrated:
+                                self._font_migration_notice = (
+                                    f"Migrated legacy font '{raw_fam}' to '{migrated_fam}'."
+                                )
+                                self.logger.info("UI / Theme / Config", self._font_migration_notice)
+                        else:
+                            prefs["dialogue_font_family"] = raw_fam
+                    for k, lo, hi in (
+                        ("dialogue_font_size", 8, 28),
+                        ("raw_font_size", 7, 22),
+                        ("ui_font_size", 8, 16),
+                    ):
+                        val = raw.get(k)
+                        if isinstance(val, int) and not isinstance(val, bool) and lo <= val <= hi:
+                            prefs[k] = val
+                    saved_theme = raw.get("theme")
+                    if isinstance(saved_theme, dict):
+                        for tk_key in merged_theme:
+                            hv = saved_theme.get(tk_key)
+                            if isinstance(hv, str) and HEX_COLOR_RE.match(hv.strip()):
+                                merged_theme[tk_key] = hv.strip().lower()
+                    saved_dbg = raw.get("debug")
+                    if isinstance(saved_dbg, dict):
+                        # Legacy console_visible key is tolerated and silently ignored (RM-01)
+                        if isinstance(saved_dbg.get("log_to_file"), bool):
+                            merged_debug["log_to_file"] = saved_dbg["log_to_file"]
+                        if saved_dbg.get("level") in LOG_LEVELS:
+                            merged_debug["level"] = saved_dbg["level"]
+                        scats = saved_dbg.get("categories")
+                        if isinstance(scats, dict):
+                            for cat in LOG_CATEGORIES:
+                                if cat == ALWAYS_ON_CATEGORY:
+                                    merged_debug["categories"][cat] = True
+                                elif isinstance(scats.get(cat), bool):
+                                    merged_debug["categories"][cat] = scats[cat]
+                self.logger.debug("UI / Theme / Config", f"Loaded config from {CONFIG_PATH}")
+                # Load Step 3-4 path/dock config (additive; no version bump needed)
+                def _load_path(key: str) -> Optional[Path]:
+                    v = raw.get(key)
+                    return Path(v) if isinstance(v, str) and v else None
+                self.backup_folder = _load_path("backup_folder")
+                self.project_folder = _load_path("project_folder") or _load_path("bepinex_project_folder")
+                self.bepinex_project_folder = self.project_folder
+                self.datamine_exe = _load_path("datamine_exe")
+                self.external_editor_path = _load_path("external_editor_path")
+                self.notepadpp_path = _load_path("notepadpp_path")
+                self.last_opened_dir = _load_path("last_opened_dir")
+                self.last_project_dir = _load_path("last_project_dir")
+                self.inject_destination_dir = _load_path("inject_destination_dir")
+                raw_inject_mode = raw.get("inject_mode")
+                if isinstance(raw_inject_mode, str) and raw_inject_mode in ("destination", "in_place"):
+                    self.inject_mode = raw_inject_mode
+                self.selected_search_folder = _load_path("selected_search_folder")
+                if isinstance(raw.get("saved_opened_files"), list):
+                    self._saved_opened_files = [Path(p) for p in raw["saved_opened_files"] if isinstance(p, str) and p and Path(p).exists()]
+                else:
+                    self._saved_opened_files = []
+                self._saved_active_file = _load_path("saved_active_file")
+                if isinstance(raw.get("recent_files"), list):
+                    self.recent_files = [Path(p) for p in raw["recent_files"] if isinstance(p, str) and p and Path(p).exists()]
+                else:
+                    self.recent_files = []
+                if isinstance(raw.get("left_dock_tab"), str):
+                    self._left_dock_tab = raw["left_dock_tab"]
+                if isinstance(raw.get("left_dock_width"), int):
+                    self._left_dock_width = max(140, min(600, raw["left_dock_width"]))
+                self._subtitle_tip_hidden = raw.get("subtitle_tip_hidden") is True
+                if isinstance(raw.get("datamine_confirm_skip"), bool):
+                    self._datamine_confirm_skip = raw["datamine_confirm_skip"]
+                if isinstance(raw.get("show_line_numbers"), bool):
+                    self.show_line_numbers = raw["show_line_numbers"]
+                if isinstance(raw.get("show_column_ruler"), bool):
+                    self.show_column_ruler = raw["show_column_ruler"]
+                if isinstance(raw.get("mtl"), dict):
+                    mtl_raw = dict(raw["mtl"])
+                    raw_local_url = mtl_raw.get("local_mtl_url")
+                    if isinstance(raw_local_url, str) and raw_local_url.strip():
+                        migrated_url = self._migrate_legacy_localhost_url(raw_local_url.strip())
+                        if migrated_url != raw_local_url:
+                            mtl_raw["local_mtl_url"] = migrated_url
+                            mtl_raw["local_mtl_trusted"] = False
+                            mtl_raw["local_mtl_trusted_url"] = ""
+                            self.logger.info(
+                                "MTL",
+                                f"Migrated legacy local_mtl_url '{raw_local_url}' to '{migrated_url}' (S1 consent reset).",
+                            )
+                    self.mtl_config = MTLConfig.from_dict(mtl_raw)
+                    _rt = vars(self).get("_mtl_plugin_runtime") if hasattr(self, "__dict__") else None
+                    if _rt is not None:
+                        _rt.sync_from_config(self.mtl_config)
+                self.mecab_config = MecabConfig.from_dict(raw.get("mecab"))
+                self.glossary_config = GlossaryConfig.from_dict(raw.get("glossary"))
+                workflow = raw.get("story_workflow")
+                self._story_workflow_config = dict(workflow) if isinstance(workflow, dict) else {}
+                _mecab_rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
+                if _mecab_rt is not None:
+                    _mecab_rt.sync_from_config(self.mecab_config)
+                self._ai_prompt_presets = load_ai_prompt_presets(
+                    raw,
+                    legacy_mtl=raw.get("mtl") if isinstance(raw.get("mtl"), dict) else None,
+                    default_llm_prompt=DEFAULT_LLM_PROMPT,
+                )
+                self._ai_quick_launch_urls = load_quick_launch_urls(raw)
+                if isinstance(raw.get("dnd_batch_threshold"), int):
+                    self.dnd_batch_threshold = max(0, raw["dnd_batch_threshold"])
+                if isinstance(raw.get("dnd_size_threshold_mb"), (int, float)):
+                    self.dnd_size_threshold_mb = max(0.0, float(raw["dnd_size_threshold_mb"]))
+                if isinstance(raw.get("dnd_filter_binary"), bool):
+                    self.dnd_filter_binary = raw["dnd_filter_binary"]
+                if isinstance(raw.get("window_geometry"), str) and raw["window_geometry"].strip():
+                    self._saved_geometry = raw["window_geometry"].strip()
+                if isinstance(raw.get("continuous_view"), bool):
+                    self._saved_continuous_view = raw["continuous_view"]
+                if isinstance(raw.get("sync_xuat"), bool):
+                    self._saved_sync_xuat = raw["sync_xuat"]
+                if isinstance(raw.get("show_edit_ribbon"), bool):
+                    self._saved_show_edit_ribbon = raw["show_edit_ribbon"]
+                if isinstance(raw.get("show_ngui_ribbon"), bool):
+                    self._saved_show_ngui_ribbon = raw["show_ngui_ribbon"]
+                if isinstance(raw.get("mtl_drawer_enabled_engines"), dict):
+                    defaults = {
+                        eng: (eng in ("XUAT Cache", "Google"))
+                        for eng in self._MTL_DRAWER_ENGINE_ORDER
+                    }
+                    for eng_name in defaults:
+                        val = raw["mtl_drawer_enabled_engines"].get(eng_name)
+                        if isinstance(val, bool):
+                            defaults[eng_name] = val
+                    self._mtl_drawer_enabled_engines = defaults
+                sources = raw.get("xuat_cache_enabled")
+                if isinstance(sources, dict):
+                    for key in self.xuat_cache_enabled:
+                        if isinstance(sources.get(key), bool):
+                            self.xuat_cache_enabled[key] = sources[key]
+                raw_xc = raw.get("xuat_cleanup")
+                if isinstance(raw_xc, dict):
+                    if isinstance(raw_xc.get("safety_backup_enabled"), bool):
+                        self.xuat_safety_backup_enabled = raw_xc["safety_backup_enabled"]
+                    arch_dir_str = raw_xc.get("archive_dir")
+                    if isinstance(arch_dir_str, str) and arch_dir_str.strip():
+                        self.xuat_archive_dir = Path(arch_dir_str.strip())
+                    arch_ext_str = raw_xc.get("archive_ext")
+                    if isinstance(arch_ext_str, str) and arch_ext_str.strip():
+                        ext_clean = arch_ext_str.strip()
+                        self.xuat_archive_ext = ext_clean if ext_clean.startswith(".") else "." + ext_clean
+                    arch_strat = raw_xc.get("archive_strategy")
+                    if isinstance(arch_strat, str) and arch_strat in VALID_ARCHIVE_STRATEGIES:
+                        self.xuat_archive_strategy = arch_strat
+            except Exception as exc:
+                self.logger.warning("UI / Theme / Config", f"Failed to parse {CONFIG_PATH}: {exc}")
+                try:
+                    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+                    bak_path = CONFIG_PATH.parent / f"misora_config.bak_{ts}.json"
+                    shutil.copy2(CONFIG_PATH, bak_path)
+                    self.logger.info("UI / Theme / Config", f"Preserved corrupt config as {bak_path}")
+                except Exception as bak_err:
+                    self.logger.error("UI / Theme / Config", f"Failed to preserve corrupt config: {bak_err}")
+        self._loaded_raw_config = dict(loaded_raw)
+        self._first_run_wizard_needed = should_run_first_run_wizard(
+            loaded_raw, config_existed=config_existed
+        )
+        return prefs
+
+    @staticmethod
+    def _migrate_legacy_localhost_url(raw_url: str) -> str:
+        """Perform one-time persisted localhost -> 127.0.0.1 migration without touching MTLConfig.from_dict."""
+        try:
+            parsed = urllib.parse.urlsplit(raw_url)
+        except Exception:
+            return raw_url
+        host = (parsed.hostname or "").lower()
+        if host != "localhost":
+            return raw_url
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in {"http", "https"}:
+            return raw_url
+        netloc = "127.0.0.1"
+        try:
+            port = parsed.port
+        except ValueError:
+            return raw_url
+        if port is not None:
+            netloc = f"127.0.0.1:{port}"
+        if parsed.username is not None or parsed.password is not None:
+            return raw_url
+        return urllib.parse.urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+
+    def _cancel_mtl_box_requests(self) -> None:
+        """Cancel in-flight single-box F8 and Dialogue drawer translation events."""
+        self_vars = vars(self) if hasattr(self, "__dict__") else {}
+        ev = self_vars.get("_mtl_box_cancel_event")
+        if ev is not None:
+            try:
+                ev.set()
+            except Exception:
+                pass
+            self._mtl_box_cancel_event = None
+        for ev_map_attr in ("_mtl_drawer_cancel_events", "_mtl_all_box_cancel_events"):
+            ev_map = self_vars.get(ev_map_attr)
+            if isinstance(ev_map, dict):
+                for item_ev in list(ev_map.values()):
+                    try:
+                        item_ev.set()
+                    except Exception:
+                        pass
+                ev_map.clear()
+
+    def _schedule_mecab_poll(self) -> None:
+        """Arm the single on-demand MeCab completion poll chain only while work is pending."""
+        if getattr(self, "_destroyed", False):
+            return
+        if getattr(self, "_mecab_poll_job", None) is not None:
+            return
+        rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
+        if rt is None or not rt.has_pending_work():
+            return
+        try:
+            if hasattr(self, "winfo_exists") and self.winfo_exists():
+                self._mecab_poll_job = self.after(15, self._poll_mecab_queue)
+        except Exception:
+            self._mecab_poll_job = None
+
+    def _poll_mecab_queue(self) -> None:
+        """Drain completed render-only MeCab callbacks on the Tk UI thread."""
+        self._mecab_poll_job = None
+        if getattr(self, "_destroyed", False):
+            return
+        rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
+        if rt is None:
+            return
+        for callback, result in rt.drain_completed():
+            err = getattr(result, "error", None)
+            if err:
+                err_str = str(err)
+                if err_str != getattr(self, "_mecab_last_surfaced_error", None):
+                    self._mecab_last_surfaced_error = err_str
+                    if callable(getattr(self, "show_toast", None)):
+                        try:
+                            self.show_toast(f"MeCab: {err_str}", is_error=True)
+                        except Exception:
+                            pass
+                    if callable(getattr(self, "set_status", None)):
+                        try:
+                            self.set_status(f"MeCab: {err_str}", is_error=True)
+                        except Exception:
+                            pass
+            else:
+                self._mecab_last_surfaced_error = None
+            try:
+                callback(result)
+            except Exception:
+                pass
+        if rt.has_pending_work():
+            self._schedule_mecab_poll()
+

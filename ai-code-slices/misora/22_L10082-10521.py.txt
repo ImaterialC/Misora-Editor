@@ -1,0 +1,440 @@
+    def _apply_gutter_overflow_tag(self, gutter_widget: Optional[tk.Text]) -> None:
+        """Color vertical line-number gutter red from line 4+ (3 or more linebreaks)."""
+        if not gutter_widget or not gutter_widget.winfo_exists():
+            return
+        if getattr(self, "is_box0_active", False) and gutter_widget == getattr(self, "gutter_clean", None):
+            try:
+                gutter_widget.tag_remove("gutter_overflow", "1.0", tk.END)
+            except Exception:
+                pass
+            return
+        try:
+            ov_fg = "#ff5c7c" if not self._is_light_theme() else "#c9184a"
+            d_sz = self.dialogue_font_size
+            gutter_widget.tag_configure(
+                "gutter_overflow",
+                foreground=ov_fg,
+                font=self._get_dialogue_font_tuple(d_sz, "bold"),
+            )
+            gutter_widget.tag_remove("gutter_overflow", "1.0", tk.END)
+            total_lines = int(gutter_widget.index("end-1c").split(".")[0])
+            if total_lines >= 4:
+                gutter_widget.tag_add("gutter_overflow", "4.0", tk.END)
+        except Exception:
+            pass
+
+    def _draw_single_pixel_ruler(
+        self,
+        canvas: tk.Canvas,
+        x0: int,
+        *,
+        active_tier: int = 1,
+        active_vert_tier: int = 1,
+    ) -> None:
+        """Render active-font multi-tier auto-resize ruler (54d / 59 / 66 / 74 / 75+) with dynamic 4L/5L highlight."""
+        if not canvas or not canvas.winfo_exists():
+            return
+        t = self.theme
+        light = self._is_light_theme()
+        palette = get_tier_palette(light)
+        gutter_bg = palette[1]["band"]
+        gutter_fg = palette[1]["tick"]
+        marker_fg = t["misora_pink"]
+
+        canvas.configure(bg=gutter_bg)
+        keep_item = getattr(self, "_pa01_select_box_canvas_item", None)
+        for item_id in canvas.find_all():
+            if item_id != keep_item:
+                canvas.delete(item_id)
+
+        tier_widths = self._get_tier_reference_widths()
+        safe_w = tier_widths[DIALOGUE_MAX_DIGITS]
+        w59 = tier_widths[59]
+        w66 = tier_widths[66]
+        w74 = tier_widths[74]
+        digit_w = safe_w / float(DIALOGUE_MAX_DIGITS)
+        ch = max(20, int(canvas.winfo_height() or 20))
+        cw = max(int(canvas.winfo_width() or 0), int(x0 + w74 + 120))
+
+        x54 = x0 + safe_w
+        x59 = x0 + w59
+        x66 = x0 + w66
+        x74 = x0 + w74
+
+        # Subtle tier bands
+        canvas.create_rectangle(x54, 0, x59, ch, fill=palette[2]["band"], outline="")
+        canvas.create_rectangle(x59, 0, x66, ch, fill=palette[3]["band"], outline="")
+        canvas.create_rectangle(x66, 0, x74, ch, fill=palette[4]["band"], outline="")
+        canvas.create_rectangle(x74, 0, cw, ch, fill=palette[5]["band"], outline="")
+        canvas.create_line(x0, ch - 1, cw, ch - 1, fill=gutter_fg)
+
+        # Active coupled-tier capacity bar (highlights 66d on 4L, 75+d on 5L+, or active horiz tier)
+        eff_active = max(1, min(5, int(active_tier or 1)))
+        if eff_active >= 2 or int(active_vert_tier or 1) >= 3:
+            cap_x = {2: x59, 3: x66, 4: x74, 5: cw}.get(eff_active, x54)
+            canvas.create_rectangle(x0, ch - 3, cap_x, ch - 1, fill=palette[eff_active]["tick"], outline="")
+
+        occupied_spans: List[Tuple[int, int]] = []
+
+        def _try_label(x: float, text: str, anchor: str, fill: str, bold: bool = False) -> None:
+            item = canvas.create_text(
+                x,
+                2,
+                text=text,
+                anchor=anchor,
+                fill=fill,
+                font=("Segoe UI", 7, "bold" if bold else "normal"),
+            )
+            bb = canvas.bbox(item)
+            if bb is not None:
+                left, right = bb[0], bb[2]
+                if any(not (right + 2 <= s_left or left >= s_right + 2) for s_left, s_right in occupied_spans):
+                    canvas.delete(item)
+                else:
+                    occupied_spans.append((left, right))
+
+        # Tier boundary vertical lines & priority labels FIRST so decade ticks never suppress them.
+        tier_specs = (
+            (54, x54, f"{DIALOGUE_MAX_DIGITS}d", marker_fg, 1),
+            (59, x59, "59", palette[2]["tick"], 2),
+            (66, x66, "66", palette[3]["tick"], 3),
+            (74, x74, "74", palette[4]["tick"], 4),
+        )
+        for _digits, bx, b_label, b_color, t_num in tier_specs:
+            is_emphasized = (eff_active == t_num and eff_active >= 2) or (
+                t_num == 3 and int(active_vert_tier or 1) == 3
+            )
+            lw = 3 if is_emphasized else (2 if t_num == 1 else 1)
+            canvas.create_line(bx, 0, bx, ch, fill=b_color, width=lw)
+            _try_label(bx - 2, b_label, "ne", b_color, bold=True)
+
+        _try_label(x74 + 4, "75+", "nw", palette[5]["tick"], bold=True)
+
+        # Standard ticks (skip numeric labels near 50/60/70 or any span overlapping tier labels)
+        col = 0
+        while True:
+            tx = x0 + int(round(col * digit_w))
+            if tx > cw - 8:
+                break
+            if col not in (54, 59, 66, 74):
+                is_major = col % 10 == 0
+                tick_h = 8 if is_major else 4
+                if col < 54:
+                    t_col = gutter_fg
+                elif col < 59:
+                    t_col = palette[2]["tick"]
+                elif col < 66:
+                    t_col = palette[3]["tick"]
+                elif col < 74:
+                    t_col = palette[4]["tick"]
+                else:
+                    t_col = palette[5]["tick"]
+                canvas.create_line(tx, ch - tick_h - 1, tx, ch - 1, fill=t_col, width=1)
+                if is_major and col not in (50, 60, 70):
+                    _try_label(tx + 2, str(col), "nw", t_col, bold=False)
+            col += 5
+
+        if keep_item is not None and canvas is getattr(self, "ruler_clean", None):
+            try:
+                canvas.tag_raise(keep_item)
+            except Exception:
+                pass
+
+    def _schedule_pixel_ruler_redraw(self) -> None:
+        """Coalesce and defer pixel ruler redraw until after Tk geometry layout settles."""
+        if getattr(self, "_is_closing", False):
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        prev = getattr(self, "_pixel_ruler_redraw_job", None)
+        if prev is not None:
+            try:
+                self.after_cancel(prev)
+            except Exception:
+                pass
+            self._pixel_ruler_redraw_job = None
+
+        def _run() -> None:
+            self._pixel_ruler_redraw_job = None
+            if getattr(self, "_is_closing", False):
+                return
+            try:
+                if not self.winfo_exists():
+                    return
+            except Exception:
+                return
+            self._redraw_pixel_rulers()
+
+        try:
+            self._pixel_ruler_redraw_job = self.after_idle(_run)
+        except Exception:
+            self._pixel_ruler_redraw_job = None
+
+    def _redraw_pixel_rulers(self) -> None:
+        """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""
+        if hasattr(self, "ruler_clean") and self.ruler_clean.winfo_exists():
+            x0_clean = (self.gutter_clean.winfo_reqwidth() + 2 if getattr(self, "show_line_numbers", True) and hasattr(self, "gutter_clean") else 0) + 11
+            try:
+                if self.txt_dialogue.winfo_ismapped() and self.ruler_clean.winfo_ismapped():
+                    x0_clean = (self.txt_dialogue.winfo_rootx() - self.ruler_clean.winfo_rootx()) + int(self.txt_dialogue.cget("bd") or 1) + int(self.txt_dialogue.cget("padx") or 10)
+            except Exception:
+                pass
+            active_tier, active_vert = (
+                (1, 1)
+                if getattr(self, "is_box0_active", False)
+                else getattr(self, "_last_ruler_tier_state", (1, 1))
+            )
+            self._draw_single_pixel_ruler(
+                self.ruler_clean,
+                max(0, x0_clean),
+                active_tier=active_tier,
+                active_vert_tier=active_vert,
+            )
+
+        if hasattr(self, "ruler_cont") and self.ruler_cont.winfo_exists():
+            x0_cont = 33
+            try:
+                vis_cards = getattr(self, "_as_visible_cards", {})
+                first_txt = next(
+                    (c.txt_body for _, c in sorted(vis_cards.items()) if c and c.winfo_exists() and getattr(c, "bound_box_idx", None) is not None and c.txt_body.winfo_exists() and c.txt_body.winfo_width() > 1 and c.txt_body.winfo_ismapped() and c.txt_body.winfo_rootx() >= self.ruler_cont.winfo_rootx()),
+                    None,
+                )
+                if first_txt is not None and self.ruler_cont.winfo_ismapped():
+                    x0_cont = (
+                        (first_txt.winfo_rootx() - self.ruler_cont.winfo_rootx())
+                        + int(first_txt.cget("bd") or 0)
+                        + int(first_txt.cget("highlightthickness") or 0)
+                        + int(first_txt.cget("padx") or 8)
+                    )
+            except Exception:
+                pass
+            self._draw_single_pixel_ruler(self.ruler_cont, max(0, x0_cont))
+
+    def on_revert_box(self) -> None:
+        if self.current_file_path:
+            self.open_file(self.current_file_path, reload_from_disk=True)
+
+    def on_insert_playername(self) -> None:
+        self.apply_ngui_wrapper("{playername}", "")
+
+    def _build_xuat_batch_targets(
+        self,
+        doc: Any,
+        boxes_or_indices: Iterable[Any],
+        orig_jp_map: Dict[int, str],
+    ) -> Tuple[List[BatchSyncTarget], Dict[str, Any]]:
+        """Resolve modified boxes/indices to deterministic BatchSyncTargets and caller metadata."""
+        targets: List[BatchSyncTarget] = []
+        meta: Dict[str, Any] = {
+            "uid_to_indices": {},
+            "index_to_uid": {},
+            "token_to_indices": {},
+            "token_to_uid": {},
+            "ineligible_indices": set(),
+            "ineligible_uids": set(),
+            "ineligible_box_count": 0,
+        }
+        ineligible_tokens: Set[str] = set()
+        boxes = getattr(doc, "boxes", None) if doc else None
+        for seq, item in enumerate(boxes_or_indices):
+            if isinstance(item, int):
+                b_idx = item
+                if not boxes or not (0 <= b_idx < len(boxes)):
+                    meta["ineligible_indices"].add(b_idx)
+                    ineligible_tokens.add(f"idx:{b_idx}")
+                    continue
+                box_obj = boxes[b_idx]
+            else:
+                box_obj = item
+                if box_obj is None:
+                    continue
+                b_idx = getattr(box_obj, "index", -1)
+
+            b_uid = _get_box_uid(box_obj)
+            if b_idx >= 0:
+                meta["index_to_uid"][b_idx] = b_uid
+                if b_uid is not None:
+                    meta["uid_to_indices"].setdefault(b_uid, set()).add(b_idx)
+
+            orig_key = ""
+            if b_uid is not None:
+                # Prefer document's orig_jp_map before global sync_manager cache; no positional fallback
+                orig_key = orig_jp_map.get(b_uid, "") or self.sync_manager.get_jp_key(b_uid, "")
+            elif boxes and hasattr(self, "_original_box_texts") and 0 <= b_idx < len(boxes):
+                orig_key = self._original_box_texts.get(b_idx, "")
+
+            if not orig_key:
+                if b_idx >= 0:
+                    meta["ineligible_indices"].add(b_idx)
+                if b_uid is not None:
+                    meta["ineligible_uids"].add(b_uid)
+                ineligible_tokens.add(f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}"))
+                continue
+
+            token = f"uid:{b_uid}" if b_uid is not None else (f"idx:{b_idx}" if b_idx >= 0 else f"pos:{seq}")
+            meta["token_to_uid"][token] = b_uid
+            if b_idx >= 0:
+                meta["token_to_indices"].setdefault(token, set()).add(b_idx)
+
+            norm_exact = normalize_xuat_key(orig_key, strip_ngui=False)
+            norm_stripped = normalize_xuat_key(orig_key, strip_ngui=True)
+            targets.append(
+                BatchSyncTarget(
+                    target_token=token,
+                    box_uid=b_uid,
+                    jp_key=orig_key,
+                    norm_key=norm_exact,
+                    new_english=box_obj.clean_text,
+                    box_index=b_idx,
+                    norm_key_stripped=norm_stripped,
+                )
+            )
+        meta["ineligible_box_count"] = len(ineligible_tokens)
+        return targets, meta
+
+    @staticmethod
+    def _clearable_xuat_sets(result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]] = None) -> Tuple[Set[int], Set[int], Set[str]]:
+        """Map BatchSyncResult token outcomes back to clearable UIDs, indices, and retained failed tokens."""
+        clearable_tokens = result.succeeded_tokens | result.unmatched_tokens
+        failed_tokens = (
+            result.conflict_skipped_tokens
+            | result.freshness_failed_tokens
+            | result.io_failed_tokens
+        )
+        clearable_uids: Set[int] = {
+            uid for tok, uid in meta["token_to_uid"].items()
+            if uid is not None and tok in clearable_tokens
+        } | set(meta["ineligible_uids"]) | (set(extra_uids) if extra_uids else set())
+
+        clearable_indices: Set[int] = set(meta["ineligible_indices"])
+        for tok in clearable_tokens:
+            clearable_indices.update(meta["token_to_indices"].get(tok, ()))
+        for uid, idxs in meta["uid_to_indices"].items():
+            if uid in clearable_uids:
+                clearable_indices.update(idxs)
+        return clearable_uids, clearable_indices, failed_tokens
+
+    def _sync_modified_boxes_to_xuat(
+        self,
+        doc: Any,
+        boxes_or_indices: Iterable[Any],
+        orig_jp_map: Dict[int, str],
+        backup_dir: Optional[Path] = None,
+    ) -> Tuple[BatchSyncResult, Dict[str, Any]]:
+        """
+        Synchronize modified boxes to XUAT dictionaries in a single bounded pass (S11b2 / Q-02b)
+        with immutable JP keys, strict Translation\\en\\Text alignment, single batched conflict gate,
+        pre-write freshness check, and granular outcome reporting.
+        """
+        targets, meta = self._build_xuat_batch_targets(doc, boxes_or_indices, orig_jp_map)
+        ineligible_count = int(meta.get("ineligible_box_count", 0) or 0)
+        if not self.var_sync_xuat.get() or not self.xuat_search_roots or not doc or not getattr(doc, "boxes", None):
+            return BatchSyncResult(), meta
+        if not targets:
+            if ineligible_count > 0:
+                self.logger.info(
+                    "XUAT Sync",
+                    f"Synced 0/0 box(es) across 0 XUAT file(s) in 0.000s (scanned 0 files, 0 lines); "
+                    f"skipped {ineligible_count} ineligible box(es) without JP key",
+                )
+            return BatchSyncResult(), meta
+
+        def _prompt_c1_batch(conflicts: List[BatchConflictItem]) -> bool:
+            if len(conflicts) == 1:
+                c = conflicts[0]
+                files_str = ", ".join(c.matched_files)
+                prompt_msg = (
+                    f"Conflicting translations found in XUAT dictionaries for:\n"
+                    f"'{c.jp_key}'\n\n"
+                    f"Conflicting file(s): {files_str}\n\n"
+                    f"Do you want to overwrite all occurrences with:\n"
+                    f"'{c.new_english}'?"
+                )
+            else:
+                preview_lines = [
+                    f"- '{c.jp_key}' ({', '.join(c.matched_files)})"
+                    for c in conflicts[:8]
+                ]
+                if len(conflicts) > 8:
+                    preview_lines.append(f"...and {len(conflicts) - 8} more key(s)")
+                prompt_msg = (
+                    f"Conflicting translations found in XUAT dictionaries for {len(conflicts)} keys:\n"
+                    + "\n".join(preview_lines)
+                    + "\n\nDo you want to overwrite all conflicting occurrences with the new translations?"
+                )
+            return bool(messagebox.askyesno("XUAT Translation Conflict", prompt_msg))
+
+        if self._is_glossary_armed():
+            preflight_items = [
+                (
+                    f"Box #{t.box_index + 1}" if t.box_index >= 0 else t.target_token,
+                    t.new_english,
+                    escape_xuat_value(t.new_english),
+                )
+                for t in targets
+            ]
+            xu_findings = scan_xuat_batch_targets_xu003(preflight_items)
+            if xu_findings:
+                summary = format_xu003_summary(xu_findings)
+                logger = _safe_host_attr(self, "logger", None)
+                if logger is not None:
+                    logger.warning(
+                        "XUAT Sync",
+                        f"Aborted secondary XUAT batch due to armed XU003 placeholder leak(s):\n{summary}",
+                    )
+                set_status_fn = _safe_host_attr(self, "set_status", None)
+                if callable(set_status_fn):
+                    set_status_fn(
+                        "Primary Save ok; XUAT Sync aborted due to leaked [[G_...]] placeholder token.",
+                        is_error=True,
+                    )
+                aborted = BatchSyncResult(
+                    io_failed_tokens={t.target_token for t in targets},
+                )
+                return aborted, meta
+
+        result = self.sync_manager.batch_sync(
+            targets=targets,
+            search_roots=self.xuat_search_roots,
+            backup=True,
+            backup_dir=backup_dir,
+            conflict_callback=_prompt_c1_batch,
+            is_excluded_fn=_is_excluded_xuat_file,
+            resolve_roots_fn=resolve_xuat_text_roots,
+            backup_path_fn=make_collision_resistant_backup_path,
+        )
+
+        if result.c3_conflict_keys:
+            self.logger.warning(
+                "XUAT Sync",
+                f"Skipped C3 (Same-JP/Different-EN) conflict key(s) and retained boxes for retry: {', '.join(result.c3_conflict_keys)}",
+            )
+        if result.c1_declined_keys:
+            self.logger.warning(
+                "XUAT Sync",
+                f"Skipped declined C1 conflict key(s) and retained boxes for retry: {', '.join(result.c1_declined_keys)}",
+            )
+        if result.freshness_aborted_files:
+            self.logger.warning(
+                "XUAT Sync",
+                f"Aborted Stage 4 freshness-modified XUAT file(s) and retained boxes for retry: {', '.join(result.freshness_aborted_files)}",
+            )
+        if result.io_failed_files:
+            self.logger.warning(
+                "XUAT Sync",
+                f"Failed atomic write on XUAT file(s) and retained boxes for retry: {', '.join(result.io_failed_files)}",
+            )
+
+        ineligible_suffix = f"; skipped {ineligible_count} ineligible box(es) without JP key" if ineligible_count > 0 else ""
+        self.logger.info(
+            "XUAT Sync",
+            f"Synced {len(result.succeeded_tokens)}/{len(targets)} box(es) across {len(result.synced_files)} XUAT file(s) "
+            f"in {result.elapsed_seconds:.3f}s (scanned {result.files_scanned} files, {result.total_lines_scanned} lines){ineligible_suffix}",
+        )
+        return result, meta
+
+    # -------------------------------------------------------------------------
+    # Save & Patch Actions (Byte-Exact In-Place Repack)

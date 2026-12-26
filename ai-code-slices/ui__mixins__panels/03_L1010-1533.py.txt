@@ -1,0 +1,524 @@
+        self.ico_sel_story = load_pa01_icon(self, "text_select_all", bg_hex=btn_bg)
+        self.btn_sel_story = self._tag_role(
+            tk.Button(
+                self.text_actions_cluster, text="Select All", image=self.ico_sel_story,
+                compound="left" if self.ico_sel_story is not None else "none",
+                font=("Segoe UI", 8, "bold"), fg=btn_fg, bg=btn_bg,
+                activebackground=btn_hover, activeforeground=btn_fg,
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="hand2",
+                command=lambda: select_active_editor_text(self),
+            ),
+            "ribbon_btn"
+        )
+        self.btn_sel_story._pa01_wide_padx = 3
+        self.btn_sel_story._pa01_pady = 4
+        self.btn_sel_story.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_sel_story._pa01_wide_label = "Select All"
+        self.btn_sel_story._pa01_compact_label = "A"
+        _legacy_create_tooltip(self.btn_sel_story, "Select All — Select text in the active editor (Ctrl+A)")
+        _add_vsep(self.text_actions_cluster)
+
+        self.ico_cut = load_pa01_icon(self, "text_cut", bg_hex=btn_bg)
+        self.btn_cut = self._tag_role(
+            tk.Button(
+                self.text_actions_cluster, text="Cut", image=self.ico_cut,
+                compound="left" if self.ico_cut is not None else "none",
+                font=("Segoe UI", 8, "bold"), fg=btn_fg, bg=btn_bg,
+                activebackground=btn_hover, activeforeground=btn_fg,
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="hand2",
+                command=self.on_text_cut,
+            ),
+            "ribbon_btn"
+        )
+        self.btn_cut._pa01_wide_padx = 3
+        self.btn_cut._pa01_pady = 4
+        self.btn_cut.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_cut._pa01_wide_label = "Cut"
+        self.btn_cut._pa01_compact_label = "✂"
+        _legacy_create_tooltip(self.btn_cut, "Cut Text (Ctrl+X)")
+        _add_vsep(self.text_actions_cluster)
+
+        self.ico_copy = load_pa01_icon(self, "text_copy", bg_hex=btn_bg)
+        self.btn_copy = self._tag_role(
+            tk.Button(
+                self.text_actions_cluster, text="Copy", image=self.ico_copy,
+                compound="left" if self.ico_copy is not None else "none",
+                font=("Segoe UI", 8, "bold"), fg=btn_fg, bg=btn_bg,
+                activebackground=btn_hover, activeforeground=btn_fg,
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="hand2",
+                command=self.on_text_copy,
+            ),
+            "ribbon_btn"
+        )
+        self.btn_copy._pa01_wide_padx = 3
+        self.btn_copy._pa01_pady = 4
+        self.btn_copy.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_copy._pa01_wide_label = "Copy"
+        self.btn_copy._pa01_compact_label = "C"
+        _legacy_create_tooltip(self.btn_copy, "Copy Text (Ctrl+C)")
+        _add_vsep(self.text_actions_cluster)
+
+        self.ico_paste = load_pa01_icon(self, "text_paste", bg_hex=btn_bg)
+        self.btn_paste = self._tag_role(
+            tk.Button(
+                self.text_actions_cluster, text="Paste", image=self.ico_paste,
+                compound="left" if self.ico_paste is not None else "none",
+                font=("Segoe UI", 8, "bold"), fg=btn_fg, bg=btn_bg,
+                activebackground=btn_hover, activeforeground=btn_fg,
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="hand2",
+                command=self.on_text_paste,
+            ),
+            "ribbon_btn"
+        )
+        self.btn_paste._pa01_wide_padx = 3
+        self.btn_paste._pa01_pady = 4
+        self.btn_paste.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_paste._pa01_wide_label = "Paste"
+        self.btn_paste._pa01_compact_label = "V"
+        _legacy_create_tooltip(self.btn_paste, "Paste Text (Ctrl+V)")
+
+        # Box Actions Group (3-Mode Select Toggle | Cut | Copy | Insert | Replace)
+        box_btn_fg = box_pal["btn_fg"]
+        box_btn_bg = box_pal["btn_bg"]
+        box_btn_hover = box_pal["btn_hover"]
+
+        self.ico_box_sel_none = load_pa01_icon(self, "box_sel_none", bg_hex=box_btn_bg)
+        self.btn_box_select_toggle = self._tag_role(
+            tk.Button(
+                self.box_actions_cluster, text="Select", image=self.ico_box_sel_none,
+                compound="left" if self.ico_box_sel_none is not None else "none",
+                font=("Segoe UI", 8, "bold"), fg=box_btn_fg, bg=box_btn_bg,
+                activebackground=box_btn_hover, activeforeground=box_btn_fg,
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="hand2",
+                command=lambda: toggle_pa01_box_selection(self),
+            ),
+            "ribbon_box_btn",
+        )
+        self.btn_box_select_toggle._pa01_wide_label = "Select"
+        self.btn_box_select_toggle._pa01_compact_label = "S"
+        self.btn_box_select_toggle._pa01_wide_padx = 3
+        self.btn_box_select_toggle._pa01_pady = 4
+        self.btn_box_select_toggle.pack(side="left", fill="y", padx=0, pady=0)
+        _legacy_create_tooltip(self.btn_box_select_toggle, "Select All Dialogue Boxes — 0 selected")
+        sync_pa01_box_select_toggle(self)
+        _add_vsep(self.box_actions_cluster, is_box=True)
+
+        self.ico_box_cut = load_pa01_icon(self, "box_cut", bg_hex=box_btn_bg)
+        self.btn_box_cut = self._tag_role(
+            tk.Button(
+                self.box_actions_cluster, text="Cut", image=self.ico_box_cut,
+                compound="left" if self.ico_box_cut is not None else "none",
+                font=("Segoe UI", 8, "bold"), fg=box_btn_fg, bg=box_btn_bg,
+                activebackground=box_btn_hover, activeforeground=box_btn_fg,
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="hand2",
+                command=self.on_box_cut,
+            ),
+            "ribbon_box_btn"
+        )
+        self.btn_box_cut._pa01_wide_padx = 3
+        self.btn_box_cut._pa01_pady = 4
+        self.btn_box_cut.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_box_cut._pa01_wide_label = "Cut"
+        self.btn_box_cut._pa01_compact_label = "✂"
+        _legacy_create_tooltip(self.btn_box_cut, "Cut Dialogue Box(es) — Cut selected boxes or the current dialogue box (Ctrl+Alt+X)")
+        _add_vsep(self.box_actions_cluster, is_box=True)
+
+        self.ico_box_copy = load_pa01_icon(self, "box_copy", bg_hex=box_btn_bg)
+        self.btn_box_copy = self._tag_role(
+            tk.Button(
+                self.box_actions_cluster, text="Copy", image=self.ico_box_copy,
+                compound="left" if self.ico_box_copy is not None else "none",
+                font=("Segoe UI", 8, "bold"), fg=box_btn_fg, bg=box_btn_bg,
+                activebackground=box_btn_hover, activeforeground=box_btn_fg,
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="hand2",
+                command=self.on_box_copy,
+            ),
+            "ribbon_box_btn"
+        )
+        self.btn_box_copy._pa01_wide_padx = 3
+        self.btn_box_copy._pa01_pady = 4
+        self.btn_box_copy.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_box_copy._pa01_wide_label = "Copy"
+        self.btn_box_copy._pa01_compact_label = "C"
+        _legacy_create_tooltip(self.btn_box_copy, "Copy Dialogue Box(es) — Copy the selection or active box as CSIF (Ctrl+Alt+C)")
+        _add_vsep(self.box_actions_cluster, is_box=True)
+
+        self.ico_box_insert = load_pa01_icon(self, "box_insert", bg_hex=box_btn_bg)
+        self.btn_box_insert = self._tag_role(
+            tk.Button(
+                self.box_actions_cluster, text="Insert", image=self.ico_box_insert,
+                compound="left" if self.ico_box_insert is not None else "none",
+                font=("Segoe UI", 8, "bold"), fg=box_btn_fg, bg=box_btn_bg,
+                activebackground=box_btn_hover, activeforeground=box_btn_fg,
+                disabledforeground=_wcag_muted_fg(t["fg_muted"], box_btn_bg, box_btn_fg),
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="arrow",
+                state="disabled", command=self.on_insert_continuation_box,
+            ),
+            "ribbon_box_btn"
+        )
+        self.btn_box_insert._pa01_wide_padx = 3
+        self.btn_box_insert._pa01_pady = 4
+        self.btn_box_insert.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_box_insert._pa01_wide_label = "Insert"
+        self.btn_box_insert._pa01_compact_label = "+"
+        _legacy_create_tooltip(self.btn_box_insert, INITIAL_INSERT_TIP)
+        _add_vsep(self.box_actions_cluster, is_box=True)
+
+        self.ico_box_replace = load_pa01_icon(self, "box_replace", bg_hex=box_btn_bg)
+        self.btn_box_replace = self._tag_role(
+            tk.Button(
+                self.box_actions_cluster, text="Replace", image=self.ico_box_replace,
+                compound="left" if self.ico_box_replace is not None else "none",
+                font=("Segoe UI", 8, "bold"), fg=box_btn_fg, bg=box_btn_bg,
+                activebackground=box_btn_hover, activeforeground=box_btn_fg,
+                bd=0, relief="flat", highlightthickness=0, padx=3, pady=4, cursor="hand2",
+                command=lambda: self.on_box_paste(mode="replace"),
+            ),
+            "ribbon_box_btn"
+        )
+        self.btn_box_replace._pa01_wide_padx = 3
+        self.btn_box_replace._pa01_pady = 4
+        self.btn_box_replace.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_box_replace._pa01_wide_label = "Replace"
+        self.btn_box_replace._pa01_compact_label = "⇄"
+        _legacy_create_tooltip(self.btn_box_replace, "Replace Dialogue Box(es) — Overwrite the selection from the clipboard (Ctrl+Alt+V for Insert or Replace)")
+
+        # Unmapped legacy compatibility stubs (New Box & Paste Box removed from Row 3; Ctrl+Alt+V opens chooser).
+        self.ico_plus = self.get_icon("BoxD", (20, 20), dpi_aware=True)
+        self.btn_box_new = self._tag_role(
+            tk.Button(self, text="New Box", image=self.ico_plus, fg=box_btn_fg, bg=box_btn_bg, activebackground=box_btn_hover, activeforeground=box_btn_fg, bd=1, relief="raised", cursor="hand2", command=self.on_box_new),
+            "ribbon_box_btn",
+        )
+        _legacy_create_tooltip(self.btn_box_new, "New Dialogue Box (Ctrl+N)")
+        self.ico_box_paste = self.get_icon("BoxPaste", (20, 20), dpi_aware=True)
+        self.btn_box_paste = self._tag_role(
+            tk.Button(self, text="Paste Box", image=self.ico_box_paste, fg=box_btn_fg, bg=box_btn_bg, activebackground=box_btn_hover, activeforeground=box_btn_fg, bd=1, relief="raised", cursor="hand2", command=self.on_box_paste),
+            "ribbon_box_btn",
+        )
+        _legacy_create_tooltip(self.btn_box_paste, "Paste Dialogue Box(es) (Ctrl+Alt+V)")
+
+        # History: Undo & Redo at far right of Row 3 (U09, 4.2)
+        self.ico_undo = load_pa01_icon(self, "undo", bg_hex=btn_bg)
+        self.btn_ribbon_undo = self._tag_role(
+            tk.Button(
+                self.history_actions_cluster,
+                text="Undo",
+                image=self.ico_undo,
+                compound="left" if self.ico_undo is not None else "none",
+                font=("Segoe UI", 8, "bold"),
+                fg=btn_fg,
+                bg=btn_bg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=0,
+                relief="flat",
+                highlightthickness=0,
+                padx=3,
+                pady=4,
+                cursor="hand2",
+                command=self.on_undo,
+            ),
+            "ribbon_undo_btn",
+        )
+        self.btn_ribbon_undo._pa01_wide_padx = 3
+        self.btn_ribbon_undo._pa01_pady = 4
+        self.btn_ribbon_undo.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_ribbon_undo._pa01_wide_label = "Undo"
+        self.btn_ribbon_undo._pa01_compact_label = "↶"
+        _legacy_create_tooltip(self.btn_ribbon_undo, "Undo (Ctrl+Z)")
+        _add_vsep(self.history_actions_cluster)
+
+        self.ico_redo = load_pa01_icon(self, "redo", bg_hex=btn_bg)
+        self.btn_ribbon_redo = self._tag_role(
+            tk.Button(
+                self.history_actions_cluster,
+                text="Redo",
+                image=self.ico_redo,
+                compound="left" if self.ico_redo is not None else "none",
+                font=("Segoe UI", 8, "bold"),
+                fg=btn_fg,
+                bg=btn_bg,
+                activebackground=btn_hover,
+                activeforeground=btn_fg,
+                bd=0,
+                relief="flat",
+                highlightthickness=0,
+                padx=3,
+                pady=4,
+                cursor="hand2",
+                command=self.on_redo,
+            ),
+            "ribbon_redo_btn",
+        )
+        self.btn_ribbon_redo._pa01_wide_padx = 3
+        self.btn_ribbon_redo._pa01_pady = 4
+        self.btn_ribbon_redo.pack(side="left", fill="y", padx=0, pady=0)
+        self.btn_ribbon_redo._pa01_wide_label = "Redo"
+        self.btn_ribbon_redo._pa01_compact_label = "↷"
+        _legacy_create_tooltip(self.btn_ribbon_redo, "Redo (Ctrl+Y)")
+
+        # Hide Row 3 (Edit Ribbon) if View > Toggle Edit Ribbon is OFF in prefs.
+        if hasattr(self, "var_show_edit_ribbon") and not self.var_show_edit_ribbon.get():
+            sync_edit_ribbon_visibility(self, save_prefs=False)
+        # Hide the entire Row 4 (including Player) when View -> NGUI Formatting Row is OFF.
+        if hasattr(self, "var_show_ngui_ribbon") and not self.var_show_ngui_ribbon.get():
+            self.ribbon_actions_row.pack_forget()
+        self._pa01_adaptive_button_names = (
+            "btn_sel_story", "btn_cut", "btn_copy", "btn_paste",
+            "btn_box_select_toggle", "btn_box_cut", "btn_box_copy", "btn_box_insert", "btn_box_replace",
+            "btn_ribbon_undo", "btn_ribbon_redo",
+            "btn_player", "btn_color", "btn_grad", "btn_clear_color", "btn_ruby", "btn_size",
+        )
+        self.bind(
+            "<Configure>",
+            lambda event: (
+                apply_pa01_adaptive_controls(self, event.width),
+                apply_pa01_responsive_panels(self, event.width),
+                sync_pa01_header_grid(self, event.width),
+            ) if event.widget is self else None,
+            add="+",
+        )
+        self.var_select_box_mode.trace_add("write", lambda *_: sync_select_box_placement(self))
+        self.after_idle(lambda: (
+            apply_pa01_adaptive_controls(self),
+            apply_pa01_responsive_panels(self),
+            sync_pa01_header_grid(self),
+            sync_select_box_placement(self),
+        ))
+
+        gutter_bg = "#e8e8e8" if self._is_light_theme() else "#2d2d30"
+        gutter_fg = "#707070" if self._is_light_theme() else "#858585"
+
+        # Empty State Frame (shown when 0 documents are open; auto-hidden when >=1 document opens)
+        self.empty_state_frame = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
+        empty_center = self._tag_role(tk.Frame(self.empty_state_frame, bg=t["bg_panel"]), "panel")
+        empty_center.place(relx=0.5, rely=0.5, anchor="center")
+
+        self.btn_empty_open = self._tag_role(
+            tk.Button(
+                empty_center,
+                text="📂 Open Files",
+                font=("Segoe UI", max(11, u_sz + 2), "bold"),
+                bg=t["misora_pink"],
+                fg=_legacy_best_contrast_fg(t["misora_pink"]),
+                activebackground=t["misora_pink_hover"],
+                activeforeground=_legacy_best_contrast_fg(t["misora_pink"]),
+                relief="raised",
+                bd=2,
+                padx=18,
+                pady=8,
+                cursor="hand2",
+                command=self.on_open_file,
+            ),
+            "ribbon_primary_btn"
+        )
+        self.btn_empty_open.pack(pady=(0, 8))
+        _legacy_create_tooltip(self.btn_empty_open, "Open Files — Open story files, bundles, or folders (Ctrl+O)")
+
+        self.lbl_empty_dnd_hint = self._tag_role(
+            tk.Label(
+                empty_center,
+                text="or drag & drop .unity3d / .misora workspace / .txt scripts here",
+                font=("Segoe UI", max(9, u_sz - 1)),
+                fg=t["fg_muted"],
+                bg=t["bg_panel"],
+            ),
+            "label_muted"
+        )
+        self.lbl_empty_dnd_hint.pack()
+
+        # VIEW 1: Bounded Scrollable Page-by-Page Viewport
+        self.gd_scroll_wrap = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
+        self.gd_scroll_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+
+        gd_vscroll = ttk.Scrollbar(self.gd_scroll_wrap, orient="vertical")
+        gd_vscroll.pack(side="right", fill="y")
+
+        self.gd_canvas = self._tag_role(
+            tk.Canvas(
+                self.gd_scroll_wrap,
+                bg=t["bg_panel"],
+                highlightthickness=0,
+                bd=0,
+                yscrollcommand=gd_vscroll.set,
+            ),
+            "panel"
+        )
+        self.gd_canvas.pack(side="left", fill="both", expand=True)
+        gd_vscroll.config(command=self._on_gd_scrollbar)
+
+        self.gd_inner = self._tag_role(tk.Frame(self.gd_canvas, bg=t["bg_panel"]), "panel")
+        self._gd_canvas_win = self.gd_canvas.create_window((0, 0), window=self.gd_inner, anchor="nw")
+
+        self.gd_inner.bind("<Configure>", self._sync_gd_scroll_bounds)
+        self.gd_canvas.bind("<Configure>", self._sync_gd_scroll_bounds)
+        self.gd_canvas.bind("<MouseWheel>", self._on_gd_mousewheel)
+        self.gd_inner.bind("<MouseWheel>", self._on_gd_mousewheel)
+
+        text_container = self._tag_role(tk.Frame(self.gd_inner, bg=t["bg_panel"]), "panel")
+        text_container.pack(fill="both", expand=True, padx=6, pady=(2, 10))
+        self.dual_split = tk.PanedWindow(
+            text_container, orient=tk.HORIZONTAL, bg=t["bg_panel"],
+            bd=0, relief="flat", sashwidth=4, sashrelief="flat",
+            showhandle=False, opaqueresize=True,
+        )
+        self.dual_split.pack(fill="both", expand=True)
+        self.dual_target_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
+        self.dual_source_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
+        self.dual_split.add(self.dual_target_frame, stretch="always")
+
+        self.lbl_dual_target = self._tag_role(
+            tk.Label(
+                self.dual_target_frame,
+                text="Target (Editable Translation)",
+                bg=t["bg_panel"],
+                fg=t["fg_text"],
+                font=("Segoe UI", 9, "bold"),
+                anchor="w",
+            ),
+            "label",
+        )
+        # DualViewController packs this label only while Dual View is active.
+
+        # Pixel-Calibrated Horizontal Ruler for Clean View (S17 / BUG-40, FEAT-09)
+        self.ruler_clean = tk.Canvas(
+            self.dual_target_frame,
+            height=20,
+            bg=gutter_bg,
+            bd=0,
+            highlightthickness=0,
+            cursor="arrow",
+        )
+        self.ruler_clean.bind("<Configure>", lambda e: (self._redraw_pixel_rulers(), sync_select_box_placement(self)))
+        gutter_control_fg = _legacy_best_contrast_fg(gutter_bg, t["fg_text"], "#ffffff")
+        ico_gutter_sel = load_pa01_icon(self, "box_sel_none", bg_hex=gutter_bg, size=(14, 14))
+        self.cb_sel_box_gutter = self._tag_role(
+            tk.Checkbutton(
+                self.ruler_clean, text="", image=ico_gutter_sel if ico_gutter_sel is not None else "",
+                compound="none" if ico_gutter_sel is not None else "left",
+                indicatoron=False,
+                variable=self.var_dialogue_box_sel,
+                command=self._on_dialogue_box_sel_toggle, bg=gutter_bg, fg=gutter_control_fg,
+                activebackground=gutter_bg, activeforeground=gutter_control_fg,
+                disabledforeground=gutter_control_fg, selectcolor=gutter_bg,
+                bd=0, relief="flat", overrelief="flat", offrelief="flat", highlightthickness=0,
+                padx=0, pady=0, cursor="hand2",
+            ),
+            "check_panel",
+        )
+        self.cb_sel_box_gutter._pa01_icon_ref = ico_gutter_sel
+        self._pa01_select_box_canvas_item = self.ruler_clean.create_window(
+            (1, 0), window=self.cb_sel_box_gutter, anchor="nw", width=22, height=20,
+        )
+        _legacy_create_tooltip(
+            self.cb_sel_box_gutter,
+            "Select Dialogue Box — Open a story file to select the active dialogue box",
+        )
+        # Legacy attribute seams now resolve to the one active-box selector; no Row-3 mode duplicate exists.
+        self.cb_dialogue_select = self.cb_sel_box_gutter
+        self.cb_sel_box_toolbar = self.cb_sel_box_gutter
+        self.cb_sel_box = self.cb_sel_box_gutter
+
+        self.selection_fallback_strip = self._tag_role(tk.Frame(self.dual_target_frame, bg=t["bg_panel"]), "panel")
+        fallback_control_fg = _legacy_best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        ico_fallback_sel = load_pa01_icon(self, "box_sel_none", bg_hex=t["bg_panel"], size=(14, 14))
+        self.cb_sel_box_fallback = self._tag_role(
+            tk.Checkbutton(
+                self.selection_fallback_strip, text="",
+                image=ico_fallback_sel if ico_fallback_sel is not None else "",
+                compound="left",
+                indicatoron=False,
+                variable=self.var_dialogue_box_sel, command=self._on_dialogue_box_sel_toggle,
+                bg=t["bg_panel"], fg=fallback_control_fg, activebackground=t["bg_panel"],
+                activeforeground=fallback_control_fg, disabledforeground=fallback_control_fg,
+                selectcolor=t["bg_panel"],
+                bd=0, relief="flat", overrelief="flat", offrelief="flat", highlightthickness=0,
+                padx=0, pady=0, cursor="hand2",
+            ),
+            "check_panel",
+        )
+        self.cb_sel_box_fallback._pa01_icon_ref = ico_fallback_sel
+        self.cb_sel_box_fallback.pack(side="left", padx=(2, 4))
+        sync_dialogue_select_checkbox_icons(self)
+        _legacy_create_tooltip(
+            self.cb_sel_box_fallback,
+            "Select Dialogue Box — Open a story file to select the active dialogue box",
+        )
+        self.cb_sel_box = self.cb_sel_box_fallback  # Legacy named selector targets the active fallback checkbox.
+
+        if self.show_column_ruler:
+            self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
+
+        self.clean_editor_row = tk.Frame(self.dual_target_frame, bg=t["bg_panel"])
+        self.clean_editor_row.pack(fill="both", expand=True)
+
+        # Horizontal Scrollbar for wrap="none" Dialogue Editor (packed bottom before side="left" children; Q-03)
+        self.clean_scroll_x = ttk.Scrollbar(self.clean_editor_row, orient="horizontal")
+        self.clean_scroll_x.pack(side="bottom", fill="x")
+
+        # Vertical Line Numbers Gutter for Clean View (#12)
+        d_font_tuple = self._get_dialogue_font_tuple(d_sz)
+        self.gutter_clean = tk.Text(
+            self.clean_editor_row,
+            width=3,
+            font=d_font_tuple,
+            bg=gutter_bg,
+            fg=gutter_fg,
+            bd=0,
+            relief="flat",
+            wrap="none",
+            takefocus=0,
+            cursor="arrow",
+            padx=2,
+            pady=8,
+            spacing1=3,
+            spacing3=3,
+        )
+        self.gutter_clean.config(state="disabled")
+        if self.show_line_numbers:
+            self.gutter_clean.pack(side="left", fill="y", padx=(0, 2))
+
+        self.txt_dialogue = tk.Text(
+            self.clean_editor_row,
+            wrap="none",
+            height=7,
+            font=d_font_tuple,
+            bg=t["bg_editor"],
+            fg=t["fg_text"],
+            insertbackground=t["misora_pink"],
+            selectbackground=t["highlight_bg"],
+            selectforeground=t["misora_pink"],
+            padx=10,
+            pady=8,
+            spacing1=3,
+            spacing3=3,
+            bd=1,
+            relief="solid",
+            highlightthickness=0,
+            undo=False,
+            xscrollcommand=self.clean_scroll_x.set,
+        )
+        self.txt_dialogue.pack(side="left", fill="both", expand=True)
+        self.clean_scroll_x.config(command=self.txt_dialogue.xview)
+        self._configure_editor_rich_tags(self.txt_dialogue, d_fam, d_sz)
+        self.txt_dialogue.bind("<KeyRelease>", lambda e: self._commit_widget_edit(self.txt_dialogue))
+        self.txt_dialogue.bind("<<Cut>>", lambda e: self.after_idle(lambda: self._commit_widget_edit(self.txt_dialogue)))
+        self.txt_dialogue.bind("<<Paste>>", lambda e: self.after_idle(lambda: self._commit_widget_edit(self.txt_dialogue)))
+        self.txt_dialogue.bind("<MouseWheel>", self._on_gd_mousewheel)
+        self.txt_dialogue.bind("<Up>", self._on_dialogue_key_up)
+        self.txt_dialogue.bind("<Down>", self._on_dialogue_key_down)
+        self.txt_dialogue.bind("<Control-z>", lambda e: self._shortcut_undo())
+        self.txt_dialogue.bind("<Control-y>", lambda e: self._shortcut_redo())
+        self.txt_dialogue.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
+        self.txt_dialogue.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
+        self.txt_dialogue.bind("<Control-b>", lambda e: self._shortcut_wrap("[b]", "[/b]"))
+        self.txt_dialogue.bind("<Control-i>", lambda e: self._shortcut_wrap("[i]", "[/i]"))
+        self.txt_dialogue.bind("<Control-u>", lambda e: self._shortcut_wrap("[u]", "[/u]"))
+        self.txt_dialogue.bind("<Control-Shift-V>", lambda e: (self.on_paste_cross_box(), "break")[1])
+        self.txt_dialogue.bind("<Control-Shift-v>", lambda e: (self.on_paste_cross_box(), "break")[1])
+
+        # Code-Drawn Game-Style Dialogue Preview (S18 / FEAT-10, NO-02, NO-12)
+        self.dialogue_preview_canvas = self._tag_role(
+            tk.Canvas(self.dual_target_frame, bg=t["bg_panel"], highlightthickness=0, bd=0),
+            "panel",
+        )

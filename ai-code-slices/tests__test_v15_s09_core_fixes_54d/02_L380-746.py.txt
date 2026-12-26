@@ -1,0 +1,367 @@
+    def test_probe_3b_speaker_autocomplete_full_list_and_editing(self) -> None:
+        doc = self._make_sample_doc()
+        self._attach_doc(doc)
+
+        # Active box 0 has speaker "Pecorine"
+        self.app.current_box_idx = 0
+        self.app._update_views()
+        self.assertEqual(self.app.speaker_var.get(), "Pecorine")
+
+        # 1. First popup open MUST show ALL unique document actors + (Narration — Clear Speaker)
+        self.app._open_speaker_autocomplete()
+        self.app.update_idletasks()
+        vals = [val for _lbl, val in self.app._speaker_popup_items]
+        self.assertIn("Pecorine", vals)
+        self.assertIn("Kokkoro", vals, f"All actors must be shown on first open; got {vals}")
+        self.assertIn("", vals, "Narration clear option must be shown on first open")
+
+        # 2. Navigation/modifier keys MUST NOT trigger filtering
+        self.app._on_speaker_key_release(types.SimpleNamespace(keysym="Right"))
+        self.app._on_speaker_key_release(types.SimpleNamespace(keysym="Shift_L"))
+        vals_after_nav = [val for _lbl, val in self.app._speaker_popup_items]
+        self.assertIn("Kokkoro", vals_after_nav, "Navigation/modifier keys must not filter full list")
+
+        # 3. Actual typing filters candidates; clearing query restores all candidates
+        self.app.speaker_var.set("Kok")
+        self.app._on_speaker_key_release(types.SimpleNamespace(keysym="k"))
+        vals_filtered = [val for _lbl, val in self.app._speaker_popup_items]
+        self.assertEqual(vals_filtered, ["Kokkoro"])
+
+        self.app.speaker_var.set("")
+        self.app._on_speaker_key_release(types.SimpleNamespace(keysym="BackSpace"))
+        vals_restored = [val for _lbl, val in self.app._speaker_popup_items]
+        self.assertIn("Pecorine", vals_restored)
+        self.assertIn("Kokkoro", vals_restored)
+
+        # 4. Selecting a different Actor while pinned commits cleanly & releases pin
+        self.app._on_toggle_pin_speaker()
+        self.assertTrue(self.app._is_speaker_pinned)
+        kok_idx = vals_restored.index("Kokkoro")
+        self.app._speaker_listbox.selection_clear(0, tk.END)
+        self.app._speaker_listbox.selection_set(kok_idx)
+        self.app._accept_speaker_autocomplete_selection()
+        self.assertEqual(doc.boxes[0].speaker, "Kokkoro")
+        self.assertFalse(self.app._is_speaker_pinned)
+        self.assertEqual(str(self.app.entry_speaker.cget("state")), "normal")
+
+        # 5. Entry editability does NOT bypass Translation Lock on commit
+        self.app.on_toggle_lock_current_box()
+        self.assertTrue(self.app.is_box_locked(0))
+        self.assertEqual(str(self.app.entry_speaker.cget("state")), "normal")
+        self.app.speaker_var.set("Kyaru")
+        self.assertFalse(self.app._commit_speaker_edit(source="autocomplete"))
+        self.assertEqual(doc.boxes[0].speaker, "Kokkoro")
+
+    # ------------------------------------------------------------------
+    # Probe 4 (U-07 / U-18): Shared 54d Reference & Box 0 Immunity
+    # ------------------------------------------------------------------
+    def test_probe_4_shared_54d_reference_pixel_contract_and_box0_immunity(self) -> None:
+        doc = self._make_sample_doc()
+        self._attach_doc(doc)
+
+        # Shared helper calibrates each preset against its active dialogue font.
+        self.assertTrue(hasattr(self.app, "_get_54d_reference_safe_w"))
+        for preset in (misora.PRESET_GLOBAL, misora.PRESET_JP):
+            with self.subTest(preset=preset):
+                self.app.dialogue_font_family = preset
+                font = self.app._get_dialogue_measure_font()
+                expected = font.measure("1234567890" * 5 + "1234")
+                m_54 = self.app._measure_dialogue_metrics("1234567890" * 5 + "1234")
+                m_55 = self.app._measure_dialogue_metrics("1234567890" * 5 + "12345")
+                self.assertEqual(m_54["safe_w"], expected)
+                self.assertFalse(m_54["has_width_overflow"], "54 digits must fit")
+                self.assertTrue(m_55["has_width_overflow"], "55 digits must overflow")
+                self.assertEqual(m_55["lines"][0]["overflow_raw_start"], 54)
+
+        # Ruler labels must expose the empirical tier boundaries.
+        self.app.deiconify()
+        self.app.update_idletasks()
+        self.app._redraw_pixel_rulers()
+        ruler_texts = [
+            self.app.ruler_clean.itemcget(item, "text")
+            for item in self.app.ruler_clean.find_all()
+            if self.app.ruler_clean.type(item) == "text"
+        ]
+        for marker in ("54d", "59", "66", "74", "75+"):
+            self.assertIn(marker, ruler_texts)
+        self.assertNotIn("50d", ruler_texts)
+
+        # Header indicator uses /54d · /3L
+        self.app._update_char_overflow_indicator("1234567890" * 5 + "1234")
+        self.assertIn("54/54d · 1/3L", self.app.lbl_char_overflow.cget("text"))
+
+        # Box 0 immunity: no red overflow, no Auto Word Wrap
+        self.app.is_box0_active = True
+        self.app._update_views()
+        self.app._update_char_overflow_indicator("X" * 200 + "\nL2\nL3\nL4")
+        self.assertRegex(str(self.app.lbl_char_overflow.cget("text")), r"^\d+/57d · \d+/5L$")
+        stats = self.app.apply_auto_word_wrap(scope="current")
+        self.assertEqual(stats["wrapped"], 0)
+
+    # ------------------------------------------------------------------
+    # Probe 5 (U-19): Dialogue Preview Pink Arrow & Continuous Border
+    # ------------------------------------------------------------------
+    def test_probe_5_dialogue_preview_pink_arrow_unclipped_and_continuous_border(self) -> None:
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "A" * 80 + "\nLine 2\nLine 3"]),
+        ])
+        self._attach_doc(doc)
+        self.app.var_preview_compiled.set(True)
+        self.app._on_toggle_preview_compiled()
+        self.app.update_idletasks()
+        self.app.update()
+
+        canvas = self.app.dialogue_preview_canvas
+        arrow_items = canvas.find_withtag("preview_arrow")
+        capsule_items = canvas.find_withtag("preview_capsule")
+        self.assertEqual(len(arrow_items), 1, "Expected tagged preview_arrow item")
+        self.assertEqual(len(capsule_items), 1, "Expected tagged preview_capsule item")
+
+        win_bbox = canvas.bbox(self.app._dialogue_preview_win)
+        arrow_bbox = canvas.bbox(arrow_items[0])
+        cap_bbox = canvas.bbox(capsule_items[0])
+        self.assertIsNotNone(win_bbox)
+        self.assertIsNotNone(arrow_bbox)
+        self.assertIsNotNone(cap_bbox)
+
+        # Strict non-overlapping geometry:
+        # text_win_right < arrow_left, text_win_right < capsule_right_inner, text_win_bottom < capsule_bottom_inner
+        self.assertLess(win_bbox[2], arrow_bbox[0], f"Text window {win_bbox} overlaps arrow {arrow_bbox}")
+        self.assertLess(win_bbox[2], cap_bbox[2] - 2, f"Text window {win_bbox} clips right border {cap_bbox}")
+        self.assertLess(win_bbox[3], cap_bbox[3] - 2, f"Text window {win_bbox} clips bottom border {cap_bbox}")
+
+    # ------------------------------------------------------------------
+    # Probe 5b (U-19): Dialogue Preview Pink Actor Nameplate & White Contrast Text
+    # ------------------------------------------------------------------
+    def test_probe_5b_dialogue_preview_pink_actor_nameplate(self) -> None:
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Hello Priconne!"]),
+        ])
+        self._attach_doc(doc)
+        self.app.var_preview_compiled.set(True)
+        self.app._on_toggle_preview_compiled()
+        self.app.update_idletasks()
+        self.app.update()
+
+        canvas = self.app.dialogue_preview_canvas
+        plate_items = canvas.find_withtag("preview_nameplate")
+        self.assertGreaterEqual(len(plate_items), 2, "Expected nameplate image/rect + speaker text")
+
+        # Speaker text fill must be crisp white (#FFFFFF)
+        text_items = [it for it in plate_items if canvas.type(it) == "text"]
+        self.assertEqual(len(text_items), 1)
+        self.assertEqual(canvas.itemcget(text_items[0], "fill").upper(), "#FFFFFF")
+
+        # Inspect actual rendered nameplate ImageTk.PhotoImage center pixel via PIL.ImageTk.getimage:
+        # _dialogue_preview_images: [cap_img, plate_img, tri_img]
+        from PIL import ImageTk
+        self.assertGreaterEqual(len(self.app._dialogue_preview_images), 3)
+        plate_img = self.app._dialogue_preview_images[1]
+        pil_plate = ImageTk.getimage(plate_img)
+        r, g, b = pil_plate.getpixel((pil_plate.width // 2, pil_plate.height // 2))[:3]
+        self.assertGreater(r, 150, f"Nameplate red channel too low for pink: RGB={(r, g, b)}")
+        self.assertGreater(r, g + 40, f"Nameplate must be pink-dominant over green: RGB={(r, g, b)}")
+        self.assertGreater(r, b + 20, f"Nameplate must be pink-dominant over blue (not purple #3B2C4E): RGB={(r, g, b)}")
+
+        # Dialogue capsule remains cream-white (#F8F6F0), NOT pink
+        cap_img = self.app._dialogue_preview_images[0]
+        pil_cap = ImageTk.getimage(cap_img)
+        cr, cg, cb = pil_cap.getpixel((pil_cap.width // 2, pil_cap.height // 2))[:3]
+        self.assertGreater(cg, 230, f"Dialogue capsule must remain cream-white, not pink: RGB={(cr, cg, cb)}")
+
+    # ------------------------------------------------------------------
+    # Probe 6 (RM-01): Console Toggle Completely Removed & Legacy Config
+    # ------------------------------------------------------------------
+    def test_probe_6_console_toggle_completely_removed_and_legacy_config_tolerated(self) -> None:
+        self.assertFalse(hasattr(self.app, "_toggle_windows_console"))
+        self.assertFalse(hasattr(self.app, "_toggle_console_visibility"))
+        self.assertFalse(hasattr(self.app, "_toggle_console_shortcut"))
+        self.assertFalse(hasattr(self.app, "var_console_visible"))
+
+        labels = []
+        for menu in getattr(self.app, "_all_menus", ()):
+            end_idx = menu.index("end")
+            if end_idx is None:
+                continue
+            for i in range(end_idx + 1):
+                try:
+                    labels.append(menu.entrycget(i, "label"))
+                except Exception:
+                    pass
+        self.assertFalse(any("console" in str(lbl).lower() for lbl in labels), f"Console menu item still present: {labels}")
+
+        # F12 is unbound
+        self.assertFalse(self.app.bind("<F12>"))
+
+        # Legacy console_visible in config loads cleanly and is NOT written back
+        self.config_path.write_text(
+            json.dumps({"debug": {"console_visible": True, "log_to_file": False}}),
+            encoding="utf-8",
+        )
+        prefs = self.app._load_user_prefs()
+        self.assertNotIn("console_visible", prefs.get("debug", {}))
+        self.app._save_user_prefs(silent=True)
+        saved = json.loads(self.config_path.read_text(encoding="utf-8"))
+        self.assertNotIn("console_visible", saved.get("debug", {}))
+
+    # ------------------------------------------------------------------
+    # Probe 7 (U-16): MTL Apply (←) Button Left of Engine Name
+    # ------------------------------------------------------------------
+    def test_probe_7_mtl_apply_button_left_of_engine_name(self) -> None:
+        doc = self._make_sample_doc()
+        self._attach_doc(doc)
+        self.app._switch_side_drawer_tab("mtl")
+        self.app._set_mtl_drawer_mode("dialogue")
+        self.app.update_idletasks()
+        self.app.update()
+
+        self.assertTrue(self.app._mtl_drawer_cards, "Expected at least one MTL card")
+        for eng, widgets in self.app._mtl_drawer_cards.items():
+            btn_apply = widgets["btn_apply"]
+            lbl_eng = widgets.get("lbl_engine")
+            self.assertIsNotNone(lbl_eng, f"Card '{eng}' missing lbl_engine reference")
+            self.assertLess(
+                btn_apply.winfo_rootx(),
+                lbl_eng.winfo_rootx(),
+                f"Apply button on '{eng}' must be to the LEFT of engine name",
+            )
+
+    # ------------------------------------------------------------------
+    # Guard 1: Dialogue Preview Remains Read-Only & Excluded from Save
+    # ------------------------------------------------------------------
+    def test_guard_1_dialogue_preview_remains_readonly_and_excluded_from_save(self) -> None:
+        doc = self._make_sample_doc()
+        self._attach_doc(doc)
+        self.app.var_preview_compiled.set(True)
+        self.app._on_toggle_preview_compiled()
+        self.app.update_idletasks()
+
+        self.assertEqual(str(self.app.txt_dialogue_preview.cget("state")), "disabled")
+        self.assertEqual(doc.boxes[0].clean_text, "Line 1")
+
+    # ------------------------------------------------------------------
+    # Guard 2: Adjacent Narration Separation & cmd_id 35/32 Preserved
+    # ------------------------------------------------------------------
+    def test_guard_2_adjacent_narration_separation_and_cmd_35_32_preserved(self) -> None:
+        doc = StoryDocument([
+            Record(cmd_id=32, cmd_name="subtitle", args=["Sub"]),
+            Record(cmd_id=35, cmd_name="tag", args=["Narr 1"]),
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Spoken"]),
+        ])
+        self._attach_doc(doc)
+        self.app.current_box_idx = 1
+        self.app._update_views()
+        self.app.speaker_var.set("")
+        self.app._commit_speaker_edit()
+        self.assertEqual(len(doc.boxes), 2)
+        self.assertEqual(doc.boxes[0].segs[0].record.cmd_id, 35)
+        self.assertEqual(doc.boxes[1].segs[0].record.cmd_id, 35)
+        self.assertTrue(any(r.cmd_id == 32 for r in doc.records))
+
+    # ------------------------------------------------------------------
+    # Guard 3: Translation Lock on Cut Box & Clear Skeleton (Rows 11a, 11b)
+    # ------------------------------------------------------------------
+    def test_guard_3_translation_lock_cut_box_and_clear_skeleton(self) -> None:
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Unlocked line"]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Locked line"]),
+        ])
+        self._attach_doc(doc)
+        self.app.current_box_idx = 1
+        self.app.on_toggle_lock_current_box()
+        self.assertTrue(self.app.is_box_locked(1))
+
+        # 11a: Clear Skeleton skips locked box 1, clears unlocked box 0
+        self.app.on_clear_dialogue_skeleton()
+        self.assertEqual(doc.boxes[0].clean_text, "")
+        self.assertEqual(doc.boxes[1].clean_text, "Locked line")
+        self.app.on_undo()
+        self.assertEqual(doc.boxes[0].clean_text, "Unlocked line")
+
+        # 11b: Cut Box on locked box 1 alone is blocked; mixed {0, 1} cuts only unlocked box 0
+        self.app._selected_boxes = {1}
+        self.app.on_box_cut()
+        self.assertEqual(len(doc.boxes), 2)
+        self.app._selected_boxes = {0, 1}
+        self.app.on_box_cut()
+        self.assertEqual(len(doc.boxes), 1)
+        self.assertEqual(doc.boxes[0].clean_text, "Locked line")
+
+    # ------------------------------------------------------------------
+    # Guard 4: Post-Autocomplete-Select Focus Restoration (Windows Micro-Fix)
+    # ------------------------------------------------------------------
+    def test_guard_4_post_autocomplete_select_focus_restoration(self) -> None:
+        """After selecting from autocomplete popup, entry_speaker must remain
+        state='normal', popup must be closed, and the user must be able to
+        type again and re-open autocomplete for a 2nd/3rd selection."""
+        doc = self._make_sample_doc()
+        self._attach_doc(doc)
+        self.app.current_box_idx = 0
+        self.app._update_views()
+        self.app.update_idletasks()
+        self.app.update()
+
+        # --- Round 1: Open autocomplete, select "Kokkoro" ---
+        self.app._open_speaker_autocomplete()
+        self.app.update_idletasks()
+        self.assertTrue(self.app._is_speaker_popup_open(), "Popup must be open after _open_speaker_autocomplete")
+        vals = [val for _lbl, val in self.app._speaker_popup_items]
+        self.assertIn("Kokkoro", vals)
+
+        # Select Kokkoro
+        kok_idx = vals.index("Kokkoro")
+        self.app._speaker_listbox.selection_clear(0, tk.END)
+        self.app._speaker_listbox.selection_set(kok_idx)
+        self.app._accept_speaker_autocomplete_selection()
+        # Process deferred after_idle focus restoration
+        self.app.update_idletasks()
+        self.app.update()
+
+        # Assertions after selection
+        self.assertFalse(self.app._is_speaker_popup_open(), "Popup must be closed after selection")
+        self.assertEqual(doc.boxes[0].speaker, "Kokkoro")
+        self.assertEqual(str(self.app.entry_speaker.cget("state")), "normal",
+                         "entry_speaker must remain state='normal' after autocomplete selection")
+
+        # Verify _restore_speaker_entry_focus helper exists and was used
+        self.assertTrue(hasattr(self.app, "_restore_speaker_entry_focus"),
+                        "Deferred focus restoration helper must exist")
+
+        # --- Simulate typing after selection (user types "Pe" to filter) ---
+        self.app.speaker_var.set("Pe")
+        self.app._on_speaker_key_release(types.SimpleNamespace(keysym="e"))
+        self.assertEqual(self.app.speaker_var.get(), "Pe",
+                         "speaker_var must reflect typed text after autocomplete selection")
+
+        # Popup should re-open from typing
+        self.assertTrue(self.app._is_speaker_popup_open(),
+                        "Popup must re-open when user types after prior selection")
+        vals2 = [val for _lbl, val in self.app._speaker_popup_items]
+        self.assertIn("Pecorine", vals2, "Typing 'Pe' must filter to Pecorine")
+
+        # --- Round 2: Select "Pecorine" from re-opened popup ---
+        pec_idx = vals2.index("Pecorine")
+        self.app._speaker_listbox.selection_clear(0, tk.END)
+        self.app._speaker_listbox.selection_set(pec_idx)
+        self.app._accept_speaker_autocomplete_selection()
+        self.app.update_idletasks()
+        self.app.update()
+
+        self.assertFalse(self.app._is_speaker_popup_open(), "Popup must close after 2nd selection")
+        self.assertEqual(doc.boxes[0].speaker, "Pecorine")
+        self.assertEqual(str(self.app.entry_speaker.cget("state")), "normal",
+                         "entry_speaker must stay normal after 2nd autocomplete selection")
+
+        # --- Round 3: Verify autocomplete works identically a 3rd time ---
+        self.app._open_speaker_autocomplete()
+        self.app.update_idletasks()
+        self.assertTrue(self.app._is_speaker_popup_open(), "3rd popup open must succeed")
+        vals3 = [val for _lbl, val in self.app._speaker_popup_items]
+        # Must have at least the actors remaining in the document + {playername} + narration
+        self.assertTrue(len(vals3) >= 2, f"3rd popup must have candidates; got {vals3}")
+        self.assertIn("", vals3, "Narration option must always be present")
+        self.app._close_speaker_autocomplete()
+
+
+if __name__ == "__main__":
+    unittest.main()

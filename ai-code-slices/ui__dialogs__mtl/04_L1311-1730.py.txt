@@ -1,0 +1,420 @@
+class AIPromptSettingsDialog(tk.Toplevel):
+    """Configuration dialog for AI Prompt Header, Instructions, and Script Exporter."""
+    def __init__(
+        self,
+        parent: Any,
+        *,
+        draft_prompt: Optional[str] = None,
+        on_save_prompt: Optional[Callable[[str], None]] = None,
+    ):
+        super().__init__(parent)
+        self.app = parent
+        self._on_save_prompt = on_save_prompt
+        self._draft_only = on_save_prompt is not None
+        self._prev_grab = None
+        try:
+            self._prev_grab = parent.grab_current()
+        except Exception:
+            self._prev_grab = None
+        self.title("LLM System Prompt (Draft)" if self._draft_only else "AI / LLM Prompt & Script Settings")
+        self.geometry("680x560")
+        self.minsize(580, 480)
+        self.transient(parent)
+        self.grab_set()
+
+        owner = getattr(parent, "app", parent)
+        t = owner.theme if hasattr(owner, "theme") else parent.theme
+        self.configure(bg=t["bg_panel"])
+        apply_window_icon(self)
+
+        fg_panel = best_contrast_fg(t["bg_panel"])
+        fg_editor = best_contrast_fg(t["bg_editor"])
+
+        content = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
+        content.pack(fill="both", expand=True)
+
+        tk.Label(
+            content,
+            text="LLM System Prompt (Unsaved Draft)" if self._draft_only else "AI Translation Prompt Header & Rules",
+            font=("Segoe UI", 12, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        ).pack(anchor="w", pady=(0, 6))
+
+        tk.Label(
+            content,
+            text=(
+                "Edits apply to the current MTL Settings draft only. Click 'Save MTL Settings' in Options to persist."
+                if self._draft_only
+                else "Customize the system rules and context given to AI translation models (ChatGPT, Claude, Ollama, etc.).\n"
+                "The header will be prepended when you copy the entire script using 'Copy AI Translation Prompt'."
+            ),
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+
+        # Checkboxes (only in standalone live mode)
+        mtl_cfg = owner.mtl_config
+        self.var_include_hdr = tk.BooleanVar(master=self, value=mtl_cfg.ai_prompt_include_header)
+        self.var_include_spk = tk.BooleanVar(master=self, value=mtl_cfg.ai_prompt_include_speaker)
+        if not self._draft_only:
+            opts_frame = tk.Frame(content, bg=t["bg_panel"])
+            opts_frame.pack(fill="x", pady=4)
+            tk.Checkbutton(
+                opts_frame,
+                text="Include Prompt Header & Rules when copying script",
+                variable=self.var_include_hdr,
+                bg=t["bg_panel"],
+                fg=fg_panel,
+                selectcolor=t["bg_dark"],
+                font=("Segoe UI", 9, "bold"),
+            ).pack(anchor="w")
+            tk.Checkbutton(
+                opts_frame,
+                text="Include Speaker Names in CSIF headers (@@Speaker / @@_)",
+                variable=self.var_include_spk,
+                bg=t["bg_panel"],
+                fg=fg_panel,
+                selectcolor=t["bg_dark"],
+                font=("Segoe UI", 9),
+            ).pack(anchor="w")
+
+        # Multi-line text for header
+        txt_frame = tk.Frame(content, bg=t["bg_editor"], bd=1, relief="solid")
+        txt_frame.pack(fill="both", expand=True, pady=8)
+
+        self.txt_prompt = tk.Text(
+            txt_frame,
+            wrap="word",
+            font=("Segoe UI", 9),
+            bg=t["bg_editor"],
+            fg=fg_editor,
+            insertbackground=t["misora_pink"],
+            bd=0,
+            padx=8,
+            pady=8,
+        )
+        sb = ttk.Scrollbar(txt_frame, orient="vertical", command=self.txt_prompt.yview)
+        sb.pack(side="right", fill="y")
+        self.txt_prompt.pack(side="left", fill="both", expand=True)
+        self.txt_prompt.config(yscrollcommand=sb.set)
+
+        initial_text = draft_prompt if draft_prompt is not None else mtl_cfg.llm_system_prompt
+        self.txt_prompt.insert("1.0", initial_text)
+
+        # Bottom buttons
+        btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
+        btn_bar.pack(fill="x", side="bottom")
+
+        self.protocol("WM_DELETE_WINDOW", self._on_cancel)
+        self.bind("<Escape>", lambda _e=None: self._on_cancel())
+
+        ttk.Button(btn_bar, text="Reset to Recommended Default", style="Small.TButton", command=self._reset_default).pack(side="left")
+        if not self._draft_only:
+            ttk.Button(btn_bar, text="📋 Copy Script with Prompt Now", style="Small.TButton", command=self._copy_prompt_now).pack(side="left", padx=8)
+
+        ttk.Button(btn_bar, text="Cancel", style="TButton", command=self._on_cancel).pack(side="right", padx=4)
+        ttk.Button(
+            btn_bar,
+            text="Apply to Draft" if self._draft_only else "Save & Close",
+            style="Pink.TButton",
+            command=self._save_and_close,
+        ).pack(side="right", padx=4)
+
+    def _restore_prev_grab(self) -> None:
+        safe_grab_release(self)
+        prev = getattr(self, "_prev_grab", None)
+        self._prev_grab = None
+        if prev is not None:
+            try:
+                if prev.winfo_exists():
+                    prev.grab_set()
+            except Exception:
+                pass
+
+    def _on_cancel(self) -> None:
+        self._restore_prev_grab()
+        self.destroy()
+
+    def _reset_default(self):
+        self.txt_prompt.delete("1.0", tk.END)
+        self.txt_prompt.insert("1.0", DEFAULT_LLM_PROMPT)
+
+    def _copy_prompt_now(self):
+        if self._draft_only:
+            return
+        self._apply_settings_to_app()
+        self.app.on_copy_ai_prompt()
+
+    def _apply_settings_to_app(self):
+        self.app.mtl_config.llm_system_prompt = self.txt_prompt.get("1.0", tk.END).strip()
+        self.app.mtl_config.ai_prompt_include_header = self.var_include_hdr.get()
+        self.app.mtl_config.ai_prompt_include_speaker = self.var_include_spk.get()
+        self.app._save_user_prefs(silent=True)
+
+    def _save_and_close(self):
+        if self._draft_only and callable(self._on_save_prompt):
+            edited = self.txt_prompt.get("1.0", tk.END).strip()
+            cb = self._on_save_prompt
+            self._on_save_prompt = None
+            self._restore_prev_grab()
+            self.destroy()
+            cb(edited)
+            return
+        self._apply_settings_to_app()
+        self.app.show_toast("✓ Saved AI prompt configuration")
+        self._restore_prev_grab()
+        self.destroy()
+        messagebox.showinfo(
+            "Settings Saved",
+            "AI translation prompt header & settings have been saved.",
+            parent=self.app,
+        )
+
+
+
+
+@dataclass(frozen=True)
+class _DialogSource:
+    """A reviewed cache decision. A miss can fall through only to an explicit online engine."""
+    doc_id: int
+    path: str
+    sequence: int
+    revision: int
+    match: CacheMatch
+    row: Optional[XuatEntry]
+
+    def current(self, app, box):
+        cache = app.xuat_entries
+        return (id(app.current_doc) == self.doc_id and str(app.current_file_path or "") == self.path
+                and not app._xuat_loading and self.sequence == app._xuat_index_seq
+                and self.revision == app._xuat_revision
+                and cache is not None and xuat_cache.usable(app)
+                and self.match == xuat_cache.lookup(app, box))
+
+    @property
+    def cue(self):
+        return "" if self.match.registered else " · using current text"
+
+
+def _prepare_sources(dialog, indices, *, enabled, proceed):
+    """Finish discovery and Review on Tk before starting providers or an undo batch."""
+    app = dialog.app
+    buttons = [vars(dialog)[name] for name in ("btn_start", "btn_translate", "btn_fetch")
+               if name in vars(dialog)]
+    if not enabled:
+        dialog._refresh_owner = None
+        for button in buttons:
+            button.config(state="normal")
+        proceed({})
+        return
+    owner = dialog._refresh_owner = object()
+    for button in buttons:
+        button.config(state="disabled")
+    for _, use in vars(dialog).get("_comp_widgets", {}).values():
+        if use.winfo_exists():
+            use.config(state="disabled")
+    dialog.lbl_status.config(text="Checking XUAT sources…")
+    targets = [(i, app.current_doc.boxes[i]) for i in indices]
+
+    def complete(status, message, decisions):
+        if owner is not dialog._refresh_owner or getattr(app, "_destroyed", False):
+            return
+        dialog._refresh_owner = None
+        try:
+            if not dialog.winfo_exists():
+                return
+            for button in buttons:
+                button.config(state="normal")
+        except tk.TclError:
+            return
+        if status != "success":
+            dialog.lbl_status.config(text=message)
+            for lbl_val, btn_use in vars(dialog).get("_comp_widgets", {}).values():
+                try:
+                    if btn_use.winfo_exists():
+                        btn_use.config(state="disabled")
+                    if lbl_val.winfo_exists() and lbl_val.cget("text") == "Fetching...":
+                        lbl_val.config(
+                            text=(
+                                "Cancelled — refresh required"
+                                if status in ("cancelled", "superseded")
+                                else "Refresh required"
+                            ),
+                            fg=app.theme.get("accent_yellow", "#f57c00"),
+                        )
+                except tk.TclError:
+                    pass
+            return
+        stamp = (id(app.current_doc), str(app.current_file_path or ""), app._xuat_index_seq, app._xuat_revision)
+        sources = {i: _DialogSource(*stamp, match, row) for i, (match, row) in decisions.items()}
+        if len(sources) != len(indices):
+            dialog.lbl_status.config(text="XUAT source changed. Try again.")
+            return
+        proceed(sources)
+
+    xuat_cache.refresh(app, targets, parent=dialog, on_terminal=complete)
+
+
+class TranslatorAssistantDialog(tk.Toplevel):
+    """
+    Dedicated floating Translation Assistant workspace.
+    Displays original Japanese, active engine output, comparison cards, and 1-click apply.
+    """
+    def __init__(self, parent: "MisoraApp"):
+        super().__init__(parent)
+        self.app = parent
+        self.title("Misora - Translator Assistant")
+        self.geometry("620x580")
+        self.minsize(540, 480)
+        self.transient(parent)
+
+        t = self.app.theme
+        self.configure(bg=t["bg_panel"])
+        apply_window_icon(self)
+
+        fg_panel = best_contrast_fg(t["bg_panel"])
+        fg_editor = best_contrast_fg(t["bg_editor"])
+
+        self.worker_queue: queue.Queue = queue.Queue()
+        self._req_seq: int = 0
+        self._comp_seq: Optional[int] = None
+        self._preview_source = None
+        self._preview_provider_rev: Optional[int] = None
+        self._req_cancel_event: Optional[threading.Event] = None
+        self._req_revs: Dict[int, int] = {}
+        self._poll_job: Optional[str] = None
+        self._comp_widgets: Dict[str, Tuple[tk.Label, ttk.Button]] = {}
+
+        # Top Bar: Box navigation and engine selector
+        top_bar = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=8)
+        top_bar.pack(fill="x")
+
+        self.lbl_box_info = tk.Label(
+            top_bar,
+            text="Box 0 / 0",
+            font=("Segoe UI", 10, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        )
+        self.lbl_box_info.pack(side="left")
+
+        ttk.Button(top_bar, text="< Prev", style="Nav.TButton", command=self._on_prev).pack(side="left", padx=(10, 2))
+        ttk.Button(top_bar, text="Next >", style="Nav.TButton", command=self._on_next).pack(side="left", padx=2)
+
+        self.lbl_speaker = tk.Label(
+            top_bar,
+            text="Speaker: -",
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+        )
+        self.lbl_speaker.pack(side="left", padx=(10, 0))
+
+        # Pin on Top & Engine selector on right (#6)
+        self._is_pinned_top = False
+        self.btn_pin = ttk.Button(
+            top_bar,
+            text="📌",
+            style="Small.TButton",
+            width=3,
+            command=self._toggle_pin_top,
+        )
+        self.btn_pin.pack(side="right", padx=(4, 0))
+
+        # Engine selector on right
+        self.var_engine = tk.StringVar(master=self, value=self.app.mtl_config.active_engine)
+        cb = ttk.Combobox(top_bar, textvariable=self.var_engine, values=MTL_ENGINES, state="readonly", width=24)
+        cb.pack(side="right", padx=(4, 0))
+        cb.bind("<<ComboboxSelected>>", self._on_engine_change)
+
+        self.btn_fetch = ttk.Button(top_bar, text="Fetch All", style="Small.TButton", command=self._on_fetch_all)
+        self.btn_fetch.pack(side="right", padx=2)
+        self.btn_translate = ttk.Button(top_bar, text="Translate (F8)", style="Pink.TButton", command=self._on_translate)
+        self.btn_translate.pack(side="right", padx=2)
+
+        # Original Japanese Box
+        orig_frame = tk.LabelFrame(self, text="Original Dialogue (Japanese)", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=fg_panel, padx=10, pady=6)
+        orig_frame.pack(fill="x", padx=14, pady=(4, 6))
+
+        self.txt_orig = tk.Text(
+            orig_frame,
+            wrap="word",
+            height=4,
+            font=("Segoe UI", 10),
+            bg=t["bg_editor"],
+            fg=fg_editor,
+            bd=1,
+            relief="solid",
+            padx=6,
+            pady=6,
+        )
+        self.txt_orig.pack(fill="x")
+
+        # Translated Dialogue Box
+        trans_frame = tk.LabelFrame(self, text="Translated Dialogue (Editable)", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["misora_pink"], padx=10, pady=6)
+        trans_frame.pack(fill="both", expand=True, padx=14, pady=4)
+
+        self.txt_trans = tk.Text(
+            trans_frame,
+            wrap="word",
+            font=("Segoe UI", 10),
+            bg=t["bg_editor"],
+            fg=fg_editor,
+            insertbackground=t["misora_pink"],
+            bd=1,
+            relief="solid",
+            padx=6,
+            pady=6,
+        )
+        self.txt_trans.pack(fill="both", expand=True)
+
+        # Multi-engine comparison frame (collapsible)
+        self.comp_frame = tk.LabelFrame(self, text="Engine Comparison", font=("Segoe UI", 8, "bold"), bg=t["bg_panel"], fg=t["fg_muted"], padx=8, pady=4)
+
+        # Status / Feedback label
+        self.lbl_status = tk.Label(self, text="Ready", font=("Segoe UI", 8), bg=t["bg_panel"], fg=t["fg_muted"], anchor="w", padx=14)
+        self.lbl_status.pack(fill="x", pady=(2, 0))
+
+        # Bottom Action Bar
+        btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=14, pady=10)
+        btn_bar.pack(fill="x", side="bottom")
+
+        ttk.Button(btn_bar, text="Close", style="TButton", command=self._on_close).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Copy Translation", style="Small.TButton", command=self._on_copy).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Apply & Next (Alt+S)", style="TButton", command=self._on_apply_and_next).pack(side="right", padx=4)
+        ttk.Button(btn_bar, text="Apply to Box (Ctrl+Enter)", style="Pink.TButton", command=self._on_apply).pack(side="right", padx=4)
+
+        ttk.Button(btn_bar, text="Configure Engines...", style="Small.TButton", command=self.app.on_open_mtl_settings).pack(side="left")
+
+        # Key bindings
+        self.bind("<Escape>", lambda _e=None: self._on_close())
+        self.bind("<F8>", lambda e: self._on_translate())
+        self.bind("<Control-Return>", lambda e: self._on_apply())
+        self.bind("<Alt-Left>", lambda e: self._on_prev())
+        self.bind("<Alt-Right>", lambda e: self._on_next())
+        self.bind("<Alt-s>", lambda e: self._on_apply_and_next())
+        self.bind("<Alt-S>", lambda e: self._on_apply_and_next())
+
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.refresh_box()
+
+    def _toggle_pin_top(self):
+        self._is_pinned_top = not getattr(self, "_is_pinned_top", False)
+        self.wm_attributes("-topmost", self._is_pinned_top)
+        self.btn_pin.configure(text="📌" if self._is_pinned_top else "📍")
+        status = "pinned on top" if self._is_pinned_top else "unpinned"
+        self.app.show_toast(f"Translator Assistant {status}")
+
+    def _schedule_poll(self):
+        if self._poll_job:
+            try:
+                self.after_cancel(self._poll_job)
+            except Exception:
+                pass
+            self._poll_job = None
+        if self.winfo_exists():
+            self._poll_job = self.after(50, self._poll_worker_queue)
+

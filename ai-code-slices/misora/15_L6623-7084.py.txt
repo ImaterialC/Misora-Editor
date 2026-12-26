@@ -1,0 +1,462 @@
+    def _clear_card_registry(self) -> None:
+        """Destroy/prune stale card refs and reset virtualized pool bindings (S4 / S10)."""
+        for _b_idx, card_info in list(self._card_widgets.items()):
+            card = card_info.get("card")
+            try:
+                if card is not None and card.winfo_exists():
+                    card.destroy()
+            except Exception:
+                pass
+        self._card_widgets.clear()
+        if hasattr(self, "_as_visible_cards"):
+            self._as_visible_cards.clear()
+        self._as_highlighted_idx = None
+        if hasattr(self, "_as_slots"):
+            self._as_slots.clear()
+        if hasattr(self, "_as_slot_offsets"):
+            self._as_slot_offsets.clear()
+        if hasattr(self, "_as_slot_heights"):
+            self._as_slot_heights.clear()
+        self._as_total_height = 0
+        self._as_scroll_y = 0.0
+        for card in getattr(self, "_as_card_pool", []):
+            card.bound_box_idx = None
+            card.bound_box_uid = None
+            try:
+                if card.win_id is not None and hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+                    self.cont_canvas.itemconfigure(card.win_id, state="hidden")
+                if card.txt_body.winfo_exists():
+                    card.txt_body.config(state="normal")
+                    card.txt_body.delete("1.0", tk.END)
+                    card.txt_body.config(state="disabled")
+            except Exception:
+                pass
+        box0 = getattr(self, "_as_box0_card", None)
+        if box0 is not None:
+            try:
+                if box0.win_id is not None and hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+                    self.cont_canvas.itemconfigure(box0.win_id, state="hidden")
+                if box0.txt_summary.winfo_exists():
+                    box0.txt_summary.config(state="normal")
+                    box0.txt_summary.delete("1.0", tk.END)
+                    box0.txt_summary.config(state="disabled")
+            except Exception:
+                pass
+        self._qe_session = None
+
+    def _highlight_active_card_header(self, active_idx: int) -> None:
+        """Highlight the header background of the active card in Continuous View."""
+        t = self.theme
+        if not hasattr(self, "_card_widgets"):
+            return
+        for b_idx, card_info in self._card_widgets.items():
+            hdr = card_info.get("hdr")
+            if not hdr or not hdr.winfo_exists():
+                continue
+            is_active = (b_idx == active_idx)
+            if b_idx == -1:
+                bg_col = t["highlight_bg"] if is_active else ("#dfd1f5" if self._is_light_theme() else "#2d1d29")
+            else:
+                bg_col = t["highlight_bg"] if is_active else t["bg_panel"]
+            try:
+                hdr.configure(bg=bg_col)
+                for child in hdr.winfo_children():
+                    if isinstance(child, (tk.Label, tk.Frame)):
+                        child.configure(bg=bg_col)
+            except Exception:
+                pass
+
+    def _sync_header_controls_for_card(self, box_idx: int) -> None:
+        """Sync top ribbon controls (speaker, voice cue, box counter) to active card."""
+        sync_box_actions(self)
+        if not self.current_doc:
+            return
+        total = len(self.current_doc.boxes) if self.current_doc.boxes else 0
+        if box_idx == -1:
+            self.speaker_var.set("")
+            self._speaker_ac_user_typed = False
+            if hasattr(self, "entry_speaker"):
+                self.entry_speaker.config(state="disabled")
+            if hasattr(self, "btn_speaker_dropdown"):
+                self.btn_speaker_dropdown.config(state="disabled")
+            sync_pa01_nav_capsule(self, 0, total, True)
+            update_voice_cue_badge(self, "", 0)
+            if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+                lock_bg = self.theme["bg_panel"]
+                lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+                ico_lock = load_pa01_icon(self, "lock_open", bg_hex=lock_bg)
+                lock_kw = {"text": "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+                if ico_lock is not None:
+                    lock_kw["image"] = ico_lock
+                    lock_kw["compound"] = "none"
+                    self.btn_lock_box._pa01_icon_ref = ico_lock
+                self.btn_lock_box.config(**lock_kw)
+            if hasattr(self, "btn_prev"):
+                self.btn_prev.config(state="disabled")
+            if hasattr(self, "btn_next"):
+                self.btn_next.config(state="normal" if total > 0 else "disabled")
+        elif 0 <= box_idx < total:
+            box = self.current_doc.boxes[box_idx]
+            self._sync_speaker_controls_for_doc(self.current_doc, box)
+            self._speaker_ac_user_typed = False
+            sync_pa01_nav_capsule(self, box_idx, total, False)
+            if hasattr(self, "lbl_voice_cue"):
+                update_voice_cue_badge(self, box.voice_cue, len(box.segs))
+            if hasattr(self, "lbl_segs_badge"):
+                self.lbl_segs_badge.config(text="")
+            if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+                is_locked = box_idx in self._locked_boxes
+                lock_bg = self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
+                lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+                ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg, size=(18, 18))
+                lock_kw = {"text": "🔒" if is_locked else "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+                if ico_lock is not None:
+                    lock_kw["image"] = ico_lock
+                    lock_kw["compound"] = "none"
+                    self.btn_lock_box._pa01_icon_ref = ico_lock
+                self.btn_lock_box.config(**lock_kw)
+            if hasattr(self, "btn_prev"):
+                can_prev = (box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
+                self.btn_prev.config(state="normal" if can_prev else "disabled")
+            if hasattr(self, "btn_next"):
+                self.btn_next.config(state="normal" if box_idx < total - 1 else "disabled")
+
+        if hasattr(self, "_refresh_raw_text_panel"):
+            self._refresh_raw_text_panel()
+
+    def _copy_single_card_dialogue(self, box_idx: int) -> None:
+        """Copy dialogue from a single Box Card to clipboard."""
+        if self.current_doc and 0 <= box_idx < len(self.current_doc.boxes):
+            text = self.current_doc.boxes[box_idx].clean_text
+            self.clipboard_clear()
+            self.clipboard_append(text)
+            self.show_toast(f"📋 Copied dialogue from Dialogue Box #{box_idx + 1}")
+
+    def _card_shortcut_wrap(self, w: tk.Text, open_t: str, close_t: str) -> None:
+        """Wrap selected text in card editor with NGUI tags."""
+        try:
+            sel_first = w.index("sel.first")
+            sel_last = w.index("sel.last")
+            txt = w.get(sel_first, sel_last)
+            w.delete(sel_first, sel_last)
+            w.insert(sel_first, f"{open_t}{txt}{close_t}")
+        except tk.TclError:
+            w.insert(tk.INSERT, f"{open_t}{close_t}")
+        self._commit_widget_edit(w)
+
+    def _highlight_ngui_tags_for_widget(self, w: tk.Text) -> None:
+        """Syntax-color NGUI tags and pixel-calibrated overflow within a specific Text widget."""
+        if not w.winfo_exists():
+            return
+        if self.var_preview_compiled.get():
+            self._apply_overflow_highlights(w)
+            return
+        w.tag_remove("ngui_tag", "1.0", tk.END)
+        tx = w.get("1.0", "end-1c")
+        for m in NGUI_TAG_RE.finditer(tx):
+            w.tag_add("ngui_tag", f"1.0 + {m.start()}c", f"1.0 + {m.end()}c")
+        self._apply_overflow_highlights(w)
+        w.tag_raise("ngui_tag")
+
+    def on_copy_script(self) -> None:
+        """Copy dialogue across all boxes using CSIF format (Part C.3)."""
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+
+        self._commit_widget_edit()
+        csif_text = serialize(self.current_doc, scope="all", include_metadata="auto")
+        if self.safe_clipboard_set(csif_text) is False:
+            self.show_toast("Failed to copy script to clipboard", is_error=True)
+            self.set_status("Failed to copy script to clipboard (OS clipboard busy).", is_error=True)
+            return
+        box_count = len(self.current_doc.boxes)
+        self.show_toast(f"📋 Copied {box_count} dialogue boxes (CSIF format)")
+        self.lbl_status.config(text=f"Copied script ({box_count} dialogue boxes in CSIF format) to clipboard")
+
+    on_copy_script_triple_enter = on_copy_script
+
+
+
+
+
+
+
+
+
+    def _reset_speaker_pin(self, notify: bool = False) -> None:
+        """Clear pinned speaker state and restore button visual styling."""
+        was_pinned = bool(getattr(self, "_is_speaker_pinned", False))
+        self._is_speaker_pinned = False
+        self._pinned_speaker_name = None
+        if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
+            t = self.theme
+            btn_bg = t.get("bg_panel", "#faf8fe")
+            ico_pin = self.get_icon("pin", (16, 16), dpi_aware=True)
+            pin_kw = {"bg": btn_bg, "relief": "flat"}
+            if ico_pin is not None:
+                pin_kw["image"] = ico_pin
+                pin_kw["compound"] = "none"
+                self.btn_pin_speaker._pa01_icon_ref = ico_pin
+                self.ico_pin = ico_pin
+            self.btn_pin_speaker.config(**pin_kw)
+        if notify and was_pinned:
+            self.show_toast("Speaker Unpinned")
+
+    def _on_toggle_pin_speaker(self) -> None:
+        """Toggle persistent speaker pinning (captures canonical speaker identity; U-02)."""
+        if self._is_speaker_pinned:
+            self._reset_speaker_pin(notify=True)
+            return
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+        if getattr(self, "is_box0_active", False):
+            captured = ""
+        elif 0 <= self.current_box_idx < len(self.current_doc.boxes):
+            captured = self.current_doc.boxes[self.current_box_idx].speaker
+        else:
+            captured = ""
+        self._is_speaker_pinned = True
+        self._pinned_speaker_name = captured
+        t = self.theme
+        if hasattr(self, "btn_pin_speaker") and self.btn_pin_speaker.winfo_exists():
+            pin_bg = t["highlight_bg"]
+            ico_pin = self.get_icon("pin", (16, 16), dpi_aware=True)
+            pin_kw = {"bg": pin_bg, "relief": "sunken"}
+            if ico_pin is not None:
+                pin_kw["image"] = ico_pin
+                pin_kw["compound"] = "none"
+                self.btn_pin_speaker._pa01_icon_ref = ico_pin
+                self.ico_pin = ico_pin
+            self.btn_pin_speaker.config(**pin_kw)
+        disp = captured if captured else "(Narration)"
+        self.show_toast(f"📌 Speaker Pinned: '{disp}' locked for Next/Prev & New Dialogue Box")
+
+    def on_select_whole_story(self) -> None:
+        """Select whole story / all text across document."""
+        if self.var_continuous_view.get():
+            if self.current_doc:
+                if not self.var_select_box_mode.get():
+                    self.var_select_box_mode.set(True)
+                self._selected_boxes = set(range(len(self.current_doc.boxes)))
+                self._reset_as_selection_anchor()
+                self._update_select_all_boxes_ui()
+                if hasattr(self, "_refresh_as_visible_selection_slots"):
+                    self._refresh_as_visible_selection_slots()
+                self.show_toast(f"Selected all {len(self.current_doc.boxes)} dialogue boxes")
+            elif hasattr(self, "txt_continuous") and self.txt_continuous.winfo_exists():
+                self.txt_continuous.focus_set()
+                self.txt_continuous.tag_add("sel", "1.0", "end-1c")
+                self.show_toast("Selected active story")
+        else:
+            if hasattr(self, "txt_dialogue"):
+                self.txt_dialogue.focus_set()
+                self.txt_dialogue.tag_add("sel", "1.0", "end-1c")
+                self.show_toast("Selected all text in current dialogue box")
+
+    def on_text_cut(self) -> None:
+        """Cut text in active editor to clipboard and commit immediately."""
+        target = self._get_active_text_widget() or self.txt_dialogue
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+        self._current_edit_source = "cut"
+        try:
+            target.event_generate("<<Cut>>")
+            self._commit_widget_edit(target)
+        except Exception:
+            pass
+        finally:
+            self._current_edit_source = "keyboard"
+
+    def on_text_copy(self) -> None:
+        """Copy text in active editor to clipboard."""
+        target = self._get_active_text_widget() or self.txt_dialogue
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+        try:
+            target.event_generate("<<Copy>>")
+        except Exception:
+            pass
+
+    def on_text_paste(self) -> None:
+        """Paste text in active editor with delimiter-awareness."""
+        target = self._get_active_text_widget() or self.txt_dialogue
+        idx = self.current_box_idx
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
+        is_aux_editor = (
+            target is getattr(self, "txt_box0_summary", None)
+            or target in getattr(self, "_qe_seg_widgets", ())
+        )
+        res = "" if is_aux_editor else self._on_card_paste_caret(idx, target)
+        if res != "break":
+            try:
+                target.event_generate("<<Paste>>")
+            except Exception:
+                pass
+
+    def _push_undo(self, label: str = "Edit") -> None:
+        """Fallback hook for callers expecting _push_undo; structural handlers record typed deltas."""
+        pass
+
+    # -------------------------------------------------------------------------
+    # S2: Per-Document Dirty Contract Helpers
+    # -------------------------------------------------------------------------
+
+    def _mark_document_dirty(self, file_path: Optional[Union[str, Path]]) -> None:
+        """Flag-only dirty marker — ZERO Tk calls, ZERO dock/title rebuilds (Rule 13 / S2).
+
+        Mutates only open_documents[path]["dirty"] and self.is_dirty.
+        Safe to call from worker threads (BatchTranslateDialog.worker) provided ZERO Tk ops follow.
+        """
+        if not file_path:
+            return
+        p = Path(file_path).resolve()
+        if p in self.open_documents:
+            self.open_documents[p]["dirty"] = True
+        if self.current_file_path and Path(self.current_file_path).resolve() == p:
+            self.is_dirty = True
+
+    def _reset_as_selection_anchor(self) -> None:
+        """Clear All Script Shift-selection anchor, range, and logical cursor state."""
+        self._as_selection_anchor = None
+        self._as_shift_range = None
+        self._as_shift_cursor = None
+
+    def _snapshot_selected_box_uids(self) -> Tuple[Set[int], bool]:
+        """Lift valid `_selected_boxes` indices to surviving box UIDs plus Box 0 flag (AUD-03)."""
+        raw_sel = getattr(self, "_selected_boxes", None)
+        if not isinstance(raw_sel, set) or not raw_sel:
+            return set(), False
+        doc = getattr(self, "current_doc", None)
+        boxes = getattr(doc, "boxes", None) or ()
+        uids: Set[int] = set()
+        for idx in raw_sel:
+            if isinstance(idx, int) and 0 <= idx < len(boxes):
+                b_uid = _get_box_uid(boxes[idx])
+                if b_uid is not None:
+                    uids.add(b_uid)
+        return uids, (-1 in raw_sel)
+
+    def _restore_selected_box_uids(self, selected_uids: Set[int], box0_selected: bool) -> None:
+        """Rebuild `_selected_boxes` from surviving UIDs after structural box mutation (AUD-03)."""
+        doc = getattr(self, "current_doc", None)
+        remapped: Set[int] = set()
+        if doc is not None:
+            for idx, box in enumerate(getattr(doc, "boxes", None) or ()):
+                b_uid = _get_box_uid(box)
+                if b_uid is not None and b_uid in selected_uids:
+                    remapped.add(idx)
+            if box0_selected and callable(getattr(doc, "has_metadata", None)) and doc.has_metadata():
+                remapped.add(-1)
+        if hasattr(self, "_selected_boxes"):
+            self._selected_boxes = remapped
+        if hasattr(self, "_reset_as_selection_anchor"):
+            self._reset_as_selection_anchor()
+        var_sel = getattr(self, "var_select_box_mode", None)
+        if var_sel is not None and hasattr(var_sel, "set"):
+            try:
+                var_sel.set(bool(remapped))
+            except Exception:
+                pass
+        fp = getattr(self, "current_file_path", None)
+        if fp and hasattr(self, "open_documents"):
+            open_k = self._find_open_doc_key(fp) if hasattr(self, "_find_open_doc_key") else Path(fp).resolve()
+            if open_k and open_k in self.open_documents:
+                self.open_documents[open_k]["selected_boxes"] = set(remapped)
+
+    def _as_apply_shift_range(self, target_idx: int, *, move_pointer: bool) -> None:
+        """Apply Excel-like Shift range selection to `target_idx` in All Script (WISH-09)."""
+        doc = getattr(self, "current_doc", None)
+        if not doc:
+            return
+        order = _compute_as_selectable_order(doc)
+        if not order or target_idx not in order:
+            return
+        cur_ptr = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+        anchor = getattr(self, "_as_selection_anchor", None)
+        if anchor is None or anchor not in order:
+            anchor = cur_ptr if cur_ptr in order else target_idx
+        prev_range = getattr(self, "_as_shift_range", None)
+        new_sel, new_range, resolved_anchor = _compute_as_shift_selection(
+            order,
+            set(getattr(self, "_selected_boxes", set()) or ()),
+            anchor,
+            target_idx,
+            prev_shift_range=prev_range,
+        )
+        self._selected_boxes = new_sel
+        self._as_selection_anchor = resolved_anchor
+        self._as_shift_range = new_range
+        self._as_shift_cursor = target_idx
+        if hasattr(self, "var_select_box_mode"):
+            self.var_select_box_mode.set(bool(self._selected_boxes))
+        if move_pointer:
+            self._focus_continuous_box(target_idx, move_cursor=True)
+        if hasattr(self, "_refresh_as_visible_selection_slots"):
+            self._refresh_as_visible_selection_slots()
+        if hasattr(self, "_update_dialogue_select_box_ui"):
+            self._update_dialogue_select_box_ui()
+        if hasattr(self, "_update_select_all_boxes_ui"):
+            self._update_select_all_boxes_ui()
+        count = len(self._selected_boxes)
+        self.show_toast(f"Selected {count} dialogue box{'es' if count != 1 else ''}")
+
+    def _on_as_shift_arrow(self, delta: int) -> str:
+        """Handle Shift+Up / Shift+Down range selection in All Script, preserving focus across pool recycling."""
+        if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
+            return "break"
+        doc = getattr(self, "current_doc", None)
+        if not doc:
+            return "break"
+        order = _compute_as_selectable_order(doc)
+        if not order:
+            return "break"
+        self._flush_quick_edit_session()
+        cur_ptr = -1 if getattr(self, "is_box0_active", False) else self.current_box_idx
+        active_range = getattr(self, "_as_shift_range", None)
+        shift_cursor = getattr(self, "_as_shift_cursor", None)
+        if active_range is not None and shift_cursor in order:
+            cur_end = shift_cursor
+        else:
+            cur_end = cur_ptr
+        cur_pos = order.index(cur_end) if cur_end in order else 0
+        new_pos = max(0, min(len(order) - 1, cur_pos + (1 if delta > 0 else -1)))
+        new_idx = order[new_pos]
+        if getattr(self, "_as_selection_anchor", None) not in order:
+            self._as_selection_anchor = order[cur_pos]
+        self._as_apply_shift_range(new_idx, move_pointer=True)
+
+        # Keep keyboard focus anchored on the newly active visible card so sustained
+        # Shift+Arrow walks survive virtualized pool recycling.
+        focus_target = None
+        if new_idx == -1:
+            box0 = getattr(self, "_as_box0_card", None)
+            if box0 is not None and box0.winfo_exists() and hasattr(box0, "txt_summary"):
+                focus_target = box0.txt_summary
+        else:
+            vis = getattr(self, "_as_visible_cards", {}) or {}
+            card = vis.get(new_idx)
+            if card is not None and card.winfo_exists() and hasattr(card, "txt_body"):
+                focus_target = card.txt_body
+        if focus_target is None:
+            canvas = getattr(self, "cont_canvas", None)
+            if canvas is not None and canvas.winfo_exists():
+                focus_target = canvas
+        if focus_target is not None:
+            try:
+                focus_target.focus_set()
+            except Exception:
+                pass
+        return "break"
+
+    def _on_as_escape_clear_selection(self) -> Optional[str]:
+        """Clear All Script multi-box selection on Escape when cards/canvas have focus."""
+        if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
+            return None
+        if not getattr(self, "_selected_boxes", None):
+            return None
+        self._on_deselect_all_boxes()
+        return "break"
+

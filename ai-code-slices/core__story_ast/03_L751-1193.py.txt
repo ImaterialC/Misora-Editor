@@ -1,0 +1,443 @@
+    def _records_from_snapshot(self, snap: BoxSnapshot) -> Tuple[List[Record], str, str]:
+        """Build Record list from all 6 fields of BoxSnapshot without mutating the document."""
+        norm_sp = PLAYER_PLACEHOLDER_RE.sub("{0}", snap.speaker) if snap.speaker else ""
+        is_print = (snap.kind == "print" and bool(norm_sp))
+        target_kind = "print" if is_print else "tag"
+        target_sp = norm_sp if is_print else ""
+
+        new_records: List[Record] = []
+        if snap.voice_cue:
+            if snap.voice_cue.startswith("vo_"):
+                new_records.append(Record(cmd_id=12, cmd_name="touch", args=[snap.voice_cue]))
+            else:
+                new_records.append(Record(cmd_id=9, cmd_name="voice", args=[snap.voice_cue]))
+
+        seg_texts = snap.seg_texts if snap.seg_texts else [""]
+        for k, seg_tx in enumerate(seg_texts):
+            if snap.raw_breaks is not None and k < len(snap.raw_breaks) and snap.raw_breaks[k] is not None:
+                rb = snap.raw_breaks[k]
+                if rb in ("\n", "\r\n", "\r", "\\n"):
+                    norm_tx = xuat_to_game(seg_tx, rb)
+                else:
+                    norm_tx = PLAYER_PLACEHOLDER_RE.sub("{0}", rb)
+            else:
+                norm_tx = xuat_to_game(seg_tx, self.break_char)
+            ext = list(snap.extra_args[k]) if (snap.extra_args and k < len(snap.extra_args)) else []
+            if is_print:
+                r = Record(cmd_id=6, cmd_name="print", args=[target_sp, norm_tx] + ext)
+            else:
+                r = Record(cmd_id=35, cmd_name="tag", args=[norm_tx] + ext)
+            new_records.append(r)
+
+        return new_records, target_kind, target_sp
+
+    def insert_box(
+        self,
+        index: int,
+        snapshot: Union[BoxSnapshot, Dict[str, Any]],
+        breaker_cmd: str = "touch"
+    ) -> Box:
+        """
+        Insert a new Box into the document at the specified box index.
+        Mutates underlying StoryDocument.records and rebuilds projection.
+        """
+        if isinstance(snapshot, dict):
+            sp = snapshot.get("speaker", "")
+            vc = snapshot.get("voice_cue", "")
+            kd = snapshot.get("kind", "print" if sp else "tag")
+            texts = snapshot.get("seg_texts") or [snapshot.get("clean_text", "")]
+            raw_b = snapshot.get("raw_breaks")
+            extra = snapshot.get("extra_args")
+            snap = BoxSnapshot(
+                speaker=sp,
+                voice_cue=vc,
+                kind=kd,
+                seg_texts=texts,
+                raw_breaks=raw_b,
+                extra_args=extra,
+            )
+        else:
+            snap = snapshot
+
+        new_records, target_kind, target_sp = self._records_from_snapshot(snap)
+        first_text_uid = next(
+            r.uid for r in new_records if r.cmd_name in DEFAULT_TEXT_CMDS
+        )
+
+        if not self.boxes:
+            # Document has no boxes yet: append records
+            self.records.extend(new_records)
+        elif index <= 0:
+            # Insert at beginning: anchor BEFORE destination box's start_idx (including its vo_ cue)
+            dest_start, _, _ = self._get_box_record_span(self.boxes[0])
+            breaker_rec = Record(cmd_id=10, cmd_name=breaker_cmd, args=[])
+            self.records[dest_start:dest_start] = new_records + [breaker_rec]
+        elif index >= len(self.boxes):
+            # Append after last box: find last record of last box
+            _, dest_end, _ = self._get_box_record_span(self.boxes[-1])
+            breaker_rec = Record(cmd_id=10, cmd_name=breaker_cmd, args=[])
+            self.records[dest_end + 1:dest_end + 1] = [breaker_rec] + new_records
+        else:
+            # Insert between boxes: anchor BEFORE destination box's start_idx
+            dest_start, _, _ = self._get_box_record_span(self.boxes[index])
+            prec_text_cmd = None
+            has_breaker_before = False
+            for i in range(dest_start - 1, -1, -1):
+                r = self.records[i]
+                if r.uid in self.removed_records:
+                    continue
+                if r.cmd_id in DEFAULT_BREAKER_IDS:
+                    has_breaker_before = True
+                    break
+                if r.cmd_name in DEFAULT_TEXT_CMDS:
+                    prec_text_cmd = r
+                    break
+            prefix_records: List[Record] = []
+            if prec_text_cmd is not None and not has_breaker_before:
+                prec_kind = prec_text_cmd.cmd_name
+                prec_sp = (
+                    prec_text_cmd.args[0]
+                    if prec_kind == "print" and len(prec_text_cmd.args) >= 2
+                    else ""
+                )
+                if prec_kind == target_kind and prec_sp == target_sp:
+                    prefix_records.append(Record(cmd_id=10, cmd_name="touch", args=[]))
+            breaker_rec = Record(cmd_id=10, cmd_name=breaker_cmd, args=[])
+            self.records[dest_start:dest_start] = prefix_records + new_records + [breaker_rec]
+
+        self._collapse_duplicate_breakers()
+        self._rebuild_boxes()
+        inserted = next((b for b in self.boxes if b.uid == first_text_uid), None)
+        if inserted is None:
+            raise RuntimeError(f"Inserted box (uid={first_text_uid}) not found after rebuild.")
+        return inserted
+
+    def replace_box(self, box_index: int, snapshot: BoxSnapshot) -> BoxSnapshot:
+        """
+        Replace the box at `box_index` in-place from all 6 fields of `snapshot`,
+        preserving surrounding interstitial commands and box separation (QW-B01).
+        Returns the complete original BoxSnapshot captured prior to mutation.
+        """
+        if not (0 <= box_index < len(self.boxes)):
+            raise IndexError(f"Box index {box_index} out of range (0-{len(self.boxes)-1})")
+        if not isinstance(snapshot, BoxSnapshot):
+            raise TypeError("snapshot must be a BoxSnapshot")
+        if snapshot.kind not in ("print", "tag"):
+            raise ValueError(f"Unknown snapshot kind: {snapshot.kind!r}")
+        if not snapshot.seg_texts:
+            raise ValueError("BoxSnapshot.seg_texts must not be empty")
+
+        old_box = self.boxes[box_index]
+        doc_record_uids = {r.uid for r in self.records}
+        for seg in old_box.segs:
+            if seg.record.uid not in doc_record_uids:
+                raise ValueError("Cannot replace box containing records not owned by this document.")
+
+        old_snapshot = BoxSnapshot.from_box(old_box)
+        start_idx, end_idx, _ = self._get_box_record_span(old_box)
+        owned_indices = self._get_box_owned_record_indices(old_box)
+        preserved_between = [
+            self.records[i]
+            for i in range(start_idx, end_idx + 1)
+            if i not in owned_indices
+        ]
+        new_records, target_kind, target_sp = self._records_from_snapshot(snapshot)
+
+        # Preserve separation from preceding/following same-kind/same-speaker boxes (QW-B01)
+        prec_text_cmd = None
+        has_breaker_before = False
+        for i in range(start_idx - 1, -1, -1):
+            r = self.records[i]
+            if r.uid in self.removed_records:
+                continue
+            if r.cmd_id in DEFAULT_BREAKER_IDS:
+                has_breaker_before = True
+                break
+            if r.cmd_name in DEFAULT_TEXT_CMDS:
+                prec_text_cmd = r
+                break
+
+        if prec_text_cmd is not None and not has_breaker_before:
+            prec_kind = prec_text_cmd.cmd_name
+            prec_sp = prec_text_cmd.args[0] if prec_kind == "print" and len(prec_text_cmd.args) >= 2 else ""
+            if prec_kind == target_kind and prec_sp == target_sp:
+                new_records.insert(0, Record(cmd_id=10, cmd_name="touch", args=[]))
+
+        foll_text_cmd = None
+        has_breaker_after = False
+        for i in range(end_idx + 1, len(self.records)):
+            r = self.records[i]
+            if r.uid in self.removed_records:
+                continue
+            if r.cmd_id in DEFAULT_BREAKER_IDS:
+                has_breaker_after = True
+                break
+            if r.cmd_name in DEFAULT_TEXT_CMDS:
+                foll_text_cmd = r
+                break
+
+        if foll_text_cmd is not None and not has_breaker_after:
+            foll_kind = foll_text_cmd.cmd_name
+            foll_sp = foll_text_cmd.args[0] if foll_kind == "print" and len(foll_text_cmd.args) >= 2 else ""
+            if foll_kind == target_kind and foll_sp == target_sp:
+                new_records.append(Record(cmd_id=10, cmd_name="touch", args=[]))
+
+        self.records[start_idx : end_idx + 1] = preserved_between + new_records
+        self.prune_removed_records()
+        self._collapse_duplicate_breakers()
+        self._rebuild_boxes()
+        return old_snapshot
+
+    def delete_boxes(self, indices: List[int]) -> List[BoxSnapshot]:
+        """
+        Delete specified boxes from the document.
+        Removes underlying records and rebuilds projection. Returns snapshots of deleted boxes.
+        """
+        if not indices:
+            return []
+
+        sorted_indices = sorted(set(indices), reverse=True)
+        snapshots: List[BoxSnapshot] = []
+        uids_to_remove: Set[int] = set()
+
+        for idx in sorted_indices:
+            if 0 <= idx < len(self.boxes):
+                box = self.boxes[idx]
+                snapshots.append(BoxSnapshot.from_box(box))
+                start_idx, end_idx, _ = self._get_box_record_span(box)
+                for r_idx in self._get_box_owned_record_indices(box):
+                    uids_to_remove.add(self.records[r_idx].uid)
+
+                # Check if immediately followed by an empty tap-breaker (cmd_id == 10 and not args)
+                if end_idx + 1 < len(self.records):
+                    nxt = self.records[end_idx + 1]
+                    if nxt.cmd_id == 10 and not nxt.args:
+                        # Check surviving neighbor before start_idx and after end_idx+1
+                        prec_cmd = next((self.records[i] for i in range(start_idx - 1, -1, -1) if self.records[i].uid not in uids_to_remove and self.records[i].uid not in self.removed_records and self.records[i].cmd_name in DEFAULT_TEXT_CMDS), None)
+                        foll_cmd = next((self.records[i] for i in range(end_idx + 2, len(self.records)) if self.records[i].uid not in uids_to_remove and self.records[i].uid not in self.removed_records and self.records[i].cmd_name in DEFAULT_TEXT_CMDS), None)
+                        # If surviving neighbors would merge (same kind and speaker), keep the breaker
+                        neighbors_would_merge = False
+                        if prec_cmd and foll_cmd:
+                            p_sp = prec_cmd.args[0] if prec_cmd.cmd_name == "print" and len(prec_cmd.args) >= 2 else ""
+                            f_sp = foll_cmd.args[0] if foll_cmd.cmd_name == "print" and len(foll_cmd.args) >= 2 else ""
+                            if prec_cmd.cmd_name == foll_cmd.cmd_name and p_sp == f_sp:
+                                neighbors_would_merge = True
+                        if not neighbors_would_merge:
+                            uids_to_remove.add(nxt.uid)
+
+        self.records = [r for r in self.records if r.uid not in uids_to_remove]
+        self.removed_records &= {r.uid for r in self.records}
+        self._collapse_duplicate_breakers()
+        self._rebuild_boxes()
+        snapshots.reverse()
+        return snapshots
+
+    def move_box(self, from_index: int, to_index: int) -> None:
+        """
+        Move a dialogue box from from_index to to_index.
+        Rearranges underlying records and rebuilds projection.
+        """
+        if from_index == to_index:
+            return
+        if not (0 <= from_index < len(self.boxes)):
+            raise IndexError(f"from_index {from_index} out of range")
+        if not (0 <= to_index < len(self.boxes)):
+            raise IndexError(f"to_index {to_index} out of range")
+
+        box_to_move = self.boxes[from_index]
+        dest_box = self.boxes[to_index]
+        dest_primary_uid = dest_box.segs[0].record.uid
+
+        # Owned records include attached voice cue + segments (never intervening staging commands)
+        start_idx, end_idx, _ = self._get_box_record_span(box_to_move)
+        owned_indices = sorted(self._get_box_owned_record_indices(box_to_move))
+        move_recs = [self.records[i] for i in owned_indices]
+        move_uids = {r.uid for r in move_recs}
+
+        # Check neighbors left in the gap at source
+        prec_active = next((self.records[i] for i in range(start_idx - 1, -1, -1) if self.records[i].uid not in move_uids and self.records[i].uid not in self.removed_records and self.records[i].cmd_name in DEFAULT_TEXT_CMDS), None)
+        foll_active = next((self.records[i] for i in range(end_idx + 1, len(self.records)) if self.records[i].uid not in move_uids and self.records[i].uid not in self.removed_records and self.records[i].cmd_name in DEFAULT_TEXT_CMDS), None)
+        need_gap_breaker = False
+        if prec_active and foll_active:
+            p_sp = prec_active.args[0] if prec_active.cmd_name == "print" and len(prec_active.args) >= 2 else ""
+            f_sp = foll_active.args[0] if foll_active.cmd_name == "print" and len(foll_active.args) >= 2 else ""
+            if prec_active.cmd_name == foll_active.cmd_name and p_sp == f_sp:
+                prec_idx = next(i for i, r in enumerate(self.records) if r.uid == prec_active.uid)
+                foll_idx = next(i for i, r in enumerate(self.records) if r.uid == foll_active.uid)
+                has_brk = any(self.records[i].cmd_id in DEFAULT_BREAKER_IDS for i in range(prec_idx + 1, foll_idx) if self.records[i].uid not in move_uids and self.records[i].uid not in self.removed_records)
+                if not has_brk:
+                    need_gap_breaker = True
+
+        # Remove records from current location
+        self.records = [r for r in self.records if r.uid not in move_uids]
+        if need_gap_breaker:
+            insert_gap_pos = min(start_idx, len(self.records))
+            self.records.insert(insert_gap_pos, Record(cmd_id=10, cmd_name="touch", args=[]))
+
+        self._collapse_duplicate_breakers()
+        self._rebuild_boxes()
+
+        # Locate destination box in rebuilt document
+        dest_box_in_doc = next((b for b in self.boxes if b.segs and b.segs[0].record.uid == dest_primary_uid), None)
+        if not dest_box_in_doc:
+            return
+
+        d_start, d_end, _ = self._get_box_record_span(dest_box_in_doc)
+        if to_index < from_index:
+            # Insert before destination box: anchor BEFORE d_start (before dest box's voice cue)
+            breaker_rec = Record(cmd_id=10, cmd_name="touch", args=[])
+            self.records[d_start:d_start] = move_recs + [breaker_rec]
+        else:
+            # Insert after destination box: anchor AFTER d_end
+            breaker_rec = Record(cmd_id=10, cmd_name="touch", args=[])
+            self.records[d_end + 1:d_end + 1] = [breaker_rec] + move_recs
+
+        self._collapse_duplicate_breakers()
+        self._rebuild_boxes()
+
+    def clone_boxes(self, indices: List[int], target_index: int) -> List[Box]:
+        """
+        Clone specified boxes and insert them immediately after target_index.
+        Preserves segment counts and multi-segment structure.
+        """
+        if not indices:
+            return []
+
+        sorted_indices = sorted(set(indices))
+        snapshots = [BoxSnapshot.from_box(self.boxes[i]) for i in sorted_indices if 0 <= i < len(self.boxes)]
+        cloned_boxes: List[Box] = []
+
+        curr_ins = target_index + 1
+        for snap in snapshots:
+            b = self.insert_box(curr_ins, snap)
+            cloned_boxes.append(b)
+            curr_ins += 1
+
+        return cloned_boxes
+
+    # -------------------------------------------------------------------------
+    # Binary Parser & Serializer
+    # -------------------------------------------------------------------------
+    @classmethod
+    def from_binary(cls, raw: bytes) -> StoryDocument:
+        """Parse Priconne proprietary binary ADV story script bytes into a StoryDocument."""
+        records: List[Record] = []
+        pos, n = 0, len(raw)
+
+        while pos < n:
+            if pos + 2 > n:
+                raise ValueError(f"Truncated command header at offset {pos} (expected 2 bytes, got {n - pos})")
+            cid = struct.unpack_from(">H", raw, pos)[0]
+            pos += 2
+            args = []
+            terminated = False
+            while True:
+                if pos + 4 > n:
+                    raise ValueError(f"Partial argument length header at offset {pos} (expected 4 bytes, got {n - pos})")
+                ln = struct.unpack_from(">I", raw, pos)[0]
+                pos += 4
+                if ln == 0:
+                    terminated = True
+                    break
+                if pos + ln > n:
+                    raise ValueError(f"Argument payload overrun at offset {pos} (expected {ln} bytes, got {n - pos})")
+                arg_bytes = raw[pos:pos + ln]
+                pos += ln
+                args.append(decode_arg(arg_bytes))
+
+            if not terminated:
+                raise ValueError(f"Missing terminating length-0 argument marker for command {cid} at offset {pos}")
+
+            cmd_name = _CMD_MAP.get(cid, f"cmd_{cid}")
+            records.append(Record(cmd_id=cid, cmd_name=cmd_name, args=args))
+
+        return cls(records)
+
+    def to_binary(self) -> bytes:
+        """
+        Serialize StoryDocument records back into exact Priconne proprietary binary format.
+        Preserves command IDs, enforces non-empty arguments, and prevents arity changes.
+        """
+        out = bytearray()
+        for r in self.records:
+            if r.uid in self.removed_records:
+                continue
+
+            # Command ID resolution
+            cid = r.cmd_id
+
+            # Enforce narration: print with blank speaker must be serialized as tag (cmd 35)
+            cmd_name = r.cmd_name
+            args = list(r.args)
+            if cmd_name == "print" and len(args) >= 2 and args[0] == "":
+                cid = 35
+                args = args[1:]
+
+            out += struct.pack(">H", cid)
+            for a in args:
+                # In binary ADV protocol, length 0 terminates the record argument list.
+                # Never emit length 0; represent empty text as single space to preserve arity.
+                raw_arg = encode_arg(a if a != "" else " ")
+                out += struct.pack(">I", len(raw_arg)) + raw_arg
+            out += struct.pack(">I", 0)
+
+        return bytes(out)
+
+    # -------------------------------------------------------------------------
+    # V2 Text Parser & Serializer
+    # -------------------------------------------------------------------------
+    @classmethod
+    def from_v2_text(cls, text: str) -> StoryDocument:
+        """
+        Parse readable v2 script text into a StoryDocument.
+        Losslessly recovers command IDs, categories, whitespace args, and line breaks.
+        """
+        lines = re.split(r"\r\n|\n|\r", text) if text else []
+        if lines and lines[0].startswith("#!priconne-story"):
+            lines.pop(0)
+
+        records: List[Record] = []
+        i = 0
+        while i < len(lines):
+            while i < len(lines) and not lines[i].strip():
+                i += 1
+            if i >= len(lines):
+                break
+
+            header = lines[i].strip()
+            i += 1
+
+            # Parse command name and optional explicit command ID (e.g. "fade#0" or "cmd_32")
+            if "#" in header:
+                cmd_name, cid_str = header.split("#", 1)
+                cmd_id = int(cid_str) if cid_str.isdigit() else _INV_CMD_MAP.get(cmd_name, 0)
+            elif header.startswith("cmd_") and header[4:].isdigit():
+                cmd_name = header
+                cmd_id = int(header[4:])
+            else:
+                cmd_name = header
+                cmd_id = _INV_CMD_MAP.get(cmd_name, 0)
+
+            args = []
+            category = "Other"
+            while i < len(lines):
+                l = lines[i]
+                i += 1
+                if l == "":
+                    break
+                if l in DEFAULT_CATEGORIES and not l.startswith("\\"):
+                    category = l
+                    break
+                args.append(unescape_arg(l))
+
+            records.append(Record(cmd_id=cmd_id, cmd_name=cmd_name, args=args, category=category))
+
+        return cls(records)
+
+    def to_v2_text(self) -> str:
+        """Serialize StoryDocument into human-readable v2 script format."""
+        out = ["#!priconne-story v2", ""]
+        for r in self.records:
+            if r.uid not in self.removed_records:
+                out.extend(r.render_v2())
+        return "\n".join(out)

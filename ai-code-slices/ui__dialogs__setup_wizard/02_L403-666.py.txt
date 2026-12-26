@@ -1,0 +1,264 @@
+    def _build_path_field(
+        self,
+        parent: tk.Frame,
+        *,
+        key: str,
+        label: str,
+        var: tk.StringVar,
+        browse_title: str,
+        tooltip: str,
+    ) -> None:
+        t = self.theme
+        block = tk.Frame(parent, bg=t["bg_panel"])
+        block.pack(fill="x", pady=(4, 8))
+
+        tk.Label(
+            block,
+            text=label,
+            bg=t["bg_panel"],
+            fg=self._fg_panel,
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 3))
+
+        row = tk.Frame(block, bg=t["bg_panel"])
+        row.pack(fill="x")
+        ent = ttk.Entry(row, textvariable=var)
+        ent.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self._entries[key] = ent
+        self._track_tooltip(ent, tooltip)
+
+        ttk.Button(
+            row,
+            text="Browse...",
+            style="Small.TButton",
+            command=lambda k=key, v=var, title=browse_title: self._on_browse(k, v, title),
+        ).pack(side="left", padx=(0, 4))
+        ttk.Button(
+            row,
+            text="Clear",
+            style="Small.TButton",
+            command=lambda k=key, v=var: self._on_clear(k, v),
+        ).pack(side="left")
+
+        status_lbl = tk.Label(
+            block,
+            text="",
+            bg=t["bg_panel"],
+            fg=self._fg_muted,
+            font=("Segoe UI", 8),
+            anchor="w",
+            justify="left",
+            wraplength=680,
+        )
+        status_lbl.pack(fill="x", pady=(2, 0))
+        self._status_labels[key] = status_lbl
+
+    def _add_summary_row(self, parent: tk.Widget, label: str, value: str) -> None:
+        t = self.theme
+        row = tk.Frame(parent, bg=t["bg_panel"])
+        row.pack(fill="x", pady=4)
+        tk.Label(
+            row,
+            text=label,
+            width=20,
+            anchor="w",
+            bg=t["bg_panel"],
+            fg=self._fg_panel,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left")
+        tk.Label(
+            row,
+            text=value,
+            anchor="w",
+            justify="left",
+            wraplength=490,
+            bg=t["bg_panel"],
+            fg=self._fg_muted,
+            font=("Segoe UI", 9),
+        ).pack(side="left", fill="x", expand=True)
+
+    def _on_glossary_checkbox_clicked(self) -> None:
+        if not self._suppress_glossary_toggle_flag:
+            self._glossary_user_toggled = True
+
+    def _on_browse(self, key: str, var: tk.StringVar, title: str) -> None:
+        fd = resolve_legacy_symbol("filedialog", filedialog)
+        kw: dict[str, Any] = {"parent": self, "title": title, "mustexist": True}
+        cur = var.get().strip()
+        if cur:
+            try:
+                p = Path(cur)
+                if p.is_dir():
+                    kw["initialdir"] = str(p)
+            except OSError:
+                pass
+        chosen = fd.askdirectory(**kw)
+        try:
+            if self.winfo_exists():
+                self.lift()
+        except Exception:
+            pass
+        if chosen:
+            self._auto_filled_fields.discard(key)
+            if key == "glossary":
+                self._glossary_user_toggled = False
+            var.set(str(chosen))
+
+    def _on_clear(self, key: str, var: tk.StringVar) -> None:
+        self._auto_filled_fields.discard(key)
+        if key == "glossary":
+            self._glossary_user_toggled = False
+        var.set("")
+
+    def _on_auto_detect(self) -> None:
+        found = discover_initial_paths(self.repo_root, self.raw_config)
+        filled = 0
+        for key, var, path_val in (
+            ("game", self._var_game, found.game_folder),
+            ("cdn", self._var_cdn, found.cdn_folder),
+            ("glossary", self._var_glossary, found.glossary_dir),
+        ):
+            if path_val is not None and not var.get().strip():
+                self._auto_filled_fields.add(key)
+                if key == "glossary":
+                    self._glossary_user_toggled = False
+                var.set(str(path_val))
+                filled += 1
+        note = (
+            f"Auto-detected {filled} folder(s)."
+            if filled
+            else "No additional folders auto-detected — use Browse... to select manually."
+        )
+        self._auto_detect_note = note
+        if self._detect_note_lbl is not None:
+            try:
+                self._detect_note_lbl.configure(text=note)
+            except tk.TclError:
+                pass
+
+    def _on_field_changed(self, key: str) -> None:
+        if self._closed or self._step != 1:
+            return
+        self._validate_key(key, auto_toggle_glossary=(key == "glossary"))
+
+    def _validate_key(self, key: str, *, auto_toggle_glossary: bool = False) -> PathValidationResult:
+        if key == "game":
+            res = validate_game_folder(self._var_game.get())
+        elif key == "cdn":
+            res = validate_cdn_folder(self._var_cdn.get())
+        else:
+            res = validate_glossary_v4_folder(self._var_glossary.get())
+        self._validated[key] = res
+
+        lbl = self._status_labels.get(key)
+        if lbl is not None:
+            try:
+                if not res.ok:
+                    lbl.configure(text=f"✗ {res.error}", fg=self._fg_err)
+                elif res.path is None:
+                    lbl.configure(text=res.status, fg=self._fg_muted)
+                else:
+                    prefix = "Auto-detected · " if key in self._auto_filled_fields else ""
+                    extra = f" ({res.detail})" if (key == "game" and res.detail) else ""
+                    lbl.configure(text=f"✓ {prefix}{res.status}{extra}", fg=self._fg_ok)
+            except tk.TclError:
+                pass
+
+        if key == "glossary" and self._gloss_cb is not None:
+            raw_val = self._var_glossary.get().strip()
+            valid_dir = res.ok and res.path is not None
+            try:
+                self._suppress_glossary_toggle_flag = True
+                if valid_dir:
+                    self._gloss_cb.configure(state="normal")
+                    if auto_toggle_glossary and not self._glossary_user_toggled:
+                        if not self._had_initial_glossary or raw_val != self._initial_glossary_dir:
+                            self._var_glossary_enabled.set(True)
+                else:
+                    self._var_glossary_enabled.set(False)
+                    self._gloss_cb.configure(state="disabled")
+            except tk.TclError:
+                pass
+            finally:
+                self._suppress_glossary_toggle_flag = False
+
+        return res
+
+    def _validate_all(self, *, auto_toggle_glossary: bool = False) -> bool:
+        all_ok = True
+        for key in ("game", "cdn", "glossary"):
+            res = self._validate_key(key, auto_toggle_glossary=(auto_toggle_glossary and key == "glossary"))
+            if not res.ok:
+                all_ok = False
+        return all_ok
+
+    def _on_next(self) -> None:
+        for key in ("game", "cdn", "glossary"):
+            res = self._validate_key(key, auto_toggle_glossary=False)
+            if not res.ok:
+                ent = self._entries.get(key)
+                if ent is not None:
+                    try:
+                        ent.focus_set()
+                    except tk.TclError:
+                        pass
+                return
+        self._step = 2
+        self._render_step()
+
+    def _on_back(self) -> None:
+        self._step = 1
+        self._render_step()
+
+    def _build_result(self, action: str) -> SetupWizardResult:
+        game_res = self._validated.get("game") or validate_game_folder(self._var_game.get())
+        cdn_res = self._validated.get("cdn") or validate_cdn_folder(self._var_cdn.get())
+        gloss_res = self._validated.get("glossary") or validate_glossary_v4_folder(self._var_glossary.get())
+        gloss_dir = str(gloss_res.path) if (gloss_res.ok and gloss_res.path is not None) else ""
+        gloss_enabled = bool(gloss_dir) and bool(self._var_glossary_enabled.get())
+        return SetupWizardResult(
+            action=action,
+            game_folder=game_res.path if game_res.ok else None,
+            cdn_folder=cdn_res.path if cdn_res.ok else None,
+            glossary_dir=gloss_dir,
+            glossary_enabled=gloss_enabled,
+        )
+
+    def _finish(self, action: str) -> None:
+        if self._closed:
+            return
+        self.result = self._build_result(action)
+        self._close()
+
+    def _on_skip(self) -> None:
+        if self._closed:
+            return
+        self.result = SetupWizardResult(action="skip")
+        self._close()
+
+    def _close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        for variable, tid in self._trace_ids:
+            try:
+                variable.trace_remove("write", tid)
+            except Exception:
+                pass
+        self._trace_ids.clear()
+        for tip in self._tooltips:
+            try:
+                tip.on_destroy()
+            except Exception:
+                pass
+        self._tooltips.clear()
+        prev_grab = getattr(self, "_previous_grab", None)
+        self._previous_grab = None
+        safe_grab_release(self)
+        try:
+            if self.winfo_exists():
+                self.destroy()
+        except Exception:
+            pass
+        _restore_grab(prev_grab, self)

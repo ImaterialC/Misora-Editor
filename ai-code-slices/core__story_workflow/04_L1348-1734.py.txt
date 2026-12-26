@@ -1,0 +1,387 @@
+def sum_counts(groups):
+    counts = Counter()
+    for (_, status), ids in groups.items():
+        counts[status] += len(ids)
+    return counts
+
+
+def choose(message, options):
+    for i, label in enumerate(options, 1):
+        print(i, label)
+    choice = input(message + " (0 to cancel) > ").strip()
+    if not choice or choice == "0":
+        return None
+    if not choice.isdigit() or not 1 <= int(choice) <= len(options):
+        raise ValueError("invalid selection")
+    return list(options.values())[int(choice) - 1]
+
+
+def _pick_path(title, *, file=False):
+    """Use a native picker only on demand. Cancel never saves a default path."""
+    print(title)
+    if os.name == "nt" and sys.stdin.isatty():
+        dialog = "OpenFileDialog" if file else "FolderBrowserDialog"
+        field = "FileName" if file else "SelectedPath"
+        caption = "Title" if file else "Description"
+        script = (
+            "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; "
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+            f"$d=New-Object System.Windows.Forms.{dialog}; $d.{caption}=$env:STORY_PICKER; "
+            f"if ($d.ShowDialog() -eq 'OK') {{ [Console]::Write($d.{field}) }}"
+        )
+        try:
+            selected = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-STA", "-Command", script],
+                env=dict(os.environ, STORY_PICKER=title), capture_output=True,
+                encoding="utf-8-sig", check=True,
+            ).stdout
+            return Path(selected).absolute() if selected else None
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            print("Native picker unavailable.")
+    selected = input("Path (blank to cancel) > ").strip().strip('"')
+    return Path(selected).absolute() if selected else None
+
+
+def _configure(cfg, key, family, sources):
+    if sources[key] in ("cli", "env"):
+        raise ValueError(f"Change the {sources[key]} override for {key} first.")
+    title = {"translation_root": "Translation project containing src/BepInEx",
+             "cdn_root": "CDN containing manifests and a/" + family.group,
+             "master_db": "Optional derived master database",
+             "work_dir": "Local Story working folder", "web_repo_dir": "Web exchange checkout"}[key]
+    path = _pick_path(title, file=key == "master_db")
+    if not path:
+        return False
+    if key == "master_db":
+        if not _regular_db(path):
+            raise ValueError("Invalid database file")
+        save_workflow_config(cfg, {key: str(path), "no_db": False})
+    else:
+        if (not checked(path).is_dir() or (key == "cdn_root" and not _is_cdn_root(path, family))
+                or (key == "translation_root" and not _is_translation_root(path))):
+            raise ValueError("Invalid " + key)
+        save_workflow_config(cfg, {key: str(path)})
+    return True
+
+
+def _settings(cfg, paths, sources, family, wrap):
+    for key, source in sources.items():
+        print(f"{key} [{source}]  {getattr(paths, key) or '-'}")
+    action = choose("Settings", {"CDN": "cdn_root", "Translation project": "translation_root",
+                                 "Master DB": "master_db", "Disable DB": "off", "Auto-detect DB": "auto",
+                                 "Work folder": "work_dir", "Web checkout": "web_repo_dir",
+                                 "Turn word wrap " + ("off" if wrap else "on"): "wrap"})
+    if action in ("off", "auto"):
+        if sources["master_db"] in ("cli", "env"):
+            raise ValueError("Clear the master_db override first.")
+        save_workflow_config(cfg, {"master_db": None, "no_db": action == "off"})
+    elif action == "wrap":
+        save_workflow_config(cfg, {"word_wrap": not wrap})
+    elif action:
+        _configure(cfg, action, family, sources)
+
+
+def _collect_now(lib, run):
+    via = lib.current(run).get("via", "agent")
+    if via == "agent":
+        return lib.apply(run)
+    if via == "web":
+        return lib.collect(run, None)
+    inbox = ensure_safe_directory(checked(lib.root / "inbox"))
+    candidates = sorted(p for p in inbox.glob("*.zip") if checked(p).is_file())
+    if len(candidates) == 1:
+        archive = candidates[0]
+    else:
+        options = {p.name: p for p in candidates}
+        archive = choose("Returned ZIP", options | {"Browse...": "browse"}) if options else "browse"
+        if archive == "browse":
+            archive = _pick_path("Select returned results ZIP", file=True)
+    if not archive:
+        return
+    if archive.suffix.lower() != ".zip" or not checked(archive).is_file():
+        raise ValueError("Invalid ZIP path")
+    if run not in archive.name and input(f"Collect {archive.name} for {run}? [y/N] ").lower() != "y":
+        return
+    code = lib.collect(run, archive)
+    if lib.accepted_archive and archive.parent == inbox:
+        folder = ensure_safe_directory(checked(inbox / "archive"))
+        archived = checked(folder / f"{run}-{secrets.token_hex(6)}.zip")
+        archive.rename(archived)
+        print("Archived", archived)
+    return code
+
+
+def _start(lib, no_db, run=None):
+    if not no_db and not _regular_db(lib.paths.master_db) and (
+        not run or lib.current(run)["phase"] == "queued"
+    ):
+        raise ValueError("Configured DB unavailable. Fix or clear it in 5. Settings / Paths.")
+    chosen = []
+    if not run:
+        example = {"adv": "1419, 5222000-5222007", "movie": "movie_900672401",
+                   "lipsync": "love, love_1812"}[lib.family.name]
+        query = input(f"new, all, prefix, IDs or range ({example}) | blank cancels > ")
+        if not query.strip():
+            return
+        ids = select_targets(query, lib.manifest, lib.family, lib.new)
+        lib.inspect(ids)
+        chosen = lib.eligible(ids)
+        if not chosen:
+            print("No eligible episodes.")
+            return
+        print(f"Selected {len(chosen)}:", ", ".join(chosen))
+        if len(chosen) > 12 and input("Queue all selected episodes? [y/N] ").strip().lower() != "y":
+            return
+    via = choose("Worker", {"Agent": "agent", "ZIP": "zip", "Web": "web"})
+    if via:
+        lib.send(run or lib.create(chosen, no_db=no_db), via, no_db=no_db)
+
+
+def _undo_latest(lib):
+    latest = {}
+    for run, record in lib.runs.items():
+        installed = []
+        for sid in record["bindings"]:
+            if not re.fullmatch(lib.family.pattern, sid):
+                raise ValueError("invalid receipt ID")
+            path = lib.receipt(run, sid)
+            if path.exists() and worker.read(path)["state"] == "installed":
+                installed.append((path.stat().st_mtime_ns, lib.family.filename(sid)))
+        if installed:
+            latest[run] = installed
+    if not latest:
+        print("No installed receipts for this type.")
+        return
+    run = max(latest, key=lambda r: max(latest[r]))
+    print("Undo", run, *[name for _, name in latest[run]], sep="\n")
+    lib.remove(run, "undo", False)
+
+
+def _browse(lib):
+    prefix = input("Arc or category (blank for all) > ").strip().lower()
+    ids = sorted(sid for sid in lib.manifest.keys() | lib.installed.keys() | lib.empty.keys()
+                 if sid.startswith(prefix) or sid.removeprefix("movie_").startswith(prefix))
+    lib.inspect(ids)
+    for sid in ids:
+        entry = lib.installed.get(sid)
+        print(sid, lib.status(sid), entry.rel_path if entry else "")
+
+
+def _show_runs(lib):
+    print("Manifest", lib.manifest_version)
+    lib.show()
+    print("Busy", len(lib.busy))
+    active = {}
+    records = sorted(lib.runs.values(), key=lambda r: r.get("created", 0), reverse=True)
+    for record in records:
+        if record.get("version") == 4 and record["active"]:
+            run = record["run"]
+            counts = Counter(row["status"] for row in lib.episodes(run))
+            label = f"{run} [{record.get('via', 'queued')}]  " + "  ".join(
+                f"{s} {counts[s]}" for s in ("Ready", "Pending", "Held", "Installed"))
+            active[label] = run
+            print(label)
+    print("1 Start / Resume     2 Collect & Apply to Game     3 Undo Last Apply")
+    print("4 Switch Type / Browse Arcs     5 Settings / Paths     0 Exit")
+    return active
+
+
+def _menu(lib, no_db, active, command):
+    if command in ("1", "2"):
+        if not active:
+            if command == "1":
+                _start(lib, no_db)
+            else:
+                print("No active run for this type.")
+            return
+        run = next(iter(active.values())) if len(active) == 1 else choose("Active run", active)
+        if not run:
+            return
+        if not lib.current(run)["active"]:
+            raise ValueError("Run closed while waiting. Refresh the menu.")
+        if command == "2":
+            _collect_now(lib, run)
+            return
+        try:
+            lib.handoff(run)
+        except (OSError, ValueError, StoryError) as exc:
+            print("Cannot present this job:", exc)
+        action = input("Enter Back | C Collect & Apply | R Resend unfinished from scratch | "
+                       "N New | X Cancel run > ").strip().lower()
+        if action == "c":
+            _collect_now(lib, run)
+        elif action in ("n", "r"):
+            _start(lib, no_db, run if action == "r" else None)
+        elif action == "x":
+            lib.remove(run, "cancel", False)
+    elif command == "3":
+        _undo_latest(lib)
+
+
+_ERRORS = (OSError, sqlite3.Error, ValueError, KeyError, StoryError, zipfile.BadZipFile, BundleIOError)
+
+
+def _resolve(args, cfg, overrides, family):
+    raw = load_misora_config(cfg)
+    saved = normalize_workflow_config(raw.get("story_workflow"))
+    paths, sources = resolve_workflow_paths(saved, cli=overrides, raw_config=raw,
+                                            repo_root=_REPO_ROOT, family=family)
+    wrap = args.word_wrap == "on" if args.word_wrap else saved.get("word_wrap", False)
+    no_db = args.no_db or (not paths.master_db and saved.get("no_db") is True)
+    return paths, sources, wrap, no_db
+
+
+def _launcher(args, cfg, overrides, family):
+    guided = True
+    while True:
+        paths, sources, wrap, no_db = _resolve(args, cfg, overrides, family)
+        no_db = no_db or not paths.master_db
+        db = "Off (--no-db)" if no_db else f"{paths.master_db} [{sources['master_db']}]"
+        print(f"\nMisora Story  |  {FAMILY_LABEL[family.name]}  |  Wrap {'ON' if wrap else 'OFF'}")
+        print(f"CDN [{sources['cdn_root']}] {paths.cdn_root or '-'}")
+        print(f"TL  [{sources['translation_root']}] {paths.translation_root or '-'}")
+        print("DB ", db)
+        if not no_db and not _regular_db(paths.master_db):
+            print("Configured DB unavailable. Fix or clear it in 5. Settings / Paths before dispatch.")
+        lib = None
+        try:
+            for key, valid in (("cdn_root", lambda p, family=family: _is_cdn_root(p, family)),
+                               ("translation_root", _is_translation_root)):
+                path = getattr(paths, key)
+                if not path or not valid(path):
+                    if guided and sources[key] not in ("cli", "env") and _configure(cfg, key, family, sources):
+                        break
+                    raise ValueError("Configure " + key + " or switch type.")
+            else:
+                guided = False
+                lib = Library(paths, wrap, family, launch=not args.no_open)
+                ensure_safe_directory(lib.state)
+                with lock(lib.state):
+                    lib.scan(inspect_ids=())
+                    lib.snapshot()
+                    active = _show_runs(lib)
+                # Waiting at the main prompt must not block a scripted apply.
+                command = input("Story > ").strip()
+                if command in ("1", "2", "3"):
+                    with lock(lib.state):
+                        lib.scan(inspect_ids=())
+                        _menu(lib, no_db, active, command)
+                    continue
+            if not lib:
+                continue  # Reload configuration after each successful pick.
+        except _ERRORS as exc:
+            print("Story:", exc)
+            guided = False
+            command = input("Enter Retry | 4 Switch Type | 5 Settings | 0 Exit > ").strip()
+            lib = None
+        try:
+            if command == "0":
+                return 0
+            if command == "5":
+                _settings(cfg, paths, sources, family, wrap)
+            elif command == "4":
+                options = {FAMILY_LABEL[k]: value for k, value in FAMILIES.items()}
+                if lib:
+                    options["Browse current type"] = "browse"
+                choice = choose("Type", options)
+                if choice == "browse":
+                    _browse(lib)
+                elif choice:
+                    family = choice
+        except _ERRORS as exc:
+            print("Story:", exc)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Misora Story CLI v4")
+    parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
+                                                       "collect", "cancel", "clear", "config"])
+    parser.add_argument("--type", choices=FAMILIES, help="default adv, inferred for existing runs")
+    parser.add_argument("--ids", help="comma-separated IDs, e.g. 1001001, love_1812 or movie_900672401")
+    parser.add_argument("--arc", help="status by ID prefix, LipSync category or all")
+    parser.add_argument("--via", choices=["agent", "web", "zip"])
+    parser.add_argument("--run")
+    parser.add_argument("--no-db", action="store_true", help="skip unit attribution on first dispatch")
+    parser.add_argument("--no-open", action="store_true", help="skip browser and clipboard")
+    parser.add_argument("--zip", type=Path)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--word-wrap", choices=["on", "off"])
+    for name in _WORKFLOW_PATH_KEYS:
+        parser.add_argument("--" + name.replace("_", "-"))
+    args = parser.parse_args(argv)
+    cfg = _resolve_config_path(args.config)
+    overrides = {k: getattr(args, k) for k in _WORKFLOW_PATH_KEYS if getattr(args, k)}
+    if args.output_subdir and args.output_subdir != DEFAULT_OUTPUT_SUBDIR:
+        raise ValueError("CLI v4 only installs in Auto/Misora")
+    if args.action == "config":
+        if args.word_wrap:
+            overrides["word_wrap"] = args.word_wrap == "on"
+        if args.no_db:
+            overrides.update(master_db=None, no_db=True)
+        elif args.master_db:
+            overrides["no_db"] = False
+        print(save_workflow_config(cfg, overrides))
+        return 0
+    family = FAMILIES[args.type or "adv"]
+    if not args.action:
+        return _launcher(args, cfg, overrides, family)
+    paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
+    run = args.run
+    if run and args.action != "new" and paths.translation_root:
+        previous = read_record(paths.work_dir, run, paths.translation_root / _RESOURCES)
+        saved_family = previous.get("family", "adv")
+        if args.action not in ("undo", "status") and previous.get("version") != 4:
+            raise ValueError(LEGACY)
+        if saved_family not in FAMILIES or (args.type and args.type != saved_family):
+            raise ValueError("run family mismatch")
+        family = FAMILIES[saved_family]
+        paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
+    if not paths.cdn_root or not _is_cdn_root(paths.cdn_root, family):
+        raise ValueError("configure cdn_root")
+    if not paths.translation_root or not _is_translation_root(paths.translation_root):
+        raise ValueError("configure translation_root")
+    lib = Library(paths, wrap, family, launch=not args.no_open)
+    ensure_safe_directory(lib.state)
+    with lock(lib.state):
+        if args.action == "undo" and run:
+            lib.runs = {run: lib.read_run(run)}
+            return lib.remove(run, "undo", args.yes)
+        lib.scan(inspect_ids=None if args.action == "status" else ())
+        if args.action == "status":
+            lib.show("" if args.arc == "all" else args.arc)
+            lib.snapshot()
+            return 0
+        if args.action == "new":
+            selector = args.ids if args.ids is not None else args.arc
+            ids = select_targets(selector, lib.manifest, family, lib.new) if selector is not None else None
+            lib.inspect(ids if ids is not None else lib.new)
+            run = lib.create(ids, no_db=no_db)
+            if not run:
+                return 0
+        elif run not in lib.runs:
+            raise ValueError("select an existing --run")
+        if args.action in ("new", "resume"):
+            record = lib.current(run)
+            if (args.action == "resume" and not args.via and record.get("via") == "agent"
+                    and record.get("agent_hash") and record["active"]):
+                lib.prepare(run)
+                lib.handoff(run)
+                return 0
+            return lib.send(run, args.via or "agent", no_db=no_db)
+        if args.action == "collect":
+            if not args.zip and lib.current(run).get("via") == "agent":
+                return lib.apply(run)
+            return lib.collect(run, args.zip)
+        if args.action == "apply":
+            return lib.apply(run)
+        return lib.remove(run, args.action, args.yes)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (EOFError, KeyboardInterrupt):
+        sys.exit(1)
+    except _ERRORS as error:
+        sys.exit(f"Story: {error}")

@@ -1,0 +1,622 @@
+    def apply_auto_word_wrap(
+        self,
+        scope: str = "all",
+        reflow_existing_breaks: bool = False,
+        *,
+        allow_tier2_tolerance: bool = False,
+        auto_insert_boxes: bool = False,
+    ) -> Dict[str, int]:
+        """Apply lossless active-font Auto Word Wrap with optional Tier-2 tolerance and auto-insert spillover."""
+        stats = {
+            "wrapped": 0,
+            "skipped_locked": 0,
+            "still_over_3": 0,
+            "total_targets": 0,
+            "inserted_boxes": 0,
+            "skipped_tolerance": 0,
+            "skipped_multiseg_split": 0,
+        }
+        doc = self.current_doc
+        if not doc or not doc.boxes:
+            self.show_toast("No story document loaded")
+            return stats
+
+        effective_auto_insert = bool(
+            auto_insert_boxes and getattr(doc, "supports_structural_edits", True)
+        )
+        if effective_auto_insert:
+            journal = getattr(self, "undo_journal", None)
+            if journal is not None:
+                j_lock = getattr(journal, "_lock", None)
+                if j_lock is not None:
+                    with j_lock:
+                        in_batch = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+                else:
+                    in_batch = int(getattr(journal, "_batch_depth", 0) or 0) > 0
+                if in_batch:
+                    self.show_toast("Cannot auto-insert continuation boxes while an undo batch is active", is_error=True)
+                    return stats
+
+        self._commit_widget_edit()
+        self._flush_quick_edit_session()
+        if effective_auto_insert and getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            if hasattr(self, "_flush_continuous_card_edits"):
+                self._flush_continuous_card_edits()
+
+        total = len(doc.boxes)
+        if scope == "current":
+            if getattr(self, "is_box0_active", False):
+                self.show_toast("Box 0 metadata cannot be word-wrapped.")
+                return stats
+            targets = [self.current_box_idx] if 0 <= self.current_box_idx < total else []
+        elif scope == "selected":
+            targets = sorted(i for i in getattr(self, "_selected_boxes", set()) if 0 <= i < total)
+        else:
+            targets = list(range(total))
+
+        stats["total_targets"] = len(targets)
+        if not targets:
+            self.show_toast("No dialogue boxes selected for Auto Word Wrap.")
+            return stats
+
+        measure_fn, safe_w = self._get_word_wrap_params()
+        tier_widths = self._get_tier_reference_widths()
+        tol_w = tier_widths[59] if allow_tier2_tolerance else None
+
+        has_state_snapshot = callable(getattr(doc, "snapshot_state", None)) and callable(
+            getattr(doc, "restore_state", None)
+        )
+        old_doc_state: Any = None
+        old_records: Optional[List[Any]] = None
+        old_removed: Optional[Set[int]] = None
+        old_locked_uids: Optional[Set[int]] = None
+        old_jp_by_uid: Optional[Dict[int, str]] = None
+        old_modified_boxes: Set[int] = set(getattr(self, "_modified_boxes", set()) or ())
+        old_modified_uids: Optional[Set[int]] = None
+        old_selected_boxes: Optional[Set[int]] = None
+        box0_selected = False
+        selected_uids: Set[int] = set()
+        active_box_uid: Optional[int] = None
+        old_box_idx = int(getattr(self, "current_box_idx", 0))
+        old_is_box0 = bool(getattr(self, "is_box0_active", False))
+
+        self._sync_modified_uids_from_indices()
+        if not hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids = set()
+        if not hasattr(self, "_selected_boxes") or not isinstance(self._selected_boxes, set):
+            self._selected_boxes = set()
+        if has_state_snapshot:
+            old_doc_state = doc.snapshot_state()
+        else:
+            old_records = copy.deepcopy(doc.records)
+            old_removed = set(doc.removed_records)
+        old_modified_uids = set(self._modified_box_uids)
+        old_selected_boxes = set(self._selected_boxes)
+
+        if effective_auto_insert:
+            old_locked_uids = set(getattr(self, "_locked_box_uids", set()) or ())
+            old_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}) or ())
+            box0_selected = (-1 in old_selected_boxes)
+            selected_uids = {
+                _get_box_uid(doc.boxes[i])
+                for i in old_selected_boxes
+                if isinstance(i, int) and 0 <= i < len(doc.boxes) and _get_box_uid(doc.boxes[i]) is not None
+            }
+            if not old_is_box0 and 0 <= old_box_idx < len(doc.boxes):
+                active_box_uid = _get_box_uid(doc.boxes[old_box_idx])
+
+        def _restore_wrap_snapshot() -> None:
+            if has_state_snapshot:
+                doc.restore_state(old_doc_state)
+            elif old_records is not None and old_removed is not None:
+                doc.records = old_records
+                doc.removed_records = old_removed
+                doc._rebuild_boxes()
+            if hasattr(self, "_modified_boxes"):
+                self._modified_boxes = set(old_modified_boxes)
+            if old_modified_uids is not None:
+                self._modified_box_uids = set(old_modified_uids)
+            if old_selected_boxes is not None:
+                self._selected_boxes = set(old_selected_boxes)
+            self._resync_box_indices_from_uids()
+
+        wrapped_count = 0
+        skipped_locked = 0
+        still_over_3 = 0
+        inserted_boxes = 0
+        skipped_tolerance = 0
+        skipped_multiseg_split = 0
+        pending_deltas: List[BoxEditDelta] = []
+        iter_targets = list(reversed(targets)) if effective_auto_insert else targets
+
+        try:
+            for b_idx in iter_targets:
+                if not (0 <= b_idx < len(doc.boxes)):
+                    continue
+                if self.is_box_locked(b_idx):
+                    skipped_locked += 1
+                    continue
+
+                box = doc.boxes[b_idx]
+                b_uid = _get_box_uid(box)
+                old_sp = box.speaker
+                old_tx = box.clean_text
+
+                if len(box.segs) > 1:
+                    if tol_w is not None:
+                        combined_check = wrap_text(
+                            old_tx,
+                            measure_fn,
+                            safe_w,
+                            reflow_existing_breaks=reflow_existing_breaks,
+                            tolerance_max_width_px=tol_w,
+                            max_lines=DIALOGUE_MAX_LINES,
+                        )
+                        if combined_check.skipped_tolerance and not combined_check.changed:
+                            skipped_tolerance += 1
+                            continue
+                    old_segs = [game_to_xuat(s.text) for s in box.segs]
+                    new_segs = [
+                        wrap_text(
+                            seg_tx,
+                            measure_fn,
+                            safe_w,
+                            reflow_existing_breaks=reflow_existing_breaks,
+                            max_lines=DIALOGUE_MAX_LINES,
+                        ).wrapped_text
+                        if seg_tx
+                        else ""
+                        for seg_tx in old_segs
+                    ]
+                    if new_segs != old_segs:
+                        joined_tx = "".join(new_segs)
+                        doc.inject_box(b_idx, old_sp, joined_tx, seg_texts=new_segs)
+                        refreshed_box = doc.boxes[b_idx]
+                        committed_tx = refreshed_box.clean_text
+                        committed_new_segs = [game_to_xuat(s.text) for s in refreshed_box.segs]
+                        pending_deltas.append(
+                            BoxEditDelta(
+                                box_index=b_idx,
+                                old_speaker=old_sp,
+                                new_speaker=old_sp,
+                                old_text=old_tx,
+                                new_text=committed_tx,
+                                file_path=str(self.current_file_path or ""),
+                                box_uid=b_uid,
+                                source="word_wrap",
+                                old_seg_texts=old_segs,
+                                new_seg_texts=committed_new_segs,
+                            )
+                        )
+                        self._modified_boxes.add(b_idx)
+                        self._track_modified_box_uid(b_idx)
+                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
+                            self._modified_box_uids.add(b_uid)
+                        wrapped_count += 1
+                else:
+                    res = wrap_text(
+                        old_tx,
+                        measure_fn,
+                        safe_w,
+                        reflow_existing_breaks=reflow_existing_breaks,
+                        tolerance_max_width_px=tol_w,
+                        max_lines=DIALOGUE_MAX_LINES,
+                    )
+                    if res.skipped_tolerance and not res.changed:
+                        skipped_tolerance += 1
+                        continue
+                    chunks = (
+                        split_wrapped_lines_into_boxes(res.wrapped_text, max_lines=DIALOGUE_MAX_LINES)
+                        if (effective_auto_insert and res.new_lines > DIALOGUE_MAX_LINES)
+                        else [res.wrapped_text]
+                    )
+                    if len(chunks) > 1:
+                        doc.inject_box(b_idx, old_sp, chunks[0])
+                        self._modified_boxes.add(b_idx)
+                        self._track_modified_box_uid(b_idx)
+                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
+                            self._modified_box_uids.add(b_uid)
+                        prev_idx = b_idx
+                        for chunk_tx in chunks[1:]:
+                            ins_idx = insert_continuation_box(doc, prev_idx)
+                            ins_box = doc.boxes[ins_idx]
+                            doc.inject_box(ins_idx, ins_box.speaker, chunk_tx)
+                            ins_uid = _get_box_uid(doc.boxes[ins_idx])
+                            if ins_uid is not None and hasattr(self, "_modified_box_uids"):
+                                self._modified_box_uids.add(ins_uid)
+                            prev_idx = ins_idx
+                            inserted_boxes += 1
+                        wrapped_count += 1
+                    elif res.changed:
+                        doc.inject_box(b_idx, old_sp, res.wrapped_text)
+                        refreshed_box = doc.boxes[b_idx]
+                        committed_tx = refreshed_box.clean_text
+                        pending_deltas.append(
+                            BoxEditDelta(
+                                box_index=b_idx,
+                                old_speaker=old_sp,
+                                new_speaker=old_sp,
+                                old_text=old_tx,
+                                new_text=committed_tx,
+                                file_path=str(self.current_file_path or ""),
+                                box_uid=b_uid,
+                                source="word_wrap",
+                                old_seg_texts=None,
+                                new_seg_texts=None,
+                            )
+                        )
+                        self._modified_boxes.add(b_idx)
+                        self._track_modified_box_uid(b_idx)
+                        if b_uid is not None and hasattr(self, "_modified_box_uids"):
+                            self._modified_box_uids.add(b_uid)
+                        wrapped_count += 1
+
+                if self._measure_dialogue_metrics(doc.boxes[b_idx].clean_text)["has_line_overflow"]:
+                    still_over_3 += 1
+                    if effective_auto_insert and len(doc.boxes[b_idx].segs) > 1:
+                        skipped_multiseg_split += 1
+        except Exception as exc:
+            _restore_wrap_snapshot()
+            if getattr(self, "logger", None):
+                self.logger.error("WordWrap", f"Auto Word Wrap failed: {exc}")
+            self.show_toast(f"Auto Word Wrap failed: {exc}", is_error=True)
+            return stats
+
+        if inserted_boxes > 0 and old_records is not None and old_removed is not None:
+            new_box_idx = old_box_idx
+            if active_box_uid is not None:
+                resolved = next(
+                    (i for i, b in enumerate(doc.boxes) if _get_box_uid(b) == active_box_uid),
+                    None,
+                )
+                if resolved is not None:
+                    new_box_idx = resolved
+            delta = DocumentRecordsDelta(
+                file_path=str(self.current_file_path or ""),
+                old_records=old_records,
+                new_records=copy.deepcopy(doc.records),
+                old_removed_records=old_removed,
+                new_removed_records=set(doc.removed_records),
+                old_box_idx=old_box_idx,
+                new_box_idx=new_box_idx,
+                old_is_box0=old_is_box0,
+                new_is_box0=old_is_box0,
+                old_locked_uids=old_locked_uids or set(),
+                new_locked_uids=set(old_locked_uids or ()),
+                old_jp_by_uid=old_jp_by_uid or {},
+                new_jp_by_uid=dict(old_jp_by_uid or {}),
+                old_modified_uids=old_modified_uids,
+                new_modified_uids=set(self._modified_box_uids),
+            )
+            try:
+                self._clear_widget_owners()
+                self.undo_journal.record(delta, label="Auto Word Wrap (+Insert Boxes)")
+            except Exception as exc:
+                doc.records = old_records
+                doc.removed_records = old_removed
+                doc._rebuild_boxes()
+                if old_modified_uids is not None:
+                    self._modified_box_uids = old_modified_uids
+                if old_selected_boxes is not None:
+                    self._selected_boxes = old_selected_boxes
+                self._resync_box_indices_from_uids()
+                if getattr(self, "logger", None):
+                    self.logger.error("WordWrap", f"Failed to record Auto Word Wrap undo delta: {exc}")
+                self.show_toast(f"Failed to record Auto Word Wrap undo state: {exc}", is_error=True)
+                return stats
+
+            remapped_sel = {
+                i for i, b in enumerate(doc.boxes)
+                if _get_box_uid(b) in selected_uids
+            }
+            if box0_selected and doc.has_metadata():
+                remapped_sel.add(-1)
+            self._selected_boxes = remapped_sel
+            self._reset_as_selection_anchor()
+            self.current_box_idx = max(0, min(new_box_idx, len(doc.boxes) - 1))
+            if self.current_file_path and hasattr(self, "open_documents"):
+                open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
+                if open_k and open_k in self.open_documents:
+                    self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
+                    self.open_documents[open_k]["selected_boxes"] = set(self._selected_boxes)
+            self._resync_box_indices_from_uids()
+        elif pending_deltas:
+            try:
+                with self.undo_journal.batch(
+                    "Auto Word Wrap",
+                    file_path=str(self.current_file_path or ""),
+                ):
+                    for b_delta in pending_deltas:
+                        self.undo_journal.record(b_delta)
+            except Exception as exc:
+                _restore_wrap_snapshot()
+                if getattr(self, "logger", None):
+                    self.logger.error("WordWrap", f"Failed to record Auto Word Wrap undo delta: {exc}")
+                self.show_toast(f"Failed to record Auto Word Wrap undo state: {exc}", is_error=True)
+                return stats
+
+        if wrapped_count > 0 or inserted_boxes > 0:
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
+            if inserted_boxes > 0:
+                dual = getattr(self, "_dual_view_controller", None)
+                if dual is not None:
+                    dual.refresh_source()
+                    if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+                        sync_cards = getattr(dual, "_sync_pool_cards", None)
+                        if callable(sync_cards):
+                            sync_cards()
+                self._sync_edit_menu_states()
+            self._update_char_overflow_indicator()
+
+        parts = [f"Wrapped {wrapped_count}"]
+        if inserted_boxes > 0:
+            parts.append(f"Inserted {inserted_boxes} continuation box(es)")
+        if skipped_tolerance > 0:
+            parts.append(f"Kept {skipped_tolerance} in Tier-2 tolerance")
+        parts.append(f"Skipped {skipped_locked} locked")
+        parts.append(f"{still_over_3} still >3 lines")
+        summary = " | ".join(parts)
+        self.show_toast(summary)
+        if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
+            self.lbl_status.config(text=summary)
+        return {
+            "wrapped": wrapped_count,
+            "skipped_locked": skipped_locked,
+            "still_over_3": still_over_3,
+            "total_targets": len(targets),
+            "inserted_boxes": inserted_boxes,
+            "skipped_tolerance": skipped_tolerance,
+            "skipped_multiseg_split": skipped_multiseg_split,
+        }
+
+    def on_open_auto_word_wrap(self) -> Optional["AutoWordWrapDialog"]:
+        """Open the Auto Word Wrap dialog (Tools -> Auto Word Wrap...)."""
+        if not self.current_doc or not self.current_doc.boxes:
+            messagebox.showwarning("No Story Open", "Open a story bundle or text file first.", parent=self)
+            return None
+        self._commit_widget_edit()
+        dlg = AutoWordWrapDialog(self)
+        self._auto_word_wrap_dialog = dlg
+        return dlg
+
+    def on_clear_dialogue_skeleton(self) -> None:
+        """Clear all dialogue text across all boxes, keeping speaker names and skeleton intact."""
+        if not self.current_doc or not self.current_doc.boxes:
+            self.show_toast("No story document loaded")
+            return
+        if self._reject_unsupported_structural_op("Clear dialogue skeleton"):
+            return
+        total = len(self.current_doc.boxes)
+        ans = messagebox.askyesno(
+            "Clear Dialogue Skeleton",
+            f"Clear all dialogue text across all {total} boxes?\n\n"
+            "This preserves speaker names, tags, and box timing while resetting dialogue to blank for a fresh translation pass.\n\n"
+            "This operation can be undone via Ctrl+Z."
+        )
+        if not ans:
+            return
+
+        cleared_count = 0
+        preserved_count = 0
+        self._flush_quick_edit_session()
+        self.undo_journal.begin_batch("Clear Dialogue Skeleton")
+        try:
+            for i, box in enumerate(self.current_doc.boxes):
+                if self.is_box_locked(i):
+                    preserved_count += 1
+                    continue
+                if box.clean_text:
+                    old_sp = box.speaker
+                    old_tx = box.clean_text
+                    box_uid = box.uid
+                    try:
+                        self.current_doc.inject_box(i, old_sp, "")
+                    except Exception as e:
+                        self.logger.exception(f"Failed to clear box {i}:", e)
+                        continue
+
+                    self.undo_journal.record(
+                        BoxEditDelta(
+                            box_index=i,
+                            old_speaker=old_sp,
+                            new_speaker=old_sp,
+                            old_text=old_tx,
+                            new_text="",
+                            file_path=str(self.current_file_path) if self.current_file_path else "",
+                            box_uid=box_uid,
+                            source="clear",
+                        )
+                    )
+                    self._modified_boxes.add(i)
+                    self._track_modified_box_uid(i)
+                    cleared_count += 1
+        finally:
+            self.undo_journal.end_batch()
+
+        if cleared_count > 0:
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
+
+        msg = f"Cleared dialogue skeleton for {cleared_count} boxes"
+        if preserved_count > 0:
+            msg += f" (preserved {preserved_count} locked)"
+        self.show_toast(f"✓ {msg}")
+        self.lbl_status.config(text=f"{msg}.")
+
+    def on_about(self) -> None:
+        """Show modal About dialog with Support Me launcher (U05, Rule 3)."""
+        existing = getattr(self, "_about_dialog", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.lift()
+                    existing.focus_set()
+                    return
+            except Exception:
+                pass
+
+        t = self.theme
+        fg_panel = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        fg_muted = _wcag_muted_fg(t["fg_muted"], t["bg_panel"], fg_panel)
+
+        dlg = tk.Toplevel(self)
+        self._about_dialog = dlg
+        dlg.title("About Misora: Story Editor")
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        dlg.configure(bg=t["bg_panel"])
+        apply_window_icon(dlg)
+
+        body = tk.Frame(dlg, bg=t["bg_panel"], padx=22, pady=18)
+        body.pack(fill="both", expand=True)
+
+        tk.Label(
+            body,
+            text="PriconneRe:TL",
+            font=("Segoe UI", 16, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        ).pack(anchor="center")
+
+        tk.Label(
+            body,
+            text="Misora: Story Editor",
+            font=("Segoe UI", 13, "bold"),
+            bg=t["bg_panel"],
+            fg=fg_panel,
+        ).pack(anchor="center", pady=(2, 0))
+
+        tk.Label(
+            body,
+            text=f"v{__version__}",
+            font=("Segoe UI", 10, "bold"),
+            bg=t["bg_panel"],
+            fg=fg_panel,
+        ).pack(anchor="center", pady=(2, 10))
+
+        tk.Label(
+            body,
+            text=(
+                "A specialized GUI text editor for Princess Connect! Re:Dive\n"
+                "Unity3D story bundles (.unity3d) and XUAT translation files.\n\n"
+                "Created by Cornelia · PriconneRe:TL\n"
+                "MIT License — Built for the Princess Connect! Re:Dive Modding Community."
+            ),
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=fg_muted,
+            justify="center",
+        ).pack(anchor="center", pady=(0, 14))
+
+        def _close_about(_e: Optional[tk.Event] = None) -> None:
+            if self._about_dialog is dlg:
+                self._about_dialog = None
+            safe_grab_release(dlg)
+            try:
+                if dlg.winfo_exists():
+                    dlg.destroy()
+            except Exception:
+                pass
+
+        def _launch_support() -> None:
+            _close_about()
+            self.on_support_me()
+
+        btn_row = tk.Frame(body, bg=t["bg_panel"])
+        btn_row.pack(fill="x")
+
+        ttk.Button(
+            btn_row,
+            text="Support the Creator",
+            style="Pink.TButton",
+            command=_launch_support,
+        ).pack(side="left", expand=True, fill="x", padx=(0, 6))
+
+        ttk.Button(
+            btn_row,
+            text="Close",
+            style="TButton",
+            command=_close_about,
+        ).pack(side="right", expand=True, fill="x", padx=(6, 0))
+
+        dlg.protocol("WM_DELETE_WINDOW", _close_about)
+        dlg.bind("<Escape>", _close_about)
+
+        dlg.update_idletasks()
+        try:
+            px = self.winfo_rootx() + (self.winfo_width() - dlg.winfo_width()) // 2
+            py = self.winfo_rooty() + (self.winfo_height() - dlg.winfo_height()) // 2
+            dlg.geometry(f"+{max(0, px)}+{max(0, py)}")
+        except Exception:
+            pass
+        try:
+            dlg.grab_set()
+        except Exception:
+            pass
+
+    def on_support_me(self) -> None:
+        """Open the SupportMeDialog with sequential-frame GIF streaming (U05)."""
+        existing = getattr(self, "_support_me_dialog", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.lift()
+                    existing.focus_set()
+                    return
+            except Exception:
+                pass
+        self._support_me_dialog = SupportMeDialog(self)
+
+
+# =============================================================================
+# Support Me Dialog (U05 — Sequential-Frame GIF Streaming)
+# =============================================================================
+# =============================================================================
+# Script Paste / Import Preview Dialog (Phase 4)
+# =============================================================================
+# =============================================================================
+# Auto Word Wrap Dialog (S06 / U07)
+# =============================================================================
+# =============================================================================
+# Floating Import from XUAT Resolver Dialog (S22 / FEAT-14 / U-B34)
+# =============================================================================
+
+
+# =============================================================================
+# Translator Suite Dialogs (#4A, #16, #17)
+# =============================================================================
+
+def main():
+    """
+    Application entry point.
+
+    Initializes MisoraApp with a fast, lightweight splash screen
+    running as a Toplevel of the root application window to avoid
+    multi-root Tkinter event loop conflicts and variable orphaning.
+    """
+    init_process_dpi_awareness()
+
+    initial_file = None
+    show_splash = True
+    no_wizard = False
+    for arg in sys.argv[1:]:
+        if arg in ("--no-splash", "-ns"):
+            show_splash = False
+        elif arg == "--no-wizard":
+            no_wizard = True
+        elif not arg.startswith("-") and initial_file is None:
+            initial_file = arg
+
+    app = MisoraApp(
+        initial_file,
+        show_splash=show_splash,
+        allow_first_run_wizard=(not no_wizard and initial_file is None),
+    )
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    main()

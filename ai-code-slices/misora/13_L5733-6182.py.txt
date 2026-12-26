@@ -1,0 +1,450 @@
+    def _update_views(self) -> None:
+        """Update Game Display View (Page or Continuous, Raw or Compiled Preview) and Raw AST View."""
+        if vars(self).get("subtitle_session"):
+            if vars(self).get("_subtitle_workspace") is None:
+                from ui.subtitle_editor import SubtitleWorkspaceController
+                self._subtitle_workspace = SubtitleWorkspaceController(self)
+            self._subtitle_workspace.show(self.subtitle_session)
+            sync_box_actions(self)
+            return
+        if vars(self).get("_subtitle_workspace"):
+            self._subtitle_workspace.hide()
+        self._update_empty_state_visibility()
+        self._sync_preview_toggle_availability()
+        self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        if hasattr(self, "_sync_raw_edit_buttons"):
+            self._sync_raw_edit_buttons()
+        compiled = self.var_preview_compiled.get()
+        if hasattr(self, "_update_quick_edit_tab_visibility"):
+            self._update_quick_edit_tab_visibility()
+        if hasattr(self, "_refresh_raw_text_panel"):
+            self._refresh_raw_text_panel()
+
+        if not self.current_doc:
+            if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
+                self.panel_box0_metadata.pack_forget()
+            self._clear_hidden_box0_widgets()
+            self._hide_dialogue_preview_and_restore_editor()
+            self._clear_card_registry()  # S4: prune stale card refs on plain-text / empty state
+            self.speaker_var.set("")
+            sync_pa01_nav_capsule(self, 0, 0, False)
+            update_voice_cue_badge(self, "", 0)
+
+            self.txt_dialogue.config(state="normal")
+            self.txt_dialogue.delete("1.0", tk.END)
+            self._clear_widget_owners("box0", "quick_edit", "speaker")
+            if compiled:
+                self._insert_compiled_ngui_text(self.txt_dialogue, "1.0", self._plain_text_content)
+                self.txt_dialogue.config(state="disabled")
+                self._clear_widget_owners("dialogue")
+            else:
+                self.txt_dialogue.insert("1.0", self._plain_text_content)
+                self._highlight_ngui_tags()
+                self._highlight_dialogue_matches()
+                self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            self._auto_resize_dialogue_box()
+
+            self.txt_continuous.config(state="normal")
+            self.txt_continuous.delete("1.0", tk.END)
+            if compiled:
+                self._insert_compiled_ngui_text(self.txt_continuous, "1.0", self._plain_text_content)
+                self.txt_continuous.config(state="disabled")
+            else:
+                self.txt_continuous.insert("1.0", self._plain_text_content)
+                self._highlight_ngui_tags()
+                self._highlight_continuous_matches()
+
+            try:
+                self.txt_raw.config(state="normal")
+                self.txt_raw.delete("1.0", tk.END)
+                if self.current_file_path:
+                    self.txt_raw.insert("1.0", f"(Plain text file: {self.current_file_path})")
+            finally:
+                self.txt_raw.config(state="disabled")
+            self._refresh_mtl_drawer_box()
+            if hasattr(self, "_refresh_quick_edit_pane"):
+                self._refresh_quick_edit_pane()
+            self._sync_edit_menu_states()
+            return
+
+        if not self.current_doc.boxes:
+            self._clear_widget_owners()
+            if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
+                self.panel_box0_metadata.pack_forget()
+            self._clear_hidden_box0_widgets()
+            self._hide_dialogue_preview_and_restore_editor()
+            self.speaker_var.set("")
+            update_voice_cue_badge(self, "", 0)
+            self.txt_dialogue.config(state="normal")
+            self.txt_dialogue.delete("1.0", tk.END)
+            self.txt_continuous.config(state="normal")
+            self.txt_continuous.delete("1.0", tk.END)
+            try:
+                self.txt_raw.config(state="normal")
+                self.txt_raw.delete("1.0", tk.END)
+            finally:
+                self.txt_raw.config(state="disabled")
+            sync_pa01_nav_capsule(self, 0, 0, False)
+            self._auto_resize_dialogue_box()
+            self._refresh_mtl_drawer_box()
+            if hasattr(self, "_refresh_quick_edit_pane"):
+                self._refresh_quick_edit_pane()
+            self._sync_edit_menu_states()
+            return
+
+        if self.is_box0_active:
+            if not self.current_doc or not self.current_doc.has_metadata():
+                self.is_box0_active = False
+                self._sync_preview_toggle_availability()
+                compiled = self.var_preview_compiled.get()
+            else:
+                self._update_top_header_title()
+                total_boxes = len(self.current_doc.boxes)
+                self.speaker_var.set("")
+                if hasattr(self, "entry_speaker"):
+                    self.entry_speaker.config(state="disabled")
+                if hasattr(self, "btn_speaker_dropdown"):
+                    self.btn_speaker_dropdown.config(state="disabled")
+                sync_pa01_nav_capsule(self, 0, total_boxes, True)
+                update_voice_cue_badge(self, "", 0)
+                if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+                    lock_bg = self.theme["bg_panel"]
+                    lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+                    ico_lock = load_pa01_icon(self, "lock_open", bg_hex=lock_bg, size=(18, 18))
+                    lock_kw = {"text": "🔓", "bg": lock_bg, "fg": lock_fg, "bd": 0, "relief": "flat", "highlightthickness": 0}
+                    if ico_lock is not None:
+                        lock_kw["image"] = ico_lock
+                        lock_kw["compound"] = "none"
+                        self.btn_lock_box._pa01_icon_ref = ico_lock
+                    self.btn_lock_box.config(**lock_kw)
+                if hasattr(self, "btn_prev"):
+                    self.btn_prev.config(state="disabled")
+                if hasattr(self, "btn_next"):
+                    self.btn_next.config(state="normal" if total_boxes > 0 else "disabled")
+
+                if self.var_continuous_view.get():
+                    self._clear_widget_owners()
+                    self._render_continuous_view()
+                    self._focus_continuous_box(-1, move_cursor=True)
+                else:
+                    self._clear_widget_owners("dialogue", "speaker", "quick_edit")
+                    if hasattr(self, "dialogue_preview_canvas") and self._is_widget_packed(self.dialogue_preview_canvas):
+                        self.dialogue_preview_canvas.pack_forget()
+                    if hasattr(self, "clean_editor_row") and self._is_widget_packed(self.clean_editor_row):
+                        self.clean_editor_row.pack_forget()
+                    if hasattr(self, "ruler_clean") and self._is_widget_packed(self.ruler_clean):
+                        self.ruler_clean.pack_forget()
+                    if hasattr(self, "panel_box0_metadata") and not self._is_widget_packed(self.panel_box0_metadata):
+                        self.panel_box0_metadata.pack(fill="both", expand=True)
+                    sync_select_box_placement(self)
+
+                    meta = self.current_doc.get_metadata()
+                    self.var_box0_title.set(meta.get("title", ""))
+                    self.var_box0_subtitle.set(meta.get("subtitle", ""))
+                    self.txt_box0_summary.delete("1.0", tk.END)
+                    self.txt_box0_summary.insert("1.0", meta.get("summary", ""))
+                    self._stamp_widget_owner("box0", self._expected_widget_owner("box0"))
+                    self._update_box0_char_counter()
+                    self.gd_canvas.yview_moveto(0.0)
+                    dual = getattr(self, "_dual_view_controller", None)
+                    if dual is not None:
+                        dual.refresh_source()
+
+                self._update_raw_view()
+                self._update_char_overflow_indicator()
+                if hasattr(self, "_refresh_quick_edit_pane"):
+                    self._refresh_quick_edit_pane()
+                if hasattr(self, "_translator_dialog") and self._translator_dialog and self._translator_dialog.winfo_exists():
+                    self._translator_dialog.refresh_box()
+                if hasattr(self, "_refresh_raw_text_panel"):
+                    self._refresh_raw_text_panel()
+                self._sync_edit_menu_states()
+                return
+
+        if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
+            self.panel_box0_metadata.pack_forget()
+        self._clear_hidden_box0_widgets()
+        if compiled and not self.var_continuous_view.get():
+            if hasattr(self, "clean_editor_row") and self._is_widget_packed(self.clean_editor_row):
+                self.clean_editor_row.pack_forget()
+            if hasattr(self, "ruler_clean") and self._is_widget_packed(self.ruler_clean):
+                self.ruler_clean.pack_forget()
+            if hasattr(self, "dialogue_preview_canvas") and not self._is_widget_packed(self.dialogue_preview_canvas):
+                self.dialogue_preview_canvas.pack(fill="both", expand=True)
+        else:
+            self._hide_dialogue_preview_and_restore_editor()
+
+        total_boxes = len(self.current_doc.boxes)
+        self.current_box_idx = max(0, min(self.current_box_idx, total_boxes - 1))
+        box = self.current_doc.boxes[self.current_box_idx]
+
+        self._sync_speaker_controls_for_doc(self.current_doc, box)
+        self._speaker_ac_user_typed = False
+        sync_pa01_nav_capsule(self, self.current_box_idx, total_boxes, False)
+        if hasattr(self, "lbl_voice_cue"):
+            update_voice_cue_badge(self, box.voice_cue, len(box.segs))
+        if hasattr(self, "lbl_segs_badge"):
+            self.lbl_segs_badge.config(text="")
+
+        if hasattr(self, "btn_lock_box") and self.btn_lock_box.winfo_exists():
+            is_locked = self.current_box_idx in self._locked_boxes
+            lock_bg = self.theme["accent_yellow"] if is_locked else self.theme["bg_panel"]
+            lock_fg = best_contrast_fg(lock_bg, self.theme["fg_text"], "#ffffff")
+            ico_lock = load_pa01_icon(self, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg, size=(18, 18))
+            lock_kw = {
+                "text": "🔒" if is_locked else "🔓",
+                "bg": lock_bg,
+                "fg": lock_fg,
+                "bd": 0,
+                "relief": "flat",
+                "highlightthickness": 0,
+            }
+            if ico_lock is not None:
+                lock_kw["image"] = ico_lock
+                lock_kw["compound"] = "none"
+                self.btn_lock_box._pa01_icon_ref = ico_lock
+            self.btn_lock_box.config(**lock_kw)
+
+        if hasattr(self, "btn_prev"):
+            can_prev = (self.current_box_idx > 0) or (self.current_doc and self.current_doc.has_metadata())
+            self.btn_prev.config(state="normal" if can_prev else "disabled")
+        if hasattr(self, "btn_next"):
+            self.btn_next.config(state="normal" if self.current_box_idx < total_boxes - 1 else "disabled")
+
+        if self.var_continuous_view.get():
+            self._clear_widget_owners("dialogue")
+            self._render_continuous_view()
+            self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+            dual = getattr(self, "_dual_view_controller", None)
+            if dual is not None and getattr(dual, "active", False):
+                dual._sync_pool_cards()
+        elif compiled:
+            self._clear_widget_owners("dialogue")
+            self._render_dialogue_preview_frame(box.speaker, box.clean_text)
+            self.gd_canvas.yview_moveto(0.0)
+            self.gd_inner.update_idletasks()
+            self._sync_gd_scroll_bounds()
+        else:
+            self.txt_dialogue.config(state="normal")
+            self.txt_dialogue.delete("1.0", tk.END)
+            self.txt_dialogue.insert("1.0", box.clean_text)
+            self.txt_dialogue.edit_modified(False)
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            self._highlight_ngui_tags()
+            self._highlight_dialogue_matches()
+            self._highlight_secret_whitespace(self.txt_dialogue)
+            self._update_gutter_clean()
+            self.gd_canvas.yview_moveto(0.0)
+            self._auto_resize_dialogue_box()
+
+        if not self.var_continuous_view.get():
+            sync_select_box_placement(self)
+            dual = getattr(self, "_dual_view_controller", None)
+            if dual is not None:
+                dual.refresh_source()
+
+        self._update_raw_view()
+        self._update_char_overflow_indicator()
+        self._refresh_mtl_drawer_box()
+        if hasattr(self, "_refresh_quick_edit_pane"):
+            self._refresh_quick_edit_pane()
+        if hasattr(self, "_translator_dialog") and self._translator_dialog and self._translator_dialog.winfo_exists():
+            self._translator_dialog.refresh_box()
+        if hasattr(self, "_refresh_raw_text_panel"):
+            self._refresh_raw_text_panel()
+        self._sync_edit_menu_states()
+
+    def _update_raw_view(self) -> None:
+        """Render Raw AST View (or read-only LipSyncOthers inspector) and highlight active box/row."""
+        if getattr(self, "_raw_edit_mode", False):
+            return
+        self.txt_raw.config(state="normal")
+        try:
+            self.txt_raw.delete("1.0", tk.END)
+            if not self.current_doc:
+                return
+
+            if callable(getattr(self.current_doc, "render_raw_view_lines", None)):
+                active_idx = (
+                    None
+                    if getattr(self, "is_box0_active", False)
+                    else self.current_box_idx
+                )
+                raw_lines, active_line = self.current_doc.render_raw_view_lines(active_idx)
+                self.txt_raw.insert("1.0", "\n".join(raw_lines))
+                if active_line is not None:
+                    self.txt_raw.see(f"{active_line}.0")
+                return
+
+            active_rec_indices = set()
+            if getattr(self, "is_box0_active", False) and self.current_doc:
+                for idx, r in enumerate(self.current_doc.records):
+                    if (r.cmd_id == 0 and len(r.args) > 0 and r.args[0]) or \
+                       (r.cmd_id == 32 and len(r.args) > 0 and r.args[0]) or \
+                       (r.cmd_id == 1 and len(r.args) > 0 and r.args[0]):
+                        active_rec_indices.add(idx)
+            elif self.current_doc and self.current_doc.boxes and 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                active_box = self.current_doc.boxes[self.current_box_idx]
+                active_uids = {s.record.uid for s in active_box.segs}
+                active_rec_indices = {i for i, r in enumerate(self.current_doc.records) if r.uid in active_uids}
+
+            raw_lines = []
+            first_active_line = None
+            for i, r in enumerate(self.current_doc.records):
+                args_str = "  ".join(f"'{a}'" for a in r.args)
+                is_active = i in active_rec_indices
+                if is_active and first_active_line is None:
+                    first_active_line = i + 1
+                marker = " >> " if is_active else "    "
+                raw_lines.append(f"{marker}[{i:03d}] {r.cmd_name:<14} {args_str}")
+
+            self.txt_raw.insert("1.0", "\n".join(raw_lines))
+            if first_active_line is not None:
+                self.txt_raw.see(f"{first_active_line}.0")
+        finally:
+            self.txt_raw.config(state="disabled")
+
+    def _sync_raw_edit_buttons(self) -> None:
+        """Sync visibility and enabled state of Raw Commands edit/apply/cancel buttons."""
+        in_edit = bool(getattr(self, "_raw_edit_mode", False))
+        can_edit_raw = self.current_doc is not None and bool(
+            getattr(self.current_doc, "supports_raw_commands_edit", True)
+        )
+        if hasattr(self, "btn_edit_raw") and self.btn_edit_raw.winfo_exists():
+            if in_edit:
+                self.btn_edit_raw.pack_forget()
+            else:
+                self.btn_edit_raw.config(state="normal" if can_edit_raw else "disabled")
+                if not self.btn_edit_raw.winfo_manager():
+                    self.btn_edit_raw.pack(side="right", padx=(4, 0))
+        if hasattr(self, "btn_apply_raw") and self.btn_apply_raw.winfo_exists():
+            if in_edit:
+                if not self.btn_apply_raw.winfo_manager():
+                    self.btn_apply_raw.pack(side="right", padx=(4, 0))
+            else:
+                self.btn_apply_raw.pack_forget()
+        if hasattr(self, "btn_cancel_raw") and self.btn_cancel_raw.winfo_exists():
+            if in_edit:
+                if not self.btn_cancel_raw.winfo_manager():
+                    self.btn_cancel_raw.pack(side="right", padx=(4, 0))
+            else:
+                self.btn_cancel_raw.pack_forget()
+
+    def _exit_raw_edit_mode(self, refresh: bool = True) -> None:
+        """Exit Raw Commands edit mode cleanly and restore read-only state (BUG-37)."""
+        self._raw_edit_mode = False
+        if hasattr(self, "txt_raw") and self.txt_raw.winfo_exists():
+            self.txt_raw.config(state="disabled")
+        if hasattr(self, "_sync_raw_edit_buttons"):
+            self._sync_raw_edit_buttons()
+        if refresh:
+            self._update_raw_view()
+
+    def on_enter_raw_edit_mode(self) -> None:
+        """Enter whole-file lossless v2 editing mode in Raw Commands (FEAT-11)."""
+        if not self.current_doc:
+            self.show_toast("No story document loaded")
+            return
+        if not bool(getattr(self.current_doc, "supports_raw_commands_edit", True)):
+            msg = "Raw Commands editing is not supported for LipSyncOthers bundles."
+            self.show_toast(msg)
+            self.set_status(msg, is_error=True)
+            return
+        self._flush_active_widget()
+        self._raw_edit_mode = True
+        self.txt_raw.config(state="normal")
+        self.txt_raw.delete("1.0", tk.END)
+        self.txt_raw.insert("1.0", self.current_doc.to_v2_text())
+        self._sync_raw_edit_buttons()
+        if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
+            self.lbl_status.config(
+                text="Raw Commands Edit Mode (v2) — click Apply Raw to commit or Revert / Cancel to discard."
+            )
+
+    def on_cancel_raw_edit_mode(self) -> None:
+        """Discard Raw Commands v2 edits and return to read-only view."""
+        self._exit_raw_edit_mode(refresh=True)
+        if hasattr(self, "lbl_status") and self.lbl_status.winfo_exists():
+            self.lbl_status.config(text="Raw Commands edit cancelled.")
+
+    @staticmethod
+    def _parse_and_validate_raw_v2(v2_text: str) -> StoryDocument:
+        """Parse and structurally validate lossless v2 text via binary round-trip (NO-07, DEF-02)."""
+        if not isinstance(v2_text, str) or not v2_text.strip():
+            raise ValueError("Raw Commands v2 text is empty.")
+
+        lines = [l.rstrip("\r\n") for l in v2_text.splitlines()]
+        if lines and lines[0].startswith("#!priconne-story"):
+            lines.pop(0)
+
+        from core.story_ast import DEFAULT_CATEGORIES  # local import to avoid top-level churn
+
+        i = 0
+        has_record_blocks = False
+        while i < len(lines):
+            while i < len(lines) and not lines[i].strip():
+                i += 1
+            if i >= len(lines):
+                break
+            has_record_blocks = True
+            header = lines[i].strip()
+            i += 1
+
+            if "#" in header:
+                _cmd_name, cid_str = header.split("#", 1)
+                if not cid_str.isdigit():
+                    raise ValueError(f"Invalid numeric command ID in header '{header}'.")
+                cid = int(cid_str)
+                if not (0 <= cid <= 65535):
+                    raise ValueError(f"Command ID {cid} out of uint16 range (0..65535) in '{header}'.")
+            elif header.startswith("cmd_"):
+                cid_str = header[4:]
+                if not cid_str.isdigit():
+                    raise ValueError(f"Invalid numeric command header '{header}'.")
+                cid = int(cid_str)
+                if not (0 <= cid <= 65535):
+                    raise ValueError(f"Command ID {cid} out of uint16 range (0..65535) in '{header}'.")
+            else:
+                if header not in _AST_INV_CMD_MAP:
+                    raise ValueError(f"Unknown command name '{header}' without explicit #<id>.")
+
+            while i < len(lines):
+                l = lines[i]
+                i += 1
+                if not l.strip():
+                    break
+                if l in DEFAULT_CATEGORIES and not l.startswith("\\"):
+                    break
+                if l.startswith("\\b64:"):
+                    _ast_unescape_arg(l)
+
+        if not has_record_blocks:
+            raise ValueError("Raw Commands v2 text contains no command records.")
+
+        candidate = StoryDocument.from_v2_text(v2_text)
+        if not candidate.records:
+            raise ValueError("Parsed v2 document contains zero records.")
+
+        for idx, rec in enumerate(candidate.records):
+            if not (0 <= rec.cmd_id <= 65535):
+                raise ValueError(f"Record {idx} ({rec.cmd_name}) has out-of-range cmd_id {rec.cmd_id}.")
+
+        binary_bytes = candidate.to_binary()
+        roundtrip = StoryDocument.from_binary(binary_bytes)
+        if len(roundtrip.records) != len(candidate.records):
+            raise ValueError(
+                f"Binary round-trip record count mismatch ({len(roundtrip.records)} != {len(candidate.records)})."
+            )
+        for idx, (orig_r, rt_r) in enumerate(zip(candidate.records, roundtrip.records)):
+            if orig_r.cmd_id != rt_r.cmd_id:
+                raise ValueError(
+                    f"Binary round-trip cmd_id mismatch at record {idx}: {rt_r.cmd_id} != {orig_r.cmd_id}."
+                )
+            expected_args = [a if a != "" else " " for a in orig_r.args]
+            if rt_r.args != expected_args:
+                raise ValueError(
+                    f"Binary round-trip argument parity mismatch at record {idx} ({orig_r.cmd_name})."
+                )
+        return candidate
+

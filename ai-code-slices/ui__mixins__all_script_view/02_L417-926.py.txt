@@ -1,0 +1,510 @@
+class _AllScriptBox0Card(tk.Frame):
+    """Full-width, auto-wrapped Box 0 Story Metadata & Synopsis block for All Script (U-17, U-18)."""
+
+    def __init__(self, master: tk.Misc, app: "MisoraApp") -> None:
+        super().__init__(master, bd=0, highlightthickness=1, takefocus=0)
+        self.app: Optional["MisoraApp"] = app
+        self.bound_box_idx: int = -1
+        self.win_id: Optional[int] = None
+        self.var_selected: Optional[_CardBoolState] = _CardBoolState(False)
+        self._tooltips: List[Any] = []
+
+        self.left_rail = tk.Frame(self, width=24, bd=0, highlightthickness=0)
+        self.left_rail.pack_propagate(False)
+        self.left_rail.pack(side="left", fill="y", padx=(2, 2), pady=2)
+
+        self.sel_slot = tk.Frame(self.left_rail, width=22, height=22, bd=0, highlightthickness=0)
+        self.sel_slot.pack_propagate(False)
+        self.sel_slot.pack(side="top", pady=(2, 2))
+        self.lbl_sel = tk.Label(
+            self.sel_slot, text="", anchor="center", cursor="hand2", bd=0, highlightthickness=0,
+        )
+        self.lbl_sel.pack(fill="both", expand=True)
+        self.lbl_sel._pa01_icon_ref = None
+
+        self.lbl_lock_pad = tk.Label(self.left_rail, text="", width=2, anchor="center")
+        self.lbl_lock_pad.pack(side="top", pady=(1, 2))
+
+        self.content_col = tk.Frame(self, bd=0, highlightthickness=0)
+        self.content_col.pack(side="left", fill="both", expand=True)
+
+        self.hdr = tk.Frame(self.content_col, padx=6, pady=3)
+        self.hdr.pack(fill="x")
+
+        self.lbl_badge = tk.Label(
+            self.hdr, text="◆ #000", font=("Consolas", 9, "bold"), anchor="w"
+        )
+        self.lbl_badge.pack(side="left", padx=(0, 6))
+
+        self.lbl_title_tag = tk.Label(
+            self.hdr, text="[STORY METADATA & SYNOPSIS]", font=("Segoe UI", 9, "bold"), anchor="w"
+        )
+        self.lbl_title_tag.pack(side="left")
+
+        self.box0_split = tk.Frame(self.content_col, bd=0, highlightthickness=0)
+        self.box0_split.pack(fill="both", expand=True)
+        self.box0_split.grid_rowconfigure(0, weight=1)
+        self.box0_split.grid_columnconfigure(0, weight=0, uniform="")
+        self.box0_split.grid_columnconfigure(1, weight=1, uniform="")
+
+        self.src_col = tk.Frame(self.box0_split, bd=0, highlightthickness=0)
+        self.lbl_src_meta = tk.Text(
+            self.src_col,
+            width=1,
+            height=1,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            padx=6,
+            pady=2,
+            takefocus=0,
+            exportselection=False,
+        )
+        self.lbl_src_meta.pack(fill="x")
+        self.lbl_src_meta.bind("<Configure>", lambda e: _sync_box0_meta_widget_height(e.widget))
+        self.txt_source_summary = tk.Text(
+            self.src_col,
+            width=1,
+            height=3,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            padx=10,
+            pady=6,
+            takefocus=1,
+            exportselection=False,
+        )
+        self.txt_source_summary.pack(fill="both", expand=True)
+
+        self.tgt_col = tk.Frame(self.box0_split, bd=0, highlightthickness=0)
+        self.tgt_col.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=(4, 6), pady=(2, 6))
+        self.lbl_meta = tk.Text(
+            self.tgt_col,
+            width=1,
+            height=1,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=0,
+            padx=6,
+            pady=2,
+            takefocus=0,
+            exportselection=False,
+        )
+        self.lbl_meta.pack(fill="x")
+        self.lbl_meta.bind("<Configure>", lambda e: _sync_box0_meta_widget_height(e.widget))
+
+        self.txt_summary = tk.Text(
+            self.tgt_col,
+            width=1,
+            height=3,
+            wrap="word",
+            undo=False,
+            state="disabled",
+            cursor="arrow",
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            padx=10,
+            pady=6,
+            takefocus=1,
+            exportselection=False,
+        )
+        self.txt_summary.pack(fill="both", expand=True)
+
+        _legacy_create_tooltip = resolve_legacy_callable("create_tooltip", create_tooltip)
+        for widget, tip_text in (
+            (self.lbl_badge, "Meta (Dialogue Box #0) — Story metadata and synopsis"),
+            (self.lbl_sel, "Select Meta (Dialogue Box #0)"),
+        ):
+            try:
+                self._tooltips.append(_legacy_create_tooltip(widget, tip_text, delay_ms=350))
+            except Exception:
+                pass
+
+        self.lbl_sel.bind("<Button-1>", lambda e: self.app._on_as_box0_sel_click(e) if self.app else "break")
+        self.lbl_sel.bind("<Shift-Button-1>", lambda e: self.app._on_as_box0_sel_click(e) if self.app else "break")
+        for w in (
+            self, self.left_rail, self.content_col, self.hdr, self.lbl_lock_pad,
+            self.lbl_badge, self.lbl_title_tag, self.box0_split, self.src_col,
+            self.tgt_col, self.lbl_src_meta, self.lbl_meta,
+            self.txt_source_summary, self.txt_summary,
+        ):
+            w.bind("<Button-1>", lambda e, b=self: (b.txt_summary.focus_set(), self.app._on_as_box0_click(e))[1] if self.app else None)
+            w.bind("<Shift-Button-1>", lambda e, b=self: (b.txt_summary.focus_set(), self.app._on_as_box0_click(e), "break")[2] if self.app else "break")
+            w.bind("<Double-Button-1>", lambda _e: (self.app._on_as_box0_double_click(), "break")[1] if self.app else "break")
+            w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
+        for w in (self.txt_summary, self.txt_source_summary, self.lbl_meta, self.lbl_src_meta):
+            w.bind("<Shift-B1-Motion>", lambda _e: "break")
+        for w in (self.txt_summary, self.txt_source_summary):
+            w.bind("<Up>", lambda _e: (self.app.on_prev_box(), "break")[1] if self.app else "break")
+            w.bind("<Down>", lambda _e: (self.app.on_next_box(), "break")[1] if self.app else "break")
+            w.bind("<Shift-Up>", lambda _e: self.app._on_as_shift_arrow(-1) if (self.app and hasattr(self.app, "_on_as_shift_arrow")) else "break")
+            w.bind("<Shift-Down>", lambda _e: self.app._on_as_shift_arrow(1) if (self.app and hasattr(self.app, "_on_as_shift_arrow")) else "break")
+            w.bind("<Escape>", lambda _e: self.app._on_as_escape_clear_selection() if (self.app and hasattr(self.app, "_on_as_escape_clear_selection")) else None)
+        for w in (self.sel_slot, self.lbl_sel):
+            w.bind("<MouseWheel>", lambda e: self.app._on_as_mousewheel(e) if self.app else "break")
+        self.app._install_shortcuts_bindtag(self.txt_source_summary)
+        self.app._install_shortcuts_bindtag(self.txt_summary)
+        self.bind("<Destroy>", self._on_card_destroy, add="+")
+
+    def _on_card_destroy(self, event: Any = None) -> None:
+        if event is not None and getattr(event, "widget", None) is not self:
+            return
+        self._cleanup_card()
+
+    def _cleanup_card(self) -> None:
+        for tip in list(getattr(self, "_tooltips", ()) or ()):
+            try:
+                tip.on_destroy()
+            except Exception:
+                pass
+        if hasattr(self, "_tooltips"):
+            self._tooltips.clear()
+        if getattr(self, "lbl_sel", None) is not None:
+            try:
+                self.lbl_sel._pa01_icon_ref = None
+            except Exception:
+                pass
+        self.var_selected = None
+        self.app = None
+
+
+class AllScriptViewMixin:
+    """All Script, Continuous View, and multi-box selection presentation methods."""
+
+    def _sync_continuous_gutter_scroll(self, *args) -> None:
+        """Keep line number gutter perfectly scrolled in lockstep with continuous text."""
+        if hasattr(self, "gutter_cont") and self.show_line_numbers:
+            try:
+                self.gutter_cont.yview_moveto(args[0])
+            except Exception:
+                pass
+
+    def _on_continuous_vscroll(self, *args) -> None:
+        """Handle vertical scrollbar motion for both text and gutter."""
+        try:
+            self.txt_continuous.yview(*args)
+            if hasattr(self, "gutter_cont") and self.show_line_numbers:
+                self.gutter_cont.yview(*args)
+        except Exception:
+            pass
+
+    def _on_toggle_continuous_view(self) -> None:
+        """Switch Game Display between Dialogue mode and Virtualized All Script mode (U-05 / S10)."""
+        self._flush_quick_edit_session()
+        self._as_highlighted_idx = None
+        if self.var_continuous_view.get():
+            char_offset = 0
+            try:
+                target_w = self.txt_box0_summary if self.is_box0_active else self.txt_dialogue
+                diff = target_w.count("1.0", "insert", "chars")
+                char_offset = max(0, diff[0] if diff else 0)
+            except Exception:
+                char_offset = 0
+
+            # U-05: Entering All Script removes/disables All Script Preview
+            if getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+                self.var_preview_compiled.set(False)
+            self._sync_preview_toggle_availability()
+
+            self.gd_scroll_wrap.pack_forget()
+            self.continuous_wrap.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+            self._update_top_header_title()
+            self._update_views()
+            if hasattr(self, "_switch_bottom_tab"):
+                self._switch_bottom_tab("quick_edit", flush=False)
+            target_idx = -1 if self.is_box0_active else self.current_box_idx
+            self._focus_continuous_box(target_idx, move_cursor=True, char_offset=char_offset)
+        else:
+            # 1. Flush any uncommitted Quick Edit or plain-text edits
+            self._flush_quick_edit_session()
+            self._flush_continuous_card_edits()
+
+            # 2. Extract char offset from active editor if applicable
+            char_offset = 0
+            if not self.current_doc and hasattr(self, "txt_continuous"):
+                try:
+                    diff = self.txt_continuous.count("1.0", "insert", "chars")
+                    char_offset = max(0, diff[0] if diff else 0)
+                except Exception:
+                    char_offset = 0
+
+            self._sync_preview_toggle_availability()
+            self.continuous_wrap.pack_forget()
+            self.gd_scroll_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+            self._update_top_header_title()
+            self._update_views()
+
+            try:
+                target_w = self.txt_box0_summary if self.is_box0_active else self.txt_dialogue
+                target_w.mark_set("insert", f"1.0 + {max(0, char_offset)}c")
+                target_w.see("insert")
+                target_w.focus_set()
+            except Exception:
+                pass
+
+        if hasattr(self, "_set_mtl_drawer_mode"):
+            self._set_mtl_drawer_mode("all_script" if self.var_continuous_view.get() else "dialogue")
+
+    def _toggle_continuous_shortcut(self) -> None:
+        self.var_continuous_view.set(not self.var_continuous_view.get())
+        self._on_toggle_continuous_view()
+
+    def _on_cont_mousewheel(self, event) -> str:
+        """Scroll continuous stream canvas smoothly and prevent child widgets from eating the scroll event."""
+        if hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+            delta = getattr(event, "delta", 0)
+            if delta:
+                self.cont_canvas.yview_scroll(int(-1 * (delta / 120)), "units")
+        return "break"
+
+    def _resize_cont_canvas(self, width: int) -> None:
+        """Debounced canvas window resize to eliminate sash-drag stutter."""
+        self._cont_resize_job = None
+        if hasattr(self, "cont_canvas") and hasattr(self, "cont_canvas_window") and self.cont_canvas.winfo_exists():
+            try:
+                self.cont_canvas.itemconfig(self.cont_canvas_window, width=width)
+            except Exception:
+                pass
+
+    def _on_toggle_select_box_mode(self) -> None:
+        """Toggle multi-box selection mode in both Dialogue and All Script views."""
+        enabled = bool(self.var_select_box_mode.get())
+        if not enabled:
+            self._selected_boxes.clear()
+            self._as_shift_range = None
+            self._as_selection_anchor = None
+            self._as_shift_cursor = None
+        if self.var_continuous_view.get():
+            if self.current_doc and hasattr(self, "_refresh_as_visible_selection_slots"):
+                self._refresh_as_visible_selection_slots()
+            else:
+                self._render_continuous_view()
+        else:
+            # All Script card selectors remain always available; this state only gates
+            # the Row-3 All/None bulk actions for compatibility.
+            self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        self.show_toast(f"Dialogue Box selection mode {'enabled' if enabled else 'disabled'}")
+
+    def _update_select_all_boxes_ui(self) -> None:
+        """Synchronize the Row-3 3-mode Select Toggle across Dialogue & All Script views (T-19)."""
+        sync_pa01_box_select_toggle(self)
+        for attr_name in ("btn_select_all_boxes", "btn_deselect_all_boxes"):
+            btn = getattr(self, attr_name, None)
+            if btn is not None and btn.winfo_exists() and self._is_widget_packed(btn):
+                btn.pack_forget()
+
+    def _on_select_all_boxes(self) -> None:
+        """Select all boxes including Box 0 / Meta (-1) while preserving locks (T-19)."""
+        if not self.current_doc:
+            return
+        has_meta = callable(getattr(self.current_doc, "has_metadata", None)) and self.current_doc.has_metadata()
+        if not self.current_doc.boxes and not has_meta:
+            return
+        selected = set(range(len(self.current_doc.boxes)))
+        if has_meta:
+            selected.add(-1)
+        self._selected_boxes = selected
+        self._as_shift_range = None
+        self._as_shift_cursor = None
+        if hasattr(self, "var_select_box_mode"):
+            self.var_select_box_mode.set(bool(self._selected_boxes))
+        if self.var_continuous_view.get():
+            if hasattr(self, "_refresh_as_visible_selection_slots"):
+                self._refresh_as_visible_selection_slots()
+        else:
+            self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        suffix = " (including Meta)" if has_meta else ""
+        self.show_toast(f"Selected all {len(self._selected_boxes)} dialogue boxes{suffix}")
+
+    def _on_deselect_all_boxes(self) -> None:
+        """Clear all box selections while keeping Translation Lock states untouched (Q-10)."""
+        self._selected_boxes.clear()
+        self._as_shift_range = None
+        self._as_selection_anchor = None
+        self._as_shift_cursor = None
+        if hasattr(self, "var_select_box_mode"):
+            self.var_select_box_mode.set(False)
+        if self.var_continuous_view.get():
+            if hasattr(self, "_refresh_as_visible_selection_slots"):
+                self._refresh_as_visible_selection_slots()
+        else:
+            self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        self.show_toast("Deselected all dialogue boxes (0 selected)")
+
+    def _update_dialogue_select_box_ui(self) -> None:
+        """Synchronize the always-active ruler/fallback selector for the current Dialogue box."""
+        sync_select_box_placement(self)
+        sync_pa01_box_select_toggle(self)
+        checkbox = getattr(self, "cb_dialogue_select", None)
+        if checkbox is None or not checkbox.winfo_exists():
+            return
+        if self.var_continuous_view.get():
+            return
+        if not self.current_doc:
+            self.var_dialogue_box_sel.set(False)
+            control_state = "disabled"
+            selection_tip = "Select Dialogue Box — Open a story file to select the active dialogue box"
+        else:
+            is_box0 = bool(getattr(self, "is_box0_active", False))
+            b_idx = -1 if is_box0 else self.current_box_idx
+            b_label = "Meta (Dialogue Box #0)" if is_box0 else f"Dialogue Box #{self.current_box_idx + 1}"
+            selected = b_idx in self._selected_boxes
+            self.var_dialogue_box_sel.set(selected)
+            control_state = "normal"
+            count = len(self._selected_boxes)
+            state_label = "selected" if selected else "not selected"
+            selection_tip = f"Select Dialogue Box — {b_label} is {state_label} ({count} selected)"
+        # Both visible placements share the same BooleanVar and enabled state; only one is mapped at a time.
+        for widget_name in ("cb_sel_box_gutter", "cb_sel_box_fallback"):
+            widget = getattr(self, widget_name, None)
+            if widget is None or not widget.winfo_exists():
+                continue
+            widget.configure(state=control_state)
+            set_tooltip_text(widget, selection_tip)
+        sync_dialogue_select_checkbox_icons(self)
+
+    def _on_dialogue_box_sel_toggle(self) -> None:
+        """Select/deselect the active Dialogue box and confirm the exact resulting selection count."""
+        is_box0 = bool(getattr(self, "is_box0_active", False))
+        box_index = -1 if is_box0 else self.current_box_idx
+        box_label = "Meta (Dialogue Box #0)" if is_box0 else f"Dialogue Box #{self.current_box_idx + 1}"
+        selected = bool(self.var_dialogue_box_sel.get())
+
+        if selected:
+            self._selected_boxes.add(box_index)
+            # Selecting the active box automatically exposes the coherent All/None controls.
+            self.var_select_box_mode.set(True)
+        else:
+            self._selected_boxes.discard(box_index)
+            if not self._selected_boxes:
+                self.var_select_box_mode.set(False)
+
+        self._update_dialogue_select_box_ui()
+        self._update_select_all_boxes_ui()
+        self.show_toast(
+            f"{box_label} {'selected' if selected else 'deselected'} "
+            f"({len(self._selected_boxes)} selected)"
+        )
+
+    def _get_as_viewport_size(self) -> Tuple[int, int]:
+        """Return current All Script canvas viewport (width, height) in pixels."""
+        vw = 0
+        vh = 0
+        if hasattr(self, "cont_canvas") and self.cont_canvas.winfo_exists():
+            try:
+                vw = int(self.cont_canvas.winfo_width() or 0)
+                vh = int(self.cont_canvas.winfo_height() or 0)
+            except Exception:
+                vw = vh = 0
+        if vw <= 1:
+            try:
+                vw = int(self.cont_canvas.winfo_reqwidth() or 0)
+            except Exception:
+                vw = 0
+        if vw <= 1:
+            vw = 760
+        if vh <= 1:
+            vh = 520
+        return vw, vh
+
+    def _compute_as_card_metrics(self) -> None:
+        """Compute active-font 54d body width and 3-line body height (S10 Guardrail #2 / BUG-NEW-01)."""
+        safe_w = self._get_54d_reference_safe_w()
+        body_bd = 1
+        body_padx = 8
+        body_pady = 4
+        # Pixel container width matches the active dialogue font's 54d width.
+        self._as_body_w = safe_w + (body_padx * 2) + (body_bd * 2) + 2
+        f = self._get_dialogue_measure_font()
+        line_h = max(16, int(f.metrics("linespace") or 18))
+        self._as_body_h = (line_h * 3) + (body_pady * 2) + (body_bd * 2) + 4
+        dual = getattr(self, "_dual_view_controller", None)
+        dual_hdr_h = 20 if (dual is not None and bool(getattr(dual, "active", False))) else 0
+        hdr_h = 28 + dual_hdr_h
+        pad_bottom = 8
+        gap = 8
+        self._as_card_slot_h = hdr_h + self._as_body_h + pad_bottom + gap
+
+    def _ensure_as_pool_capacity(self, viewport_h: int) -> None:
+        """Size pooled card count dynamically from ceil(viewport_h / slot_h) + overscan."""
+        _legacy_pool_card_cls = resolve_legacy_symbol("_AllScriptPoolCard", _AllScriptPoolCard)
+        if not hasattr(self, "cont_canvas") or not self.cont_canvas.winfo_exists():
+            return
+        slot_h = max(1, int(getattr(self, "_as_card_slot_h", 120) or 120))
+        overscan = int(getattr(self, "_as_pool_overscan", 3) or 3)
+        needed = min(1000, max(4, math.ceil(max(1, viewport_h) / slot_h) + overscan))
+
+        while len(self._as_card_pool) < needed:
+            card = _legacy_pool_card_cls(self.cont_canvas, self)
+            card.win_id = self.cont_canvas.create_window(-2000, -2000, window=card, anchor="nw", state="hidden")
+            self._as_card_pool.append(card)
+
+        if len(self._as_card_pool) > min(1000, needed + 6):
+            keep = min(1000, needed + 2)
+            while len(self._as_card_pool) > keep:
+                victim = None
+                for c in reversed(self._as_card_pool):
+                    if c.bound_box_idx is None:
+                        victim = c
+                        break
+                if victim is None:
+                    break
+                self._as_card_pool.remove(victim)
+                try:
+                    if victim.win_id is not None:
+                        self.cont_canvas.delete(victim.win_id)
+                    victim.destroy()
+                except Exception:
+                    pass
+
+    def _recompute_as_pool_for_height(self, viewport_h: int) -> None:
+        """Recompute pool capacity for `viewport_h` and re-layout visible cards."""
+        self._compute_as_card_metrics()
+        self._ensure_as_pool_capacity(max(120, int(viewport_h)))
+        self._layout_as_visible_cards(viewport_h_override=max(120, int(viewport_h)))
+
+    def _on_as_viewport_resized(self, width: int, height: int) -> None:
+        """Handle All Script canvas resize without rebuilding document slots unnecessarily."""
+        self._cont_resize_job = None
+        if not getattr(self, "var_continuous_view", None) or not self.var_continuous_view.get():
+            return
+        if not self.current_doc or not self.current_doc.boxes:
+            return
+        if height > 1:
+            self._compute_as_card_metrics()
+            self._ensure_as_pool_capacity(height)
+            # Recompute Box 0 height if metadata exists so long synopses never clip/overlap Box 1
+            if self._as_slots and self._as_slots[0].get("box_idx") == -1:
+                vw, _ = self._get_as_viewport_size()
+                card_w = max(self._as_body_w + 48, vw - 24)
+                self._as_current_card_w = card_w
+                box0_h = self._recompute_as_box0_height(card_w)
+                self._as_slot_heights[0] = box0_h
+                y_off = 8
+                for i, h in enumerate(self._as_slot_heights):
+                    self._as_slot_offsets[i] = y_off
+                    y_off += h + 8
+                self._as_total_height = max(0, y_off)
+            self._layout_as_visible_cards(viewport_w_override=width if width > 1 else None, viewport_h_override=height)
+            sched = getattr(self, "_schedule_pixel_ruler_redraw", None)
+            if callable(sched):
+                sched()
+            else:
+                self._redraw_pixel_rulers()
+

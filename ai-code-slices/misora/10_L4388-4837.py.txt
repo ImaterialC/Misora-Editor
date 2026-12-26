@@ -1,0 +1,450 @@
+    _prompt_insert_ruby = on_insert_ruby
+
+    def _highlight_ngui_tags(self) -> None:
+        """Apply non-destructive syntax coloring to NGUI & Priconne ruby tags."""
+        if self.var_preview_compiled.get():
+            return
+
+        self.txt_dialogue.tag_remove("ngui_tag", "1.0", tk.END)
+        text = self.txt_dialogue.get("1.0", "end-1c")
+        for m in NGUI_TAG_RE.finditer(text):
+            self.txt_dialogue.tag_add("ngui_tag", f"1.0 + {m.start()}c", f"1.0 + {m.end()}c")
+        self._apply_overflow_highlights(self.txt_dialogue)
+        self.txt_dialogue.tag_raise("search_hit")
+        try:
+            self.txt_dialogue.tag_raise("sel")
+        except tk.TclError:
+            pass
+
+        self.txt_continuous.tag_remove("ngui_tag", "1.0", tk.END)
+        if not self.current_doc or not self.current_doc.boxes:
+            cont_tx = self.txt_continuous.get("1.0", "end-1c")
+            for m in NGUI_TAG_RE.finditer(cont_tx):
+                self.txt_continuous.tag_add("ngui_tag", f"1.0 + {m.start()}c", f"1.0 + {m.end()}c")
+        else:
+            marks = set(self.txt_continuous.mark_names())
+            for i in range(len(self.current_doc.boxes)):
+                s_mark = f"box_start_{i}"
+                e_mark = f"box_end_{i}"
+                if s_mark in marks and e_mark in marks:
+                    box_tx = self.txt_continuous.get(s_mark, e_mark)
+                    for m in NGUI_TAG_RE.finditer(box_tx):
+                        self.txt_continuous.tag_add(
+                            "ngui_tag",
+                            f"{s_mark} + {m.start()}c",
+                            f"{s_mark} + {m.end()}c",
+                        )
+        self.txt_continuous.tag_raise("ngui_tag")
+        self.txt_continuous.tag_raise("search_hit")
+        try:
+            self.txt_continuous.tag_raise("sel")
+        except tk.TclError:
+            pass
+
+    def _sync_gd_scroll_bounds(self, _event: Optional[tk.Event] = None) -> None:
+        """Keep Game Display canvas width matched to viewport and clamp scrollregion."""
+        canvas_w = max(240, self.gd_canvas.winfo_width())
+        canvas_h = max(80, self.gd_canvas.winfo_height())
+        self.gd_canvas.itemconfigure(self._gd_canvas_win, width=canvas_w)
+
+        req_h = self.gd_inner.winfo_reqheight()
+        bound_h = max(req_h, canvas_h)
+        self.gd_canvas.configure(scrollregion=(0, 0, canvas_w, bound_h))
+
+        if req_h <= canvas_h:
+            self.gd_canvas.yview_moveto(0.0)
+
+    def _on_gd_scrollbar(self, *args: Any) -> None:
+        """Scrollbar callback clamped strictly within [0.0, 1.0]."""
+        self.gd_canvas.yview(*args)
+        top, _ = self.gd_canvas.yview()
+        if top < 0.0:
+            self.gd_canvas.yview_moveto(0.0)
+
+    def _on_gd_mousewheel(self, event: tk.Event) -> Optional[str]:
+        """Smoothly scroll Game Display canvas within bounded upper/lower limits."""
+        canvas_h = self.gd_canvas.winfo_height()
+        req_h = self.gd_inner.winfo_reqheight()
+        if req_h <= canvas_h:
+            self.gd_canvas.yview_moveto(0.0)
+            return "break"
+
+        delta = -1 if event.delta > 0 else 1
+        top, bottom = self.gd_canvas.yview()
+        if delta < 0 and top <= 0.0:
+            self.gd_canvas.yview_moveto(0.0)
+            return "break"
+        if delta > 0 and bottom >= 1.0:
+            return "break"
+
+        self.gd_canvas.yview_scroll(delta * 2, "units")
+        new_top, _ = self.gd_canvas.yview()
+        if new_top < 0.0:
+            self.gd_canvas.yview_moveto(0.0)
+        return "break"
+
+    def _auto_resize_dialogue_box(self) -> None:
+        """Adjust dialogue editor line height to logical lines (horizontal scroll handles wide wrap='none' lines)."""
+        content = self.txt_dialogue.get("1.0", "end-1c")
+        lines = content.split("\n")
+        target_lines = max(7, min(32, len(lines) + 1))
+        dual = getattr(self, "_dual_view_controller", None)
+        if dual is not None and getattr(dual, "active", False) and not getattr(self, "is_box0_active", False):
+            src_widget = getattr(dual, "source_text", None)
+            if src_widget is not None and src_widget.winfo_exists():
+                src_lines = src_widget.get("1.0", "end-1c").split("\n")
+                target_lines = max(target_lines, min(32, len(src_lines) + 1))
+        self.txt_dialogue.configure(height=target_lines)
+        if dual is not None and hasattr(dual, "_sync_geometry_parity"):
+            dual._sync_geometry_parity()
+        self.gd_inner.update_idletasks()
+        self._sync_gd_scroll_bounds()
+
+
+    # -------------------------------------------------------------------------
+    # Status & Action Bar
+    # -------------------------------------------------------------------------
+
+    def _get_active_text_widget(self) -> Optional[tk.Text]:
+        """Resolve the currently active or focused Text widget safely without aliasing (Rule 3)."""
+        box0_summary = getattr(self, "txt_box0_summary", None)
+        box0_visible = bool(
+            getattr(self, "is_box0_active", False)
+            and (not getattr(self, "var_continuous_view", None) or not self.var_continuous_view.get())
+            and (not hasattr(self, "panel_box0_metadata") or self._is_widget_packed(self.panel_box0_metadata))
+        )
+        focused = self.focus_get()
+        ai_panel = getattr(self, "_ai_prompt_panel", None)
+        if focused is not None and ai_panel is not None:
+            is_desc = getattr(ai_panel, "is_descendant_widget", None)
+            if (callable(is_desc) and is_desc(focused)) or focused is getattr(ai_panel, "txt_ai_prompt", None):
+                return None
+        if isinstance(focused, tk.Text):
+            if focused == box0_summary and not box0_visible:
+                focused = None
+            else:
+                return focused
+        if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            if getattr(self, "is_box0_active", False) and hasattr(self, "_card_widgets") and -1 in self._card_widgets:
+                card_txt = self._card_widgets[-1].get("txt")
+                if card_txt and card_txt.winfo_exists():
+                    return card_txt
+            if hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+                card_txt = self._card_widgets[self.current_box_idx].get("txt")
+                if card_txt and card_txt.winfo_exists():
+                    return card_txt
+            if hasattr(self, "txt_continuous") and self.txt_continuous.winfo_exists():
+                return self.txt_continuous
+        if getattr(self, "is_box0_active", False) and hasattr(self, "txt_box0_summary") and self.txt_box0_summary.winfo_exists():
+            return self.txt_box0_summary
+        if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+            return self.txt_dialogue
+        return getattr(self, "txt_dialogue", None)
+
+    def _get_card_text_widget(self, box_idx: int) -> "tk.Text":
+        """Return the card Text widget for box_idx if it exists, else txt_dialogue fallback (S4).
+
+        Guards with winfo_exists() before returning the card widget to avoid stale references
+        (STALE-CARD-REGISTRY / Rule 3 widget aliasing guard).
+        """
+        if hasattr(self, "_card_widgets") and box_idx in self._card_widgets:
+            w = self._card_widgets[box_idx].get("txt")
+            if w is not None:
+                try:
+                    if w.winfo_exists():
+                        return w
+                except Exception:
+                    pass
+        return self.txt_dialogue
+
+    def _install_shortcuts_bindtag(self, widget: tk.Widget) -> None:
+        """Install MisoraShortcuts as the FIRST bindtag on an editor widget (Rule 12)."""
+        try:
+            current_tags = list(widget.bindtags())
+            if "MisoraShortcuts" not in current_tags:
+                widget.bindtags(("MisoraShortcuts",) + tuple(current_tags))
+        except Exception:
+            pass
+
+    def _on_misora_shortcut(self, event: tk.Event) -> Optional[str]:
+        """Central shortcut dispatcher on the MisoraShortcuts bindtag (Rule 12)."""
+        # 1. Skip if modal grab is active (unless it's self)
+        current_grab = self.grab_current()
+        if current_grab is not None and current_grab != self:
+            return None
+
+        # 2. Skip IME composition / dead keys / empty keysyms
+        keysym = getattr(event, "keysym", "")
+        if not keysym or keysym.startswith("dead_") or keysym in ("Next_Virtual_Key", "VoidSymbol"):
+            return None
+
+        key_lower = keysym.lower()
+        state = getattr(event, "state", 0)
+
+        # Modifier bitmasks (Windows Tkinter standard):
+        # Shift: 0x0001
+        # CapsLock: 0x0002 (mask out)
+        # Control: 0x0004
+        # Alt: 0x0008 (Mod1) or 0x0020 (Mod3)
+        # NumLock: 0x0100 (mask out)
+        is_shift = bool(state & 0x0001)
+        is_ctrl = bool(state & 0x0004)
+        is_alt = bool((state & 0x0008) or (state & 0x0020))
+
+        if vars(self).get("subtitle_session") and is_ctrl:
+            if is_alt and not is_shift and key_lower == "s":
+                self.on_save()
+                return "break"
+            if is_alt or (not is_shift and key_lower == "v"):
+                return None
+            if key_lower in (("c", "v", "t") if is_shift else ("n", "t", "r", "b", "i", "u", "p")):
+                return "break"
+
+        # 3. Handle explicit Ctrl+Alt application accelerators (X/C/V/A/S), protect all other keys for AltGr
+        if is_ctrl and is_alt:
+            if not is_shift:
+                if key_lower == "x":
+                    self.on_box_cut()
+                    return "break"
+                elif key_lower == "c":
+                    self.on_box_copy()
+                    return "break"
+                elif key_lower == "v":
+                    self.on_box_paste()
+                    return "break"
+                elif key_lower == "a":
+                    self.on_select_whole_story()
+                    return "break"
+                elif key_lower == "s":
+                    self.on_save()
+                    return "break"
+                elif key_lower == "backspace":
+                    self.on_delete_artificial_box()
+                    return "break"
+            return None
+
+        # 4. Standard Ctrl+C / Ctrl+X / Ctrl+A: let native widget handlers process them
+        if is_ctrl and not is_shift and not is_alt:
+            if key_lower in ("c", "x", "a"):
+                return None
+
+        # 5. Ctrl+V in editor widget: CSIF detection
+        if is_ctrl and not is_shift and not is_alt and key_lower == "v":
+            clip_text = self.safe_clipboard_get()
+            if clip_text and sniff_format(clip_text) == "csif":
+                w = event.widget if isinstance(event.widget, tk.Widget) else self._get_active_text_widget()
+                self._handle_editor_csif_paste(w, clip_text)
+                return "break"
+            return None  # Let standard paste proceed
+
+        # 6. Whitelisted Application Shortcuts (return "break" on match)
+        if is_ctrl and not is_alt:
+            if not is_shift:
+                if key_lower == "h":
+                    self.on_show_replace()
+                    return "break"
+                elif key_lower == "s":
+                    self.on_save_project()
+                    return "break"
+                elif key_lower == "o":
+                    self.on_open_file()
+                    return "break"
+                elif key_lower == "f":
+                    self.on_show_find()
+                    return "break"
+                elif key_lower == "n":
+                    self.on_box_new()
+                    return "break"
+                elif key_lower == "z":
+                    self.on_undo()
+                    return "break"
+                elif key_lower == "y":
+                    self.on_redo()
+                    return "break"
+                elif key_lower == "t":
+                    self.on_open_translator_assistant()
+                    return "break"
+                elif key_lower == "r":
+                    self.on_insert_ruby()
+                    return "break"
+                elif key_lower == "b":
+                    self._shortcut_wrap("[b]", "[/b]")
+                    return "break"
+                elif key_lower == "i":
+                    self._shortcut_wrap("[i]", "[/i]")
+                    return "break"
+                elif key_lower == "u":
+                    self._shortcut_wrap("[u]", "[/u]")
+                    return "break"
+                elif key_lower == "p":
+                    self.on_insert_playername()
+                    return "break"
+                elif key_lower == "l":
+                    self.on_toggle_lock_current_box()
+                    return "break"
+            else:  # is_shift
+                if key_lower == "s":
+                    self.on_inject()
+                    return "break"
+                elif key_lower == "z":
+                    self.on_redo()
+                    return "break"
+                elif key_lower == "c":
+                    self.on_copy_script()
+                    return "break"
+                elif key_lower == "v":
+                    self.on_paste_cross_box()
+                    return "break"
+                elif key_lower == "t":
+                    self.on_copy_ai_prompt()
+                    return "break"
+                elif key_lower == "i":
+                    self.on_import_script()
+                    return "break"
+                elif key_lower == "e":
+                    self.on_export_script()
+                    return "break"
+
+        return None
+
+    def _show_csif_paste_chooser(self, clip_text: str) -> Optional[str]:
+        """Display modal 4-way chooser dialog when CSIF content is pasted into an editor (Part C.4)."""
+        t = self.theme
+        dlg = tk.Toplevel(self)
+        dlg.title("CSIF Script Detected")
+        dlg.transient(self)
+        dlg.resizable(False, False)
+        dlg.configure(bg=t["bg_panel"])
+
+        choice: List[Optional[str]] = [None]
+
+        def _choose(val: Optional[str]) -> None:
+            choice[0] = val
+            try:
+                dlg.grab_release()
+            except Exception:
+                pass
+            dlg.destroy()
+
+        parsed = parse(clip_text)
+        block_count = len(parsed.blocks)
+        first_sp = ", ".join(
+            (b.speaker if b.speaker else "Narration") for b in parsed.blocks[:3]
+        )
+        if block_count > 3:
+            first_sp += f", ... (+{block_count - 3} more)"
+
+        frame = tk.Frame(dlg, bg=t["bg_panel"], padx=16, pady=14)
+        frame.pack(fill="both", expand=True)
+
+        lbl_hdr = tk.Label(
+            frame,
+            text="Misora CSIF Script Detected in Clipboard",
+            font=("Segoe UI", 11, "bold"),
+            fg=t["misora_pink"],
+            bg=t["bg_panel"],
+        )
+        lbl_hdr.pack(anchor="w", pady=(0, 6))
+
+        info_txt = (
+            f"The clipboard contains {block_count} structured dialogue block(s).\n"
+            f"Speakers: {first_sp}\n\n"
+            f"Please choose how you would like to apply this clipboard content:"
+        )
+        lbl_info = tk.Label(
+            frame,
+            text=info_txt,
+            font=("Segoe UI", 9),
+            fg=t["fg_text"],
+            bg=t["bg_panel"],
+            justify="left",
+        )
+        lbl_info.pack(anchor="w", pady=(0, 12))
+
+        btn_box = tk.Frame(frame, bg=t["bg_panel"])
+        btn_box.pack(fill="x", pady=(4, 0))
+
+        btn_ins = tk.Button(
+            btn_box,
+            text="📥 Insert as New Boxes",
+            font=("Segoe UI", 9, "bold"),
+            bg=t["highlight_bg"],
+            fg=best_contrast_fg(t["highlight_bg"]),
+            relief="raised",
+            bd=1,
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=lambda: _choose("insert"),
+        )
+        btn_ins.pack(fill="x", pady=2)
+
+        btn_rep = tk.Button(
+            btn_box,
+            text="🔄 Paste Across Boxes (Replace)",
+            font=("Segoe UI", 9),
+            bg=t["bg_editor"],
+            fg=t["fg_text"],
+            relief="raised",
+            bd=1,
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=lambda: _choose("replace"),
+        )
+        btn_rep.pack(fill="x", pady=2)
+
+        btn_txt = tk.Button(
+            btn_box,
+            text="📝 Paste as Plain Text",
+            font=("Segoe UI", 9),
+            bg=t["bg_editor"],
+            fg=t["fg_text"],
+            relief="raised",
+            bd=1,
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=lambda: _choose("text"),
+        )
+        btn_txt.pack(fill="x", pady=2)
+
+        btn_cancel = tk.Button(
+            btn_box,
+            text="❌ Cancel",
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            relief="groove",
+            bd=1,
+            padx=10,
+            pady=4,
+            cursor="hand2",
+            command=lambda: _choose(None),
+        )
+        btn_cancel.pack(fill="x", pady=(4, 0))
+
+        dlg.bind("<Escape>", lambda e: _choose(None))
+        dlg.protocol("WM_DELETE_WINDOW", lambda: _choose(None))
+
+        dlg.update_idletasks()
+        try:
+            pw = self.winfo_width()
+            ph = self.winfo_height()
+            px = self.winfo_rootx()
+            py = self.winfo_rooty()
+            dw = dlg.winfo_width()
+            dh = dlg.winfo_height()
+            dlg.geometry(f"+{px + max(0, (pw - dw) // 2)}+{py + max(0, (ph - dh) // 2)}")
+        except Exception:
+            pass
+
+        try:
+            dlg.grab_set()
+            dlg.focus_set()
+            self.wait_window(dlg)
+        except Exception:
+            pass
+
+        return choice[0]
+
