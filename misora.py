@@ -116,7 +116,7 @@ try:
         MTLConfig, MTLEngine, TagMasker, translate_async, MTL_ENGINES, DEFAULT_LLM_PROMPT,
         serialize, parse, sniff_format, apply_to_document, sanitize_speaker,
         DialogueBlock, MetadataBlock, ParseResult,
-        BoxAdvState, TEXT_SIZE, resolve_document_adv_state, format_official_command_label,
+        adv_edits, BoxAdvState, TEXT_SIZE, resolve_document_adv_state, format_official_command_label,
         PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize, measure_resize_widths,
         NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, SIZE_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
         protect_secret, unprotect_secret, redact_secret,
@@ -221,7 +221,7 @@ except ImportError:
         MTLConfig, MTLEngine, TagMasker, translate_async, MTL_ENGINES, DEFAULT_LLM_PROMPT,
         serialize, parse, sniff_format, apply_to_document, sanitize_speaker,
         DialogueBlock, MetadataBlock, ParseResult,
-        BoxAdvState, TEXT_SIZE, resolve_document_adv_state, format_official_command_label,
+        adv_edits, BoxAdvState, TEXT_SIZE, resolve_document_adv_state, format_official_command_label,
         PROFILE_CALIBRATED_S23_NORMAL, evaluate_dialogue_resize, measure_resize_widths,
         NGUI_TAG_RE, NGUI_TOKEN_RE, RUBY_RE, SIZE_RE, PLACEHOLDER_RE, normalize_gradient_syntax, strip_tags, get_rendered_length, measure_line_lengths,
         protect_secret, unprotect_secret, redact_secret,
@@ -725,6 +725,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.font_manager = FontManager(SCRIPT_DIR / "assets" / "fonts", logger=self.logger)
         self._font_migration_notice: Optional[str] = None
         # Load persistent user preferences (fonts, theme colors, paths, mtl settings)
+        self.adv_command_editing = False
+        self._adv_baselines = {}
+        self._adv_saved_sources = {}
+        self._adv_pending = None
+        self._adv_epoch = 0
         self.prefs: Dict[str, Any] = self._load_user_prefs()
         self.theme: Dict[str, str] = dict(self.prefs["theme"])
         THEME.update(self.theme)
@@ -1800,6 +1805,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         val = raw.get(k)
                         if isinstance(val, int) and not isinstance(val, bool) and lo <= val <= hi:
                             prefs[k] = val
+                    self.adv_command_editing = raw.get("adv_command_editing") is True
                     saved_theme = raw.get("theme")
                     if isinstance(saved_theme, dict):
                         for tk_key in merged_theme:
@@ -2068,11 +2074,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         mtl_config_override: Optional[MTLConfig] = None,
         mecab_config_override: Optional[MecabConfig] = None,
         glossary_config_override: Optional[GlossaryConfig] = None,
+        adv_command_editing_override: Optional[bool] = None,
         story_workflow_updates: Optional[Mapping[str, Any]] = None,
     ) -> bool:
         """Atomically persist current font, theme, path & MTL preferences to misora_config.json."""
         tmp_path: Optional[Path] = None
         try:
+            permission = adv_command_editing_override
+            if permission is None:
+                permission = vars(self).get("adv_command_editing") is True
+            if type(permission) is not bool:
+                return False
             dbg_snapshot = self.logger.get_config_snapshot()
             self.prefs["debug"] = dbg_snapshot
 
@@ -2094,6 +2106,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         workflow[wf_key] = str(wf_val).strip()
             payload = {
                 "config_version": 4,
+                "adv_command_editing": permission,
                 "setup_wizard_completed": bool(getattr(self, "_setup_wizard_completed", False)),
                 "dialogue_font_family": str(self.prefs["dialogue_font_family"]),
                 "dialogue_font_size": int(self.prefs["dialogue_font_size"]),
@@ -5616,6 +5629,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             doc,
                             is_bundle=is_bundle,
                         )
+                        doc._adv_lifetime = object()
                 except Exception as exc:
                     if getattr(self, "logger", None):
                         self.logger.warning(
@@ -6111,6 +6125,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
         self._flush_active_widget()
         self._raw_edit_mode = True
+        if vars(self).get("adv_inspector"):
+            self.adv_inspector.cancel_edit()
         self.txt_raw.config(state="normal")
         self.txt_raw.delete("1.0", tk.END)
         self.txt_raw.insert("1.0", self.current_doc.to_v2_text())
@@ -6423,6 +6439,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         # Mutate AST & rebuild Box projection
         self._adv_projection = None
+        self.current_doc._adv_raw_replaced = True
         self.current_doc.records = copy.deepcopy(candidate.records)
         self.current_doc.removed_records = set()
         self.current_doc._rebuild_boxes()
@@ -7185,6 +7202,21 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._saved_state_checkpoints.pop(key, None)
             if getattr(self, "logger", None):
                 self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
+
+        baselines = vars(self).setdefault("_adv_baselines", {})
+        baselines.pop(key, None)
+        sources = vars(self).setdefault("_adv_saved_sources", {})
+        sources.pop(key, None)
+        if key in self._saved_state_checkpoints and isinstance(doc, StoryDocument):
+            try:
+                sources[key] = adv_edits.saved_sources(doc)
+                baselines[key] = adv_edits.snapshot(doc)
+                doc._adv_outstanding = False
+                if doc is vars(self).get("current_doc") and vars(self).get("adv_inspector"):
+                    self.adv_inspector.cancel_edit()
+                    self._update_char_overflow_indicator()
+            except Exception as exc:
+                self.logger.warning("ADV", f"Saved marker refresh failed: {exc}")
 
     def _evaluate_checkpoints_for_op(self, op: Any) -> None:
         """After undo/redo delta loop: compare live fingerprints to saved checkpoints (S2).
@@ -8616,8 +8648,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         menu = self._size_menu = tk.Menu(self, tearoff=0)
         state = self._current_adv_state()
         if state is not None:
-            menu.add_command(label="Inspect native size…", accelerator=f"{state.field(TEXT_SIZE)} · Locked",
-                             command=lambda: self.adv_inspector.open(TEXT_SIZE))
+            self.adv_inspector.populate_menu(menu, size_only=True)
             menu.add_separator()
         legacy = tk.Menu(menu, tearoff=0)
         for title, value in (("Small (80%)", "80%"), ("Large (130%)", "130%"),
@@ -9856,6 +9887,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if not hasattr(self, "_locked_boxes"):
             self._locked_boxes = set()
 
+        if vars(self).get("adv_inspector"):
+            self.adv_inspector.cancel_edit()
         is_currently_locked = (b_uid is not None and b_uid in self._locked_box_uids) or (b_idx in self._locked_boxes)
         if is_currently_locked:
             if b_uid is not None:
@@ -9929,6 +9962,145 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _get_54d_reference_safe_w(self) -> int:
         """Return canonical 54 digit-width pixel boundary calibrated to the active dialogue font."""
         return self._get_tier_reference_widths()[DIALOGUE_MAX_DIGITS]
+
+    def _adv_settings(self):
+        modal = self._open_options_dialog("appearance")
+        if modal is not None:
+            self.after_idle(modal.focus_adv_editing)
+
+    def _adv_facts(self):
+        doc = self.current_doc
+        path = Path(self.current_file_path).resolve()
+        entry = self.open_documents.get(path, {})
+        journal = self.undo_journal
+        clean = (self.adv_command_editing is True and self._current_adv_state() is not None
+                 and not getattr(self, "_raw_edit_mode", False)
+                 and entry.get("doc") is doc and not entry.get("stale_disk_diverged")
+                 and not journal._batch_depth and journal._get_key(path) == journal._active_file)
+        trusted = (getattr(doc, "_adv_lifetime", None) is not None
+                   and not getattr(doc, "_adv_raw_replaced", False)
+                   and str(path) in vars(self).get("_adv_baselines", {}))
+        return dict(clean=clean, trusted=trusted,
+                    locked=frozenset(i for i in range(len(doc.boxes)) if self.is_box_locked(i)),
+                    bundle=self.is_bundle_file)
+
+    def _adv_availability(self, command):
+        if vars(self).get("adv_command_editing") is not True:
+            return adv_edits.AdvEditAvailability("locked", "Locked · enable editing in Appearance")
+        if not self._current_adv_state() or not self.current_file_path:
+            return adv_edits.AdvEditAvailability("mode", "Story dialogue required")
+        return adv_edits.assess_existing_adv_edit(
+            self.current_doc, self.current_box_idx, command, **self._adv_facts())
+
+    def _adv_flush(self):
+        if not self._adv_facts()["clean"] or vars(self).get("_speaker_focus_out_after_id"):
+            return False
+        doc, i = self.current_doc, self.current_box_idx
+        box = doc.boxes[i]
+        session = vars(self).get("_qe_session")
+        quick = getattr(self, "_bottom_tab", "raw") == "quick_edit" and bool(self._qe_seg_widgets)
+        kinds = ("dialogue", "speaker", "quick_edit") if quick else ("dialogue", "speaker")
+        if (any(not self._widget_owner_matches(k) or self._widget_owners.get(k) != self._expected_widget_owner(k)
+                for k in kinds)
+                or (session and session.get("dirty") and
+                    (session.get("doc") is not doc or session.get("box_uid") != box.uid))):
+            return False
+        text = self.txt_dialogue.get("1.0", "end-1c")
+        qe = self.txt_quick_edit.get("1.0", "end-1c") if quick else box.clean_text
+        speaker = self.speaker_var.get()
+        if sum((text != box.clean_text, qe != box.clean_text, speaker != box.speaker)) > 1:
+            return False
+        expected = qe if qe != box.clean_text else text
+        if qe != box.clean_text and not self._on_quick_edit_changed():
+            return False
+        if not self._flush_quick_edit_session(sync_from_widget=False):
+            return False
+        if speaker != box.speaker and not self._commit_speaker_edit(source="flush"):
+            return False
+        if text != box.clean_text:
+            self._commit_widget_edit(self.txt_dialogue)
+        return (doc is self.current_doc and i == self.current_box_idx and i < len(doc.boxes)
+                and doc.boxes[i].uid == box.uid and doc.boxes[i].speaker == speaker
+                and doc.boxes[i].clean_text == expected == self.txt_dialogue.get("1.0", "end-1c")
+                and (not quick or self.txt_quick_edit.get("1.0", "end-1c") == expected))
+
+    def _adv_propose(self, command, value):
+        doc = self.current_doc
+        facts = self._adv_facts()
+        path = Path(self.current_file_path).resolve()
+        token = (vars(self).get("_adv_epoch", 0), str(path), id(self.open_documents.get(path)), id(doc), id(doc.boxes),
+                 id(getattr(doc, "_adv_lifetime", None)), facts["locked"], adv_edits.snapshot(doc),
+                 tuple(sorted(doc.removed_records)), self._resolve_active_dialogue_font_parts(),
+                 self.dialogue_font_size, self.tk.call("tk", "scaling"))
+        return adv_edits.plan_existing_adv_edit(doc, self.current_box_idx, command,
+                                                value, token=token, **facts)
+
+    def _adv_forecast(self, proposal):
+        try:
+            font = self._get_dialogue_measure_font()
+            widths = measure_resize_widths(font.measure, PROFILE_CALIBRATED_S23_NORMAL)
+            text = self.current_doc.boxes[self.current_box_idx].clean_text
+            metrics = self._measure_dialogue_lines(text, font, widths, proposal.projected)
+            return ruler_help(metrics)
+        except (tk.TclError, ValueError, TypeError, OverflowError):
+            return "Normal reference unavailable"
+
+    def _refresh_native_adv(self):
+        self._adv_projection = self._clean_metrics = None
+        try:
+            self.adv_inspector.cancel_edit()
+            self._dirty_state_changed()
+            self._update_raw_view()
+            self._update_char_overflow_indicator()
+            self._apply_overflow_highlights(self.txt_dialogue)
+            self._schedule_pixel_ruler_redraw()
+        except Exception as exc:
+            self.logger.warning("ADV", f"Refresh failed: {exc}")
+
+    def _apply_native_adv(self, proposal):
+        if (not isinstance(proposal, adv_edits.AdvEditProposal)
+                or self._adv_pending is not proposal or vars(self).get("_adv_busy")
+                or (proposal.target.shared and vars(self).get("_adv_consent") is not proposal)):
+            return False
+        self._adv_busy = True
+        try:
+            t = proposal.target
+            if (not self._adv_flush() or self._adv_pending is not proposal
+                    or self._adv_propose(t.command, proposal.value) != proposal):
+                return False
+            doc = self.current_doc
+            path = Path(self.current_file_path).resolve()
+            entry = self.open_documents[path]
+            locks = set(self._locked_box_uids)
+            jp = dict(self._original_jp_by_uid or {})
+            delta = DocumentRecordsDelta(
+                str(path), copy.deepcopy(doc.records), copy.deepcopy(doc.records),
+                set(doc.removed_records), set(doc.removed_records), t.active, t.active,
+                old_locked_uids=locks, new_locked_uids=locks.copy(),
+                old_jp_by_uid=jp, new_jp_by_uid=jp.copy(),
+                native_adv=(doc._adv_lifetime, t, proposal.argument))
+            delta.new_records[t.row].args[0] = proposal.argument
+            label = f"{format_official_command_label(t.command)} boxes #{t.first+1}–#{t.last+1}"
+            old_dirty = self.is_dirty, entry.get("dirty", False)
+            try:
+                doc.records[t.row].args[0] = proposal.argument
+                self._mark_document_dirty(path)
+                if str(path) in self._saved_state_checkpoints:
+                    self._evaluate_checkpoints_for_op(UndoOperation(label, 0, [delta]))
+                self.undo_journal.record_native_adv(delta, label)
+            except Exception:
+                doc.records[t.row].args[0] = t.args[0]
+                self.is_dirty, entry["dirty"] = old_dirty
+                raise
+            doc._adv_outstanding = True
+            self._refresh_native_adv()
+            return True
+        except Exception as exc:
+            self.logger.warning("ADV", f"Could not commit command: {exc}")
+            return False
+        finally:
+            self._adv_busy = False
+            self._adv_pending = self._adv_consent = None
 
     def _current_adv_state(self) -> Optional[BoxAdvState]:
         """The box list is replaced on every structural rebuild, even at equal count."""
@@ -11347,7 +11519,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if getattr(self, "logger", None):
                     self.logger.warning(
                         "PA-04",
-                        f"Could not save artificial-box registry for '{safe_dest.name}': {reg_exc}",
+                        f"Reopen recovery unverified. Could not save artificial-box registry for '{safe_dest.name}': {reg_exc}",
                     )
 
         if isinstance(entry, dict):
@@ -11638,6 +11810,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 return True
 
             self._sync_active_doc_from_widgets()
+            baseline = vars(self).get("_adv_baselines", {}).get(str(Path(cur_p).resolve()))
+            native_only = bool(baseline and isinstance(self.current_doc, StoryDocument)
+                               and adv_edits.command_only(baseline, adv_edits.snapshot(self.current_doc)))
+            uncertain = not baseline and getattr(self.current_doc, "_adv_outstanding", False) is True
+            if uncertain:
+                self.logger.warning("ADV", "Saved comparison unavailable. Withholding speculative XUAT sync.")
+            pending_uids = set(vars(self).get("_modified_box_uids", ()))
+            pending_uids.update(self.open_documents.get(doc_key, {}).get("modified_box_uids", ()))
 
             if self.is_bundle_file:
                 if not self._guard_save_story_xu003(self.current_doc, cur_p):
@@ -11693,7 +11873,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             if getattr(self, "logger", None):
                                 self.logger.warning(
                                     "PA-04",
-                                    f"Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
+                                    f"Reopen recovery unverified. Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
                                 )
                 if isinstance(active_entry, dict):
                     active_entry["dirty"] = False
@@ -11734,7 +11914,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             if getattr(self, "logger", None):
                                 self.logger.warning(
                                     "PA-04",
-                                    f"Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
+                                    f"Reopen recovery unverified. Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
                                 )
                 if doc_key in self.open_documents:
                     self.open_documents[doc_key]["dirty"] = False
@@ -11745,7 +11925,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
                 self.logger.info("File I/O", f"Saved v2 script '{self.current_file_path}'")
 
-            if self.var_sync_xuat.get() and self.xuat_search_roots:
+            if ((native_only or uncertain) and not self._modified_boxes and not pending_uids
+                    and self.var_sync_xuat.get() and self.xuat_search_roots):
+                pass  # No new translation and no retry obligation.
+            elif self.var_sync_xuat.get() and self.xuat_search_roots:
                 try:
                     if self.current_doc and getattr(self.current_doc, "boxes", None) and getattr(self, "_original_jp_by_uid", None) is None:
                         self._original_jp_by_uid = {
@@ -11756,8 +11939,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         for b_uid, jp in self._original_jp_by_uid.items():
                             self.sync_manager.register_jp_key(b_uid, jp)
 
-                    if self._modified_boxes:
-                        boxes_to_sync = sorted(self._modified_boxes)
+                    if self._modified_boxes or pending_uids:
+                        by_uid = {}
+                        for i, box in enumerate(self.current_doc.boxes):
+                            by_uid.setdefault(_get_box_uid(box), []).append(i)
+                        pending = set(self._modified_boxes)
+                        for uid in pending_uids:
+                            indices = by_uid.get(uid, ())
+                            if len(indices) == 1:
+                                pending.add(indices[0])
+                            else:
+                                self.logger.warning("XUAT Sync", f"Retained unresolved retry UID {uid}")
+                        boxes_to_sync = sorted(pending)
                     elif (
                         self.current_doc
                         and getattr(self.current_doc, "boxes", None)
@@ -11967,7 +12160,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             if getattr(self, "logger", None):
                                 self.logger.warning(
                                     "PA-04",
-                                    f"Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
+                                    f"Reopen recovery unverified. Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
                                 )
                 entry["dirty"] = False
                 self._record_saved_checkpoint(cur_p, doc, "")
@@ -12008,7 +12201,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             if getattr(self, "logger", None):
                                 self.logger.warning(
                                     "PA-04",
-                                    f"Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
+                                    f"Reopen recovery unverified. Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
                                 )
                 entry["dirty"] = False
                 self._record_saved_checkpoint(cur_p, doc, "")
@@ -13158,6 +13351,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_undo(self) -> None:
         """Undo the most recent operation, restoring atomicity on partial batch failure."""
+        if vars(self).get("_raw_edit_mode"):
+            with self.undo_journal._lock:
+                stack = self.undo_journal._get_state(self.current_file_path).undo_stack
+                if stack and any(getattr(d, "native_adv", None) for d in stack[-1].deltas):
+                    self.lbl_status.config(text="Finish Raw editing before replaying a native command.")
+                    return
         if vars(self).get("subtitle_session"):
             if not self._flush_active_widget():
                 return
@@ -13234,18 +13433,32 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.logger.warning("Edit", msg)
             return
 
-        self._update_views()
-        if self._should_sync_clean_view_after_history():
-            self._sync_clean_view_to_current_box()
-        dest_suffix = self._after_undo_redo_jump(prev_target)
-        self._evaluate_checkpoints_for_op(op)
-        self._dirty_state_changed()
+        if len(op.deltas) == 1 and getattr(op.deltas[0], "native_adv", None):
+            self._evaluate_checkpoints_for_op(op)
+            self._refresh_native_adv()
+            dest_suffix = ""
+        else:
+            self._update_views()
+            if self._should_sync_clean_view_after_history():
+                self._sync_clean_view_to_current_box()
+            dest_suffix = self._after_undo_redo_jump(prev_target)
+            self._evaluate_checkpoints_for_op(op)
+            self._dirty_state_changed()
+            if vars(self).get("adv_inspector"):
+                self.adv_inspector.cancel_edit()
+                self._update_char_overflow_indicator()
         self._sync_edit_menu_states()
         self.lbl_status.config(text=f"Undid: {op.label}{dest_suffix}")
         self.logger.info("Edit", f"Undid operation: {op.label}{dest_suffix}")
 
     def on_redo(self) -> None:
         """Redo the most recent operation, restoring atomicity on partial batch failure."""
+        if vars(self).get("_raw_edit_mode"):
+            with self.undo_journal._lock:
+                stack = self.undo_journal._get_state(self.current_file_path).redo_stack
+                if stack and any(getattr(d, "native_adv", None) for d in stack[-1].deltas):
+                    self.lbl_status.config(text="Finish Raw editing before replaying a native command.")
+                    return
         if vars(self).get("subtitle_session"):
             if not self._flush_active_widget():
                 return
@@ -13322,12 +13535,20 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.logger.warning("Edit", msg)
             return
 
-        self._update_views()
-        if self._should_sync_clean_view_after_history():
-            self._sync_clean_view_to_current_box()
-        dest_suffix = self._after_undo_redo_jump(prev_target)
-        self._evaluate_checkpoints_for_op(op)
-        self._dirty_state_changed()
+        if len(op.deltas) == 1 and getattr(op.deltas[0], "native_adv", None):
+            self._evaluate_checkpoints_for_op(op)
+            self._refresh_native_adv()
+            dest_suffix = ""
+        else:
+            self._update_views()
+            if self._should_sync_clean_view_after_history():
+                self._sync_clean_view_to_current_box()
+            dest_suffix = self._after_undo_redo_jump(prev_target)
+            self._evaluate_checkpoints_for_op(op)
+            self._dirty_state_changed()
+            if vars(self).get("adv_inspector"):
+                self.adv_inspector.cancel_edit()
+                self._update_char_overflow_indicator()
         self._sync_edit_menu_states()
         self.lbl_status.config(text=f"Redid: {op.label}{dest_suffix}")
         self.logger.info("Edit", f"Redid operation: {op.label}{dest_suffix}")
@@ -13556,6 +13777,39 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _apply_delta(self, delta: Any, reverse: bool = False, refresh_ui: bool = True) -> bool:
         """Apply a recorded delta forwards or backwards, preserving cursor position."""
+        if isinstance(delta, DocumentRecordsDelta) and delta.native_adv:
+            if (not self.current_file_path or Path(self.current_file_path).resolve() != Path(delta.file_path).resolve()
+                    or self.undo_journal._batch_depth):
+                return False
+            doc = self.current_doc
+            lifetime, target, argument = delta.native_adv
+            if (getattr(doc, "_adv_lifetime", None) is not lifetime
+                    or getattr(self, "_raw_edit_mode", False)):
+                return False
+            if not adv_edits.replay_matches(doc, delta, reverse):
+                return False
+            found = [r for r in doc.records if r.uid == target.source_uid]
+            expected, replacement = (argument, target.args[0]) if reverse else (target.args[0], argument)
+            if (len(found) != 1 or target.source_uid in doc.removed_records
+                    or found[0].cmd_id != target.command or found[0].args != [expected]
+                    or found[0].cmd_name != delta.old_records[target.row].cmd_name):
+                return False
+            entry = self.open_documents.get(Path(delta.file_path).resolve())
+            if not entry or entry.get("doc") is not doc:
+                return False
+            old_dirty = self.is_dirty, entry.get("dirty", False)
+            try:
+                found[0].args[0] = replacement
+                self._mark_document_dirty(delta.file_path)
+            except Exception:
+                found[0].args[0] = expected
+                self.is_dirty, entry["dirty"] = old_dirty
+                raise
+            doc._adv_outstanding = True
+            self._adv_projection = None
+            if refresh_ui:
+                self._refresh_native_adv()
+            return True
         if isinstance(delta, (SubtitleEditDelta, SubtitleRowsDelta)):
             if not self._ensure_delta_target_active(Path(delta.file_path)):
                 return False
@@ -14422,6 +14676,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         self._saved_state_checkpoints.pop(str(file_path), None)
         self._saved_state_checkpoints.pop(str(doc_key), None)
+        vars(self).get("_adv_baselines", {}).pop(str(Path(file_path).resolve()), None)
+        vars(self).get("_adv_saved_sources", {}).pop(str(Path(file_path).resolve()), None)
 
         if is_active:
             if self.current_unity_env is not None and (self.current_unity_env is closed_env or not self.open_documents):
@@ -14492,6 +14748,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.undo_journal.prune_file(str(p))
             if hasattr(self, "_saved_state_checkpoints"):
                 self._saved_state_checkpoints.pop(str(p), None)
+                vars(self).get("_adv_baselines", {}).pop(str(Path(p).resolve()), None)
+                vars(self).get("_adv_saved_sources", {}).pop(str(Path(p).resolve()), None)
         if hasattr(self, "_prune_document_caches") and (self.current_file_path or self.current_doc):
             self._prune_document_caches(
                 self.current_file_path,

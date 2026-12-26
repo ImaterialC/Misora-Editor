@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from core.raw_text_snapshot import (
     capture_raw_text_snapshot,
@@ -699,6 +700,113 @@ class Track5SelectionAndStyleTests(unittest.TestCase):
         self.assertTrue({"TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"} <= literals)
         self.assertTrue(any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                             and node.func.attr == "configure" for node in ast.walk(method)))
+
+
+class TestV154AdvEditingOption(unittest.TestCase):
+    """V154-STEP2 Options modal truth table for the default-off ADV editing pref.
+
+    Headless: the modal is built via __new__ with stubbed widgets; no Tk root.
+    """
+
+    _MISSING = object()
+
+    def _modal(self, candidate, *, closing=False, saving=False, adv_var=_MISSING,
+               save_result=True, save_exc=None):
+        modal = OptionsSettingsModal.__new__(OptionsSettingsModal)
+        prefs_calls = []
+
+        def _save(*a, **kw):
+            prefs_calls.append((a, kw))
+            if save_exc is not None:
+                raise save_exc
+            return save_result
+
+        app = SimpleNamespace(
+            adv_command_editing=False,
+            _save_user_prefs=_save,
+            adv_inspector=Mock(),
+            _update_char_overflow_indicator=Mock(),
+            show_toast=Mock(),
+        )
+        modal.app = app
+        modal._closing = closing
+        modal._adv_saving = saving
+        modal._adv_var = (SimpleNamespace(get=lambda: candidate)
+                          if adv_var is self._MISSING else adv_var)
+        modal._adv_error = Mock()
+        modal._apply_appearance = Mock()
+        modal._restore_original_appearance = Mock()
+        modal.close = Mock()
+        modal._live_preview_started = True
+        return modal, app, prefs_calls
+
+    def test_apply_and_save_truth_table(self) -> None:
+        # Guards: closing, already saving, missing var -> no persistence call.
+        for kwargs in ({"closing": True}, {"saving": True}, {"adv_var": None}):
+            modal, app, calls = self._modal(True, **kwargs)
+            modal.apply_and_save()
+            self.assertEqual(calls, [])
+            app.adv_inspector.cancel_edit.assert_not_called()
+            modal.close.assert_not_called()
+
+        # Save failure (return False or raise): pref unchanged, error shown,
+        # appearance restored, modal stays open, saving flag released.
+        for save_kwargs in ({"save_result": False}, {"save_exc": RuntimeError("disk")}):
+            modal, app, calls = self._modal(True, **save_kwargs)
+            modal.apply_and_save()
+            self.assertEqual(len(calls), 1)
+            self.assertIs(calls[0][1]["adv_command_editing_override"], True)
+            self.assertIs(app.adv_command_editing, False)
+            modal._adv_error.configure.assert_called_once()
+            modal._restore_original_appearance.assert_called_once()
+            modal.close.assert_not_called()
+            self.assertIs(modal._adv_saving, False)
+            app.adv_inspector.cancel_edit.assert_not_called()
+
+        # Save success: candidate applied only after persistence succeeds,
+        # inspector cancelled, toast shown, modal closed with commit.
+        modal, app, calls = self._modal(True)
+        modal.apply_and_save()
+        self.assertEqual(len(calls), 1)
+        self.assertIs(app.adv_command_editing, True)
+        app.adv_inspector.cancel_edit.assert_called_once_with()
+        app._update_char_overflow_indicator.assert_called_once_with()
+        app.show_toast.assert_called_once()
+        modal.close.assert_called_once_with(commit=True)
+        self.assertIs(modal._live_preview_started, False)
+
+        # Success with no inspector attribute still closes cleanly.
+        modal, app, calls = self._modal(False)
+        del app.adv_inspector
+        modal.apply_and_save()
+        self.assertIs(app.adv_command_editing, False)
+        modal.close.assert_called_once_with(commit=True)
+
+        # Re-entrancy: a second call while saving is a no-op.
+        modal, app, calls = self._modal(True, saving=True)
+        modal.apply_and_save()
+        self.assertEqual(calls, [])
+
+    def test_adv_var_defaults_off_and_reads_app_state(self) -> None:
+        # The checkbox is seeded from the app attribute and defaults to off.
+        source = _source("ui/dialogs/options_modal.py")
+        self.assertIn('getattr(app, "adv_command_editing", False) is True', source)
+        self.assertIn("adv_command_editing_override=candidate", source)
+        # Persistence failure must not flip the live app flag.
+        tree = ast.parse(source, filename="options_modal.py")
+        method = _method(tree, "OptionsSettingsModal", "apply_and_save")
+        assigns = [n for n in ast.walk(method)
+                   if isinstance(n, ast.Assign)
+                   and any(isinstance(t, ast.Attribute) and t.attr == "adv_command_editing"
+                           for t in n.targets)]
+        self.assertEqual(len(assigns), 1)
+        # The single assignment sits after the `if not saved` early return.
+        not_saved = next(
+            n for n in ast.walk(method)
+            if isinstance(n, ast.If)
+            and isinstance(n.test, ast.UnaryOp) and isinstance(n.test.op, ast.Not)
+            and isinstance(n.test.operand, ast.Name) and n.test.operand.id == "saved")
+        self.assertGreater(assigns[0].lineno, not_saved.lineno)
 
 
 if __name__ == "__main__":

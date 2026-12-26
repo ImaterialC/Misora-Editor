@@ -9,7 +9,14 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 ## [Unreleased]
 
-- Queued roadmap target: `v1.5.4+` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
+### Added (v1.5.4 Step 2 candidate — not released)
+- **Gated native ADV command editing:** `core/adv_edits.py` pure planner (`assess_existing_adv_edit` / `plan_existing_adv_edit` / `snapshot` / `command_only` / `replay_matches`), `DocumentRecordsDelta.native_adv` + `record_native_adv` in `core/undo_journal.py`, host bindings in `misora.py` (default-off `adv_command_editing` preference, per-path saved argument baselines, shared-range consent, command-only XUAT fallback suppression), inline picker/confirm in `ui/adv_inspector.py`, and the `Allow editing Size and Window in story dialogue` checkbox in `ui/dialogs/options_modal.py`.
+- **`DEC-08` Step 2 addition:** explicit persisted opt-in may replace argument zero on one existing qualified single-argument `36`/`85` source in clean story Dialogue view, subject to the reviewed `QUALIFIED_TRANSITIONS` set.
+
+### Status
+- **Release blocker:** `QUALIFIED_TRANSITIONS` is intentionally empty — no 36/85 transition has reproducible client evidence, so both commands remain View-only even with the preference enabled. Static JP fixture trace (`9000003`, `2102099`, `4015001`) is recorded in `ImaterialC/A` → `Misora/Reports/2026-12-27_V154_CAT_ADV_Step2_Fixture_Trace_Evidence.md`.
+
+- Queued roadmap target: `v1.5.5+` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
 
 ## [1.5.3] — 2026-12-27 (CAT ADV Inspector + Calibrated Dialogue Ruler, Step 1)
 

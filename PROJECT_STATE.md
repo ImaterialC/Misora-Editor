@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-27 · `v1.5.3` Step 1 — CAT ADV inspector + calibrated Dialogue ruler (branch `feat/v153-cat-adv-ruler`; merge recorded in Milestones).
-**Version authority:** root `__init__.py` (`1.5.3`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`). Next planned target: **`v1.5.4+`** (Misora Auto Story CLI; Steps 2/3 of the CAT ADV ruler track follow separately).
+**Snapshot:** 2026-12-27 · `v1.5.4` Step 2 — gated native ADV command editing (branch `feat/v154-cat-adv-editing`, uncommitted candidate; merge blocked on client evidence).
+**Version authority:** root `__init__.py` (`1.5.4`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`). Next planned target: **`v1.5.5+`** (Misora Auto Story CLI; Step 3 of the CAT ADV ruler track follows separately).
 
 ## Current architecture
 
@@ -17,6 +17,7 @@
 - Track 4 (`40033c80`) adds first-run setup, CDN configuration in Paths & Folders, reviewed workspace bundle import and Opened Files keyboard navigation. Native 125% DPI and Explorer drag-and-drop sign-off remain pending. See [Milestones](docs/project/MILESTONES.md) and [Manual QA](docs/project/MANUAL_QA.md).
 - Track 5 (`df257c4b`) adds Excel-like All Script range selection (`Shift+Up/Down`, `Shift+Click`, `<Escape>`) with 4-state WCAG card palettes (`WISH-09` / `T-10`), Windows DWM dark title bars (`core/win_chrome.py`) and flat `clam` `ttk.Scrollbar` theming across UI surfaces (`WISH-10`), and right-aligned window title versions (`WISH-11`).
 - `v1.5.3` Step 1 adds read-only native ADV command projection (`core/adv_commands.py`, all 129 official labels), a locked `AdvInspector` (`ui/adv_inspector.py`) showing Size/Window `Default/Script/Inherited/Invalid/Mixed/Unknown` fields with Details, and a calibrated `s23-normal` Dialogue ruler (`core/ruler_tiers.py`, `ui/dialogue_ruler.py`) with fitted 57/60/67/72/96/115/144d steps under the narrow `DEC-08` amendment. Legacy 54d wrap/tolerance, Preview, All Script, Box 0 and inline-size paths are unchanged.
+- `v1.5.4` Step 2 (candidate, unmerged) adds gated native ADV command editing: `core/adv_edits.py` pure planner (`assess`/`plan`/`snapshot`/`command_only`/`replay_matches`, empty `QUALIFIED_TRANSITIONS`), `DocumentRecordsDelta.native_adv` + `record_native_adv` in `core/undo_journal.py`, host bindings in `misora.py` (default-off `adv_command_editing` pref, per-path saved baselines, consent for shared ranges, command-only XUAT suppression), inline picker in `ui/adv_inspector.py` and the Appearance-page checkbox in `ui/dialogs/options_modal.py`. **Release blocker:** no 36/85 transition has client evidence, so both commands remain View-only; merge requires the section-6 gates plus hosted CI on the exact SHA.
 
 ## Latest verification snapshot
 

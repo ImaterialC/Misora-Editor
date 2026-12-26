@@ -451,7 +451,13 @@ class OptionsSettingsModal:
         except Exception:
             pass
 
+    def focus_adv_editing(self) -> None:
+        if not self._closing and self._adv_check:
+            self._appearance_canvas.yview_moveto(1)
+            self._adv_check.focus_set()
+
     def _clear_page(self) -> None:
+        self._adv_check = self._adv_var = self._appearance_canvas = self._adv_error = None
         # Cancel any in-flight MeCab test and release draft-edit spawn hold when leaving the page.
         self._cancel_mecab_test()
         self._set_mecab_spawn_hold(False)
@@ -533,11 +539,14 @@ class OptionsSettingsModal:
         if category not in dict(CATEGORIES):
             category = "appearance"
         if (
-            category == "mtl"
-            and _safe_opt_get(self, "_active_category", "") == "mtl"
+            category in ("mtl", "appearance")
+            and _safe_opt_get(self, "_active_category", "") == category
             and _safe_opt_get(self, "_page", None) is not None
         ):
             return
+        if self._live_preview_started:
+            self._restore_original_appearance()
+            self._live_preview_started = False
         self._clear_page()
         self._active_category = category
         app = self.app
@@ -585,8 +594,23 @@ class OptionsSettingsModal:
             return
         theme = app.theme
         self._section_title(parent, "Appearance & Customize", "Theme, Dialogue Box typography, and editor sizing.")
-        body = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
-        body.pack(fill="both", expand=True)
+        buttons = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
+        buttons.pack(fill="x", side="bottom", pady=(8, 2))
+        ttk.Button(buttons, text="Reset Defaults", command=self.reset_defaults).pack(side="left")
+        ttk.Button(buttons, text="Cancel", command=self.close).pack(side="right", padx=(6, 0))
+        ttk.Button(buttons, text="Apply & Save", command=self.apply_and_save, style="Pink.TButton").pack(side="right")
+
+        self._adv_error = ttk.Label(parent, text="", wraplength=400)
+        self._adv_error.pack(side="bottom", fill="x")
+        self._appearance_canvas = canvas = tk.Canvas(parent, highlightthickness=0, bg=theme["bg_panel"])
+        scroll = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(fill="both", expand=True)
+        body = self._role(tk.Frame(canvas, bg=theme["bg_panel"]), "panel")
+        item = canvas.create_window(0, 0, anchor="nw", window=body)
+        canvas.bind("<Configure>", lambda e: canvas.itemconfigure(item, width=e.width))
+        body.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
         preset_row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
         preset_row.pack(fill="x", pady=3)
         self._role(
@@ -693,11 +717,15 @@ class OptionsSettingsModal:
         )
         self.preview_label.pack(fill="x", pady=(2, 10))
 
-        buttons = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
-        buttons.pack(fill="x", side="bottom", pady=(8, 2))
-        ttk.Button(buttons, text="Reset Defaults", command=self.reset_defaults).pack(side="left")
-        ttk.Button(buttons, text="Cancel", command=self.close).pack(side="right", padx=(6, 0))
-        ttk.Button(buttons, text="Apply & Save", command=self.apply_and_save, style="Pink.TButton").pack(side="right")
+        ttk.Label(body, text="Native ADV commands").pack(anchor="w")
+        self._adv_var = tk.BooleanVar(master=self.window, value=getattr(app, "adv_command_editing", False) is True)
+        self._adv_check = ttk.Checkbutton(
+            body, text="Allow editing Size and Window in story dialogue", variable=self._adv_var)
+        self._adv_check.pack(anchor="w", pady=3)
+        self._adv_check.bind("<FocusIn>", lambda e: canvas.yview_moveto(1))
+        ttk.Label(body, text="Applies to all open stories. A command can affect several boxes. "
+                  "Box locks still apply.", wraplength=370).pack(anchor="w", pady=(0, 8))
+        self._bind_scoped_mousewheel(canvas, body)
 
         for variable in self._appearance_vars.values():
             if isinstance(variable, tk.Variable):
@@ -886,7 +914,11 @@ class OptionsSettingsModal:
         app = self.app
         if app is None:
             return
-        app.prefs.update(copy.deepcopy(self._original_prefs))
+        for key in ("dialogue_font_family", "dialogue_font_size", "raw_font_size", "ui_font_size", "theme"):
+            if key in self._original_prefs:
+                app.prefs[key] = copy.deepcopy(self._original_prefs[key])
+            else:
+                app.prefs.pop(key, None)
         app.theme.clear()
         app.theme.update(self._original_theme)
         app._apply_theme_and_fonts_live(save=False)
@@ -906,12 +938,32 @@ class OptionsSettingsModal:
         self._on_appearance_changed()
 
     def apply_and_save(self) -> None:
-        self._apply_appearance(save=True)
         app = self.app
-        if app is not None and hasattr(app, "show_toast"):
-            app.show_toast("Dialogue Box appearance settings saved.")
+        if self._closing or getattr(self, "_adv_saving", False) or self._adv_var is None:
+            return
+        self._adv_saving = True
+        candidate = self._adv_var.get()
+        try:
+            self._apply_appearance(save=False)
+            saved = app._save_user_prefs(silent=True, adv_command_editing_override=candidate)
+        except Exception:
+            saved = False
+        if not saved:
+            state = "enabled" if getattr(app, "adv_command_editing", False) is True else "locked"
+            self._adv_error.configure(text=f"Could not save. Native ADV editing remains {state}.")
+            self._adv_saving = False
+            self._restore_original_appearance()
+            return
+        app.adv_command_editing = candidate
         self._live_preview_started = False
-        self.close(commit=True)
+        try:
+            if getattr(app, "adv_inspector", None):
+                app.adv_inspector.cancel_edit()
+                app._update_char_overflow_indicator()
+            if hasattr(app, "show_toast"):
+                app.show_toast("Appearance and ADV settings saved.")
+        finally:
+            self.close(commit=True)
 
     def open_fonts_folder(self) -> None:
         app = self.app

@@ -493,6 +493,64 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
             self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
         self.assertEqual(len(doc.boxes), 3)
 
+    def test_08_v154_adv_edit_blocked_by_continuation_and_registry_reopen(self) -> None:
+        """V154-STEP2: PA-04 continuation ownership stays fail-closed for ADV edits.
+
+        A continuation print inside the assessed consumer range must block the
+        edit, and the block must survive a registry save -> serialize -> reopen
+        -> restore_tags round-trip with identical assessment results.
+        """
+        from core import adv_edits
+
+        doc = StoryDocument([
+            Record(cmd_id=36, cmd_name="situation", args=["50"]),
+            Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+            Record(cmd_id=36, cmd_name="situation", args=["23"]),
+            Record(cmd_id=6, cmd_name="print", args=["C", "three"]),
+        ])
+        facts = dict(clean=True, trusted=True, bundle=False, locked=frozenset(), policy=frozenset())
+
+        # Baseline: no continuation -> assessed (unverified only because the
+        # synthetic policy is empty, never a hard block).
+        base = adv_edits.assess_existing_adv_edit(doc, 0, 36, **facts)
+        self.assertEqual(base.code, "unverified")
+        self.assertIsNotNone(base.target)
+
+        # Insert a continuation box inside the first size range.
+        idx = insert_continuation_box(doc, 1)
+        self.assertTrue(is_artificial_box(doc, idx))
+        blocked = adv_edits.assess_existing_adv_edit(doc, 0, 36, **facts)
+        self.assertNotEqual(blocked.code, "ok")
+        self.assertTrue(blocked.reason)
+
+        # Registry round-trip: tags/links are persisted by uid and restored on
+        # a reopened document; the assessment must block identically.
+        with tempfile.TemporaryDirectory() as td:
+            registry = Path(td) / "registry.json"
+            save_artificial_box_registry_entry(registry, "sha", doc, source_path="fixture.v2.txt")
+            payload = json.loads(registry.read_text(encoding="utf-8"))
+            self.assertTrue(payload)
+
+            reopened = StoryDocument.from_binary(doc.to_binary())
+            self.assertEqual(restore_artificial_box_tags(registry, "sha", reopened), 1)
+            again = adv_edits.assess_existing_adv_edit(reopened, 0, 36, **facts)
+            self.assertEqual(again.code, blocked.code)
+            self.assertEqual(again.reason, blocked.reason)
+
+            # Tampered registry restores nothing and the doc stays blocked by
+            # its live (unrestored) descriptors or fails safe either way.
+            tampered = StoryDocument.from_binary(doc.to_binary())
+            registry.write_text("{bad json", encoding="utf-8")
+            self.assertEqual(restore_artificial_box_tags(registry, "sha", tampered), 0)
+            result = adv_edits.assess_existing_adv_edit(tampered, 0, 36, **facts)
+            self.assertNotEqual(result.code, "ok")
+
+        # command_only classification is unaffected by continuation metadata:
+        # identical snapshots classify False, a real 36/85 token diff True.
+        before = adv_edits.snapshot(doc)
+        self.assertFalse(adv_edits.command_only(before, before))
+
     def test_07_wcag_palette_imports_version_ci_governance_and_legacy_assets(self) -> None:
         # 1. WCAG >= 4.5 contrast in both Light and canonical Dark ("Misora Classic (Dark)") presets
         for preset_name in ("Misora Purple & White", "Misora Classic (Dark)"):

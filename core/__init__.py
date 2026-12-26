@@ -85,6 +85,7 @@ from .xuat_cleanup import (
 from .font_manager import (
     FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
 )
+from . import adv_edits
 from .adv_commands import (
     OFFICIAL_COMMAND_NAMES, TEXT_SIZE, WINDOW_VISIBLE,
     CHANGE_WINDOW, TEXT_COLOR, CHOICE_TEXT_COLOR,
