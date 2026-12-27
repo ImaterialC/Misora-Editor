@@ -50,6 +50,21 @@ def read(path):
     return decode(path.read_bytes())
 
 
+# Kept local because workers are also deployed as a single standalone file.
+def fsync_directory_best_effort(directory: Path) -> None:
+    """Persist directory entry changes on filesystems supporting directory fsync."""
+    if os.name != "posix" or not hasattr(os, "O_DIRECTORY"):
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 def save(path, obj):
     data = encode(obj)
     if len(data) > LIMIT:
@@ -62,6 +77,7 @@ def save(path, obj):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp, path)
+        fsync_directory_best_effort(path.parent)
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
@@ -115,7 +131,7 @@ def check_ruby(text):
 # XUnity forbids '=' even in markup. Quote it only inside recognized tags for
 # Assignment, then compare the literal tag sequence again after restoration.
 _EQUALS = "\ue000"
-ATTR_TAG = re.compile(r"\[(?:size|url|rub:)[^\]\r\n]*\]|<(?:size|color|rub)\b[^<>\r\n]*>", re.IGNORECASE)
+ATTR_TAG = re.compile(r"\[(?:size|color|url|rub:)[^\]\r\n]*\]|<(?:size|color|rub)\b[^<>\r\n]*>", re.IGNORECASE)
 LEAK = re.compile(r"\[\[g_|(?<![a-z0-9_])g_[a-z]+_\d{4,}", re.IGNORECASE)
 SPOKEN = {"dialogue", "narration", "lipsync", "movie"}
 

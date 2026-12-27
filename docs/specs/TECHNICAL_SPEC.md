@@ -176,6 +176,14 @@ existing v4 packet and local replay workflow. Runs retain their family for subse
 commands. Outputs use the full manifest filename under `RedirectedResources/Auto/Misora/`.
 Word wrapping applies to ADV only.
 
+### Kyouka-backed Story sync (`v1.5.6`)
+
+`core.story_kyouka` is the subprocess boundary for Kyouka v1.0.148 or later. It accepts only the Story manifests `storydata2_assetmanifest` and `lipsyncothers2_assetmanifest`, validates strict UTF-8 JSON (including duplicate keys and non-finite or invalid Unicode values), the report schema and application version, and an explicitly pinned TruthVersion. Bundle paths are validated as safe relative paths with reparse-point checks.
+
+`sync` inventories once, groups exact literal bundle names into bounded `--bundle-list` calls, and requires Kyouka raw-download mode (`--no-convert`, content profile `all`, and raw-file retention). Each result must match the inventory's manifest, path, size and MD5, and must not report failed integrity checks. `--check-only` performs inventory and comparison without writing; master-database updates require the separate `--update-master-db` option. `kyouka_timeout_seconds` is bounded to 10–3600.
+
+After a mutating sync, `.local/kyouka_inventory.json` records the canonical CDN root, TruthVersion, manifests and per-family bundle metadata. It is accepted only for that same CDN root and its relative bundle paths are revalidated; this supports local discovery without on-disk manifests. When a manifest-free CDN advances to a new TruthVersion, the first-discovery baseline is preserved before the inventory is replaced. `new --auto-download` requires explicit `--ids` or `--arc` selection when a first download is needed.
+
 ## Track 1 editor ergonomics (`BUG-NEW-01..04`)
 - Active-font `54d` calibration applies consistently across Dialogue ruler, overflow highlight, All Script cards, Dialogue Preview, and Auto Word Wrap.
 - Cross-box Undo/Redo (`core/undo_journal.py`, `MAX_HISTORY = 200` per file) jumps, scrolls, and focuses the affected box, flushes edits before navigation, and syncs Undo/Redo button tooltips.

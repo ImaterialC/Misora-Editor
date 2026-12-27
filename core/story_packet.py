@@ -75,6 +75,8 @@ def fields(doc):
             else:
                 yield [i], 0, box, segment, "narration"
         elif record.cmd_id in META and args:
+            if not args[0].strip() or re.fullmatch(r"[+-]?\d+", args[0].strip()):
+                continue
             yield [i], 0, 0, 0, META[record.cmd_id]
         # Real ADV layouts differ from the legacy AST command labels.
         elif record.cmd_id in (11, 100) and args:
@@ -104,7 +106,7 @@ def _nameplates(entries):
             owners[label].add(eid)
             # A qualified crossover identity also makes the bare name unsafe.
             if category == "character":
-                owners[re.split(r"[（(]", label, 1)[0].strip()].add(eid)
+                owners[re.split(r"[（(]", label, maxsplit=1)[0].strip()].add(eid)
             if allowed and eid in people and not row.get("speaker_hint"):
                 candidates[label] = eid
     return owners, candidates

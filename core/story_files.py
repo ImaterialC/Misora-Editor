@@ -201,6 +201,20 @@ def ensure_safe_directory(directory: Path) -> Path:
     return assert_no_reparse_in_path(target, must_exist=True)
 
 
+def fsync_directory_best_effort(directory: Path) -> None:
+    """Persist directory entry changes on filesystems supporting directory fsync."""
+    if os.name != "posix" or not hasattr(os, "O_DIRECTORY"):
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 def publish_file_atomic(
     staged_path: Path,
     dest_path: Path,
@@ -220,6 +234,7 @@ def publish_file_atomic(
         if os.name == "nt":
             try:
                 os.rename(staged_path, dest_path)
+                fsync_directory_best_effort(dest_path.parent)
                 return
             except FileExistsError as exc:
                 raise StoryValidationError(
@@ -240,6 +255,7 @@ def publish_file_atomic(
                 os.unlink(staged_path)
             except OSError:
                 pass
+            fsync_directory_best_effort(dest_path.parent)
             return
 
     # Opt-in overwrite path with pre-replace stat verification and bounded retry
@@ -284,6 +300,7 @@ def publish_file_atomic(
                             f"Destination '{dest_path}' changed concurrently before atomic replace."
                         )
             os.replace(staged_path, dest_path)
+            fsync_directory_best_effort(dest_path.parent)
             return
         except StoryError:
             raise
