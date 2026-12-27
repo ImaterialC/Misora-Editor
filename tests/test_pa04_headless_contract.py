@@ -558,6 +558,91 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
         before = adv_edits.snapshot(doc)
         self.assertFalse(adv_edits.command_only(before, before))
 
+    def test_09_v155_local_override_with_downstream_continuation_and_registry(self) -> None:
+        """V155-STEP3: Target/next continuations fail closed; downstream shifts (+1/+2)
+        preserve ownership, leading/trailing owned taps, output SHA registry, reopen,
+        tag restore, deletion, and negative tamper controls."""
+        import hashlib
+        from core import adv_edits
+        from core.continuation_box import build_artificial_box_descriptors
+
+        for label, records in (
+            ("plus_two", [
+                Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+                Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+                Record(cmd_id=6, cmd_name="print", args=["C", "three"]),
+            ]),
+            ("plus_one_reset", [
+                Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+                Record(cmd_id=36, cmd_name="situation", args=["23"]),
+                Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+                Record(cmd_id=6, cmd_name="print", args=["C", "three"]),
+            ]),
+        ):
+            with self.subTest(case=label):
+                doc = StoryDocument(records)
+                # Insert continuation after box #2 (index 1 -> artificial at index 2)
+                cont_idx = insert_continuation_box(doc, 1)
+                self.assertTrue(is_artificial_box(doc, cont_idx))
+                facts = dict(clean=True, trusted=True, bundle=False, locked=frozenset())
+
+                # Target continuation and immediately preceding box both refuse
+                self.assertEqual(adv_edits.assess_local_adv_override(doc, cont_idx, 36, **facts).code, "continuation")
+                self.assertEqual(adv_edits.assess_local_adv_override(doc, cont_idx - 1, 36, **facts).code, "continuation")
+
+                # Upstream box #1 (index 0) is allowed and shifts downstream continuation by +1 or +2
+                proposal = adv_edits.plan_local_adv_override(doc, 0, 36, 38, **facts)
+                self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+                specs, updated = adv_edits.prepare_local_override(doc, proposal)
+                shift = len(specs)
+                self.assertEqual(shift, 1 if label == "plus_one_reset" else 2)
+
+                before_desc, _ = build_artificial_box_descriptors(doc, is_bundle=False)
+                doc.records = updated
+                doc._rebuild_boxes()
+                after_desc, _ = build_artificial_box_descriptors(doc, is_bundle=False)
+                self.assertEqual(len(after_desc), 1)
+                self.assertEqual(
+                    after_desc,
+                    [dict(d, record_idx=d["record_idx"] + shift) for d in before_desc],
+                )
+
+                # Actual serialized binary SHA-256 -> registry save -> reopen -> restore -> delete
+                raw_bytes = doc.to_binary()
+                sha = hashlib.sha256(raw_bytes).hexdigest()
+                with tempfile.TemporaryDirectory() as td:
+                    registry = Path(td) / "registry.json"
+                    save_artificial_box_registry_entry(registry, sha, doc, source_path="fixture.unity3d")
+
+                    # Negative control: wrong SHA restores nothing
+                    wrong_doc = StoryDocument.from_binary(raw_bytes)
+                    self.assertEqual(restore_artificial_box_tags(registry, "0" * 64, wrong_doc), 0)
+
+                    # Negative control: descriptor tamper restores nothing
+                    reopened = StoryDocument.from_binary(raw_bytes)
+                    self.assertEqual(restore_artificial_box_tags(registry, sha, reopened), 1)
+                    self.assertTrue(is_artificial_box(reopened, cont_idx))
+                    self.assertEqual(adv_edits.assess_local_adv_override(reopened, cont_idx - 1, 36, **facts).code, "continuation")
+
+                    # Delete restored continuation box cleanly
+                    delete_artificial_box(reopened, cont_idx)
+                    self.assertEqual(len(reopened.boxes), 3)
+                    self.assertEqual(build_artificial_box_descriptors(reopened, is_bundle=False), ([], []))
+
+                    # Tampered descriptor file fails closed
+                    registry.write_text('{"entries": "corrupt"}', encoding="utf-8")
+                    self.assertEqual(restore_artificial_box_tags(registry, sha, StoryDocument.from_binary(raw_bytes)), 0)
+
+        # Unsafe split of leading/trailing owned tap fails proof
+        split_doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+        ])
+        insert_continuation_box(split_doc, 0)
+        # Artificially mark box 0 print as owned by tap at index 1 to trigger split guard
+        split_doc.records[0]._pa04_owner_uid = split_doc.records[1].uid
+        self.assertEqual(adv_edits.assess_local_adv_override(split_doc, 0, 36, bundle=False).code, "continuation")
+
     def test_07_wcag_palette_imports_version_ci_governance_and_legacy_assets(self) -> None:
         # 1. WCAG >= 4.5 contrast in both Light and canonical Dark ("Misora Classic (Dark)") presets
         for preset_name in ("Misora Purple & White", "Misora Classic (Dark)"):

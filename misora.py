@@ -507,6 +507,60 @@ def make_collision_resistant_backup_path(
     return candidate
 
 
+def _commit_adv_change(app, delta, *, label=None, reverse=False):
+    """Commit a checked proposal, or replay an already popped local operation."""
+    path = Path(delta.file_path).resolve()
+    doc = app.current_doc
+    entry = app.open_documents[path]
+    journal = app.undo_journal
+    local = delta.native_adv_override
+    dirty = app.is_dirty, entry.get("dirty")
+    had_dirty = "dirty" in entry
+    if local is not None:
+        records, boxes, breaks = doc.records[:], doc.boxes, doc.break_char
+        removed = doc.removed_records.copy()
+        original_shape = adv_edits._shape(doc)
+    else:
+        _, target, argument = delta.native_adv
+    if label is not None:
+        # Publication may evict an old op and clear redo before a checkpoint fails.
+        with journal._lock:
+            state = journal._get_state(path)
+            history = state.undo_stack[:], state.redo_stack[:], state.revision, journal._last_active_file
+    try:
+        if local is not None:
+            doc.records[:] = adv_edits.local_override_records(doc, local[2], reverse)
+            doc._rebuild_boxes()
+            if not adv_edits.local_result_matches(doc, delta, reverse, original_shape):
+                raise ValueError("Live override differs from the verified projection")
+        else:
+            doc.records[target.row].args[0] = argument
+        app._mark_document_dirty(path)
+        if label is not None:
+            journal.record_native_adv(delta, label)
+        if local is not None or str(path) in app._saved_state_checkpoints:
+            app._evaluate_checkpoints_for_op(UndoOperation(label or "Local ADV", 0, [delta]))
+    except Exception:
+        if local is not None:
+            doc.records[:] = records
+            doc.boxes, doc.break_char = boxes, breaks
+            doc.removed_records.clear()
+            doc.removed_records.update(removed)
+        else:
+            doc.records[target.row].args[0] = target.args[0]
+        app.is_dirty, entry["dirty"] = dirty
+        if not had_dirty:
+            entry.pop("dirty")
+        if label is not None:
+            with journal._lock:
+                state.undo_stack, state.redo_stack, state.revision, journal._last_active_file = history
+        # History replay leaves the failed pop to the caller's normal restoration.
+        raise
+    finally:
+        app._adv_projection = app._clean_metrics = None
+    doc._adv_outstanding = True
+
+
 def _get_box_uid(box: Any) -> Optional[int]:
     """Get runtime UID from a Box, falling back to its primary segment record UID (S06 / BUG-12)."""
     if box is None:
@@ -728,6 +782,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.adv_command_editing = False
         self._adv_baselines = {}
         self._adv_saved_sources = {}
+        self._adv_saved_effective = {}
         self._adv_pending = None
         self._adv_epoch = 0
         self.prefs: Dict[str, Any] = self._load_user_prefs()
@@ -7207,11 +7262,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         baselines.pop(key, None)
         sources = vars(self).setdefault("_adv_saved_sources", {})
         sources.pop(key, None)
+        effective = vars(self).setdefault("_adv_saved_effective", {})
+        effective.pop(key, None)
         if key in self._saved_state_checkpoints and isinstance(doc, StoryDocument):
             try:
-                sources[key] = adv_edits.saved_sources(doc)
-                baselines[key] = adv_edits.snapshot(doc)
+                baselines[key], sources[key], effective[key] = (
+                    adv_edits.snapshot(doc), adv_edits.saved_sources(doc),
+                    adv_edits.saved_box_effective_values(doc))
                 doc._adv_outstanding = False
+            except Exception as exc:
+                self.logger.warning("ADV", f"Saved comparison unavailable: {exc}")
+            try:
                 if doc is vars(self).get("current_doc") and vars(self).get("adv_inspector"):
                     self.adv_inspector.cancel_edit()
                     self._update_char_overflow_indicator()
@@ -7294,6 +7355,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 except Exception as exc:
                     if getattr(self, "logger", None):
                         self.logger.warning("Checkpoint", f"Failed computing live checkpoint for '{key}': {exc}")
+                    if any(getattr(d, "native_adv_override", None) is not None for d in op.deltas):
+                        raise
                     continue
 
                 is_clean = (live_fp == saved_fp)
@@ -9989,7 +10052,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return adv_edits.AdvEditAvailability("locked", "Locked · enable editing in Appearance")
         if not self._current_adv_state() or not self.current_file_path:
             return adv_edits.AdvEditAvailability("mode", "Story dialogue required")
-        return adv_edits.assess_existing_adv_edit(
+        return adv_edits.assess_adv_scopes(
             self.current_doc, self.current_box_idx, command, **self._adv_facts())
 
     def _adv_flush(self):
@@ -10024,16 +10087,26 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 and doc.boxes[i].clean_text == expected == self.txt_dialogue.get("1.0", "end-1c")
                 and (not quick or self.txt_quick_edit.get("1.0", "end-1c") == expected))
 
-    def _adv_propose(self, command, value):
+    def _adv_propose(self, command, value, scope=None):
+        if scope not in (None, "local", "shared", "replace"):
+            return adv_edits.AdvEditAvailability("scope", "Unknown edit scope")
         doc = self.current_doc
         facts = self._adv_facts()
         path = Path(self.current_file_path).resolve()
         token = (vars(self).get("_adv_epoch", 0), str(path), id(self.open_documents.get(path)), id(doc), id(doc.boxes),
                  id(getattr(doc, "_adv_lifetime", None)), facts["locked"], adv_edits.snapshot(doc),
                  tuple(sorted(doc.removed_records)), self._resolve_active_dialogue_font_parts(),
-                 self.dialogue_font_size, self.tk.call("tk", "scaling"))
-        return adv_edits.plan_existing_adv_edit(doc, self.current_box_idx, command,
-                                                value, token=token, **facts)
+                 self.dialogue_font_size, self.tk.call("tk", "scaling"), facts["bundle"])
+        if scope == "local":
+            return adv_edits.plan_local_adv_override(doc, self.current_box_idx, command,
+                                                    value, token=token + ("local",), **facts)
+        proposal = adv_edits.plan_existing_adv_edit(doc, self.current_box_idx, command,
+                                                    value, token=token, **facts)
+        if isinstance(proposal, adv_edits.AdvEditProposal):
+            actual = "shared" if proposal.target.shared else "replace"
+            if scope is not None and scope != actual:
+                return adv_edits.AdvEditAvailability("scope", "Command reach changed")
+        return proposal
 
     def _adv_forecast(self, proposal):
         try:
@@ -10065,48 +10138,36 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._adv_busy = True
         try:
             t = proposal.target
+            local = isinstance(t, adv_edits.LocalAdvTarget)
+            scope = "local" if local else "shared" if t.shared else "replace"
             if (not self._adv_flush() or self._adv_pending is not proposal
-                    or self._adv_propose(t.command, proposal.value) != proposal):
+                    or (t.shared and vars(self).get("_adv_consent") is not proposal)
+                    or self._adv_propose(t.command, proposal.value, scope) != proposal):
                 return False
             doc = self.current_doc
             path = Path(self.current_file_path).resolve()
-            entry = self.open_documents[path]
             locks = set(self._locked_box_uids)
             jp = dict(self._original_jp_by_uid or {})
+            if local:
+                specs, updated = adv_edits.prepare_local_override(doc, proposal)
+                reach = f"box #{t.active + 1}"
+            else:
+                updated = copy.deepcopy(doc.records)
+                updated[t.row].args[0] = proposal.argument
+                reach = f"boxes #{t.first+1}–#{t.last+1}"
             delta = DocumentRecordsDelta(
-                str(path), copy.deepcopy(doc.records), copy.deepcopy(doc.records),
+                str(path), copy.deepcopy(doc.records), updated,
                 set(doc.removed_records), set(doc.removed_records), t.active, t.active,
                 old_locked_uids=locks, new_locked_uids=locks.copy(),
                 old_jp_by_uid=jp, new_jp_by_uid=jp.copy(),
-                native_adv=(doc._adv_lifetime, t, proposal.argument))
-            delta.new_records[t.row].args[0] = proposal.argument
-            label = f"{format_official_command_label(t.command)} boxes #{t.first+1}–#{t.last+1}"
-            old_dirty = self.is_dirty, entry.get("dirty", False)
-            had_dirty = "dirty" in entry
-            journal = self.undo_journal
-            # Checkpoint evaluation can fail after a push trims history and clears redo.
-            with journal._lock:
-                state = journal._get_state(path)
-                history = (state.undo_stack[:], state.redo_stack[:], state.revision, journal._last_active_file)
-            try:
-                doc.records[t.row].args[0] = proposal.argument
-                self._mark_document_dirty(path)
-                journal.record_native_adv(delta, label)
-                if str(path) in self._saved_state_checkpoints:
-                    self._evaluate_checkpoints_for_op(UndoOperation(label, 0, [delta]))
-            except Exception:
-                doc.records[t.row].args[0] = t.args[0]
-                self.is_dirty, entry["dirty"] = old_dirty
-                if not had_dirty:
-                    entry.pop("dirty")
-                with journal._lock:
-                    state.undo_stack, state.redo_stack, state.revision, journal._last_active_file = history
-                raise
-            doc._adv_outstanding = True
+                native_adv=None if local else (doc._adv_lifetime, t, proposal.argument),
+                native_adv_override=(doc._adv_lifetime, t, specs) if local else None)
+            _commit_adv_change(self, delta, label=f"{format_official_command_label(t.command)} {reach}")
             self._refresh_native_adv()
             return True
         except Exception as exc:
             self.logger.warning("ADV", f"Could not commit command: {exc}")
+            self._refresh_native_adv()
             return False
         finally:
             self._adv_busy = False
@@ -13366,7 +13427,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if vars(self).get("_raw_edit_mode"):
             with self.undo_journal._lock:
                 stack = self.undo_journal._get_state(self.current_file_path).undo_stack
-                if stack and any(getattr(d, "native_adv", None) for d in stack[-1].deltas):
+                if stack and any(getattr(d, "is_native_adv", False) for d in stack[-1].deltas):
                     self.lbl_status.config(text="Finish Raw editing before replaying a native command.")
                     return
         if vars(self).get("subtitle_session"):
@@ -13445,8 +13506,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.logger.warning("Edit", msg)
             return
 
-        if len(op.deltas) == 1 and getattr(op.deltas[0], "native_adv", None):
-            self._evaluate_checkpoints_for_op(op)
+        if len(op.deltas) == 1 and getattr(op.deltas[0], "is_native_adv", False):
+            if op.deltas[0].native_adv_override is None:
+                self._evaluate_checkpoints_for_op(op)
             self._refresh_native_adv()
             dest_suffix = ""
         else:
@@ -13468,7 +13530,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if vars(self).get("_raw_edit_mode"):
             with self.undo_journal._lock:
                 stack = self.undo_journal._get_state(self.current_file_path).redo_stack
-                if stack and any(getattr(d, "native_adv", None) for d in stack[-1].deltas):
+                if stack and any(getattr(d, "is_native_adv", False) for d in stack[-1].deltas):
                     self.lbl_status.config(text="Finish Raw editing before replaying a native command.")
                     return
         if vars(self).get("subtitle_session"):
@@ -13547,8 +13609,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.logger.warning("Edit", msg)
             return
 
-        if len(op.deltas) == 1 and getattr(op.deltas[0], "native_adv", None):
-            self._evaluate_checkpoints_for_op(op)
+        if len(op.deltas) == 1 and getattr(op.deltas[0], "is_native_adv", False):
+            if op.deltas[0].native_adv_override is None:
+                self._evaluate_checkpoints_for_op(op)
             self._refresh_native_adv()
             dest_suffix = ""
         else:
@@ -13789,11 +13852,23 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _apply_delta(self, delta: Any, reverse: bool = False, refresh_ui: bool = True) -> bool:
         """Apply a recorded delta forwards or backwards, preserving cursor position."""
-        if isinstance(delta, DocumentRecordsDelta) and delta.native_adv:
+        if isinstance(delta, DocumentRecordsDelta) and delta.is_native_adv:
             if (not self.current_file_path or Path(self.current_file_path).resolve() != Path(delta.file_path).resolve()
-                    or self.undo_journal._batch_depth):
+                    or self.undo_journal._batch_depth or not adv_edits.valid_native_payload(delta)):
                 return False
             doc = self.current_doc
+            if delta.native_adv_override is not None:
+                path = Path(delta.file_path).resolve()
+                entry = self.open_documents.get(path)
+                if (not entry or entry.get("doc") is not doc or entry.get("stale_disk_diverged")
+                        or vars(self).get("_raw_edit_mode") or getattr(doc, "_adv_raw_replaced", False)
+                        or self.undo_journal._get_key(path) != self.undo_journal._active_file
+                        or not adv_edits.replay_local_override_matches(doc, delta, reverse)):
+                    return False
+                _commit_adv_change(self, delta, reverse=reverse)
+                if refresh_ui:
+                    self._refresh_native_adv()
+                return True
             lifetime, target, argument = delta.native_adv
             if (getattr(doc, "_adv_lifetime", None) is not lifetime
                     or getattr(self, "_raw_edit_mode", False)):
@@ -14690,6 +14765,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._saved_state_checkpoints.pop(str(doc_key), None)
         vars(self).get("_adv_baselines", {}).pop(str(Path(file_path).resolve()), None)
         vars(self).get("_adv_saved_sources", {}).pop(str(Path(file_path).resolve()), None)
+        vars(self).get("_adv_saved_effective", {}).pop(str(Path(file_path).resolve()), None)
 
         if is_active:
             if self.current_unity_env is not None and (self.current_unity_env is closed_env or not self.open_documents):
@@ -14762,6 +14838,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self._saved_state_checkpoints.pop(str(p), None)
                 vars(self).get("_adv_baselines", {}).pop(str(Path(p).resolve()), None)
                 vars(self).get("_adv_saved_sources", {}).pop(str(Path(p).resolve()), None)
+                vars(self).get("_adv_saved_effective", {}).pop(str(Path(p).resolve()), None)
         if hasattr(self, "_prune_document_caches") and (self.current_file_path or self.current_doc):
             self._prune_document_caches(
                 self.current_file_path,

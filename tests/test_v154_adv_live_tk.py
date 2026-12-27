@@ -135,14 +135,21 @@ class TestV154AdvLiveTk(unittest.TestCase):
         self._pump(app)
         app.adv_command_editing = True
 
-        # Shared range -> inline editor with consent checkbox.
+        # Shared range -> defaults to Local ("This box only"); selecting shared_radio shows consent.
         self.assertEqual(inspector.open(TEXT_SIZE), "break")
         self._pump(app)
         self.assertEqual(inspector.editing, TEXT_SIZE)
+        self.assertTrue(inspector.scopes.winfo_ismapped())
+        self.assertEqual(inspector.scope.get(), "local")
+        self.assertFalse(inspector.confirm.winfo_ismapped())
+        inspector.shared_radio.invoke()
+        self._pump(app)
+        self.assertEqual(inspector.scope.get(), "shared")
         self.assertEqual(str(inspector.picker.cget("state")), "normal")
         self.assertTrue(inspector.confirm.winfo_ismapped())
-        # Current value preselected; no proposal yet -> Apply disabled.
+        # Current value preselected and excluded from dropdown choices; no proposal yet -> Apply disabled.
         self.assertEqual(inspector._selection.get(), "50")
+        self.assertNotIn("50", tuple(inspector.picker.cget("values")))
         self.assertEqual(str(inspector.apply_button.cget("state")), "disabled")
 
         picker = inspector.picker
@@ -223,8 +230,11 @@ class TestV154AdvLiveTk(unittest.TestCase):
         self.assertIsNone(app._adv_pending)
         self.assertIsNone(app._adv_consent)
 
-        # Re-open, consent, apply: shared range commits one native delta.
+        # Re-open, select Shared, consent, apply: shared range commits one native delta.
         self.assertEqual(inspector.open(TEXT_SIZE), "break")
+        self._pump(app)
+        inspector.shared_radio.invoke()
+        self._pump(app)
         picker.set("100")
         self._pump(app)
         inspector.confirmed.set(True)
@@ -254,7 +264,7 @@ class TestV154AdvLiveTk(unittest.TestCase):
         self.assertEqual(inspector.editing, CHANGE_WINDOW)
         self.assertEqual(str(inspector.picker.cget("state")), "readonly")
         self.assertEqual(tuple(inspector.picker.cget("values")),
-                         ("Normal", "Feeling", "Emphasis"))
+                         ("Normal", "Emphasis"))
         self.assertEqual(inspector._selection.get(), "Feeling")
         # Readonly picker still drives proposals through the selection var.
         inspector._selection.set("Emphasis")
@@ -332,8 +342,11 @@ class TestV154AdvLiveTk(unittest.TestCase):
         self._pump(app)
         self.assertTrue(inspector.originals)
 
-        # Apply a command edit; the field marker shows the unsaved change.
+        # Apply a command edit on Shared; the field marker shows the unsaved change.
         inspector.open(TEXT_SIZE)
+        self._pump(app)
+        inspector.shared_radio.invoke()
+        self._pump(app)
         inspector._selection.set("32")
         self._pump(app)
         inspector.confirmed.set(True)
@@ -419,6 +432,174 @@ class TestV154AdvLiveTk(unittest.TestCase):
         self.assertIs(app.adv_command_editing, True)
         self.assertTrue(modal._adv_error.cget("text"))
         modal.close()
+
+    def test_07_local_default_locked_sibling_dedicated_and_neighbor_badge_lifecycle(self) -> None:
+        app = self._make_app()
+        path = self._open_shared_story(app)
+        app.adv_command_editing = True
+        inspector = app.adv_inspector
+
+        # 1. Shared range defaults to Local; scope switch resets consent.
+        inspector.open(TEXT_SIZE)
+        self._pump(app)
+        self.assertEqual(inspector.scope.get(), "local")
+        inspector.shared_radio.invoke()
+        self._pump(app)
+        inspector._selection.set("38")
+        self._pump(app)
+        inspector.confirmed.set(True)
+        inspector._confirm()
+        self.assertTrue(inspector.confirmed.get())
+        inspector.local_radio.invoke()
+        self._pump(app)
+        self.assertFalse(inspector.confirmed.get())
+        self.assertIsNone(app._adv_consent)
+        self.assertEqual(str(inspector.apply_button.cget("state")), "normal")
+
+        # Keyboard <Return> on shared_radio / local_radio switches scope
+        inspector.shared_radio.focus_set()
+        inspector.shared_radio.event_generate("<Return>")
+        self._pump(app)
+        self.assertEqual(inspector.scope.get(), "shared")
+        inspector.local_radio.focus_set()
+        inspector.local_radio.event_generate("<Return>")
+        self._pump(app)
+        self.assertEqual(inspector.scope.get(), "local")
+
+        # Apply Local override on box #1 (38) -> box #1 has Unsaved star, box #2 does NOT
+        inspector.apply_button.invoke()
+        self._pump(app)
+        self.assertIn("Unsaved", inspector.fields[TEXT_SIZE].cget("text"))
+        app.current_box_idx = 1
+        app._update_views()
+        self._pump(app)
+        self.assertNotIn("Unsaved", inspector.fields[TEXT_SIZE].cget("text"))
+        self.assertNotIn("*", inspector.fields[TEXT_SIZE].cget("text"))
+
+        # Save clears box #1 Unsaved; Undo after Save marks box #1 again; Redo clears it
+        app.current_box_idx = 0
+        app._update_views()
+        self._pump(app)
+        with patch.object(app, "_guard_save_story_xu003", return_value=True):
+            self.assertTrue(app.on_save())
+        self._pump(app)
+        self.assertNotIn("Unsaved", inspector.fields[TEXT_SIZE].cget("text"))
+        app.on_undo()
+        self._pump(app)
+        self.assertIn("Unsaved", inspector.fields[TEXT_SIZE].cget("text"))
+        app.on_redo()
+        self._pump(app)
+        self.assertNotIn("Unsaved", inspector.fields[TEXT_SIZE].cget("text"))
+
+        # 2. Locked sibling (#2) blocks Shared alone while Local on #1 stays enabled
+        app2 = self._make_app()
+        self._open_shared_story(app2)
+        app2.adv_command_editing = True
+        app2._locked_box_uids = {app2.current_doc.boxes[1].uid}
+        app2._locked_boxes = {1}
+        insp2 = app2.adv_inspector
+        insp2.open(TEXT_SIZE)
+        self._pump(app2)
+        self.assertEqual(insp2.scope.get(), "local")
+        self.assertEqual(str(insp2.local_radio.cget("state")), "normal")
+        self.assertEqual(str(insp2.shared_radio.cget("state")), "disabled")
+        self.assertTrue(insp2.scope_reason.winfo_ismapped())
+        self.assertIn("locked", insp2.scope_reason.cget("text").lower())
+        insp2.cancel_edit()
+
+        # 3. Clean Default story (no setters) -> Local only, no radios
+        default_path = _write_v2(self.tmp_dir / "default.v2.txt", [
+            Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+        ])
+        self.assertTrue(app2.open_file(default_path))
+        app2.is_box0_active = False
+        app2.current_box_idx = 0
+        app2._update_views()
+        self._pump(app2)
+        insp2.open(TEXT_SIZE)
+        self._pump(app2)
+        self.assertFalse(insp2.scopes.winfo_ismapped())
+        self.assertIn("restore default 23", insp2.summary.cget("text"))
+        insp2.cancel_edit()
+
+        # 4. Dedicated setter -> Step 2 in-place only, no radios
+        ded_path = _write_v2(self.tmp_dir / "dedicated.v2.txt", [
+            Record(cmd_id=36, cmd_name="situation", args=["50"]),
+            Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+            Record(cmd_id=36, cmd_name="situation", args=["23"]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+        ])
+        self.assertTrue(app2.open_file(ded_path))
+        app2.is_box0_active = False
+        app2.current_box_idx = 0
+        app2._update_views()
+        self._pump(app2)
+        insp2.open(TEXT_SIZE)
+        self._pump(app2)
+        self.assertFalse(insp2.scopes.winfo_ismapped())
+        self.assertIn("Apply to box #1", insp2.apply_button.cget("text"))
+        insp2.cancel_edit()
+
+    def test_08_narrow_dual_view_125_768p_dark_light_spacer_clipping_and_contrast(self) -> None:
+        import tkinter.ttk as _ttk
+
+        for theme_name in ("Misora Classic (Dark)", "Misora Purple & White"):
+            with self.subTest(theme=theme_name):
+                app = self._make_app("1366x768+0+0")
+                app.tk.call("tk", "scaling", 1.25)
+                app.theme = dict(THEME_PRESETS[theme_name])
+                app._apply_styles()
+                self._open_shared_story(app)
+                app.adv_command_editing = True
+                inspector = app.adv_inspector
+                inspector.open(TEXT_SIZE)
+                self._pump(app)
+                # Let after_idle spacer alignment settle
+                app.after(50, lambda: None)
+                self._pump(app)
+
+                dpi = float(app.winfo_fpixels("1i"))
+                scaling = float(app.tk.call("tk", "scaling"))
+                insp_w = inspector.winfo_width()
+                insp_h = inspector.winfo_height()
+                self.assertGreater(insp_w, 0)
+                self.assertGreater(insp_h, 0)
+
+                # Unclipped controls inside inspector
+                for w in (inspector.local_radio, inspector.shared_radio,
+                          inspector.picker, inspector.apply_button, inspector.cancel_button):
+                    if w.winfo_ismapped():
+                        self.assertLessEqual(
+                            w.winfo_x() + w.winfo_width(),
+                            w.master.winfo_width() + 2,
+                            f"Clipped {w} in {theme_name} (dpi={dpi:.1f}, scaling={scaling})",
+                        )
+
+                # Dual View spacer measured after idle
+                spacer = getattr(app, "dual_view_spacer", None) or getattr(
+                    getattr(app, "dual_view", None), "spacer", None)
+                if spacer is not None and spacer.winfo_ismapped():
+                    self.assertGreaterEqual(spacer.winfo_height(), 0)
+
+                # Enabled text contrast >= 4.5:1
+                st = _ttk.Style(app)
+                for style_name in ("Panel.TLabel", "Panel.TRadiobutton", "Panel.TCheckbutton"):
+                    fg = st.lookup(style_name, "foreground")
+                    bg = st.lookup(style_name, "background")
+                    if fg and bg:
+                        ratio = wcag_contrast_ratio(fg, bg)
+                        self.assertGreaterEqual(
+                            ratio, 4.5,
+                            f"{theme_name} {style_name}: {fg} on {bg} = {ratio:.2f}",
+                        )
+                print(
+                    f"[LIVE_TK] theme={theme_name!r} dpi={dpi:.1f} scaling={scaling:.2f} "
+                    f"win={app.winfo_width()}x{app.winfo_height()} inspector={insp_w}x{insp_h}"
+                )
+                inspector.cancel_edit()
+                app.destroy()
+                self.app = None
 
 
 if __name__ == "__main__":

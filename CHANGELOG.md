@@ -9,14 +9,21 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 ## [Unreleased]
 
-### Added (v1.5.4 Step 2 candidate — not released)
+- Queued roadmap target: `v1.5.5+` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
+
+## [1.5.5] — 2026-12-27 (CAT ADV Local 1-Box Overrides, Step 3)
+
+### Added
+- **Local 1-box ADV command overrides (`core/adv_edits.py`):** `LocalAdvTarget`, `assess_local_adv_override`, `plan_local_adv_override`, `assess_adv_scopes`, `prepare_local_override`, `saved_box_effective_values`, `valid_native_payload`, `replay_local_override_matches`, `local_override_records`, and `local_result_matches`. Proves lead/restore insertion gaps (`41(true)` / `10 TOUCH` / clean EOF / valid same-ID reset), shifted PA-04 `_ownership`, and exact `_shape` + per-segment semantics on a detached document.
+- **Atomic Undo/Redo & save classification (`core/undo_journal.py`, `misora.py`):** `DocumentRecordsDelta.native_adv_override` + `is_native_adv`; generalized `command_only` handles +1/+2 insertions and Undo removals without spurious XUAT sync; `_adv_saved_effective` tracks per-box effective values across open, save, inject, Undo, and Redo.
+- **Inspector scope UI (`ui/adv_inspector.py`):** `This box only (#N)` (default) vs `Shared (#first–#last)` radios on shared sources, disabled-scope reasons, excluded current values in picker choices, consent reset on scope/value change, and neighbor badges free of false `Unsaved` stars.
+- **`DEC-08` Step 3 amendment:** narrows Step 2's insertion prohibition solely to the proved local 1-box override splice; reopened saved pairs are never inferred or deleted.
+
+## [1.5.4] — 2026-12-27 (CAT ADV Command Editing, Step 2)
+
+### Added
 - **Gated native ADV command editing:** `core/adv_edits.py` pure planner (`assess_existing_adv_edit` / `plan_existing_adv_edit` / `snapshot` / `command_only` / `replay_matches`), `DocumentRecordsDelta.native_adv` + `record_native_adv` in `core/undo_journal.py`, host bindings in `misora.py` (default-off `adv_command_editing` preference, per-path saved argument baselines, shared-range consent, command-only XUAT fallback suppression, journal-before-checkpoint rollback), free-form Size entry (4–100) and Window picker in `ui/adv_inspector.py`, and the `Allow editing Size and Window in story dialogue` checkbox in `ui/dialogs/options_modal.py`.
 - **`DEC-08` Step 2 addition (domain amended 2026-12-27):** explicit persisted opt-in may replace argument zero on one existing qualified single-argument `36`/`85` source in clean story Dialogue view after a clean structural assessment — Size accepts the whole 4–100 range, Window accepts 1–3; the `QUALIFIED_TRANSITIONS` client-evidence gate is removed and live-game verification is out of scope for this step.
-
-### Status
-- Static JP fixture trace (`9000003`, `2102099`, `4015001`) is recorded in `ImaterialC/A` → `Misora/Reports/2026-12-27_V154_CAT_ADV_Step2_Fixture_Trace_Evidence.md`. Live game-client checks are OUT OF SCOPE for this step.
-
-- Queued roadmap target: `v1.5.5+` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
 
 ## [1.5.3] — 2026-12-27 (CAT ADV Inspector + Calibrated Dialogue Ruler, Step 1)
 
