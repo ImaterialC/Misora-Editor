@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tempfile
 import traceback
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -20,8 +21,15 @@ def console_requested(argv: Optional[Iterable[str]] = None) -> bool:
 
 
 def _open_crash_stream(path: Path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    return open(path, "a", encoding="utf-8", errors="backslashreplace", buffering=1)
+    def open_log(target: Path):
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return open(target, "a", encoding="utf-8", errors="backslashreplace", buffering=1)
+
+    try:
+        return open_log(path)
+    except OSError:
+        base = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir())
+        return open_log(base / "Misora" / "misora_boot_crash.log")
 
 
 class _LazyCrashStream:
@@ -46,6 +54,7 @@ class _LazyCrashStream:
         if self._stream is None:
             try:
                 self._stream = _open_crash_stream(self._path)
+                self._path = Path(self._stream.name)
             except Exception:
                 return None
         return self._stream
@@ -127,7 +136,18 @@ def install_boot_guard(script_dir: Optional[Path] = None,
     """Guard pythonw streams and install a pre-Tk crash hook; return --console flag."""
     root = Path(script_dir or Path(__file__).resolve().parents[1])
     crash_path = root / "misora_boot_crash.log"
-    guard_null_streams(crash_path)
+    _, stream = guard_null_streams(crash_path)
+    try:
+        import faulthandler
+
+        # pythonw needs a live descriptor before the first native Tk call.
+        # sys.stderr retains the stream for the lifetime of the guard.
+        if isinstance(stream, _LazyCrashStream):
+            stream = stream._open()
+        if stream is not None:
+            faulthandler.enable(file=stream)
+    except Exception:
+        pass
     previous_hook = sys.excepthook
 
     def _early_hook(exc_type: Any, exc_value: Any, exc_tb: Any) -> None:

@@ -8,7 +8,7 @@ Single source of truth for all NGUI rich-text patterns and placeholders (AGENTS.
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Tuple
+from typing import Dict, List, Mapping, Tuple
 
 
 # -----------------------------------------------------------------------------
@@ -160,8 +160,43 @@ class TagMasker:
         masked = cls.TOKEN_REGEX.sub(repl, text)
         return masked, tag_map
 
+    _PAIRED_TAG = re.compile(
+        r"\[(/?)(b|i|u|s|sub|sup|color|size|url|rub|c)(?:[=:][^\]]*)?\]|<(/?)(size)(?:=[^>]*)?>",
+        re.IGNORECASE,
+    )
+
     @classmethod
-    def unmask(cls, text: str, tag_map: Dict[str, str]) -> str:
+    def _validate_pairs(cls, order: List[str], tag_map: Mapping[str, str]) -> None:
+        # Only bind pairs present in the source. A segment can start or end
+        # inside a style, and complete ruby tokens are already indivisible.
+        openings: Dict[str, List[str]] = {}
+        pairs: Dict[str, str] = {}
+        for key, token in tag_map.items():
+            match = cls._PAIRED_TAG.fullmatch(token)
+            if match:
+                name = (match[2] or match[4]).lower()
+                closing = bool(match[1] or match[3])
+            elif token in ("[-]", "[/]") or COLOR_HEX_RE.fullmatch(token) or GRADIENT_RE.fullmatch(token):
+                name = "hex"
+                closing = token in ("[-]", "[/]")
+            else:
+                continue
+            stack = openings.setdefault(name, [])
+            if not closing:
+                stack.append(key)
+            elif stack:
+                pairs[key] = stack.pop()
+
+        paired_openers = set(pairs.values())
+        active: List[str] = []
+        for key in order:
+            if key in paired_openers:
+                active.append(key)
+            elif key in pairs and (not active or active.pop() != pairs[key]):
+                raise RuntimeError("unbalanced protected tag markers")
+
+    @classmethod
+    def unmask(cls, text: str, tag_map: Mapping[str, str], *, strict: bool = False) -> str:
         """
         Restore original tags from placeholder tokens in a single pass, resilient to
         MT engine spacing variations (e.g., '__ M _ 0 __' or '__m_0__').
@@ -170,4 +205,24 @@ class TagMasker:
             return text
         keys_alt = "|".join(re.escape(k) for k in sorted(tag_map.keys(), key=len, reverse=True))
         pattern = re.compile(r"__\s*[Mm]_\s*(" + keys_alt + r")\s*__")
-        return pattern.sub(lambda m: tag_map[m.group(1)], text)
+        if not strict:
+            return pattern.sub(lambda m: tag_map[m.group(1)], text)
+
+        order: List[str] = []
+        seen: set[str] = set()
+
+        # Look ahead so a shared "__" cannot hide a second marker.
+        for match in cls._EXISTING_MARKER_ID_RE.finditer(text):
+            key = match[1]
+            if key not in tag_map:
+                continue
+            if key in seen:
+                raise RuntimeError("duplicated protected tag marker")
+            seen.add(key)
+            order.append(key)
+
+        restored, count = pattern.subn(lambda m: tag_map[m[1]], text)
+        if len(seen) != len(tag_map) or count != len(tag_map):
+            raise RuntimeError("missing protected tag marker")
+        cls._validate_pairs(order, tag_map)
+        return restored

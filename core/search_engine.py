@@ -35,11 +35,12 @@ from .story_ast import (
 )
 
 _TOKEN_RE = re.compile(
-    r"\{(?:player_?name|0)\}|\\n|\r\n|[\r\n\v\f\x85\u2028\u2029]|.[\u0300-\u036f\u3099\u309a\uff9e\uff9f]*",
+    r"\{(?:player_?name|0)\}|\\n|\r\n|[\r\n\v\f\x85\u2028\u2029]|.",
     re.IGNORECASE | re.DOTALL,
 )
 
 MAX_REGEX_PATTERN_LEN = 512
+MAX_REGEX_LINE_LEN = 65536
 MAX_REGEX_GROUP_DEPTH = 16
 MAX_FINITE_REPEAT = 1000
 
@@ -429,6 +430,11 @@ def _check_raw_folded_alternations(pattern: str, flags: int, root_ic: bool) -> N
             top = frames.pop()
             if top["has_pipe"]:
                 top["branches"].append((top["branch_start"], i))
+            # Unanchored search retries the entire run at every offset on
+            # suffix failure, even for disjoint branches such as (a|b)*abb.
+            if (top["has_pipe"] and not pattern.startswith(("^", r"\A"))
+                    and re.match(r"(?:[*+]|\{\d*,\})\??\w(?![?*{])", pattern[i + 1:])):
+                raise re.error("Unsafe regex pattern: unbounded alternation with a required suffix.")
             top["quantified"] = _quantifier_is_repeated(pattern, i + 1)
             i += 1
             continue
@@ -609,16 +615,23 @@ class ProjectSearchEngine:
         raw_chars: List[str] = []
         raw_spans: List[Tuple[int, int]] = []
 
-        for m in _TOKEN_RE.finditer(text):
+        e_idx = 0
+        while e_idx < len(text):
+            m = _TOKEN_RE.match(text, e_idx)
             tok = m.group(0)
-            s_idx, e_idx = m.start(), m.end()
+            s_idx, e_idx = m.span()
 
             if PLAYER_PLACEHOLDER_RE.fullmatch(tok):
                 expanded = "{playername}"
             elif tok == "\\n" or BREAK_RE.fullmatch(tok):
                 continue
             else:
-                expanded = tok
+                while e_idx < len(text):
+                    ch = text[e_idx]
+                    if ch not in "\uff9e\uff9f" and not unicodedata.category(ch).startswith("M"):
+                        break
+                    e_idx += 1
+                expanded = text[s_idx:e_idx]
 
             norm_tok = unicodedata.normalize("NFKC", expanded).translate(DASH_MAP)
             if not match_case:
@@ -721,6 +734,8 @@ class ProjectSearchEngine:
                 raise ValueError(f"Invalid regex '{q}': {e}")
 
             def regex_matcher(text: str):
+                if len(text) > MAX_REGEX_LINE_LEN:
+                    return []
                 matches = []
                 for m in rx.finditer(text):
                     if m.end() > m.start():

@@ -30,6 +30,7 @@ from core.mtl_plugins import canonical_atlas_identity, scrub_secrets
 
 PROTOCOL_VERSION = 1
 MAX_REQUEST_BYTES = 65536
+PIPE_BUFFER_SIZE = 65536
 MAX_RESPONSE_BYTES = 131072
 MAX_STDERR_BYTES = 16384
 DEFAULT_IDLE_TIMEOUT_SEC = 300.0
@@ -345,6 +346,7 @@ class _WorkerHandle:
         self._stderr_lock = threading.Lock()
         self._stderr_chunks: Deque[str] = deque()
         self._stderr_bytes: int = 0
+        self._close_lock = threading.Lock()
         self._closed = False
         self._stdout_thread = threading.Thread(
             target=self._read_stdout_loop,
@@ -374,6 +376,11 @@ class _WorkerHandle:
                 self.frame_queue.put(("frame", line))
         except Exception as exc:
             self.frame_queue.put(("io_error", str(exc)))
+        finally:
+            try:
+                self.stdout_file.close()
+            except Exception:
+                pass
 
     def _read_stderr_loop(self) -> None:
         try:
@@ -392,25 +399,29 @@ class _WorkerHandle:
                         self._stderr_bytes -= len(removed.encode("utf-8", errors="replace"))
         except Exception:
             return
+        finally:
+            try:
+                self.stderr_file.close()
+            except Exception:
+                pass
 
     def get_stderr_tail(self) -> str:
         with self._stderr_lock:
             return "".join(self._stderr_chunks).strip()
 
     def terminate(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
         try:
             self._kill_fn()
         except Exception:
             pass
-        for stream in (self.stdin_file, self.stdout_file, self.stderr_file):
-            if stream is not None:
-                try:
-                    stream.close()
-                except Exception:
-                    pass
+        try:
+            self.stdin_file.close()
+        except Exception:
+            pass
 
 
 def _spawn_win32_atlas_worker(
@@ -458,7 +469,7 @@ def _spawn_win32_atlas_worker(
 
     try:
         for r_h, w_h in ((h_in_r, h_in_w), (h_out_r, h_out_w), (h_err_r, h_err_w)):
-            if not k32.CreatePipe(ctypes.byref(r_h), ctypes.byref(w_h), ctypes.byref(sa), 0):
+            if not k32.CreatePipe(ctypes.byref(r_h), ctypes.byref(w_h), ctypes.byref(sa), PIPE_BUFFER_SIZE):
                 raise ctypes.WinError(ctypes.get_last_error())
             owned_raw_handles.extend([r_h, w_h])
 
@@ -593,12 +604,14 @@ def _spawn_win32_atlas_worker(
 
         proc_ref = [h_proc]
         job_ref = [h_job]
+        proc_lock = threading.Lock()
 
         def _kill() -> None:
-            p = proc_ref[0]
-            j = job_ref[0]
-            proc_ref[0] = None
-            job_ref[0] = None
+            with proc_lock:
+                p = proc_ref[0]
+                j = job_ref[0]
+                proc_ref[0] = None
+                job_ref[0] = None
             if p:
                 try:
                     k32.TerminateProcess(p, 1)

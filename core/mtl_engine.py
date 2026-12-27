@@ -8,7 +8,6 @@ and local XUAT dictionary caching using Python standard library only (urllib.req
 from __future__ import annotations
 
 import inspect
-import ipaddress
 import json
 import queue
 import re
@@ -166,16 +165,7 @@ def _validate_llm_endpoint_url(base_url: str, api_key: str) -> str:
     if scheme not in {"http", "https"} or not hostname:
         raise ValueError(invalid_message)
 
-    normalized_host = hostname.lower()
-    is_loopback = (
-        normalized_host == "localhost"
-        or normalized_host.endswith(".localhost")
-    )
-    if not is_loopback:
-        try:
-            is_loopback = ipaddress.ip_address(normalized_host).is_loopback
-        except ValueError:
-            is_loopback = False
+    is_loopback = hostname.lower() in {"localhost", "127.0.0.1", "::1"}
 
     if scheme == "http" and api_key.strip() and not is_loopback:
         raise ValueError(
@@ -398,7 +388,7 @@ class MTLEngine:
 
         # 4. Demask tags
         if cfg.protect_tags and tag_map:
-            translated = TagMasker.unmask(translated, tag_map)
+            translated = TagMasker.unmask(translated, tag_map, strict=True)
 
         return translated
 
