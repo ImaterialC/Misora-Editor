@@ -23,6 +23,9 @@ def filter_log_entries(entries: Iterable[Any], level: str = "All", query: str = 
         if level_key == "WARN":
             if entry_level not in {"WARN", "WARNING"}:
                 continue
+        elif level_key == "ERROR":
+            if entry_level not in {"ERROR", "CRITICAL"}:
+                continue
         elif level_key != "ALL" and entry_level != level_key:
             continue
         line = entry.format_line() if callable(getattr(entry, "format_line", None)) else str(entry)

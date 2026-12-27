@@ -431,7 +431,8 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         app.update()
         self.assertEqual(app.cb_sel_box_fallback.winfo_ismapped(), 1)
 
-        src = (REPO_ROOT / "misora.py").read_text(encoding="utf-8-sig")
+        src_path = REPO_ROOT / "ui" / "kernels" / "adv_host_kernel.py"
+        src = src_path.read_text(encoding="utf-8-sig")
         tree = ast.parse(src)
         hits: list[tuple[int, str]] = []
         method_spans: list[tuple[int, int, str]] = []
@@ -450,6 +451,14 @@ class TestStabW203T08b1NarrowReachability(unittest.TestCase):
         self.assertEqual(len(hits), 4, f"Expected 4 winfo_ismapped calls in _redraw_pixel_rulers, got {hits}")
         self.assertEqual(len({ln for ln, _ in hits}), 3, f"Expected 3 source lines, got {hits}")
         self.assertTrue(all(fn == "_redraw_pixel_rulers" for _, fn in hits), f"Unexpected owner(s): {hits}")
+        host_src = (REPO_ROOT / "misora.py").read_text(encoding="utf-8-sig")
+        host_tree = ast.parse(host_src)
+        app = next(node for node in host_tree.body if isinstance(node, ast.ClassDef) and node.name == "MisoraApp")
+        wrapper = next(node for node in app.body if isinstance(node, ast.FunctionDef) and node.name == "_redraw_pixel_rulers")
+        self.assertIn(
+            "adv_host_kernel._redraw_pixel_rulers(self)",
+            ast.get_source_segment(host_src, wrapper) or "",
+        )
 
     def test_07_w202_sanitize_geometry_snap_half_interop(self) -> None:
         """STAB-W2-02 sanitize_window_geometry preserves snap-half geometries alongside minsize(720, 620)."""

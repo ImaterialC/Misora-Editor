@@ -55,6 +55,10 @@ class TestStabW202T08aGeometryWin64(unittest.TestCase):
         )
         self.assertEqual(
             sanitize_window_geometry("1280x820-600-300", 1920, 1080, work_area=wa_primary),
+            "1280x820+40+0",
+        )
+        self.assertEqual(
+            sanitize_window_geometry("1280x820+-600+-300", 1920, 1080, work_area=wa_primary),
             "1280x820+0+0",
         )
         self.assertEqual(
@@ -149,7 +153,7 @@ class TestStabW202T08aGeometryWin64(unittest.TestCase):
         """All 5 legacy 3-arg test_s9c assertions and bad work_area/callback fallbacks hold."""
         self.assertEqual(sanitize_window_geometry("1280x820+2500+200", 1920, 1080), "1280x820+640+200")
         self.assertEqual(sanitize_window_geometry("1280x820+100+1500", 1920, 1080), "1280x820+100+260")
-        self.assertEqual(sanitize_window_geometry("1280x820-600-300", 1920, 1080), "1280x820+0+0")
+        self.assertEqual(sanitize_window_geometry("1280x820-600-300", 1920, 1080), "1280x820+40+0")
         self.assertEqual(sanitize_window_geometry("3000x2000+0+0", 1920, 1080), "1920x1080+0+0")
         self.assertEqual(sanitize_window_geometry("1280x820+100+100", 1920, 1080), "1280x820+100+100")
 

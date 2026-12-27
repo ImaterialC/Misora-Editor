@@ -93,7 +93,13 @@ def init_process_dpi_awareness() -> None:
 
 
 def _parse_tk_geometry(geom_str: str) -> Optional[Tuple[int, int, int, int]]:
-    """Parse a Tk geometry string WxH+X+Y (including signed +-N and legacy -N offsets) into (w, h, x, y)."""
+    """Keep the signed four-value facade for callers that do not need edge anchoring."""
+    parsed = _parse_tk_geometry_detailed(geom_str)
+    return parsed[:4] if parsed is not None else None
+
+
+def _parse_tk_geometry_detailed(geom_str: str) -> Optional[Tuple[int, int, int, int, bool, bool]]:
+    """Retain bare minus signs (including -0) separately from absolute +-N coordinates."""
     if not isinstance(geom_str, str) or not geom_str.strip():
         return None
     m = re.match(
@@ -108,7 +114,7 @@ def _parse_tk_geometry(geom_str: str) -> Optional[Tuple[int, int, int, int]]:
         return None
     x = int(m.group(3) if m.group(3) is not None else m.group(4))
     y = int(m.group(5) if m.group(5) is not None else m.group(6))
-    return (w, h, x, y)
+    return w, h, x, y, m.group(4) is not None, m.group(6) is not None
 
 
 def _resolve_persistable_window_geometry(app_obj: Any) -> str:
@@ -153,10 +159,10 @@ def sanitize_window_geometry(
     work_area_fn: Optional[Callable[[int, int], Tuple[int, int, int, int]]] = None,
 ) -> str:
     """Validate and clamp a Tk geometry string strictly inside monitor work-area bounds (S9c / MAP-042)."""
-    parsed = _parse_tk_geometry(geom_str)
+    parsed = _parse_tk_geometry_detailed(geom_str)
     if parsed is None:
         return ""
-    w, h, x, y = parsed
+    w, h, x, y, from_right, from_bottom = parsed
 
     resolved_wa: Optional[Tuple[int, int, int, int]] = None
     if work_area is not None:
@@ -170,7 +176,10 @@ def sanitize_window_geometry(
 
     if resolved_wa is None and work_area_fn is not None:
         try:
-            cand = work_area_fn(x + w // 2, y + h // 2)
+            # Estimate the center from the screen edges until the work area is known.
+            probe_x = int(screen_w) - w + x if from_right else x
+            probe_y = int(screen_h) - h + y if from_bottom else y
+            cand = work_area_fn(probe_x + w // 2, probe_y + h // 2)
             if cand is not None and len(cand) == 4:
                 wl, wt, wr, wb = (int(v) for v in cand)
                 if wr > wl and wb > wt:
@@ -184,6 +193,11 @@ def sanitize_window_geometry(
     wa_left, wa_top, wa_right, wa_bottom = resolved_wa
     wa_w = wa_right - wa_left
     wa_h = wa_bottom - wa_top
+
+    if from_right:
+        x = wa_right - w + x
+    if from_bottom:
+        y = wa_bottom - h + y
 
     # Clamp dimensions first (safe even if work area is smaller than 400x300)
     if wa_w > 0:

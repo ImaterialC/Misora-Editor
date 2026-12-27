@@ -214,7 +214,7 @@ def validate_quick_launch_url(url: str) -> Tuple[bool, str, str]:
       unspecified IPs (`0.0.0.0`, `::`), and non-canonical IPv4 forms (`2130706433`, `127.1`,
       `0177.0.0.1`, `0x7f000001`).
     - Allows `https` for valid hostnames/IPs and `http` strictly for loopback
-      (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`, per AUDIT-002).
+      (`localhost`, `127.0.0.0/8`, `::1`).
     """
     if not isinstance(url, str) or not url:
         return False, "", "URL cannot be empty."
@@ -289,10 +289,11 @@ def validate_quick_launch_url(url: str) -> Tuple[bool, str, str]:
 
     # Check canonical IP address vs DNS hostname
     is_ip = False
-    is_loopback = False
     norm_host = hostname.lower()
+    is_loopback = norm_host == "localhost"
     try:
         ip_obj = ipaddress.ip_address(norm_host)
+        is_loopback = ip_obj.is_loopback
         is_ip = True
     except ValueError:
         ip_obj = None
@@ -302,7 +303,6 @@ def validate_quick_launch_url(url: str) -> Tuple[bool, str, str]:
             return False, "", "Malformed bracketed IP host."
         if ip_obj.is_unspecified:
             return False, "", "Unspecified IP addresses (0.0.0.0 / ::) are not allowed."
-        is_loopback = ip_obj.is_loopback
         norm_host = f"[{ip_obj.compressed}]" if ip_obj.version == 6 else ip_obj.compressed
     else:
         if is_bracketed_ipv6:
@@ -316,7 +316,6 @@ def validate_quick_launch_url(url: str) -> Tuple[bool, str, str]:
         # Block non-canonical IPv4 forms (decimal, octal, hex, short dotted IPv4)
         if labels[-1].isdigit() or all(_is_ambiguous_numeric_label(lbl) for lbl in labels):
             return False, "", "Non-canonical numeric hostnames are not allowed."
-        is_loopback = (labels == ["localhost"]) or (len(labels) >= 2 and labels[-1] == "localhost")
 
     if scheme == "http" and not is_loopback:
         return (

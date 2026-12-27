@@ -62,6 +62,7 @@ class TestRule22Imports(unittest.TestCase):
     def test_import_core_lazy_load(self):
         cmd = [
             sys.executable,
+            "-B",
             "-c",
             "import sys, core; "
             "assert 'UnityPy' not in sys.modules, 'UnityPy imported unexpectedly'; "

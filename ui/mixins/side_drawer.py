@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 from ui.ai_prompt_panel import AIPromptPanel
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.pa01_layout import collapse_left_panel_if_narrow, sync_right_rail_visibility
+from ui.theme_utils import contrast_safe_accent_fg
 from ui.widgets import create_tooltip
 
 NGUI_GLOSSARY_ITEMS: List[Dict[str, str]] = [
@@ -261,7 +262,10 @@ class SideDrawerMixin:
 
         self.txt_glossary.tag_configure("gl_tag", font=("Consolas", u_sz, "bold"), foreground=t["misora_pink"])
         self.txt_glossary.tag_configure("gl_title", font=("Segoe UI", u_sz, "bold"), foreground=t["fg_text"])
-        self.txt_glossary.tag_configure("gl_syntax", font=("Consolas", max(8, u_sz - 1)), foreground=t["accent_blue"])
+        self.txt_glossary.tag_configure(
+            "gl_syntax", font=("Consolas", max(8, u_sz - 1)),
+            foreground=contrast_safe_accent_fg(t["accent_blue"], t["bg_editor"]),
+        )
         self.txt_glossary.tag_configure("gl_desc", font=("Segoe UI", max(8, u_sz - 1)), foreground=t["fg_muted"])
         self.txt_glossary.tag_configure("gl_selected", background=t["highlight_bg"])
 

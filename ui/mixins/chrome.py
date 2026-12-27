@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.pa01_layout import set_tooltip_text, sync_box_actions
-from ui.theme_utils import THEME_PRESETS, best_contrast_fg
+from ui.theme_utils import THEME_PRESETS, best_contrast_fg, contrast_safe_accent_fg
 from ui.widgets import create_tooltip
 
 _DEFAULT_DEBUG_LOG_PATH = Path(__file__).resolve().parents[2] / "misora_debug.log"
@@ -512,8 +512,10 @@ class ChromeMixin:
 
         # Row 1: Replace (hidden initially until on_show_replace)
         self.lbl_replace = self._tag_role(
-            tk.Label(self.search_grid, text="Replace:", font=("Segoe UI", 9, "bold"), bg=t["bg_panel"], fg=t["accent_blue"], width=7, anchor="w"),
-            "label_voice"
+            tk.Label(self.search_grid, text="Replace:", font=("Segoe UI", 9, "bold"),
+                     bg=t["bg_panel"], fg=contrast_safe_accent_fg(t["accent_blue"], t["bg_panel"]),
+                     width=7, anchor="w"),
+            "label_replace"
         )
 
         self.replace_var = tk.StringVar(master=self)

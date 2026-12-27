@@ -148,7 +148,12 @@ def parse_srt(text: str) -> List[Tuple[float, float, str]]:
     if not normalized.strip():
         return []
 
-    raw_blocks = re.split(r"\n{2,}", normalized.strip("\n"))
+    # Only the blank line before a timecode (optionally numbered) separates cues.
+    # The exporter also adds one final LF independent of the last cue's text.
+    raw_blocks = re.split(
+        r"\n\n(?=(?:[ \t]*\d+[ \t]*\n)?[ \t]*\d[0-9:.,]*[ \t]*[sS]?[ \t]*-->)",
+        normalized.lstrip("\n").removesuffix("\n"),
+    )
     parsed: List[Tuple[float, float, str]] = []
     for block_idx, block in enumerate(raw_blocks, start=1):
         lines = block.split("\n")
@@ -228,7 +233,7 @@ def parse_subtitle_json(
         raise ValueError("Subtitle JSON root must be a JSON object.")
 
     schema_ver = data.get("schema_version")
-    if schema_ver != SUBTITLE_SCHEMA_VERSION:
+    if type(schema_ver) is not int or schema_ver != SUBTITLE_SCHEMA_VERSION:
         raise ValueError(
             f"Unsupported .subtitle.json schema_version {schema_ver!r}; expected {SUBTITLE_SCHEMA_VERSION}."
         )
@@ -317,11 +322,11 @@ def parse_subtitle_prompt_script(
     current_idx: Optional[int] = None
     current_lines: List[str] = []
 
-    def _flush() -> None:
+    def _flush(*, between_cues: bool = False) -> None:
         nonlocal current_idx, current_lines
         if current_idx is None:
             return
-        while current_lines and current_lines[-1] == "":
+        if between_cues and current_lines and current_lines[-1] == "":
             current_lines.pop()
         text_val = "\n".join(current_lines)
         if len(text_val) > MAX_SUBTITLE_TEXT_LENGTH:
@@ -335,7 +340,7 @@ def parse_subtitle_prompt_script(
     for line_no, line in enumerate(body.split("\n"), start=1):
         m = _PROMPT_HEADER_RE.match(line.strip())
         if m:
-            _flush()
+            _flush(between_cues=True)
             one_based = int(m.group(1))
             if one_based < 1 or one_based > expected_count:
                 raise ValueError(

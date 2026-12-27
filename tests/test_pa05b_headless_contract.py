@@ -255,7 +255,11 @@ class TestConsentAndPersistence(unittest.TestCase):
         self.assertEqual(MTLConfig.from_dict({"local_mtl_url": "http://localhost:14366"}).local_mtl_url,
                          "http://localhost:14366")
         source = inspect.getsource(MisoraApp._load_user_prefs)
-        self.assertIn("_migrate_legacy_localhost_url", source)
+        kernel_source = (Path(__file__).resolve().parent.parent / "ui" / "kernels" / "lifecycle_prefs_kernel.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("_migrate_legacy_localhost_url", kernel_source)
+        self.assertIn("lifecycle_prefs_kernel._load_user_prefs(self)", source)
 
     @unittest.skipUnless(sys.platform == "win32", "DPAPI persistence is Windows-only")
     def test_secure_token_persistence_uses_dpapi_prefix(self):
@@ -779,7 +783,7 @@ class TestGovernanceLocks(unittest.TestCase):
             self.assertIn(parked, feature)
         ci = self.read(".github/workflows/ci-headless.yml")
         self.assertIn("permissions:\n  contents: read", ci)
-        self.assertEqual(sum(line.strip().startswith("tests.test_") for line in ci.splitlines()), 43)
+        self.assertEqual(sum(line.strip().startswith("tests.test_") for line in ci.splitlines()), 46)
         self.assertIn("tests.test_pa05b_headless_contract", ci)
 
     def test_pa05a_selective_invalidation_preserves_manual_scratchpad(self):

@@ -470,13 +470,7 @@ class RubyCanvasView(tk.Frame):
         if self._destroyed or self._context_menu is None:
             return "break"
         self._last_click_token = self._canvas_hit(event)
-        try:
-            self._context_menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            try:
-                self._context_menu.grab_release()
-            except Exception:
-                pass
+        self._context_menu.tk_popup(event.x_root, event.y_root)
         return "break"
 
     def destroy(self) -> None:

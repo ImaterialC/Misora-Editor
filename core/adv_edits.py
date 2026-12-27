@@ -159,14 +159,24 @@ def _ownership(doc, bundle):
     positions = {r.uid: i for i, r in enumerate(active)}
     if (len(tags) != len(descriptors) or len(links) != len(breakers)
             or any(type(owner) is not int or owner not in tags
-                   or abs(positions[uid] - positions[owner]) != 1 for uid, owner in links)
-            or any(active[d["record_idx"]] is not doc.records[d["record_idx"]]
-                   for d in descriptors + breakers)):
+                   or abs(positions[uid] - positions[owner]) != 1 for uid, owner in links)):
         raise ValueError("Unsafe continuation descriptors")
+
+    def active_record(item):
+        idx = item["record_idx"]
+        if type(idx) is not int or not 0 <= idx < len(doc.records):
+            raise ValueError("Unsafe continuation descriptors")
+        rec = doc.records[idx]
+        pos = positions.get(rec.uid)
+        if pos is None or active[pos] is not rec:
+            raise ValueError("Unsafe continuation descriptors")
+        return pos, rec
+
+    for breaker in breakers:
+        active_record(breaker)
     for d in descriptors:
-        i = d["record_idx"]
-        rec = active[i]
-        if (not i or getattr(active[i-1], "_pa04_owner_uid", None) != rec.uid
+        pos, rec = active_record(d)
+        if (not pos or getattr(active[pos - 1], "_pa04_owner_uid", None) != rec.uid
                 or doc.boxes[d["box_idx"]].voice_cue
                 or rec.cmd_id != (6 if d["kind"] == "print" else 35)
                 or getattr(rec, "_pa04_continuation", None) is not True):
@@ -563,6 +573,13 @@ def assess_adv_scopes(doc, index, command, **facts):
 def prepare_local_override(doc, proposal):
     """Allocate permanent IDs only after the host has revalidated the preview."""
     specs, trial, _ = _simulate_local_override(doc, proposal.target, proposal.argument, preview=False)
+    live = [r.uid for r in trial.records if r.uid not in trial.removed_records]
+    positions = {uid: i for i, uid in enumerate(live)}
+    for _pos, uid, *_fields, prev_uid, next_uid in specs:
+        pos = positions.get(uid)
+        if (pos is None or (live[pos - 1] if pos else None) != prev_uid
+                or (live[pos + 1] if pos + 1 < len(live) else None) != next_uid):
+            raise ValueError("Stale local override gap")
     return specs, trial.records
 
 

@@ -218,12 +218,20 @@ class TestMod10AllScriptViewExtract(unittest.TestCase):
     def test_04_tk_vars_and_teardown_parity(self) -> None:
         required = {"var_continuous_view", "var_preview_compiled", "var_select_box_mode", "var_dialogue_box_sel"}
         self.assertTrue(required.issubset(set(misora.MisoraApp._TK_VAR_ATTRS)))
-        path = REPO_ROOT / "misora.py"
+        path = REPO_ROOT / "ui" / "kernels" / "lifecycle_prefs_kernel.py"
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        teardown = _method(_class(tree, "MisoraApp"), "_teardown_app_resources")
-        attrs = {n.attr for n in ast.walk(teardown) if isinstance(n, ast.Attribute)}
-        strings = {n.value for n in ast.walk(teardown) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+        next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_teardown_app_resources"
+        )
+        attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+        strings = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
         self.assertIn("_cont_resize_job", attrs | strings)
+        host_path = REPO_ROOT / "misora.py"
+        host_source = host_path.read_text(encoding="utf-8")
+        host_tree = ast.parse(host_source, filename=str(host_path))
+        wrapper = _method(_class(host_tree, "MisoraApp"), "_teardown_app_resources")
+        self.assertIn("lifecycle_prefs_kernel._teardown_app_resources(self)", ast.get_source_segment(host_source, wrapper) or "")
 
     def test_05_symbol_indexer_includes_all_script_view_mixin(self) -> None:
         indexer_path = REPO_ROOT / "tools" / "generate_symbol_index.py"

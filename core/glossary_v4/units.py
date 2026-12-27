@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sqlite3
 
-from .catalog import Snapshot, load
+from .catalog import Snapshot, _reject_reparse_ancestors, load
 from .unit_name_composer import normalize_jp_key as norm
 
 
@@ -112,7 +112,8 @@ def resolve(db: str | Path | None, root: Snapshot | str | Path, *, no_db: bool =
     if db is None:
         raise ValueError("Provide a DB path or explicitly select no_db=True")
     glossary = root if isinstance(root, Snapshot) else load(root)
-    with closing(sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+    path = _reject_reparse_ancestors(Path(db))
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
         conn.execute("PRAGMA query_only=ON")
         conn.execute("BEGIN")
         return _resolve(conn, glossary)
@@ -128,6 +129,11 @@ def _resolve(conn, glossary):
             for key in labels(row):
                 if variants.setdefault(key, row["en"]) != row["en"]:
                     raise ValueError(f"Ambiguous suffix {key}")
+    tables = conn.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                          "AND name IN ('unit_data', 'unit_profile')")
+    missing = {"unit_data", "unit_profile"} - {name for name, in tables}
+    if missing:
+        raise ValueError(f"Master DB missing required table(s): {', '.join(sorted(missing))}")
     rows = {}
     for uid, name, kana, actor in conn.execute("""
                 SELECT d.unit_id, d.unit_name, d.kana, p.voice

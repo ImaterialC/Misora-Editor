@@ -337,21 +337,43 @@ class TestMod11ShellIntegrationExtract(unittest.TestCase):
         required_vars = {"scope_var", "folder_path_var"}
         self.assertTrue(required_vars.issubset(set(misora.MisoraApp._TK_VAR_ATTRS)))
 
-        misora_tree = ast.parse(
-            (REPO_ROOT / "misora.py").read_text(encoding="utf-8"),
-            filename=str(REPO_ROOT / "misora.py"),
-        )
-        app_node = _class(misora_tree, "MisoraApp")
+        lifecycle_path = REPO_ROOT / "ui" / "kernels" / "lifecycle_prefs_kernel.py"
+        lifecycle_tree = ast.parse(lifecycle_path.read_text(encoding="utf-8"), filename=str(lifecycle_path))
+        methods = {
+            node.name: node for node in lifecycle_tree.body
+            if isinstance(node, ast.FunctionDef)
+        }
+        teardown_source = ast.get_source_segment(
+            lifecycle_path.read_text(encoding="utf-8"), methods["_teardown_app_resources"]
+        ) or ""
+        self.assertIn("_release_tk_resources(self)", teardown_source)
+        self.assertTrue(any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "_cleanup_drag_and_drop"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "self"
+            for node in ast.walk(methods["_release_tk_resources"])
+        ), msg="_release_tk_resources no longer calls _cleanup_drag_and_drop")
         for method_name in ("_teardown_app_resources", "_on_app_exit"):
-            method_node = _method(app_node, method_name)
-            self.assertTrue(any(
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "_cleanup_drag_and_drop"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "self"
-                for node in ast.walk(method_node)
-            ), msg=f"{method_name} no longer calls _cleanup_drag_and_drop")
+            method_node = methods[method_name]
+            if method_name == "_on_app_exit":
+                self.assertTrue(any(
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "_cleanup_drag_and_drop"
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "self"
+                    for node in ast.walk(method_node)
+                ), msg=f"{method_name} no longer calls _cleanup_drag_and_drop")
+            host_path = REPO_ROOT / "misora.py"
+            host_source = host_path.read_text(encoding="utf-8")
+            host_tree = ast.parse(host_source, filename=str(host_path))
+            wrapper = _method(_class(host_tree, "MisoraApp"), method_name)
+            self.assertIn(
+                f"lifecycle_prefs_kernel.{method_name}(self)",
+                ast.get_source_segment(host_source, wrapper) or "",
+            )
 
     def test_05_symbol_indexer_includes_shell_integration_mixin(self) -> None:
         indexer_path = REPO_ROOT / "tools" / "generate_symbol_index.py"

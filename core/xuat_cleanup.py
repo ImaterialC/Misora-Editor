@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 import threading
 import time
 import uuid
@@ -27,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
 
 from .story_ast import game_to_xuat
+from .story_files import StoryError, assert_no_reparse_in_path, is_reparse_or_symlink
 from .text_encoding import (
     BOM_UTF8,
     BOM_UTF16_BE,
@@ -211,9 +213,79 @@ def capture_source_fingerprints(paths: Iterable[Union[str, Path]]) -> Dict[Path,
     return fps
 
 
+def _validated_roots(roots: Iterable[Union[str, Path]]) -> Tuple[Path, ...]:
+    resolved = []
+    for root in dict.fromkeys(roots):
+        path = Path(os.path.abspath(root))
+        assert_no_reparse_in_path(path, must_exist=True)
+        resolved.append(path.resolve(strict=True))
+    return tuple(resolved)
+
+
+@dataclass
+class _SourceCheck:
+    """Bind a source verifier to its preflight roots and original file identity."""
+
+    path: Path
+    allowed_roots: Tuple[Path, ...]
+    expected: str
+    verify_tmp: Optional[Callable[[bytes], None]] = None
+    identity: Optional[os.stat_result] = None
+    parent_identity: Optional[os.stat_result] = None
+    replace_only: bool = False
+
+    def check_path(self, dir_fd: Optional[int] = None) -> os.stat_result:
+        src = self.path
+        assert_no_reparse_in_path(src, must_exist=True)
+        resolved = src.resolve(strict=True)
+        if not any(resolved.is_relative_to(root) for root in self.allowed_roots):
+            raise OSError(f"XUAT source outside allowed roots: {src}")
+        parent = os.lstat(src.parent)
+        if self.parent_identity is not None and not os.path.samestat(self.parent_identity, parent):
+            raise OSError(f"XUAT source directory changed: {src.parent}")
+        if dir_fd is not None:
+            if not os.path.samestat(os.fstat(dir_fd), parent):
+                raise OSError(f"XUAT directory descriptor mismatch: {src.parent}")
+            info = os.lstat(src.name, dir_fd=dir_fd)
+        else:
+            info = os.lstat(src)
+        if not stat.S_ISREG(info.st_mode) or is_reparse_or_symlink(info):
+            raise OSError(f"Unsafe XUAT source: {src}")
+        if self.identity is not None and not os.path.samestat(self.identity, info):
+            raise OSError(f"XUAT source identity changed: {src}")
+        self.parent_identity = parent
+        self.identity = info
+        return info
+
+    def read(self, *, verify: bool = True) -> bytes:
+        try:
+            before = self.check_path()
+            with _to_long_path(self.path).open("rb") as stream:
+                if not os.path.samestat(before, os.fstat(stream.fileno())):
+                    raise OSError(f"XUAT source changed while opening: {self.path}")
+                data = stream.read()
+        except (OSError, StoryError) as exc:
+            raise StaleSourceError([(self.path, self.expected, None)], str(exc)) from exc
+        if verify:
+            actual = hashlib.sha256(data).hexdigest()
+            if not self.expected or actual != self.expected:
+                raise StaleSourceError([(self.path, self.expected or "<missing-fingerprint>", actual)])
+        return data
+
+    def __call__(self, raw_tmp: bytes) -> None:
+        try:
+            if self.verify_tmp is not None:
+                self.verify_tmp(raw_tmp)
+        finally:
+            # A validator can itself change the source, even on failure.
+            self.read()
+
+
 def verify_source_fingerprints(
     target_files: Iterable[Path],
     expected_fingerprints: Dict[Path, str],
+    *,
+    allowed_roots: Optional[Tuple[Path, ...]] = None,
 ) -> None:
     """Verify every targeted XUAT file still matches its captured SHA-256 fingerprint."""
     norm_expected: Dict[str, str] = {
@@ -230,13 +302,13 @@ def verify_source_fingerprints(
         if expected is None:
             changed.append((p, "<missing-fingerprint>", None))
             continue
-        lp = _to_long_path(p)
-        if not lp.is_file():
+        try:
+            roots = allowed_roots if allowed_roots is not None else _validated_roots([p.parent])
+            _SourceCheck(Path(os.path.abspath(p)), roots, expected).read()
+        except StaleSourceError as exc:
+            changed.append((p, expected, exc.changed_files[0][2]))
+        except (OSError, StoryError):
             changed.append((p, expected, None))
-            continue
-        actual = compute_file_sha256(p)
-        if actual != expected:
-            changed.append((p, expected, actual))
     if changed:
         raise StaleSourceError(changed)
 
@@ -706,35 +778,73 @@ def _atomic_write_verified_bytes(
     data: bytes,
     verify_fn: Optional[Callable[[bytes], None]] = None,
 ) -> None:
-    """Write raw bytes to same-directory .tmp, verify, then os.replace() with Windows retry."""
-    lp_target = _to_long_path(target_path)
-    lp_target.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = lp_target.with_name(f"{lp_target.name}.{os.getpid()}_{time.time_ns()}.tmp")
+    """Stage and publish in one directory, binding source writes to preflight."""
+    source = verify_fn if isinstance(verify_fn, _SourceCheck) else None
+    target = Path(os.path.abspath(target_path))
+    if source is not None:
+        # This writer never modifies the original inode in place. A change
+        # to its bytes on failure therefore belongs to another writer.
+        source.replace_only = True
+        if source.path != target:
+            raise OSError(f"XUAT verifier target mismatch: {target}")
+        source.check_path()
+    else:
+        _to_long_path(target.parent).mkdir(parents=True, exist_ok=True)
+
+    dir_fd = None
+    tmp_name = f".xuat-{uuid.uuid4().hex}.tmp"
+    tmp = _to_long_path(target.with_name(tmp_name))
+    staged = None
     try:
-        tmp_path.write_bytes(data)
-        read_back = tmp_path.read_bytes()
+        if os.name != "nt" and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW"):
+            dir_fd = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            if not os.path.samestat(os.fstat(dir_fd), os.lstat(target.parent)):
+                raise OSError(f"XUAT target directory changed: {target.parent}")
+            tmp = Path(tmp_name)
+
+        if source is not None:
+            source.check_path(dir_fd)
+        flags = os.O_CREAT | os.O_EXCL | os.O_RDWR | getattr(os, "O_BINARY", 0)
+        fd = os.open(tmp, flags, 0o600, dir_fd=dir_fd)
+        with os.fdopen(fd, "w+b") as stream:
+            staged = os.fstat(stream.fileno())
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.seek(0)
+            read_back = stream.read()
         if read_back != data:
             raise IOError(f"Temp verification byte mismatch for {target_path}")
         if verify_fn is not None:
             verify_fn(read_back)
 
-        last_err: Optional[Exception] = None
         for attempt in range(5):
+            if source is not None and attempt:
+                source.read()
+            if not os.path.samestat(staged, os.lstat(tmp, dir_fd=dir_fd)):
+                raise OSError(f"XUAT staging file changed: {target}")
+            if source is not None:
+                source.check_path(dir_fd)
             try:
-                os.replace(tmp_path, lp_target)
-                last_err = None
-                break
-            except (PermissionError, OSError) as exc:
-                last_err = exc
+                if dir_fd is not None:
+                    os.replace(tmp_name, target.name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+                else:
+                    os.replace(tmp, _to_long_path(target))
+                staged = None
+                return
+            except OSError:
+                if attempt == 4:
+                    raise
                 time.sleep(0.05 * (2 ** attempt))
-        if last_err is not None:
-            raise last_err
     finally:
-        if tmp_path.exists():
+        if staged is not None:
             try:
-                tmp_path.unlink()
-            except Exception:
+                if os.path.samestat(staged, os.lstat(tmp, dir_fd=dir_fd)):
+                    os.unlink(tmp, dir_fd=dir_fd)
+            except OSError:
                 pass
+        if dir_fd is not None:
+            os.close(dir_fd)
 
 
 def _build_archive_header(
@@ -801,7 +911,7 @@ def _write_per_source_archive(
     archive_path: Path,
     rel_lbl: str,
     dec: DecodedText,
-    raw_lines: Sequence[str],
+    raw_lines: Sequence[Union[str, Tuple[str, str]]],
     op_id: str,
     ts_str: str,
     story_name: str,
@@ -814,7 +924,10 @@ def _write_per_source_archive(
     bom_bytes = _bom_prefix_for_encoding(src_enc, src_bom)
 
     hdr = _build_archive_header(ts_str, op_id, rel_lbl, dec, story_name, reason)
-    block_text = src_nl.join([hdr] + list(raw_lines)) + src_nl
+    # Older callers provide bare lines. Cleanup supplies exact physical EOLs,
+    # including an empty terminator for an unterminated final line.
+    pairs = ((item, src_nl) if isinstance(item, str) else item for item in raw_lines)
+    block_text = hdr + src_nl + "".join(f"{line}{eol}" for line, eol in pairs)
 
     lp_arch = _to_long_path(archive_path)
     expected_archive_text = block_text
@@ -845,11 +958,11 @@ def _write_per_source_archive(
         if not existing_dec.text.endswith(("\n", "\r")):
             sep_bytes = nl_bytes
             sep_text = src_nl
-        chunk_bytes = encode_with_metadata(block_text, encoding=src_enc, has_bom=False, newline=src_nl)
+        chunk_bytes = encode_with_metadata(block_text, encoding=src_enc, has_bom=False, newline=None)
         data = existing_bytes + sep_bytes + chunk_bytes
         expected_archive_text = existing_dec.text + sep_text + block_text
     else:
-        data = encode_with_metadata(block_text, encoding=src_enc, has_bom=src_bom, newline=src_nl)
+        data = encode_with_metadata(block_text, encoding=src_enc, has_bom=src_bom, newline=None)
 
     def _verify(raw: bytes) -> None:
         check_dec = detect_encoding_and_decode(raw)
@@ -943,28 +1056,25 @@ def execute_cleanup(
             raise ArchiveTargetError("; ".join(validation.errors))
 
     # Step 2: Re-verify SHA-256 fingerprints of ALL targeted source files BEFORE any disk write
-    verify_source_fingerprints(target_files, source_fingerprints)
+    if xuat_roots is None:
+        verify_source_fingerprints(target_files, source_fingerprints)
+        allowed_roots = _validated_roots(p.parent for p in target_files)
+    else:
+        allowed_roots = _validated_roots(xuat_roots)
+        verify_source_fingerprints(target_files, source_fingerprints, allowed_roots=allowed_roots)
     expected_fingerprints_by_key = {
         _norm_path_key(path): digest
         for path, digest in (source_fingerprints or {}).items()
     }
 
     # Step 3: Strictly read & prepare edits + extract exact raw physical lines (Guardrails 3 & 4)
-    prepared: List[Tuple[Path, str, bytes, DecodedText, List[str], str, Optional[str], int]] = []
+    source_checks: Dict[Path, _SourceCheck] = {}
+    prepared: List[Tuple[Path, str, bytes, DecodedText, List[Tuple[str, str]], str, Optional[str], int]] = []
     for k in ordered_keys:
         src_path, file_cands = grouped[k]
-        expected_fp = expected_fingerprints_by_key.get(_norm_path_key(src_path))
-        try:
-            raw_bytes = _to_long_path(src_path).read_bytes()
-        except OSError:
-            raise StaleSourceError(
-                [(src_path, expected_fp or "<missing-fingerprint>", None)]
-            ) from None
-        actual_fp = hashlib.sha256(raw_bytes).hexdigest()
-        if not expected_fp or actual_fp != expected_fp:
-            raise StaleSourceError(
-                [(src_path, expected_fp or "<missing-fingerprint>", actual_fp)]
-            )
+        check = _SourceCheck(Path(os.path.abspath(src_path)), allowed_roots, expected_fingerprints_by_key.get(k, ""))
+        source_checks[src_path] = check
+        raw_bytes = check.read()
         decoded = detect_encoding_and_decode(raw_bytes)
         line_pairs = split_lines_preserve_eol(decoded.text)
 
@@ -975,7 +1085,7 @@ def execute_cleanup(
             report.untouched_files.append(src_path)
             continue
 
-        archived_raw_lines = [line_pairs[ln - 1][0] for ln in line_nums]
+        archived_raw_lines = [line_pairs[ln - 1] for ln in line_nums]
         remove_set = set(line_nums)
         had_trailing_nl = bool(line_pairs and line_pairs[-1][1])
 
@@ -1006,7 +1116,10 @@ def execute_cleanup(
     if not allow_unarchived_deletion:
         if archive_strategy == "combined":
             comb_target = arch_dir_path / f"xuat_removed_archive{_normalize_ext(archive_ext)}"
-            sections = [(sp, rel_lbl, dec, raw_lines) for sp, rel_lbl, _, dec, raw_lines, _, _, _ in prepared]
+            sections = [
+                (sp, rel_lbl, dec, [line for line, _ in pairs])
+                for sp, rel_lbl, _, dec, pairs, _, _, _ in prepared
+            ]
             _write_combined_archive(comb_target, sections, op_id, ts_str, story_name, reason)
             report.archived_files.append(comb_target)
         else:
@@ -1030,8 +1143,7 @@ def execute_cleanup(
         bak_path: Optional[Path] = None
         encoded_bytes: Optional[bytes] = None
         source_write_started = False
-        expected_fp = expected_fingerprints_by_key.get(_norm_path_key(src_path))
-        lp_src = _to_long_path(src_path)
+        check = source_checks[src_path]
         try:
             if safety_backup_enabled:
                 bak_path = bak_gen(src_path, resolved_safety_dir, "xuat_cleanup")
@@ -1062,46 +1174,23 @@ def execute_cleanup(
                         raise ValueError(f"Encoding verification failed for {src_path.name}")
                 if bool(check_dec.has_bom) != bool(dec.has_bom):
                     raise ValueError(f"BOM verification failed for {src_path.name}")
-                # The temporary-file verification runs inside the atomic writer, immediately
-                # before os.replace; close the gap between the outer pre-commit check and replace.
-                try:
-                    current_source = lp_src.read_bytes() if lp_src.is_file() else None
-                except OSError:
-                    current_source = None
-                current_source_fp = (
-                    hashlib.sha256(current_source).hexdigest()
-                    if current_source is not None else None
-                )
-                if not expected_fp or current_source_fp != expected_fp:
-                    raise StaleSourceError(
-                        [(src_path, expected_fp or "<missing-fingerprint>", current_source_fp)]
-                    )
                 if per_file_validator is not None:
                     per_file_validator(src_path, updated_text)
 
-            # Re-check the exact source snapshot immediately before the atomic replace.
-            try:
-                current_before_commit = lp_src.read_bytes() if lp_src.is_file() else None
-            except OSError:
-                current_before_commit = None
-            current_before_commit_fp = (
-                hashlib.sha256(current_before_commit).hexdigest()
-                if current_before_commit is not None else None
-            )
-            if not expected_fp or current_before_commit_fp != expected_fp:
-                raise StaleSourceError(
-                    [(src_path, expected_fp or "<missing-fingerprint>", current_before_commit_fp)]
-                )
-
+            check.read()
+            check.verify_tmp = _verify_source_tmp
             source_write_started = True
-            _atomic_write_verified_bytes(src_path, encoded_bytes, verify_fn=_verify_source_tmp)
+            _atomic_write_verified_bytes(src_path, encoded_bytes, verify_fn=check)
             report.modified_files.append(src_path)
             report.removed_count += removed_n
         except Exception as exc:
             report.errors.append((src_path, str(exc)))
+            # A completed replacement has a new file identity. Pin the
+            # inspected state and the original parent for any restore.
+            restore = _SourceCheck(check.path, allowed_roots, "", parent_identity=check.parent_identity)
             try:
-                current_bytes = lp_src.read_bytes() if lp_src.is_file() else None
-            except OSError as inspect_exc:
+                current_bytes = restore.read(verify=False)
+            except StaleSourceError as inspect_exc:
                 current_bytes = None
                 report.errors.append((
                     src_path,
@@ -1112,18 +1201,20 @@ def execute_cleanup(
                 # The source was never replaced; there is nothing to roll back.
                 if src_path not in report.untouched_files:
                     report.untouched_files.append(src_path)
-            elif encoded_bytes is not None and current_bytes == encoded_bytes:
-                # The on-disk bytes exactly match this operation's replacement; restore its snapshot.
+            elif (
+                current_bytes is not None
+                and source_write_started
+                and not isinstance(exc, StaleSourceError)
+                and (
+                    current_bytes == encoded_bytes
+                    or (not check.replace_only and os.path.samestat(restore.identity, check.identity))
+                )
+            ):
+                # Recheck the exact inspected bytes before restoring a failed
+                # in-place write or this operation's published replacement.
                 try:
-                    _atomic_write_verified_bytes(src_path, orig_bytes)
-                    report.rolled_back_files.append(src_path)
-                except Exception as rb_exc:
-                    report.errors.append((src_path, f"Rollback restore failed: {rb_exc}"))
-            elif source_write_started and not isinstance(exc, StaleSourceError):
-                # The atomic source-write attempt itself failed after it began. The atomic
-                # writer's in-flight verifier distinguishes this from an independent stale edit.
-                try:
-                    _atomic_write_verified_bytes(src_path, orig_bytes)
+                    restore.expected = hashlib.sha256(current_bytes).hexdigest()
+                    _atomic_write_verified_bytes(src_path, orig_bytes, verify_fn=restore)
                     report.rolled_back_files.append(src_path)
                 except Exception as rb_exc:
                     report.errors.append((src_path, f"Rollback restore failed: {rb_exc}"))
@@ -1144,7 +1235,8 @@ def execute_cleanup(
     # Step 6: Meaningfully-empty check on modified files ONLY (never auto-delete)
     for mod_path in report.modified_files:
         try:
-            if is_xuat_file_meaningfully_empty(mod_path):
+            updated = _SourceCheck(mod_path.absolute(), allowed_roots, "", parent_identity=source_checks[mod_path].parent_identity)
+            if is_xuat_file_meaningfully_empty(detect_encoding_and_decode(updated.read(verify=False)).text):
                 report.empty_files.append(
                     EmptyFileInfo(
                         file_path=mod_path,
@@ -1163,8 +1255,6 @@ def delete_empty_xuat_files(
     expected_sha256: Optional[Dict[Path, str]] = None,
 ) -> Tuple[List[Path], List[Tuple[Path, str]]]:
     """Delete ONLY user-confirmed, still-empty regular XUAT files cleanly."""
-    from .story_files import assert_no_reparse_in_path
-
     deleted: List[Path] = []
     errors: List[Tuple[Path, str]] = []
     for raw_p in file_paths:

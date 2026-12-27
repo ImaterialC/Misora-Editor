@@ -54,4 +54,16 @@ def resolve_legacy_callable(
     return candidate if callable(candidate) else fallback
 
 
-__all__ = ["resolve_legacy_symbol", "resolve_legacy_callable"]
+class _LegacyHost:
+    """Resolve kernel dependencies on each access, including patches made after import."""
+
+    def __getattr__(self, name: str) -> Any:
+        value = resolve_legacy_symbol(name, _MISSING)
+        if value is _MISSING:
+            raise AttributeError(f"Legacy host symbol {name!r} is unavailable")
+        return value
+
+
+legacy_host = _LegacyHost()
+
+__all__ = ["resolve_legacy_symbol", "resolve_legacy_callable", "legacy_host"]

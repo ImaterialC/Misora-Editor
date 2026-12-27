@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-27 · `v1.5.9` Auto Story Phase 4 (branch `feat/v159-autostory-token-web-branches`).
-**Version authority:** root `__init__.py` (`1.5.9`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`).
+**Snapshot:** 2026-12-28 · `v1.6.0` Checkpoint 3 release candidate (branch `release/v160-audit-remediation`).
+**Version authority:** root `__init__.py` (`1.6.0`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`).
 
 ## Current architecture
 
@@ -13,6 +13,7 @@
 - Historical `GLOSS-01/02` (PRs #50/#56) and `STORY-BATCH-01` (PR #57) introduced v3 glossary assistance and headless batching. `GLOSS-V4-01` (PR #68) introduced the shared pure-stdlib native v4 core, read-only catalogue and unit DB access, masking and offline replay. `GLOSS-V4-ADV` (PR #69) moved the ADV CLI to v4 and retired `core/story_batch/`, superseding `DEC-29`. `GLOSS-V4-DESKTOP` (PR #70) moved Desktop to v4, retired v3 and superseded `DEC-27`. Desktop remains default-off with read-only directory selection, in-memory document-bound sparse sessions and armed XU003 write guards.
 - Story workflow evolved through read-only inventory and local/ZIP/Web routes (PRs #58–#60), desktop integration (PR #61), recursive discovery and Auto/Misora targeting (PR #62), and the research ledger (PR #63). PR #64 retired the desktop dialog in favor of the unmasked Story CLI v2 worker protocol. CLI Track 2 (PR #71) extended native v4 workflows to LipSyncOthers and movie subtitles, preserving source addressing, separators and exact float32 timings.
 - PR #72 restored the persistent Mimi-style Story CLI launcher, portable path discovery and native pickers, one-click Collect & Apply and Undo Last Apply, and the offline dashboard. Agent/ZIP jobs carry the standalone self-auditing worker. Lore-first packets resolve unambiguous active speakers and keep ambiguous or composite labels unvoiced unless explicitly attributed with a bound digest. The CLI retains receipt ownership checks and offline replay.
+- The `v1.6.0` release candidate combines 20-report Dual-AI audit remediation (Batches A–D) with four-wave decomposition (E1–E4), including the Story module split, shared Win32 process boundary, UI kernels, and extracted MTL/XUAT/Options tabs. The headless workflow now registers 46 suites; the obsolete `Audit_2026-12-27/` tree is absent.
 - Track 3 (`417c40f0`) adds a reviewed Inject flow for one document or all dirty open documents, validated `RedirectedResources` destination resolution, destination backups and SHA-256-bound registry updates. `Ctrl+Shift+S` opens Inject; `Ctrl+Alt+S` saves in-place.
 - Track 4 (`40033c80`) adds first-run setup, CDN configuration in Paths & Folders, reviewed workspace bundle import and Opened Files keyboard navigation. Native 125% DPI and Explorer drag-and-drop sign-off remain pending. See [Milestones](docs/project/MILESTONES.md) and [Manual QA](docs/project/MANUAL_QA.md).
 - Track 5 (`df257c4b`) adds Excel-like All Script range selection (`Shift+Up/Down`, `Shift+Click`, `<Escape>`) with 4-state WCAG card palettes (`WISH-09` / `T-10`), Windows DWM dark title bars (`core/win_chrome.py`) and flat `clam` `ttk.Scrollbar` theming across UI surfaces (`WISH-10`), and right-aligned window title versions (`WISH-11`).
@@ -26,6 +27,7 @@
 
 ## Latest verification snapshot
 
+- **`v1.6.0` release-candidate worktree (Windows / Python 3.12):** all 46 registered headless suites passed, 620 tests (`614 PASS / 6 SKIP / 0 FAIL / 0 ERROR`); the seven requested safety/live-Tk suites passed, 50 tests (`50 PASS / 0 SKIP / 0 FAIL / 0 ERROR`). In-memory compile passed for 271 tracked Python files; `PROJECT_STATE.md` was 10,185 bytes, `AGENTS.md` 5,125 bytes, `.pyc` count was zero, and `git diff --check` passed. Ruff reported 154 diagnostics in touched test files, with no diagnostics newly introduced versus their `HEAD` versions. N-4 regeneration/check and Hosted CI are pending the release commit sequence.
 - **`v1.5.8` Auto Story Phase 3:** local and Hosted CI verification results, exact SHAs, report and merge state are recorded in the Phase 3 verification report in `ImaterialC/A`.
 - **Track 5 baseline (`main@df257c4b`):** Step A passed (232 tracked Python files), Step D passed (43 suites: 461 PASS / 2 SKIP / 0 FAIL / 0 ERROR), Live Windows Tk passed (6 suites: 36/36 PASS), and N-4 `CHECK PASS` at indexed revision `bfa156ff`.
 - **`v1.5.0` Release Cut gate:** Step A passed (234 tracked Python files); Rule 22, 4-module runtime version parity and Step B passed. Step D passed (43 suites, 461 PASS / 2 SKIP / 0 FAIL / 0 ERROR). Live Windows Tk passed (9 suites, 62 PASS / 0 SKIP / 0 FAIL / 0 ERROR). PRE/POST bytecode count remained 106. N-4 regeneration and parity follow the source commit.
@@ -36,7 +38,7 @@
 - Feature Freeze remains active for `PA-05b2`, `PA-05c`, `PA-06`, `Q-18`, and deferred `T-14` automated ZIP/EXE packaging. Each needs a separate charter and explicit Project Lead GO. `PERF-01` / `T-12` remains deferred.
 - `PA-04` is graduated. `PA-05c` remains parked/frozen and still requires separate Project Lead authorization. `SUB-02` live subtitle playback verification is pending. `Track 4`, Issue #46, `PA-05a`, and Desktop Glossary v4 native Windows 125% OS DPI checks remain open.
 - `T-08b` remains ACTIVE pending formal M-1/M-2 sign-off. `T-16` remains ACTIVE — REPRO NEEDED. See [BUGS.md](docs/project/BUGS.md) and [MANUAL_QA.md](docs/project/MANUAL_QA.md).
-- The three-phase Auto Story overhaul (`v1.5.6`–`v1.5.8`) is complete. New proposals live in [FEATURES.md](docs/project/FEATURES.md), test caveats in [TEST_DEBT.md](docs/project/TEST_DEBT.md), and completed engineering in [MILESTONES.md](docs/project/MILESTONES.md). Docs-only and N-4 commits do not increment `__version__` (`DEC-31`).
+- The three-phase Auto Story overhaul (`v1.5.6`–`v1.5.8`) is complete; `v1.6.0` remains a release candidate pending N-4 and Hosted CI. New proposals live in [FEATURES.md](docs/project/FEATURES.md), test caveats in [TEST_DEBT.md](docs/project/TEST_DEBT.md), and completed engineering in [MILESTONES.md](docs/project/MILESTONES.md). Docs-only and N-4 commits do not increment `__version__` (`DEC-31`).
 
 ## How to start an AI task
 

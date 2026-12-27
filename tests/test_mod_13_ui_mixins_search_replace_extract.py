@@ -396,15 +396,24 @@ class SearchReplaceExtractionTests(unittest.TestCase):
         }
         self.assertTrue(expected_vars.issubset(set(misora.MisoraApp._TK_VAR_ATTRS)))
 
-        teardown = _method_node(MISORA_TREE, "MisoraApp", "_teardown_app_resources")
-        attrs = {node.attr for node in ast.walk(teardown) if isinstance(node, ast.Attribute)}
+        lifecycle_path = ROOT / "ui" / "kernels" / "lifecycle_prefs_kernel.py"
+        lifecycle_source = lifecycle_path.read_text(encoding="utf-8")
+        lifecycle_tree = ast.parse(lifecycle_source, filename=str(lifecycle_path))
+        next(
+            node for node in lifecycle_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_teardown_app_resources"
+        )
+        attrs = {node.attr for node in ast.walk(lifecycle_tree) if isinstance(node, ast.Attribute)}
         string_constants = {
-            node.value for node in ast.walk(teardown)
+            node.value for node in ast.walk(lifecycle_tree)
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         }
         self.assertTrue({"_search_poll_job", "_search_cancel_event", "search_cancel_flag"}.issubset(
             attrs | string_constants
         ))
+        host_source = (ROOT / "misora.py").read_text(encoding="utf-8")
+        wrapper = _method_node(ast.parse(host_source), "MisoraApp", "_teardown_app_resources")
+        self.assertIn("lifecycle_prefs_kernel._teardown_app_resources(self)", ast.get_source_segment(host_source, wrapper) or "")
 
     def test_05_symbol_indexer_includes_search_replace_mixin(self):
         indexer_path = ROOT / "tools" / "generate_symbol_index.py"

@@ -67,6 +67,11 @@ def iter_graphemes(text: str) -> List[str]:
     while i < n:
         cluster = [text[i]]
         i += 1
+        # UAX #29 GB12/13: consume regional indicators in pairs from the start of each run.
+        if (0x1F1E6 <= ord(cluster[0]) <= 0x1F1FF
+                and i < n and 0x1F1E6 <= ord(text[i]) <= 0x1F1FF):
+            cluster.append(text[i])
+            i += 1
         while i < n:
             ch = text[i]
             cp = ord(ch)
@@ -340,6 +345,8 @@ def _parse_open_tag_meta(tok: str) -> Optional[Tuple[str, str]]:
     if low in ("[b]", "[i]", "[u]", "[s]", "[sub]", "[sup]", "[c]"):
         name = low[1:-1]
         return name, f"[/{name}]"
+    if low.startswith("[color="):
+        return "named_color", "[/color]"
     if low.startswith("[url="):
         return "url", "[/url]"
     if low.startswith("[size="):
@@ -362,6 +369,8 @@ def _parse_open_tag_meta(tok: str) -> Optional[Tuple[str, str]]:
 def _parse_close_tag_kind(tok: str) -> Optional[str]:
     """Return closing tag kind ('color', 'reset_all', or tag name) for stack-tracked NGUI close tags."""
     low = tok.lower()
+    if low == "[/color]":
+        return "named_color"
     if low == "[-]":
         return "color"
     if low == "[/]":

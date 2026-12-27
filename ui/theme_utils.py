@@ -104,6 +104,15 @@ def wcag_relative_luminance(hex_color: str) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
+def is_light_theme(theme_or_bg: Dict[str, str] | str) -> bool:
+    """Classify a theme or a single surface using the WCAG foreground crossover."""
+    if isinstance(theme_or_bg, str):
+        bg = theme_or_bg
+    else:
+        bg = theme_or_bg.get("bg_dark", theme_or_bg.get("bg_panel", "#000000"))
+    return wcag_relative_luminance(bg) >= 0.179
+
+
 def wcag_contrast_ratio(hex_a: str, hex_b: str) -> float:
     """Compute WCAG 2.1 contrast ratio in [1.0, 21.0] between two #RRGGBB colors."""
     la = wcag_relative_luminance(hex_a)
@@ -184,6 +193,18 @@ def blend_hex_color(base_hex: str, tint_hex: str, alpha: float) -> str:
     g = max(0, min(255, int(round(bg_c + (tg - bg_c) * a))))
     b = max(0, min(255, int(round(bb + (tb - bb) * a))))
     return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def contrast_safe_accent_fg(accent_hex: str, bg_hex: str, min_ratio: float = 4.5) -> str:
+    """Preserve the accent when possible, otherwise shade or tint it to meet contrast."""
+    if wcag_contrast_ratio(accent_hex, bg_hex) >= min_ratio:
+        return accent_hex
+    target = "#000000" if is_light_theme(bg_hex) else "#ffffff"
+    for step in range(1, 101):
+        candidate = blend_hex_color(accent_hex, target, step / 100)
+        if wcag_contrast_ratio(candidate, bg_hex) >= min_ratio:
+            return candidate
+    return target
 
 
 def get_all_script_card_palette(

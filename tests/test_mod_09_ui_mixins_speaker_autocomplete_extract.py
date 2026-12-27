@@ -274,15 +274,18 @@ class TestMod09UIMixinsSpeakerAutocompleteExtract(unittest.TestCase):
         self.assertIn("speaker_var", misora.MisoraApp._TK_VAR_ATTRS)
         self.assertIn("var_continuous_view", misora.MisoraApp._TK_VAR_ATTRS)
 
-        misora_path = REPO_ROOT / "misora.py"
-        misora_tree = ast.parse(misora_path.read_text(encoding="utf-8"), filename=str(misora_path))
-        teardown = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
+        lifecycle_path = REPO_ROOT / "ui" / "kernels" / "lifecycle_prefs_kernel.py"
+        lifecycle_tree = ast.parse(lifecycle_path.read_text(encoding="utf-8"), filename=str(lifecycle_path))
+        next(
+            node for node in lifecycle_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_teardown_app_resources"
+        )
         attrs = {
-            node.attr for node in ast.walk(teardown)
+            node.attr for node in ast.walk(lifecycle_tree)
             if isinstance(node, ast.Attribute)
         }
         str_consts = {
-            node.value for node in ast.walk(teardown)
+            node.value for node in ast.walk(lifecycle_tree)
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         }
         self.assertIn("_speaker_focus_out_after_id", attrs | str_consts)
@@ -293,9 +296,14 @@ class TestMod09UIMixinsSpeakerAutocompleteExtract(unittest.TestCase):
                 and isinstance(node.func.value, ast.Name)
                 and node.func.value.id == "self"
                 and node.func.attr == "_close_speaker_autocomplete"
-                for node in ast.walk(teardown)
+                for node in ast.walk(lifecycle_tree)
             )
         )
+        misora_path = REPO_ROOT / "misora.py"
+        misora_source = misora_path.read_text(encoding="utf-8")
+        misora_tree = ast.parse(misora_source, filename=str(misora_path))
+        wrapper = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
+        self.assertIn("lifecycle_prefs_kernel._teardown_app_resources(self)", ast.get_source_segment(misora_source, wrapper) or "")
 
     def test_05_symbol_indexer_includes_speaker_autocomplete_mixin(self) -> None:
         indexer_path = REPO_ROOT / "tools" / "generate_symbol_index.py"

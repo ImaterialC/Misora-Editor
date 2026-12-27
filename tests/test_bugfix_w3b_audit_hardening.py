@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
+import io
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from core.logger import MisoraLogger
 from core.mtl_engine import MTLConfig, MTLEngine
 from core.xuat_cleanup import (
     CleanupCandidate,
@@ -18,7 +23,6 @@ from core.xuat_cleanup import (
     execute_cleanup,
     verify_source_fingerprints,
 )
-
 
 _REPO = Path(__file__).resolve().parent.parent
 _SECRET = "sk-secret-value-123"
@@ -68,6 +72,28 @@ def _cleanup_case(root: Path):
 
 class TestBugfixW3BAuditHardening(unittest.TestCase):
     """All tests run without creating any Tk window or using third-party packages."""
+
+    def test_logger_flush_timeout_tracks_inflight_write(self) -> None:
+        import threading
+
+        from core.logger import LogEntry, MisoraLogger
+
+        with tempfile.TemporaryDirectory() as td:
+            logger = MisoraLogger(Path(td) / "flush.log")
+            entered, release = threading.Event(), threading.Event()
+
+            def blocked_write(_entry):
+                entered.set()
+                release.wait(timeout=1.0)
+
+            logger._write_entry_to_file = blocked_write
+            logger._file_queue.put(LogEntry("now", "INFO", "File I/O", "flush timeout probe"))
+            logger._start_writer_thread_if_needed()
+            self.assertTrue(entered.wait(timeout=1.0))
+            self.assertFalse(logger.flush(timeout=0.01))
+            release.set()
+            self.assertTrue(logger.flush(timeout=1.0))
+            self.assertTrue(logger.close(timeout=1.0))
 
     def test_01_llm_allows_https_and_loopback_http_with_api_key(self) -> None:
         urls = (
@@ -295,6 +321,7 @@ class TestBugfixW3BAuditHardening(unittest.TestCase):
         """AUD-17: _SafeRedirectHandler blocks https->http downgrade and strips Authorization on cross-origin redirect."""
         import urllib.error
         import urllib.request
+
         from core.mtl_engine import _SafeRedirectHandler, _validate_llm_endpoint_url
 
         handler = _SafeRedirectHandler(validator=lambda _req, url: _validate_llm_endpoint_url(url, _SECRET))
@@ -324,12 +351,6 @@ class TestBugfixW3BAuditHardening(unittest.TestCase):
 
     def test_09_aud15_logger_close_drains_cleanly_and_reports_timeout_drops(self) -> None:
         """AUD-15: MisoraLogger.close() drains within timeout and reports dropped count explicitly on forced timeout."""
-        import contextlib
-        import io
-        import threading
-        import time
-        from core.logger import MisoraLogger
-
         with tempfile.TemporaryDirectory(prefix="misora_aud15_") as td:
             # 1. Clean drain within timeout -> returns True, dropped_on_close_count == 0
             log_ok = MisoraLogger(Path(td) / "ok.log")
@@ -343,7 +364,7 @@ class TestBugfixW3BAuditHardening(unittest.TestCase):
             log_ok._write_entry_to_file = medium_write  # type: ignore
             with contextlib.redirect_stdout(io.StringIO()):
                 for i in range(4):
-                    log_ok.info("File I/O", f"ok-{i}")
+                    log_ok.info("File I/O", f"ok-{i}")  # noqa: PLE1205
                 drained = log_ok.close(timeout=1.5)
             self.assertTrue(drained)
             self.assertEqual(log_ok.dropped_on_close_count, 0)
@@ -362,7 +383,7 @@ class TestBugfixW3BAuditHardening(unittest.TestCase):
             log_to._write_entry_to_file = blocked_write  # type: ignore
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 for i in range(5):
-                    log_to.info("File I/O", f"drop-{i}")
+                    log_to.info("File I/O", f"drop-{i}")  # noqa: PLE1205
                 entered.wait(timeout=1.0)
                 drained_to = log_to.close(timeout=0.05)
                 release.set()
