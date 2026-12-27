@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from typing import Any, Callable, TypeVar
 
 _Worker = TypeVar("_Worker")
@@ -115,10 +116,23 @@ if sys.platform == "win32":
     _PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
     _PROC_THREAD_ATTRIBUTE_JOB_LIST = 0x0002000D
     _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+    _JobObjectBasicAccountingInformation = 1
     _JobObjectExtendedLimitInformation = 9
     _WAIT_OBJECT_0 = 0x00000000
     _WAIT_TIMEOUT = 0x00000102
     _STILL_ACTIVE = 259
+
+    class _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("TotalUserTime", ctypes.c_longlong),
+            ("TotalKernelTime", ctypes.c_longlong),
+            ("ThisPeriodTotalUserTime", ctypes.c_longlong),
+            ("ThisPeriodTotalKernelTime", ctypes.c_longlong),
+            ("TotalPageFaultCount", wintypes.DWORD),
+            ("TotalProcesses", wintypes.DWORD),
+            ("ActiveProcesses", wintypes.DWORD),
+            ("TotalTerminatedProcesses", wintypes.DWORD),
+        ]
 
     class _SECURITY_ATTRIBUTES(ctypes.Structure):
         _fields_ = [
@@ -272,6 +286,15 @@ if sys.platform == "win32":
         k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
         k32.GetExitCodeProcess.restype = wintypes.BOOL
 
+        k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k32.TerminateJobObject.restype = wintypes.BOOL
+
+        k32.QueryInformationJobObject.argtypes = [
+            wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
+        k32.QueryInformationJobObject.restype = wintypes.BOOL
+
         k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
         k32.TerminateProcess.restype = wintypes.BOOL
 
@@ -329,6 +352,38 @@ def spawn_contained_process(
                 k32.CloseHandle(h)
             except Exception:
                 pass
+
+    def _terminate_and_close(process: Any, job: Any) -> None:
+        # Termination is asynchronous. Keep both handles until the worker has
+        # exited and the job reports no descendants still holding the cwd.
+        try:
+            if not process:
+                return
+            deadline = time.monotonic() + 1.0
+            try:
+                terminating_job = job and k32.TerminateJobObject(job, 1)
+            except (AttributeError, OSError):
+                terminating_job = False
+            if not terminating_job:
+                # KILL_ON_JOB_CLOSE also covers descendants if explicit kill failed.
+                _safe_close_handle(job)
+                job = None
+                k32.TerminateProcess(process, 1)
+            k32.WaitForSingleObject(process, max(0, int((deadline - time.monotonic()) * 1000)))
+            info = _JOBOBJECT_BASIC_ACCOUNTING_INFORMATION()
+            while job and k32.QueryInformationJobObject(
+                job, _JobObjectBasicAccountingInformation, ctypes.byref(info), ctypes.sizeof(info), None
+            ):
+                remaining = deadline - time.monotonic()
+                if not info.ActiveProcesses or remaining <= 0:
+                    break
+                time.sleep(min(0.01, remaining))
+        except (AttributeError, OSError):
+            # Always release the job and preserve an existing startup exception.
+            pass
+        finally:
+            _safe_close_handle(job)
+            _safe_close_handle(process)
 
     def _open_stream(fd: int, mode: str) -> Any:
         stream = os.fdopen(fd, mode, buffering=0)
@@ -501,28 +556,13 @@ def spawn_contained_process(
                 j = job_ref[0]
                 proc_ref[0] = None
                 job_ref[0] = None
-            if p:
-                try:
-                    k32.TerminateProcess(p, 1)
-                except Exception:
-                    pass
-                _safe_close_handle(p)
-            if j:
-                _safe_close_handle(j)
+            _terminate_and_close(p, j)
 
         control = ProcessControl(_kill, _poll_exit, killed_event)
         return attach(stdin_file, stdout_file, stderr_file, control)
     except Exception:
-        if h_proc:
-            try:
-                k32.TerminateProcess(h_proc, 1)
-            except Exception:
-                pass
-            _safe_close_handle(h_proc)
-        if h_thread:
-            _safe_close_handle(h_thread)
-        if h_job:
-            _safe_close_handle(h_job)
+        _terminate_and_close(h_proc, h_job)
+        _safe_close_handle(h_thread)
         for stream in owned_streams:
             try:
                 stream.close()

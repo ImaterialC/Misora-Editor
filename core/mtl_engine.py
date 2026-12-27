@@ -8,6 +8,7 @@ and local XUAT dictionary caching using Python standard library only (urllib.req
 from __future__ import annotations
 
 import inspect
+import ipaddress
 import json
 import queue
 import re
@@ -165,7 +166,10 @@ def _validate_llm_endpoint_url(base_url: str, api_key: str) -> str:
     if scheme not in {"http", "https"} or not hostname:
         raise ValueError(invalid_message)
 
-    is_loopback = hostname.lower() in {"localhost", "127.0.0.1", "::1"}
+    try:
+        is_loopback = ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        is_loopback = hostname.lower() == "localhost"
 
     if scheme == "http" and api_key.strip() and not is_loopback:
         raise ValueError(

@@ -214,7 +214,7 @@ def validate_quick_launch_url(url: str) -> Tuple[bool, str, str]:
       unspecified IPs (`0.0.0.0`, `::`), and non-canonical IPv4 forms (`2130706433`, `127.1`,
       `0177.0.0.1`, `0x7f000001`).
     - Allows `https` for valid hostnames/IPs and `http` strictly for loopback
-      (`localhost`, `127.0.0.1`, `::1`).
+      (`localhost`, `127.0.0.0/8`, `::1`).
     """
     if not isinstance(url, str) or not url:
         return False, "", "URL cannot be empty."
@@ -290,9 +290,10 @@ def validate_quick_launch_url(url: str) -> Tuple[bool, str, str]:
     # Check canonical IP address vs DNS hostname
     is_ip = False
     norm_host = hostname.lower()
-    is_loopback = norm_host in {"localhost", "127.0.0.1", "::1"}
+    is_loopback = norm_host == "localhost"
     try:
         ip_obj = ipaddress.ip_address(norm_host)
+        is_loopback = ip_obj.is_loopback
         is_ip = True
     except ValueError:
         ip_obj = None
@@ -320,7 +321,7 @@ def validate_quick_launch_url(url: str) -> Tuple[bool, str, str]:
         return (
             False,
             "",
-            "Plaintext http:// is only allowed for local loopback hosts (localhost, 127.0.0.1, ::1).",
+            "Plaintext http:// is only allowed for local loopback hosts (localhost, 127.0.0.0/8, ::1).",
         )
 
     norm_netloc = f"{norm_host}:{port_num}" if port_num is not None else norm_host

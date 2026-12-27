@@ -190,14 +190,20 @@ class _WorkerHandle:
             if self._closed:
                 return
             self._closed = True
-        try:
-            self._kill_fn()
-        except Exception:
-            pass
-        try:
-            self.stdin_file.close()
-        except Exception:
-            pass
+            try:
+                self._kill_fn()
+            except Exception:
+                pass
+            try:
+                self.stdin_file.close()
+            except Exception:
+                pass
+            # Readers own their streams. Allow both finally blocks to finish
+            # within one deadline, including when cancellation races shutdown.
+            deadline = time.monotonic() + 0.5
+            for reader in (self._stdout_thread, self._stderr_thread):
+                if reader is not None and reader is not threading.current_thread():
+                    reader.join(timeout=max(0.0, deadline - time.monotonic()))
 
 
 def _spawn_win32_atlas_worker(
