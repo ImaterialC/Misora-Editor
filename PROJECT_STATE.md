@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-27 · `v1.5.7` Auto Story Phase 2 verification (branch `feat/v157-autostory-worker-isolation`).
-**Version authority:** root `__init__.py` (`1.5.7`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`).
+**Snapshot:** 2026-12-27 · `v1.5.8` Auto Story Phase 3 (branch `feat/v158-autostory-4mode-dashboard`).
+**Version authority:** root `__init__.py` (`1.5.8`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`).
 
 ## Current architecture
 
@@ -21,10 +21,11 @@
 - `v1.5.5` Step 3 (`feat/v155-cat-adv-local-override`) adds local 1-box overrides for Default and shared `36`/`85` boxes: detached splice proof (`assess_local_adv_override`, `plan_local_adv_override`, `assess_adv_scopes`, `prepare_local_override`) preserving `_shape`, shifted PA-04 `_ownership`, and neighbor effective values; `DocumentRecordsDelta.native_adv_override` atomic Undo/Redo; generalized `command_only` + `_adv_saved_effective` checkpointing; and `This box only` (default) vs `Shared` scope radios in `ui/adv_inspector.py`. Live-game verification is OUT OF SCOPE.
 - `v1.5.6` Auto Story Phase 1 adds the Kyouka v1.0.148+ adapter and pinned Story bundle sync, manifest-free root-bound inventory discovery, `--auto-download`, bounded timeout configuration, strict report/path validation, durable source-bound apply/undo receipts, protected color markup, ADV META/nameplate hardening and literal-`\n` ADV wrapping.
 - `v1.5.7` Auto Story Phase 2 adds the standalone block reply protocol, JSON compatibility, per-slot quarantine and partial episode installation, sparse retry with context and hints, durable `isolation.json` lifecycle, and launcher Option 6. The worker remains standard-library-only; see the Phase 2 verification report in `ImaterialC/A` for exact gate results.
+- `v1.5.8` Auto Story Phase 3 completes the three-phase Auto Story overhaul: Agent/Hybrid/ZIP/Web dispatch, arc-preserving batches, optional one-commit Hybrid Web publication, non-destructive partial collection, isolated retry routing, and a full-queue interactive offline dashboard. See the Phase 3 verification report in `ImaterialC/A` for pinned local and Hosted CI evidence.
 
 ## Latest verification snapshot
 
-- **`v1.5.7` Auto Story Phase 2:** local and Hosted CI verification results, exact SHAs, report and merge state are recorded in the Phase 2 verification report in `ImaterialC/A`.
+- **`v1.5.8` Auto Story Phase 3:** local and Hosted CI verification results, exact SHAs, report and merge state are recorded in the Phase 3 verification report in `ImaterialC/A`.
 - **Track 5 baseline (`main@df257c4b`):** Step A passed (232 tracked Python files), Step D passed (43 suites: 461 PASS / 2 SKIP / 0 FAIL / 0 ERROR), Live Windows Tk passed (6 suites: 36/36 PASS), and N-4 `CHECK PASS` at indexed revision `bfa156ff`.
 - **`v1.5.0` Release Cut gate:** Step A passed (234 tracked Python files); Rule 22, 4-module runtime version parity and Step B passed. Step D passed (43 suites, 461 PASS / 2 SKIP / 0 FAIL / 0 ERROR). Live Windows Tk passed (9 suites, 62 PASS / 0 SKIP / 0 FAIL / 0 ERROR). PRE/POST bytecode count remained 106. N-4 regeneration and parity follow the source commit.
 - Hosted headless checks exclude live Tk/DPI, licensed ATLAS, local MeCab dictionaries and proprietary bundle fixtures. Native Windows 125% visual checks and live game-client gates remain in [MANUAL_QA.md](docs/project/MANUAL_QA.md).
@@ -34,7 +35,7 @@
 - Feature Freeze remains active for `PA-05b2`, `PA-05c`, `PA-06`, `Q-18`, and deferred `T-14` automated ZIP/EXE packaging. Each needs a separate charter and explicit Project Lead GO. `PERF-01` / `T-12` remains deferred.
 - `PA-04` is graduated. `PA-05c` remains parked/frozen and still requires separate Project Lead authorization. `SUB-02` live subtitle playback verification is pending. `Track 4`, Issue #46, `PA-05a`, and Desktop Glossary v4 native Windows 125% OS DPI checks remain open.
 - `T-08b` remains ACTIVE pending formal M-1/M-2 sign-off. `T-16` remains ACTIVE — REPRO NEEDED. See [BUGS.md](docs/project/BUGS.md) and [MANUAL_QA.md](docs/project/MANUAL_QA.md).
-- Next queued roadmap target: **`v1.5.7+`** (Misora Auto Story follow-up; roadmap presence is not implementation authorization). Proposals live in [FEATURES.md](docs/project/FEATURES.md), test caveats in [TEST_DEBT.md](docs/project/TEST_DEBT.md), and completed engineering in [MILESTONES.md](docs/project/MILESTONES.md). Docs-only and N-4 commits do not increment `__version__` (`DEC-31`).
+- The three-phase Auto Story overhaul (`v1.5.6`–`v1.5.8`) is complete. New proposals live in [FEATURES.md](docs/project/FEATURES.md), test caveats in [TEST_DEBT.md](docs/project/TEST_DEBT.md), and completed engineering in [MILESTONES.md](docs/project/MILESTONES.md). Docs-only and N-4 commits do not increment `__version__` (`DEC-31`).
 
 ## How to start an AI task
 
