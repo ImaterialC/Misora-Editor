@@ -1730,7 +1730,8 @@ class TestV155LocalAdvHostKernel(TestV154NativeAdvEditing):
             app._save_user_prefs = Mock()
 
             # Write failure preserves dirty and baselines
-            with patch.object(misora, "write_atomic_encoded", side_effect=OSError("disk full")):
+            with patch.object(misora, "write_atomic_encoded", side_effect=OSError("disk full")), \
+                 patch.object(misora.messagebox, "showerror", return_value=None):
                 self.assertFalse(app.on_save())
                 self.assertTrue(entry["dirty"])
                 self.assertTrue(app.is_dirty)
