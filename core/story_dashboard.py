@@ -11,7 +11,7 @@ def copy_to_clipboard(text):
         return False
     try:
         system = os.path.join(os.environ["SystemRoot"], "System32")
-        subprocess.run([os.path.join(system, "clip.exe")], input=text.encode("utf-16-le"),
+        subprocess.run([os.path.join(system, "clip.exe")], input=text.encode("utf-16"),
                        capture_output=True, timeout=5, check=True)
         return True
     except (OSError, KeyError, UnicodeError, subprocess.SubprocessError):
@@ -100,10 +100,10 @@ function add(parent,tag,text=""){
   parent.appendChild(node);
   return node;
 }
-const sentKey="misora_sent_"+data.run;
+const sentKey=data.run ? "misora_sent_"+data.run : null;
 let sent=new Set();
 try{
-  const stored=JSON.parse(localStorage.getItem(sentKey));
+  const stored=sentKey ? JSON.parse(localStorage.getItem(sentKey)) : null;
   if(Array.isArray(stored))sent=new Set(stored);
 }catch{}
 function dispatchToggle(parent,id){
@@ -117,7 +117,7 @@ function dispatchToggle(parent,id){
   function mark(value){
     if(value)sent.add(id);else sent.delete(id);
     refresh();
-    try{localStorage.setItem(sentKey,JSON.stringify([...sent]));}catch{}
+    try{if(sentKey)localStorage.setItem(sentKey,JSON.stringify([...sent]));}catch{}
   }
   toggle.onclick=()=>mark(!sent.has(id));
   refresh();
@@ -131,9 +131,12 @@ function actions(parent,prompts,paths,mark){
     const button=add(group,"button",label);
     if(group===controls)button.className="primary";
     button.onclick=async()=>{
-      if(group===controls && mark)mark();
       feedback.replaceChildren();
-      try{await navigator.clipboard.writeText(text);feedback.textContent="Copied";}
+      try{
+        await navigator.clipboard.writeText(text);
+        if(group===controls && mark)mark();
+        feedback.textContent="Copied";
+      }
       catch{
         feedback.textContent="Press Ctrl+C to copy the selected text.";
         const box=add(feedback,"textarea",text);
@@ -186,7 +189,8 @@ if(batches.length){
     add(heading,"h3",b.id+" · "+b.count+(b.count===1?" episode":" episodes"));
     const mark=dispatchToggle(heading,b.id);
     if(b.first_id)add(card,"div",b.first_id+(b.last_id && b.last_id!==b.first_id?" – "+b.last_id:""));
-    const totals=b.counts||perBatch.get(b.id)||{}, pills=add(card,"div");
+    const totals=(b.counts && b.counts.Installed != null) ? b.counts : (perBatch.get(b.id)||{});
+    const pills=add(card,"div");
     if(b.est_tokens)add(pills,"span","~"+Math.ceil(b.est_tokens/1000)+"k tok").className="Pending";
     if(b.oversized)add(pills,"span","Oversized").className="Held";
     for(const s of statuses)add(pills,"span",s+" "+(totals[s]||0)).className=s;
@@ -195,7 +199,7 @@ if(batches.length){
       ["Copy ZIP Prompt",b.zip_prompt],
       ["Copy Web Prompt",b.web_prompt]
     ],[["Copy Folder",b.folder],["Copy ZIP Path",b.zip],["Copy Web URL",b.web_url||b.web]],mark);
-    return {card,done:totals.Installed===b.count};
+    return {card,done:Number(b.count)>0 && Number(totals.Installed)===Number(b.count)};
   });
   const filters=byId("batchFilters");
   for(const label of ["All batches","Action needed","Done"]){

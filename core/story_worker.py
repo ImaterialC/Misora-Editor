@@ -12,7 +12,11 @@ from pathlib import Path
 
 LIMIT = 8 * 1024 * 1024
 JP = re.compile(r"[ぁ-ゖァ-ヺ一-鿿㐀-䶿ｦ-ﾝ]")
-JUNK = re.compile(r"(?i)\[\[G_|(?:TL|translator(?:'s)?)\s*note\s*[:：]|\b(?:TODO|TBD|FIXME|dummy|placeholder|untranslated|lorem ipsum)\b|^\s*(?:N/A|xxx|test translation)\s*$")
+JUNK = re.compile(
+    r"(?i)\[\[G_|(?:TL|translator(?:'s)?)\s*note\s*[:：]"
+    r"|\b(?:TODO|TBD|FIXME|untranslated|lorem ipsum)\b"
+    r"|^\s*(?:N/A|xxx|test translation|dummy|placeholder)\s*$"
+)
 TOKEN = re.compile(r"(\[\[G_[^\]\r\n]+\]\]|\[[^\]\n]*\]|</?(?:size|color|b|i|rub)[^<>]*>|\{[^}\n]*\}|%[sd]|%3D)", re.IGNORECASE)
 
 
@@ -46,7 +50,8 @@ def decode(data):
 
 
 def _read_bytes(path):
-    if path.is_symlink() or path.is_junction() or not path.is_file() or path.stat().st_size > LIMIT:
+    if (path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+            or not path.is_file() or path.stat().st_size > LIMIT):
         raise ValueError(f"unsafe or oversized file: {path.name}")
     return path.read_bytes()
 
@@ -73,7 +78,7 @@ def parse_block_reply(text: str) -> dict:
     return {"batch": match[1], "t": lines, "hold": holds}
 
 
-def _parse_slots(rows, *, unescape_body=False):
+def _parse_slots(rows):
     lines, holds = {}, {}
     for row in rows:
         if row.rstrip(" \t") == "@end":
@@ -89,8 +94,12 @@ def _parse_slots(rows, *, unescape_body=False):
         body = next(rows, "")
         if not body.strip() or (body.startswith("@") and not body.startswith("@@")):
             raise ValueError(f"#{key}: expected one non-empty line, escape leading @ with @@")
-        value = body.replace("@@", "@") if unescape_body else body.removeprefix("@")
-        (holds if marker[1] else lines)[key] = value
+        value = body[1:] if body.startswith("@@") else body
+        if marker[1]:
+            _check_hold(key, value)
+            holds[key] = value
+        else:
+            lines[key] = value
     raise ValueError("missing @end")
 
 
@@ -106,11 +115,9 @@ def parse_direct_block_reply(text: str) -> dict:
         raise ValueError("expected direct @v4 episode reply, not @batch")
     if header.rstrip(" \t") != "@v4":
         rows = chain((header,), rows)
-    lines, holds = _parse_slots(rows, unescape_body=True)
+    lines, holds = _parse_slots(rows)
     reply = {"version": 4, "lines": lines}
     if holds:
-        for key, reason in holds.items():
-            _check_hold(key, reason)
         reply["hold"] = holds
     return reply
 
@@ -192,7 +199,7 @@ def check_line(src, dst):
         return "unchanged"
     if JP.search(plain):
         return "Japanese remains"
-    if len(JP.findall(TOKEN.sub("", src))) > 2 and not re.search(r"[a-zA-Z0-9]", plain) and not TOKEN.search(dst):
+    if re.search(r"[ぁ-んァ-ヶ一-龥]", src) and not re.search(r"[A-Za-z0-9]", plain):
         return "empty translation"
 
 
@@ -220,8 +227,11 @@ ATTR_TAG = re.compile(r"\[(?:size|color|url|rub:)[^\]\r\n]*\]|<(?:size|color|rub
 LEAK = re.compile(r"\[\[g_|(?<![a-z0-9_])g_[a-z]+_\d{4,}", re.IGNORECASE)
 SPOKEN = {"dialogue", "narration", "lipsync", "movie"}
 WIRE_ECHO = re.compile(
-    r'@(?:batch|end|hold)\b|\{\s*"(?:batch"\s*:|version"\s*:\s*4\b)'
-    r'|"(?:arc_overview|term_rules|unconfirmed|suffixes|speakers)"|\[\s*"(?:batch|rule)"\s*,'
+    r'(?:^|\s)@(?:batch\s+[0-9a-f]{8}\b|hold\s+[1-9][0-9]*\b|end[ \t]*$)'
+    r'|\{\s*"(?:batch"\s*:|version"\s*:\s*4\b)'
+    r'|"(?:arc_overview|term_rules|unconfirmed|suffixes)"'
+    r'|"speakers"\s*:'
+    r'|\[\s*"(?:batch|rule)"\s*,'
 )
 COLLAPSE_REASON = "duplicate translation across distinct sources"
 
@@ -240,6 +250,9 @@ def _validate_value(line, value):
     if not isinstance(value, str) or not value.strip() or len(value) > 65536:
         raise ValueError("expected non-blank English, maximum 65536 characters")
     src = line["text"]
+    if ("\ufeff" in value or "\u200b" in value
+            or any(char in value and char not in src for char in ("\u200c", "\u200d"))):
+        raise ValueError("unexpected invisible format character")
     if any(match[0] not in src for match in WIRE_ECHO.finditer(value)):
         raise ValueError("wire echo leak")
     if "=" in protect_equals(value) or re.search(r"[\r\n]|\\n", value):
@@ -438,7 +451,7 @@ def check_job_hygiene(root, *, allowed=None, expected=None):
     return job
 
 
-def _checkpoint_parts(state, lines):
+def _checkpoint_parts(state, lines, *, revalidate=False):
     saved, held = state.get("t"), state.get("hold")
     isolated, hints = state.get("isolated", {}), state.get("hints", {})
     if not all(isinstance(part, dict) for part in (saved, held, isolated, hints)):
@@ -446,7 +459,8 @@ def _checkpoint_parts(state, lines):
     done = saved.keys() | held.keys() | isolated.keys()
     if (len(done) != len(saved) + len(held) + len(isolated)
             or (lines is not None and not (done | hints.keys()) <= lines.keys())
-            or any(not isinstance(v, str) for part in (saved, held, hints) for v in part.values())
+            or any(not isinstance(v, str) for v in hints.values())
+            or (not revalidate and any(not isinstance(v, str) for part in (saved, held) for v in part.values()))
             or any(not isinstance(v, dict) or not isinstance(v.get("reason"), str)
                    or not isinstance(v.get("candidate"), str) for v in isolated.values())):
         raise ValueError("inconsistent checkpoint")
@@ -552,13 +566,42 @@ def _translate(packet, keys, payload, prior):
     return valid, holds, isolated
 
 
+def _resume_checkpoint(sid, path, state, packet):
+    lines = packet["lines"]
+    saved, held, isolated, done = _checkpoint_parts(state, lines, revalidate=True)
+    last = state.get("last")
+    if (done or "last" in state) and not isinstance(last, dict):
+        raise ValueError(f"{sid}: invalid checkpoint")
+    try:
+        for key, reason in held.items():
+            _check_hold(key, reason)
+    except ValueError as exc:
+        raise ValueError(f"{sid}: invalid checkpoint") from exc
+
+    # Moving a slot to isolation preserves the completed slot set.
+    before = len(saved)
+    for key, value in list(saved.items()):
+        try:
+            _preview(packet, lines[key], value)
+        except ValueError as exc:
+            isolated[key] = {"reason": f"invalid cached value: {exc}", "candidate": str(value)[:500]}
+            del saved[key]
+    for key in sorted(_collapse(lines, saved)):
+        isolated[key] = {"reason": COLLAPSE_REASON, "candidate": saved.pop(key)[:500]}
+    if len(saved) != before:
+        state["isolated"] = isolated
+        save(path, state)
+    return saved, held, isolated, done
+
+
 def run_worker(root, payload=None, *, first=True):
     job = check_job_hygiene(root)
     key = digest(encode(job))
     results = root / "results"
     results.mkdir(exist_ok=True)
     counts = {"saved": 0, "held": 0, "isolated": 0, "rem": 0}
-    current = last = None
+    current = None
+    seen_receipts = set()
     unresolved = []
     for sid in job["ids"]:
         packet = read(root / "packets" / (sid + ".json"))
@@ -567,12 +610,12 @@ def run_worker(root, payload=None, *, first=True):
         state = read(path) if path.exists() else {}
         if state.get("job") != key:
             state = {"job": key, "t": {}, "hold": {}}
-        saved, held, isolated, done = _checkpoint_parts(state, lines)
-        if (done or "last" in state) and not isinstance(state.get("last"), dict):
-            raise ValueError(f"{sid}: invalid checkpoint")
-        # Later pre-seeded episodes must not hide the actual last step on replay.
-        if done and state["last"].get("batch") != "seed":
-            last = state["last"]
+        saved, held, isolated, done = _resume_checkpoint(sid, path, state, packet)
+        last = state.get("last")
+        if isinstance(last, dict) and last.get("batch") != "seed":
+            if not isinstance(last.get("batch"), str) or not isinstance(last.get("sha"), str):
+                raise ValueError(f"{sid}: invalid checkpoint")
+            seen_receipts.add((last["batch"], last["sha"]))
         counts["saved"] += len(saved)
         counts["held"] += len(held)
         counts["isolated"] += len(isolated)
@@ -597,8 +640,10 @@ def run_worker(root, payload=None, *, first=True):
 
     if payload is not None:
         receipt = {"batch": payload.get("batch"), "sha": digest(encode(payload))}
-        if last == receipt:
-            _emit("ok", {"replay": True, "next_printed": bool(current)})
+        if not isinstance(receipt["batch"], str):
+            raise ValueError("stale or conflicting batch")
+        if (receipt["batch"], receipt["sha"]) in seen_receipts:
+            _emit("ok", {"replay": True})
         else:
             if not current or receipt["batch"] != current[-1]:
                 raise ValueError("stale or conflicting batch")

@@ -293,7 +293,8 @@ def _bundle_chunks(names):
     chunk, size = [], 0
     for name in names:
         length = len(name.encode("utf-8")) + 1
-        if length > MAX_BUNDLE_LIST_BYTES or name.strip() != name or name.splitlines() != [name]:
+        if (length > MAX_BUNDLE_LIST_BYTES or name.strip() != name
+                or name.splitlines() != [name] or "\x00" in name):
             raise ValueError("Invalid literal bundle name")
         if len(chunk) >= MAX_BUNDLE_LIST_CHUNK or size + length > MAX_BUNDLE_LIST_BYTES:
             yield chunk
@@ -348,6 +349,9 @@ def sync_story_bundles(kyouka_root, output_dir, *, truth_version, manifest_name,
             if (not isinstance(checks, dict) or "passed" not in checks
                     or type(checks["passed"]) not in (bool, type(None))):
                 raise ValueError("Invalid Kyouka integrity report")
+            if checks["passed"] is False:
+                errors.append(f"{name}: integrity check failed")
+                complete = False
             results.append(KyoukaSyncBundleItem(
                 name, _text(row, "raw_path"), manifest_name, rel, *bundle_metadata(row),
                 _text(row, "download_status"), _text(row, "conversion_status"),
@@ -374,6 +378,6 @@ def update_master_db(kyouka_root, *, python_exe=None, timeout=DEFAULT_KYOUKA_TIM
     changed = status in ("updated", "rebuilt_local")
     if (not changed and status not in ("up_to_date", "offline_fallback")) or data.get("updated") is not changed:
         raise ValueError(f"Invalid Kyouka DB update: {status}")
-    truth = data["truth_version"]
+    truth = data.get("truth_version")
     return KyoukaMasterDbResult(data["application_version"], status, _truth(truth) if truth is not None else None,
                                 _text(data, "db_path"), changed, _strings(data, "warnings"), _error(data))

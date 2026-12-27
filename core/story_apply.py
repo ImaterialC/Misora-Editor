@@ -149,14 +149,17 @@ _LEGACY_KEYS = {"sha", "file", "state"}
 _BOUND_KEYS = _LEGACY_KEYS | {"sid", "source_sha"}
 
 
-def _receipt_destination(sid, output, receipt, expected_run, expected_source_sha):
+def _receipt_destination(sid, output, receipt, expected_run, expected_source_sha, *,
+                         require_provenance: bool = False):
     leaf = family_for(sid).filename(sid)
     if (not isinstance(receipt, dict)
             or set(receipt) not in (_LEGACY_KEYS, _BOUND_KEYS, _BOUND_KEYS | {"run"})
             or receipt["file"] != leaf or not isinstance(receipt["sha"], str)
             or not _SHA.fullmatch(receipt["sha"])
-            or receipt["state"] not in ("pending", "installed", "undone", "blocked")):
+            or receipt["state"] not in ("pending", "installed", "undone", "blocked", "undo_pending")):
         raise ValueError("invalid receipt or output filename")
+    if require_provenance and ("sid" not in receipt or (expected_run is not None and "run" not in receipt)):
+        raise ValueError("missing receipt provenance")
     if "sid" in receipt:
         source = receipt["source_sha"]
         if (receipt["sid"] != sid or not isinstance(source, str) or not _SHA.fullmatch(source)
@@ -188,16 +191,22 @@ def _inspect(sid, output, journal, expected_run, expected_source_sha):
         state = receipt["state"]
         if state == "undone":
             return state, dest, "", receipt
-        if state == "blocked":
-            return "conflict_blocked", dest, "publish collision blocked", receipt
-        if state == "pending":
+        if state in ("blocked", "pending", "undo_pending"):
             try:
                 os.lstat(dest)
             except FileNotFoundError:
+                if state == "blocked":
+                    return "recoverable_clear", dest, "collision cleared", receipt
+                if state == "undo_pending":
+                    return "recoverable_clear", dest, "interrupted undo after unlink", receipt
                 return "recoverable_clear", dest, "interrupted before publish", receipt
+            if state == "blocked":
+                return "conflict_blocked", dest, "publish collision blocked", receipt
             if _matches_output(dest, receipt):
+                if state == "undo_pending":
+                    return "recoverable_undo", dest, "interrupted undo before unlink", receipt
                 return "recoverable_promote", dest, "interrupted after publish", receipt
-            return "conflict_blocked", dest, "pending receipt conflicts with destination", receipt
+            return "conflict_blocked", dest, f"{state} receipt conflicts with destination", receipt
         if dest.is_file() and _matches_output(dest, receipt):
             return "installed", dest, "", receipt
         return "conflict_blocked", dest, "ownership uncertain, missing or edited", receipt
@@ -211,13 +220,17 @@ def inspect_receipt(sid, output, journal, *, expected_run=None, expected_source_
     return status, dest, reason
 
 
-def reconcile_pending_receipt(sid, output, journal, *, expected_run=None, expected_source_sha=None):
-    """Caller holds the workflow lock. Only pending receipts may transition here."""
+def reconcile_pending_receipt(sid, output, journal, *, expected_run=None, expected_source_sha=None,
+                              for_undo=False):
+    """Recover interrupted publish or undo under the caller's workflow lock."""
     status, dest, _, receipt = _inspect(sid, output, journal, expected_run, expected_source_sha)
-    if status == "recoverable_promote":
+    if status == "recoverable_promote" or (status == "recoverable_undo" and not for_undo):
         save(journal, receipt | {"state": "installed"})
         return "promoted", dest
-    if status == "recoverable_clear":
+    if status == "recoverable_undo":
+        dest.unlink()
+        fsync_directory_best_effort(dest.parent)
+    if status in ("recoverable_clear", "recoverable_undo"):
         save(journal, receipt | {"state": "undone"})
         return "cleared_unpublished", dest
     return {"installed": "already_installed", "undone": "cleared_unpublished"}.get(status, status), dest
@@ -233,7 +246,7 @@ def owned_output(sid, output, receipt, *, expected_run=None, expected_source_sha
 
 def undo(sid, output, journal, *, expected_run=None, expected_source_sha=None):
     status, _ = reconcile_pending_receipt(sid, output, journal, expected_run=expected_run,
-                                          expected_source_sha=expected_source_sha)
+                                          expected_source_sha=expected_source_sha, for_undo=True)
     if status in ("missing", "cleared_unpublished"):
         return
     if status == "conflict_blocked":
@@ -241,6 +254,7 @@ def undo(sid, output, journal, *, expected_run=None, expected_source_sha=None):
     receipt = read(assert_no_reparse_in_path(journal, must_exist=True))
     dest = owned_output(sid, output, receipt, expected_run=expected_run,
                         expected_source_sha=expected_source_sha)
+    save(journal, receipt | {"state": "undo_pending"})
     dest.unlink()
     fsync_directory_best_effort(dest.parent)
     save(journal, receipt | {"state": "undone"})

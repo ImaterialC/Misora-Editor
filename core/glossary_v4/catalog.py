@@ -3,8 +3,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
+import stat
 from types import MappingProxyType
 from typing import Any, Literal
 
@@ -86,11 +88,29 @@ def load(root: str | Path) -> Snapshot:
         raise ValueError(f"Invalid or inaccessible v4 glossary: {exc}") from exc
 
 
+def _checked_lstat(path: Path) -> os.stat_result:
+    st = os.lstat(path)
+    if (stat.S_ISLNK(st.st_mode)
+            or getattr(st, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+        raise ValueError(f"Symlink or reparse point rejected: {path}")
+    return st
+
+
+def _reject_reparse_ancestors(path: Path) -> Path:
+    raw = Path(os.path.abspath(str(path)))
+    cur = Path(raw.anchor)
+    for part in raw.parts[1:]:
+        cur /= part
+        _checked_lstat(cur)
+    return raw
+
+
 def _load(root: Path) -> Snapshot:
+    root = _reject_reparse_ancestors(root)
     digest = sha256()
 
     def read_json(path):
-        if path.is_symlink() or not path.is_file():
+        if os.path.islink(path) or not stat.S_ISREG(_checked_lstat(path).st_mode):
             raise ValueError(f"Expected regular domain file: {path.name}")
         limit = 4 * 1024 * 1024
         with path.open("rb") as stream:
@@ -101,7 +121,7 @@ def _load(root: Path) -> Snapshot:
         digest.update(raw)
         return decode(raw.decode("utf-8"))
 
-    if root.is_symlink() or getattr(root, "is_junction", lambda: False)() or (root / "glossary.json").exists():
+    if (root / "glossary.json").exists():
         raise ValueError("Expected a single native v4 glossary")
     manifest = read_json(root / "manifest.json")
     if (not isinstance(manifest, dict) or set(manifest) != {"schema_version", "files"} or
