@@ -7,10 +7,12 @@ from hashlib import sha256
 import json
 
 from .catalog import Snapshot, decode
-from .masking import GlossaryPlaceholderEngine, PROTECTED_SPAN_RE, MAX_TRANSLATION
+from .masking import GlossaryPlaceholderEngine, MAX_TRANSLATION, PROTECTED_SPAN_RE, _PROTECTED_SPAN_RE_V1
 
 # Bump on changes to resolution, selection, masking or restoration semantics.
-ADAPTER = "misora-v4-01/b3b12ded/1"
+ADAPTER_V1 = "misora-v4-01/b3b12ded/1"
+ADAPTER = "misora-v4-01/b3b12ded/2"
+_ADAPTER_SPAN_RE = {ADAPTER_V1: _PROTECTED_SPAN_RE_V1, ADAPTER: PROTECTED_SPAN_RE}
 MAX_STATE = 32 * 1024 * 1024
 
 
@@ -20,14 +22,17 @@ def state_digest(text: str) -> str:
 
 
 class Assignment:
-    def __init__(self, root: Snapshot, snapshot: dict | None = None):
+    def __init__(self, root: Snapshot, snapshot: dict | None = None, *, adapter: str = ADAPTER):
         """Pass a loaded glossary and, optionally, the result of units.resolve."""
         self._root = root
         if snapshot is not None and snapshot.get("glossary") != root.digest:
             raise ValueError("Unit resolution is for another glossary")
         self._requests = []
         self._sealed = False
-        self.engine = GlossaryPlaceholderEngine(root)
+        if not isinstance(adapter, str) or adapter not in _ADAPTER_SPAN_RE:
+            raise ValueError("Unknown assignment adapter")
+        self._adapter = adapter
+        self.engine = GlossaryPlaceholderEngine(root, protected_span_re=_ADAPTER_SPAN_RE[adapter])
         self._people = {r["id"]: r for r in self.engine.active_entries
                        if r["category"] == "character" and "entity_id" not in r}
         self._voices = {eid: r["voice"] for eid, r in self._people.items() if "voice" in r}
@@ -61,7 +66,7 @@ class Assignment:
         for request in self._requests:
             _, speaker, _, sub, _ = self._original[request["line_id"]]
             lines.append({"request": request, "speaker": speaker, "substitution": asdict(sub)})
-        state = {"adapter": ADAPTER, "glossary": self._root.digest,
+        state = {"adapter": self._adapter, "glossary": self._root.digest,
                  "resolution": self._evidence(), "lines": lines,
                  "gaps": list(self.gaps.items())}
         text = json.dumps(state, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
@@ -75,10 +80,11 @@ class Assignment:
         if len(text.encode("utf-8")) > MAX_STATE or state_digest(text) != expected_digest:
             raise ValueError("Invalid assignment digest or size")
         state = decode(text)
-        if not isinstance(state, dict) or state.get("adapter") != ADAPTER or state.get("glossary") != root.digest:
+        if (not isinstance(state, dict) or not isinstance(state.get("adapter"), str)
+                or state["adapter"] not in _ADAPTER_SPAN_RE or state.get("glossary") != root.digest):
             raise ValueError("Assignment adapter or glossary changed")
         try:
-            job = cls(root, state["resolution"])
+            job = cls(root, state["resolution"], adapter=state["adapter"])
             for line in state["lines"]:
                 job.add(**line["request"])
             if job.dump_state() != text:
@@ -211,7 +217,8 @@ class Assignment:
             return {"line": line_id, "hold": report.hard_errors}
         if any(c in report.restored_en for c in "=\r\n") or len(report.restored_en) > MAX_TRANSLATION:
             return {"line": line_id, "hold": "invalid restored value"}
-        if PROTECTED_SPAN_RE.findall(source) != PROTECTED_SPAN_RE.findall(report.restored_en):
+        spans = self.engine.protected_span_re
+        if spans.findall(source) != spans.findall(report.restored_en):
             return {"line": line_id, "hold": "protected spans changed"}
         flags = list(dict.fromkeys(report.soft_flags + report.avoid_warnings))
         if ("line", line_id) in self.gaps:

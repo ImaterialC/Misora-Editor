@@ -9,7 +9,19 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 ## [Unreleased]
 
-- Queued roadmap target: `v1.5.5+` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
+- Queued roadmap target: `v1.5.7+` — **Misora Auto Story** follow-up work.
+
+## [1.5.6] — 2026-12-27 (Auto Story Phase 1)
+
+### Added
+- **Kyouka-backed Story sync:** Kyouka v1.0.148+ JSON inventory, pinned TruthVersion sync, grouped raw bundle downloads, explicit check-only/master-database modes, bounded timeout configuration, and manifest-free local inventory discovery.
+- **Story workflow hardening:** durable run/source-bound installation receipts, strict Kyouka JSON and bundle-path validation, and color-markup protection in Glossary v4 assignments.
+
+### Fixed
+- Preserved literal `\n` separators through forced ADV wrapping and binary serialization; skipped numeric/blank LipSync META rows and kept nameplate matching warning-clean.
+
+### Verification
+- Local Windows / Python 3.12 precommit gate: Steps A, B, D and E passed; 43 suites reported 559 PASS / 2 SKIP / 0 FAIL / 0 ERROR, with 0 `.pyc` files before and after.
 
 ## [1.5.5] — 2026-12-27 (CAT ADV Local 1-Box Overrides, Step 3)
 

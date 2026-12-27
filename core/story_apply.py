@@ -1,5 +1,8 @@
 """Local-only installation transactions. No code or paths from returned jobs."""
+import os
+import re
 import shutil
+import stat
 import tempfile
 from pathlib import Path
 
@@ -7,8 +10,11 @@ from .bundle_io import save_bundle_story
 from .lipsync_others import is_placeholder_lines, save_bundle_lipsync
 from .story_family import ADV, LIPSYNC, MOVIE, family_for
 from .story_files import (
+    StoryError,
+    StoryValidationError,
     assert_no_reparse_in_path,
     ensure_safe_directory,
+    fsync_directory_best_effort,
     publish_file_atomic,
 )
 from .story_packet import identity, opened
@@ -108,7 +114,7 @@ def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None):
 
 
 def install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
-            *, report_movie=None):
+            *, report_movie=None, run_id=None):
     dest = output / family_for(sid).filename(sid)
     ensure_safe_directory(output)
     with tempfile.TemporaryDirectory(dir=output, prefix=".stage-") as tmp:
@@ -118,26 +124,119 @@ def install(sid, source, output, binding, addresses, restored, wrap, journal, oc
             report_movie(diagnostics)
         if occupied() or digest(source.read_bytes()) != binding["sha"]:
             raise ValueError("installed elsewhere or source changed")
-        receipt = {"sha": digest(scratch.read_bytes()), "file": dest.name, "state": "pending"}
+        receipt = {"sha": digest(scratch.read_bytes()), "file": dest.name, "state": "pending",
+                   "sid": str(sid), "source_sha": binding["sha"]}
+        if run_id is not None:
+            receipt["run"] = str(run_id)
         save(journal, receipt)
-        publish_file_atomic(scratch, dest, overwrite=False)
-        if digest(dest.read_bytes()) != receipt["sha"]:
+        try:
+            publish_file_atomic(scratch, dest, overwrite=False)
+        except StoryValidationError as exc:
+            if isinstance(exc.__cause__, FileExistsError):
+                save(journal, receipt | {"state": "blocked"})
+            raise
+        if not _matches_output(assert_no_reparse_in_path(dest, must_exist=True), receipt):
             raise ValueError("installation changed")
         save(journal, receipt | {"state": "installed"})
 
 
-def owned_output(sid, output, receipt):
+_SHA = re.compile(r"[0-9a-fA-F]{64}")
+_LEGACY_KEYS = {"sha", "file", "state"}
+_BOUND_KEYS = _LEGACY_KEYS | {"sid", "source_sha"}
+
+
+def _receipt_destination(sid, output, receipt, expected_run, expected_source_sha):
+    leaf = family_for(sid).filename(sid)
+    if (not isinstance(receipt, dict)
+            or set(receipt) not in (_LEGACY_KEYS, _BOUND_KEYS, _BOUND_KEYS | {"run"})
+            or receipt["file"] != leaf or not isinstance(receipt["sha"], str)
+            or not _SHA.fullmatch(receipt["sha"])
+            or receipt["state"] not in ("pending", "installed", "undone", "blocked")):
+        raise ValueError("invalid receipt or output filename")
+    if "sid" in receipt:
+        source = receipt["source_sha"]
+        if (receipt["sid"] != sid or not isinstance(source, str) or not _SHA.fullmatch(source)
+                or (expected_source_sha is not None and source != expected_source_sha)):
+            raise ValueError("receipt source binding mismatch")
+    if "run" in receipt and (not isinstance(receipt["run"], str) or not receipt["run"].strip()
+                             or (expected_run is not None and receipt["run"] != expected_run)):
+        raise ValueError("receipt run mismatch")
+    return assert_no_reparse_in_path(output / leaf, must_exist=False)
+
+
+def _matches_output(dest, receipt):
+    info = os.lstat(dest)
+    return (stat.S_ISREG(info.st_mode) and info.st_size > 0
+            and digest(dest.read_bytes()) == receipt["sha"].lower())
+
+
+def _inspect(sid, output, journal, expected_run, expected_source_sha):
+    # Keep the exact receipt we inspected for any subsequent locked transition.
+    dest = None
+    try:
+        assert_no_reparse_in_path(journal)
+        try:
+            os.lstat(journal)
+        except FileNotFoundError:
+            return "missing", None, "", None
+        receipt = read(journal)
+        dest = _receipt_destination(sid, output, receipt, expected_run, expected_source_sha)
+        state = receipt["state"]
+        if state == "undone":
+            return state, dest, "", receipt
+        if state == "blocked":
+            return "conflict_blocked", dest, "publish collision blocked", receipt
+        if state == "pending":
+            try:
+                os.lstat(dest)
+            except FileNotFoundError:
+                return "recoverable_clear", dest, "interrupted before publish", receipt
+            if _matches_output(dest, receipt):
+                return "recoverable_promote", dest, "interrupted after publish", receipt
+            return "conflict_blocked", dest, "pending receipt conflicts with destination", receipt
+        if dest.is_file() and _matches_output(dest, receipt):
+            return "installed", dest, "", receipt
+        return "conflict_blocked", dest, "ownership uncertain, missing or edited", receipt
+    except (StoryError, OSError, ValueError) as exc:
+        return "conflict_blocked", dest, str(exc), None
+
+
+def inspect_receipt(sid, output, journal, *, expected_run=None, expected_source_sha=None):
+    """Classify ownership without changing the journal or output."""
+    status, dest, reason, _ = _inspect(sid, output, journal, expected_run, expected_source_sha)
+    return status, dest, reason
+
+
+def reconcile_pending_receipt(sid, output, journal, *, expected_run=None, expected_source_sha=None):
+    """Caller holds the workflow lock. Only pending receipts may transition here."""
+    status, dest, _, receipt = _inspect(sid, output, journal, expected_run, expected_source_sha)
+    if status == "recoverable_promote":
+        save(journal, receipt | {"state": "installed"})
+        return "promoted", dest
+    if status == "recoverable_clear":
+        save(journal, receipt | {"state": "undone"})
+        return "cleared_unpublished", dest
+    return {"installed": "already_installed", "undone": "cleared_unpublished"}.get(status, status), dest
+
+
+def owned_output(sid, output, receipt, *, expected_run=None, expected_source_sha=None):
     """Verify the same ownership evidence for repeated apply and undo."""
-    dest = assert_no_reparse_in_path(output / family_for(sid).filename(sid), must_exist=False)
-    if (receipt.get("state") != "installed" or receipt.get("file") != dest.name
-            or not dest.is_file() or digest(dest.read_bytes()) != receipt.get("sha")):
+    dest = _receipt_destination(sid, output, receipt, expected_run, expected_source_sha)
+    if receipt["state"] != "installed" or not dest.is_file() or not _matches_output(dest, receipt):
         raise ValueError("ownership uncertain, missing or edited")
     return dest
 
 
-def undo(sid, output, journal):
-    receipt = read(journal)
-    if receipt.get("state") == "undone":
+def undo(sid, output, journal, *, expected_run=None, expected_source_sha=None):
+    status, _ = reconcile_pending_receipt(sid, output, journal, expected_run=expected_run,
+                                          expected_source_sha=expected_source_sha)
+    if status in ("missing", "cleared_unpublished"):
         return
-    owned_output(sid, output, receipt).unlink()
+    if status == "conflict_blocked":
+        raise ValueError("ownership uncertain, missing or edited")
+    receipt = read(assert_no_reparse_in_path(journal, must_exist=True))
+    dest = owned_output(sid, output, receipt, expected_run=expected_run,
+                        expected_source_sha=expected_source_sha)
+    dest.unlink()
+    fsync_directory_best_effort(dest.parent)
     save(journal, receipt | {"state": "undone"})

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -22,6 +23,7 @@ from typing import Any
 
 from . import story_apply
 from . import story_dashboard as dashboard
+from . import story_kyouka
 from . import story_worker as worker
 from .bundle_io import BundleIOError
 from .glossary_v4 import Assignment, load, units
@@ -60,6 +62,8 @@ DEFAULT_OUTPUT_SUBDIR = "Auto/Misora"
 IGNORED_RESOURCE_DIRS: frozenset[str] = frozenset({"_disabled", "_backup"})
 
 STORY_WORKFLOW_ENV_VARS: dict[str, str] = {
+    "kyouka_root": "MISORA_STORY_KYOUKA_ROOT",
+    "kyouka_python": "MISORA_STORY_KYOUKA_PYTHON",
     "master_db": "MISORA_STORY_MASTER_DB",
     "attribution": "MISORA_STORY_ATTRIBUTION",
     "cdn_root": "MISORA_CDN_ROOT",
@@ -85,6 +89,9 @@ class WorkflowPaths:
     web_repo: str | None = None
     master_db: Path | None = None
     attribution: Path | None = None
+    kyouka_root: Path | None = None
+    kyouka_python: Path | None = None
+    kyouka_timeout_seconds: int = story_kyouka.DEFAULT_KYOUKA_TIMEOUT
 
 
 def validate_output_subdir(raw: str) -> str:
@@ -109,6 +116,8 @@ def normalize_workflow_config(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
         return {}
     out = {k:v for k,v in raw.items() if k not in _WORKFLOW_PATH_KEYS}
+    if "kyouka_timeout_seconds" in out:
+        story_kyouka.validate_timeout(out["kyouka_timeout_seconds"])
     for key in _WORKFLOW_PATH_KEYS:
         val = raw.get(key)
         if isinstance(val, str):
@@ -149,6 +158,9 @@ def save_workflow_config(
     else:
         wf = normalize_workflow_config(data.get("story_workflow"))
         for key, raw_val in updates.items():
+            if key == "kyouka_timeout_seconds":
+                wf[key] = story_kyouka.validate_timeout(raw_val)
+                continue
             if key in ("word_wrap", "no_db"):
                 wf[key] = raw_val is True
                 continue
@@ -177,10 +189,14 @@ def _is_translation_root(candidate: Path) -> bool:
         return False
 
 
-def _is_cdn_root(candidate: Path, family=ADV) -> bool:
+def _is_cdn_root(candidate: Path, family=ADV, *, work_dir=None) -> bool:
     try:
-        return (candidate / "manifests").is_dir() and (candidate / "a" / family.group / "assetbundle").is_dir()
-    except OSError:
+        if not checked(candidate).is_dir():
+            return False
+        if (candidate / "manifests").is_dir() and (candidate / "a" / family.group / "assetbundle").is_dir():
+            return True
+        return bool(work_dir and _load_kyouka_inventory(work_dir / ".local", candidate, family)[0])
+    except (OSError, StoryError, ValueError, KeyError):
         return False
 
 
@@ -200,7 +216,8 @@ def _regular_db(path):
         return False
 
 
-def discover_workflow_paths(repo_root, raw_config=None, *, cdn_root=None, family=ADV):
+def discover_workflow_paths(repo_root, raw_config=None, *, cdn_root=None, family=ADV,
+                            master_db=None, work_dir=None):
     """Use ordered desktop hints, then unique immediate siblings only."""
     cfg = raw_config if isinstance(raw_config, Mapping) else {}
     recent = [cfg.get("last_opened_dir")]
@@ -213,11 +230,26 @@ def discover_workflow_paths(repo_root, raw_config=None, *, cdn_root=None, family
     if isinstance(glossary, Mapping):
         hints.append(glossary.get("glossary_dir"))
     siblings = _safe_child_dirs(repo_root.resolve().parent)
+    work_dir = Path(work_dir or repo_root / DEFAULT_WORK_DIR_NAME).absolute()
+    # Avoid decoding a potentially large inventory for each sibling and recent-file parent.
+    cached_root = None
+    if not cdn_root:
+        try:
+            cached_root = _read_kyouka_inventory(work_dir / ".local").get("cdn_root")
+        except (ValueError, StoryError, OSError):
+            pass
+
+    def cdn_candidate(path):
+        path = path.absolute()
+        return _is_cdn_root(path, family, work_dir=work_dir if str(path) == cached_root else None)
+
     found = {}
     for name, values, valid in (
         ("translation_root", hints + recent, _is_translation_root),
-        ("cdn_root", recent, lambda p: _is_cdn_root(p, family)),
+        ("cdn_root", recent, cdn_candidate),
     ):
+        if name == "cdn_root" and cdn_root:
+            continue
         for raw in values:
             if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
                 continue
@@ -238,6 +270,13 @@ def discover_workflow_paths(repo_root, raw_config=None, *, cdn_root=None, family
         databases = [p / filename for p in siblings if _regular_db(p / filename)]
         if len(databases) == 1:
             found["master_db"] = str(databases[0])
+    db = master_db or found.get("master_db")
+    if db and story_kyouka.is_kyouka_root(Path(db).parent):
+        found["kyouka_root"] = str(Path(db).parent)
+    else:
+        matches = [p for p in siblings if story_kyouka.is_kyouka_root(p)]
+        if len(matches) == 1:
+            found["kyouka_root"] = str(matches[0])
     return found
 
 
@@ -257,15 +296,19 @@ def resolve_workflow_paths(
     ``"cli"``, ``"env"``, ``"saved"``, ``"auto"``, ``"default"``, or ``"unset"``.
     """
     norm_cli = normalize_workflow_config(
-        {k: (str(v) if v is not None else "") for k, v in (cli or {}).items()}
+        {k: v if k == "kyouka_timeout_seconds" else str(v)
+         for k, v in (cli or {}).items() if v is not None}
     )
     norm_saved = normalize_workflow_config(saved)
     environ = os.environ if env is None else env
     auto: dict[str, str] = {}
     if allow_auto and repo_root is not None:
-        cdn = (norm_cli.get("cdn_root") or (environ.get("MISORA_CDN_ROOT") or "").strip()
-               or norm_saved.get("cdn_root"))
-        auto = discover_workflow_paths(repo_root, raw_config, cdn_root=cdn, family=family)
+        def hint(key):
+            return (norm_cli.get(key) or (environ.get(STORY_WORKFLOW_ENV_VARS[key]) or "").strip()
+                    or norm_saved.get(key))
+
+        auto = discover_workflow_paths(repo_root, raw_config, family=family, cdn_root=hint("cdn_root"),
+                                       master_db=hint("master_db"), work_dir=hint("work_dir"))
         if norm_saved.get("no_db") is True:
             auto.pop("master_db", None)
 
@@ -299,8 +342,13 @@ def resolve_workflow_paths(
             resolved[key] = validate_output_subdir(text or DEFAULT_OUTPUT_SUBDIR)
         elif key == "web_repo":
             resolved[key] = text or None
+        elif key == "kyouka_python" and text and Path(text).name == text:
+            resolved[key] = Path(text)  # A command on PATH, resolved only when syncing.
         else:
             resolved[key] = Path(text).absolute() if text else None
+    timeout = "kyouka_timeout_seconds"
+    resolved[timeout] = norm_cli.get(timeout, norm_saved.get(timeout, story_kyouka.DEFAULT_KYOUKA_TIMEOUT))
+    sources[timeout] = "cli" if timeout in norm_cli else "saved" if timeout in norm_saved else "default"
     return WorkflowPaths(**resolved), sources
 
 
@@ -587,7 +635,7 @@ Report blocked episodes separately. Continue with independent episodes.
 FAMILY_LABEL = {"adv": "ADV Story", "lipsync": "LipSyncOthers", "movie": "Movie Subtitle"}
 
 
-def select_targets(text, manifest, family=ADV, new=()):
+def select_targets(text, manifest, family=ADV, new=(), *, quiet=False):
     """Expand only explicit selectors. An empty match must never mean all new."""
     selected = set()
     for part in re.split(r"[,\s]+", text.strip().lower()):
@@ -616,7 +664,7 @@ def select_targets(text, manifest, family=ADV, new=()):
         else:
             matches = {sid for sid in manifest if sid.startswith(part)
                        or (family is MOVIE and sid.removeprefix("movie_").startswith(prefix))}
-        if not matches:
+        if not matches and not quiet:
             print(part, "not listed")
         selected.update(matches)
     return sorted(selected)
@@ -666,6 +714,124 @@ def read_record(root, run, resources):
     return record
 
 
+def _read_kyouka_inventory(state_dir):
+    path = checked(state_dir / "kyouka_inventory.json")
+    if not path.exists():
+        return {}
+    if not path.is_file() or path.stat().st_size > story_kyouka.MAX_KYOUKA_STDOUT_BYTES:
+        raise ValueError("Invalid Kyouka inventory file")
+    return story_kyouka._decode_strict_json(path.read_bytes())
+
+
+def _load_kyouka_inventory(state_dir, cdn_root, family, *, data=None):
+    """Treat the cache as local input. Never trust a stored path across CDN roots."""
+    if data is None:
+        data = _read_kyouka_inventory(state_dir)
+    if data.get("cdn_root") != str(cdn_root.resolve()):
+        return None, {}, {}
+    version = data.get("truth_version")
+    if (type(data.get("schema_version")) is not int or data["schema_version"] != 1
+            or not isinstance(version, str) or not re.fullmatch("[0-9]+", version)
+            or not isinstance(data.get("manifests"), list) or not isinstance(data.get("entries"), dict)):
+        raise ValueError("Invalid Kyouka inventory header")
+    if family.manifest not in data["manifests"]:
+        return None, {}, {}
+    rows = data["entries"].get(family.name)
+    if not isinstance(rows, dict):
+        raise ValueError("Invalid Kyouka inventory family")
+    hashes, paths = {}, {}
+    for sid, row in rows.items():
+        if (not isinstance(row, dict) or row.get("manifest") != family.manifest
+                or not isinstance(row.get("name"), str) or family.key(row["name"].lower()) != sid
+                or not isinstance(row.get("raw_path"), str) or "bundle_path" not in row):
+            raise ValueError(f"Invalid Kyouka inventory entry: {sid}")
+        _, hashes[sid] = story_kyouka.bundle_metadata(row)
+        rel = story_kyouka._validate_bundle_relpath(cdn_root, row["bundle_path"])
+        if rel:
+            paths[sid] = rel
+    return version, hashes, paths
+
+
+def _save_kyouka_inventory(state_dir, cdn_root, report, downloaded_paths):
+    entries = {name: {} for name in FAMILIES}
+    for item in report.entries:
+        entries[item.family][item.sid] = {
+            "name": item.name, "raw_path": item.raw_path, "manifest": item.manifest,
+            "bundle_path": downloaded_paths.get((item.family, item.sid)),
+            "size_bytes": item.size_bytes, "content_md5": item.content_md5,
+        }
+    data = {"schema_version": 1, "cdn_root": str(cdn_root.resolve()),
+            "truth_version": report.truth_version, "manifests": report.manifests_matched,
+            "entries": entries}
+    payload = worker.encode(data)
+    if len(payload) > story_kyouka.MAX_KYOUKA_STDOUT_BYTES:
+        raise ValueError("Kyouka inventory exceeds 32 MiB")
+    write_bytes_atomic(state_dir / "kyouka_inventory.json", payload, overwrite=True)
+
+
+def _snapshot_path(state_dir, family):
+    name = "inventory.json" if family is ADV else f"inventory-{family.name}.json"
+    return checked(state_dir / name)
+
+
+def _source_path(cdn, family, sid, paths):
+    names = family.source_names(sid)
+    if sid in paths:
+        path = checked(cdn / paths[sid])
+        if path.is_file():
+            return path
+    for name in names:
+        path = checked(cdn / "a" / family.group / "assetbundle" / name)
+        if path.is_file():
+            return path
+    return path
+
+
+def _local_status(path, item):
+    if not path.is_file():
+        return "missing_local"
+    size = path.stat().st_size
+    if not size or (item.size_bytes is not None and size != item.size_bytes):
+        return "outdated_local"
+    if item.content_md5:
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "md5").hexdigest() != item.content_md5:
+                return "outdated_local"
+    return "up_to_date"
+
+
+def _sync_ids(ids, families, entries):
+    if ids is None:
+        return None
+    # Route mixed-family selectors without interpreting a movie range as an ADV range.
+    tokens = re.split(r"[,\s]+", ids.strip().lower()) if isinstance(ids, str) else ids
+    selected = set()
+    for token in tokens:
+        if not token:
+            continue
+        found = set()
+        for family in families:
+            if family is MOVIE and ADV in families and re.fullmatch(ADV.pattern, token):
+                continue
+            if "-" in token:
+                if family is LIPSYNC:
+                    continue
+                first = token.partition("-")[0].removeprefix("movie_")
+                if len(first) != (9 if family is MOVIE else 7):
+                    continue
+            matches = select_targets(token, entries[family.name], family, quiet=True)
+            found.update(entries[family.name].keys() & set(matches))
+        if not found:
+            raise ValueError(f"No matching Kyouka bundle: {token}")
+        selected.update(found)
+    if not selected:
+        raise ValueError("Empty Kyouka selection")
+    return selected
+
+
+_RECEIPT_ALERTS = {"recoverable_clear", "recoverable_promote", "conflict_blocked"}
+
+
 class Library:
     def __init__(self, paths, word_wrap, family=ADV, *, launch=False):
         self.launch = launch
@@ -685,24 +851,138 @@ class Library:
             raise ValueError("invalid work_dir")
         self.state = checked(self.root / ".local")
         self.jobs = checked(self.root / "jobs")
-        inventory = "inventory.json" if family is ADV else f"inventory-{family.name}.json"
-        self.inventory = checked(self.state / inventory)
+        self.inventory = _snapshot_path(self.state, family)
         self.skipped = {}
+        self.bundle_paths = {}
 
     def source(self, sid):
-        for name in self.family.source_names(sid):
-            path = checked(self.sources / name)
-            if path.is_file():
-                return path
-        return path
+        return _source_path(self.paths.cdn_root, self.family, sid, self.bundle_paths)
+
+    def sync_cdn(self, *, families=None, ids=None, version=None, check_only=False, update_master_db=False):
+        """Inventory once. Callers hold the state lock for all mutating syncs."""
+        if check_only and update_master_db:
+            raise ValueError("--check-only cannot update the master DB")
+        root = self.paths.kyouka_root
+        if not root:
+            raise ValueError("Configure --kyouka-root or select Kyouka folder in Settings")
+        cdn = checked(self.paths.cdn_root)
+        if cdn.exists() and not cdn.is_dir():
+            raise ValueError("Expected a CDN directory")
+        options = dict(python_exe=self.paths.kyouka_python, timeout=self.paths.kyouka_timeout_seconds)
+        if update_master_db:
+            db = story_kyouka.update_master_db(root, **options)
+            print("Kyouka Master DB", db.status, db.db_path)
+            for warning in db.warnings:
+                print("Kyouka:", warning)
+        report = story_kyouka.list_story_bundles(root, version=version, **options)
+        print("Kyouka", report.application_version, "TruthVersion", report.truth_version)
+        for warning in report.warnings:
+            print("Kyouka:", warning)
+        families = tuple(families or (self.family,))
+        entries = {name: {} for name in FAMILIES}
+        for item in report.entries:
+            entries[item.family][item.sid] = item
+        selected = _sync_ids(ids, families, entries)
+        paths, groups = {}, {}
+        previous = _read_kyouka_inventory(self.state)
+        baselines = {}
+        for family in FAMILIES.values():
+            if family.manifest not in report.manifests_matched:
+                if family in families:
+                    raise ValueError(f"Missing Kyouka manifest: {family.manifest}")
+                continue
+            old_version, old_hashes, cached = _load_kyouka_inventory(self.state, cdn, family, data=previous)
+            if old_version and int(old_version) < int(report.truth_version):
+                baselines[family] = old_hashes
+            rows = entries[family.name]
+            for sid, rel in cached.items():
+                if sid in rows and old_hashes[sid] == rows[sid].content_md5:
+                    paths[family.name, sid] = rel
+            if family not in families:
+                continue
+            installed, _ = _scan_redirected_resources(self.resources, family=family)
+            counts = Counter()
+            for sid, item in rows.items():
+                if selected is not None and sid not in selected:
+                    continue
+                if sid in installed:
+                    counts["already_installed"] += 1
+                    if selected is None:
+                        continue
+                path = _source_path(cdn, family, sid, cached)
+                status = _local_status(path, item)
+                if sid not in installed:
+                    counts[status] += 1
+                if status == "up_to_date":
+                    paths[family.name, sid] = path.relative_to(cdn).as_posix()
+                else:
+                    paths.pop((family.name, sid), None)
+                    groups.setdefault(item.manifest, {})[item.name] = item
+            print(family.name, *(f"{key}={counts[key]}" for key in
+                                 ("already_installed", "up_to_date", "missing_local", "outdated_local")))
+        if check_only:
+            return 0
+        ensure_safe_directory(cdn)
+        failed = False
+        for manifest, requested in groups.items():
+            result = story_kyouka.sync_story_bundles(
+                root, cdn, truth_version=report.truth_version, manifest_name=manifest,
+                bundle_names=requested.keys(), **options,
+            )
+            for warning in result.warnings:
+                print("Kyouka:", warning)
+            if not result.complete or result.status != "ok":
+                print("Kyouka:", result.error_message or result.status)
+                failed = True
+            for row in result.results:
+                item = requested[row.name]
+                if (row.error_message or not row.bundle_path or row.integrity_passed is False
+                        or row.download_status not in ("downloaded", "reused_cache", "skipped")
+                        or row.conversion_status != "disabled" or row.raw_path != item.raw_path
+                        or row.size_bytes != item.size_bytes or row.content_md5 != item.content_md5
+                        or _local_status(checked(cdn / row.bundle_path), row) != "up_to_date"):
+                    print(row.name, row.error_message or "raw bundle verification failed")
+                    failed = True
+                    continue
+                paths[item.family, item.sid] = row.bundle_path
+        # A cache-only CDN has no previous on-disk manifest. Preserve its first
+        # discovery baseline before replacing the only copy on a later sync.
+        if not (cdn / "manifests").is_dir():
+            for family, hashes in baselines.items():
+                snapshot = _snapshot_path(self.state, family)
+                if not snapshot.exists():
+                    sources = cdn / "a" / family.group / "assetbundle"
+                    worker.save(snapshot, {"cdn": str(sources.resolve()), "entries": hashes,
+                                           "new": [], "changed": []})
+        _save_kyouka_inventory(self.state, cdn, report, paths)
+        return int(failed)
 
     def read_run(self, run):
         return read_record(self.root, run, self.resources)
 
     def scan(self, *, inspect_ids=None):
-        path = self.paths.manifest or _latest_manifest(self.paths.cdn_root, self.family)
-        self.manifest_version = path.parent.name
-        self.manifest = manifest_rows(path, self.family)
+        cdn = self.paths.cdn_root
+        path = self.paths.manifest
+        try:
+            version, hashes, paths = _load_kyouka_inventory(self.state, cdn, self.family)
+        except (ValueError, KeyError, StoryError, OSError) as exc:
+            print("Invalid Kyouka inventory:", exc)
+            version, hashes, paths = None, {}, {}
+        if path is None:
+            try:
+                path = _latest_manifest(cdn, self.family)
+            except ValueError:
+                if version is None:
+                    raise
+        use_cache = (not self.paths.manifest and version is not None
+                     and (path is None or int(version) >= int(path.parent.name)))
+        if use_cache:
+            self.manifest_version, self.manifest = version, hashes
+        else:
+            self.manifest_version = path.parent.name
+            self.manifest = manifest_rows(path, self.family)
+        self.bundle_paths = {sid: rel for sid, rel in paths.items()
+                             if sid in self.manifest and self.manifest[sid] == hashes[sid]}
         self.skipped.clear()
         self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
         snapshot = self.inventory
@@ -712,7 +992,9 @@ class Library:
                 raise ValueError("work_dir bound to different CDN")
         else:
             previous = self.manifest
-            if path.parent.name.isdigit():
+            if use_cache and path and int(version) > int(path.parent.name):
+                previous = manifest_rows(path, self.family)
+            elif path and path.parent.name.isdigit():
                 older = sorted((p for p in path.parent.parent.iterdir() if p.name.isdigit()
                                 and int(p.name) < int(path.parent.name)), key=lambda p: int(p.name), reverse=True)
                 for version in older:
@@ -742,9 +1024,15 @@ class Library:
                     raise ValueError("invalid run ID")
                 binding = record["bindings"][sid]
                 result = self.result(f.stem, sid) if binding and "hold" not in binding else None
-                receipt = self.receipt(f.stem, sid)
-                if receipt.exists() and worker.read(receipt).get("state") == "pending":
-                    print(f.stem, sid, "interrupted install, verify ownership")
+                state, _, reason = story_apply.inspect_receipt(
+                    sid, self.output, self.state / f.stem / (sid + ".json"),
+                    expected_run=f.stem, expected_source_sha=(binding or {}).get("sha"),
+                )
+                if state in _RECEIPT_ALERTS:
+                    print(f.stem, sid, state, reason)
+                    if self.busy.get(sid) != "conflict_blocked":
+                        self.busy[sid] = state
+                    continue
                 if sid in self.installed:
                     status = "installed"
                 elif not record["active"]:
@@ -760,13 +1048,11 @@ class Library:
                 else:
                     status = "queued" if record["active"] else "cancelled"
                 if status in ("queued", "held", "received", "invalid result"):
-                    self.busy[sid] = status
+                    self.busy.setdefault(sid, status)
         self.new.intersection_update(self.manifest)
         self.changed.intersection_update(self.manifest)
         self.new -= self.installed.keys() | self.busy.keys()
-        names = {p.name for p in self.sources.glob("*.unity3d")}
-        self.available = {sid for sid in self.manifest
-                          if any(name in names for name in self.family.source_names(sid))}
+        self.available = {sid for sid in self.manifest if self.source(sid).is_file()}
         self.inspect(inspect_ids)
 
     def inspect(self, inspect_ids):
@@ -778,7 +1064,7 @@ class Library:
                     self.skipped[sid] = "skip/" + inspection.status
                     if inspection.message:
                         print(sid, inspection.message)
-        self.old = {p.name for p in self.root.iterdir()
+        self.old = {p.name for p in self.root.glob("*")
                     if re.fullmatch(self.family.pattern, p.name) and p.is_dir()}
         if self.old:
             print("Legacy jobs retained:", len(self.old))
@@ -788,6 +1074,8 @@ class Library:
                     "entries": self.manifest, "new": sorted(self.new), "changed": sorted(self.changed)})
 
     def status(self, sid):
+        if self.busy.get(sid) in _RECEIPT_ALERTS:
+            return self.busy[sid]
         if sid in self.installed:
             entry = self.installed[sid]
             return "Installed/" + entry.origin + (" conflict" if entry.duplicates else "")
@@ -1075,18 +1363,22 @@ class Library:
         errors = {}
         flags_by_id = record.setdefault("flags", {})
         for sid, binding in record["bindings"].items():
-            if sid in self.installed or sid in self.empty:
-                try:
-                    receipt = self.receipt(run, sid)
-                    if sid in self.empty or self.installed[sid].duplicates or not receipt.exists():
-                        raise ValueError("installed elsewhere, refusing collision")
-                    story_apply.owned_output(sid, self.output, worker.read(receipt))
-                except (ValueError, OSError, StoryError) as exc:
-                    print(sid, exc)
-                    errors[sid] = {"reason": str(exc), "collision": True}
-                    counts["failed"] += 1
-                else:
+            try:
+                if sid in self.empty or (sid in self.installed and self.installed[sid].duplicates):
+                    raise ValueError("installed elsewhere, refusing collision")
+                state, _ = story_apply.reconcile_pending_receipt(
+                    sid, self.output, self.receipt(run, sid),
+                    expected_run=run, expected_source_sha=binding.get("sha"),
+                )
+                if state in ("already_installed", "promoted"):
                     counts["already installed"] += 1
+                    continue
+                if state == "conflict_blocked" or sid in self.installed:
+                    raise ValueError("ownership uncertain, missing or edited, refusing collision")
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, exc)
+                errors[sid] = {"reason": str(exc), "collision": True}
+                counts["failed"] += 1
                 continue
             if "hold" in binding:
                 print(sid, "extraction hold", binding["hold"])
@@ -1133,6 +1425,7 @@ class Library:
 
                 story_apply.install(sid, self.source(sid), self.output, binding, fields,
                                     restored, wrap, self.receipt(run, sid), occupied,
+                                    run_id=run,
                                     **({"report_movie": report_movie} if self.family is MOVIE else {}))
                 counts["installed"] += 1
             except Exception as exc:  # noqa: BLE001 - Isolate third-party bundle failures per episode.
@@ -1332,9 +1625,9 @@ class Library:
         for sid in ids:
             try:
                 if action == "undo":
-                    receipt = self.receipt(run, sid)
-                    if receipt.exists():
-                        story_apply.undo(sid, self.output, receipt)
+                    binding = ids.get(sid) if isinstance(ids, dict) else None
+                    story_apply.undo(sid, self.output, self.receipt(run, sid), expected_run=run,
+                                     expected_source_sha=binding.get("sha") if isinstance(binding, dict) else None)
                 elif ids[sid] and "file" in ids[sid]:
                     reply = self.result(run, sid)
                     reply.unlink(missing_ok=True)
@@ -1393,7 +1686,8 @@ def _configure(cfg, key, family, sources):
     if sources[key] in ("cli", "env"):
         raise ValueError(f"Change the {sources[key]} override for {key} first.")
     title = {"translation_root": "Translation project containing src/BepInEx",
-             "cdn_root": "CDN containing manifests and a/" + family.group,
+             "cdn_root": "Local CDN folder (may be empty for Kyouka sync)",
+             "kyouka_root": "Kyouka folder containing kyouka_asset_explorer.py",
              "master_db": "Optional derived master database",
              "work_dir": "Local Story working folder", "web_repo_dir": "Web exchange checkout"}[key]
     path = _pick_path(title, file=key == "master_db")
@@ -1404,7 +1698,7 @@ def _configure(cfg, key, family, sources):
             raise ValueError("Invalid database file")
         save_workflow_config(cfg, {key: str(path), "no_db": False})
     else:
-        if (not checked(path).is_dir() or (key == "cdn_root" and not _is_cdn_root(path, family))
+        if (not checked(path).is_dir() or (key == "kyouka_root" and not story_kyouka.is_kyouka_root(path))
                 or (key == "translation_root" and not _is_translation_root(path))):
             raise ValueError("Invalid " + key)
         save_workflow_config(cfg, {key: str(path)})
@@ -1417,7 +1711,8 @@ def _settings(cfg, paths, sources, family, wrap):
     action = choose("Settings", {"CDN": "cdn_root", "Translation project": "translation_root",
                                  "Master DB": "master_db", "Disable DB": "off", "Auto-detect DB": "auto",
                                  "Work folder": "work_dir", "Web checkout": "web_repo_dir",
-                                 "Turn word wrap " + ("off" if wrap else "on"): "wrap"})
+                                 "Turn word wrap " + ("off" if wrap else "on"): "wrap",
+                                 "Kyouka folder": "kyouka_root"})
     if action in ("off", "auto"):
         if sources["master_db"] in ("cli", "env"):
             raise ValueError("Clear the master_db override first.")
@@ -1492,7 +1787,7 @@ def _undo_latest(lib):
             if not re.fullmatch(lib.family.pattern, sid):
                 raise ValueError("invalid receipt ID")
             path = lib.receipt(run, sid)
-            if path.exists() and worker.read(path)["state"] == "installed":
+            if path.exists() and worker.read(path)["state"] in ("installed", "pending"):
                 installed.append((path.stat().st_mtime_ns, lib.family.filename(sid)))
         if installed:
             latest[run] = installed
@@ -1530,6 +1825,7 @@ def _show_runs(lib):
             print(label)
     print("1 Start / Resume     2 Collect & Apply to Game     3 Undo Last Apply")
     print("4 Switch Type / Browse Arcs     5 Settings / Paths     0 Exit")
+    print("S. Sync CDN via Kyouka")
     return active
 
 
@@ -1592,7 +1888,7 @@ def _launcher(args, cfg, overrides, family):
             print("Configured DB unavailable. Fix or clear it in 5. Settings / Paths before dispatch.")
         lib = None
         try:
-            for key, valid in (("cdn_root", lambda p, family=family: _is_cdn_root(p, family)),
+            for key, valid in (("cdn_root", lambda p: not checked(p).exists() or p.is_dir()),
                                ("translation_root", _is_translation_root)):
                 path = getattr(paths, key)
                 if not path or not valid(path):
@@ -1619,12 +1915,20 @@ def _launcher(args, cfg, overrides, family):
         except _ERRORS as exc:
             print("Story:", exc)
             guided = False
-            command = input("Enter Retry | 4 Switch Type | 5 Settings | 0 Exit > ").strip()
+            command = input("Enter Retry | S. Sync CDN via Kyouka | 4 Switch Type | 5 Settings | 0 Exit > ").strip()
             lib = None
         try:
             if command == "0":
                 return 0
-            if command == "5":
+            if command.lower() == "s":
+                if not paths.cdn_root or not paths.translation_root or not _is_translation_root(paths.translation_root):
+                    raise ValueError("Configure CDN and translation project in Settings first.")
+                lib = lib or Library(paths, wrap, family)
+                ensure_safe_directory(lib.state)
+                with lock(lib.state):
+                    if lib.sync_cdn():
+                        print("Some Kyouka downloads failed.")
+            elif command == "5":
                 _settings(cfg, paths, sources, family, wrap)
             elif command == "4":
                 options = {FAMILY_LABEL[k]: value for k, value in FAMILIES.items()}
@@ -1642,8 +1946,13 @@ def _launcher(args, cfg, overrides, family):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Misora Story CLI v4")
     parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
-                                                       "collect", "cancel", "clear", "config"])
-    parser.add_argument("--type", choices=FAMILIES, help="default adv, inferred for existing runs")
+                                                       "collect", "cancel", "clear", "config", "sync"])
+    parser.add_argument("--type", choices=(*FAMILIES, "all"), help="default all for sync, adv or run type otherwise")
+    parser.add_argument("--check-only", action="store_true", help="compare CDN to Kyouka without writing")
+    parser.add_argument("--version", help="pin Kyouka TruthVersion for sync")
+    parser.add_argument("--update-master-db", action="store_true", help="update Kyouka master DB during sync")
+    parser.add_argument("--auto-download", action="store_true", help="fetch missing sources for new")
+    parser.add_argument("--kyouka-timeout", type=int, help="Kyouka timeout in seconds (10..3600)")
     parser.add_argument("--ids", help="comma-separated IDs, e.g. 1001001, love_1812 or movie_900672401")
     parser.add_argument("--arc", help="status by ID prefix, LipSync category or all")
     parser.add_argument("--via", choices=["agent", "web", "zip"])
@@ -1657,8 +1966,17 @@ def main(argv=None):
     for name in _WORKFLOW_PATH_KEYS:
         parser.add_argument("--" + name.replace("_", "-"))
     args = parser.parse_args(argv)
+    if args.action != "sync" and (args.check_only or args.update_master_db or args.version is not None
+                                  or args.type == "all"):
+        raise ValueError("--check-only, --version, --update-master-db and --type all require sync")
+    if args.auto_download and args.action != "new":
+        raise ValueError("--auto-download requires new")
+    if args.action == "sync" and (args.run or args.arc is not None):
+        raise ValueError("Use --ids to select bundles for sync")
     cfg = _resolve_config_path(args.config)
     overrides = {k: getattr(args, k) for k in _WORKFLOW_PATH_KEYS if getattr(args, k)}
+    if args.kyouka_timeout is not None:
+        overrides["kyouka_timeout_seconds"] = args.kyouka_timeout
     if args.output_subdir and args.output_subdir != DEFAULT_OUTPUT_SUBDIR:
         raise ValueError("CLI v4 only installs in Auto/Misora")
     if args.action == "config":
@@ -1670,7 +1988,7 @@ def main(argv=None):
             overrides["no_db"] = False
         print(save_workflow_config(cfg, overrides))
         return 0
-    family = FAMILIES[args.type or "adv"]
+    family = ADV if args.type in (None, "all") else FAMILIES[args.type]
     if not args.action:
         return _launcher(args, cfg, overrides, family)
     paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
@@ -1684,24 +2002,47 @@ def main(argv=None):
             raise ValueError("run family mismatch")
         family = FAMILIES[saved_family]
         paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
-    if not paths.cdn_root or not _is_cdn_root(paths.cdn_root, family):
+    if not paths.cdn_root:
         raise ValueError("configure cdn_root")
     if not paths.translation_root or not _is_translation_root(paths.translation_root):
         raise ValueError("configure translation_root")
     lib = Library(paths, wrap, family, launch=not args.no_open)
+    if args.action == "sync":
+        families = FAMILIES.values() if args.type in (None, "all") else (family,)
+        options = dict(families=families, ids=args.ids, version=args.version, update_master_db=args.update_master_db)
+        if args.check_only:
+            return lib.sync_cdn(check_only=True, **options)
+        ensure_safe_directory(lib.state)
+        with lock(lib.state):
+            return lib.sync_cdn(**options)
+    ready = _is_cdn_root(paths.cdn_root, family, work_dir=paths.work_dir)
+    if not ready and not args.auto_download and args.action != "undo":
+        raise ValueError("configure cdn_root or run sync first")
+    if args.action == "status":
+        lib.scan()
+        lib.show("" if args.arc == "all" else args.arc)
+        return 0
     ensure_safe_directory(lib.state)
     with lock(lib.state):
         if args.action == "undo" and run:
             lib.runs = {run: lib.read_run(run)}
             return lib.remove(run, "undo", args.yes)
-        lib.scan(inspect_ids=None if args.action == "status" else ())
-        if args.action == "status":
-            lib.show("" if args.arc == "all" else args.arc)
-            lib.snapshot()
-            return 0
+        selector = args.ids if args.ids is not None else args.arc
+        if args.auto_download and not ready:
+            if not selector:
+                raise ValueError("Use --ids for the first download or run sync first")
+            if lib.sync_cdn(ids=selector):
+                return 1
+        lib.scan(inspect_ids=())
         if args.action == "new":
-            selector = args.ids if args.ids is not None else args.arc
             ids = select_targets(selector, lib.manifest, family, lib.new) if selector is not None else None
+            if args.auto_download and ready:
+                missing = (set(ids if ids is not None else lib.new) - lib.available
+                           - lib.installed.keys() - lib.empty.keys() - lib.busy.keys())
+                if missing:
+                    if lib.sync_cdn(ids=sorted(missing)):
+                        return 1
+                    lib.scan(inspect_ids=())
             lib.inspect(ids if ids is not None else lib.new)
             run = lib.create(ids, no_db=no_db)
             if not run:

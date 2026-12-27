@@ -46,7 +46,7 @@ TRAILING_ELONGATION_RE = re.compile(
 ELONGATED_HONORIFIC_RE = re.compile(
     r"^(?:さ[ー～〜]+ん|く[ー～〜]+ん|ちゃ[ー～〜]+ん|さま[ー～〜]+|せんぱ[ー～〜]+い|せんせ[ー～〜]+い|きゅ[ー～〜]+ん|は[ー～〜]+ん|た[ー～〜]+ん|っち[ー～〜]+)"
 )
-PROTECTED_SPAN_RE = re.compile(
+_PROTECTED_SPAN_RE_V1 = re.compile(
     r"<(?:color|size|b|i|rub|/color|/size|/b|/i|/rub)(?:[^<>]*)?>"
     r"|\[(?:[0-9A-Fa-f]{6,8}(?:[,-][0-9A-Fa-f]{6,8})?|-)\]"
     r"|\[rub:[^\]\r\n]*\]|\[/rub\]"
@@ -58,6 +58,10 @@ PROTECTED_SPAN_RE = re.compile(
     r"|%[sd]"
     r"|\\n|\r\n|\r|\n|%3D",
     re.IGNORECASE,
+)
+PROTECTED_SPAN_RE = re.compile(
+    _PROTECTED_SPAN_RE_V1.pattern + r"|\[color(?:=|\ue000)[^\]\r\n]*\]|\[/color\]",
+    _PROTECTED_SPAN_RE_V1.flags,
 )
 KATAKANA_STUTTER_RE = re.compile(r"([ァ-ヶ]{1,2})[ーッっ]?([、・… \t\u3000]+)$")
 KISHI_STUTTER_RE = re.compile(r"(?:^|[\s「『（(。！？!?…　]|\\n)き[、・…]+$")
@@ -180,7 +184,8 @@ def _avoid_pattern_for_entry(term: str, entry: Dict[str, Any]) -> re.Pattern[str
 class GlossaryPlaceholderEngine:
     """Per-snapshot indexes shared across segments of one assignment."""
 
-    def __init__(self, snapshot: Snapshot) -> None:
+    def __init__(self, snapshot: Snapshot, *, protected_span_re: re.Pattern[str] | None = None) -> None:
+        self.protected_span_re = protected_span_re or PROTECTED_SPAN_RE
         self.entries_by_id = {row["id"]: row for name in DOMAINS for row in snapshot.domain(name)}
         self.active_entries = tuple(row for row in self.entries_by_id.values()
                                     if row.get("status") != "deprecated")
@@ -314,7 +319,7 @@ class GlossaryPlaceholderEngine:
             )
 
         protected: List[Tuple[int, int]] = [
-            (m.start(), m.end()) for m in PROTECTED_SPAN_RE.finditer(jp_text)
+            (m.start(), m.end()) for m in self.protected_span_re.finditer(jp_text)
         ]
         if is_regex_line:
             for m in re.finditer(r"\([^)]*\)|\[[^\]]*\]|\\.", jp_text):

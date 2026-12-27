@@ -11,7 +11,8 @@ import sys
 import tempfile
 import unittest
 import zipfile
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -22,6 +23,7 @@ from core import (
     story_bundle,
     story_files,
     story_packet,
+    story_kyouka,
     story_worker,
     story_workflow,
 )
@@ -30,7 +32,7 @@ from core.glossary_v4 import load as load_v4_glossary
 from core.glossary_v4.validation import _SUPPORTED_PLACEHOLDER, _SUPPORTED_RULE_PATTERN
 from core.lipsync_others import LipSyncOthersDocument
 from core.story_ast import _CMD_MAP, Record, StoryDocument
-from core.story_family import LIPSYNC, MOVIE
+from core.story_family import ADV, LIPSYNC, MOVIE
 from core.subtitle_doc import SubtitleDocument
 
 
@@ -233,10 +235,14 @@ class StoryPacketAndWorkerV4Tests(unittest.TestCase):
         self.assertNotIn("<img src=x", html)
         self.assertIn(r"\u003cimg", html)
         code = (
-            "import sys; import core; import core.story_workflow; import core.story_dashboard; "
+            "import sys; import core; import core.story_kyouka; import core.story_workflow; "
+            "import core.story_dashboard; "
             "assert 'tkinter' not in sys.modules and 'UnityPy' not in sys.modules"
         )
-        proc = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, check=False)
+        proc = subprocess.run(
+            [sys.executable, "-B", "-W", "error::SyntaxWarning", "-c", code],
+            capture_output=True, check=False,
+        )
         self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
 
     def test_worker_json_bounds_duplicates_and_v4_mask_ruby_variable_checks(self) -> None:
@@ -401,7 +407,7 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 yield loaded
 
             def _install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
-                         *, report_movie=None):
+                         *, report_movie=None, run_id=None):
                 doc = docs[sid]
                 family = LIPSYNC if sid.startswith(("love_", "shiori_", "gacha_")) else MOVIE
                 loaded = SimpleNamespace(doc=doc)
@@ -413,7 +419,10 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                                  "lipsyncothers_lipsync_" + sid + ".unity3d")
                 payload = ("installed-" + sid).encode()
                 dest.write_bytes(payload)
-                story_worker.save(journal, {"sha": _sha256(payload), "file": dest.name, "state": "installed"})
+                receipt = {"sha": _sha256(payload), "file": dest.name, "state": "installed"}
+                if run_id is not None:
+                    receipt.update(sid=sid, source_sha=binding["sha"], run=run_id)
+                story_worker.save(journal, receipt)
 
             with (mock.patch("core.story_workflow.opened", side_effect=_typed_open),
                   mock.patch("core.story_workflow.inspect_lipsync_bundle",
@@ -464,10 +473,59 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 self.assertEqual(docs["movie_900672401"].rows[1].text, "English")
                 self.assertEqual(times, [(struct.pack("<f", r.start_time), struct.pack("<f", r.end_time))
                                          for r in docs["movie_900672401"].rows])
+                status_before = StoryKyoukaContractTests._file_snapshot(cdn, tl, work)
                 self.assertEqual(story_workflow.main(["status", "--run", movie_run, *base]), 0)
+                self.assertEqual(StoryKyoukaContractTests._file_snapshot(cdn, tl, work), status_before)
                 with self.assertRaisesRegex(ValueError, "run family mismatch"):
                     story_workflow.main(["apply", "--run", movie_run, "--type", "lipsync", *base])
                 self.assertEqual(story_workflow.main(["undo", "--run", movie_run, "--yes", *base]), 0)
+
+    def test_apply_reconciles_pending_receipts_before_and_after_publish(self) -> None:
+        for sid, published in (("1000001", False), ("1000002", True)):
+            with self.subTest(published=published), tempfile.TemporaryDirectory() as td:
+                tmp = Path(td)
+                cdn, tl, work, cfg, _db, _bundles = self._setup_workspace(tmp)
+                docs = {sid: _make_doc([(0, ["題名"]), (6, ["ヒヨリ", "おはよう"])])}
+                base = [
+                    "--cdn-root", str(cdn), "--translation-root", str(tl),
+                    "--work-dir", str(work), "--config", str(cfg), "--no-db", "--no-open",
+                ]
+                with mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)):
+                    self.assertEqual(story_workflow.main([
+                        "new", "--via", "agent", "--ids", sid, *base,
+                    ]), 0)
+                    (run,) = _run_ids(work)
+                    record = json.loads((work / ".local" / f"{run}.json").read_text(encoding="utf-8"))
+                    binding = record["bindings"][sid]
+                    result = work / "exchange" / run / "results" / f"{binding['file']}.json"
+                    if not published:
+                        packet = story_worker.read(work / "jobs" / run / f"{sid}.packet")
+                        result.write_text(json.dumps(self._valid_reply(packet), ensure_ascii=False), encoding="utf-8")
+                    output = tl / "src" / "BepInEx" / "Translation" / "en" / "RedirectedResources" / "Auto" / "Misora"
+                    dest = output / ADV.filename(sid)
+                    receipt_path = work / ".local" / run / f"{sid}.json"
+                    payload = f"published {sid}".encode()
+                    receipt = {
+                        "sha": _sha256(payload), "file": dest.name, "state": "pending",
+                        "sid": sid, "source_sha": binding["sha"], "run": run,
+                    }
+                    story_worker.save(receipt_path, receipt)
+                    if published:
+                        output.mkdir(parents=True)
+                        dest.write_bytes(payload)
+
+                    if published:
+                        self.assertEqual(story_workflow.main(["apply", "--run", run, *base]), 0)
+                        self.assertEqual(story_worker.read(receipt_path)["state"], "installed")
+                        self.assertEqual(dest.read_bytes(), payload)
+                    else:
+                        def fake_rebuild(_source, scratch, _binding, _addresses, _restored, _wrap, *, sid=None):
+                            scratch.write_bytes(payload)
+
+                        with mock.patch("core.story_apply.rebuild", side_effect=fake_rebuild):
+                            self.assertEqual(story_workflow.main(["apply", "--run", run, *base]), 0)
+                        self.assertEqual(story_worker.read(receipt_path)["state"], "installed")
+                        self.assertEqual(dest.read_bytes(), payload)
 
     def test_agent_zip_web_routes_offline_apply_drift_and_receipt_undo(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -480,12 +538,16 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
             }
             out_dir = tl / "src" / "BepInEx" / "Translation" / "en" / "RedirectedResources" / "Auto" / "Misora"
 
-            def _fake_install(sid, source, output, binding, addresses, restored, wrap, journal, occupied):
+            def _fake_install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
+                              *, run_id=None, report_movie=None):
                 output.mkdir(parents=True, exist_ok=True)
                 dest = output / f"storydata_{sid}.unity3d"
                 payload = f"installed-{sid}".encode()
                 dest.write_bytes(payload)
-                story_worker.save(journal, {"sha": _sha256(payload), "file": dest.name, "state": "installed"})
+                receipt = {"sha": _sha256(payload), "file": dest.name, "state": "installed"}
+                if run_id is not None:
+                    receipt.update(sid=sid, source_sha=binding["sha"], run=run_id)
+                story_worker.save(journal, receipt)
 
             with (
                 mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)),
@@ -593,6 +655,536 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                     )
                 self.assertEqual(directory.resolve(), web_repo.resolve())
                 self.assertEqual(slug, "example/story-web")
+
+
+class StoryKyoukaContractTests(unittest.TestCase):
+    _BUNDLES = (
+        ("adv", "storydata2_assetmanifest", "storydata_1000001.unity3d",
+         "a/storydata/assetbundle/storydata_1000001.unity3d", "a/storydata_1000001.unity3d"),
+        ("movie", "storydata2_assetmanifest", "storydata_movie_900672401.unity3d",
+         "a/storydata/assetbundle/storydata_movie_900672401.unity3d",
+         "a/storydata_movie_900672401.unity3d"),
+        ("lipsync", "lipsyncothers2_assetmanifest", "lipsyncothers_lipsync_love_1812.unity3d",
+         "a/lipsyncothers/assetbundle/lipsyncothers_lipsync_love_1812.unity3d",
+         "a/lipsyncothers_lipsync_love_1812.unity3d"),
+    )
+
+    def _workspace(self, root: Path):
+        cdn, tl, work, kyouka = root / "cdn", root / "tl", root / "work", root / "kyouka"
+        cdn.mkdir()
+        (tl / "src" / "BepInEx" / "Translation" / "en" / "RedirectedResources").mkdir(parents=True)
+        _write_minimal_v4_glossary(tl)
+        (work / ".local").mkdir(parents=True)
+        kyouka.mkdir()
+        (kyouka / "kyouka_asset_explorer.py").write_text("# disposable mocked entrypoint\n", encoding="utf-8")
+        paths = story_workflow.WorkflowPaths(
+            cdn_root=cdn, translation_root=tl, work_dir=work, kyouka_root=kyouka,
+        )
+        return cdn, tl, work, kyouka, story_workflow.Library(paths, False)
+
+    def _catalogue(self, truth_version: str, *, app_version: str = "1.0.148"):
+        entries, data_by_name = [], {}
+        for family, manifest, name, bundle_path, raw_path in self._BUNDLES:
+            payload = f"{truth_version}:{name}".encode("utf-8")
+            data_by_name[name] = (payload, bundle_path)
+            entries.append({
+                "name": name, "raw_path": raw_path, "manifest": manifest, "kind": "assetbundle",
+                "size_bytes": len(payload), "content_md5": hashlib.md5(payload).hexdigest(),
+            })
+        return ({
+            "schema_version": 1, "application_version": app_version, "command": "list_bundles",
+            "status": "ok", "truth_version": truth_version,
+            "manifest_filter": story_kyouka.STORY_MANIFEST_PATTERN,
+            "manifests_matched": ["storydata2_assetmanifest", "lipsyncothers2_assetmanifest"],
+            "complete": True, "count": len(entries), "entries": entries, "warnings": [], "error": None,
+        }, data_by_name)
+
+    def _runner(self, truth, calls):
+        def run(args, **kwargs):
+            args = list(args)
+            calls.append((args, kwargs))
+            if "--update-master-db" in args:
+                report = {
+                    "schema_version": 1, "application_version": "1.0.148", "status": "updated",
+                    "truth_version": truth["version"], "db_path": "master_cdb_derived.db",
+                    "updated": True, "warnings": [], "error": None,
+                }
+            elif "--list-bundles" in args:
+                report, _ = self._catalogue(truth["version"])
+            else:
+                catalogue, data_by_name = self._catalogue(truth["version"])
+                names_path = Path(args[args.index("--bundle-list") + 1])
+                names = names_path.read_text(encoding="utf-8").splitlines()
+                output = Path(args[args.index("--output") + 1])
+                rows = []
+                for name in names:
+                    item = next(row for row in catalogue["entries"] if row["name"] == name)
+                    payload, bundle_path = data_by_name[name]
+                    target = output / Path(bundle_path)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(payload)
+                    rows.append({
+                        **item, "bundle_path": bundle_path, "download_status": "downloaded",
+                        "integrity_checks": {"size_checked": True, "md5_checked": True, "passed": True},
+                        "conversion_status": "disabled", "output_paths": [], "error": None,
+                    })
+                report = {
+                    "schema_version": 1, "application_version": "1.0.148", "command": "sync_bundles",
+                    "status": "ok", "truth_version": truth["version"],
+                    "manifest_filter": args[args.index("--manifest") + 1],
+                    "manifests_matched": [args[args.index("--manifest") + 1].strip("^$")],
+                    "output_dir": str(output),
+                    "effective_settings": {"enable_convert": False, "delete_raw_after_convert": False},
+                    "match_count": len(rows), "complete": True,
+                    "summary": {"matched": len(rows), "downloaded": len(rows), "reused": 0,
+                                "skipped": 0, "failed_downloads": 0, "converted": 0,
+                                "failed_conversions": 0},
+                    "results": rows, "warnings": [], "error": None,
+                }
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps(report, ensure_ascii=False).encode("utf-8"), stderr=b"",
+            )
+        return run
+
+    @staticmethod
+    def _file_snapshot(*roots: Path):
+        return {
+            str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+            for root in roots for path in root.rglob("*") if path.is_file()
+        }
+
+    def test_kyouka_reports_strict_json_and_upgrade_gate(self):
+        for raw in (
+            b'{"x":1,"x":2}', b'{"x":NaN}', b'{"x":Infinity}', b'{"x":-Infinity}',
+            b'{"x":"\\ud800"}', b'{"x":"\\udfff"}',
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                story_kyouka._decode_strict_json(raw)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "kyouka_asset_explorer.py").write_text("# entry\n", encoding="utf-8")
+            truth = {"version": "123"}
+            calls = []
+            with mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)):
+                report = story_kyouka.list_story_bundles(root, version="123")
+            args, kwargs = calls[-1]
+            self.assertEqual(report.truth_version, "123")
+            self.assertEqual(len(report.entries), 3)
+            self.assertEqual(
+                {item.manifest for item in report.entries},
+                {"storydata2_assetmanifest", "lipsyncothers2_assetmanifest"},
+            )
+            self.assertEqual(args[args.index("--manifest") + 1], story_kyouka.STORY_MANIFEST_PATTERN)
+            self.assertIn("--version", args)
+            self.assertEqual(args[args.index("--version") + 1], "123")
+            self.assertEqual(args[-1], "--json")
+            self.assertIs(kwargs["shell"], False)
+            self.assertEqual(kwargs["env"]["PYTHONUTF8"], "1")
+            self.assertEqual(kwargs["env"]["PYTHONDONTWRITEBYTECODE"], "1")
+
+            old, _ = self._catalogue("123", app_version="1.0.147")
+            with mock.patch("core.story_kyouka.subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=json.dumps(old).encode(), stderr=b"")):
+                with self.assertRaisesRegex(ValueError, "Upgrade Kyouka"):
+                    story_kyouka.list_story_bundles(root)
+            with mock.patch("core.story_kyouka.subprocess.run", return_value=SimpleNamespace(
+                    returncode=2, stdout=b"", stderr=b"unrecognized --list-bundles")):
+                with self.assertRaisesRegex(ValueError, "Upgrade Kyouka"):
+                    story_kyouka.list_story_bundles(root)
+
+    def test_kyouka_root_guard_interpreter_path_and_bundle_traversal(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            entry = root / "kyouka_asset_explorer.py"
+            entry.write_text("# entry\n", encoding="utf-8")
+            python_shim = root / "python-shim.exe"
+            python_shim.write_bytes(b"disposable executable shim")
+            truth = {"version": "123"}
+            calls = []
+            with (
+                mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)),
+                mock.patch.object(story_kyouka, "assert_no_reparse_in_path",
+                                  wraps=story_kyouka.assert_no_reparse_in_path) as guard,
+            ):
+                story_kyouka.list_story_bundles(root, python_exe=python_shim)
+            guarded = {Path(call.args[0]).resolve() for call in guard.call_args_list}
+            self.assertIn(root.resolve(), guarded)
+            self.assertIn(entry.resolve(), guarded)
+            self.assertNotIn(python_shim.resolve(), guarded)
+            self.assertEqual(calls[-1][0][0], str(python_shim.absolute()))
+            with mock.patch.object(
+                story_kyouka, "assert_no_reparse_in_path",
+                side_effect=story_files.StoryValidationError("reparse root"),
+            ):
+                self.assertFalse(story_kyouka.is_kyouka_root(root))
+
+            with self.assertRaises(story_files.StoryValidationError):
+                story_kyouka._validate_bundle_relpath(root, "../outside.unity3d")
+            with self.assertRaises(story_files.StoryValidationError):
+                story_kyouka._validate_bundle_relpath(root, "a/../../outside.unity3d")
+
+    def test_kyouka_update_db_timeout_and_config_persistence(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "kyouka_asset_explorer.py").write_text("# entry\n", encoding="utf-8")
+            truth, calls = {"version": "456"}, []
+            with mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)):
+                result = story_kyouka.update_master_db(root, force=True, timeout=47)
+            self.assertTrue(result.updated)
+            args, kwargs = calls[-1]
+            self.assertIn("--update-master-db", args)
+            self.assertIn("--force", args)
+            self.assertEqual(kwargs["timeout"], 47)
+
+            config = root / "misora_config.json"
+            saved = story_workflow.save_workflow_config(config, {
+                "kyouka_root": str(root), "kyouka_python": sys.executable, "kyouka_timeout_seconds": 47,
+            })
+            loaded = story_workflow.load_misora_config(config)["story_workflow"]
+            self.assertEqual(saved["kyouka_timeout_seconds"], 47)
+            self.assertEqual(loaded["kyouka_root"], str(root))
+            self.assertEqual(loaded["kyouka_python"], sys.executable)
+            self.assertEqual(story_kyouka.validate_timeout(47), 47)
+            for invalid in (True, 9, 3601, 10.0):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    story_workflow.save_workflow_config(config, {"kyouka_timeout_seconds": invalid})
+
+            cli_root = root / "cli"
+            cli_root.mkdir()
+            cdn, tl, work, kyouka, _lib = self._workspace(cli_root)
+            cli_truth, cli_calls = {"version": "456"}, []
+            with mock.patch("core.story_kyouka.subprocess.run",
+                            side_effect=self._runner(cli_truth, cli_calls)):
+                self.assertEqual(story_workflow.main([
+                    "sync", "--type", "adv", "--ids", "1000001", "--update-master-db",
+                    "--kyouka-timeout", "47", "--cdn-root", str(cdn),
+                    "--translation-root", str(tl), "--work-dir", str(work),
+                    "--kyouka-root", str(kyouka), "--config", str(root / "cli-config.json"),
+                ]), 0)
+            self.assertIn("--update-master-db", cli_calls[0][0])
+            self.assertIn("--list-bundles", cli_calls[1][0])
+            self.assertEqual(cli_calls[0][1]["timeout"], 47)
+
+    def test_sync_check_only_grouped_download_inventory_precedence_and_baselines(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdn, tl, work, _kyouka, lib = self._workspace(root)
+            truth, calls = {"version": "100"}, []
+            outdated_path = cdn / Path(self._BUNDLES[0][3])
+            outdated_path.parent.mkdir(parents=True)
+            outdated_path.write_bytes(b"wrong bundle")
+            before = self._file_snapshot(cdn, work, tl)
+            with mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)):
+                status = StringIO()
+                with redirect_stdout(status):
+                    self.assertEqual(lib.sync_cdn(families=(ADV, LIPSYNC, MOVIE), check_only=True), 0)
+                self.assertIn("outdated_local=1", status.getvalue())
+                self.assertIn("missing_local=1", status.getvalue())
+                self.assertEqual(self._file_snapshot(cdn, work, tl), before)
+                self.assertEqual(lib.sync_cdn(families=(ADV, LIPSYNC, MOVIE)), 0)
+                first_sync_calls = [args for args, _kwargs in calls if "--bundle-list" in args]
+                self.assertEqual(len(first_sync_calls), 2)
+                self.assertEqual(
+                    {args[args.index("--manifest") + 1] for args in first_sync_calls},
+                    {"^storydata2_assetmanifest$", "^lipsyncothers2_assetmanifest$"},
+                )
+                for args in first_sync_calls:
+                    self.assertIn("--no-convert", args)
+                    self.assertEqual(args[args.index("--content-profile") + 1], "all")
+                    self.assertEqual(args[args.index("--mode") + 1], "skip")
+                    self.assertTrue(args[args.index("--bundle-list") + 1].endswith("targets.txt"))
+                    self.assertEqual(args[-1], "--json")
+                inventory_path = work / ".local" / "kyouka_inventory.json"
+                self.assertTrue(inventory_path.is_file())
+                inventory_entries = json.loads(inventory_path.read_text(encoding="utf-8"))["entries"]
+                self.assertEqual(inventory_entries["adv"]["1000001"]["bundle_path"], self._BUNDLES[0][3])
+                self.assertEqual(
+                    inventory_entries["lipsync"]["love_1812"]["content_md5"],
+                    hashlib.md5(f"100:{self._BUNDLES[2][2]}".encode()).hexdigest(),
+                )
+                self.assertFalse((cdn / "manifests").exists())
+                for family in (ADV, LIPSYNC, MOVIE):
+                    family_lib = story_workflow.Library(lib.paths, False, family)
+                    with mock.patch(
+                        "core.story_workflow.inspect_lipsync_bundle",
+                        return_value=SimpleNamespace(status="translatable", message=""),
+                    ):
+                        family_lib.scan()
+                    self.assertEqual(family_lib.manifest_version, "100")
+                    self.assertEqual(len(family_lib.available), 1)
+
+                truth["version"] = "101"
+                self.assertEqual(lib.sync_cdn(families=(ADV, LIPSYNC, MOVIE)), 0)
+                baseline_paths = [
+                    work / ".local" / "inventory.json",
+                    work / ".local" / "inventory-lipsync.json",
+                    work / ".local" / "inventory-movie.json",
+                ]
+                baselines = [path.read_bytes() for path in baseline_paths]
+                self.assertTrue(all(json.loads(data)["entries"] for data in baselines))
+                truth["version"] = "102"
+                self.assertEqual(lib.sync_cdn(families=(ADV, LIPSYNC, MOVIE)), 0)
+                self.assertEqual([path.read_bytes() for path in baseline_paths], baselines)
+                self.assertEqual(json.loads(inventory_path.read_text(encoding="utf-8"))["truth_version"], "102")
+
+                lower = cdn / "manifests" / "99"
+                lower.mkdir(parents=True)
+                data, _ = self._catalogue("99")
+                row = data["entries"][0]
+                (lower / "storydata2_assetmanifest").write_text(
+                    f"a/{row['name']},{row['content_md5']},0000000000000000,common,{row['size_bytes']},\n",
+                    encoding="utf-8",
+                )
+                lib.scan()
+                self.assertEqual(lib.manifest_version, "102")
+
+                higher = cdn / "manifests" / "103"
+                higher.mkdir(parents=True)
+                (higher / "storydata2_assetmanifest").write_text(
+                    "a/storydata_1000001.unity3d," + "0" * 32 + ",0000000000000000,common,20,\n",
+                    encoding="utf-8",
+                )
+                lib.scan()
+                self.assertEqual(lib.manifest_version, "103")
+                self.assertEqual(lib.manifest["1000001"], "0" * 32)
+                calls_list = [args for args, _kwargs in calls if "--list-bundles" in args]
+                self.assertEqual(len(calls_list), 4)
+
+    def test_local_bundle_missing_and_outdated_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "bundle.unity3d"
+            payload = b"verified bundle"
+            item = SimpleNamespace(size_bytes=len(payload), content_md5=hashlib.md5(payload).hexdigest())
+            self.assertEqual(story_workflow._local_status(path, item), "missing_local")
+            path.write_bytes(b"x" * len(payload))
+            self.assertEqual(story_workflow._local_status(path, item), "outdated_local")
+            path.write_bytes(payload)
+            self.assertEqual(story_workflow._local_status(path, item), "up_to_date")
+
+    def test_new_auto_download_requires_selector_then_uses_manifest_free_inventory(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdn, tl, work, kyouka, _lib = self._workspace(root)
+            truth, calls = {"version": "123"}, []
+            base = [
+                "--cdn-root", str(cdn), "--translation-root", str(tl), "--work-dir", str(work),
+                "--config", str(root / "config.json"), "--kyouka-root", str(kyouka),
+                "--no-db", "--no-open",
+            ]
+            with mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)):
+                with self.assertRaisesRegex(ValueError, "Use --ids"):
+                    story_workflow.main(["new", "--auto-download", *base])
+                self.assertFalse(any("--list-bundles" in args for args, _ in calls))
+
+                docs = {
+                    "1000001": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "おはよう"])]),
+                }
+                opened = StoryWorkflowLifecycleAndRoutesTests()._fake_opened_ctx(docs)
+                with mock.patch("core.story_workflow.opened", side_effect=opened):
+                    self.assertEqual(story_workflow.main([
+                        "new", "--auto-download", "--ids", "1000001", "--via", "agent", *base,
+                    ]), 0)
+                run_ids = _run_ids(work)
+                self.assertEqual(len(run_ids), 1)
+                record = json.loads((work / ".local" / f"{next(iter(run_ids))}.json").read_text(encoding="utf-8"))
+                self.assertIn("1000001", record["bindings"])
+                self.assertTrue((work / "jobs" / next(iter(run_ids)) / "1000001.packet").is_file())
+                self.assertFalse((cdn / "manifests").exists())
+                self.assertTrue(any("--bundle-list" in args for args, _ in calls))
+
+
+class StoryReceiptDurabilityTests(unittest.TestCase):
+    def _journal(self, root: Path, family, sid: str, receipt: dict):
+        output = root / "output"
+        output.mkdir(exist_ok=True)
+        journal = root / "state" / "run" / f"{sid}.json"
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        story_worker.save(journal, receipt)
+        return output, journal
+
+    @staticmethod
+    def _receipt(sid: str, family, payload: bytes, *, state="pending", run="20261227-0123456789",
+                 source_sha=None):
+        return {
+            "sha": _sha256(payload), "file": family.filename(sid), "state": state,
+            "sid": sid, "source_sha": source_sha or _sha256(b"source"), "run": run,
+        }
+
+    def test_pending_crash_reconciliation_on_apply_and_direct_undo_all_families(self):
+        for family, sid in ((ADV, "1000001"), (MOVIE, "movie_900672401"),
+                            (LIPSYNC, "love_1812")):
+            with self.subTest(family=family.name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                run = "20261227-0123456789"
+                payload = ("installed " + sid).encode()
+                output, journal = self._journal(root, family, sid, self._receipt(sid, family, payload, run=run))
+                status, dest, reason = story_apply.inspect_receipt(
+                    sid, output, journal, expected_run=run, expected_source_sha=_sha256(b"source"),
+                )
+                self.assertEqual((status, reason), ("recoverable_clear", "interrupted before publish"))
+                self.assertEqual(story_apply.reconcile_pending_receipt(
+                    sid, output, journal, expected_run=run, expected_source_sha=_sha256(b"source"),
+                )[0], "cleared_unpublished")
+                self.assertEqual(story_worker.read(journal)["state"], "undone")
+                story_worker.save(journal, self._receipt(sid, family, payload, run=run))
+                story_apply.undo(sid, output, journal, expected_run=run,
+                                 expected_source_sha=_sha256(b"source"))
+                self.assertFalse(dest.exists())
+                self.assertEqual(story_worker.read(journal)["state"], "undone")
+
+                story_worker.save(journal, self._receipt(sid, family, payload, run=run))
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(payload)
+                state, promoted = story_apply.reconcile_pending_receipt(
+                    sid, output, journal, expected_run=run, expected_source_sha=_sha256(b"source"),
+                )
+                self.assertEqual((state, promoted), ("promoted", dest))
+                self.assertEqual(story_worker.read(journal)["state"], "installed")
+                story_worker.save(journal, self._receipt(sid, family, payload, run=run))
+                story_apply.undo(sid, output, journal, expected_run=run,
+                                 expected_source_sha=_sha256(b"source"))
+                self.assertFalse(dest.exists())
+                self.assertEqual(story_worker.read(journal)["state"], "undone")
+
+    def test_receipt_provenance_hash_leaf_reparse_and_legacy_compatibility(self):
+        sid, run, payload = "1000001", "20261227-0123456789", b"receipt bytes"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            receipt = self._receipt(sid, ADV, payload, state="installed", run=run)
+            output, journal = self._journal(root, ADV, sid, receipt)
+            dest = output / ADV.filename(sid)
+            dest.write_bytes(payload)
+            self.assertEqual(story_apply.inspect_receipt(
+                sid, output, journal, expected_run=run, expected_source_sha=_sha256(b"source"),
+            )[0], "installed")
+            for expected_run, expected_source, changed in (
+                ("20261227-9999999999", _sha256(b"source"), receipt),
+                (run, _sha256(b"other"), receipt),
+                (run, _sha256(b"source"), receipt | {"file": "wrong.unity3d"}),
+                (run, _sha256(b"source"), receipt | {"sha": "0" * 64}),
+            ):
+                story_worker.save(journal, changed)
+                state, _path, _reason = story_apply.inspect_receipt(
+                    sid, output, journal, expected_run=expected_run,
+                    expected_source_sha=expected_source,
+                )
+                self.assertEqual(state, "conflict_blocked")
+
+            story_worker.save(journal, {"sha": _sha256(payload), "file": ADV.filename(sid), "state": "installed"})
+            self.assertEqual(story_apply.inspect_receipt(sid, output, journal)[0], "installed")
+
+            story_worker.save(journal, self._receipt(sid, ADV, payload, state="pending", run=run))
+            original = story_apply.assert_no_reparse_in_path
+
+            def reject_destination(path, **kwargs):
+                if Path(path) == dest:
+                    raise story_files.StoryValidationError("reparse destination")
+                return original(path, **kwargs)
+
+            with mock.patch("core.story_apply.assert_no_reparse_in_path", side_effect=reject_destination):
+                self.assertEqual(story_apply.inspect_receipt(sid, output, journal)[0], "conflict_blocked")
+
+    def test_publish_collision_blocks_equal_byte_adoption(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source, output, journal = root / "source.unity3d", root / "output", root / "state" / "run.json"
+            source.write_bytes(b"source")
+            output.mkdir()
+            dest = output / ADV.filename("1000001")
+            dest.write_bytes(b"same staged bytes")
+            journal.parent.mkdir()
+
+            def fake_rebuild(_source, scratch, _binding, _addresses, _restored, _wrap, *, sid=None):
+                scratch.write_bytes(b"same staged bytes")
+
+            with mock.patch("core.story_apply.rebuild", side_effect=fake_rebuild):
+                with self.assertRaises(story_files.StoryValidationError):
+                    story_apply.install(
+                        "1000001", source, output, {"sha": _sha256(b"source")}, [], {}, lambda text: text,
+                        journal, lambda: False, run_id="20261227-0123456789",
+                    )
+            receipt = story_worker.read(journal)
+            self.assertEqual(receipt["state"], "blocked")
+            self.assertEqual(dest.read_bytes(), b"same staged bytes")
+            self.assertEqual(story_apply.inspect_receipt(
+                "1000001", output, journal, expected_run="20261227-0123456789",
+            )[0], "conflict_blocked")
+
+    def test_fsync_happens_before_publish_and_after_directory_entry_changes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target = root / "receipt.json"
+            events = []
+            real_replace = os.replace
+            with (
+                mock.patch("core.story_worker.os.fsync", side_effect=lambda _fd: events.append("file_fsync")),
+                mock.patch("core.story_worker.os.replace",
+                           side_effect=lambda src, dst: (events.append("replace"), real_replace(src, dst))),
+                mock.patch("core.story_worker.fsync_directory_best_effort",
+                           side_effect=lambda _path: events.append("directory_fsync")),
+            ):
+                story_worker.save(target, {"state": "pending"})
+            self.assertLess(events.index("file_fsync"), events.index("replace"))
+            self.assertLess(events.index("replace"), events.index("directory_fsync"))
+
+            staged, published = root / "staged", root / "published"
+            staged.write_bytes(b"publish")
+            events.clear()
+            if os.name == "nt":
+                real_publish = os.rename
+                publisher = "rename"
+                patch_target = "core.story_files.os.rename"
+            else:
+                real_publish = os.link
+                publisher = "link"
+                patch_target = "core.story_files.os.link"
+            with (
+                mock.patch(patch_target, side_effect=lambda *args: (events.append(publisher), real_publish(*args))),
+                mock.patch("core.story_files.fsync_directory_best_effort",
+                           side_effect=lambda _path: events.append("directory_fsync")),
+            ):
+                story_files.publish_file_atomic(staged, published, overwrite=False)
+            self.assertEqual(events, [publisher, "directory_fsync"])
+
+
+class StoryPacketHardeningTests(unittest.TestCase):
+    def test_numeric_and_blank_meta_nameplates_warning_and_literal_wrap_roundtrip(self):
+        doc = _make_doc([
+            (0, ["0"]), (0, [""]), (1, ["1"]), (1, [""]),
+            (32, ["32"]), (32, [""]), (0, ["Episode title"]),
+            (6, ["ヒヨリ", "source\\ntext"]),
+        ])
+        fields = list(story_packet.fields(doc))
+        self.assertEqual([field[0] for field in fields], [[6], [7], [7]])
+        # The first occurrence is the shared label and the second is dialogue.
+
+        code = (
+            "from core.story_packet import _nameplates; "
+            "rows=[{'id':1,'category':'character','jp':'リン（ユニット(alt)','aliases_jp':[]}]; "
+            "owners,candidates=_nameplates(rows); assert candidates"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-B", "-W", "error::DeprecationWarning", "-c", code],
+            capture_output=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
+
+        self.assertEqual(doc.break_char, "\\n")
+        story_apply.inject(
+            doc,
+            [{"parts": ["source\\ntext"], "ids": {"0": "line"}, "role": "dialogue",
+              "rows": [7], "arg": 1}],
+            {"line": "source\\ntext"}, lambda _text: "first\nsecond",
+        )
+        self.assertEqual(doc.records[7].args[1], "first\\nsecond")
+        encoded = doc.to_binary()
+        self.assertNotIn("\n", doc.records[7].args[1])
+        self.assertIn("\\n", doc.records[7].args[1])
+        reopened = StoryDocument.from_binary(encoded)
+        self.assertEqual(reopened.records[7].args[1], "first\\nsecond")
+        self.assertNotIn("\n", reopened.records[7].args[1])
+        self.assertEqual(reopened.to_binary(), encoded)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,9 @@ import unittest
 
 from core.glossary_v4 import Assignment, UnitNameComposer, load, state_digest, units
 from core.glossary_v4.validation import _SUPPORTED_PLACEHOLDER, _SUPPORTED_RULE_PATTERN
+from core.glossary_v4.masking import PROTECTED_SPAN_RE
+from core.glossary_v4.worker import ADAPTER, ADAPTER_V1
+from core.story_worker import protect_equals
 
 
 class NativeGlossaryTests(unittest.TestCase):
@@ -126,6 +129,53 @@ class NativeGlossaryTests(unittest.TestCase):
         replay = Assignment.from_state(self.g, state, expected_digest=state_digest(state))
         self.assertEqual(replay.payload(), job.payload())
         self.assertEqual(replay.finish(1, "\u30df\u30e9", "[[G_F_1001]]")["value"], "Mira")
+
+    def test_color_markup_is_protected_by_versioned_assignment_adapter(self):
+        protected_pattern = PROTECTED_SPAN_RE
+        raw_source = "[color=ミラ]x[/color][color=FF0000]y[/color] ミラ"
+        source = protect_equals(raw_source)
+        raw_spans = PROTECTED_SPAN_RE.findall(raw_source)
+        escaped_spans = PROTECTED_SPAN_RE.findall(source)
+        self.assertEqual(len(raw_spans), 4)
+        self.assertEqual(len(escaped_spans), 4)
+        self.assertIn("[color=ミラ]", raw_spans)
+        self.assertIn("[color\ue000ミラ]", escaped_spans)
+        jobs = []
+        for index, adapter in enumerate((ADAPTER_V1, ADAPTER)):
+            job = Assignment(self.g, adapter=adapter)
+            line_id = f"line-{index}"
+            job.add(line_id, source)
+            payload = json.loads(job.payload())
+            masked = payload["lines"][line_id]["text"]
+            self.assertEqual(masked.count("G_T_"), 0)
+            self.assertEqual(masked.count("G_F_"), 2 if adapter == ADAPTER_V1 else 1)
+            self.assertIn("[color", masked)
+            if adapter == ADAPTER:
+                self.assertIn("[color\ue000ミラ]", masked)
+            jobs.append((job, source))
+
+        v2, source = jobs[-1]
+        request = json.loads(v2.payload())["lines"]
+        line_id, = request
+        token = request[line_id]["text"]
+        protected = PROTECTED_SPAN_RE.findall(source)
+        for mutated in (token.replace("[/color]", "[/b]", 1),
+                        token.replace("[color\ue000ミラ]", "[color\ue000000000]", 1)):
+            self.assertIn("hold", v2.finish(line_id, source, mutated))
+        reordered = (token.replace("[color\ue000ミラ]", "[color\ue000TEMP]", 1)
+                     .replace("[color\ue000FF0000]", "[color\ue000ミラ]", 1)
+                     .replace("[color\ue000TEMP]", "[color\ue000FF0000]", 1))
+        self.assertNotEqual(protected, PROTECTED_SPAN_RE.findall(reordered))
+        self.assertIn("hold", v2.finish(line_id, source, reordered))
+
+        # Interleave v1/v2 replay to ensure adapter choice is state-local.
+        for job, _source in jobs:
+            state = job.dump_state()
+            replay = Assignment.from_state(self.g, state, expected_digest=state_digest(state))
+            self.assertEqual(replay.payload(), job.payload())
+        self.assertIs(PROTECTED_SPAN_RE, protected_pattern)
+        with self.assertRaisesRegex(ValueError, "Unknown assignment adapter"):
+            Assignment(self.g, adapter="misora-v4-unknown")
 
     def test_fresh_process_headless_import(self):
         subprocess.run(

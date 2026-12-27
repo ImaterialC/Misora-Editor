@@ -1,6 +1,6 @@
 # Completed Milestones
 
-**Current baseline:** `v1.5.5` Step 3 (`feat/v155-cat-adv-local-override`) · public release `1.5.0` · 2026-12-27.
+**Current baseline:** `v1.5.6` Auto Story Phase 1 (`feat/v156-autostory-kyouka-sync`) · public release `1.5.0` · 2026-12-27.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
 
 ## DEF-10 — UI modular decomposition
@@ -124,6 +124,7 @@ All entries below are merged on `main`. Historical v3 and batch entries have bee
 | `v1.5.3` Step 1 — CAT ADV inspector + calibrated Dialogue ruler | `feat/v153-cat-adv-ruler` · verification report | Read-only ADV command projection (`core/adv_commands.py`, 129 official labels), locked `AdvInspector` Size/Window fields + Details, calibrated `s23-normal` ruler/estimate (`core/ruler_tiers.py`, `ui/dialogue_ruler.py`) under narrow `DEC-08` amendment. Legacy wrap/tier/Preview/All Script/Box 0/inline-size contracts preserved. Steps 2/3, tags and release builds out of scope. |
 | `v1.5.4` Step 2 — gated native ADV command editing | `3f556802` · [PR #75](https://github.com/ImaterialC/Misora-Editor/pull/75) | `core/adv_edits.py` pure planner + `DocumentRecordsDelta.native_adv` atomic undo; default-off `adv_command_editing` pref; free-form Size entry (4–100) + Window picker (1–3), shared-range consent, command-only XUAT suppression on save, journal-before-checkpoint rollback. Owner decision (2026-12-27) removed the `QUALIFIED_TRANSITIONS` client-evidence gate; live game OUT OF SCOPE. |
 | `v1.5.5` Step 3 — local 1-box ADV overrides | `feat/v155-cat-adv-local-override` | Detached splice proof (`assess_local_adv_override` / `plan_local_adv_override` / `assess_adv_scopes`), `DocumentRecordsDelta.native_adv_override` atomic Undo/Redo, generalized `command_only`, `_adv_saved_effective` checkpoint comparisons, and `This box only` (default) vs `Shared` scope radios in `ui/adv_inspector.py`. Live game OUT OF SCOPE. |
+| `v1.5.6` Auto Story Phase 1 | `feat/v156-autostory-kyouka-sync` | Kyouka v1.0.148+ inventory and pinned raw sync, manifest-free CDN discovery, `new --auto-download`, strict report and path checks, durable apply/undo receipts, and focused regression coverage. Local Windows precommit gate: 43 suites / 559 PASS / 2 SKIP / 0 FAIL / 0 ERROR. |
 
 ### `v1.5.0` verification snapshot
 
