@@ -184,6 +184,12 @@ Word wrapping applies to ADV only.
 
 After a mutating sync, `.local/kyouka_inventory.json` records the canonical CDN root, TruthVersion, manifests and per-family bundle metadata. It is accepted only for that same CDN root and its relative bundle paths are revalidated; this supports local discovery without on-disk manifests. When a manifest-free CDN advances to a new TruthVersion, the first-discovery baseline is preserved before the inventory is replaced. `new --auto-download` requires explicit `--ids` or `--arc` selection when a first download is needed.
 
+### Auto Story worker isolation (`v1.5.7`)
+
+The standalone `core.story_worker` remains free of `core.*` imports. Worker block replies use `@batch`, `@<id>`, `@hold <id>` and `@end`; a leading literal `@` is escaped as `@@`. Version 4 JSON replies remain accepted for compatibility. Parsing and validation are per slot, so a defective or held slot does not discard valid lines or stop healthy episodes from applying.
+
+Worker checkpoints retain completed translations sparsely and send only outstanding slots on retry, with prior failure hints and preceding translated context. `step <path>` writes a JSON result and `step -` supports stdin/stdout operation. The host records partial results in `.local/isolation.json` with source identity, preserved lines and isolated slots; changed source makes a case stale, and a successful isolated retry resolves it. Generated job `AGENTS.md` content is digest-bound and checked for tampering and hygiene before use. Launcher Option 6 opens isolated retry.
+
 ## Track 1 editor ergonomics (`BUG-NEW-01..04`)
 - Active-font `54d` calibration applies consistently across Dialogue ruler, overflow highlight, All Script cards, Dialogue Preview, and Auto Word Wrap.
 - Cross-box Undo/Redo (`core/undo_journal.py`, `MAX_HISTORY = 200` per file) jumps, scrolls, and focuses the affected box, flushes edits before navigation, and syncs Undo/Redo button tooltips.

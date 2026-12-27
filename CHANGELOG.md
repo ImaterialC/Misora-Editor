@@ -7,9 +7,18 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
-## [Unreleased]
+## [1.5.7] — 2026-12-27 (Auto Story Phase 2)
 
-- Queued roadmap target: `v1.5.7+` — **Misora Auto Story** follow-up work.
+### Added
+- **Worker protocol isolation:** standalone worker block replies with `@batch`, `@<id>`, `@hold <id>` and `@end`, escaped leading `@@`, JSON reply compatibility, per-slot validation, sparse retry with preceding context and hints, and replayable checkpoints.
+- **Defect isolation and recovery:** healthy episodes can install while defective slots remain quarantined; durable `isolation.json` tracks open, stale and resolved cases, and `retry-isolated` is available through launcher Option 6.
+- **Worker hygiene:** generated `AGENTS.md` is hash-bound and checked before exchange; worker remains standard-library-only with Rule 22 import isolation.
+
+### Fixed
+- Corrected the v1.5.6 changelog label to ADV META rows.
+
+### Verification
+- See the Auto Story Phase 2 verification report in `ImaterialC/A` for exact local and Hosted CI results.
 
 ## [1.5.6] — 2026-12-27 (Auto Story Phase 1)
 
@@ -18,7 +27,7 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 - **Story workflow hardening:** durable run/source-bound installation receipts, strict Kyouka JSON and bundle-path validation, and color-markup protection in Glossary v4 assignments.
 
 ### Fixed
-- Preserved literal `\n` separators through forced ADV wrapping and binary serialization; skipped numeric/blank LipSync META rows and kept nameplate matching warning-clean.
+- Preserved literal `\n` separators through forced ADV wrapping and binary serialization; skipped numeric/blank ADV META rows and kept nameplate matching warning-clean.
 
 ### Verification
 - Local Windows / Python 3.12 precommit gate: Steps A, B, D and E passed; 43 suites reported 559 PASS / 2 SKIP / 0 FAIL / 0 ERROR, with 0 `.pyc` files before and after.

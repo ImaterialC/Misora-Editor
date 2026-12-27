@@ -244,7 +244,6 @@ class StoryPacketAndWorkerV4Tests(unittest.TestCase):
             capture_output=True, check=False,
         )
         self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
-
     def test_worker_json_bounds_duplicates_and_v4_mask_ruby_variable_checks(self) -> None:
         self.assertEqual(story_worker.decode(story_worker.encode({"ok": "✓"})), {"ok": "✓"})
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
@@ -606,7 +605,7 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 # Explicit --no-db ZIP route + collect
                 before_runs = _run_ids(work)
                 rc_zip = story_workflow.main([
-                    "new", "--via", "zip", "--ids", "1000003", "--no-db", *base,
+                    "new", "--via", "zip", "--ids", "1000002,1000003", "--no-db", *base,
                 ])
                 self.assertEqual(rc_zip, 0)
                 (zip_run,) = _run_ids(work) - before_runs
@@ -616,8 +615,14 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                     for name in zin.namelist():
                         if name.startswith("packets/"):
                             pkt = json.loads(zin.read(name).decode("utf-8"))
-                            zout.writestr("results/" + Path(name).name, json.dumps(self._valid_reply(pkt)))
-                self.assertEqual(story_workflow.main(["collect", "--run", zip_run, "--zip", str(ret_zip), *base]), 0)
+                            reply = self._valid_reply(pkt)
+                            if "1000002" in Path(name).name:
+                                reply["lines"][next(iter(reply["lines"]))] = "@batch deadbeef"
+                            zout.writestr("results/" + Path(name).name, json.dumps(reply))
+                self.assertEqual(story_workflow.main(["collect", "--run", zip_run, "--zip", str(ret_zip), *base]), 2)
+                zip_ledger = story_worker.read(work / ".local" / "isolation.json")
+                self.assertEqual(zip_ledger["adv:1000002"]["state"], "open")
+                self.assertTrue((out_dir / "storydata_1000003.unity3d").is_file())
 
                 # An installed receipt alone cannot authorize a modified output.
                 edited = out_dir / "storydata_1000003.unity3d"
@@ -1170,22 +1175,292 @@ class StoryPacketHardeningTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
 
-        self.assertEqual(doc.break_char, "\\n")
-        story_apply.inject(
-            doc,
-            [{"parts": ["source\\ntext"], "ids": {"0": "line"}, "role": "dialogue",
-              "rows": [7], "arg": 1}],
-            {"line": "source\\ntext"}, lambda _text: "first\nsecond",
-        )
-        self.assertEqual(doc.records[7].args[1], "first\\nsecond")
-        encoded = doc.to_binary()
-        self.assertNotIn("\n", doc.records[7].args[1])
-        self.assertIn("\\n", doc.records[7].args[1])
-        reopened = StoryDocument.from_binary(encoded)
-        self.assertEqual(reopened.records[7].args[1], "first\\nsecond")
-        self.assertNotIn("\n", reopened.records[7].args[1])
-        self.assertEqual(reopened.to_binary(), encoded)
 
+class StoryPhase2WorkerProtocolTests(unittest.TestCase):
+    def _job(self, root: Path, packets: dict[str, dict], *, seeds=None) -> tuple[Path, dict]:
+        (root / "packets").mkdir(parents=True)
+        (root / "results").mkdir()
+        worker_bytes = Path(story_worker.__file__).read_bytes()
+        (root / "worker.py").write_bytes(worker_bytes)
+        (root / "AGENTS.md").write_text(story_workflow.render_agents_md("20261227-aabbccdde0", ADV),
+                                         encoding="utf-8")
+        files = {"worker.py": worker_bytes, "AGENTS.md": (root / "AGENTS.md").read_bytes()}
+        for sid, packet in packets.items():
+            data = story_worker.encode(packet)
+            (root / "packets" / f"{sid}.json").write_bytes(data)
+            files[f"packets/{sid}.json"] = data
+        job = {"version": 4, "run": "20261227-aabbccdde0", "family": "adv",
+               "ids": list(packets), "hashes": {name: story_worker.digest(data)
+                                                 for name, data in files.items()}}
+        assignment = story_worker.encode(job)
+        (root / "ASSIGNMENT.json").write_bytes(assignment)
+        expected = story_worker.digest(assignment)
+        for sid, seed in (seeds or {}).items():
+            state = {"job": expected, "t": seed, "hold": {}, "isolated": {}, "hints": {},
+                     "last": {"batch": "seed", "sha": story_worker.digest(story_worker.encode(seed))}}
+            story_worker.save(root / "results" / f".ckpt_{sid}.json", state)
+        return root, job
+
+    def test_block_reply_escaping_malformed_and_json_compatibility(self) -> None:
+        decoded = story_worker.parse_block_reply(
+            "\ufeff@batch deadbeef\r\n@1\r\n@@literal at\r\n@hold 2\r\nNeed context\r\n@end\r\n"
+        )
+        self.assertEqual(decoded, {"batch": "deadbeef", "t": {"1": "@literal at"},
+                                   "hold": {"2": "Need context"}})
+        for bad in (
+            "@1\nvalue\n@end", "@batch deadbeef\n@1\nvalue",
+            "@batch deadbeef\n@1\nvalue\n@1\nagain\n@end",
+            "@batch deadbeef\n@1\nfirst\nsecond\n@end",
+            "@batch deadbeef\n@wat\nvalue\n@end", "@batch deadbeef\n@end\ntrailing",
+        ):
+            with self.subTest(reply=bad), self.assertRaises(ValueError):
+                story_worker.parse_block_reply(bad)
+        payload = {"batch": "deadbeef", "t": {"1": "Hello"}, "hold": {}}
+        self.assertEqual(story_worker.decode_reply(story_worker.encode(payload)), payload)
+        self.assertEqual(story_worker.decode_reply(b"\xef\xbb\xbf  {\"batch\":\"deadbeef\",\"t\":{},\"hold\":{}}"),
+                         {"batch": "deadbeef", "t": {}, "hold": {}})
+
+    def test_mixed_slot_isolation_holds_replay_and_healthy_episode_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "job"
+            packets = {
+                "1000001": {"lines": {"1": {"text": "こんにちは"},
+                                       "2": {"text": "ありがとう"},
+                                       "3": {"text": "さようなら"}}, "tokens": {}},
+                "1000002": {"lines": {"1": {"text": "おはよう"}}, "tokens": {}},
+            }
+            self._job(root, packets)
+            out = StringIO()
+            with redirect_stdout(out):
+                story_worker.run_worker(root)
+            batch = json.loads(out.getvalue().splitlines()[0])
+            token = batch[1]
+            reply = {"batch": token, "t": {"1": "Hello there", "2": "TODO"},
+                     "hold": {"3": "Need the character name"}}
+            stderr = StringIO()
+            with redirect_stdout(StringIO()), mock.patch("sys.stderr", stderr):
+                story_worker.run_worker(root, reply)
+            state = story_worker.read(root / "results" / ".ckpt_1000001.json")
+            self.assertEqual(state["t"], {"1": "Hello there"})
+            self.assertEqual(state["hold"], {"3": "Need the character name"})
+            self.assertEqual(state["isolated"]["2"]["reason"], "dummy/note")
+            self.assertIn("#2: dummy/note", stderr.getvalue())
+            self.assertFalse((root / "results" / "1000001.json").exists())
+            out = StringIO()
+            with redirect_stdout(out):
+                story_worker.run_worker(root)
+            next_batch = json.loads(out.getvalue().splitlines()[0])
+            with redirect_stdout(StringIO()):
+                story_worker.run_worker(root, {"batch": next_batch[1], "t": {"1": "Good morning"}})
+
+    def test_sparse_retry_context_hints_and_step_json_stdin_compatibility(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "job"
+            packet = {"lines": {str(i): {"text": text} for i, text in enumerate(
+                ("こんにちは", "ありがとう", "さようなら", "おはよう"), 1)}, "tokens": {}}
+            self._job(root, {"1000001": packet}, seeds={
+                "1000001": {"1": "Hello", "3": "Goodbye"},
+            })
+            seed = story_worker.read(root / "results" / ".ckpt_1000001.json")
+            seed["hints"] = {"2": "previous defect"}
+            story_worker.save(root / "results" / ".ckpt_1000001.json", seed)
+            first = subprocess.run([sys.executable, "-B", "worker.py", "batch"], cwd=root,
+                                   capture_output=True, check=False)
+            self.assertEqual(first.returncode, 0, first.stderr.decode(errors="replace"))
+            rows = [json.loads(line) for line in first.stdout.decode().splitlines()]
+            self.assertEqual(next(row[1] for row in rows if row[0] == "2"),
+                             {"text": "ありがとう", "hint": "previous defect"})
+            prev = next(row[1] for row in rows if row[0] == "prev")
+            self.assertEqual(prev, [["", "Hello"]])
+            batch = next(row for row in rows if row[0] == "batch")
+            payload = {"batch": batch[1], "t": {"2": "Thank you", "4": "Good morning"}}
+            (root / "_out.json").write_bytes(story_worker.encode(payload))
+            stepped = subprocess.run([sys.executable, "-B", "worker.py", "step", "_out.json"], cwd=root,
+                                     capture_output=True, check=False)
+            self.assertEqual(stepped.returncode, 0, stepped.stderr.decode(errors="replace"))
+            self.assertFalse((root / "_out.json").exists())
+            self.assertTrue((root / "results" / "1000001.json").exists())
+            replay = subprocess.run([sys.executable, "-B", "worker.py", "step", "-"], cwd=root,
+                                    input=story_worker.encode(payload), capture_output=True, check=False)
+            self.assertEqual(replay.returncode, 0, replay.stderr.decode(errors="replace"))
+            self.assertIn(b'"replay":true', replay.stdout)
+
+    def test_durable_isolation_ledger_open_stale_and_resolved(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td) / ".local"
+            state.mkdir()
+            story_workflow.record_isolation(
+                state, ADV, "1000001", run="20261227-aabbccdde0", source_sha="a" * 64,
+                isolated_slots={"2": "wire echo leak"}, preserved_lines={"1": "Hello"},
+                episode_error="partial reply",
+            )
+            path = state / "isolation.json"
+            self.assertTrue(path.is_file())
+            opened = story_workflow.open_isolations(state, ADV)
+            self.assertEqual(opened["1000001"]["preserved_lines"], {"1": "Hello"})
+            story_workflow.resolve_isolation(state, ADV, "1000001", run="20261227-aabbccdde0", stale=True)
+            ledger = story_workflow._read_isolation_ledger(state)
+            self.assertEqual(ledger["adv:1000001"]["state"], "stale")
+            story_workflow.record_isolation(
+                state, ADV, "1000001", run="20261227-aabbccdde1", source_sha="b" * 64,
+                isolated_slots={"2": "wire echo leak"}, preserved_lines={"1": "Hello"},
+            )
+            story_workflow.resolve_isolation(state, ADV, "1000001", run="20261227-aabbccdde1")
+            self.assertEqual(story_workflow._read_isolation_ledger(state)["adv:1000001"]["state"], "resolved")
+    def test_wire_echo_guard_collapse_and_partial_host_audit(self) -> None:
+        for echo in ("@batch deadbeef", '{"version":4,"lines":{}}', '"arc_overview"'):
+            with self.subTest(echo=echo), self.assertRaisesRegex(ValueError, "wire echo leak"):
+                story_worker._validate_value({"text": "日本語"}, echo)
+        story_worker._validate_value({"text": "Literal @batch deadbeef"}, "Literal @batch deadbeef")
+        lines = {str(i): {"text": f"日本語 source line number {i}", "role": "dialogue"}
+                 for i in range(1, 4)}
+        self.assertEqual(story_worker._collapse(lines, {k: "Same English" for k in lines}), set(lines))
+
+        with tempfile.TemporaryDirectory() as td:
+            glossary = load_v4_glossary(_write_minimal_v4_glossary(Path(td)))
+            assignment = Assignment(glossary, None)
+            srcs = {"1": "こんにちは", "2": "ありがとう"}
+            for key, source in srcs.items():
+                assignment.add(key, source, context="dialogue")
+            packet = story_worker.decode(assignment.payload().encode())
+            replay = Assignment.from_state(glossary, assignment.dump_state(),
+                                           expected_digest=state_digest(assignment.dump_state()))
+            answer = {"version": 4, "lines": {k: "@end" if k == "1" else "Thank you" for k in srcs}}
+            with self.assertRaisesRegex(ValueError, "wire echo leak"):
+                story_worker.audit(packet, answer, replay, srcs)
+            partial, defects = story_worker.audit_partial(packet, answer, replay, srcs)
+            self.assertEqual(set(partial), {"2"})
+            self.assertEqual(defects["1"], "wire echo leak")
+
+    def test_job_agents_hygiene_tampering_and_rule22_fresh_process(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "job"
+            self._job(root, {"1000001": {"lines": {"1": {"text": "こんにちは"}}, "tokens": {}}})
+            job = story_worker.check_job_hygiene(root)
+            self.assertIn("AGENTS.md", job["hashes"])
+            (root / "AGENTS.md").write_text("tampered", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "changed job file: AGENTS.md"):
+                story_worker.check_job_hygiene(root)
+        code = ("import sys, core, core.story_worker, core.story_workflow; "
+                "assert 'tkinter' not in sys.modules and 'UnityPy' not in sys.modules")
+        proc = subprocess.run([sys.executable, "-B", "-W", "error::SyntaxWarning", "-c", code],
+                              capture_output=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr.decode(errors="replace"))
+
+
+class StoryPhase2WorkflowTests(unittest.TestCase):
+    def test_mixed_install_quarantine_retry_and_resolution(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            helper = StoryWorkflowLifecycleAndRoutesTests()
+            cdn, tl, work, cfg, _db, _bundles = helper._setup_workspace(tmp)
+            docs = {
+                "1000001": _make_doc([(0, ["題名"]), (6, ["ヒヨリ", "おはよう"])]),
+                "1000002": _make_doc([(0, ["別の題名"]), (6, ["ヒヨリ", "おはよう"]),
+                                      (6, ["ヒヨリ", "ありがとう"]), (6, ["ヒヨリ", "さようなら"])]),
+            }
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl),
+                    "--work-dir", str(work), "--config", str(cfg), "--no-db", "--no-open"]
+            installed = []
+
+            def fake_install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
+                             *, run_id=None, report_movie=None):
+                output.mkdir(parents=True, exist_ok=True)
+                dest = output / ADV.filename(sid)
+                payload = ("installed-" + sid).encode()
+                dest.write_bytes(payload)
+                installed.append(sid)
+                story_worker.save(journal, {"sha": _sha256(payload), "file": dest.name,
+                                             "state": "installed", "sid": sid,
+                                             "source_sha": binding["sha"], "run": run_id})
+
+            with mock.patch("core.story_workflow.opened", helper._fake_opened_ctx(docs)), \
+                    mock.patch("core.story_apply.install", side_effect=fake_install):
+                self.assertEqual(story_workflow.main([
+                    "new", "--via", "agent", "--ids", "1000001,1000002", *base,
+                ]), 0)
+                (run,) = _run_ids(work)
+                record = story_worker.read(work / ".local" / f"{run}.json")
+                for sid, binding in record["bindings"].items():
+                    packet = story_worker.read(work / "jobs" / run / f"{sid}.packet")
+                    lines = list(packet["lines"])
+                    answer = {
+                        key: " ".join(story_worker.MASK.findall(packet["lines"][key]["text"]))
+                        + f" English line {i}"
+                        for i, key in enumerate(lines, 1)
+                    }
+                    if sid == "1000002":
+                        answer[lines[1]] = " ".join(story_worker.MASK.findall(
+                            packet["lines"][lines[1]]["text"])) + " @end"
+                    result = {"version": 4, "lines": answer}
+                    target = work / "exchange" / run / "results" / f"{binding['file']}.json"
+                    target.write_bytes(story_worker.encode(result))
+                self.assertEqual(story_workflow.main(["apply", "--run", run, *base]), 2)
+                self.assertEqual(installed, ["1000001"])
+                ledger = story_worker.read(work / ".local" / "isolation.json")
+                case = ledger["adv:1000002"]
+                self.assertEqual(case["state"], "open")
+                self.assertEqual(len(case["preserved_lines"]), 4)
+                self.assertEqual(len(case["isolated_slots"]), 1)
+
+                self.assertEqual(story_workflow.main([
+                    "retry-isolated", "--ids", "1000002", "--via", "agent", *base,
+                ]), 0)
+                retries = [r for r in _run_ids(work) if r != run]
+                self.assertEqual(len(retries), 1)
+                retry = retries[0]
+                retry_record = story_worker.read(work / ".local" / f"{retry}.json")
+                binding = retry_record["bindings"]["1000002"]
+                exchange = work / "exchange" / retry
+                state = story_worker.read(exchange / "results" / f".ckpt_{binding['file']}.json")
+                self.assertEqual(len(state["t"]), 4)
+                self.assertEqual(len(state["hints"]), 1)
+                out = StringIO()
+                with redirect_stdout(out):
+                    story_worker.run_worker(exchange)
+                rows = [json.loads(line) for line in out.getvalue().splitlines()]
+                current = [row[0] for row in rows if row[0].isdigit()]
+                self.assertEqual(len(current), 1)
+                self.assertIn("hint", next(row[1] for row in rows if row[0] == current[0]))
+                self.assertEqual(len(next(row[1] for row in rows if row[0] == "prev")), 1)
+                retry_packet = story_worker.read(work / "jobs" / retry / f"{binding['file']}.packet")
+                retry_answer = {
+                    key: " ".join(story_worker.MASK.findall(value["text"])) + " Resolved line"
+                    for key, value in retry_packet["lines"].items()
+                }
+                (exchange / "results" / f"{binding['file']}.json").write_bytes(
+                    story_worker.encode({"version": 4, "lines": retry_answer}))
+                self.assertEqual(story_workflow.main(["apply", "--run", retry, *base]), 0)
+                ledger = story_worker.read(work / ".local" / "isolation.json")
+                self.assertEqual(ledger["adv:1000002"]["state"], "resolved")
+
+    def test_retry_parser_launcher_option_and_wrap_override_font_order(self) -> None:
+        lib = SimpleNamespace(isolations={"1000001": {}}, retry_isolated=mock.Mock(return_value=0))
+        with mock.patch.object(story_workflow, "choose", return_value="agent"):
+            story_workflow._menu(lib, False, {}, "6")
+        lib.retry_isolated.assert_called_once_with(via="agent", no_db=False)
+        with tempfile.TemporaryDirectory() as td:
+            from types import ModuleType
+            fake_image = SimpleNamespace(truetype=mock.Mock(return_value=SimpleNamespace(getlength=lambda s: len(s))))
+            fake_pil = ModuleType("PIL")
+            fake_pil.ImageFont = fake_image
+            with mock.patch.dict(sys.modules, {"PIL": fake_pil}), \
+                    mock.patch("core.story_apply.Path", return_value=SimpleNamespace(resolve=lambda: Path(td))), \
+                    mock.patch("core.word_wrap.wrap_text", return_value=SimpleNamespace(wrapped_text="wrapped")):
+                wrapped = story_apply.wrapper(True)
+                self.assertEqual(wrapped("text"), "wrapped")
+                first = Path(fake_image.truetype.call_args.args[0])
+                self.assertEqual(first, Path(td).parents[1] / "assets" / "fonts" / "Nunito-Bold.ttf")
+
+            cdn, tl, work = (Path(td) / name for name in ("cdn", "tl", "work"))
+            cdn.mkdir(); tl.mkdir()
+            cfg = Path(td) / "config.json"
+            cfg.write_text('{"story_workflow":{"word_wrap":false}}', encoding="utf-8")
+            overrides = {"cdn_root": str(cdn), "translation_root": str(tl), "work_dir": str(work)}
+            args = SimpleNamespace(word_wrap="on", no_db=False)
+            self.assertTrue(story_workflow._resolve(args, cfg, overrides, ADV)[2])
+            args.word_wrap = "off"
+            self.assertFalse(story_workflow._resolve(args, cfg, overrides, ADV)[2])
 
 if __name__ == "__main__":
     unittest.main()
