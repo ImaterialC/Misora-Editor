@@ -116,6 +116,7 @@ class DocumentRecordsDelta:
     new_jp_by_uid: Dict[int, str] = field(default_factory=dict)
     old_modified_uids: Optional[Set[int]] = None
     new_modified_uids: Optional[Set[int]] = None
+    native_adv: Optional[tuple] = None
 
 
 @dataclass
@@ -360,6 +361,20 @@ class MasterUndoJournal:
                 deltas=[delta],
             )
             self._push_to_state(state, op, key)
+
+    def record_native_adv(self, delta: DocumentRecordsDelta, label: str) -> None:
+        """Publish one standalone operation or restore even a trimmed history."""
+        with self._lock:
+            if self._batch_depth or not delta.native_adv:
+                raise ValueError("Expected a standalone native command")
+            key = self._get_key(delta.file_path)
+            state = self._get_state(key)
+            previous = (state.undo_stack[:], state.redo_stack[:], state.revision, self._last_active_file)
+            try:
+                self._push_to_state(state, UndoOperation(label, time.monotonic(), [delta]), key)
+            except Exception:
+                state.undo_stack, state.redo_stack, state.revision, self._last_active_file = previous
+                raise
 
     def _push_to_state(self, state: _FileJournalState, op: UndoOperation, key: str) -> None:
         """Push op to state's undo stack, clear redo stack, enforce MAX_HISTORY, advance revision."""

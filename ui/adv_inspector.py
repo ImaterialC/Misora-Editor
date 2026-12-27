@@ -1,4 +1,4 @@
-"""Read-only native command fields for the clean story editor."""
+"""Native command fields for the clean story editor."""
 from __future__ import annotations
 
 import tkinter as tk
@@ -7,9 +7,13 @@ from tkinter import font as tkfont, ttk
 from core.adv_commands import CHANGE_WINDOW, TEXT_SIZE, WINDOW_VISIBLE, BoxAdvState
 from ui.theme_utils import _wcag_muted_fg, best_contrast_fg
 from ui.widgets import create_tooltip
+from ui.pa01_layout import set_tooltip_text
+from core.adv_commands import WINDOW_NAMES
+from core.adv_edits import SIZES, SIZE_RANGE
+from pathlib import Path
 
 
-def describe_sources(state: BoxAdvState, command: int) -> str:
+def describe_sources(state: BoxAdvState, command: int, changed=()) -> str:
     lines = []
     for i, segment in enumerate(state.segments, 1):
         setting = segment.get(command)
@@ -26,7 +30,7 @@ def describe_sources(state: BoxAdvState, command: int) -> str:
             reach += f"–#{setting.last_box + 1}"
         lines.append(f"{prefix} · {setting.label} · {setting.display}\n"
                      f"  [{setting.row:03d}] UID {setting.source_uid} · args {setting.args!r}"
-                     f" · projected boxes {reach}")
+                     f" · projected boxes {reach}" + (" · * Unsaved" if setting.source_uid in changed else ""))
     return "\n".join(lines)
 
 
@@ -88,6 +92,45 @@ class AdvInspector(tk.Frame):
         menu = tk.Menu(self.menu_button, tearoff=False)
         self.menu_button.configure(menu=menu)
         self.menu = menu
+        menu.configure(postcommand=self._build_menu)
+        self.edit = ttk.Frame(self)
+        self.editing = None
+        self.changed = set()
+        self.confirmed = tk.BooleanVar(master=self)
+        self.summary = ttk.Label(self.edit, justify="left")
+        self.summary.pack(fill="x")
+        self._align_id = None
+        self._selection = tk.StringVar(master=self)
+        self.picker = ttk.Combobox(self.edit, state="readonly", exportselection=False,
+                                   textvariable=self._selection)
+        self.picker.pack(fill="x")
+        self._selection_trace = self._selection.trace_add("write", self._choose)
+        forecast_row = ttk.Frame(self.edit)
+        self.forecast = tk.Text(forecast_row, height=3, width=1, wrap="word", state="disabled",
+                                font=self.font, takefocus=False)
+        forecast_row.pack(fill="x")
+        forecast_scroll = ttk.Scrollbar(forecast_row, command=self.forecast.yview)
+        self.forecast.configure(yscrollcommand=forecast_scroll.set)
+        forecast_scroll.pack(side="right", fill="y")
+        self.forecast.pack( fill="x", expand=True)
+        self.confirm = tk.Checkbutton(self.edit, variable=self.confirmed, justify="left",
+                                      anchor="w", command=self._confirm)
+        self.actions = ttk.Frame(self.edit)
+        self.actions.pack(fill="x")
+        self.apply_button = ttk.Button(self.actions, command=self._apply)
+        self.cancel_button = ttk.Button(self.actions, text="Cancel", command=self._cancel)
+        self.cancel_button.pack(side="right")
+        self.apply_button.pack(side="right", padx=(0, 4))
+        for widget in (self.picker, self.confirm, self.apply_button, self.cancel_button, self.forecast):
+            widget.bind("<Escape>", self._cancel)
+        self.picker.bind("<MouseWheel>", self._wheel)
+        if self.tk.call("tk", "windowingsystem") == "x11":
+            for button in ("<Button-4>", "<Button-5>"):
+                self.picker.bind(button, lambda e: "break")
+        for button in (self.apply_button, self.cancel_button):
+            button.bind("<Return>", lambda e, w=button: (w.invoke(), "break")[1])
+        self.forecast.bind("<Tab>", lambda e: self._focus_next_action())
+        self.bind("<Destroy>", self._on_destroy)
         for command, title in ((TEXT_SIZE, "Size"), (CHANGE_WINDOW, "Window")):
             field = tk.Label(self.bar, takefocus=True, highlightthickness=2, anchor="w",
                              font=self.font, cursor="hand2", padx=4, pady=1)
@@ -100,12 +143,12 @@ class AdvInspector(tk.Frame):
             for key in ("<Return>", "<space>", "<KP_Enter>"):
                 field.bind(key, lambda e, c=command: self.open(c))
             field.bind("<Escape>", self.close)
-            menu.add_command(label=f"{title} details…", command=lambda c=command: self.open(c))
+
         self.menu_button.lift()
         self.menu_button.bind("<Return>", self._post_menu)
         self.menu_button.bind("<space>", self._post_menu)
         self.notice = tk.Label(self, font=self.font, anchor="w", padx=6, justify="left")
-        create_tooltip(self.menu_button, "Inspect native Size or Window · read-only")
+        create_tooltip(self.menu_button, "Size and Window actions, details and editing settings")
         self.details = tk.Frame(self)
         self.dismiss = tk.Button(self.details, text="Close", command=self.close, takefocus=True)
         self.dismiss.pack(side="right", padx=2, anchor="n")
@@ -120,13 +163,14 @@ class AdvInspector(tk.Frame):
         for widget in (self.dismiss, self.body, self.menu_button):
             widget.bind("<Escape>", self.close)
         for widget in (self, self.bar, self.menu_button, self.notice, *self.fields.values()):
-            widget.bind("<MouseWheel>", app._on_gd_mousewheel)
+            widget.bind("<MouseWheel>", self._wheel)
         self.bind("<Configure>", self._layout)
         self._shape = None
         self._rendered = None
 
     def _post_menu(self, event):
         btn = self.menu_button
+        self._build_menu()
         self.menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height(), 0)
         return "break"
 
@@ -145,7 +189,10 @@ class AdvInspector(tk.Frame):
         if shape == self._shape:
             return
         self._shape = shape
-        self.notice.configure(wraplength=max(32, width - 16))
+        for widget in (self.notice, self.summary, self.confirm):
+            widget.configure(wraplength=max(32, width - 28))
+        if self._align_id is None and self.state is not None:
+            self._align_id = self.after_idle(self._align_idle)
         for widget in (*fields, self.menu_button):
             widget.grid_forget()
         for col in range(3):
@@ -160,12 +207,29 @@ class AdvInspector(tk.Frame):
         self.menu_button.grid(row=2 if separate_menu else 0,
                               column=0 if separate_menu else (2 if one_row else 1), sticky="e")
 
+    def _align_idle(self):
+        self._align_id = None
+        self._align()
+
+    def _cancel_align(self):
+        if self._align_id is not None:
+            self.after_cancel(self._align_id)
+            self._align_id = None
+
+    def _on_destroy(self, event):
+        if event.widget is self:
+            self._cancel_align()
+            self._selection.trace_remove("write", self._selection_trace)
+            self._invalidate()
+
     def _align(self):
         dual = getattr(self.app, "_dual_view_controller", None)
         if dual is not None:
             dual._sync_source_ruler_alignment()
 
     def hide(self):
+        self._cancel_align()
+        self.cancel_edit()
         if self.state is not None:
             self.state = self.active = self.pressed = None
             self.info = ""
@@ -181,6 +245,7 @@ class AdvInspector(tk.Frame):
 
     def refresh(self, state: BoxAdvState, help_text: str, inline_size: bool):
         if state is not self.state:
+            self.cancel_edit()
             self.active = self.pressed = None
             self.details.pack_forget()
         self.state = state
@@ -191,15 +256,46 @@ class AdvInspector(tk.Frame):
         muted = _wcag_muted_fg("#687587" if self.app._is_light_theme() else "#adb7c6", bg, fg)
         for widget in (self, self.bar, self.details):
             widget.configure(bg=bg)
+        unlocked = vars(self.app).get("adv_command_editing") is True
+        status = "Unlocked" if unlocked else "Locked"
+        saved = vars(self.app).get("_adv_saved_sources", {})
+        path = getattr(self.app, "current_file_path", None)
+        self.originals = dict(saved.get(str(Path(path).resolve()), ())) if saved and path else {}
+        self.changed = set()
+        self.unknown = set()
+        for segment in state.segments:
+            for item in segment.settings:
+                original = self.originals.get(item.source_uid)
+                if not original or original[1] != item.cmd_id or segment.unresolved:
+                    self.unknown.add(item.source_uid)
+                elif original[2] != item.args:
+                    self.changed.add(item.source_uid)
+        self.changed.difference_update(self.unknown)
+        if self.editing and self.app._adv_pending:
+            pending = self.app._adv_pending
+            if (pending.token[3:5] != (id(self.app.current_doc), id(self.app.current_doc.boxes))
+                    or not unlocked):
+                self.cancel_edit()
+        self.confirm.configure(bg=bg, fg=fg, selectcolor=bg)
+        self.forecast.configure(bg=theme["bg_editor"], fg=theme["fg_text"])
         for command, field in self.fields.items():
             value = state.field(command)
             name = "Size" if command == TEXT_SIZE else "Window"
             color = muted if value.startswith("Default") else theme["fg_text"]
             if value in ("Unknown", "Mixed", "Invalid"):
                 color = theme["accent_yellow"]
+            star = any(s.get(command) and s.get(command).source_uid in self.changed for s in state.segments)
+            if star:
+                color = theme["accent_yellow"]
+                value = value.replace(" · ", "* · ", 1) + (" · Unsaved" if " · " in value else "* · Unsaved")
+            action = "Edit if eligible, otherwise view details" if unlocked else "View details"
+            set_tooltip_text(field, f"{name} · {status} · Double-click or Enter/Space · {action}")
+            if command == TEXT_SIZE and vars(self.app).get("btn_size"):
+                set_tooltip_text(self.app.btn_size, f"Native Size · {status} · {action} · Inline size (Legacy)")
             field.configure(text=f"{name} {value}", bg=bg, fg=_wcag_muted_fg(color, bg, fg),
                             highlightbackground=bg, highlightcolor=fg)
-        self.menu_button.configure(bg=bg, fg=muted, highlightbackground=bg, highlightcolor=fg,
+        self.menu_button.configure(text=f"ADV {status.lower()} ▾", bg="#1756a0" if unlocked else "#475569",
+                                   fg="white", highlightbackground=bg, highlightcolor=fg,
                                    activebackground=bg, activeforeground=fg)
         self.body.configure(bg=theme["bg_editor"], fg=theme["fg_text"])
         if inline_size:
@@ -228,7 +324,161 @@ class AdvInspector(tk.Frame):
             return self.open(command)
         return "break"
 
-    def open(self, command):
+    def _focus_next_action(self):
+        self.forecast.tk_focusNext().focus_set()
+        return "break"
+
+    def _build_menu(self):
+        self.menu.delete(0, "end")
+        self.populate_menu(self.menu)
+
+    def populate_menu(self, menu, size_only=False):
+        state = self.state
+        if state is None:
+            return
+        epoch = vars(self.app).get("_adv_epoch", 0)
+        for c, title in ((TEXT_SIZE, "Size"), (CHANGE_WINDOW, "Window")):
+            if size_only and c != TEXT_SIZE:
+                continue
+            info = self.app._adv_availability(c)
+            status = "Locked" if info.code == "locked" else "View only" if info.reason else "Unlocked"
+            def dispatch(command=c, details=False):
+                if self.state is not state or epoch != vars(self.app).get("_adv_epoch", 0):
+                    return
+                if details:
+                    self._details(command)
+                else:
+                    self.open(command, self.app.btn_size if size_only else self.menu_button)
+
+            if info.choices:
+                menu.add_command(label=f"Edit {title}…", command=dispatch)
+            menu.add_command(label=f"{title} details…", accelerator=f"{state.field(c)} · {status}",
+                             command=lambda fn=dispatch: fn(details=True))
+        menu.add_command(label="ADV editing settings…", command=self.app._adv_settings)
+
+    def _wheel(self, event):
+        self.app._on_gd_mousewheel(event)
+        return "break"
+
+    def _invalidate(self):
+        self.app._adv_epoch = vars(self.app).get("_adv_epoch", 0) + 1
+        self.app._adv_pending = self.app._adv_consent = None
+
+    def cancel_edit(self):
+        self._invalidate()
+        if self.editing is not None:
+            self.editing = None
+            self.edit.pack_forget()
+            self.confirmed.set(False)
+            self._align()
+
+    def _cancel(self, event=None):
+        field = self.editing
+        self.cancel_edit()
+        if field:
+            self.invoker.focus_set()
+        return "break"
+
+    def open(self, command, invoker=None):
+        if self.state is None or self.app._current_adv_state() is not self.state:
+            return "break"
+        self.cancel_edit()
+        self.invoker = invoker or self.fields[command]
+        info = self.app._adv_availability(command)
+        if not info.choices:
+            return self._details(command)
+        if not self.app._adv_flush():
+            return self._details(command, "Finish the pending text or speaker edit first")
+        info = self.app._adv_availability(command)
+        if not info.choices:
+            return self._details(command)
+        self.active = None
+        self.details.pack_forget()
+        self.review = t = info.target
+        if command == TEXT_SIZE:
+            current = str(t.value)
+            self.picker.configure(state="normal", values=tuple(map(str, SIZES)))
+        else:
+            current = WINDOW_NAMES[t.value]
+            self.picker.configure(state="readonly", values=tuple(WINDOW_NAMES.values()))
+        self._selection.set(current)
+        self.editing = command
+        reach = f"#{t.first+1}–#{t.last+1}" if t.shared else f"#{t.first+1}"
+        name = "Size" if command == TEXT_SIZE else "Window"
+        self.summary.configure(text=f"{name} [{t.row:03d}] · {current} · {reach} "
+                               f"({len(t.consumers)} boxes, {t.active-t.first} earlier)")
+        self.confirm.pack_forget()
+        if t.shared:
+            self.confirm.configure(text=f"I confirm this change for all boxes {reach}")
+            self.confirm.pack(fill="x", before=self.actions)
+        self.apply_button.configure(text=f"Apply to {'boxes' if t.shared else 'box'} {reach}")
+        self.edit.pack(fill="x")
+        self._choose()
+        self.picker.focus_set()
+        if command == TEXT_SIZE:
+            self.picker.selection_range(0, "end")
+        self._align()
+        return "break"
+
+    def _message(self, text):
+        self.forecast.configure(state="normal")
+        self.forecast.delete("1.0", "end")
+        self.forecast.insert("1.0", text)
+        self.forecast.configure(state="disabled")
+        self.forecast.yview_moveto(0)
+        self._align()
+
+    def _picked_value(self):
+        raw = self._selection.get()
+        if self.editing == TEXT_SIZE:
+            if not (1 <= len(raw) <= 3 and raw.isascii() and raw.isdecimal()):
+                return None
+            value = int(raw)
+            return value if value in SIZE_RANGE and str(value) == raw else None
+        if self.editing == CHANGE_WINDOW:
+            return next((v for v, name in WINDOW_NAMES.items() if name == raw), None)
+        return None
+
+    def _choose(self, *_):
+        if self.editing is None:
+            return
+        self._invalidate()
+        self.confirmed.set(False)
+        self.confirm.configure(state="disabled")
+        self.apply_button.configure(state="disabled")
+        value = self._picked_value()
+        if value is None and self.editing == TEXT_SIZE:
+            return self._message("Enter a whole number from 4 to 100 without spaces or leading zeros.")
+        if value is None or value == self.review.value:
+            return self._message("Choose a different value to preview this box.")
+        proposal = self.app._adv_propose(self.editing, value)
+        if getattr(proposal, "argument", None) is None or proposal.target != self.review:
+            return self._message("Source or eligibility changed. Reopen to review.")
+        self.app._adv_pending = proposal
+        self.confirm.configure(state="normal")
+        self._message("This box only · " + self.app._adv_forecast(proposal))
+        self._confirm()
+
+    def _confirm(self):
+        proposal = self.app._adv_pending
+        self.app._adv_consent = proposal if self.confirmed.get() else None
+        ready = proposal and (not proposal.target.shared or self.confirmed.get())
+        self.apply_button.configure(state="normal" if ready else "disabled")
+
+    def _apply(self):
+        proposal = self.app._adv_pending
+        if (proposal and self._picked_value() == proposal.value
+                and self.app._apply_native_adv(proposal)):
+            self.fields[proposal.target.command].focus_set()
+        else:
+            self._invalidate()
+            self.confirmed.set(False)
+            self._confirm()
+            self._message("Could not apply. Check pending edits, locks and source, then reopen.")
+
+    def _details(self, command, message=""):
+        self.cancel_edit()
+        self.detail_message = message
         if self.state is None or self.app._current_adv_state() is not self.state:
             return "break"
         self.active = command
@@ -243,11 +493,22 @@ class AdvInspector(tk.Frame):
         command = self.active
         title = "Size" if command == TEXT_SIZE else "Window"
         value = self.state.field(command)
-        text = (f"{title} {value} · native editing unavailable in this version\n"
-                + describe_sources(self.state, command))
+        info = self.app._adv_availability(command)
+        status = self.detail_message or info.reason or "Unlocked"
+        if info.reason and info.code != "locked":
+            status = "View only · " + status
+        text = f"{title} {value} · {status}\n" + describe_sources(self.state, command, self.changed)
+        if any(s.get(command) and s.get(command).source_uid in self.unknown for s in self.state.segments):
+            text += "\nSaved comparison unavailable."
+        for uid in sorted(self.changed):
+            row, cmd, args = self.originals[uid]
+            if cmd == command:
+                text += f"\nSaved [{row:03d}] UID {uid} · args {args!r}"
         if value.startswith("Default"):
             text += "\nAssumed starting value. No command is stored for this default."
         text += "\nScript order only. Actual reach may differ.\n" + self.info
+        if info.target and command == TEXT_SIZE and info.target.value not in SIZE_RANGE:
+            text += f"\n{info.target.value} (current only)"
         if self._rendered == text:
             return
         self._rendered = text
