@@ -186,7 +186,11 @@ def escape_arg(s: str) -> str:
 def unescape_arg(s: str) -> str:
     """Unescape an argument from v2 text representation."""
     if s.startswith("\\b64:"):
-        return base64.b64decode(s[5:]).decode("utf-8", "surrogateescape")
+        try:
+            raw = base64.b64decode(s[5:], validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("Invalid \\b64 arg") from exc
+        return raw.decode("utf-8", "surrogateescape")
     if s == "\\e":
         return ""
     if s.startswith("\\") and s[1:] in DEFAULT_CATEGORIES:
@@ -297,6 +301,7 @@ class Box:
     segs: List[Seg]
     kind: str  # "print" or "tag"
     voice_record: Optional[Record] = None
+    extra_voice_records: List[Record] = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -352,13 +357,15 @@ class StoryDocument:
         cur: Optional[Box] = None
         cur_voice: str = ""
         cur_voice_rec: Optional[Record] = None
+        pending_mid_voice: Optional[Record] = None
 
         # Detect line break style
         counter = Counter()
         active_records = [r for r in self.records if r.uid not in self.removed_records]
 
         for r in active_records:
-            if r.cmd_name == "voice" and r.args:
+            if (r.cmd_id == 9 or r.cmd_name == "voice") and r.args:
+                pending_mid_voice = r if cur is not None else None
                 cur_voice = r.args[0]
                 cur_voice_rec = r
             # touch(cmd_id=12) with a voice filename argument is the character
@@ -367,13 +374,7 @@ class StoryDocument:
             elif r.cmd_id == 12 and r.args and r.args[0].startswith("vo_"):
                 cur_voice = r.args[0]
                 cur_voice_rec = r
-            for a in r.args:
-                for m in BREAK_RE.finditer(a):
-                    counter[m.group()] += 1
-                if r.cmd_name in DEFAULT_TEXT_CMDS or r.cmd_id == 1:
-                    lit_hits = len(LITERAL_BREAK_RE.findall(a))
-                    if lit_hits:
-                        counter["\\n"] += lit_hits
+                pending_mid_voice = None
 
             if r.cmd_name in DEFAULT_TEXT_CMDS:
                 if r.cmd_name == "print" and len(r.args) >= 2:
@@ -384,6 +385,12 @@ class StoryDocument:
                     # Empty or malformed text command: do not create phantom box
                     continue
 
+                for m in BREAK_RE.finditer(tx):
+                    counter[m.group()] += 1
+                lit_hits = len(LITERAL_BREAK_RE.findall(tx))
+                if lit_hits:
+                    counter["\\n"] += lit_hits
+
                 if cur is None or cur.speaker != sp or cur.kind != r.cmd_name:
                     cur = Box(
                         speaker=sp,
@@ -393,13 +400,19 @@ class StoryDocument:
                         voice_record=cur_voice_rec,
                     )
                     boxes.append(cur)
+                elif pending_mid_voice is not None:
+                    cur.extra_voice_records.append(pending_mid_voice)
+                if not cur.segs or pending_mid_voice is not None:
                     cur_voice = ""
                     cur_voice_rec = None
+                    pending_mid_voice = None
                 cur.segs.append(Seg(record=r, text=tx, raw=tx))
             elif r.cmd_id in DEFAULT_BREAKER_IDS:
                 cur = None
-                cur_voice = ""
-                cur_voice_rec = None
+                # A voice encountered inside a box can still introduce the next box.
+                if pending_mid_voice is None:
+                    cur_voice = ""
+                    cur_voice_rec = None
 
         self.boxes = [b for b in boxes if b.segs]
         self.break_char = counter.most_common(1)[0][0] if counter else "\n"
@@ -478,7 +491,7 @@ class StoryDocument:
     def _get_box_owned_record_indices(self, box: Box) -> Set[int]:
         """
         Return the exact (possibly non-contiguous) set of indices in self.records
-        owned by `box`: all active segment records plus its active attached voice_record.
+        owned by `box`: all active segment records plus its active voice cues.
         Intervening staging commands (e.g. face, bgm, se) are never included.
         """
         if not box.segs:
@@ -489,10 +502,9 @@ class StoryDocument:
             uid = seg.record.uid
             if uid not in self.removed_records and uid in uid_to_idx:
                 owned.add(uid_to_idx[uid])
-        if box.voice_record is not None:
-            v_uid = box.voice_record.uid
-            if v_uid not in self.removed_records and v_uid in uid_to_idx:
-                owned.add(uid_to_idx[v_uid])
+        for voice in (box.voice_record, *box.extra_voice_records):
+            if voice is not None and voice.uid not in self.removed_records and voice.uid in uid_to_idx:
+                owned.add(uid_to_idx[voice.uid])
         return owned
 
     def _get_box_record_span(self, box: Box) -> Tuple[int, int, Optional[Record]]:
@@ -528,11 +540,12 @@ class StoryDocument:
                 collapsed.append(r)
                 continue
             is_empty_tap = (r.cmd_id == 10 and not r.args)
-            if is_empty_tap and last_was_empty_tap:
+            collapsible = is_empty_tap and getattr(r, "_pa04_owner_uid", None) is None
+            if collapsible and last_was_empty_tap:
                 continue
             collapsed.append(r)
             if r.cmd_id in DEFAULT_BREAKER_IDS:
-                last_was_empty_tap = is_empty_tap
+                last_was_empty_tap = collapsible
             elif r.cmd_name in DEFAULT_TEXT_CMDS:
                 last_was_empty_tap = False
         self.records = collapsed
@@ -766,10 +779,17 @@ class StoryDocument:
         for k, seg_tx in enumerate(seg_texts):
             if snap.raw_breaks is not None and k < len(snap.raw_breaks) and snap.raw_breaks[k] is not None:
                 rb = snap.raw_breaks[k]
-                if rb in ("\n", "\r\n", "\r", "\\n"):
+                raw_text = game_to_xuat(rb)
+                if BREAK_RE.fullmatch(rb) or rb == "\\n":
                     norm_tx = xuat_to_game(seg_tx, rb)
-                else:
+                elif game_to_xuat(seg_tx) in (raw_text, raw_text.rstrip("\n")):
                     norm_tx = PLAYER_PLACEHOLDER_RE.sub("{0}", rb)
+                else:
+                    physical = BREAK_RE.search(rb)
+                    style = physical.group() if physical else self.break_char
+                    if LITERAL_BREAK_RE.search(rb):
+                        style = "\\n"
+                    norm_tx = xuat_to_game(seg_tx, style)
             else:
                 norm_tx = xuat_to_game(seg_tx, self.break_char)
             ext = list(snap.extra_args[k]) if (snap.extra_args and k < len(snap.extra_args)) else []
@@ -815,8 +835,9 @@ class StoryDocument:
         )
 
         if not self.boxes:
-            # Document has no boxes yet: append records
-            self.records.extend(new_records)
+            end = next((i for i, r in enumerate(self.records)
+                        if r.cmd_id == 125 and r.uid not in self.removed_records), len(self.records))
+            self.records[end:end] = new_records
         elif index <= 0:
             # Insert at beginning: anchor BEFORE destination box's start_idx (including its vo_ cue)
             dest_start, _, _ = self._get_box_record_span(self.boxes[0])
@@ -1018,6 +1039,8 @@ class StoryDocument:
                 if not has_brk:
                     need_gap_breaker = True
 
+        prev_records = list(self.records)
+        prev_removed = set(self.removed_records)
         # Remove records from current location
         self.records = [r for r in self.records if r.uid not in move_uids]
         if need_gap_breaker:
@@ -1030,7 +1053,10 @@ class StoryDocument:
         # Locate destination box in rebuilt document
         dest_box_in_doc = next((b for b in self.boxes if b.segs and b.segs[0].record.uid == dest_primary_uid), None)
         if not dest_box_in_doc:
-            return
+            self.records = prev_records
+            self.removed_records = prev_removed
+            self._rebuild_boxes()
+            raise RuntimeError("move_box destination lost after rebuild")
 
         d_start, d_end, _ = self._get_box_record_span(dest_box_in_doc)
         if to_index < from_index:
@@ -1166,7 +1192,9 @@ class StoryDocument:
                 cmd_id = int(header[4:])
             else:
                 cmd_name = header
-                cmd_id = _INV_CMD_MAP.get(cmd_name, 0)
+                if cmd_name not in _INV_CMD_MAP:
+                    raise ValueError(f"Unknown command: {cmd_name!r}")
+                cmd_id = _INV_CMD_MAP[cmd_name]
 
             args = []
             category = "Other"

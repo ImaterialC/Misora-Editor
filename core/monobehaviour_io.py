@@ -18,10 +18,8 @@ from __future__ import annotations
 
 import hashlib
 import math
-import shutil
 import uuid
 from collections.abc import Mapping
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
@@ -249,12 +247,11 @@ def _rollback_target(mb_obj: Any, orig_raw: bytes, original_tree: Optional[Dict[
             setter(orig_raw)
             return
         except Exception:
-            pass
-    if original_tree is not None:
-        try:
-            mb_obj.save_typetree(original_tree)
-        except Exception:
-            pass
+            if original_tree is None:
+                raise
+    if original_tree is None:
+        raise BundleIOError("No raw setter or original TypeTree available")
+    mb_obj.save_typetree(original_tree)
 
 
 def _find_check_target(env_check: Any, target_key: Any, target_path_id: Any) -> Any:
@@ -285,7 +282,7 @@ def save_monobehaviour_typetree(
     - ``expected_script``: ``(namespace, class_name)``; auto-derived from ``mb_obj`` when omitted.
       Verified on the target object of the reopened temporary bundle whenever known.
     - ``verify_tree_fn(patched_tree, reopened_tree)``: optional TypeTree parity predicate
-      (e.g. float32-tolerant timestamps). Raising, or returning exactly ``False``, fails the save.
+      (e.g. float32-tolerant timestamps). Raising or returning a falsy value other than ``None`` fails the save.
       Defaults to exact ``reopened_tree == patched_tree``.
     - ``verify_raw_noop``: when ``patched_tree == original_tree``, also require the reopened
       target raw bytes to equal the pre-save raw bytes.
@@ -356,10 +353,8 @@ def save_monobehaviour_typetree(
             out_path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = out_path.with_name(f"{out_path.name}.{uuid.uuid4().hex}.tmp")
 
-            wrote_in_memory = False
             try:
                 mb_obj.save_typetree(dict(patched_tree))
-                wrote_in_memory = True
                 saved_bytes = env.file.save(packer="original")
                 tmp_path.write_bytes(saved_bytes)
 
@@ -391,7 +386,7 @@ def save_monobehaviour_typetree(
                             raise
                         except Exception as exc:
                             raise BundleIOError(f"Verification failed: verify_tree_fn raised: {exc}") from exc
-                        if verdict is False:
+                        if verdict is not None and not verdict:
                             raise BundleIOError("Verification failed: verify_tree_fn rejected the reopened TypeTree.")
                     elif reopened_tree != dict(patched_tree):
                         raise BundleIOError("Verification failed: reopened TypeTree does not match patched TypeTree.")
@@ -422,15 +417,14 @@ def save_monobehaviour_typetree(
                     dispose_unity_env(env_check)
 
                 if backup_dir is not None and out_path.is_file():
-                    bdir = Path(backup_dir)
-                    bdir.mkdir(parents=True, exist_ok=True)
-                    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    shutil.copy2(out_path, bdir / f"{out_path.stem}.bak_{ts}{out_path.suffix}")
+                    bundle_io._backup_bundle(out_path, Path(backup_dir))
 
                 bundle_io.replace_file_with_retry(tmp_path, out_path, source_fingerprint)
             except Exception as exc:
-                if wrote_in_memory:
+                try:
                     _rollback_target(mb_obj, orig_raw, original_tree)
+                except Exception as rollback_exc:
+                    raise bundle_io._rollback_error(env, exc, rollback_exc) from rollback_exc
                 if isinstance(exc, BundleIOError):
                     raise
                 raise BundleIOError(f"Bundle write verification failed for '{out_path.name}': {exc}") from exc

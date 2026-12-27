@@ -26,9 +26,12 @@ GRADIENT_RE = re.compile(
 PLACEHOLDER_RE = re.compile(r"\{playername\}|\{\d+\}", re.IGNORECASE)
 URL_RE = re.compile(r"\[url=[^\]]*\]|\[/url\]", re.IGNORECASE)
 
+_COLOR_MARKUP = r"\[color=[^\]\r\n]*\]|\[/color\]|\[c\][0-9a-fA-F]{6,8}\[/c\]"
+
 # All NGUI tags and placeholders combined (matches any tag or placeholder token)
 NGUI_TAG_RE = re.compile(
-    r"(\[(?:/|/?(?:"
+    rf"({_COLOR_MARKUP}|"
+    r"\[(?:/|/?(?:"
     r"rub(?::[^\]]*)?|"
     r"size(?:=[^\]]*)?|"
     r"b|i|u|s|sub|sup|c|"
@@ -43,7 +46,9 @@ NGUI_TAG_RE = re.compile(
 
 # Tokenizer for UI preview rendering
 NGUI_TOKEN_RE = re.compile(
-    r"(\[rub:([^\]]*)\](.*?)\[/rub\]|"
+    rf"({_COLOR_MARKUP}|"
+    r"\[rub:([^\]]*)\](.*?)\[/rub\]|"
+    r"\[rub:[^\]\r\n]*\]|\[/rub\]|"
     r"\[/?(?:b|i|u|s|sub|sup|c)\]|"
     r"\[/?size(?:=[^\]]*)?\]|"
     r"</?size(?:=[^>]*)?>|"
@@ -125,14 +130,15 @@ class TagMasker:
         r"\[rub:[^\]]+\](?:.*?)\[/rub\]|"
         r"\[size=[^\]]*\]|\[/size\]|<size=[^>]*>|</size>|"
         r"\[[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?(?:[-,][0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?)?\]|"
-        r"\[c\][0-9a-fA-F]{6,8}\[/c\]|\[c\][0-9a-fA-F]{6,8}|\[/c\]|\[c\]|"
+        rf"{_COLOR_MARKUP}|"
+        r"\[c\][0-9a-fA-F]{6,8}|\[/c\]|\[c\]|"
         r"\[/?(?:b|i|u|s|sub|sup)\]|\[-\]|\[/\]|"
         r"\[url=[^\]]*\]|\[/url\]|"
         r"\\n|\r?\n)",
         re.IGNORECASE | re.DOTALL,
     )
 
-    _EXISTING_MARKER_ID_RE = re.compile(r"__\s*[Mm]_\s*(\d+)\s*__")
+    _EXISTING_MARKER_ID_RE = re.compile(r"(?=__\s*[Mm]_\s*(\d+)\s*__)")
 
     @classmethod
     def mask(cls, text: str) -> Tuple[str, Dict[str, str]]:

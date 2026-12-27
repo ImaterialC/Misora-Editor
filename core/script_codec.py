@@ -246,6 +246,9 @@ def _parse_csif(lines: List[str], result: ParseResult) -> None:
                     current_body_lines.append(_unescape_csif_body_line(inline_val))
                 continue
 
+            if header_line.startswith("@@!"):
+                raise ValueError(f"Unknown metadata header: {line!r}")
+
             # It is a dialogue header
             seen_dialogue = True
             flush_current()
@@ -510,7 +513,8 @@ def apply_to_document(
 
     try:
         # 1. Apply metadata if requested and present
-        if apply_metadata and not result.metadata.is_empty() and doc.has_metadata():
+        if (apply_metadata and not result.metadata.is_empty()
+                and callable(getattr(doc, "set_metadata", None)) and getattr(doc, "supports_metadata", True)):
             doc.set_metadata(
                 title=result.metadata.title,
                 subtitle=result.metadata.subtitle,
@@ -531,9 +535,9 @@ def apply_to_document(
                 box_idx = b.index - 1
                 box = doc.boxes[box_idx]
                 uid = box.segs[0].record.uid if box.segs and box.segs[0].record else None
-                targets.append((b, uid, box_idx))
+                targets.append((b, uid))
 
-            for b, uid, orig_idx in targets:
+            for b, uid in targets:
                 # Resolve target box by UID
                 curr_idx = None
                 if uid is not None:
@@ -542,7 +546,10 @@ def apply_to_document(
                             curr_idx = idx
                             break
                 if curr_idx is None:
-                    curr_idx = orig_idx
+                    merged = any(seg.record and seg.record.uid == uid
+                                 for box in doc.boxes for seg in box.segs[1:])
+                    reason = " (box merged)" if merged else ""
+                    raise ValueError(f"Sparse target block #{b.index} UID vanished{reason}; aborting apply")
 
                 if locked_indices and curr_idx in locked_indices:
                     continue

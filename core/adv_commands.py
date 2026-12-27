@@ -300,7 +300,7 @@ def resolve_document_adv_state(doc: StoryDocument) -> dict[int, BoxAdvState]:
         counts[uid] += 1
         branch |= record.cmd_id in BRANCH_COMMANDS
         if uid in owners:
-            snapshots[uid] = (tuple(current.values()), branch)
+            snapshots[uid] = (tuple(sorted(current.values())), branch)
             for source in current.values():
                 bounds = ranges.setdefault(source, [owners[uid], owners[uid]])
                 bounds[1] = owners[uid]
