@@ -1,6 +1,6 @@
 # Completed Milestones
 
-**Current baseline:** `v1.5.7` Auto Story Phase 2 (`feat/v157-autostory-worker-isolation`) · public release `1.5.0` · 2026-12-27.
+**Current baseline:** `v1.5.8` Auto Story Phase 3 (`feat/v158-autostory-4mode-dashboard`) · public release `1.5.0` · 2026-12-27.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
 
 ## DEF-10 — UI modular decomposition
@@ -82,7 +82,7 @@ GitHub Actions run [#49879383086](https://github.com/ImaterialC/Misora-Editor/ac
 
 - Latest public release: **`1.5.0`** (`DEC-30`, superseding historical `DEC-01A` hold; prior public release `1.4.15`).
 - Internal stabilization (historical): **1.4.15.1 through 1.4.15.19** for STAB-W0..W2, **1.4.15.20 through 1.4.15.32** for MOD-01..MOD-13, and **1.4.15.33 through 1.4.15.38** for BUGFIX-W1A..W3B. These are project-internal increments, not public releases or SemVer patch releases.
-- `v1.5.7` Auto Story Phase 2 is the current engineering baseline. Docs-only and N-4 commits never increment `__version__` (`DEC-31`).
+- `v1.5.8` Auto Story Phase 3 completes the three-phase Auto Story overhaul. Docs-only and N-4 commits never increment `__version__` (`DEC-31`).
 
 Historical issue and release detail is in [CHANGELOG.md](../../CHANGELOG.md) and [HISTORY_INDEX.md](../archive/HISTORY_INDEX.md). Load only the one relevant section.
 
@@ -126,6 +126,7 @@ Entries below record completed engineering outcomes; branch identifiers show the
 | `v1.5.5` Step 3 — local 1-box ADV overrides | `feat/v155-cat-adv-local-override` | Detached splice proof (`assess_local_adv_override` / `plan_local_adv_override` / `assess_adv_scopes`), `DocumentRecordsDelta.native_adv_override` atomic Undo/Redo, generalized `command_only`, `_adv_saved_effective` checkpoint comparisons, and `This box only` (default) vs `Shared` scope radios in `ui/adv_inspector.py`. Live game OUT OF SCOPE. |
 | `v1.5.6` Auto Story Phase 1 | `feat/v156-autostory-kyouka-sync` | Kyouka v1.0.148+ inventory and pinned raw sync, manifest-free CDN discovery, `new --auto-download`, strict report and path checks, durable apply/undo receipts, and focused regression coverage. Local Windows precommit gate: 43 suites / 559 PASS / 2 SKIP / 0 FAIL / 0 ERROR. |
 | `v1.5.7` Auto Story Phase 2 | `feat/v157-autostory-worker-isolation` | Block reply protocol with JSON compatibility, per-slot quarantine and partial episode apply, sparse retry with preceding context and failure hints, durable source-bound `isolation.json`, `retry-isolated` CLI and launcher Option 6, and worker `AGENTS.md` hygiene checks. Exact local and Hosted CI evidence is in the Phase 2 verification report in `ImaterialC/A`. |
+| `v1.5.8` Auto Story Phase 3 | `feat/v158-autostory-4mode-dashboard` | Four-mode Agent/Hybrid/ZIP/Web dispatch; arc-preserving, zero-truncation batching; paired Hybrid Agent/ZIP jobs and optional single-commit Web publication; non-destructive active-run partial collection; Hybrid isolated retry; and a full-queue interactive dashboard. Exact local and Hosted CI evidence is in the Phase 3 verification report in `ImaterialC/A`. |
 
 ### `v1.5.0` verification snapshot
 

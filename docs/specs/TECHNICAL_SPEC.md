@@ -190,6 +190,12 @@ The standalone `core.story_worker` remains free of `core.*` imports. Worker bloc
 
 Worker checkpoints retain completed translations sparsely and send only outstanding slots on retry, with prior failure hints and preceding translated context. `step <path>` writes a JSON result and `step -` supports stdin/stdout operation. The host records partial results in `.local/isolation.json` with source identity, preserved lines and isolated slots; changed source makes a case stale, and a successful isolated retry resolves it. Generated job `AGENTS.md` content is digest-bound and checked for tampering and hygiene before use. Launcher Option 6 opens isolated retry.
 
+### Auto Story four-mode dispatch and partial collection (`v1.5.8`)
+
+`new` and `resume` dispatch through `agent`, `hybrid`, `zip` or `web`. Optional batch size is bounded to 1–500 and packs complete ADV arcs, LipSync categories or movie groups when possible; oversized groups split without dropping episodes. Hybrid creates a separately bound Agent directory and ZIP for every batch, with optional Web publication in one commit. Dashboard rendering is offline and standard-library-only, escapes embedded JSON, and creates user-visible DOM nodes through `textContent`.
+
+Collection may install ready, healthy episodes from completed local Agent replies, returned ZIPs and configured Web results while a run remains active. Finished isolated episodes enter the durable quarantine ledger. In-progress Agent output and checkpoints remain available for later collection. The run becomes complete only when every episode is installed, already installed or superseded; each collect refreshes the dashboard.
+
 ## Track 1 editor ergonomics (`BUG-NEW-01..04`)
 - Active-font `54d` calibration applies consistently across Dialogue ruler, overflow highlight, All Script cards, Dialogue Preview, and Auto Word Wrap.
 - Cross-box Undo/Redo (`core/undo_journal.py`, `MAX_HISTORY = 200` per file) jumps, scrolls, and focuses the affected box, flushes edits before navigation, and syncs Undo/Redo button tooltips.

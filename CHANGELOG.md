@@ -7,6 +7,16 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.5.8] — 2026-12-27 (Auto Story Phase 3)
+
+### Added
+- **Four-mode batch dispatch:** Agent, Hybrid, ZIP and Web dispatch, arc-preserving episode partitioning, paired per-batch Agent/ZIP handoffs, optional single-commit Hybrid Web publishing, and isolated retry dispatch.
+- **Live queue dashboard:** full episode and batch lists with status filters, search, progress KPIs, safe copy controls, wrap state, and isolation recovery callout.
+- **Partial collection:** completed local Agent, ZIP and Web results install during active runs while unfinished work remains intact; completed isolations are quarantined.
+
+### Verification
+- Phase 3 local and Hosted CI evidence is recorded in the Auto Story Phase 3 verification report in `ImaterialC/A`.
+
 ## [1.5.7] — 2026-12-27 (Auto Story Phase 2)
 
 ### Added
