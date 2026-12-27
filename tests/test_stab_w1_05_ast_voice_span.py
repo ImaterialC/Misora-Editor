@@ -953,5 +953,283 @@ class TestV154AdvEdits(unittest.TestCase):
         self.assertFalse(adv_edits.replay_matches(doc, extra, reverse=True))
 
 
+class TestV155LocalAdvOverrides(unittest.TestCase):
+    def _cmd(self, cmd_id, *args, name=None, category="Other"):
+        return Record(cmd_id=cmd_id, cmd_name=name or f"cmd_{cmd_id}",
+                      args=list(args), category=category)
+
+    def _size(self, value, name="situation"):
+        return self._cmd(36, value, name=name)
+
+    def _win(self, value, name="cmd_85"):
+        return self._cmd(85, value, name=name)
+
+    def _vo(self, cue="vo_001"):
+        return self._cmd(103, cue, name="voice", category="Audio")
+
+    def _print(self, speaker, text):
+        return Record(cmd_id=6, cmd_name="print", args=[speaker, text], category="Text")
+
+    def _apply_local(self, doc, index, command, value):
+        from core import adv_edits
+        proposal = adv_edits.plan_local_adv_override(doc, index, command, value)
+        self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+        specs, updated = adv_edits.prepare_local_override(doc, proposal)
+        trial = StoryDocument(updated)
+        trial.removed_records = set(doc.removed_records)
+        trial._rebuild_boxes()
+        return proposal, specs, trial
+
+    def test_both_commands_default_restore_and_raw_tokens(self) -> None:
+        from core import adv_edits
+        from core.adv_commands import resolve_document_adv_state
+
+        # Default 23/1 -> local override inserts lead + restore ("23" / "1")
+        doc = StoryDocument([
+            self._print("A", "one"),
+            self._print("B", "two"),
+        ])
+        for cmd, new_val, default_val in ((36, 38, 23), (85, 2, 1)):
+            with self.subTest(command=cmd):
+                info = adv_edits.assess_adv_scopes(doc, 0, cmd)
+                self.assertEqual(info.code, "ok")
+                self.assertEqual(info.reach, ())
+                self.assertIsInstance(info.target, adv_edits.LocalAdvTarget)
+                self.assertEqual(info.target.value, default_val)
+                self.assertEqual(info.target.restore_argument, str(default_val))
+                self.assertEqual(info.target.omission, "")
+                proposal, specs, trial = self._apply_local(doc, 0, cmd, new_val)
+                self.assertEqual(len(specs), 2)
+                self.assertEqual(specs[0][5], str(new_val))
+                self.assertEqual(specs[1][5], str(default_val))
+                states = resolve_document_adv_state(trial)
+                self.assertEqual(states[0].segments[0].get(cmd).value, new_val)
+                self.assertEqual(states[1].segments[0].get(cmd).value, default_val)
+                self.assertEqual(adv_edits._shape(doc), adv_edits._shape(trial))
+                # Binary & v2 round-trip preserve effective values and structural shape
+                bin_doc = StoryDocument.from_binary(trial.to_binary())
+                v2_doc = StoryDocument.from_v2_text(trial.to_v2_text())
+                strip_uids = lambda s: tuple((b[1], b[2], b[3], tuple(seg[1] for seg in b[5])) for b in s)
+                for rt in (bin_doc, v2_doc):
+                    self.assertEqual(strip_uids(adv_edits._shape(rt)), strip_uids(adv_edits._shape(trial)))
+                    rt_states = resolve_document_adv_state(rt)
+                    self.assertEqual(rt_states[0].segments[0].get(cmd).value, new_val)
+                    self.assertEqual(rt_states[1].segments[0].get(cmd).value, default_val)
+
+        # Shared source with non-canonical raw token ("050", "101") restores exact token
+        for cmd, raw_tok, new_val in ((36, "050", 38), (36, "101", 38), (85, "02", 3)):
+            with self.subTest(raw_token=raw_tok):
+                shared_doc = StoryDocument([
+                    self._cmd(cmd, raw_tok),
+                    self._print("A", "one"),
+                    self._print("B", "two"),
+                ])
+                info = adv_edits.assess_adv_scopes(shared_doc, 0, cmd)
+                self.assertEqual(info.code, "ok")
+                self.assertEqual(info.reach, (0, 1))
+                self.assertEqual(info.local.target.restore_argument, raw_tok)
+                _, specs, trial = self._apply_local(shared_doc, 0, cmd, new_val)
+                self.assertEqual(specs[1][5], raw_tok)
+                self.assertEqual(resolve_document_adv_state(trial)[1].segments[0].get(cmd).args, (raw_tok,))
+
+        # "0" / "abc" for 36 is invalid and refused
+        for bad_tok in ("0", "abc"):
+            bad_doc = StoryDocument([self._size(bad_tok), self._print("A", "one"), self._print("B", "two")])
+            self.assertEqual(adv_edits.assess_local_adv_override(bad_doc, 0, 36).code, "invalid")
+
+    def test_portable_jp_layouts_vo_multiple_prints_visibility_and_taps(self) -> None:
+        from core import adv_edits
+        from core.adv_commands import resolve_document_adv_state
+
+        # 1. 7023000-style: #2 Default, 41(true) before VO, multiple PRINTs, tap 10, next VO;
+        #    #3 edit refuses branch 11 before #4.
+        doc_7023 = StoryDocument([
+            self._print("A", "box1"),
+            self._cmd(41, "true", name="visible"),
+            self._vo("vo_2"),
+            self._print("B", "box2_a"),
+            self._print("B", "box2_b"),
+            self._cmd(10, name="touch"),
+            self._vo("vo_3"),
+            self._print("C", "box3"),
+            self._cmd(11, name="branch"),
+            self._print("D", "box4"),
+        ])
+        info = adv_edits.assess_local_adv_override(doc_7023, 1, 36)
+        self.assertEqual(info.code, "ok")
+        self.assertEqual(info.target.insert_before_idx, 1)  # at 41(true)
+        self.assertEqual(info.target.restore_before_idx, 6)  # after tap 10, before vo_3
+        _, _, trial = self._apply_local(doc_7023, 1, 36, 38)
+        st = resolve_document_adv_state(trial)
+        self.assertEqual([s.get(36).value for s in st[1].segments], [38, 38])
+        self.assertEqual(st[2].segments[0].get(36).value, 23)
+        # Box #3 (index 2) refuses because branch 11 precedes #4
+        self.assertEqual(adv_edits.assess_local_adv_override(doc_7023, 2, 36).code, "branch")
+
+        # 2. 9000003-style: #1 has dedicated 85(3)/36(50) before 41(true)+VO -> dedicated routing;
+        #    #2 starts shared range with tap 10 in gap -> #3 resolves to 23/Normal.
+        doc_9000 = StoryDocument([
+            self._win("3"),
+            self._size("50"),
+            self._cmd(41, "true"),
+            self._vo("vo_1"),
+            self._print("A", "box1"),
+            self._size("23"),
+            self._win("1"),
+            self._print("B", "box2"),
+            self._cmd(10),
+            self._print("C", "box3"),
+        ])
+        ded_36 = adv_edits.assess_adv_scopes(doc_9000, 0, 36)
+        ded_85 = adv_edits.assess_adv_scopes(doc_9000, 0, 85)
+        self.assertEqual(ded_36.reach, ())
+        self.assertIsInstance(ded_36.target, adv_edits.AdvEditTarget)
+        self.assertIsInstance(ded_85.target, adv_edits.AdvEditTarget)
+        for cmd, val in ((36, 38), (85, 2)):
+            _, _, t = self._apply_local(doc_9000, 1, cmd, val)
+            self.assertEqual(resolve_document_adv_state(t)[1].segments[0].get(cmd).value, val)
+            self.assertEqual(resolve_document_adv_state(t)[2].segments[0].get(cmd).value, 23 if cmd == 36 else 1)
+
+        # 3. 4015001-style #1: #1 Default, native 85(3)/36(28) precede #2 -> reset omission (1 insertion)
+        doc_4015_1 = StoryDocument([
+            self._cmd(41, "false"),
+            self._print("A", "box1"),
+            self._win("3"),
+            self._size("28"),
+            self._print("B", "box2"),
+        ])
+        for cmd, val, neighbor in ((36, 38, 28), (85, 2, 3)):
+            info = adv_edits.assess_local_adv_override(doc_4015_1, 0, cmd)
+            self.assertEqual(info.code, "ok")
+            self.assertEqual(info.target.omission, "reset")
+            self.assertIsNone(info.target.restore_before_idx)
+            _, specs, trial = self._apply_local(doc_4015_1, 0, cmd, val)
+            self.assertEqual(len(specs), 1)
+            self.assertEqual(resolve_document_adv_state(trial)[1].segments[0].get(cmd).value, neighbor)
+
+        # 4. 4015001-style #4: inherited shared setter, Step 2 returns branch, local succeeds independently
+        doc_4015_4 = StoryDocument([
+            self._size("40"),
+            self._win("2"),
+            self._print("A", "box1"),
+            self._cmd(41, "true"),
+            self._print("B", "box2"),
+            self._cmd(10),
+            self._cmd(41, "true"),
+            self._print("C", "box3"),
+            self._cmd(11),
+            self._print("D", "box4"),
+        ])
+        scopes = adv_edits.assess_adv_scopes(doc_4015_4, 1, 36)
+        self.assertEqual(scopes.local.code, "ok")
+        self.assertEqual(scopes.shared.code, "branch")
+        self.assertEqual(scopes.code, "ok")
+        _, _, trial = self._apply_local(doc_4015_4, 1, 36, 38)
+        self.assertEqual(resolve_document_adv_state(trial)[2].segments[0].get(36).value, 40)
+
+    def test_eof_reset_shadowing_removed_and_rejection_cases(self) -> None:
+        from core import adv_edits
+
+        # Clean EOF omits restore
+        eof_doc = StoryDocument([self._print("A", "one"), self._print("B", "two")])
+        info_eof = adv_edits.assess_local_adv_override(eof_doc, 1, 36)
+        self.assertEqual(info_eof.code, "ok")
+        self.assertEqual(info_eof.target.omission, "eof")
+        _, specs, _ = self._apply_local(eof_doc, 1, 36, 38)
+        self.assertEqual(len(specs), 1)
+
+        # Branch at EOF after last box refuses
+        branch_eof = StoryDocument([self._print("A", "one"), self._cmd(11)])
+        self.assertEqual(adv_edits.assess_local_adv_override(branch_eof, 0, 36).code, "branch")
+
+        # Branch after valid reset in gap still refuses
+        branch_after_reset = StoryDocument([
+            self._print("A", "one"), self._size("23"), self._cmd(7), self._print("B", "two"),
+        ])
+        self.assertEqual(adv_edits.assess_local_adv_override(branch_after_reset, 0, 36).code, "branch")
+
+        # Invalid next setter in gap refuses as boundary
+        bad_boundary = StoryDocument([
+            self._print("A", "one"), self._size("abc"), self._print("B", "two"),
+        ])
+        self.assertEqual(adv_edits.assess_local_adv_override(bad_boundary, 0, 36).code, "boundary")
+
+        # Shadowing between chosen 41(true) and PRINT refuses
+        shadow_doc = StoryDocument([
+            self._cmd(41, "true"),
+            self._size("50"),
+            self._print("A", "one"),
+            self._print("B", "two"),
+        ])
+        # Box 0 has dedicated setter 50 -> dedicated; make box 0 shared by adding box 1 without reset,
+        # actually 50 is shared across A and B, and 50 sits between 41(true) and A -> lead at 41(true) is shadowed by 50!
+        self.assertEqual(adv_edits.assess_local_adv_override(shadow_doc, 0, 36).code, "unsafe")
+
+        # Removed rows are preserved and ignored in gap scan
+        rem_doc = StoryDocument([
+            self._print("A", "one"),
+            self._cmd(11),  # removed branch
+            self._print("B", "two"),
+        ])
+        rem_doc.removed_records.add(rem_doc.records[1].uid)
+        rem_doc._rebuild_boxes()
+        rem_info = adv_edits.assess_local_adv_override(rem_doc, 0, 36)
+        self.assertEqual(rem_info.code, "ok")
+        _, _, rem_trial = self._apply_local(rem_doc, 0, 36, 38)
+        self.assertEqual(rem_trial.removed_records, rem_doc.removed_records)
+
+        # Locks, no-op, domain limits, duplicate UID, malformed record/span
+        self.assertEqual(adv_edits.assess_local_adv_override(eof_doc, 0, 36, locked={0}).code, "lock")
+        self.assertNotIsInstance(adv_edits.plan_local_adv_override(eof_doc, 0, 36, 23), adv_edits.AdvEditProposal)
+        for bad in (3, 101, "38", True):
+            self.assertNotIsInstance(adv_edits.plan_local_adv_override(eof_doc, 0, 36, bad), adv_edits.AdvEditProposal)
+        for bad_w in (0, 4, "2"):
+            self.assertNotIsInstance(adv_edits.plan_local_adv_override(eof_doc, 0, 85, bad_w), adv_edits.AdvEditProposal)
+
+        dup_doc = StoryDocument([self._print("A", "one"), self._print("B", "two")])
+        dup_doc.records[1].uid = dup_doc.records[0].uid
+        self.assertEqual(adv_edits.assess_local_adv_override(dup_doc, 0, 36).code, "unsafe")
+
+    def test_command_only_generalized_classifier(self) -> None:
+        from core import adv_edits
+
+        doc = StoryDocument([
+            self._size("50", name="situation"),
+            self._print("A", "one"),
+            self._print("B", "two"),
+        ])
+        base = adv_edits.snapshot(doc)
+
+        # Insertion of valid 36/85 (including alias name)
+        with_insert = StoryDocument([
+            self._size("50", name="situation"),
+            self._print("A", "one"),
+            self._size("38", name="cmd_36"),
+            self._print("B", "two"),
+        ])
+        self.assertTrue(adv_edits.command_only(base, adv_edits.snapshot(with_insert)))
+        # Removal back to base
+        self.assertTrue(adv_edits.command_only(adv_edits.snapshot(with_insert), base))
+        # UID-only churn -> False
+        re_uid = StoryDocument.from_v2_text(doc.to_v2_text())
+        for i, r in enumerate(re_uid.records):
+            r.uid = 9000 + i
+        self.assertFalse(adv_edits.command_only(base, adv_edits.snapshot(re_uid)))
+        # Malformed setter change -> False
+        bad = StoryDocument([
+            self._size("abc", name="situation"),
+            self._print("A", "one"),
+            self._print("B", "two"),
+        ])
+        self.assertFalse(adv_edits.command_only(base, adv_edits.snapshot(bad)))
+        # Mixed text + command -> False
+        mixed = StoryDocument([
+            self._size("38", name="situation"),
+            self._print("A", "one!"),
+            self._print("B", "two"),
+        ])
+        self.assertFalse(adv_edits.command_only(base, adv_edits.snapshot(mixed)))
+
+
 if __name__ == "__main__":
     unittest.main()

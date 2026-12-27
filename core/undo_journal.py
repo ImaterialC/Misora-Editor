@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional, Set, Tuple
 
 from .story_ast import BoxSnapshot
+from .adv_edits import valid_native_payload
 
 MAX_HISTORY = 200
 COALESCE_WINDOW_SECS = 2.0
@@ -117,6 +118,11 @@ class DocumentRecordsDelta:
     old_modified_uids: Optional[Set[int]] = None
     new_modified_uids: Optional[Set[int]] = None
     native_adv: Optional[tuple] = None
+    native_adv_override: Optional[tuple] = None
+
+    @property
+    def is_native_adv(self) -> bool:
+        return self.native_adv is not None or self.native_adv_override is not None
 
 
 @dataclass
@@ -365,7 +371,7 @@ class MasterUndoJournal:
     def record_native_adv(self, delta: DocumentRecordsDelta, label: str) -> None:
         """Publish one standalone operation or restore even a trimmed history."""
         with self._lock:
-            if self._batch_depth or not delta.native_adv:
+            if self._batch_depth or not valid_native_payload(delta):
                 raise ValueError("Expected a standalone native command")
             key = self._get_key(delta.file_path)
             state = self._get_state(key)
