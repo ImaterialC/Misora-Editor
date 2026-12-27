@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `fae0e10e6f54c5d916393859435792e96fc6c56a`
+- Indexed Source Revision: `f651942ff00fdfb1fc775d322d57efe77eaf4609`
 - Indexed Python files: 84
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -19,7 +19,7 @@
 | `assets/splash.py` | `64800c3afdc0ad2e938c049ee157a2f1d65394f12cd438f6c53e558663789f27` | 8 |
 | `core/__init__.py` | `0408256abcb0f384f307353a2544036969890b7efa317739f13a143dde947126` | 0 |
 | `core/adv_commands.py` | `1b4e3bd41dcdac12fa358d7276709ce26725a3635ac92a225ae3dc2b59764bc3` | 11 |
-| `core/adv_edits.py` | `95b4b3e0812f70ddda7bbd7a96ba92fc306b3cd3dce313e86d0dde125d552b32` | 18 |
+| `core/adv_edits.py` | `8e4cd935d7087b621a0cccf927494752e2d18ec09127b0da4c954d366884e4a7` | 18 |
 | `core/ai_prompt_presets.py` | `455ab9193dadbbd297be3c8578abdf999e1dfb38f6bcd503be0031da1909a542` | 12 |
 | `core/boot_guard.py` | `9b09a9e8a1597d420f726a4abaaa604c131ec3fe18afd2c13edb2e1389f70a57` | 16 |
 | `core/bundle_import.py` | `dfb82ba1c6545ebbab7049bbfeae3d4bdd9d1bca1fef02f082bc62c702aac8ad` | 4 |
@@ -61,9 +61,9 @@
 | `core/xuat_cleanup.py` | `7122dfba8de1949f8e0ad1de7477e9d6b4d930c6b8c62ac2b53f3ebc04410a70` | 32 |
 | `core/xuat_index.py` | `7f77dc763fa3f1d6be29d775ae50bde9205284dc5cf46ceb8f3b595962dd53cf` | 77 |
 | `core/xunity_sync.py` | `9c2d3f224115aeb674366d18d7a95eab7b18132f480ce70b1017468ab1c65a56` | 23 |
-| `misora.py` | `d747a3c40d8906b75525735ccbafa4d312cf4ae2ae034d1b1a478dbd65314705` | 335 |
+| `misora.py` | `f36e325583313ea2b0adb167ac9b268922376668f1451ec02ae4b39fc2720ea9` | 335 |
 | `ui/__init__.py` | `22d4c90c126150a5a02688802e071118300328f71f236fdc118f7f051ebf456e` | 0 |
-| `ui/adv_inspector.py` | `3ed08bb721c59c544d89e8ae19ff3af1a66d64a6140187cdaa867ad9321d9cf7` | 27 |
+| `ui/adv_inspector.py` | `105676461a45ec88965197d4e04872bd5c40c6adf4f348c1ca380039341027d3` | 31 |
 | `ui/ai_prompt_panel.py` | `c3b4943118027f587d2e2e1c7f83da2f0c217823ddc4ef3771ecad335d4f9cf0` | 36 |
 | `ui/dialogs/__init__.py` | `59582a96c1dafffebd4ba6bf0f473ef391470135c3eeb54291a6309d6187bc0c` | 0 |
 | `ui/dialogs/common.py` | `02d259e8cc3a76d41204dd038fe7616c557779feeec23fc403ee9ce1862e4e81` | 28 |
@@ -72,7 +72,7 @@
 | `ui/dialogs/glossary_preview.py` | `7bd6d17a00ba881b28988ce26387a8aa94da1c44abf185ef7028a5d0286ec8df` | 8 |
 | `ui/dialogs/inject_dialog.py` | `c604ef390091fc0362c0deea9fb1599dced9fa638b3930c36a0c9dc64f31f731` | 14 |
 | `ui/dialogs/mtl.py` | `933eb7c5c22a4d8d9f913f3ebb06ba3f6c652d31b38e35119f9e5953411b2f74` | 81 |
-| `ui/dialogs/options_modal.py` | `8dd0cf1a97efcd56dac8c99bc87d95dcc48def5da2e50278a9cbccd06be52e7a` | 100 |
+| `ui/dialogs/options_modal.py` | `fd3cfe4819668aced90f794146b9b80d00ff0837eaf7eb2ac979fbf30262e0b1` | 100 |
 | `ui/dialogs/setup_wizard.py` | `c9604db0ffc13662b6e9fb40e2483d513588ac77531e259ee961f38f567a677a` | 24 |
 | `ui/dialogs/xuat.py` | `a1d1825c4b0f92c5e4facbc5f62b736ae3a830f6b6e13edadbf57f5839dec35c` | 69 |
 | `ui/dialogue_ruler.py` | `3bced49ebdf749fc547166ce5af16f737d3ad2372c65911c1641174e13c7614f` | 1 |
@@ -141,24 +141,24 @@
 | AST / serialization | `core/adv_commands.py` | 224 | function | `_parse` | `command: int, args: tuple[str, ...]` |
 | AST / serialization | `core/adv_commands.py` | 243 | function | `_box` | `index: int, segments: tuple[SegmentAdvState, ...]` |
 | Undo / document lifecycle | `core/adv_commands.py` | 273 | function | `resolve_document_adv_state` | `doc: StoryDocument` |
-| Other / unclassified | `core/adv_edits.py` | 18 | class | `AdvEditTarget` | `` |
-| Other / unclassified | `core/adv_edits.py` | 31 | method | `AdvEditTarget.first` | `self` |
-| Other / unclassified | `core/adv_edits.py` | 35 | method | `AdvEditTarget.last` | `self` |
-| Other / unclassified | `core/adv_edits.py` | 39 | method | `AdvEditTarget.count` | `self` |
-| Other / unclassified | `core/adv_edits.py` | 43 | method | `AdvEditTarget.shared` | `self` |
-| Other / unclassified | `core/adv_edits.py` | 46 | method | `AdvEditTarget.transition` | `self, value` |
-| Other / unclassified | `core/adv_edits.py` | 51 | class | `AdvEditAvailability` | `` |
-| Other / unclassified | `core/adv_edits.py` | 59 | class | `AdvEditProposal` | `` |
-| Other / unclassified | `core/adv_edits.py` | 67 | function | `_valid` | `command, name, args` |
-| Other / unclassified | `core/adv_edits.py` | 72 | function | `snapshot` | `doc` |
-| Bundle / persistence | `core/adv_edits.py` | 77 | function | `saved_sources` | `doc` |
-| Other / unclassified | `core/adv_edits.py` | 91 | function | `command_only` | `before, after` |
-| Other / unclassified | `core/adv_edits.py` | 107 | function | `_shape` | `doc` |
-| Other / unclassified | `core/adv_edits.py` | 113 | function | `_ownership` | `doc, bundle` |
-| Other / unclassified | `core/adv_edits.py` | 138 | function | `_simulate` | `doc, target, argument, bundle` |
-| Other / unclassified | `core/adv_edits.py` | 158 | function | `assess_existing_adv_edit` | `doc, index, command, *, locked=(), clean=True, trusted=True, bundle=True, policy=None` |
-| Other / unclassified | `core/adv_edits.py` | 238 | function | `replay_matches` | `doc, delta, reverse` |
-| Other / unclassified | `core/adv_edits.py` | 267 | function | `plan_existing_adv_edit` | `doc, index, command, value, *, token=(), **facts` |
+| Other / unclassified | `core/adv_edits.py` | 16 | function | `_values` | `command` |
+| Other / unclassified | `core/adv_edits.py` | 23 | class | `AdvEditTarget` | `` |
+| Other / unclassified | `core/adv_edits.py` | 35 | method | `AdvEditTarget.first` | `self` |
+| Other / unclassified | `core/adv_edits.py` | 39 | method | `AdvEditTarget.last` | `self` |
+| Other / unclassified | `core/adv_edits.py` | 43 | method | `AdvEditTarget.count` | `self` |
+| Other / unclassified | `core/adv_edits.py` | 47 | method | `AdvEditTarget.shared` | `self` |
+| Other / unclassified | `core/adv_edits.py` | 52 | class | `AdvEditAvailability` | `` |
+| Other / unclassified | `core/adv_edits.py` | 60 | class | `AdvEditProposal` | `` |
+| Other / unclassified | `core/adv_edits.py` | 68 | function | `_valid` | `command, name, args` |
+| Other / unclassified | `core/adv_edits.py` | 73 | function | `snapshot` | `doc` |
+| Bundle / persistence | `core/adv_edits.py` | 78 | function | `saved_sources` | `doc` |
+| Other / unclassified | `core/adv_edits.py` | 92 | function | `command_only` | `before, after` |
+| Other / unclassified | `core/adv_edits.py` | 108 | function | `_shape` | `doc` |
+| Other / unclassified | `core/adv_edits.py` | 114 | function | `_ownership` | `doc, bundle` |
+| Other / unclassified | `core/adv_edits.py` | 139 | function | `_simulate` | `doc, target, argument, bundle` |
+| Other / unclassified | `core/adv_edits.py` | 159 | function | `assess_existing_adv_edit` | `doc, index, command, *, locked=(), clean=True, trusted=True, bundle=True` |
+| Other / unclassified | `core/adv_edits.py` | 229 | function | `replay_matches` | `doc, delta, reverse` |
+| Other / unclassified | `core/adv_edits.py` | 258 | function | `plan_existing_adv_edit` | `doc, index, command, value, *, token=(), **facts` |
 | Other / unclassified | `core/ai_prompt_presets.py` | 48 | function | `_normalize_newlines` | `text: str` |
 | Other / unclassified | `core/ai_prompt_presets.py` | 52 | function | `_cap_slot_text` | `text: str` |
 | Other / unclassified | `core/ai_prompt_presets.py` | 58 | function | `default_preset_store` | `` |
@@ -1140,156 +1140,160 @@
 | UI / Tk | `misora.py` | 10038 | method | `MisoraApp._adv_forecast` | `self, proposal` |
 | UI / Tk | `misora.py` | 10048 | method | `MisoraApp._refresh_native_adv` | `self` |
 | UI / Tk | `misora.py` | 10060 | method | `MisoraApp._apply_native_adv` | `self, proposal` |
-| UI / Tk | `misora.py` | 10105 | method | `MisoraApp._current_adv_state` | `self` |
-| UI / Tk | `misora.py` | 10120 | method | `MisoraApp._clear_dialogue_estimate` | `self` |
-| UI / Tk | `misora.py` | 10135 | method | `MisoraApp._measure_dialogue_metrics` | `self, text: str` |
-| UI / Tk | `misora.py` | 10140 | method | `MisoraApp._measure_clean_dialogue` | `self, text: str, state: BoxAdvState` |
-| UI / Tk | `misora.py` | 10165 | method | `MisoraApp._measure_dialogue_lines` | `self, text, f, tier_widths, state=None` |
-| UI / Tk | `misora.py` | 10261 | method | `MisoraApp._update_char_overflow_indicator` | `self, text: Optional[str]=None` |
-| UI / Tk | `misora.py` | 10352 | method | `MisoraApp._raise_dialogue_tags` | `widget: tk.Text` |
-| UI / Tk | `misora.py` | 10359 | method | `MisoraApp._apply_overflow_highlights` | `self, widget: Optional[tk.Text]` |
-| UI / Tk | `misora.py` | 10392 | method | `MisoraApp._apply_gutter_overflow_tag` | `self, gutter_widget: Optional[tk.Text]` |
-| UI / Tk | `misora.py` | 10417 | method | `MisoraApp._draw_single_pixel_ruler` | `self, canvas: tk.Canvas, x0: int, *, active_tier: int=1, active_vert_tier: int=1` |
-| UI / Tk | `misora.py` | 10543 | method | `MisoraApp._schedule_pixel_ruler_redraw` | `self` |
-| UI / Tk | `misora.py` | 10576 | method | `MisoraApp._redraw_pixel_rulers` | `self` |
-| AST / serialization | `misora.py` | 10616 | method | `MisoraApp.on_revert_box` | `self` |
-| UI / Tk | `misora.py` | 10620 | method | `MisoraApp.on_insert_playername` | `self` |
-| XUAT / text IO | `misora.py` | 10623 | method | `MisoraApp._build_xuat_batch_targets` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str]` |
-| XUAT / text IO | `misora.py` | 10699 | method | `MisoraApp._clearable_xuat_sets` | `result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
-| AST / serialization | `misora.py` | 10720 | method | `MisoraApp._sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[Path]=None` |
-| AST / serialization | `misora.py` | 10843 | method | `MisoraApp._box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
-| UI / Tk | `misora.py` | 10863 | method | `MisoraApp._build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
-| UI / Tk | `misora.py` | 10877 | method | `MisoraApp._snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
-| Bundle / persistence | `misora.py` | 10987 | method | `MisoraApp._reload_diverged_entry_from_disk` | `self, file_path: Path, entry: Dict[str, Any]` |
-| Bundle / persistence | `misora.py` | 11113 | method | `MisoraApp._prompt_external_bundle_conflict` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
-| Bundle / persistence | `misora.py` | 11179 | method | `MisoraApp._check_external_bundle_conflict_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
-| Bundle / persistence | `misora.py` | 11240 | method | `MisoraApp._handle_stale_disk_diverged_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
-| UI / Tk | `misora.py` | 11280 | method | `MisoraApp._sync_active_doc_from_widgets` | `self` |
-| UI / Tk | `misora.py` | 11330 | method | `MisoraApp._resolve_inject_destination_info` | `self` |
-| UI / Tk | `misora.py` | 11342 | method | `MisoraApp._collect_open_doc_descriptors` | `self, *, preferred_active: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 11429 | method | `MisoraApp._inject_document_entry` | `self, path: Union[str, Path], *, dest_path: Path, is_active: bool` |
-| UI / Tk | `misora.py` | 11621 | method | `MisoraApp.on_inject` | `self, *, default_scope: Optional[str]=None, target_path: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 11744 | method | `MisoraApp.on_inject_all` | `self` |
-| Bundle / persistence | `misora.py` | 11748 | method | `MisoraApp.on_save` | `self` |
-| Bundle / persistence | `misora.py` | 12009 | method | `MisoraApp._save_active_document_state` | `self` |
-| UI / Tk | `misora.py` | 12049 | method | `MisoraApp._find_open_doc_key` | `self, path: Union[str, Path]` |
-| Bundle / persistence | `misora.py` | 12066 | method | `MisoraApp._save_document_entry` | `self, path: Union[str, Path]` |
-| Bundle / persistence | `misora.py` | 12264 | method | `MisoraApp.on_reload` | `self` |
-| UI / Tk | `misora.py` | 12293 | method | `MisoraApp.on_open_file` | `self` |
-| UI / Tk | `misora.py` | 12335 | method | `MisoraApp.on_open_folder` | `self` |
-| AST / serialization | `misora.py` | 12357 | method | `MisoraApp._replace_box_preserving_segments` | `self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str, is_regex: bool=False, ignore_ws: bool=False, regex_pattern: Optional[re.Pattern]=None, count: int=0` |
-| UI / Tk | `misora.py` | 12432 | method | `MisoraApp._confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
-| Search | `misora.py` | 12472 | method | `MisoraApp.on_replace_next` | `self` |
-| Search | `misora.py` | 12613 | method | `MisoraApp.on_replace_all` | `self` |
-| UI / Tk | `misora.py` | 13285 | method | `MisoraApp._restore_failed_undo_op` | `self, cur_fp: Optional[str], op: Any, was_undo: bool` |
-| UI / Tk | `misora.py` | 13303 | method | `MisoraApp._should_sync_clean_view_after_history` | `self` |
-| UI / Tk | `misora.py` | 13315 | method | `MisoraApp._after_undo_redo_jump` | `self, prev_target: int` |
-| UI / Tk | `misora.py` | 13352 | method | `MisoraApp.on_undo` | `self` |
-| UI / Tk | `misora.py` | 13454 | method | `MisoraApp.on_redo` | `self` |
-| Bundle / persistence | `misora.py` | 13557 | method | `MisoraApp._restore_bundle_atomic` | `src_bak_path: Union[str, Path], dst_path: Path` |
-| UI / Tk | `misora.py` | 13587 | method | `MisoraApp._ensure_delta_target_active` | `self, target_file: Optional[Path]` |
-| Bundle / persistence | `misora.py` | 13608 | method | `MisoraApp._sync_open_bundle_after_disk_restore` | `self, open_k: Path, fp: Path, active_k: Optional[Path]` |
-| UI / Tk | `misora.py` | 13695 | method | `MisoraApp._sync_open_text_after_disk_restore` | `self, open_k: Path, fp: Path, text_to_set: str, active_k: Optional[Path]` |
-| UI / Tk | `misora.py` | 13778 | method | `MisoraApp._apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
-| UI / Tk | `misora.py` | 14291 | method | `MisoraApp._switch_dock_tab` | `self, tab_name: str` |
-| UI / Tk | `misora.py` | 14315 | method | `MisoraApp._refresh_opened_files_list` | `self` |
-| UI / Tk | `misora.py` | 14358 | method | `MisoraApp._on_opened_files_click` | `self, event: tk.Event` |
-| UI / Tk | `misora.py` | 14379 | method | `MisoraApp._on_opened_files_step` | `self, delta: int` |
-| UI / Tk | `misora.py` | 14419 | method | `MisoraApp._on_opened_files_activate` | `self, _event: Optional[tk.Event]=None` |
-| UI / Tk | `misora.py` | 14475 | method | `MisoraApp._prune_document_caches` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
-| UI / Tk | `misora.py` | 14567 | method | `MisoraApp._reset_editor_to_empty_state` | `self` |
-| UI / Tk | `misora.py` | 14615 | method | `MisoraApp.close_file` | `self, file_path: Path` |
-| UI / Tk | `misora.py` | 14706 | method | `MisoraApp.close_others` | `self, keep_path: Path` |
-| UI / Tk | `misora.py` | 14714 | method | `MisoraApp.close_all_unmodified` | `self` |
-| UI / Tk | `misora.py` | 14725 | method | `MisoraApp.close_all_files` | `self` |
-| UI / Tk | `misora.py` | 14731 | method | `MisoraApp._close_all_documents_without_prompt` | `self` |
-| Bundle / persistence | `misora.py` | 14789 | method | `MisoraApp.on_save_project` | `self, save_as: bool=False` |
-| Bundle / persistence | `misora.py` | 14819 | method | `MisoraApp.save_project` | `self, workspace_path: Union[str, Path]` |
-| UI / Tk | `misora.py` | 14887 | method | `MisoraApp.on_open_project` | `self` |
-| UI / Tk | `misora.py` | 14905 | method | `MisoraApp.open_project` | `self, workspace_path: Union[str, Path]` |
-| UI / Tk | `misora.py` | 15066 | method | `MisoraApp.on_open_mtl_settings` | `self` |
-| UI / Tk | `misora.py` | 15070 | method | `MisoraApp.on_open_ai_prompt_settings` | `self` |
-| UI / Tk | `misora.py` | 15094 | method | `MisoraApp._on_mtl_drawer_apply_engine` | `self, engine_name: str` |
-| UI / Tk | `misora.py` | 15173 | method | `MisoraApp._cancel_mtl_all_batch` | `self` |
-| UI / Tk | `misora.py` | 15233 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
-| UI / Tk | `misora.py` | 15310 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self, *, verified_misses=None` |
-| UI / Tk | `misora.py` | 15600 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
-| AST / serialization | `misora.py` | 15686 | method | `MisoraApp.on_translate_current_box` | `self` |
-| UI / Tk | `misora.py` | 15798 | method | `MisoraApp._poll_mtl_queue` | `self` |
-| UI / Tk | `misora.py` | 15950 | method | `MisoraApp.on_batch_translate` | `self` |
-| UI / Tk | `misora.py` | 15960 | method | `MisoraApp._new_doc_lifetime_id` | `self` |
-| UI / Tk | `misora.py` | 15967 | method | `MisoraApp._get_glossary_config` | `self` |
-| UI / Tk | `misora.py` | 15971 | method | `MisoraApp._is_glossary_armed` | `self` |
-| UI / Tk | `misora.py` | 15976 | method | `MisoraApp._get_glossary_store` | `self` |
-| UI / Tk | `misora.py` | 15980 | method | `MisoraApp._invalidate_glossary_lifetime` | `self, lifetime_id: Optional[str]` |
-| UI / Tk | `misora.py` | 15987 | method | `MisoraApp._invalidate_doc_glossary_by_path` | `self, file_path: Optional[Union[str, Path]], *, reassign_active: bool=False` |
-| UI / Tk | `misora.py` | 16026 | method | `MisoraApp._has_active_glossary_session` | `self` |
-| UI / Tk | `misora.py` | 16036 | method | `MisoraApp._refresh_glossary_ui_surfaces` | `self` |
-| UI / Tk | `misora.py` | 16050 | method | `MisoraApp._commit_glossary_config` | `self, candidate: GlossaryConfig, *, parent: Optional[tk.Widget]=None` |
-| UI / Tk | `misora.py` | 16100 | method | `MisoraApp._on_toggle_glossary_from_panel` | `self, desired_enabled: bool` |
-| Bundle / persistence | `misora.py` | 16113 | method | `MisoraApp._guard_save_plain_text_xu003` | `self, content: str, file_path: Path` |
-| Bundle / persistence | `misora.py` | 16133 | method | `MisoraApp._guard_save_story_xu003` | `self, doc: Any, file_path: Path, *, serialized_v2_text: Optional[str]=None` |
-| UI / Tk | `misora.py` | 16161 | method | `MisoraApp._build_live_glossary_snapshots` | `self, doc: Any` |
-| UI / Tk | `misora.py` | 16167 | method | `MisoraApp.on_copy_ordinary_script` | `self` |
-| UI / Tk | `misora.py` | 16223 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
-| UI / Tk | `misora.py` | 16434 | method | `MisoraApp.on_paste_ordinary_script` | `self, confirm: bool=True` |
-| UI / Tk | `misora.py` | 16460 | method | `MisoraApp.on_paste_glossary_response` | `self, script_text: Optional[str]=None, *, source_label: str='Glossary Clipboard', confirm: bool=True, auto_word_wrap: bool=False` |
-| Bundle / persistence | `misora.py` | 16593 | method | `MisoraApp._apply_glossary_candidates_atomically` | `self, vres: Any, gen: Any` |
-| UI / Tk | `misora.py` | 16754 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str='', source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False, _force_ordinary: bool=False, *, parsed_result: Optional[ParseResult]=None, start_box_index: Optional[int]=None` |
-| AST / serialization | `misora.py` | 17183 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
-| UI / Tk | `misora.py` | 17197 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
-| Bundle / persistence | `misora.py` | 17242 | method | `MisoraApp._is_point_in_editor_workspace` | `self, drop_screen_xy: Optional[Tuple[int, int]]` |
-| Bundle / persistence | `misora.py` | 17315 | method | `MisoraApp._handle_workspace_unity3d_drop` | `self, bundle_path: Path, drop_screen_xy: Optional[Tuple[int, int]]` |
-| UI / Tk | `misora.py` | 17357 | method | `MisoraApp.on_import_from_unity3d` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
-| XUAT / text IO | `misora.py` | 17448 | method | `MisoraApp._xuat_candidates` | `self` |
-| XUAT / text IO | `misora.py` | 17453 | method | `MisoraApp._get_xuat_index_roots` | `self` |
-| UI / Tk | `misora.py` | 17456 | method | `MisoraApp._cache_sources` | `self, include_disabled=False` |
-| XUAT / text IO | `misora.py` | 17464 | method | `MisoraApp._supersede_xuat_build` | `self` |
-| XUAT / text IO | `misora.py` | 17483 | method | `MisoraApp._publish_xuat` | `self, snapshot, *, unavailable=CacheState.FAILED` |
-| XUAT / text IO | `misora.py` | 17507 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True, on_superseded: Optional[Callable[[], None]]=None` |
-| XUAT / text IO | `misora.py` | 17578 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
-| XUAT / text IO | `misora.py` | 17702 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
-| XUAT / text IO | `misora.py` | 17713 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| XUAT / text IO | `misora.py` | 17738 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
-| Bundle / persistence | `misora.py` | 17745 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
-| XUAT / text IO | `misora.py` | 17775 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 17790 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
-| XUAT / text IO | `misora.py` | 17836 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
-| UI / Tk | `misora.py` | 17866 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
-| UI / Tk | `misora.py` | 17914 | method | `MisoraApp._get_word_wrap_params` | `self` |
-| UI / Tk | `misora.py` | 17920 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False, *, allow_tier2_tolerance: bool=False, auto_insert_boxes: bool=False` |
-| UI / Tk | `misora.py` | 18293 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
-| UI / Tk | `misora.py` | 18303 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
-| UI / Tk | `misora.py` | 18368 | method | `MisoraApp.on_about` | `self` |
-| UI / Tk | `misora.py` | 18479 | method | `MisoraApp.on_support_me` | `self` |
-| UI / Tk | `misora.py` | 18511 | function | `main` | `` |
+| UI / Tk | `misora.py` | 10115 | method | `MisoraApp._current_adv_state` | `self` |
+| UI / Tk | `misora.py` | 10130 | method | `MisoraApp._clear_dialogue_estimate` | `self` |
+| UI / Tk | `misora.py` | 10145 | method | `MisoraApp._measure_dialogue_metrics` | `self, text: str` |
+| UI / Tk | `misora.py` | 10150 | method | `MisoraApp._measure_clean_dialogue` | `self, text: str, state: BoxAdvState` |
+| UI / Tk | `misora.py` | 10175 | method | `MisoraApp._measure_dialogue_lines` | `self, text, f, tier_widths, state=None` |
+| UI / Tk | `misora.py` | 10271 | method | `MisoraApp._update_char_overflow_indicator` | `self, text: Optional[str]=None` |
+| UI / Tk | `misora.py` | 10362 | method | `MisoraApp._raise_dialogue_tags` | `widget: tk.Text` |
+| UI / Tk | `misora.py` | 10369 | method | `MisoraApp._apply_overflow_highlights` | `self, widget: Optional[tk.Text]` |
+| UI / Tk | `misora.py` | 10402 | method | `MisoraApp._apply_gutter_overflow_tag` | `self, gutter_widget: Optional[tk.Text]` |
+| UI / Tk | `misora.py` | 10427 | method | `MisoraApp._draw_single_pixel_ruler` | `self, canvas: tk.Canvas, x0: int, *, active_tier: int=1, active_vert_tier: int=1` |
+| UI / Tk | `misora.py` | 10553 | method | `MisoraApp._schedule_pixel_ruler_redraw` | `self` |
+| UI / Tk | `misora.py` | 10586 | method | `MisoraApp._redraw_pixel_rulers` | `self` |
+| AST / serialization | `misora.py` | 10626 | method | `MisoraApp.on_revert_box` | `self` |
+| UI / Tk | `misora.py` | 10630 | method | `MisoraApp.on_insert_playername` | `self` |
+| XUAT / text IO | `misora.py` | 10633 | method | `MisoraApp._build_xuat_batch_targets` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str]` |
+| XUAT / text IO | `misora.py` | 10709 | method | `MisoraApp._clearable_xuat_sets` | `result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]]=None` |
+| AST / serialization | `misora.py` | 10730 | method | `MisoraApp._sync_modified_boxes_to_xuat` | `self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str], backup_dir: Optional[Path]=None` |
+| AST / serialization | `misora.py` | 10853 | method | `MisoraApp._box_structural_signature` | `box: Any, text_override: Optional[str]=None` |
+| UI / Tk | `misora.py` | 10873 | method | `MisoraApp._build_doc_structural_signatures` | `cls, doc: Any, text_overrides: Optional[Dict[int, str]]=None` |
+| UI / Tk | `misora.py` | 10887 | method | `MisoraApp._snapshot_and_remap_doc_metadata` | `self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any, expected_doc: Optional[Any]=None, allow_unlocked_mismatch: bool=False` |
+| Bundle / persistence | `misora.py` | 10997 | method | `MisoraApp._reload_diverged_entry_from_disk` | `self, file_path: Path, entry: Dict[str, Any]` |
+| Bundle / persistence | `misora.py` | 11123 | method | `MisoraApp._prompt_external_bundle_conflict` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool=False` |
+| Bundle / persistence | `misora.py` | 11189 | method | `MisoraApp._check_external_bundle_conflict_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| Bundle / persistence | `misora.py` | 11250 | method | `MisoraApp._handle_stale_disk_diverged_before_save` | `self, file_path: Path, entry: Optional[Dict[str, Any]], is_active: bool` |
+| UI / Tk | `misora.py` | 11290 | method | `MisoraApp._sync_active_doc_from_widgets` | `self` |
+| UI / Tk | `misora.py` | 11340 | method | `MisoraApp._resolve_inject_destination_info` | `self` |
+| UI / Tk | `misora.py` | 11352 | method | `MisoraApp._collect_open_doc_descriptors` | `self, *, preferred_active: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 11439 | method | `MisoraApp._inject_document_entry` | `self, path: Union[str, Path], *, dest_path: Path, is_active: bool` |
+| UI / Tk | `misora.py` | 11631 | method | `MisoraApp.on_inject` | `self, *, default_scope: Optional[str]=None, target_path: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 11754 | method | `MisoraApp.on_inject_all` | `self` |
+| Bundle / persistence | `misora.py` | 11758 | method | `MisoraApp.on_save` | `self` |
+| Bundle / persistence | `misora.py` | 12021 | method | `MisoraApp._save_active_document_state` | `self` |
+| UI / Tk | `misora.py` | 12061 | method | `MisoraApp._find_open_doc_key` | `self, path: Union[str, Path]` |
+| Bundle / persistence | `misora.py` | 12078 | method | `MisoraApp._save_document_entry` | `self, path: Union[str, Path]` |
+| Bundle / persistence | `misora.py` | 12276 | method | `MisoraApp.on_reload` | `self` |
+| UI / Tk | `misora.py` | 12305 | method | `MisoraApp.on_open_file` | `self` |
+| UI / Tk | `misora.py` | 12347 | method | `MisoraApp.on_open_folder` | `self` |
+| AST / serialization | `misora.py` | 12369 | method | `MisoraApp._replace_box_preserving_segments` | `self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str, is_regex: bool=False, ignore_ws: bool=False, regex_pattern: Optional[re.Pattern]=None, count: int=0` |
+| UI / Tk | `misora.py` | 12444 | method | `MisoraApp._confirm_closed_files_for_op` | `self, op: Any, is_undo: bool=True` |
+| Search | `misora.py` | 12484 | method | `MisoraApp.on_replace_next` | `self` |
+| Search | `misora.py` | 12625 | method | `MisoraApp.on_replace_all` | `self` |
+| UI / Tk | `misora.py` | 13297 | method | `MisoraApp._restore_failed_undo_op` | `self, cur_fp: Optional[str], op: Any, was_undo: bool` |
+| UI / Tk | `misora.py` | 13315 | method | `MisoraApp._should_sync_clean_view_after_history` | `self` |
+| UI / Tk | `misora.py` | 13327 | method | `MisoraApp._after_undo_redo_jump` | `self, prev_target: int` |
+| UI / Tk | `misora.py` | 13364 | method | `MisoraApp.on_undo` | `self` |
+| UI / Tk | `misora.py` | 13466 | method | `MisoraApp.on_redo` | `self` |
+| Bundle / persistence | `misora.py` | 13569 | method | `MisoraApp._restore_bundle_atomic` | `src_bak_path: Union[str, Path], dst_path: Path` |
+| UI / Tk | `misora.py` | 13599 | method | `MisoraApp._ensure_delta_target_active` | `self, target_file: Optional[Path]` |
+| Bundle / persistence | `misora.py` | 13620 | method | `MisoraApp._sync_open_bundle_after_disk_restore` | `self, open_k: Path, fp: Path, active_k: Optional[Path]` |
+| UI / Tk | `misora.py` | 13707 | method | `MisoraApp._sync_open_text_after_disk_restore` | `self, open_k: Path, fp: Path, text_to_set: str, active_k: Optional[Path]` |
+| UI / Tk | `misora.py` | 13790 | method | `MisoraApp._apply_delta` | `self, delta: Any, reverse: bool=False, refresh_ui: bool=True` |
+| UI / Tk | `misora.py` | 14303 | method | `MisoraApp._switch_dock_tab` | `self, tab_name: str` |
+| UI / Tk | `misora.py` | 14327 | method | `MisoraApp._refresh_opened_files_list` | `self` |
+| UI / Tk | `misora.py` | 14370 | method | `MisoraApp._on_opened_files_click` | `self, event: tk.Event` |
+| UI / Tk | `misora.py` | 14391 | method | `MisoraApp._on_opened_files_step` | `self, delta: int` |
+| UI / Tk | `misora.py` | 14431 | method | `MisoraApp._on_opened_files_activate` | `self, _event: Optional[tk.Event]=None` |
+| UI / Tk | `misora.py` | 14487 | method | `MisoraApp._prune_document_caches` | `self, file_path: Optional[Union[str, Path]], doc: Optional[Any], extra_uids: Optional[Iterable[Any]]=None` |
+| UI / Tk | `misora.py` | 14579 | method | `MisoraApp._reset_editor_to_empty_state` | `self` |
+| UI / Tk | `misora.py` | 14627 | method | `MisoraApp.close_file` | `self, file_path: Path` |
+| UI / Tk | `misora.py` | 14718 | method | `MisoraApp.close_others` | `self, keep_path: Path` |
+| UI / Tk | `misora.py` | 14726 | method | `MisoraApp.close_all_unmodified` | `self` |
+| UI / Tk | `misora.py` | 14737 | method | `MisoraApp.close_all_files` | `self` |
+| UI / Tk | `misora.py` | 14743 | method | `MisoraApp._close_all_documents_without_prompt` | `self` |
+| Bundle / persistence | `misora.py` | 14801 | method | `MisoraApp.on_save_project` | `self, save_as: bool=False` |
+| Bundle / persistence | `misora.py` | 14831 | method | `MisoraApp.save_project` | `self, workspace_path: Union[str, Path]` |
+| UI / Tk | `misora.py` | 14899 | method | `MisoraApp.on_open_project` | `self` |
+| UI / Tk | `misora.py` | 14917 | method | `MisoraApp.open_project` | `self, workspace_path: Union[str, Path]` |
+| UI / Tk | `misora.py` | 15078 | method | `MisoraApp.on_open_mtl_settings` | `self` |
+| UI / Tk | `misora.py` | 15082 | method | `MisoraApp.on_open_ai_prompt_settings` | `self` |
+| UI / Tk | `misora.py` | 15106 | method | `MisoraApp._on_mtl_drawer_apply_engine` | `self, engine_name: str` |
+| UI / Tk | `misora.py` | 15185 | method | `MisoraApp._cancel_mtl_all_batch` | `self` |
+| UI / Tk | `misora.py` | 15245 | method | `MisoraApp._on_mtl_all_script_apply_selected` | `self` |
+| UI / Tk | `misora.py` | 15322 | method | `MisoraApp._on_mtl_all_script_translate_all` | `self, *, verified_misses=None` |
+| UI / Tk | `misora.py` | 15612 | method | `MisoraApp._on_mtl_all_script_apply_all` | `self` |
+| AST / serialization | `misora.py` | 15698 | method | `MisoraApp.on_translate_current_box` | `self` |
+| UI / Tk | `misora.py` | 15810 | method | `MisoraApp._poll_mtl_queue` | `self` |
+| UI / Tk | `misora.py` | 15962 | method | `MisoraApp.on_batch_translate` | `self` |
+| UI / Tk | `misora.py` | 15972 | method | `MisoraApp._new_doc_lifetime_id` | `self` |
+| UI / Tk | `misora.py` | 15979 | method | `MisoraApp._get_glossary_config` | `self` |
+| UI / Tk | `misora.py` | 15983 | method | `MisoraApp._is_glossary_armed` | `self` |
+| UI / Tk | `misora.py` | 15988 | method | `MisoraApp._get_glossary_store` | `self` |
+| UI / Tk | `misora.py` | 15992 | method | `MisoraApp._invalidate_glossary_lifetime` | `self, lifetime_id: Optional[str]` |
+| UI / Tk | `misora.py` | 15999 | method | `MisoraApp._invalidate_doc_glossary_by_path` | `self, file_path: Optional[Union[str, Path]], *, reassign_active: bool=False` |
+| UI / Tk | `misora.py` | 16038 | method | `MisoraApp._has_active_glossary_session` | `self` |
+| UI / Tk | `misora.py` | 16048 | method | `MisoraApp._refresh_glossary_ui_surfaces` | `self` |
+| UI / Tk | `misora.py` | 16062 | method | `MisoraApp._commit_glossary_config` | `self, candidate: GlossaryConfig, *, parent: Optional[tk.Widget]=None` |
+| UI / Tk | `misora.py` | 16112 | method | `MisoraApp._on_toggle_glossary_from_panel` | `self, desired_enabled: bool` |
+| Bundle / persistence | `misora.py` | 16125 | method | `MisoraApp._guard_save_plain_text_xu003` | `self, content: str, file_path: Path` |
+| Bundle / persistence | `misora.py` | 16145 | method | `MisoraApp._guard_save_story_xu003` | `self, doc: Any, file_path: Path, *, serialized_v2_text: Optional[str]=None` |
+| UI / Tk | `misora.py` | 16173 | method | `MisoraApp._build_live_glossary_snapshots` | `self, doc: Any` |
+| UI / Tk | `misora.py` | 16179 | method | `MisoraApp.on_copy_ordinary_script` | `self` |
+| UI / Tk | `misora.py` | 16235 | method | `MisoraApp.on_copy_ai_prompt` | `self` |
+| UI / Tk | `misora.py` | 16446 | method | `MisoraApp.on_paste_ordinary_script` | `self, confirm: bool=True` |
+| UI / Tk | `misora.py` | 16472 | method | `MisoraApp.on_paste_glossary_response` | `self, script_text: Optional[str]=None, *, source_label: str='Glossary Clipboard', confirm: bool=True, auto_word_wrap: bool=False` |
+| Bundle / persistence | `misora.py` | 16605 | method | `MisoraApp._apply_glossary_candidates_atomically` | `self, vres: Any, gen: Any` |
+| UI / Tk | `misora.py` | 16766 | method | `MisoraApp._show_paste_preview_and_apply` | `self, script_text: str='', source_label: str='Script Paste', confirm: bool=True, auto_word_wrap: bool=False, _force_ordinary: bool=False, *, parsed_result: Optional[ParseResult]=None, start_box_index: Optional[int]=None` |
+| AST / serialization | `misora.py` | 17195 | method | `MisoraApp.on_paste_cross_box` | `self, confirm: bool=True` |
+| UI / Tk | `misora.py` | 17209 | method | `MisoraApp.on_import_script` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
+| Bundle / persistence | `misora.py` | 17254 | method | `MisoraApp._is_point_in_editor_workspace` | `self, drop_screen_xy: Optional[Tuple[int, int]]` |
+| Bundle / persistence | `misora.py` | 17327 | method | `MisoraApp._handle_workspace_unity3d_drop` | `self, bundle_path: Path, drop_screen_xy: Optional[Tuple[int, int]]` |
+| UI / Tk | `misora.py` | 17369 | method | `MisoraApp.on_import_from_unity3d` | `self, file_path: Optional[Union[str, Path]]=None, confirm: bool=True` |
+| XUAT / text IO | `misora.py` | 17460 | method | `MisoraApp._xuat_candidates` | `self` |
+| XUAT / text IO | `misora.py` | 17465 | method | `MisoraApp._get_xuat_index_roots` | `self` |
+| UI / Tk | `misora.py` | 17468 | method | `MisoraApp._cache_sources` | `self, include_disabled=False` |
+| XUAT / text IO | `misora.py` | 17476 | method | `MisoraApp._supersede_xuat_build` | `self` |
+| XUAT / text IO | `misora.py` | 17495 | method | `MisoraApp._publish_xuat` | `self, snapshot, *, unavailable=CacheState.FAILED` |
+| XUAT / text IO | `misora.py` | 17519 | method | `MisoraApp._refresh_xuat_index_async` | `self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]]=None, show_progress: bool=True, on_superseded: Optional[Callable[[], None]]=None` |
+| XUAT / text IO | `misora.py` | 17590 | method | `MisoraApp._poll_xuat_index_queue` | `self` |
+| XUAT / text IO | `misora.py` | 17714 | method | `MisoraApp._get_or_build_xuat_index` | `self, force_rebuild: bool=False` |
+| XUAT / text IO | `misora.py` | 17725 | method | `MisoraApp.on_import_from_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| XUAT / text IO | `misora.py` | 17750 | method | `MisoraApp._get_xuat_archive_dir` | `self` |
+| Bundle / persistence | `misora.py` | 17757 | method | `MisoraApp._on_toggle_xuat_safety_backup` | `self` |
+| XUAT / text IO | `misora.py` | 17787 | method | `MisoraApp._on_xuat_cleanup_settings_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 17802 | method | `MisoraApp._close_existing_xuat_cleanup_dialog` | `self` |
+| XUAT / text IO | `misora.py` | 17848 | method | `MisoraApp.on_clean_archive_xuat` | `self, xuat_index: Optional[XuatIndex]=None` |
+| UI / Tk | `misora.py` | 17878 | method | `MisoraApp.on_export_script` | `self, file_path: Optional[Union[str, Path]]=None` |
+| UI / Tk | `misora.py` | 17926 | method | `MisoraApp._get_word_wrap_params` | `self` |
+| UI / Tk | `misora.py` | 17932 | method | `MisoraApp.apply_auto_word_wrap` | `self, scope: str='all', reflow_existing_breaks: bool=False, *, allow_tier2_tolerance: bool=False, auto_insert_boxes: bool=False` |
+| UI / Tk | `misora.py` | 18305 | method | `MisoraApp.on_open_auto_word_wrap` | `self` |
+| UI / Tk | `misora.py` | 18315 | method | `MisoraApp.on_clear_dialogue_skeleton` | `self` |
+| UI / Tk | `misora.py` | 18380 | method | `MisoraApp.on_about` | `self` |
+| UI / Tk | `misora.py` | 18491 | method | `MisoraApp.on_support_me` | `self` |
+| UI / Tk | `misora.py` | 18523 | function | `main` | `` |
 | UI / Tk | `ui/adv_inspector.py` | 16 | function | `describe_sources` | `state: BoxAdvState, command: int, changed=()` |
 | UI / Tk | `ui/adv_inspector.py` | 37 | function | `ruler_help` | `metrics: dict` |
 | UI / Tk | `ui/adv_inspector.py` | 75 | class | `AdvInspector` | `` |
 | UI / Tk | `ui/adv_inspector.py` | 78 | method | `AdvInspector.__init__` | `self, app` |
-| UI / Tk | `ui/adv_inspector.py` | 165 | method | `AdvInspector._post_menu` | `self, event` |
-| UI / Tk | `ui/adv_inspector.py` | 171 | method | `AdvInspector._traverse` | `self, forward` |
-| UI / Tk | `ui/adv_inspector.py` | 177 | method | `AdvInspector._layout` | `self, event=None` |
-| UI / Tk | `ui/adv_inspector.py` | 203 | method | `AdvInspector._align` | `self` |
-| UI / Tk | `ui/adv_inspector.py` | 208 | method | `AdvInspector.hide` | `self` |
-| UI / Tk | `ui/adv_inspector.py` | 223 | method | `AdvInspector.refresh` | `self, state: BoxAdvState, help_text: str, inline_size: bool` |
-| UI / Tk | `ui/adv_inspector.py` | 293 | method | `AdvInspector._focus` | `self, command` |
-| UI / Tk | `ui/adv_inspector.py` | 298 | method | `AdvInspector._double` | `self, command` |
-| UI / Tk | `ui/adv_inspector.py` | 303 | method | `AdvInspector._focus_next_action` | `self` |
-| UI / Tk | `ui/adv_inspector.py` | 307 | method | `AdvInspector._build_menu` | `self` |
-| UI / Tk | `ui/adv_inspector.py` | 311 | method | `AdvInspector.populate_menu` | `self, menu, size_only=False` |
-| UI / Tk | `ui/adv_inspector.py` | 335 | method | `AdvInspector._wheel` | `self, event` |
-| UI / Tk | `ui/adv_inspector.py` | 339 | method | `AdvInspector._invalidate` | `self` |
-| UI / Tk | `ui/adv_inspector.py` | 343 | method | `AdvInspector.cancel_edit` | `self` |
-| UI / Tk | `ui/adv_inspector.py` | 351 | method | `AdvInspector._cancel` | `self, event=None` |
-| UI / Tk | `ui/adv_inspector.py` | 358 | method | `AdvInspector.open` | `self, command, invoker=None` |
-| UI / Tk | `ui/adv_inspector.py` | 396 | method | `AdvInspector._message` | `self, text` |
-| UI / Tk | `ui/adv_inspector.py` | 404 | method | `AdvInspector._choose` | `self, event=None` |
-| UI / Tk | `ui/adv_inspector.py` | 419 | method | `AdvInspector._confirm` | `self` |
-| UI / Tk | `ui/adv_inspector.py` | 425 | method | `AdvInspector._apply` | `self` |
-| UI / Tk | `ui/adv_inspector.py` | 436 | method | `AdvInspector._details` | `self, command, message=''` |
-| UI / Tk | `ui/adv_inspector.py` | 449 | method | `AdvInspector._render` | `self` |
-| UI / Tk | `ui/adv_inspector.py` | 478 | method | `AdvInspector.close` | `self, event=None` |
+| UI / Tk | `ui/adv_inspector.py` | 171 | method | `AdvInspector._post_menu` | `self, event` |
+| UI / Tk | `ui/adv_inspector.py` | 177 | method | `AdvInspector._traverse` | `self, forward` |
+| UI / Tk | `ui/adv_inspector.py` | 183 | method | `AdvInspector._layout` | `self, event=None` |
+| UI / Tk | `ui/adv_inspector.py` | 210 | method | `AdvInspector._align_idle` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 214 | method | `AdvInspector._cancel_align` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 219 | method | `AdvInspector._on_destroy` | `self, event` |
+| UI / Tk | `ui/adv_inspector.py` | 225 | method | `AdvInspector._align` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 230 | method | `AdvInspector.hide` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 246 | method | `AdvInspector.refresh` | `self, state: BoxAdvState, help_text: str, inline_size: bool` |
+| UI / Tk | `ui/adv_inspector.py` | 317 | method | `AdvInspector._focus` | `self, command` |
+| UI / Tk | `ui/adv_inspector.py` | 322 | method | `AdvInspector._double` | `self, command` |
+| UI / Tk | `ui/adv_inspector.py` | 327 | method | `AdvInspector._focus_next_action` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 331 | method | `AdvInspector._build_menu` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 335 | method | `AdvInspector.populate_menu` | `self, menu, size_only=False` |
+| UI / Tk | `ui/adv_inspector.py` | 359 | method | `AdvInspector._wheel` | `self, event` |
+| UI / Tk | `ui/adv_inspector.py` | 363 | method | `AdvInspector._invalidate` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 367 | method | `AdvInspector.cancel_edit` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 375 | method | `AdvInspector._cancel` | `self, event=None` |
+| UI / Tk | `ui/adv_inspector.py` | 382 | method | `AdvInspector.open` | `self, command, invoker=None` |
+| UI / Tk | `ui/adv_inspector.py` | 423 | method | `AdvInspector._message` | `self, text` |
+| UI / Tk | `ui/adv_inspector.py` | 431 | method | `AdvInspector._picked_value` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 442 | method | `AdvInspector._choose` | `self, *_` |
+| UI / Tk | `ui/adv_inspector.py` | 462 | method | `AdvInspector._confirm` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 468 | method | `AdvInspector._apply` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 479 | method | `AdvInspector._details` | `self, command, message=''` |
+| UI / Tk | `ui/adv_inspector.py` | 492 | method | `AdvInspector._render` | `self` |
+| UI / Tk | `ui/adv_inspector.py` | 521 | method | `AdvInspector.close` | `self, event=None` |
 | UI / Tk | `ui/ai_prompt_panel.py` | 51 | function | `_shift_hex_color` | `hex_color: str, delta: int` |
 | UI / Tk | `ui/ai_prompt_panel.py` | 60 | class | `AIPromptPanel` | `` |
 | UI / Tk | `ui/ai_prompt_panel.py` | 63 | method | `AIPromptPanel.__init__` | `self, parent: tk.Widget, app: Any` |
@@ -1521,86 +1525,86 @@
 | UI / Tk | `ui/dialogs/options_modal.py` | 536 | method | `OptionsSettingsModal.show_category` | `self, category: str` |
 | UI / Tk | `ui/dialogs/options_modal.py` | 570 | method | `OptionsSettingsModal._section_title` | `self, parent: tk.Widget, title: str, description: str=''` |
 | UI / Tk | `ui/dialogs/options_modal.py` | 591 | method | `OptionsSettingsModal._build_appearance` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 734 | method | `OptionsSettingsModal._display_font_name` | `self, family: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 741 | method | `OptionsSettingsModal._normalized_font_name` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 749 | method | `OptionsSettingsModal._active_preset` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 759 | method | `OptionsSettingsModal._apply_preset_to_vars` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 770 | method | `OptionsSettingsModal._normalize_color` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 787 | method | `OptionsSettingsModal._active_preset_for_values` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 794 | method | `OptionsSettingsModal._choose_color` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 805 | method | `OptionsSettingsModal._sync_swatch` | `self, key: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 815 | method | `OptionsSettingsModal._on_live_preview_toggled` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 822 | method | `OptionsSettingsModal._on_appearance_changed` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 831 | method | `OptionsSettingsModal._resolve_preview_font_tuple` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 861 | method | `OptionsSettingsModal._update_preview_sample` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 869 | method | `OptionsSettingsModal._collect_appearance` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 893 | method | `OptionsSettingsModal._apply_appearance` | `self, *, save: bool` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 913 | method | `OptionsSettingsModal._restore_original_appearance` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 927 | method | `OptionsSettingsModal.reset_defaults` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 940 | method | `OptionsSettingsModal.apply_and_save` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 968 | method | `OptionsSettingsModal.open_fonts_folder` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 983 | method | `OptionsSettingsModal._button_grid` | `self, parent: tk.Widget, heading: str, specs: tuple[tuple[str, Any], ...], *, columns: int=2, pady_top: int=10` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1026 | method | `OptionsSettingsModal._build_paths` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1254 | method | `OptionsSettingsModal._sync_external_editor_row` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1279 | method | `OptionsSettingsModal._on_browse_external_editor` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1292 | method | `OptionsSettingsModal._on_clear_external_editor` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1299 | method | `OptionsSettingsModal._sync_inject_dest_row` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1347 | method | `OptionsSettingsModal._on_auto_inject_dest` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1358 | method | `OptionsSettingsModal._on_browse_inject_dest` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1397 | method | `OptionsSettingsModal._on_clear_inject_dest` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1406 | method | `OptionsSettingsModal._sync_cdn_folder_row` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1459 | method | `OptionsSettingsModal._on_browse_cdn_folder` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1501 | method | `OptionsSettingsModal._on_clear_cdn_folder` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1510 | method | `OptionsSettingsModal._on_run_setup_wizard` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1526 | method | `OptionsSettingsModal._path_row` | `self, parent: tk.Widget, label: str, value: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1543 | method | `OptionsSettingsModal._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1570 | method | `OptionsSettingsModal._cancel_mtl_background_tasks` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1593 | method | `OptionsSettingsModal._reset_mtl_page_refs` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1614 | method | `OptionsSettingsModal.select_mtl_engine` | `self, engine_name: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1639 | method | `OptionsSettingsModal._current_mtl_tab_engine_id` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1654 | method | `OptionsSettingsModal._build_mtl_xuat` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 1806 | method | `OptionsSettingsModal._build_mtl_providers_section` | `self, body: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2226 | method | `OptionsSettingsModal._on_mtl_tab_changed` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2240 | method | `OptionsSettingsModal._on_edit_mtl_llm_prompt` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2253 | method | `OptionsSettingsModal._on_mtl_browse_atlas_py` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2266 | method | `OptionsSettingsModal._on_mtl_browse_atlas_dir` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2278 | method | `OptionsSettingsModal._schedule_mtl_atlas_validation` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2297 | method | `OptionsSettingsModal._normalize_and_validate_mtl_atlas` | `self, *, apply_norm: bool=True` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2327 | method | `OptionsSettingsModal._on_mtl_atlas_auto_detect` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2413 | method | `OptionsSettingsModal._build_mtl_draft_config` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2466 | method | `OptionsSettingsModal._mtl_has_unsaved_edits` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2475 | method | `OptionsSettingsModal._mtl_tab_test_gate_reason` | `self, tab_engine_id: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2515 | method | `OptionsSettingsModal._set_mtl_status` | `self, text: str, *, role: str='fg_muted'` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2527 | method | `OptionsSettingsModal._sync_mtl_action_bar` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2557 | method | `OptionsSettingsModal._save_mtl_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2600 | method | `OptionsSettingsModal._on_mtl_save_or_test` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2683 | method | `OptionsSettingsModal._build_mecab_section` | `self, body: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2877 | method | `OptionsSettingsModal._set_mecab_spawn_hold` | `self, held: bool, *, refresh_on_release: bool=True` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2898 | method | `OptionsSettingsModal._refresh_mecab_surfaces_after_hold_release` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2917 | method | `OptionsSettingsModal._set_mecab_status` | `self, text: str, *, role: str='fg_muted'` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2929 | method | `OptionsSettingsModal._build_mecab_candidate_config` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2952 | method | `OptionsSettingsModal._mecab_draft_matches_committed` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2959 | method | `OptionsSettingsModal._sync_mecab_controls_state` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 2990 | method | `OptionsSettingsModal._on_mecab_path_draft_edited` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3022 | method | `OptionsSettingsModal._on_mecab_option_draft_changed` | `self, *_args: Any` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3033 | method | `OptionsSettingsModal._on_browse_mecab_exe` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3050 | method | `OptionsSettingsModal._on_browse_mecab_dic` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3066 | method | `OptionsSettingsModal._cancel_mecab_test` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3084 | method | `OptionsSettingsModal._save_mecab_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3116 | method | `OptionsSettingsModal._test_mecab_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3171 | method | `OptionsSettingsModal._build_glossary_section` | `self, body: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3235 | method | `OptionsSettingsModal._on_browse_glossary_dir` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3252 | method | `OptionsSettingsModal.refresh_glossary_status` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3277 | method | `OptionsSettingsModal._save_glossary_settings` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3298 | method | `OptionsSettingsModal._build_ai_quick_launch` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3396 | method | `OptionsSettingsModal._set_ql_feedback` | `self, text: str, *, role: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3407 | method | `OptionsSettingsModal._validate_quick_launch_row` | `self, target: str` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3427 | method | `OptionsSettingsModal._validate_all_quick_launch_rows` | `self, *, update_feedback: bool=False, single_target: Optional[str]=None` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3459 | method | `OptionsSettingsModal._reset_quick_launch_defaults` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3470 | method | `OptionsSettingsModal._save_quick_launch_urls` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3496 | method | `OptionsSettingsModal._build_debug` | `self, parent: tk.Frame` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3561 | method | `OptionsSettingsModal._popout_debug_console` | `self` |
-| UI / Tk | `ui/dialogs/options_modal.py` | 3570 | method | `OptionsSettingsModal.close` | `self, commit: bool=False, from_app: bool=False` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 735 | method | `OptionsSettingsModal._display_font_name` | `self, family: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 742 | method | `OptionsSettingsModal._normalized_font_name` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 750 | method | `OptionsSettingsModal._active_preset` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 760 | method | `OptionsSettingsModal._apply_preset_to_vars` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 771 | method | `OptionsSettingsModal._normalize_color` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 788 | method | `OptionsSettingsModal._active_preset_for_values` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 795 | method | `OptionsSettingsModal._choose_color` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 806 | method | `OptionsSettingsModal._sync_swatch` | `self, key: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 816 | method | `OptionsSettingsModal._on_live_preview_toggled` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 823 | method | `OptionsSettingsModal._on_appearance_changed` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 832 | method | `OptionsSettingsModal._resolve_preview_font_tuple` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 862 | method | `OptionsSettingsModal._update_preview_sample` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 870 | method | `OptionsSettingsModal._collect_appearance` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 894 | method | `OptionsSettingsModal._apply_appearance` | `self, *, save: bool` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 914 | method | `OptionsSettingsModal._restore_original_appearance` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 928 | method | `OptionsSettingsModal.reset_defaults` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 941 | method | `OptionsSettingsModal.apply_and_save` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 969 | method | `OptionsSettingsModal.open_fonts_folder` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 984 | method | `OptionsSettingsModal._button_grid` | `self, parent: tk.Widget, heading: str, specs: tuple[tuple[str, Any], ...], *, columns: int=2, pady_top: int=10` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1027 | method | `OptionsSettingsModal._build_paths` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1255 | method | `OptionsSettingsModal._sync_external_editor_row` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1280 | method | `OptionsSettingsModal._on_browse_external_editor` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1293 | method | `OptionsSettingsModal._on_clear_external_editor` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1300 | method | `OptionsSettingsModal._sync_inject_dest_row` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1348 | method | `OptionsSettingsModal._on_auto_inject_dest` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1359 | method | `OptionsSettingsModal._on_browse_inject_dest` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1398 | method | `OptionsSettingsModal._on_clear_inject_dest` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1407 | method | `OptionsSettingsModal._sync_cdn_folder_row` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1460 | method | `OptionsSettingsModal._on_browse_cdn_folder` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1502 | method | `OptionsSettingsModal._on_clear_cdn_folder` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1511 | method | `OptionsSettingsModal._on_run_setup_wizard` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1527 | method | `OptionsSettingsModal._path_row` | `self, parent: tk.Widget, label: str, value: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1544 | method | `OptionsSettingsModal._bind_scoped_mousewheel` | `self, canvas: tk.Canvas, root_widget: tk.Widget` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1571 | method | `OptionsSettingsModal._cancel_mtl_background_tasks` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1594 | method | `OptionsSettingsModal._reset_mtl_page_refs` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1615 | method | `OptionsSettingsModal.select_mtl_engine` | `self, engine_name: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1640 | method | `OptionsSettingsModal._current_mtl_tab_engine_id` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1655 | method | `OptionsSettingsModal._build_mtl_xuat` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 1807 | method | `OptionsSettingsModal._build_mtl_providers_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2227 | method | `OptionsSettingsModal._on_mtl_tab_changed` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2241 | method | `OptionsSettingsModal._on_edit_mtl_llm_prompt` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2254 | method | `OptionsSettingsModal._on_mtl_browse_atlas_py` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2267 | method | `OptionsSettingsModal._on_mtl_browse_atlas_dir` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2279 | method | `OptionsSettingsModal._schedule_mtl_atlas_validation` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2298 | method | `OptionsSettingsModal._normalize_and_validate_mtl_atlas` | `self, *, apply_norm: bool=True` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2328 | method | `OptionsSettingsModal._on_mtl_atlas_auto_detect` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2414 | method | `OptionsSettingsModal._build_mtl_draft_config` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2467 | method | `OptionsSettingsModal._mtl_has_unsaved_edits` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2476 | method | `OptionsSettingsModal._mtl_tab_test_gate_reason` | `self, tab_engine_id: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2516 | method | `OptionsSettingsModal._set_mtl_status` | `self, text: str, *, role: str='fg_muted'` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2528 | method | `OptionsSettingsModal._sync_mtl_action_bar` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2558 | method | `OptionsSettingsModal._save_mtl_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2601 | method | `OptionsSettingsModal._on_mtl_save_or_test` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2684 | method | `OptionsSettingsModal._build_mecab_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2878 | method | `OptionsSettingsModal._set_mecab_spawn_hold` | `self, held: bool, *, refresh_on_release: bool=True` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2899 | method | `OptionsSettingsModal._refresh_mecab_surfaces_after_hold_release` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2918 | method | `OptionsSettingsModal._set_mecab_status` | `self, text: str, *, role: str='fg_muted'` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2930 | method | `OptionsSettingsModal._build_mecab_candidate_config` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2953 | method | `OptionsSettingsModal._mecab_draft_matches_committed` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2960 | method | `OptionsSettingsModal._sync_mecab_controls_state` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 2991 | method | `OptionsSettingsModal._on_mecab_path_draft_edited` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3023 | method | `OptionsSettingsModal._on_mecab_option_draft_changed` | `self, *_args: Any` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3034 | method | `OptionsSettingsModal._on_browse_mecab_exe` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3051 | method | `OptionsSettingsModal._on_browse_mecab_dic` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3067 | method | `OptionsSettingsModal._cancel_mecab_test` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3085 | method | `OptionsSettingsModal._save_mecab_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3117 | method | `OptionsSettingsModal._test_mecab_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3172 | method | `OptionsSettingsModal._build_glossary_section` | `self, body: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3236 | method | `OptionsSettingsModal._on_browse_glossary_dir` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3253 | method | `OptionsSettingsModal.refresh_glossary_status` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3278 | method | `OptionsSettingsModal._save_glossary_settings` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3299 | method | `OptionsSettingsModal._build_ai_quick_launch` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3397 | method | `OptionsSettingsModal._set_ql_feedback` | `self, text: str, *, role: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3408 | method | `OptionsSettingsModal._validate_quick_launch_row` | `self, target: str` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3428 | method | `OptionsSettingsModal._validate_all_quick_launch_rows` | `self, *, update_feedback: bool=False, single_target: Optional[str]=None` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3460 | method | `OptionsSettingsModal._reset_quick_launch_defaults` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3471 | method | `OptionsSettingsModal._save_quick_launch_urls` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3497 | method | `OptionsSettingsModal._build_debug` | `self, parent: tk.Frame` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3562 | method | `OptionsSettingsModal._popout_debug_console` | `self` |
+| UI / Tk | `ui/dialogs/options_modal.py` | 3571 | method | `OptionsSettingsModal.close` | `self, commit: bool=False, from_app: bool=False` |
 | UI / Tk | `ui/dialogs/setup_wizard.py` | 31 | function | `_safe_previous_grab` | `parent: Any` |
 | UI / Tk | `ui/dialogs/setup_wizard.py` | 41 | function | `_restore_grab` | `prev_grab: Optional[tk.Widget], closing_win: Any` |
 | UI / Tk | `ui/dialogs/setup_wizard.py` | 53 | class | `FirstRunSetupWizard` | `` |
