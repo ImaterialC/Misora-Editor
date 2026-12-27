@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
-from ui.kernels import adv_host_kernel
 from ui.legacy_seam import legacy_host as legacy
 
 
@@ -324,30 +323,6 @@ def _dirty_state_changed(self) -> None:
     self._sync_edit_menu_states()
 
 
-def _record_saved_checkpoint(self, file_path: Optional[Union[str, legacy.Path]],
-                              doc: Optional[Any], plain_text: str = "") -> None:
-    """Record saved-state fingerprint for a document (S2 / Rule 13).
-
-    Story docs: SHA-256 of doc.to_v2_text(). Plain-text: SHA-256 of plain_text.
-    Called at: open_file() fresh load, open_file() reload_from_disk=True, on_save() primary success.
-    Never mutates dirty flags; purely stores a comparison baseline.
-    """
-    if not file_path:
-        return
-    key = str(legacy.Path(file_path).resolve())
-    try:
-        content = self._doc_checkpoint_content(doc, plain_text)
-        self._saved_state_checkpoints[key] = legacy.hashlib.sha256(
-            content.encode("utf-8", errors="replace")
-        ).hexdigest()
-    except Exception as exc:
-        self._saved_state_checkpoints.pop(key, None)
-        if getattr(self, "logger", None):
-            self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
-
-    adv_host_kernel.record_saved_baseline(self, key, doc)
-
-
 def _track_modified_box_uid(self, box_or_index: Any) -> None:
     """Keep stable box UIDs aligned with modified indices before XUAT resync."""
     box = box_or_index
@@ -396,126 +371,6 @@ def _clearable_xuat_sets(result: legacy.BatchSyncResult, meta: Dict[str, Any], e
         if uid in clearable_uids:
             clearable_indices.update(idxs)
     return clearable_uids, clearable_indices, failed_tokens
-
-
-def _sync_modified_boxes_to_xuat(
-    self,
-    doc: Any,
-    boxes_or_indices: Iterable[Any],
-    orig_jp_map: Dict[int, str],
-    backup_dir: Optional[legacy.Path] = None,
-) -> Tuple[legacy.BatchSyncResult, Dict[str, Any]]:
-    """
-    Synchronize modified boxes to XUAT dictionaries in a single bounded pass (S11b2 / Q-02b)
-    with immutable JP keys, strict Translation\\en\\Text alignment, single batched conflict gate,
-    pre-write freshness check, and granular outcome reporting.
-    """
-    targets, meta = self._build_xuat_batch_targets(doc, boxes_or_indices, orig_jp_map)
-    ineligible_count = int(meta.get("ineligible_box_count", 0) or 0)
-    if not self.var_sync_xuat.get() or not self.xuat_search_roots or not doc or not getattr(doc, "boxes", None):
-        return legacy.BatchSyncResult(), meta
-    if not targets:
-        if ineligible_count > 0:
-            self.logger.info(
-                "XUAT Sync",
-                f"Synced 0/0 box(es) across 0 XUAT file(s) in 0.000s (scanned 0 files, 0 lines); "
-                f"skipped {ineligible_count} ineligible box(es) without JP key",
-            )
-        return legacy.BatchSyncResult(), meta
-
-    def _prompt_c1_batch(conflicts: List[legacy.BatchConflictItem]) -> bool:
-        if len(conflicts) == 1:
-            c = conflicts[0]
-            files_str = ", ".join(c.matched_files)
-            prompt_msg = (
-                f"Conflicting translations found in XUAT dictionaries for:\n"
-                f"'{c.jp_key}'\n\n"
-                f"Conflicting file(s): {files_str}\n\n"
-                f"Do you want to overwrite all occurrences with:\n"
-                f"'{c.new_english}'?"
-            )
-        else:
-            preview_lines = [
-                f"- '{c.jp_key}' ({', '.join(c.matched_files)})"
-                for c in conflicts[:8]
-            ]
-            if len(conflicts) > 8:
-                preview_lines.append(f"...and {len(conflicts) - 8} more key(s)")
-            prompt_msg = (
-                f"Conflicting translations found in XUAT dictionaries for {len(conflicts)} keys:\n"
-                + "\n".join(preview_lines)
-                + "\n\nDo you want to overwrite all conflicting occurrences with the new translations?"
-            )
-        return bool(legacy.messagebox.askyesno("XUAT Translation Conflict", prompt_msg))
-
-    if self._is_glossary_armed():
-        preflight_items = [
-            (
-                f"Box #{t.box_index + 1}" if t.box_index >= 0 else t.target_token,
-                t.new_english,
-                legacy.escape_xuat_value(t.new_english),
-            )
-            for t in targets
-        ]
-        xu_findings = legacy.scan_xuat_batch_targets_xu003(preflight_items)
-        if xu_findings:
-            summary = legacy.format_xu003_summary(xu_findings)
-            logger = legacy._safe_host_attr(self, "logger", None)
-            if logger is not None:
-                logger.warning(
-                    "XUAT Sync",
-                    f"Aborted secondary XUAT batch due to armed XU003 placeholder leak(s):\n{summary}",
-                )
-            set_status_fn = legacy._safe_host_attr(self, "set_status", None)
-            if callable(set_status_fn):
-                set_status_fn(
-                    "Primary Save ok; XUAT Sync aborted due to leaked [[G_...]] placeholder token.",
-                    is_error=True,
-                )
-            aborted = legacy.BatchSyncResult(
-                io_failed_tokens={t.target_token for t in targets},
-            )
-            return aborted, meta
-
-    result = self.sync_manager.batch_sync(
-        targets=targets,
-        search_roots=self.xuat_search_roots,
-        backup=True,
-        backup_dir=backup_dir,
-        conflict_callback=_prompt_c1_batch,
-        is_excluded_fn=legacy._is_excluded_xuat_file,
-        resolve_roots_fn=legacy.resolve_xuat_text_roots,
-        backup_path_fn=legacy.make_collision_resistant_backup_path,
-    )
-
-    if result.c3_conflict_keys:
-        self.logger.warning(
-            "XUAT Sync",
-            f"Skipped C3 (Same-JP/Different-EN) conflict key(s) and retained boxes for retry: {', '.join(result.c3_conflict_keys)}",
-        )
-    if result.c1_declined_keys:
-        self.logger.warning(
-            "XUAT Sync",
-            f"Skipped declined C1 conflict key(s) and retained boxes for retry: {', '.join(result.c1_declined_keys)}",
-        )
-    if result.freshness_aborted_files:
-        self.logger.warning(
-            "XUAT Sync",
-            f"Aborted Stage 4 freshness-modified XUAT file(s) and retained boxes for retry: {', '.join(result.freshness_aborted_files)}",
-        )
-    if result.io_failed_files:
-        self.logger.warning(
-            "XUAT Sync",
-            f"Failed atomic write on XUAT file(s) and retained boxes for retry: {', '.join(result.io_failed_files)}",
-        )
-
-    ineligible_suffix = f"; skipped {ineligible_count} ineligible box(es) without JP key" if ineligible_count > 0 else ""
-    self.logger.info(
-        "XUAT Sync",
-        f"Synced {len(result.succeeded_tokens)}/{len(targets)} box(es) across {len(result.synced_files)} XUAT file(s) "
-        f"in {result.elapsed_seconds:.3f}s (scanned {result.files_scanned} files, {result.total_lines_scanned} lines){ineligible_suffix}",
-    )
-    return result, meta
 
 
 def _sync_active_doc_from_widgets(self) -> None:

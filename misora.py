@@ -361,14 +361,18 @@ from ui.dialogs.glossary_preview import (
 
 from ui.kernels import (
     adv_host_kernel,
+    box_clipboard_raw_kernel,
     box_edit_kernel,
     document_io_kernel,
-    glossary_xuat_kernel,
+    glossary_host_kernel,
     lifecycle_prefs_kernel,
     mtl_host_kernel,
     persistence_kernel,
+    replace_kernel,
     theme_style_kernel,
-    undo_replace_kernel,
+    undo_kernel,
+    word_wrap_kernel,
+    xuat_host_kernel,
 )
 from ui.mixins.chrome import ChromeMixin, _ReplaceRowProxy
 from ui.mixins.panels import PanelsMixin
@@ -1975,10 +1979,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return None
 
     def _show_csif_paste_chooser(self, clip_text: str) -> Optional[str]:
-        return glossary_xuat_kernel._show_csif_paste_chooser(self, clip_text)
+        return glossary_host_kernel._show_csif_paste_chooser(self, clip_text)
 
     def _handle_editor_csif_paste(self, widget: tk.Widget, clip_text: str) -> None:
-        return glossary_xuat_kernel._handle_editor_csif_paste(self, widget, clip_text)
+        return glossary_host_kernel._handle_editor_csif_paste(self, widget, clip_text)
 
     @staticmethod
     def _clamp_text_selection_before_eof(widget: tk.Text) -> None:
@@ -2226,17 +2230,17 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return document_io_kernel._sync_raw_edit_buttons(self)
 
     def _exit_raw_edit_mode(self, refresh: bool = True) -> None:
-        return box_edit_kernel._exit_raw_edit_mode(self, refresh)
+        return box_clipboard_raw_kernel._exit_raw_edit_mode(self, refresh)
 
     def on_enter_raw_edit_mode(self) -> None:
-        return box_edit_kernel.on_enter_raw_edit_mode(self)
+        return box_clipboard_raw_kernel.on_enter_raw_edit_mode(self)
 
     def on_cancel_raw_edit_mode(self) -> None:
-        return box_edit_kernel.on_cancel_raw_edit_mode(self)
+        return box_clipboard_raw_kernel.on_cancel_raw_edit_mode(self)
 
     @staticmethod
     def _parse_and_validate_raw_v2(v2_text: str) -> StoryDocument:
-        return box_edit_kernel._parse_and_validate_raw_v2(v2_text)
+        return box_clipboard_raw_kernel._parse_and_validate_raw_v2(v2_text)
 
     def _remap_locks_and_jp_keys(self, stable_locks: List[Tuple[int, str]], old_jp_by_ordinal: Dict[int, Optional[str]],
             old_clean_by_ordinal: Dict[int, str], old_boxes: Optional[List[Any]] = None, old_locked_uids: Optional[Set[int]] = None) -> None:
@@ -2244,7 +2248,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             old_jp_by_ordinal, old_clean_by_ordinal, old_boxes, old_locked_uids)
 
     def on_apply_raw_commands(self) -> None:
-        return box_edit_kernel.on_apply_raw_commands(self)
+        return box_clipboard_raw_kernel.on_apply_raw_commands(self)
 
     # -------------------------------------------------------------------------
     # Continuous View: Box Card Stream Architecture & Two-Way Sync
@@ -2277,7 +2281,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return theme_style_kernel._highlight_ngui_tags_for_widget(self, w)
 
     def on_copy_script(self) -> None:
-        return box_edit_kernel.on_copy_script(self)
+        return box_clipboard_raw_kernel.on_copy_script(self)
 
     on_copy_script_triple_enter = on_copy_script
 
@@ -2288,16 +2292,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return adv_host_kernel._on_toggle_pin_speaker(self)
 
     def on_select_whole_story(self) -> None:
-        return box_edit_kernel.on_select_whole_story(self)
+        return box_clipboard_raw_kernel.on_select_whole_story(self)
 
     def on_text_cut(self) -> None:
-        return box_edit_kernel.on_text_cut(self)
+        return box_clipboard_raw_kernel.on_text_cut(self)
 
     def on_text_copy(self) -> None:
-        return box_edit_kernel.on_text_copy(self)
+        return box_clipboard_raw_kernel.on_text_copy(self)
 
     def on_text_paste(self) -> None:
-        return box_edit_kernel.on_text_paste(self)
+        return box_clipboard_raw_kernel.on_text_paste(self)
 
     def _push_undo(self, label: str = "Edit") -> None:
         """Fallback hook for callers expecting _push_undo; structural handlers record typed deltas."""
@@ -2311,22 +2315,22 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return persistence_kernel._mark_document_dirty(self, file_path)
 
     def _reset_as_selection_anchor(self) -> None:
-        return box_edit_kernel._reset_as_selection_anchor(self)
+        return box_clipboard_raw_kernel._reset_as_selection_anchor(self)
 
     def _snapshot_selected_box_uids(self) -> Tuple[Set[int], bool]:
-        return box_edit_kernel._snapshot_selected_box_uids(self)
+        return box_clipboard_raw_kernel._snapshot_selected_box_uids(self)
 
     def _restore_selected_box_uids(self, selected_uids: Set[int], box0_selected: bool) -> None:
-        return box_edit_kernel._restore_selected_box_uids(self, selected_uids, box0_selected)
+        return box_clipboard_raw_kernel._restore_selected_box_uids(self, selected_uids, box0_selected)
 
     def _as_apply_shift_range(self, target_idx: int, *, move_pointer: bool) -> None:
-        return box_edit_kernel._as_apply_shift_range(self, target_idx, move_pointer=move_pointer)
+        return box_clipboard_raw_kernel._as_apply_shift_range(self, target_idx, move_pointer=move_pointer)
 
     def _on_as_shift_arrow(self, delta: int) -> str:
-        return box_edit_kernel._on_as_shift_arrow(self, delta)
+        return box_clipboard_raw_kernel._on_as_shift_arrow(self, delta)
 
     def _on_as_escape_clear_selection(self) -> Optional[str]:
-        return box_edit_kernel._on_as_escape_clear_selection(self)
+        return box_clipboard_raw_kernel._on_as_escape_clear_selection(self)
 
     def _build_window_title(self) -> str:
         return lifecycle_prefs_kernel._build_window_title(self)
@@ -2336,10 +2340,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _record_saved_checkpoint(self, file_path: Optional[Union[str, Path]],
                                   doc: Optional[Any], plain_text: str = "") -> None:
-        return persistence_kernel._record_saved_checkpoint(self, file_path, doc, plain_text)
+        return undo_kernel._record_saved_checkpoint(self, file_path, doc, plain_text)
 
     def _evaluate_checkpoints_for_op(self, op: Any) -> None:
-        return undo_replace_kernel._evaluate_checkpoints_for_op(self, op)
+        return undo_kernel._evaluate_checkpoints_for_op(self, op)
 
     def _sync_clean_view_to_current_box(self) -> None:
         return document_io_kernel._sync_clean_view_to_current_box(self)
@@ -2360,24 +2364,24 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return box_edit_kernel.on_delete_artificial_box(self)
 
     def on_box_copy(self) -> None:
-        return box_edit_kernel.on_box_copy(self)
+        return box_clipboard_raw_kernel.on_box_copy(self)
 
     def on_box_cut(self) -> None:
-        return box_edit_kernel.on_box_cut(self)
+        return box_clipboard_raw_kernel.on_box_cut(self)
 
     @staticmethod
     def _clone_box_snapshot(snap: BoxSnapshot) -> BoxSnapshot:
-        return box_edit_kernel._clone_box_snapshot(snap)
+        return box_clipboard_raw_kernel._clone_box_snapshot(snap)
 
     def _show_box_paste_mode_dialog(self, block_count: int, sp_desc: str,
             selected_targets: List[int], total_boxes: int, is_box0: bool = False) -> Optional[str]:
-        return box_edit_kernel._show_box_paste_mode_dialog(self, block_count, sp_desc, selected_targets, total_boxes, is_box0)
+        return box_clipboard_raw_kernel._show_box_paste_mode_dialog(self, block_count, sp_desc, selected_targets, total_boxes, is_box0)
 
     def on_box_paste(self, confirm: bool = True, mode: Optional[str] = None) -> None:
-        return box_edit_kernel.on_box_paste(self, confirm, mode)
+        return box_clipboard_raw_kernel.on_box_paste(self, confirm, mode)
 
     def _on_card_paste_caret(self, box_idx: int, txt_widget: tk.Text) -> str:
-        return glossary_xuat_kernel._on_card_paste_caret(self, box_idx, txt_widget)
+        return box_clipboard_raw_kernel._on_card_paste_caret(self, box_idx, txt_widget)
 
     def _on_size_dropdown_clicked(self) -> None:
         return adv_host_kernel._on_size_dropdown_clicked(self)
@@ -2540,7 +2544,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _build_xuat_batch_targets(self, doc: Any, boxes_or_indices: Iterable[Any],
             orig_jp_map: Dict[int, str]) -> Tuple[List[BatchSyncTarget], Dict[str, Any]]:
-        return glossary_xuat_kernel._build_xuat_batch_targets(self, doc, boxes_or_indices, orig_jp_map)
+        return xuat_host_kernel._build_xuat_batch_targets(self, doc, boxes_or_indices, orig_jp_map)
 
     @staticmethod
     def _clearable_xuat_sets(result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]] = None) -> Tuple[Set[int], Set[int], Set[str]]:
@@ -2548,7 +2552,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _sync_modified_boxes_to_xuat(self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str],
             backup_dir: Optional[Path] = None) -> Tuple[BatchSyncResult, Dict[str, Any]]:
-        return persistence_kernel._sync_modified_boxes_to_xuat(self, doc, boxes_or_indices, orig_jp_map, backup_dir)
+        return xuat_host_kernel._sync_modified_boxes_to_xuat(self, doc, boxes_or_indices, orig_jp_map, backup_dir)
 
     # -------------------------------------------------------------------------
     # Save & Patch Actions (Byte-Exact In-Place Repack)
@@ -2643,42 +2647,42 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _replace_box_preserving_segments(self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str,
             is_regex: bool = False, ignore_ws: bool = False, regex_pattern: Optional[re.Pattern] = None, count: int = 0) -> Tuple[bool, int, bool]:
-        return undo_replace_kernel._replace_box_preserving_segments(self, doc,
+        return replace_kernel._replace_box_preserving_segments(self, doc,
             box_index, matcher, replace_text, is_regex, ignore_ws, regex_pattern, count)
 
     def _confirm_closed_files_for_op(self, op: Any, is_undo: bool = True) -> bool:
-        return undo_replace_kernel._confirm_closed_files_for_op(self, op, is_undo)
+        return undo_kernel._confirm_closed_files_for_op(self, op, is_undo)
 
     def on_replace_next(self) -> None:
-        return undo_replace_kernel.on_replace_next(self)
+        return replace_kernel.on_replace_next(self)
 
     def on_replace_all(self) -> None:
-        return undo_replace_kernel.on_replace_all(self)
+        return replace_kernel.on_replace_all(self)
 
     # -------------------------------------------------------------------------
     # Undo / Redo Actions (#3A)
     # -------------------------------------------------------------------------
     def _restore_failed_undo_op(self, cur_fp: Optional[str], op: Any, was_undo: bool) -> None:
-        return undo_replace_kernel._restore_failed_undo_op(self, cur_fp, op, was_undo)
+        return undo_kernel._restore_failed_undo_op(self, cur_fp, op, was_undo)
 
     def _should_sync_clean_view_after_history(self) -> bool:
-        return undo_replace_kernel._should_sync_clean_view_after_history(self)
+        return undo_kernel._should_sync_clean_view_after_history(self)
 
     def _after_undo_redo_jump(self, prev_target: int) -> str:
-        return undo_replace_kernel._after_undo_redo_jump(self, prev_target)
+        return undo_kernel._after_undo_redo_jump(self, prev_target)
 
     def on_undo(self) -> None:
-        return undo_replace_kernel.on_undo(self)
+        return undo_kernel.on_undo(self)
 
     def on_redo(self) -> None:
-        return undo_replace_kernel.on_redo(self)
+        return undo_kernel.on_redo(self)
 
     @staticmethod
     def _restore_bundle_atomic(src_bak_path: Union[str, Path], dst_path: Path) -> None:
         return persistence_kernel._restore_bundle_atomic(src_bak_path, dst_path)
 
     def _ensure_delta_target_active(self, target_file: Optional[Path]) -> bool:
-        return undo_replace_kernel._ensure_delta_target_active(self, target_file)
+        return undo_kernel._ensure_delta_target_active(self, target_file)
 
     def _sync_open_bundle_after_disk_restore(
         self, open_k: Path, fp: Path, active_k: Optional[Path]
@@ -2691,7 +2695,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return persistence_kernel._sync_open_text_after_disk_restore(self, open_k, fp, text_to_set, active_k)
 
     def _apply_delta(self, delta: Any, reverse: bool = False, refresh_ui: bool = True) -> bool:
-        return undo_replace_kernel._apply_delta(self, delta, reverse, refresh_ui)
+        return undo_kernel._apply_delta(self, delta, reverse, refresh_ui)
 
     # -------------------------------------------------------------------------
     # Left Dock Tabs & Opened Files Cache Actions (#3B)
@@ -2782,7 +2786,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return mtl_host_kernel.on_open_mtl_settings(self)
 
     def on_open_ai_prompt_settings(self) -> None:
-        return glossary_xuat_kernel.on_open_ai_prompt_settings(self)
+        return glossary_host_kernel.on_open_ai_prompt_settings(self)
 
     # -------------------------------------------------------------------------
     # Docked Right-Side MTL Drawer — Dialogue Multi-Engine Stack (FEAT-12)
@@ -2820,68 +2824,68 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     # Canonical Glossary v4 Host Integration (Default-OFF)
     # -------------------------------------------------------------------------
     def _new_doc_lifetime_id(self) -> str:
-        return glossary_xuat_kernel._new_doc_lifetime_id(self)
+        return glossary_host_kernel._new_doc_lifetime_id(self)
 
     def _get_glossary_config(self) -> GlossaryConfig:
-        return glossary_xuat_kernel._get_glossary_config(self)
+        return glossary_host_kernel._get_glossary_config(self)
 
     def _is_glossary_armed(self) -> bool:
-        return glossary_xuat_kernel._is_glossary_armed(self)
+        return glossary_host_kernel._is_glossary_armed(self)
 
     def _get_glossary_store(self) -> Optional[GlossarySessionStore]:
-        return glossary_xuat_kernel._get_glossary_store(self)
+        return glossary_host_kernel._get_glossary_store(self)
 
     def _invalidate_glossary_lifetime(self, lifetime_id: Optional[str]) -> None:
-        return glossary_xuat_kernel._invalidate_glossary_lifetime(self, lifetime_id)
+        return glossary_host_kernel._invalidate_glossary_lifetime(self, lifetime_id)
 
     def _invalidate_doc_glossary_by_path(self, file_path: Optional[Union[str, Path]], *, reassign_active: bool = False) -> None:
-        return glossary_xuat_kernel._invalidate_doc_glossary_by_path(self, file_path, reassign_active=reassign_active)
+        return glossary_host_kernel._invalidate_doc_glossary_by_path(self, file_path, reassign_active=reassign_active)
 
     def _has_active_glossary_session(self) -> bool:
-        return glossary_xuat_kernel._has_active_glossary_session(self)
+        return glossary_host_kernel._has_active_glossary_session(self)
 
     def _refresh_glossary_ui_surfaces(self) -> None:
-        return glossary_xuat_kernel._refresh_glossary_ui_surfaces(self)
+        return glossary_host_kernel._refresh_glossary_ui_surfaces(self)
 
     def _commit_glossary_config(self, candidate: GlossaryConfig, *, parent: Optional[tk.Widget] = None) -> bool:
-        return glossary_xuat_kernel._commit_glossary_config(self, candidate, parent=parent)
+        return glossary_host_kernel._commit_glossary_config(self, candidate, parent=parent)
 
     def _on_toggle_glossary_from_panel(self, desired_enabled: bool) -> bool:
-        return glossary_xuat_kernel._on_toggle_glossary_from_panel(self, desired_enabled)
+        return glossary_host_kernel._on_toggle_glossary_from_panel(self, desired_enabled)
 
     def _guard_save_plain_text_xu003(self, content: str, file_path: Path) -> bool:
-        return glossary_xuat_kernel._guard_save_plain_text_xu003(self, content, file_path)
+        return glossary_host_kernel._guard_save_plain_text_xu003(self, content, file_path)
 
     def _guard_save_story_xu003(self, doc: Any, file_path: Path, *, serialized_v2_text: Optional[str] = None) -> bool:
-        return glossary_xuat_kernel._guard_save_story_xu003(self, doc, file_path, serialized_v2_text=serialized_v2_text)
+        return glossary_host_kernel._guard_save_story_xu003(self, doc, file_path, serialized_v2_text=serialized_v2_text)
 
     def _build_live_glossary_snapshots(self, doc: Any) -> Dict[int, LiveTargetSnapshot]:
-        return glossary_xuat_kernel._build_live_glossary_snapshots(self, doc)
+        return glossary_host_kernel._build_live_glossary_snapshots(self, doc)
 
     def on_copy_ordinary_script(self) -> None:
-        return glossary_xuat_kernel.on_copy_ordinary_script(self)
+        return glossary_host_kernel.on_copy_ordinary_script(self)
 
     def on_copy_ai_prompt(self) -> None:
-        return glossary_xuat_kernel.on_copy_ai_prompt(self)
+        return glossary_host_kernel.on_copy_ai_prompt(self)
 
     def on_paste_ordinary_script(self, confirm: bool = True) -> None:
-        return glossary_xuat_kernel.on_paste_ordinary_script(self, confirm)
+        return glossary_host_kernel.on_paste_ordinary_script(self, confirm)
 
     def on_paste_glossary_response(self, script_text: Optional[str] = None, *,
             source_label: str = "Glossary Clipboard", confirm: bool = True, auto_word_wrap: bool = False) -> bool:
-        return glossary_xuat_kernel.on_paste_glossary_response(self, script_text,
+        return glossary_host_kernel.on_paste_glossary_response(self, script_text,
             source_label=source_label, confirm=confirm, auto_word_wrap=auto_word_wrap)
 
     def _apply_glossary_candidates_atomically(self, vres: Any, gen: Any) -> bool:
-        return glossary_xuat_kernel._apply_glossary_candidates_atomically(self, vres, gen)
+        return glossary_host_kernel._apply_glossary_candidates_atomically(self, vres, gen)
 
     def _show_paste_preview_and_apply(self, script_text: str = "", source_label: str = "Script Paste", confirm: bool = True,
             auto_word_wrap: bool = False, _force_ordinary: bool = False, *, parsed_result: Optional[ParseResult] = None, start_box_index: Optional[int] = None) -> bool:
-        return glossary_xuat_kernel._show_paste_preview_and_apply(self, script_text, source_label, confirm,
+        return glossary_host_kernel._show_paste_preview_and_apply(self, script_text, source_label, confirm,
             auto_word_wrap, _force_ordinary, parsed_result=parsed_result, start_box_index=start_box_index)
 
     def on_paste_cross_box(self, confirm: bool = True) -> None:
-        return glossary_xuat_kernel.on_paste_cross_box(self, confirm)
+        return glossary_host_kernel.on_paste_cross_box(self, confirm)
 
     def on_import_script(self, file_path: Optional[Union[str, Path]] = None, confirm: bool = True) -> None:
         return document_io_kernel.on_import_script(self, file_path, confirm)
@@ -2898,47 +2902,47 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return document_io_kernel.on_import_from_unity3d(self, file_path, confirm)
 
     def _xuat_candidates(self):
-        return glossary_xuat_kernel._xuat_candidates(self)
+        return xuat_host_kernel._xuat_candidates(self)
 
     def _get_xuat_index_roots(self) -> List[Path]:
-        return glossary_xuat_kernel._get_xuat_index_roots(self)
+        return xuat_host_kernel._get_xuat_index_roots(self)
 
     def _cache_sources(self, include_disabled=False) -> CacheSources:
-        return glossary_xuat_kernel._cache_sources(self, include_disabled)
+        return xuat_host_kernel._cache_sources(self, include_disabled)
 
     def _supersede_xuat_build(self):
-        return glossary_xuat_kernel._supersede_xuat_build(self)
+        return xuat_host_kernel._supersede_xuat_build(self)
 
     def _publish_xuat(self, snapshot, *, unavailable=CacheState.FAILED):
-        return glossary_xuat_kernel._publish_xuat(self, snapshot, unavailable=unavailable)
+        return xuat_host_kernel._publish_xuat(self, snapshot, unavailable=unavailable)
 
     def _refresh_xuat_index_async(self, on_ready: Optional[Callable[[Optional[XuatIndex], Optional[str]], None]] = None,
             show_progress: bool = True, on_superseded: Optional[Callable[[], None]] = None) -> int:
-        return glossary_xuat_kernel._refresh_xuat_index_async(self, on_ready, show_progress, on_superseded)
+        return xuat_host_kernel._refresh_xuat_index_async(self, on_ready, show_progress, on_superseded)
 
     def _poll_xuat_index_queue(self) -> None:
-        return glossary_xuat_kernel._poll_xuat_index_queue(self)
+        return xuat_host_kernel._poll_xuat_index_queue(self)
 
     def _get_or_build_xuat_index(self, force_rebuild: bool = False) -> XuatIndex:
-        return glossary_xuat_kernel._get_or_build_xuat_index(self, force_rebuild)
+        return xuat_host_kernel._get_or_build_xuat_index(self, force_rebuild)
 
     def on_import_from_xuat(self, xuat_index: Optional[XuatIndex] = None) -> Optional["ImportFromXUATDialog"]:
-        return glossary_xuat_kernel.on_import_from_xuat(self, xuat_index)
+        return xuat_host_kernel.on_import_from_xuat(self, xuat_index)
 
     def _get_xuat_archive_dir(self) -> Path:
-        return glossary_xuat_kernel._get_xuat_archive_dir(self)
+        return xuat_host_kernel._get_xuat_archive_dir(self)
 
     def _on_toggle_xuat_safety_backup(self) -> None:
-        return glossary_xuat_kernel._on_toggle_xuat_safety_backup(self)
+        return xuat_host_kernel._on_toggle_xuat_safety_backup(self)
 
     def _on_xuat_cleanup_settings_dialog(self) -> Optional["XuatCleanupSettingsDialog"]:
-        return glossary_xuat_kernel._on_xuat_cleanup_settings_dialog(self)
+        return xuat_host_kernel._on_xuat_cleanup_settings_dialog(self)
 
     def _close_existing_xuat_cleanup_dialog(self) -> bool:
-        return glossary_xuat_kernel._close_existing_xuat_cleanup_dialog(self)
+        return xuat_host_kernel._close_existing_xuat_cleanup_dialog(self)
 
     def on_clean_archive_xuat(self, xuat_index: Optional[XuatIndex] = None) -> Optional["XuatCleanupDialog"]:
-        return glossary_xuat_kernel.on_clean_archive_xuat(self, xuat_index)
+        return xuat_host_kernel.on_clean_archive_xuat(self, xuat_index)
 
     def on_export_script(self, file_path: Optional[Union[str, Path]] = None) -> Optional[Path]:
         return persistence_kernel.on_export_script(self, file_path)
@@ -2947,15 +2951,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     on_apply_translation_clipboard = on_paste_cross_box
 
     def _get_word_wrap_params(self) -> Tuple[Callable[[str], int], int]:
-        return undo_replace_kernel._get_word_wrap_params(self)
+        return word_wrap_kernel._get_word_wrap_params(self)
 
     def apply_auto_word_wrap(self, scope: str = "all", reflow_existing_breaks: bool = False, *,
             allow_tier2_tolerance: bool = False, auto_insert_boxes: bool = False) -> Dict[str, int]:
-        return undo_replace_kernel.apply_auto_word_wrap(self, scope, reflow_existing_breaks,
+        return word_wrap_kernel.apply_auto_word_wrap(self, scope, reflow_existing_breaks,
             allow_tier2_tolerance=allow_tier2_tolerance, auto_insert_boxes=auto_insert_boxes)
 
     def on_open_auto_word_wrap(self) -> Optional["AutoWordWrapDialog"]:
-        return undo_replace_kernel.on_open_auto_word_wrap(self)
+        return word_wrap_kernel.on_open_auto_word_wrap(self)
 
     def on_clear_dialogue_skeleton(self) -> None:
         return box_edit_kernel.on_clear_dialogue_skeleton(self)
