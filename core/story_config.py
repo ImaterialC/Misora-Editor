@@ -612,13 +612,18 @@ def _read_kyouka_inventory(state_dir):
         return {}
     if not path.is_file() or path.stat().st_size > story_kyouka.MAX_KYOUKA_STDOUT_BYTES:
         raise ValueError("Invalid Kyouka inventory file")
-    return story_kyouka._decode_strict_json(path.read_bytes())
+    data = story_kyouka._decode_strict_json(path.read_bytes())
+    if not isinstance(data, dict):
+        raise ValueError("Invalid Kyouka inventory payload")
+    return data
 
 
 def _load_kyouka_inventory(state_dir, cdn_root, family, *, data=None):
     """Treat the cache as local input. Never trust a stored path across CDN roots."""
     if data is None:
         data = _read_kyouka_inventory(state_dir)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid Kyouka inventory payload")
     if data.get("cdn_root") != str(cdn_root.resolve()):
         return None, {}, {}
     version = data.get("truth_version")

@@ -229,6 +229,8 @@ def read_record(root, run, resources):
 def _read_isolation_ledger(state_dir):
     path = checked(state_dir / "isolation.json")
     ledger = worker.read(path) if path.exists() else {}
+    if not isinstance(ledger, dict):
+        raise ValueError("Invalid isolation ledger")
     for key, case in ledger.items():
         family, _, sid = key.partition(":")
         if (family not in FAMILIES or not re.fullmatch(FAMILIES[family].pattern, sid)
