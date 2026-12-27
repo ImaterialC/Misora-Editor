@@ -1,0 +1,16 @@
+{
+  "python": "3.13.5 (main, Jul 15 2026, 20:25:40) [GCC 14.2.0]",
+  "executable": "/opt/pyvenv/bin/python",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "samples": [
+    "lipsyncothers_lipsync_gacha_1810.unity3d",
+    "lipsyncothers_lipsync_love_1810.unity3d",
+    "storydata_5012006.unity3d",
+    "storydata_movie_501200601.unity3d"
+  ],
+  "unitypy_spec": false,
+  "unitypy_version": null,
+  "loads": [],
+  "import_error": "ModuleNotFoundError: No module named 'UnityPy'",
+  "unitypy_load_executed": false
+}

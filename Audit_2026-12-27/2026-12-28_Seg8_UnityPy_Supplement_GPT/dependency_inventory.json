@@ -1,0 +1,18 @@
+{
+  "python": "3.13.5 (main, Jul 15 2026, 20:25:40) [GCC 14.2.0]",
+  "executable": "/opt/pyvenv/bin/python",
+  "os": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "modules": {
+    "UnityPy": null,
+    "brotli": "1.2.0",
+    "lz4": "4.4.5",
+    "pytest": "9.0.2",
+    "PIL": "12.3.0",
+    "requests": "2.32.5",
+    "yaml": "6.0.3",
+    "Crypto": null
+  },
+  "pip": "pip 25.1.1 from /opt/pyvenv/lib/python3.13/site-packages/pip (python 3.13)",
+  "pytest": "pytest 9.0.2",
+  "xvfb_run": "/usr/bin/xvfb-run"
+}

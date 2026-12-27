@@ -1,0 +1,174 @@
+{
+  "python_executable": "/opt/pyvenv/bin/python",
+  "python_version": "3.13.5 (main, Jul 15 2026, 20:25:40) [GCC 14.2.0]",
+  "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "unitypy_find_spec": "None",
+  "unitypy_import": "ModuleNotFoundError; install failed from DNS",
+  "xvfb_run": true,
+  "pinned_revision": "24380f09d8db820cfea581655af3e73e7e49800a",
+  "scoped_files": [
+    {
+      "path": "core/xuat_index.py",
+      "github_blob_sha": "835cd59069c278b652878b6f9672a1ecdd9fe5e7",
+      "local_git_blob_sha": "835cd59069c278b652878b6f9672a1ecdd9fe5e7",
+      "match": true
+    },
+    {
+      "path": "core/xunity_sync.py",
+      "github_blob_sha": "ac191d20fe811558930fd8430efa9ef974eab096",
+      "local_git_blob_sha": "ac191d20fe811558930fd8430efa9ef974eab096",
+      "match": true
+    },
+    {
+      "path": "core/xuat_cleanup.py",
+      "github_blob_sha": "1e57862d093df22d2e7feb570c8869d40678440b",
+      "local_git_blob_sha": "1e57862d093df22d2e7feb570c8869d40678440b",
+      "match": true
+    },
+    {
+      "path": "core/search_engine.py",
+      "github_blob_sha": "4b7ffa0434bd7e05cc10a58a81c0683c18c753ed",
+      "local_git_blob_sha": "4b7ffa0434bd7e05cc10a58a81c0683c18c753ed",
+      "match": true
+    },
+    {
+      "path": "core/mtl_engine.py",
+      "github_blob_sha": "73d147ee58439aaee66d4d2f57866b41969ae89f",
+      "local_git_blob_sha": "73d147ee58439aaee66d4d2f57866b41969ae89f",
+      "match": true
+    },
+    {
+      "path": "core/security.py",
+      "github_blob_sha": "726bda4bc845a462bf607b56c94822ba40991b45",
+      "local_git_blob_sha": "726bda4bc845a462bf607b56c94822ba40991b45",
+      "match": true
+    },
+    {
+      "path": "core/ai_prompt_presets.py",
+      "github_blob_sha": "e7c0e683e933ad60166cbfc9e877fceb0b027a32",
+      "local_git_blob_sha": "e7c0e683e933ad60166cbfc9e877fceb0b027a32",
+      "match": true
+    },
+    {
+      "path": "core/mtl_plugins/__init__.py",
+      "github_blob_sha": "9af66a0ae9190aedad1c363d5dbab1892357aa20",
+      "local_git_blob_sha": "9af66a0ae9190aedad1c363d5dbab1892357aa20",
+      "match": true
+    },
+    {
+      "path": "core/mtl_plugins/atlas_plugin.py",
+      "github_blob_sha": "b52e9d552aae49e664c92b15385b32b4f2997676",
+      "local_git_blob_sha": "b52e9d552aae49e664c92b15385b32b4f2997676",
+      "match": true
+    },
+    {
+      "path": "core/mtl_plugins/atlas_supervisor.py",
+      "github_blob_sha": "a58480ed90a06f32f9f3971fa9c129f15e934177",
+      "local_git_blob_sha": "a58480ed90a06f32f9f3971fa9c129f15e934177",
+      "match": true
+    },
+    {
+      "path": "core/mtl_plugins/atlas_worker.py",
+      "github_blob_sha": "d3c3908a7b92ec880029f6a20e73212ad11041ae",
+      "local_git_blob_sha": "d3c3908a7b92ec880029f6a20e73212ad11041ae",
+      "match": true
+    },
+    {
+      "path": "core/mtl_plugins/custom_http_plugin.py",
+      "github_blob_sha": "629f1af53cc99062813d395d69b1f41d17926746",
+      "local_git_blob_sha": "629f1af53cc99062813d395d69b1f41d17926746",
+      "match": true
+    },
+    {
+      "path": "core/mtl_plugins/http_transport.py",
+      "github_blob_sha": "e0d83b79043a72d0d420d4a1fcd67e15ca23d20f",
+      "local_git_blob_sha": "e0d83b79043a72d0d420d4a1fcd67e15ca23d20f",
+      "match": true
+    },
+    {
+      "path": "core/mtl_plugins/sugoi_plugin.py",
+      "github_blob_sha": "b87a3459658c6bf17fe34e89db3f5138dd2713db",
+      "local_git_blob_sha": "b87a3459658c6bf17fe34e89db3f5138dd2713db",
+      "match": true
+    },
+    {
+      "path": "core/mecab/__init__.py",
+      "github_blob_sha": "54973b90f010ba893a32fbd73681fcce9a18ac37",
+      "local_git_blob_sha": "54973b90f010ba893a32fbd73681fcce9a18ac37",
+      "match": true
+    },
+    {
+      "path": "core/mecab/config.py",
+      "github_blob_sha": "00b87df78d1f1d3d27da1acf6658dca9cff83fb9",
+      "local_git_blob_sha": "00b87df78d1f1d3d27da1acf6658dca9cff83fb9",
+      "match": true
+    },
+    {
+      "path": "core/mecab/formatter.py",
+      "github_blob_sha": "8792efd5f80f1eb221fbe58ce6c3c83bb76d0147",
+      "local_git_blob_sha": "8792efd5f80f1eb221fbe58ce6c3c83bb76d0147",
+      "match": true
+    },
+    {
+      "path": "core/mecab/python_backend.py",
+      "github_blob_sha": "9a31d4515c0052447902762aab952c14a9e2e02c",
+      "local_git_blob_sha": "9a31d4515c0052447902762aab952c14a9e2e02c",
+      "match": true
+    },
+    {
+      "path": "core/mecab/runtime.py",
+      "github_blob_sha": "f63b1e26b3956a700f3da741767ac8889e2b963f",
+      "local_git_blob_sha": "f63b1e26b3956a700f3da741767ac8889e2b963f",
+      "match": true
+    },
+    {
+      "path": "core/mecab/supervisor.py",
+      "github_blob_sha": "1d269f5b5bd102b4f891bf8ab85ded204a0b5200",
+      "local_git_blob_sha": "1d269f5b5bd102b4f891bf8ab85ded204a0b5200",
+      "match": true
+    },
+    {
+      "path": "core/glossary_v4/desktop.py",
+      "github_blob_sha": "cfd2dcedf1f6510c07ad037a7a3afd1d6cc991d2",
+      "local_git_blob_sha": "cfd2dcedf1f6510c07ad037a7a3afd1d6cc991d2",
+      "match": true
+    },
+    {
+      "path": "core/glossary_v4/desktop_story.py",
+      "github_blob_sha": "9e3cf5f9e270e2caa8a209550c5c359227866aac",
+      "local_git_blob_sha": "9e3cf5f9e270e2caa8a209550c5c359227866aac",
+      "match": true
+    }
+  ],
+  "all_scoped_match": true,
+  "bundles": [
+    {
+      "filename": "lipsyncothers_lipsync_gacha_1810.unity3d",
+      "bytes": 2349,
+      "sha256": "a76516344c7676010c40867573d2a7463d1574b2bfe03f3de0114fa9f655fbeb",
+      "header_hex": "556e69747946530000000008352e782e7800302e302e3000000000000000092d",
+      "unitypy_load": "NOT RUN (UnityPy unavailable)"
+    },
+    {
+      "filename": "lipsyncothers_lipsync_love_1810.unity3d",
+      "bytes": 3899,
+      "sha256": "0a81bcd868f60984217622cf5b0aea6b32f868902baae9989acab08b2abae2d6",
+      "header_hex": "556e69747946530000000008352e782e7800302e302e30000000000000000f3b",
+      "unitypy_load": "NOT RUN (UnityPy unavailable)"
+    },
+    {
+      "filename": "storydata_5012006.unity3d",
+      "bytes": 13748,
+      "sha256": "27eafd085ac460a6fbc40e43890699c82b1f38456a1e50028c63a39c8f544a82",
+      "header_hex": "556e69747946530000000008352e782e7800302e302e300000000000000035b4",
+      "unitypy_load": "NOT RUN (UnityPy unavailable)"
+    },
+    {
+      "filename": "storydata_movie_501200601.unity3d",
+      "bytes": 2403,
+      "sha256": "846fd17127e2e558926f2f59831812e9a956eb59e43c4781ff239f93bd17916b",
+      "header_hex": "556e69747946530000000008352e782e7800302e302e30000000000000000963",
+      "unitypy_load": "NOT RUN (UnityPy unavailable)"
+    }
+  ]
+}

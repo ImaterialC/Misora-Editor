@@ -1,0 +1,174 @@
+{
+  "xuat": {
+    "health": "partial (corrupt file skipped)",
+    "complete": true,
+    "entry_count": 4,
+    "files_indexed": [
+      "mixed.txt",
+      "utf16.txt",
+      "utf8bom.txt"
+    ],
+    "decode_skipped": [
+      "bad.txt"
+    ],
+    "blocking_skipped": [],
+    "excluded": [
+      "fake_archive.txt"
+    ],
+    "mixed_values": [
+      "one",
+      "two"
+    ],
+    "bom8_values": [
+      "value"
+    ],
+    "bom16_values": [
+      "value16"
+    ]
+  },
+  "scan_symlink": {
+    "indexed": false,
+    "excluded_paths": [
+      "fake_archive.txt",
+      "symlink.txt"
+    ],
+    "health": "partial (corrupt file skipped)"
+  },
+  "post_index_symlink_read": {
+    "rejected": true,
+    "error": "_UnsafePath: Links and junctions are excluded"
+  },
+  "escape_parity": [
+    {
+      "input": "line\nnext",
+      "escaped": "line\\nnext",
+      "roundtrip": true
+    },
+    {
+      "input": "\\\\n",
+      "escaped": "\\\\n",
+      "roundtrip": true
+    },
+    {
+      "input": "\\n",
+      "escaped": "\\\\n",
+      "roundtrip": false
+    },
+    {
+      "input": "a\n\\\\nb",
+      "escaped": "a\\n\\\\nb",
+      "roundtrip": true
+    },
+    {
+      "input": "abc\\\\\\\\nxyz",
+      "escaped": "abc\\\\\\\\nxyz",
+      "roundtrip": true
+    },
+    {
+      "input": "ends\\",
+      "escaped": "ends\\",
+      "roundtrip": true
+    }
+  ],
+  "tagmask": [
+    {
+      "source": "hello [b]world[/b]",
+      "masked": "hello __M_0__world__M_1__",
+      "map": {
+        "0": "[b]",
+        "1": "[/b]"
+      },
+      "roundtrip": true
+    },
+    {
+      "source": "literal __M_0__ then [b]x[/b]",
+      "masked": "literal __M_0__ then __M_1__x__M_2__",
+      "map": {
+        "1": "[b]",
+        "2": "[/b]"
+      },
+      "roundtrip": true
+    },
+    {
+      "source": "literal __ M _ 0 __ [b]x[/b]",
+      "masked": "literal __ M _ 0 __ __M_0__x__M_1__",
+      "map": {
+        "0": "[b]",
+        "1": "[/b]"
+      },
+      "roundtrip": true
+    }
+  ],
+  "tagmask_restoration": {
+    "markers": {
+      "0": "[b]",
+      "1": "[/b]",
+      "2": "[i]",
+      "3": "[/i]"
+    },
+    "missing": "nothing",
+    "duplicated": "[b] [b]",
+    "reordered": "[/b] [b]"
+  },
+  "offline_url_validation": {
+    "https://example.com/v1": "ValueError: Offline HTTP endpoints require a numeric loopback IP literal (e.g. 127.0.0.1 or [::1]); DNS hostnames including 'localhost' are rejected.",
+    "http://127.0.0.1:8080/v1": "ACCEPT",
+    "http://8.8.8.8/v1": "ValueError: Offline HTTP endpoint '8.8.8.8' is not a loopback IP literal (127.0.0.0/8 or [::1]).",
+    "http://127.1/": "ValueError: Offline HTTP endpoints require a numeric loopback IP literal (e.g. 127.0.0.1 or [::1]); DNS hostnames including 'localhost' are rejected.",
+    "http://2130706433/": "ValueError: Offline HTTP endpoints require a numeric loopback IP literal (e.g. 127.0.0.1 or [::1]); DNS hostnames including 'localhost' are rejected.",
+    "http://0177.0.0.1/": "ValueError: Offline HTTP endpoints require a numeric loopback IP literal (e.g. 127.0.0.1 or [::1]); DNS hostnames including 'localhost' are rejected.",
+    "http://[::1]:8080/": "ACCEPT",
+    "http://[::ffff:127.0.0.1]/": "ACCEPT",
+    "http://user:pass@example.com/": "ValueError: Offline HTTP URL must not contain userinfo credentials.",
+    " http://127.0.0.1/": "ValueError: Offline HTTP URL must not contain leading or trailing whitespace.",
+    "http://127.0.0.1\\evil/": "ValueError: Offline HTTP URL must not contain backslashes.",
+    "http://127.0.0.1:bad/": "ValueError: Offline HTTP URL contains an invalid port.",
+    "http://127.0.0.1:99999/": "ValueError: Offline HTTP URL contains an invalid port.",
+    "http://127.0.0.1/\n": "ValueError: Offline HTTP URL must not contain leading or trailing whitespace."
+  },
+  "llm_url_validation": {
+    "https://example.com/v1": "ACCEPT",
+    "http://127.0.0.1:8080/v1": "ACCEPT",
+    "http://8.8.8.8/v1": "ValueError: Refusing to send LLM API key over insecure plaintext HTTP to a non-loopback host. Use https:// or a local loopback endpoint.",
+    "http://127.1/": "ValueError: Refusing to send LLM API key over insecure plaintext HTTP to a non-loopback host. Use https:// or a local loopback endpoint.",
+    "http://2130706433/": "ValueError: Refusing to send LLM API key over insecure plaintext HTTP to a non-loopback host. Use https:// or a local loopback endpoint.",
+    "http://0177.0.0.1/": "ValueError: Refusing to send LLM API key over insecure plaintext HTTP to a non-loopback host. Use https:// or a local loopback endpoint.",
+    "http://[::1]:8080/": "ACCEPT",
+    "http://[::ffff:127.0.0.1]/": "ACCEPT",
+    "http://user:pass@example.com/": "ValueError: Refusing to send LLM API key over insecure plaintext HTTP to a non-loopback host. Use https:// or a local loopback endpoint.",
+    " http://127.0.0.1/": "ACCEPT",
+    "http://127.0.0.1\\evil/": "ValueError: Refusing to send LLM API key over insecure plaintext HTTP to a non-loopback host. Use https:// or a local loopback endpoint.",
+    "http://127.0.0.1:bad/": "ValueError: Invalid LLM endpoint URL; expected an http:// or https:// URL with a hostname.",
+    "http://127.0.0.1:99999/": "ValueError: Invalid LLM endpoint URL; expected an http:// or https:// URL with a hostname.",
+    "http://127.0.0.1/\n": "ACCEPT"
+  },
+  "redirect": {
+    "http://a.example/api2": "URLError: <urlopen error Refusing insecure redirect downgrade from https:// to http://>",
+    "https://b.example/api2": {
+      "X-test": "ok"
+    },
+    "https://a.example:443/next": {
+      "Authorization": "Bearer secret",
+      "Cookie": "a=b",
+      "X-test": "ok"
+    },
+    "https://a.example:444/next": {
+      "X-test": "ok"
+    }
+  },
+  "secrets": {
+    "platform": "linux",
+    "protect_secret": "hello secret",
+    "unprotect_dpapi_prefix": "dpapi:ZmFrZQ==",
+    "to_dict_secure": {
+      "deepl_api_key": "deep-secret-12345",
+      "llm_api_key": "llm-secret-67890",
+      "custom_offline_http_token": ""
+    },
+    "restored": {
+      "deepl_api_key": "deep-secret-12345",
+      "llm_api_key": "llm-secret-67890",
+      "custom_offline_http_token": ""
+    }
+  }
+}

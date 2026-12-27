@@ -1,0 +1,24 @@
+{
+  "box_count": 2,
+  "result_count": 2,
+  "results": [
+    {
+      "box_index": 0,
+      "line_number": 1,
+      "full_text": "DUPLICATE",
+      "source_span": [
+        0,
+        9
+      ]
+    },
+    {
+      "box_index": 1,
+      "line_number": 2,
+      "full_text": "DUPLICATE",
+      "source_span": [
+        0,
+        9
+      ]
+    }
+  ]
+}

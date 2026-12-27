@@ -1,0 +1,65 @@
+{
+  "digest": "fb576e748c908886b454631bc9d5d211daeac92b2b50da2e1043d7ef1a5463f9",
+  "manifest_schema": 4,
+  "domain_counts": {
+    "characters": 194,
+    "nicknames": 100,
+    "guilds": 26,
+    "locations": 4,
+    "terms": 56,
+    "variants": 62
+  },
+  "unit_references": 135,
+  "honorific_slots": 10,
+  "symlink_directory": "ValueError: Choose a local v4 folder without links or junctions.",
+  "xu003": {
+    "[[G_F_1001]]": {
+      "accepted": false,
+      "error": "ValueError: XU003 in source box #1. Resolve placeholders before export."
+    },
+    "ok": {
+      "accepted": true,
+      "masked_contains": true
+    }
+  },
+  "session_valid": {
+    "ok": true,
+    "candidates": 1
+  },
+  "session_wrong_nonce": {
+    "ok": false,
+    "errors": [
+      "Missing or stale GLOSS-SESSION line. Use the latest export for this document."
+    ]
+  },
+  "session_clear_all": {
+    "generation_after_clear": null,
+    "epoch": 1
+  },
+  "session_consumed": {
+    "generation_after_consume": null
+  },
+  "session_stale_generation_direct_api": {
+    "ok": true,
+    "errors": [],
+    "note": "helper takes Generation directly; desktop host separately gates on current store identity"
+  },
+  "duplicate_target": {
+    "ok": false,
+    "errors": [
+      "Duplicate sparse index: #1"
+    ]
+  },
+  "missing_target": {
+    "ok": false,
+    "errors": [
+      "Box #2 was not exported or its header changed."
+    ]
+  },
+  "stale_doc": {
+    "ok": false,
+    "errors": [
+      "Box #1 changed, moved or became ineligible. Export again."
+    ]
+  }
+}

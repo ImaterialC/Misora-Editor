@@ -1,0 +1,33 @@
+{
+  "parent_symlink_toc": {
+    "modified": [
+      "/tmp/seg8-cleanup-toc-dy3hl2kg/root/Translation/en/Text/a.txt"
+    ],
+    "errors": [],
+    "outside_after": "keep=stay\n",
+    "original_renamed_after": "target=inside\nkeep=stay\n",
+    "root_is_symlink": true
+  },
+  "batch_rollback": {
+    "modified": [
+      "a.txt"
+    ],
+    "rolled_back": [
+      "b.txt"
+    ],
+    "untouched": [
+      "c.txt"
+    ],
+    "errors": [
+      [
+        "b.txt",
+        "[Errno 2] No such file or directory: '/tmp/seg8-cleanup-rollback-12yz2rkv/b.txt.1961_1798399223303209042.tmp' -> '/tmp/seg8-cleanup-rollback-12yz2rkv/b.txt'"
+      ]
+    ],
+    "contents": {
+      "a.txt": "keep=yes\n",
+      "b.txt": "remove=me\nkeep=yes\n",
+      "c.txt": "remove=me\nkeep=yes\n"
+    }
+  }
+}

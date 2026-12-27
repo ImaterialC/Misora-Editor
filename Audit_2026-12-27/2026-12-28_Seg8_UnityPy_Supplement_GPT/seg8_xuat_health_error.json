@@ -1,0 +1,17 @@
+{
+  "health": "read or traversal error",
+  "complete": false,
+  "entry_count": 1,
+  "indexed_files": [
+    "good.txt"
+  ],
+  "blocking_skipped": [
+    [
+      "blocked",
+      "injected traversal denied"
+    ]
+  ],
+  "valid_sibling_values": [
+    "v"
+  ]
+}
