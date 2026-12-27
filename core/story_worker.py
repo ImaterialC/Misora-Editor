@@ -7,6 +7,7 @@ import stat
 import sys
 import tempfile
 from collections import Counter
+from itertools import chain
 from pathlib import Path
 
 LIMIT = 8 * 1024 * 1024
@@ -54,32 +55,72 @@ def read(path):
     return decode(_read_bytes(path))
 
 
-def parse_block_reply(text: str) -> dict:
+def _block_rows(text):
     text = text.removeprefix("\ufeff").replace("\r\n", "\n")
     if "\r" in text or "\0" in text:
         raise ValueError("bare CR or NUL in block reply")
     rows = iter(text.split("\n"))
     header = next((row for row in rows if row.strip()), "")
+    return header, rows
+
+
+def parse_block_reply(text: str) -> dict:
+    header, rows = _block_rows(text)
     match = re.fullmatch(r"@batch ([0-9a-f]{8})[ \t]*", header)
     if not match:
         raise ValueError("expected @batch <8-hex>")
-    reply = {"batch": match[1], "t": {}, "hold": {}}
+    lines, holds = _parse_slots(rows)
+    return {"batch": match[1], "t": lines, "hold": holds}
+
+
+def _parse_slots(rows, *, unescape_body=False):
+    lines, holds = {}, {}
     for row in rows:
         if row.rstrip(" \t") == "@end":
             if any(rest.strip() for rest in rows):
                 raise ValueError("unexpected content after @end")
-            return reply
+            return lines, holds
         marker = re.fullmatch(r"@(hold )?([1-9][0-9]*)[ \t]*", row)
         if not marker:
             raise ValueError("expected @<id>, @hold <id> or @end")
         key = marker[2]
-        if key in reply["t"] or key in reply["hold"]:
+        if key in lines or key in holds:
             raise ValueError(f"duplicate slot {key}")
         body = next(rows, "")
         if not body.strip() or (body.startswith("@") and not body.startswith("@@")):
             raise ValueError(f"#{key}: expected one non-empty line, escape leading @ with @@")
-        reply["hold" if marker[1] else "t"][key] = body.removeprefix("@")
+        value = body.replace("@@", "@") if unescape_body else body.removeprefix("@")
+        (holds if marker[1] else lines)[key] = value
     raise ValueError("missing @end")
+
+
+def _check_hold(key, reason):
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 240 or not reason.isprintable():
+        raise ValueError(f"{key}: supply a short hold reason")
+
+
+def parse_direct_block_reply(text: str) -> dict:
+    """Parse an entire episode without the local worker's batch token."""
+    header, rows = _block_rows(text)
+    if header.startswith("@batch"):
+        raise ValueError("expected direct @v4 episode reply, not @batch")
+    if header.rstrip(" \t") != "@v4":
+        rows = chain((header,), rows)
+    lines, holds = _parse_slots(rows, unescape_body=True)
+    reply = {"version": 4, "lines": lines}
+    if holds:
+        for key, reason in holds.items():
+            _check_hold(key, reason)
+        reply["hold"] = holds
+    return reply
+
+
+def decode_episode_reply(data: bytes) -> dict:
+    if len(data) > LIMIT:
+        raise ValueError("reply exceeds 8 MiB")
+    if data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
+        return decode(data)
+    return parse_direct_block_reply(data.decode("utf-8"))
 
 
 def decode_reply(data: bytes) -> dict:
@@ -491,8 +532,7 @@ def _translate(packet, keys, payload, prior):
     if overlap or mismatch:
         raise ValueError("missing, repeated or extra slots: " + ", ".join(sorted(overlap | mismatch)))
     for key, reason in holds.items():
-        if not isinstance(reason, str) or not reason.strip() or len(reason) > 240 or not reason.isprintable():
-            raise ValueError(f"{key}: supply a short hold reason")
+        _check_hold(key, reason)
     valid, isolated = {}, {}
 
     def isolate(key, reason):

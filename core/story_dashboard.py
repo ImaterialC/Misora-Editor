@@ -1,6 +1,7 @@
 """Offline Story dashboard. No GUI toolkit, remote scripts or live server."""
 import json
 import os
+import secrets
 import subprocess
 import webbrowser
 
@@ -31,14 +32,15 @@ def open_dashboard(path, enabled=True):
 
 def render(snapshot):
     data = json.dumps(snapshot, ensure_ascii=True, allow_nan=False)
-    return _PAGE.replace("@SNAPSHOT@", data.replace("<", r"\u003c").replace(">", r"\u003e"))
+    page = _PAGE.replace("@NONCE@", secrets.token_urlsafe(18))
+    return page.replace("@SNAPSHOT@", data.replace("<", r"\u003c").replace(">", r"\u003e"))
 
 
 _PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'nonce-@NONCE@'; script-src 'nonce-@NONCE@'">
 <title>Misora Story | Translation</title>
-<style>
+<style nonce="@NONCE@">
 *{box-sizing:border-box}
 body{background:#f2f5fb;color:#172644;margin:0;font:15px/1.5 system-ui,sans-serif}
 main{width:min(1180px,94%);margin:4vh auto}
@@ -61,6 +63,8 @@ background:#ffffff21;margin:3px 5px 3px 0;white-space:nowrap}
 button,input{border:1px solid #dce3f1;border-radius:9px;padding:9px 12px;font:inherit;color:#253361}
 button{font-weight:600;cursor:pointer;background:#f1f4fc;font-size:14px}
 button.primary,button[aria-pressed=true]{color:white;background:#414dca;border-color:#414dca}
+button.sent[aria-pressed=true]{color:#0b5946;background:#dff7ed;border-color:#69b69f}
+button.sent{border-radius:18px;font-size:13px;padding:5px 10px}
 button:hover{border-color:#273273}button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #07806d}
 .controls,.heading{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:12px 0}
 .heading{justify-content:space-between;margin-top:0}input{width:min(100%,335px)}
@@ -77,14 +81,16 @@ th,footer,output,code{color:#465879}output{display:block;font-size:14px}details{
 <aside id="retry" hidden>Isolated episodes need review. Run <code>story.bat retry-isolated</code>
 or choose Option 6 in story.bat to retry them.</aside>
 <section id="handoff"><div id="actions"></div></section>
-<section id="dispatch" hidden><div class="heading"><h2 id="batchCount"></h2></div><div id="batches"></div></section>
+<section id="dispatch" hidden><div class="heading"><h2 id="batchCount"></h2>
+<div id="batchFilters" class="controls" role="group" aria-label="Filter batches"></div></div>
+<div id="batches"></div></section>
 <section><div class="heading"><h2>Episodes</h2>
 <input id="search" type="search" aria-label="Search episodes" placeholder="Search ID, title, batch, status or reason"></div>
 <div id="filters" class="controls" role="group" aria-label="Filter by status"></div>
 <output id="matches"></output><div class="scroll"><table><thead><tr id="columns"></tr></thead>
 <tbody id="rows"></tbody></table></div></section><footer id="hint"></footer></main>
 <script id="snapshot" type="application/json">@SNAPSHOT@</script>
-<script>
+<script nonce="@NONCE@">
 const byId=id=>document.getElementById(id), data=JSON.parse(byId("snapshot").textContent);
 const episodes=data.episodes||[], batches=data.batches||[];
 const statuses=["Installed","Ready","Pending","Isolated","Held"];
@@ -94,14 +100,38 @@ function add(parent,tag,text=""){
   parent.appendChild(node);
   return node;
 }
-function actions(parent,items,prompt,path){
-  const controls=add(parent,"div"), feedback=add(parent,"output");
-  controls.className="controls";
-  for(const [label,text] of items){
-    if(!text)continue;
-    const button=add(controls,"button",label);
-    if(button===controls.firstChild)button.className="primary";
+const sentKey="misora_sent_"+data.run;
+let sent=new Set();
+try{
+  const stored=JSON.parse(localStorage.getItem(sentKey));
+  if(Array.isArray(stored))sent=new Set(stored);
+}catch{}
+function dispatchToggle(parent,id){
+  const toggle=add(parent,"button");
+  toggle.className="sent";
+  function refresh(){
+    toggle.textContent=sent.has(id)?"✓ Dispatched":"Mark dispatched";
+    toggle.setAttribute("aria-pressed",String(sent.has(id)));
+    toggle.setAttribute("aria-label","Dispatched "+id);
+  }
+  function mark(value){
+    if(value)sent.add(id);else sent.delete(id);
+    refresh();
+    try{localStorage.setItem(sentKey,JSON.stringify([...sent]));}catch{}
+  }
+  toggle.onclick=()=>mark(!sent.has(id));
+  refresh();
+  return ()=>mark(true);
+}
+function actions(parent,prompts,paths,mark){
+  const controls=add(parent,"div"), secondary=add(parent,"div"), feedback=add(parent,"output");
+  controls.className=secondary.className="controls";
+  function copyButton(group,label,text){
+    if(!text)return;
+    const button=add(group,"button",label);
+    if(group===controls)button.className="primary";
     button.onclick=async()=>{
+      if(group===controls && mark)mark();
       feedback.replaceChildren();
       try{await navigator.clipboard.writeText(text);feedback.textContent="Copied";}
       catch{
@@ -112,11 +142,16 @@ function actions(parent,items,prompt,path){
       }
     };
   }
-  if(path)add(parent,"code",path);
-  if(prompt){
+  const available=prompts.filter(([,text])=>text);
+  for(const [label,text] of available)copyButton(controls,label,text);
+  for(const [label,text] of paths)copyButton(secondary,label,text);
+  if(available.length){
     const details=add(parent,"details");
-    add(details,"summary","View prompt");
-    add(details,"pre",prompt);
+    add(details,"summary","View prompts");
+    for(const [label,text] of available){
+      add(details,"h3",label.replace("Copy ",""));
+      add(details,"pre",text);
+    }
   }
 }
 const counts=Object.fromEntries(statuses.map(s=>[s,0])), perBatch=new Map();
@@ -145,19 +180,38 @@ if(batches.length){
   byId("dispatch").hidden=false;
   byId("handoff").hidden=true;
   byId("batchCount").textContent="Batches ("+batches.length+")";
-  for(const b of batches){
-    const card=add(byId("batches"),"article");
-    add(card,"h3",b.id+" · "+b.count+(b.count===1?" episode":" episodes"));
+  const cards=batches.map(b=>{
+    const card=add(byId("batches"),"article"), heading=add(card,"div");
+    heading.className="heading";
+    add(heading,"h3",b.id+" · "+b.count+(b.count===1?" episode":" episodes"));
+    const mark=dispatchToggle(heading,b.id);
     if(b.first_id)add(card,"div",b.first_id+(b.last_id && b.last_id!==b.first_id?" – "+b.last_id:""));
-    const totals=perBatch.get(b.id)||b.counts||{}, pills=add(card,"div");
+    const totals=b.counts||perBatch.get(b.id)||{}, pills=add(card,"div");
+    if(b.est_tokens)add(pills,"span","~"+Math.ceil(b.est_tokens/1000)+"k tok").className="Pending";
+    if(b.oversized)add(pills,"span","Oversized").className="Held";
     for(const s of statuses)add(pills,"span",s+" "+(totals[s]||0)).className=s;
-    actions(card,[[b.folder?"Copy Agent Prompt":"Copy Prompt",b.prompt],["Copy Folder",b.folder],
-                  ["Copy ZIP Path",b.zip],["Copy Web URL",b.web_url||b.web]],b.prompt);
+    actions(card,[
+      ["Copy Agent Prompt",b.agent_prompt||b.prompt],
+      ["Copy ZIP Prompt",b.zip_prompt],
+      ["Copy Web Prompt",b.web_prompt]
+    ],[["Copy Folder",b.folder],["Copy ZIP Path",b.zip],["Copy Web URL",b.web_url||b.web]],mark);
+    return {card,done:totals.Installed===b.count};
+  });
+  const filters=byId("batchFilters");
+  for(const label of ["All batches","Action needed","Done"]){
+    const button=add(filters,"button",label);
+    button.setAttribute("aria-pressed",String(label==="All batches"));
+    button.onclick=()=>{
+      for(const other of filters.children)other.setAttribute("aria-pressed",String(other===button));
+      for(const {card,done} of cards)card.hidden=label!=="All batches" && (label==="Done")!==done;
+    };
   }
 }else{
-  const label=data.mode==="ZIP"?"Copy ZIP Path":data.mode==="Web"?"Copy Web URL":"Copy Job Path";
-  actions(byId("actions"),[[data.mode==="Agent"?"Copy Agent Prompt":"Copy Prompt",data.prompt],
-                           [label,data.path]],data.prompt,data.path);
+  const parent=byId("actions"), zip=data.mode==="ZIP", web=data.mode==="Web";
+  const label=zip?"Copy ZIP Path":web?"Copy Web URL":"Copy Folder";
+  const prompt=zip?"Copy ZIP Prompt":web?"Copy Web Prompt":"Copy Agent Prompt";
+  actions(parent,[[prompt,data.prompt]],[[label,data.path]],data.prompt?dispatchToggle(parent,"b01"):null);
+  if(data.path)add(parent,"code",data.path);
 }
 const showBatch=episodes.some(e=>e.batch);
 for(const label of ["Episode",...(showBatch?["Batch"]:[]),"Title","Lines","Voices","Status","Flags"])
