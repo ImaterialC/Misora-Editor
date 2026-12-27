@@ -29,13 +29,17 @@ def wrapper(enabled):
     from .word_wrap import wrap_text
     try:
         from PIL import ImageFont
-        local = Path(__file__).resolve().parents[1] / "fonts" / "Nunito-Bold.ttf"
-        try:
+        root = Path(__file__).resolve().parents[1]
+        for folder in (root / "assets" / "fonts", root / "fonts"):
+            try:
+                font = ImageFont.truetype(str(folder / "Nunito-Bold.ttf"), 32)
+                break
+            except OSError:
+                continue
+        else:
             font = ImageFont.truetype("Nunito-Bold.ttf", 32)
-        except OSError:
-            font = ImageFont.truetype(str(local), 32)
     except (OSError, ImportError) as exc:
-        raise ValueError("word_wrap needs Pillow and Nunito-Bold.ttf installed or in fonts/") from exc
+        raise ValueError("word_wrap needs Pillow and Nunito-Bold.ttf in assets/fonts/ or installed") from exc
 
     def measure(text):
         return round(font.getlength(text))
