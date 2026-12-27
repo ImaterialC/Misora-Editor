@@ -573,7 +573,10 @@ class ScriptPastePreviewDialog(tk.Toplevel):
         self.geometry("860x640")
         self.minsize(720, 480)
         self.transient(parent)
-        self.grab_set()
+        try:
+            self.grab_set()
+        except tk.TclError:
+            pass
 
         t = self.app.theme
         self.configure(bg=t["bg_panel"])
@@ -875,7 +878,10 @@ class AutoWordWrapDialog(tk.Toplevel):
         self.geometry("490x400")
         self.resizable(False, False)
         self.transient(parent)
-        self.grab_set()
+        try:
+            self.grab_set()
+        except tk.TclError:
+            pass
 
         t = self.app.theme
         self.configure(bg=t["bg_panel"])

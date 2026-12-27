@@ -42,6 +42,7 @@ import tkinter as tk
 import urllib.parse
 import webbrowser
 import weakref
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -81,6 +82,7 @@ from ui.theme_utils import (
     wcag_relative_luminance,
     wcag_contrast_ratio,
     best_contrast_fg,
+    contrast_safe_accent_fg,
     _ensure_wcag_fg,
     _wcag_muted_fg,
     get_search_hit_palette,
@@ -586,6 +588,63 @@ def _safe_host_attr(obj: Any, name: str, default: Any = None) -> Any:
             except AttributeError:
                 return default
     return getattr(obj, name, default)
+
+
+def _resolve_edited_box_index(boxes: List[Any], uid: Optional[int], fallback: int) -> Optional[int]:
+    """Re-resolve after inject_box rebuilds the list, even if the box moved."""
+    if uid is not None and uid != 0:
+        for index, box in enumerate(boxes):
+            if _get_box_uid(box) == uid:
+                return index
+    return fallback if 0 <= fallback < len(boxes) and boxes[fallback] is not None else None
+
+
+@contextmanager
+def _document_edit_checkpoint(app: Any):
+    """Keep paste and history replay atomic through journal recording or view refresh."""
+    state = vars(app)
+    doc = app.current_doc
+    lipsync = MisoraApp._is_lipsync_doc(doc)
+    if lipsync:
+        prev_state = doc.snapshot_state()
+    else:
+        prev_records = copy.deepcopy(doc.records)
+        prev_removed = set(doc.removed_records)
+    prev_orig_jp = dict(state.get("_original_jp_by_uid") or {})
+    prev_mod_boxes = set(state.get("_modified_boxes") or ())
+    prev_mod_uids = set(state.get("_modified_box_uids") or ())
+    prev_locked = set(state.get("_locked_box_uids") or ())
+    prev_box_idx = state.get("current_box_idx", 0)
+    prev_box0 = state.get("is_box0_active", False)
+    prev_dirty = state.get("is_dirty", False)
+    path = state.get("current_file_path")
+    entry = state.get("open_documents", {}).get(Path(path).resolve()) if path else None
+    missing = object()
+    entry_dirty = entry.get("dirty", missing) if entry is not None else missing
+    try:
+        yield
+    except Exception:
+        if lipsync:
+            doc.restore_state(prev_state)
+        else:
+            doc.records = prev_records
+            doc.removed_records = prev_removed
+            doc._rebuild_boxes()
+        app._original_jp_by_uid = prev_orig_jp
+        app._modified_box_uids = prev_mod_uids
+        app._locked_box_uids = prev_locked
+        app.current_box_idx = prev_box_idx
+        app.is_box0_active = prev_box0
+        app.is_dirty = prev_dirty
+        if entry is not None:
+            if entry_dirty is missing:
+                entry.pop("dirty", None)
+            else:
+                entry["dirty"] = entry_dirty
+        app._resync_box_indices_from_uids()
+        # Index-only modifications may not yet have been lifted to UIDs.
+        app._modified_boxes = prev_mod_boxes
+        raise
 
 
 def _hash_mtl_source(text: str) -> str:
@@ -1361,6 +1420,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if not self._flush_active_widget():
                 if getattr(self, "logger", None):
                     self.logger.warning("UI / Theme / Config", "Exit aborted: failed to flush active editor widget.")
+                self.set_status("Exit aborted: could not commit active editor widget.", is_error=True)
                 return
 
             dirty_paths = [
@@ -1440,9 +1500,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if getattr(self, "_teardown_done", False):
             return
         self._teardown_done = True
-        if vars(self).get("_subtitle_workspace"):
-            self._subtitle_workspace.destroy()
         self._destroyed = True
+        if vars(self).get("_subtitle_workspace") is not None:
+            with suppress(Exception):
+                self._subtitle_workspace.destroy()
         modal = getattr(self, "_options_modal", None)
         if modal is not None:
             try:
@@ -1573,10 +1634,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
         # Cancel & bounded-join XUAT index worker (queue-only, deadlock-free)
         if hasattr(self, "_xuat_index_callbacks"):
-            self._xuat_index_callbacks.clear()
+            with suppress(Exception):
+                self._xuat_index_callbacks.clear()
             cancelled = vars(self).pop("_xuat_on_superseded", None)
             if cancelled:
-                cancelled()
+                with suppress(Exception):
+                    cancelled()
         if hasattr(self, "_xuat_index_cancel") and self._xuat_index_cancel is not None:
             try:
                 self._xuat_index_cancel.set()
@@ -1604,7 +1667,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 pass
 
         if hasattr(self, "_toast_queue"):
-            self._toast_queue.clear()
+            with suppress(Exception):
+                self._toast_queue.clear()
         if hasattr(self, "_toast_widget") and self._toast_widget:
             try:
                 self._toast_widget.destroy()
@@ -1656,76 +1720,80 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             "_support_me_dialog",
         ):
             if hasattr(self, dlg_attr):
-                setattr(self, dlg_attr, None)
+                with suppress(Exception):
+                    setattr(self, dlg_attr, None)
 
         # Detach Tk Variable, Tk Image, and PIL ImageTk.PhotoImage references on self before super().destroy() (MAP-007)
         for attr in self._TK_VAR_ATTRS:
             if hasattr(self, attr):
-                setattr(self, attr, None)
+                with suppress(Exception):
+                    setattr(self, attr, None)
         for container in ("var_log_categories", "_mtl_drawer_engine_vars"):
             c = getattr(self, container, None)
             if isinstance(c, dict):
-                c.clear()
+                with suppress(Exception):
+                    c.clear()
         for attr, val in list(self.__dict__.items()):
             if isinstance(val, _tk_or_img_types):
-                setattr(self, attr, None)
+                with suppress(Exception):
+                    setattr(self, attr, None)
 
-        self._cleanup_drag_and_drop()
+        with suppress(Exception):
+            self._cleanup_drag_and_drop()
 
     def _on_root_destroy(self, event: tk.Event) -> None:
         if event.widget is self:
             self._teardown_app_resources()
 
     def destroy(self) -> None:
-        self._teardown_app_resources()
-
-        # S8b-2: Dispose all open document environments and prune icon cache
-        try:
-            for entry in list(getattr(self, "open_documents", {}).values()):
-                if isinstance(entry, dict) and entry.get("env"):
-                    dispose_unity_env(entry["env"])
-            if getattr(self, "current_unity_env", None):
-                dispose_unity_env(self.current_unity_env)
-                self.current_unity_env = None
-            prune_icon_cache(self)
-            prune_preview_cache(self)
-            if hasattr(self, "_all_script_render_images"):
-                self._all_script_render_images.clear()
-            if hasattr(self, "_dialogue_preview_images"):
-                self._dialogue_preview_images.clear()
-            if hasattr(self, "_clear_card_registry"):
-                self._clear_card_registry()
-            if hasattr(self, "_as_card_pool"):
-                self._as_card_pool.clear()
-            self._as_box0_card = None
-            if hasattr(self, "_qe_seg_widgets"):
-                self._qe_seg_widgets.clear()
-            self._qe_session = None
-        except Exception:
-            pass
-
-        if hasattr(self, "font_manager") and self.font_manager:
-            try:
-                self.font_manager.dispose()
-            except Exception:
-                pass
-
-        # Collect descendant widget refs before super().destroy() clears children dicts
         _dead_widgets: List[Any] = []
-        _w_stack = list(getattr(self, "children", {}).values())
-        while _w_stack:
-            _w = _w_stack.pop()
-            _dead_widgets.append(_w)
-            _ch = getattr(_w, "children", None)
-            if isinstance(_ch, dict) and _ch:
-                _w_stack.extend(_ch.values())
-
-        # Collect detached Tk variables/images/fonts on the live Tcl main thread before super().destroy()
-        gc.collect()
         try:
-            super().destroy()
-        except tk.TclError:
-            pass
+            try:
+                with suppress(Exception):
+                    self._teardown_app_resources()
+
+                # Dispose each environment independently before releasing Tk.
+                for entry in list(getattr(self, "open_documents", {}).values()):
+                    with suppress(Exception):
+                        if isinstance(entry, dict) and entry.get("env"):
+                            dispose_unity_env(entry["env"])
+                if getattr(self, "current_unity_env", None):
+                    with suppress(Exception):
+                        dispose_unity_env(self.current_unity_env)
+                    self.current_unity_env = None
+                with suppress(Exception):
+                    prune_icon_cache(self)
+                with suppress(Exception):
+                    prune_preview_cache(self)
+                for attr in ("_all_script_render_images", "_dialogue_preview_images"):
+                    with suppress(Exception):
+                        getattr(self, attr).clear()
+                with suppress(Exception):
+                    self._clear_card_registry()
+                with suppress(Exception):
+                    self._as_card_pool.clear()
+                self._as_box0_card = None
+                with suppress(Exception):
+                    self._qe_seg_widgets.clear()
+                self._qe_session = None
+                if getattr(self, "font_manager", None):
+                    with suppress(Exception):
+                        self.font_manager.dispose()
+
+                # Collect descendant widget refs before super().destroy() clears children dicts
+                _w_stack = list(getattr(self, "children", {}).values())
+                while _w_stack:
+                    _w = _w_stack.pop()
+                    _dead_widgets.append(_w)
+                    _ch = getattr(_w, "children", None)
+                    if isinstance(_ch, dict) and _ch:
+                        _w_stack.extend(_ch.values())
+
+                # Collect detached Tk variables/images/fonts on the live Tcl main thread before super().destroy()
+                gc.collect()
+            finally:
+                with suppress(tk.TclError):
+                    super().destroy()
         finally:
             # Break remaining widget/helper cycles so self.app = None frees _tkinter.tkapp synchronously on main thread
             self._progress_mgr = None
@@ -2096,8 +2164,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self._mecab_last_surfaced_error = None
             try:
                 callback(result)
-            except Exception:
-                pass
+            except Exception as exc:
+                if vars(self).get("logger"):
+                    self.logger.warning("MeCab", f"Render callback failed: {exc}")
         if rt.has_pending_work():
             self._schedule_mecab_poll()
 
@@ -2548,6 +2617,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     w.configure(bg=t["bg_editor"], fg=t["fg_muted"], font=("Segoe UI", max(8, u_sz - 1), "bold"))
                 elif role == "label_accent":
                     w.configure(bg=t["bg_panel"], fg=t["misora_pink"], font=("Segoe UI", u_sz, "bold"))
+                elif role == "label_replace":
+                    w.configure(bg=t["bg_panel"], fg=contrast_safe_accent_fg(t["accent_blue"], t["bg_panel"]),
+                                font=("Segoe UI", u_sz, "bold"))
                 elif role == "label_voice":
                     w.configure(bg=t["bg_panel"], fg=t["accent_blue"], font=("Segoe UI", max(8, u_sz - 1)))
                 elif role == "label_sep":
@@ -2679,7 +2751,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             font=("Segoe UI", u_sz),
         )
         self.txt_results.tag_configure("file_header", font=("Segoe UI", u_sz, "bold"), foreground=t["misora_pink"])
-        self.txt_results.tag_configure("box_badge", font=("Consolas", max(8, u_sz - 1), "bold"), foreground=t["accent_blue"])
+        self.txt_results.tag_configure(
+            "box_badge", font=("Consolas", max(8, u_sz - 1), "bold"),
+            foreground=contrast_safe_accent_fg(t["accent_blue"], t["bg_editor"]),
+        )
         self.txt_results.tag_configure("speaker_tag", font=("Segoe UI", u_sz, "bold"), foreground=editor_fg)
         self.txt_results.tag_configure("selected_row", background=t["highlight_bg"], foreground=hl_fg)
         self.txt_results.tag_configure(
@@ -2870,7 +2945,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.txt_glossary.configure(bg=t["bg_editor"], fg=editor_fg, font=("Segoe UI", u_sz))
             self.txt_glossary.tag_configure("gl_tag", font=("Consolas", u_sz, "bold"), foreground=t["misora_pink"])
             self.txt_glossary.tag_configure("gl_title", font=("Segoe UI", u_sz, "bold"), foreground=editor_fg)
-            self.txt_glossary.tag_configure("gl_syntax", font=("Consolas", max(8, u_sz - 1)), foreground=t["accent_blue"])
+            self.txt_glossary.tag_configure(
+                "gl_syntax", font=("Consolas", max(8, u_sz - 1)),
+                foreground=contrast_safe_accent_fg(t["accent_blue"], t["bg_editor"]),
+            )
             self.txt_glossary.tag_configure("gl_desc", font=("Segoe UI", max(8, u_sz - 1)), foreground=t["fg_muted"])
             self.txt_glossary.tag_configure("gl_selected", background=t["highlight_bg"], foreground=hl_fg)
             self._render_glossary_list()
@@ -8340,45 +8418,49 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if mode == "insert":
             if self._reject_unsupported_structural_op("Insert dialogue box(es)"):
                 return
-            self._sync_modified_uids_from_indices()
             sel_uids, box0_sel = self._snapshot_selected_box_uids()
             if is_box0 or not self.current_doc.boxes:
                 ins_idx = 0
             else:
                 ins_idx = self.current_box_idx + 1
-            if not hasattr(self, "_original_jp_by_uid") or self._original_jp_by_uid is None:
-                self._original_jp_by_uid = {}
-            if not hasattr(self, "_modified_box_uids"):
-                self._modified_box_uids = set()
             inserted_jp_keys: List[Optional[str]] = []
-            self.undo_journal.begin_batch(f"Paste {block_count} Box(es)")
+            pending_jp_regs = []
             try:
-                for offset, snap in enumerate(snaps_to_apply):
-                    target_idx = ins_idx + offset
-                    inserted_box = self.current_doc.insert_box(target_idx, snap)
-                    new_uid = _get_box_uid(inserted_box)
-                    jp_val = clip_jp_keys[offset] if offset < len(clip_jp_keys) else None
-                    inserted_jp_keys.append(jp_val)
-                    if new_uid is not None:
-                        self._modified_box_uids.add(new_uid)
-                        if jp_val:
-                            self._original_jp_by_uid[new_uid] = jp_val
-                            if hasattr(self, "sync_manager") and self.sync_manager is not None:
-                                self.sync_manager.register_jp_key(new_uid, jp_val)
-                    self._modified_boxes.add(target_idx)
-                    self._track_modified_box_uid(target_idx)
+                with _document_edit_checkpoint(self), self.undo_journal.batch(f"Paste {block_count} Box(es)"):
+                    self._sync_modified_uids_from_indices()
+                    if not hasattr(self, "_original_jp_by_uid") or self._original_jp_by_uid is None:
+                        self._original_jp_by_uid = {}
+                    for offset, snap in enumerate(snaps_to_apply):
+                        target_idx = ins_idx + offset
+                        inserted_box = self.current_doc.insert_box(target_idx, snap)
+                        new_uid = _get_box_uid(inserted_box)
+                        jp_val = clip_jp_keys[offset] if offset < len(clip_jp_keys) else None
+                        inserted_jp_keys.append(jp_val)
+                        if new_uid is not None:
+                            self._modified_box_uids.add(new_uid)
+                            if jp_val:
+                                self._original_jp_by_uid[new_uid] = jp_val
+                                pending_jp_regs.append((new_uid, jp_val))
+                        self._modified_boxes.add(target_idx)
+                        self._track_modified_box_uid(target_idx)
 
-                self.undo_journal.record(
-                    BoxStructuralDelta(
-                        op_type="insert",
-                        box_index=ins_idx,
-                        snapshots=snaps_to_apply,
-                        file_path=str(self.current_file_path or ""),
-                        jp_keys=inserted_jp_keys,
+                    self.undo_journal.record(
+                        BoxStructuralDelta(
+                            op_type="insert",
+                            box_index=ins_idx,
+                            snapshots=snaps_to_apply,
+                            file_path=str(self.current_file_path or ""),
+                            jp_keys=inserted_jp_keys,
+                        )
                     )
-                )
-            finally:
-                self.undo_journal.end_batch()
+            except Exception as exc:
+                self.logger.exception("Box Insert paste failed; rolled back document:", exc)
+                self.set_status(f"Insert paste failed (rolled back): {exc}", is_error=True)
+                return
+
+            if vars(self).get("sync_manager") is not None:
+                for new_uid, jp_val in pending_jp_regs:
+                    self.sync_manager.register_jp_key(new_uid, jp_val)
 
             if self.current_file_path and hasattr(self, "open_documents"):
                 open_k = self._find_open_doc_key(self.current_file_path) if hasattr(self, "_find_open_doc_key") else Path(self.current_file_path).resolve()
@@ -8443,61 +8525,49 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 return
             staged_ops.append((t_idx, self._clone_box_snapshot(snap)))
 
-        # Transactional rollback checkpoint in case replace_box raises mid-batch
-        self._sync_modified_uids_from_indices()
-        backup_state = self.current_doc.snapshot_state() if is_ls_doc else None
-        backup_records = None if is_ls_doc else copy.deepcopy(self.current_doc.records)
-        backup_removed = None if is_ls_doc else set(self.current_doc.removed_records)
-        backup_mod_uids = set(getattr(self, "_modified_box_uids", set()))
-        backup_jp_by_uid = dict(getattr(self, "_original_jp_by_uid", {}))
         file_str = str(self.current_file_path or "")
         recorded_deltas: List[BoxSnapshotReplaceDelta] = []
         replaced_old_uids: List[int] = []
         pending_jp_regs: List[Tuple[int, str]] = []
 
         try:
-            for t_idx, new_snap in staged_ops:
-                old_uid = self.current_doc.boxes[t_idx].uid
-                if is_ls_doc:
-                    old_snap = self._snapshot_box(self.current_doc.boxes[t_idx])
-                    self.current_doc.replace_box(t_idx, new_snap)
-                    effective_new_snap = self._snapshot_box(self.current_doc.boxes[t_idx])
-                else:
-                    old_snap = self.current_doc.replace_box(t_idx, new_snap)
-                    effective_new_snap = self._clone_box_snapshot(new_snap)
-                new_uid = self.current_doc.boxes[t_idx].uid
-                if old_uid is not None:
-                    replaced_old_uids.append(old_uid)
-                if old_uid in self._original_jp_by_uid:
-                    jp_val = self._original_jp_by_uid.pop(old_uid)
-                    self._original_jp_by_uid[new_uid] = jp_val
-                    if new_uid is not None and jp_val:
-                        pending_jp_regs.append((new_uid, jp_val))
-                if not hasattr(self, "_modified_box_uids"):
-                    self._modified_box_uids = set()
-                self._modified_box_uids.discard(old_uid)
-                if new_uid is not None:
-                    self._modified_box_uids.add(new_uid)
-                recorded_deltas.append(
-                    BoxSnapshotReplaceDelta(
-                        box_index=t_idx,
-                        old_snapshot=old_snap,
-                        new_snapshot=effective_new_snap,
-                        file_path=file_str,
-                        box_uid=None,
-                        source="box_replace",
+            with _document_edit_checkpoint(self), self.undo_journal.batch(f"Replace {len(staged_ops)} Box(es)"):
+                self._sync_modified_uids_from_indices()
+                for t_idx, new_snap in staged_ops:
+                    old_uid = self.current_doc.boxes[t_idx].uid
+                    if is_ls_doc:
+                        old_snap = self._snapshot_box(self.current_doc.boxes[t_idx])
+                        self.current_doc.replace_box(t_idx, new_snap)
+                        effective_new_snap = self._snapshot_box(self.current_doc.boxes[t_idx])
+                    else:
+                        old_snap = self.current_doc.replace_box(t_idx, new_snap)
+                        effective_new_snap = self._clone_box_snapshot(new_snap)
+                    new_uid = self.current_doc.boxes[t_idx].uid
+                    if old_uid is not None:
+                        replaced_old_uids.append(old_uid)
+                    if old_uid in self._original_jp_by_uid:
+                        jp_val = self._original_jp_by_uid.pop(old_uid)
+                        self._original_jp_by_uid[new_uid] = jp_val
+                        if new_uid is not None and jp_val:
+                            pending_jp_regs.append((new_uid, jp_val))
+                    if not hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids = set()
+                    self._modified_box_uids.discard(old_uid)
+                    if new_uid is not None:
+                        self._modified_box_uids.add(new_uid)
+                    recorded_deltas.append(
+                        BoxSnapshotReplaceDelta(
+                            box_index=t_idx,
+                            old_snapshot=old_snap,
+                            new_snapshot=effective_new_snap,
+                            file_path=file_str,
+                            box_uid=None,
+                            source="box_replace",
+                        )
                     )
-                )
+                for delta in recorded_deltas:
+                    self.undo_journal.record(delta)
         except Exception as exc:
-            if is_ls_doc and backup_state is not None:
-                self.current_doc.restore_state(backup_state)
-            else:
-                self.current_doc.records = backup_records
-                self.current_doc.removed_records = backup_removed
-                self.current_doc._rebuild_boxes()
-            self._modified_box_uids = backup_mod_uids
-            self._original_jp_by_uid = backup_jp_by_uid
-            self._resync_box_indices_from_uids()
             self.logger.exception("Box Replace paste failed; rolled back document:", exc)
             self.set_status(f"Replace paste failed (rolled back): {exc}", is_error=True)
             self.show_toast("Replace paste failed; document unchanged")
@@ -8514,13 +8584,6 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if open_k and open_k in self.open_documents:
                 self.open_documents[open_k]["original_jp_by_uid"] = dict(self._original_jp_by_uid)
                 self.open_documents[open_k]["modified_box_uids"] = set(self._modified_box_uids)
-
-        self.undo_journal.begin_batch(f"Replace {len(recorded_deltas)} Box(es)")
-        try:
-            for delta in recorded_deltas:
-                self.undo_journal.record(delta)
-        finally:
-            self.undo_journal.end_batch()
 
         self.is_box0_active = False
         self.current_box_idx = staged_ops[-1][0]
@@ -9389,11 +9452,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.current_box_idx = target_idx
         self._modified_boxes.add(target_idx)
         self._track_modified_box_uid(target_idx)
-        target_uid = _get_box_uid(resolved_box) if resolved_box is not None else box_uid
-        if target_uid is not None:
-            if not hasattr(self, "_modified_box_uids"):
-                self._modified_box_uids = set()
-            self._modified_box_uids.add(target_uid)
+        if resolved_box is None and box_uid is not None:
+            self._modified_box_uids.add(box_uid)
         self._mark_document_dirty(self.current_file_path)
 
         updated_sp = resolved_box.speaker if resolved_box is not None else ""
@@ -9711,8 +9771,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._mark_document_dirty(self.current_file_path)
             try:
                 self._update_raw_view()
-            except Exception:
-                pass
+            except Exception as exc:
+                if vars(self).get("logger"):
+                    self.logger.warning("Dialogue", f"Could not refresh raw view: {exc}")
             self._auto_resize_dialogue_box()
             self._highlight_ngui_tags()
             self._highlight_dialogue_matches()
@@ -11333,6 +11394,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if ans is None:
             return False, False
         if ans:
+            reloaded = False
             if is_active:
                 old_doc = entry.get("doc")
                 self.open_file(file_path, reload_from_disk=True)
@@ -11341,8 +11403,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     reloaded_entry = self.open_documents[matched_k]
                     if reloaded_entry is not entry or reloaded_entry.get("doc") is not old_doc:
                         reloaded_entry["stale_disk_diverged"] = False
+                        reloaded = True
             else:
-                self._reload_diverged_entry_from_disk(file_path, entry)
+                reloaded = self._reload_diverged_entry_from_disk(file_path, entry)
+            if reloaded:
+                self.set_status("Reloaded from disk — press Save again to persist")
+            else:
+                self.set_status("Reload failed. The stale document was not saved.", is_error=True)
             return False, False
 
         entry["stale_disk_diverged"] = False
@@ -11354,49 +11421,24 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
         if getattr(self, "is_box0_active", False):
             self._on_box0_metadata_edited()
-        elif not self.current_doc.boxes:
-            # 0-box metadata-only story (BUG-19)
-            pass
-        elif self.var_preview_compiled.get():
-            if 0 <= self.current_box_idx < len(self.current_doc.boxes):
-                box = self.current_doc.boxes[self.current_box_idx]
-                new_sp = (
-                    box.speaker
-                    if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
-                    else self.speaker_var.get()
-                )
-                if new_sp != box.speaker:
-                    self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
-        elif self.var_continuous_view.get():
-            self._sync_continuous_box_from_widget()
-            if 0 <= self.current_box_idx < len(self.current_doc.boxes):
-                box = self.current_doc.boxes[self.current_box_idx]
-                new_sp = (
-                    box.speaker
-                    if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
-                    else self.speaker_var.get()
-                )
-                if new_sp != box.speaker:
-                    self.current_doc.inject_box(self.current_box_idx, new_sp, box.clean_text)
-        else:
-            if 0 <= self.current_box_idx < len(self.current_doc.boxes):
-                box = self.current_doc.boxes[self.current_box_idx]
-                new_sp = (
-                    box.speaker
-                    if not bool(getattr(self.current_doc, "supports_speaker_edit", True))
-                    else self.speaker_var.get()
-                )
-                new_tx = self.txt_dialogue.get("1.0", "end-1c")
-                if new_tx != box.clean_text or new_sp != box.speaker:
-                    self.current_doc.inject_box(self.current_box_idx, new_sp, new_tx)
-                    self._modified_boxes.add(self.current_box_idx)
-                    self._track_modified_box_uid(self.current_box_idx)
-                    box = self.current_doc.boxes[self.current_box_idx]
-                    b_uid = _get_box_uid(box)
-                    if b_uid is not None:
-                        if not hasattr(self, "_modified_box_uids"):
-                            self._modified_box_uids = set()
-                        self._modified_box_uids.add(b_uid)
+            return
+        if not 0 <= self.current_box_idx < len(self.current_doc.boxes):
+            return
+        if not self.var_preview_compiled.get():
+            if self.var_continuous_view.get():
+                self._sync_continuous_box_from_widget()
+            elif (vars(self).get("_widget_owners") and self._widget_owner_matches("dialogue")
+                  and self.txt_dialogue.get("1.0", "end-1c") != self.current_doc.boxes[self.current_box_idx].clean_text):
+                if not self._on_dialogue_edited():
+                    raise ValueError("Could not commit the active dialogue before saving.")
+
+        # Use the speaker transaction so a merge retains its full records undo.
+        if (getattr(self.current_doc, "supports_speaker_edit", True)
+                and vars(self).get("_widget_owners") and self._widget_owner_matches("speaker")):
+            box = self.current_doc.boxes[self.current_box_idx]
+            if PLAYER_PLACEHOLDER_RE.sub("{0}", self.speaker_var.get()) != box.speaker:
+                if not self._commit_speaker_edit(source="flush"):
+                    raise ValueError("Could not commit the active speaker before saving.")
 
     def _resolve_inject_destination_info(self) -> InjectDestinationInfo:
         """Resolve canonical RedirectedResources target folder for Inject / Export."""
@@ -11885,8 +11927,6 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             native_only = bool(baseline and isinstance(self.current_doc, StoryDocument)
                                and adv_edits.command_only(baseline, adv_edits.snapshot(self.current_doc)))
             uncertain = not baseline and getattr(self.current_doc, "_adv_outstanding", False) is True
-            if uncertain:
-                self.logger.warning("ADV", "Saved comparison unavailable. Withholding speculative XUAT sync.")
             pending_uids = set(vars(self).get("_modified_box_uids", ()))
 
             if self.is_bundle_file:
@@ -12000,8 +12040,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 active_entry["modified_box_uids"] = pending_uids.copy()
             if ((native_only or uncertain) and not self._modified_boxes and not pending_uids
                     and self.var_sync_xuat.get() and self.xuat_search_roots):
-                pass  # No new translation and no retry obligation.
+                if uncertain:
+                    self.logger.warning("ADV", "Saved comparison unavailable. Withholding speculative XUAT sync.")
             elif self.var_sync_xuat.get() and self.xuat_search_roots:
+                if uncertain:
+                    self.logger.warning("ADV", "Saved comparison unavailable; syncing only explicitly modified boxes.")
                 try:
                     if self.current_doc and getattr(self.current_doc, "boxes", None) and getattr(self, "_original_jp_by_uid", None) is None:
                         self._original_jp_by_uid = {
@@ -12334,16 +12377,76 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 messagebox.showerror("Subtitle save failed", str(exc), parent=self)
             return False
 
+    def _has_pending_reload_edits(self) -> bool:
+        """Read live editors without committing, closing sessions or touching undo on Cancel."""
+        state = vars(self)
+        doc = state.get("current_doc")
+        if doc is not None and state.get("_raw_edit_mode"):
+            if self.txt_raw.get("1.0", "end-1c") != doc.to_v2_text():
+                return True
+        quick = state.get("_qe_session")
+        if quick and quick.get("doc") is doc and quick.get("dirty"):
+            return True
+        if not state.get("_widget_owners"):
+            return False
+
+        session = state.get("subtitle_session")
+        if session:
+            workspace = state.get("_subtitle_workspace")
+            if not workspace or workspace.session is not session or not self._widget_owner_matches("subtitle"):
+                return False
+            row = workspace.row
+            if not row:
+                return False
+            if workspace.text.get("1.0", "end-1c") != row.text:
+                return True
+            if session.timing_unlocked:
+                from ui.subtitle_editor import _time
+                return (workspace.start.get(), workspace.end.get()) != (_time(row.start_time), _time(row.end_time))
+            return False
+
+        if self._widget_owner_matches("box0"):
+            meta = doc.get_metadata()
+            return (self.var_box0_title.get() != meta.get("title", "")
+                    or self.var_box0_subtitle.get() != meta.get("subtitle", "")
+                    or self.txt_box0_summary.get("1.0", "end-1c") != meta.get("summary", ""))
+        if doc is None:
+            if not self._widget_owner_matches("dialogue") or self.var_preview_compiled.get():
+                return False
+            widget = self.txt_continuous if self.var_continuous_view.get() else self.txt_dialogue
+            return widget.get("1.0", "end-1c") != self._plain_text_content
+        if not 0 <= self.current_box_idx < len(doc.boxes):
+            return False
+        box = doc.boxes[self.current_box_idx]
+        if (getattr(doc, "supports_speaker_edit", True) and self._widget_owner_matches("speaker")
+                and self.speaker_var.get() != box.speaker):
+            return True
+        if (not state.get("_qe_stale") and self._widget_owner_matches("quick_edit")
+                and self.txt_quick_edit.get("1.0", "end-1c") != box.clean_text):
+            return True
+        return (self._widget_owner_matches("dialogue") and not self.var_preview_compiled.get()
+                and not self.var_continuous_view.get()
+                and self.txt_dialogue.get("1.0", "end-1c") != box.clean_text)
+
     def on_reload(self) -> None:
-        if vars(self).get("subtitle_session"):
-            if not self._flush_active_widget():
-                return
-            if self.is_dirty and not messagebox.askyesno(
-                "Reload movie", "Discard unsaved subtitle edits and reload from disk?", parent=self
-            ):
-                return
-        if self.current_file_path:
-            self.open_file(self.current_file_path, reload_from_disk=True)
+        path = self.current_file_path
+        if not path:
+            return
+        state = vars(self)
+        docs = state.get("open_documents", {})
+        key = self._find_open_doc_key(path) if docs else None
+        entry = docs.get(key) or docs.get(str(key)) or docs.get(path) or {}
+        dirty = bool(state.get("is_dirty", False)) or bool(entry.get("dirty", False))
+        try:
+            dirty = dirty or self._has_pending_reload_edits()
+        except tk.TclError:
+            dirty = True  # An inaccessible editor cannot be assumed clean.
+        if dirty and not messagebox.askyesno(
+            "Reload from Disk", "You have unsaved changes. Discard unsaved changes and reload from disk?",
+            parent=self,
+        ):
+            return
+        self.open_file(path, reload_from_disk=True)
 
     # -------------------------------------------------------------------------
     # Search Engine, Background Worker & Substring Result Highlighting
@@ -12581,6 +12684,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.set_status(notice)
                 return
             self._flush_quick_edit_session()
+            if not 0 <= self.current_box_idx < len(self.current_doc.boxes):
+                return
             box = self.current_doc.boxes[self.current_box_idx]
             matches = matcher(box.clean_text)
             if matches:
@@ -12614,10 +12719,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     if not box_mod or num_replaced <= 0:
                         return
 
-                    refreshed_box = next(
-                        (b for b in self.current_doc.boxes if _get_box_uid(b) == box_uid),
-                        self.current_doc.boxes[self.current_box_idx],
-                    )
+                    updated_idx = _resolve_edited_box_index(self.current_doc.boxes, box_uid, self.current_box_idx)
+                    if updated_idx is None:
+                        self.set_status("Box disappeared during replacement.", is_error=True)
+                        return
+                    refreshed_box = self.current_doc.boxes[updated_idx]
                     new_tx = refreshed_box.clean_text
                     new_seg_texts = (
                         [game_to_xuat(seg.text) for seg in refreshed_box.segs]
@@ -12625,7 +12731,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                     )
                     self.undo_journal.record(
                         BoxEditDelta(
-                            box_index=self.current_box_idx,
+                            box_index=updated_idx,
                             old_speaker=old_sp,
                             new_speaker=old_sp,
                             old_text=old_tx,
@@ -12636,8 +12742,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             old_seg_texts=old_seg_texts,
                             new_seg_texts=new_seg_texts,
                         ),
-                        label=f"Replace in box #{self.current_box_idx + 1}"
+                        label=f"Replace in box #{updated_idx + 1}"
                     )
+                    self.current_box_idx = updated_idx
                     self._modified_boxes.add(self.current_box_idx)
                     self._track_modified_box_uid(self.current_box_idx)
                     self._mark_document_dirty(self.current_file_path)
@@ -12729,6 +12836,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 )
                 try:
                     for idx in range(len(self.current_doc.boxes)):
+                        if idx >= len(self.current_doc.boxes):
+                            break
                         box = self.current_doc.boxes[idx]
                         flat_matches = matcher(box.clean_text)
                         if not flat_matches:
@@ -12754,10 +12863,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         if not box_mod:
                             unchanged_matches += 1
                             continue
-                        updated_box = next(
-                            (b for b in self.current_doc.boxes if _get_box_uid(b) == box_uid),
-                            self.current_doc.boxes[idx],
-                        )
+                        updated_idx = _resolve_edited_box_index(self.current_doc.boxes, box_uid, idx)
+                        if updated_idx is None:
+                            raise ValueError(f"Box #{idx + 1} disappeared during replacement.")
+                        updated_box = self.current_doc.boxes[updated_idx]
                         new_tx = updated_box.clean_text
                         new_seg_texts = [game_to_xuat(s.text) for s in updated_box.segs] if len(updated_box.segs) > 1 else None
                         if new_tx == old_tx and new_seg_texts == old_seg_texts:
@@ -12766,7 +12875,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                         try:
                             self.undo_journal.record(
                                 BoxEditDelta(
-                                    box_index=idx,
+                                    box_index=updated_idx,
                                     old_speaker=old_sp,
                                     new_speaker=old_sp,
                                     old_text=old_tx,
@@ -12780,19 +12889,15 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                             )
                         except Exception:
                             try:
-                                rollback_idx = next(
-                                    (i for i, b in enumerate(self.current_doc.boxes) if _get_box_uid(b) == box_uid),
-                                    idx,
-                                )
-                                self.current_doc.inject_box(rollback_idx, None, old_tx, seg_texts=old_seg_texts)
+                                self.current_doc.inject_box(updated_idx, None, old_tx, seg_texts=old_seg_texts)
                             except Exception as rb_exc:
                                 if getattr(self, "logger", None):
                                     self.logger.exception(f"Rollback failed for box {idx}:", rb_exc)
                             raise
                         count += 1
-                        self._modified_boxes.add(idx)
-                        self._track_modified_box_uid(idx)
-                        if box_uid is not None:
+                        self._modified_boxes.add(updated_idx)
+                        self._track_modified_box_uid(updated_idx)
+                        if box_uid is not None and box_uid != 0:
                             if not hasattr(self, "_modified_box_uids"):
                                 self._modified_box_uids = set()
                             self._modified_box_uids.add(box_uid)
@@ -13155,8 +13260,28 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                                     expected_source_sha256=(rep_fp.sha256 if rep_fp is not None else None),
                                 )
 
-                                mod_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="mod")
-                                shutil.copy2(fpath, mod_bak_path)
+                                try:
+                                    mod_bak_path = make_collision_resistant_backup_path(fpath, bak_dir, tag="mod")
+                                    shutil.copy2(fpath, mod_bak_path)
+                                except Exception as backup_exc:
+                                    try:
+                                        self._restore_bundle_atomic(orig_bak_path, fpath)
+                                    except Exception as restore_exc:
+                                        # The write landed, but there is no valid redo image.
+                                        replaced_files_count += 1
+                                        if open_k in self.open_documents:
+                                            self.open_documents[open_k]["stale_disk_diverged"] = True
+                                        warning = (
+                                            f"Disk updated without Undo. Modified backup failed ({backup_exc}) "
+                                            f"and restore failed ({restore_exc}). Original backup: {orig_bak_path}"
+                                        )
+                                        replace_errors.append((str(fpath), warning))
+                                        if getattr(self, "logger", None):
+                                            self.logger.warning("Search", f"{fpath}: {warning}")
+                                        continue
+                                    raise RuntimeError(
+                                        f"Modified backup failed, original restored: {backup_exc}"
+                                    ) from backup_exc
 
                                 if open_k and open_k in pre_replace_snapshots:
                                     pre_replace_snapshots[open_k]["expected_doc"] = doc
@@ -13947,26 +14072,29 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 if hasattr(self, "set_status"):
                     self.set_status(msg, is_error=True)
                 return False
+            injected = False
             try:
-                self.current_doc.inject_box(target_idx, target_sp, target_tx, seg_texts=target_segs)
+                with _document_edit_checkpoint(self):
+                    self.current_doc.inject_box(target_idx, target_sp, target_tx, seg_texts=target_segs)
+                    injected = True
+                    self.is_box0_active = False
+                    self.current_box_idx = target_idx
+                    self._modified_boxes.add(target_idx)
+                    self._track_modified_box_uid(target_idx)
+                    if modified_uid is not None:
+                        self._modified_box_uids.add(modified_uid)
+                    self._mark_document_dirty(target_file or self.current_file_path)
+                    if refresh_ui:
+                        self._update_views()
             except ValueError as exc:
+                if injected:
+                    raise
                 msg = f"Undo/Redo aborted for box #{target_idx + 1}: {exc}"
                 if getattr(self, "logger", None):
                     self.logger.warning("Undo", msg)
                 if hasattr(self, "set_status"):
                     self.set_status(msg, is_error=True)
                 return False
-            self.is_box0_active = False
-            self.current_box_idx = target_idx
-            self._modified_boxes.add(target_idx)
-            if modified_uid is not None:
-                if not hasattr(self, "_modified_box_uids"):
-                    self._modified_box_uids = set()
-                self._modified_box_uids.add(modified_uid)
-            self._track_modified_box_uid(target_idx)
-            self._mark_document_dirty(target_file or self.current_file_path)
-            if refresh_ui:
-                self._update_views()
         elif isinstance(delta, MetadataDelta):
             target_title = delta.old_title if reverse else delta.new_title
             target_sub = delta.old_subtitle if reverse else delta.new_subtitle
@@ -13976,12 +14104,13 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 return False
             if not self.current_doc:
                 return False
-            self.current_doc.set_metadata(title=target_title, subtitle=target_sub, summary=target_summary)
-            self.is_box0_active = True
-            self.current_box_idx = 0
-            self._mark_document_dirty(target_file or self.current_file_path)
-            if refresh_ui:
-                self._update_views()
+            with _document_edit_checkpoint(self):
+                self.current_doc.set_metadata(title=target_title, subtitle=target_sub, summary=target_summary)
+                self.is_box0_active = True
+                self.current_box_idx = 0
+                self._mark_document_dirty(target_file or self.current_file_path)
+                if refresh_ui:
+                    self._update_views()
         elif isinstance(delta, DocumentRecordsDelta):
             target_file = Path(delta.file_path) if delta.file_path else None
             if not self._ensure_delta_target_active(target_file):
@@ -15893,138 +16022,148 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         try:
             while True:
                 msg = self._mtl_queue.get_nowait()
-                self._mtl_pending = max(0, getattr(self, "_mtl_pending", 0) - 1)
-                kind = msg[0]
-                if kind in ("box_success", "success"):
-                    if kind == "box_success":
-                        _, req_meta, result, engine_name = msg
-                    else:
-                        _, req_meta, result = msg
-                        engine_name = self.mtl_config.active_engine
-                    file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
-                    req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
-                    req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
-                    cur_rev = vars(self).get("_mtl_provider_rev", 0) if hasattr(self, "__dict__") else 0
-                    if req_rev is not None and req_rev != cur_rev:
-                        continue
-
-                    # Identity guard 1: Verify active document has not changed
-                    if not self.current_doc or id(self.current_doc) != doc_id:
-                        self.logger.info("MTL", f"Discarded stale MTL result for doc_id {doc_id} (active doc switched)")
-                        continue
-                    if str(self.current_file_path or "") != file_path_str:
-                        self.logger.info("MTL", f"Discarded stale MTL result for path {file_path_str} (path changed)")
-                        continue
-
-                    # Identity guard 2: Re-resolve target box by box_uid
-                    found_idx = None
-                    if b_uid is not None:
-                        for idx, b in enumerate(self.current_doc.boxes):
-                            if _get_box_uid(b) == b_uid:
-                                found_idx = idx
-                                break
-                    if found_idx is None:
-                        self.logger.info("MTL", f"Discarded stale MTL result: box_uid {b_uid} not found in document")
-                        continue
-
-                    # Identity guard 3: Re-verify source text has not changed in flight
-                    target_box = self.current_doc.boxes[found_idx]
-                    from ui.xuat_cache import external_gated, lookup, usable
-                    if len(req_meta) > 5:
-                        if (not usable(self) or req_seq != self._mtl_request_seq
-                                or req_meta[5:] != (self._xuat_index_seq, lookup(self, target_box))):
-                            continue
-                    elif external_gated(self):
-                        continue
-                    curr_hash = _hash_mtl_source(target_box.clean_text)
-                    if curr_hash != src_hash:
-                        self.logger.info("MTL", f"Discarded stale MTL result: source text for box {found_idx + 1} changed in flight")
-                        continue
-
-                    # Identity guard 4: Re-verify box is not locked against edits
-                    if self.is_box_locked(found_idx):
-                        self.logger.info("MTL", f"Discarded MTL result: box {found_idx + 1} is locked")
-                        continue
-
-                    # Identity guard 5: Re-verify monotonic request sequence
-                    min_seq = vars(self).get("_mtl_min_request_seq", 0) if hasattr(self, "__dict__") else 0
-                    latest_seq = max(self._latest_applied_mtl_seq.get(b_uid, 0), min_seq)
-                    if req_seq < latest_seq:
-                        self.logger.info("MTL", f"Discarded superseded MTL seq {req_seq} < {latest_seq} for box {b_uid}")
-                        continue
-                    self._latest_applied_mtl_seq[b_uid] = req_seq
-
-                    # Mutate AST first (S07 / BUG-13 mutate-before-undo)
-                    self._flush_quick_edit_session(sync_from_widget=False)
-                    old_speaker = target_box.speaker
-                    old_text = target_box.clean_text
-                    old_segs = [s.text for s in target_box.segs]
-                    try:
-                        self.current_doc.inject_box(found_idx, old_speaker, result)
-                    except Exception as exc:
-                        self.logger.warning(
-                            "MTL",
-                            f"Failed applying translation to Box {found_idx + 1}: {exc}",
-                        )
-                        notice = f"Translation result could not be applied: {exc}"
-                        self.show_toast(notice)
-                        self.lbl_status.config(text=notice)
-                        continue
-                    new_box = self.current_doc.boxes[found_idx]
-                    new_segs = [s.text for s in new_box.segs]
-
-                    self.undo_journal.record(
-                        BoxEditDelta(
-                            box_index=found_idx,
-                            old_speaker=old_speaker,
-                            new_speaker=old_speaker,
-                            old_text=old_text,
-                            new_text=result,
-                            file_path=str(self.current_file_path) if self.current_file_path else "",
-                            box_uid=b_uid,
-                            source="mtl",
-                            old_seg_texts=old_segs,
-                            new_seg_texts=new_segs,
-                        )
-                    )
-                    self._modified_boxes.add(found_idx)
-                    self._track_modified_box_uid(found_idx)
-                    self._mark_document_dirty(self.current_file_path)
-                    self._dirty_state_changed()
-                    self._update_views()
-                    self.show_toast(f"✓ Translated Box {found_idx + 1} via {engine_name}")
-                    self.lbl_status.config(text=f"Box {found_idx + 1} translated via {engine_name}")
-
-                elif kind in ("box_error", "error"):
-                    if kind == "box_error":
-                        _, req_meta, err_str, engine_name = msg
-                    else:
-                        _, req_meta, err_str = msg
-                        engine_name = self.mtl_config.active_engine
-                    file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
-                    req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
-                    req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
-                    cur_rev = vars(self).get("_mtl_provider_rev", 0) if hasattr(self, "__dict__") else 0
-                    if req_rev is not None and req_rev != cur_rev:
-                        continue
-                    from ui.xuat_cache import external_gated
-                    min_seq = vars(self).get("_mtl_min_request_seq", 0) if hasattr(self, "__dict__") else 0
-                    if (req_seq != self._mtl_request_seq
-                            or req_seq < min_seq
-                            or (len(req_meta) > 5 and req_meta[5] != self._xuat_index_seq)
-                            or (len(req_meta) <= 5 and external_gated(self))):
-                        continue
-                    if self.current_doc and id(self.current_doc) == doc_id:
-                        self.logger.error("MTL", f"Translation failed via {engine_name}: {err_str}")
-                        self.show_toast(f"❌ Translation failed: {err_str}")
-                        self.lbl_status.config(text=f"Translation failed: {err_str}")
-
-                elif kind == "box_cancelled":
-                    req_meta = msg[1] if len(msg) > 1 and isinstance(msg[1], tuple) else ()
-                    if len(req_meta) >= 5:
+                try:
+                    self._mtl_pending = max(0, getattr(self, "_mtl_pending", 0) - 1)
+                    kind = msg[0]
+                    if kind in ("box_success", "success"):
+                        if kind == "box_success":
+                            _, req_meta, result, engine_name = msg
+                        else:
+                            _, req_meta, result = msg
+                            engine_name = self.mtl_config.active_engine
+                        file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
                         req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
-                        if isinstance(req_revs, dict):
-                            req_revs.pop(req_meta[4], None)
+                        req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
+                        cur_rev = vars(self).get("_mtl_provider_rev", 0) if hasattr(self, "__dict__") else 0
+                        if req_rev is not None and req_rev != cur_rev:
+                            continue
+
+                        # Identity guard 1: Verify active document has not changed
+                        if not self.current_doc or id(self.current_doc) != doc_id:
+                            self.logger.info("MTL", f"Discarded stale MTL result for doc_id {doc_id} (active doc switched)")
+                            continue
+                        if str(self.current_file_path or "") != file_path_str:
+                            self.logger.info("MTL", f"Discarded stale MTL result for path {file_path_str} (path changed)")
+                            continue
+
+                        # Identity guard 2: Re-resolve target box by box_uid
+                        found_idx = None
+                        if b_uid is not None and b_uid != 0:
+                            for idx, b in enumerate(self.current_doc.boxes):
+                                if _get_box_uid(b) == b_uid:
+                                    found_idx = idx
+                                    break
+                        if found_idx is None:
+                            self.logger.info("MTL", f"Discarded stale MTL result: box_uid {b_uid} not found in document")
+                            continue
+
+                        # Identity guard 3: Re-verify source text has not changed in flight
+                        target_box = self.current_doc.boxes[found_idx]
+                        from ui.xuat_cache import external_gated, lookup, usable
+                        if len(req_meta) > 5:
+                            if (not usable(self) or req_seq != self._mtl_request_seq
+                                    or req_meta[5:] != (self._xuat_index_seq, lookup(self, target_box))):
+                                continue
+                        elif external_gated(self):
+                            continue
+                        curr_hash = _hash_mtl_source(target_box.clean_text)
+                        if curr_hash != src_hash:
+                            self.logger.info("MTL", f"Discarded stale MTL result: source text for box {found_idx + 1} changed in flight")
+                            continue
+
+                        # Identity guard 4: Re-verify box is not locked against edits
+                        if self.is_box_locked(found_idx):
+                            self.logger.info("MTL", f"Discarded MTL result: box {found_idx + 1} is locked")
+                            continue
+
+                        # Identity guard 5: Re-verify monotonic request sequence
+                        min_seq = vars(self).get("_mtl_min_request_seq", 0) if hasattr(self, "__dict__") else 0
+                        latest_seq = max(self._latest_applied_mtl_seq.get(b_uid, 0), min_seq)
+                        if req_seq < latest_seq:
+                            self.logger.info("MTL", f"Discarded superseded MTL seq {req_seq} < {latest_seq} for box {b_uid}")
+                            continue
+
+                        # Mutate AST first (S07 / BUG-13 mutate-before-undo)
+                        self._flush_quick_edit_session(sync_from_widget=False)
+                        old_speaker = target_box.speaker
+                        old_text = target_box.clean_text
+                        old_segs = [s.text for s in target_box.segs]
+                        try:
+                            self.current_doc.inject_box(found_idx, old_speaker, result)
+                        except Exception as exc:
+                            self.logger.warning(
+                                "MTL",
+                                f"Failed applying translation to Box {found_idx + 1}: {exc}",
+                            )
+                            notice = f"Translation result could not be applied: {exc}"
+                            self.show_toast(notice)
+                            self.lbl_status.config(text=notice)
+                            continue
+                        updated_idx = _resolve_edited_box_index(self.current_doc.boxes, b_uid, found_idx)
+                        if updated_idx is None:
+                            self.logger.warning("MTL", f"Box {b_uid} disappeared after injection, skipping undo record")
+                            continue
+                        found_idx = updated_idx
+                        new_box = self.current_doc.boxes[found_idx]
+                        new_segs = [s.text for s in new_box.segs]
+
+                        self.undo_journal.record(
+                            BoxEditDelta(
+                                box_index=found_idx,
+                                old_speaker=old_speaker,
+                                new_speaker=old_speaker,
+                                old_text=old_text,
+                                new_text=new_box.clean_text,
+                                file_path=str(self.current_file_path) if self.current_file_path else "",
+                                box_uid=b_uid,
+                                source="mtl",
+                                old_seg_texts=old_segs,
+                                new_seg_texts=new_segs,
+                            )
+                        )
+                        self._latest_applied_mtl_seq[b_uid] = req_seq
+                        self._modified_boxes.add(found_idx)
+                        self._track_modified_box_uid(found_idx)
+                        self._mark_document_dirty(self.current_file_path)
+                        self._dirty_state_changed()
+                        self._update_views()
+                        self.show_toast(f"✓ Translated Box {found_idx + 1} via {engine_name}")
+                        self.lbl_status.config(text=f"Box {found_idx + 1} translated via {engine_name}")
+
+                    elif kind in ("box_error", "error"):
+                        if kind == "box_error":
+                            _, req_meta, err_str, engine_name = msg
+                        else:
+                            _, req_meta, err_str = msg
+                            engine_name = self.mtl_config.active_engine
+                        file_path_str, doc_id, b_uid, src_hash, req_seq = req_meta[:5]
+                        req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
+                        req_rev = req_revs.pop(req_seq, None) if isinstance(req_revs, dict) else None
+                        cur_rev = vars(self).get("_mtl_provider_rev", 0) if hasattr(self, "__dict__") else 0
+                        if req_rev is not None and req_rev != cur_rev:
+                            self.logger.info("MTL", f"Discarded superseded MTL error seq {req_seq} (provider changed)")
+                            continue
+                        from ui.xuat_cache import external_gated
+                        min_seq = vars(self).get("_mtl_min_request_seq", 0) if hasattr(self, "__dict__") else 0
+                        if (req_seq != self._mtl_request_seq
+                                or req_seq < min_seq
+                                or (len(req_meta) > 5 and req_meta[5] != self._xuat_index_seq)
+                                or (len(req_meta) <= 5 and external_gated(self))):
+                            self.logger.info("MTL", f"Discarded superseded MTL error seq {req_seq} for box {b_uid}")
+                            continue
+                        if self.current_doc and id(self.current_doc) == doc_id:
+                            self.logger.error("MTL", f"Translation failed via {engine_name}: {err_str}")
+                            self.show_toast(f"❌ Translation failed: {err_str}")
+                            self.lbl_status.config(text=f"Translation failed: {err_str}")
+
+                    elif kind == "box_cancelled":
+                        req_meta = msg[1] if len(msg) > 1 and isinstance(msg[1], tuple) else ()
+                        if len(req_meta) >= 5:
+                            req_revs = vars(self).get("_mtl_box_req_revs") if hasattr(self, "__dict__") else None
+                            if isinstance(req_revs, dict):
+                                req_revs.pop(req_meta[4], None)
+                except Exception as exc:
+                    self.logger.exception("MTL", exc)
 
         except queue.Empty:
             pass

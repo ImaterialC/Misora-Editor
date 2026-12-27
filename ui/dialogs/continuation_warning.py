@@ -17,7 +17,7 @@ from ui.theme_utils import (
     _ensure_wcag_fg,
     _wcag_muted_fg,
     best_contrast_fg,
-    wcag_relative_luminance,
+    is_light_theme,
 )
 
 
@@ -29,7 +29,7 @@ def _compute_dialog_palette(theme: dict[str, str]) -> dict[str, str]:
     bg_editor = theme.get("bg_editor", "#181820")
     border = theme.get("border", "#30303e")
     accent = theme.get("misora_pink", "#ff7da7")
-    is_light = wcag_relative_luminance(bg_main) >= 0.5
+    is_light = is_light_theme(bg_main)
 
     fg_main = _ensure_wcag_fg(theme.get("fg_text", "#f0f0f5"), bg_main, min_ratio=4.5)
     fg_panel = _ensure_wcag_fg(theme.get("fg_text", "#f0f0f5"), bg_panel, min_ratio=4.5)

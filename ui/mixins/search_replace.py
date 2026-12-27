@@ -19,6 +19,7 @@ from core.search_engine import (
 )
 from core.story_ast import Record, StoryDocument
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.theme_utils import contrast_safe_accent_fg
 
 
 _DEFAULT_SCRIPT_DIR = Path(__file__).resolve().parents[2]
@@ -669,6 +670,9 @@ class SearchReplaceMixin:
 
         self.txt_results.config(state="normal")
         self.txt_results.delete("1.0", tk.END)
+        self.txt_results.tag_configure(
+            "box_badge", foreground=contrast_safe_accent_fg(self.theme["accent_blue"], self.theme["bg_editor"]),
+        )
 
         line_no = 1
         for grp in self.search_file_groups:

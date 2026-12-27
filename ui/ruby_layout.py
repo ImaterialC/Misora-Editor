@@ -168,12 +168,19 @@ def hit_test_token(layout: Optional[RubyLayoutResult], x: float, y: float) -> Op
     row_items: List[PositionedToken] = []
     half_gap = layout.line_gap * 0.5
     for item in layout.items:
-        if item.x <= x <= (item.x + item.cell_w) and item.y <= y <= (item.y + item.cell_h):
-            return item.index
         if (item.y - half_gap) <= y <= (item.y + item.cell_h + half_gap):
             row_items.append(item)
 
     if row_items:
+        row = min(row_items, key=lambda item: (
+            not (item.y <= y <= item.y + item.cell_h),
+            abs(item.y + item.cell_h * 0.5 - y),
+            item.y,
+        ))
+        row_items = [item for item in row_items if item.line_idx == row.line_idx]
+        for item in row_items:
+            if item.x <= x <= item.x + item.cell_w:
+                return item.index
         if x < row_items[0].x:
             return row_items[0].index
         if x > row_items[-1].x + row_items[-1].cell_w:
@@ -193,6 +200,8 @@ def _clamp_range(layout: Optional[RubyLayoutResult], start_idx: int, end_idx: in
     if layout is None or not layout.tokens:
         return None
     n = len(layout.tokens)
+    if max(start_idx, end_idx) < 0 or min(start_idx, end_idx) >= n:
+        return None
     lo = max(0, min(n - 1, int(min(start_idx, end_idx))))
     hi = max(0, min(n - 1, int(max(start_idx, end_idx))))
     return lo, hi

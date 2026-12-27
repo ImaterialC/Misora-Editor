@@ -7,7 +7,9 @@ from typing import List, Optional
 from ui.adv_inspector import AdvInspector
 from ui.dialogs.common import DIALOGUE_MAX_DIGITS, DIALOGUE_MAX_LINES
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
-from ui.theme_utils import HEX_COLOR_RE, _wcag_muted_fg, best_contrast_fg, wcag_relative_luminance
+from ui.theme_utils import (
+    HEX_COLOR_RE, _wcag_muted_fg, best_contrast_fg, contrast_safe_accent_fg, wcag_relative_luminance,
+)
 from ui.widgets import NguiColorPickerPopup, create_tooltip
 from ui.pa01_layout import (
     INITIAL_INSERT_TIP,
@@ -172,7 +174,7 @@ class PanelsMixin:
         self.txt_results.tag_configure(
             "box_badge",
             font=("Consolas", max(8, u_sz - 1), "bold"),
-            foreground=t["accent_blue"],
+            foreground=contrast_safe_accent_fg(t["accent_blue"], t["bg_editor"]),
         )
         self.txt_results.tag_configure(
             "speaker_tag",
