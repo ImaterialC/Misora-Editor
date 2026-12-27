@@ -162,7 +162,10 @@ jobs:
             tests.test_story_family \
             tests.test_story_workflow_headless_contract \
             tests.test_sub01_subtitle_model_and_codecs \
-            tests.test_sub01_subtitle_io_and_search
+            tests.test_sub01_subtitle_io_and_search \
+            tests.test_sub02_subtitle_workspace_ui \
+            tests.test_lipsync_others_io \
+            tests.test_lipsync_editor_integration
 
       - name: Step E — post-run zero-bytecode assertion
         shell: bash

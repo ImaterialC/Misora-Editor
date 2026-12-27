@@ -1,7 +1,13 @@
 # Completed Milestones
 
-**Current baseline:** `v1.5.9` Auto Story Phase 4 (`feat/v159-autostory-token-web-branches`) · public release `1.5.0` · 2026-12-27.
+**Current baseline:** `v1.6.0` Checkpoint 3 release candidate (`release/v160-audit-remediation`) · public release `1.5.0` · 2026-12-28.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
+
+## v1.6.0 — audit remediation and monolith decomposition
+
+**Engineering scope implemented; final release gate in progress.** The 20-report Dual-AI audit remediation covers Batches A–D. Waves E1–E4 split Story workflow ownership, shared Win32 process support, UI behavior kernels, and MTL/XUAT/Options dialog implementations while preserving compatibility façades. The decomposition reduced `misora.py` from 18,630 to 3,140 lines, `core/story_workflow.py` from 3,181 to 944, `ui/dialogs/options_modal.py` from 3,641 to 797, `ui/dialogs/mtl.py` from 2,689 to 42, and `ui/dialogs/xuat.py` from 2,561 to 34. Headless CI registration is 46 suites (up from 43); `Audit_2026-12-27/` has been removed.
+
+Windows / Python 3.12 local release-candidate verification: **46 suites / 620 tests** (`614 PASS / 6 SKIP / 0 FAIL / 0 ERROR`); the seven requested safety/live-Tk suites: **50 PASS / 0 SKIP / 0 FAIL / 0 ERROR**. The 271-file in-memory compile, byte-size guards (`PROJECT_STATE.md` 10,185 B; `AGENTS.md` 5,125 B), zero-`.pyc` check and `git diff --check` passed. Ruff reported 154 diagnostics in touched test files, with no new diagnostics against the pre-change files. N-4 regeneration/parity, Hosted CI, PR merge, and temporary release-branch cleanup remain pending; final pinned evidence belongs in the `ImaterialC/A` verification report.
 
 ## DEF-10 — UI modular decomposition
 

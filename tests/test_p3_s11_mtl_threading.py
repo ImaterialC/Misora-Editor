@@ -110,7 +110,22 @@ class TestP3S11MTLThreading(S11TestBase):
 
         # Helper to extract function source by name
         def get_function_src(fn_name: str, class_name: str = "") -> str:
-            if class_name in ("MTLSettingsDialog", "TranslatorAssistantDialog", "MisoraApp"):
+            if class_name == "MisoraApp":
+                import inspect
+                import textwrap
+
+                from ui.kernels import mtl_host_kernel
+
+                method = getattr(mtl_host_kernel, fn_name, None)
+                self.assertTrue(callable(method), f"Could not find extracted MisoraApp.{fn_name}")
+                host_method = getattr(misora.MisoraApp, fn_name, None)
+                self.assertTrue(callable(host_method), f"MisoraApp.{fn_name} compatibility wrapper is missing")
+                self.assertIn(
+                    f"mtl_host_kernel.{fn_name}(self)",
+                    textwrap.dedent(inspect.getsource(host_method)),
+                )
+                return textwrap.dedent(inspect.getsource(method))
+            if class_name in ("MTLSettingsDialog", "TranslatorAssistantDialog"):
                 import inspect
                 import textwrap
 

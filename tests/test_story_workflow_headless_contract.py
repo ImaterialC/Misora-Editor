@@ -235,6 +235,8 @@ class StoryPacketAndWorkerV4Tests(unittest.TestCase):
         })
         self.assertNotIn("<img src=x", html)
         self.assertIn(r"\u003cimg", html)
+        self.assertLess(html.index("await navigator.clipboard.writeText(text)"),
+                        html.index("if(group===controls && mark)mark()"))
         code = (
             "import sys; import core; import core.story_kyouka; import core.story_workflow; "
             "import core.story_dashboard; "
@@ -350,10 +352,16 @@ class StoryPacketAndWorkerV4Tests(unittest.TestCase):
 
         valid = b"@v4\n@1\nHello @@Hiyori\n@hold 2\nWaiting for cast\n@end\n"
         parsed = story_worker.decode_episode_reply(valid)
-        self.assertEqual(parsed["lines"]["1"], "Hello @Hiyori")
+        self.assertEqual(parsed["lines"]["1"], "Hello @@Hiyori")
         self.assertEqual(
             story_worker.parse_direct_block_reply(valid.decode("utf-8"))["lines"]["1"],
-            "Hello @Hiyori",
+            "Hello @@Hiyori",
+        )
+        leading_escape = b"@v4\n@1\n@@Hello\n@end\n"
+        self.assertEqual(story_worker.decode_episode_reply(leading_escape)["lines"]["1"], "@Hello")
+        self.assertEqual(
+            story_worker.parse_direct_block_reply(leading_escape.decode("utf-8"))["lines"]["1"],
+            "@Hello",
         )
         self.assertEqual(parsed["hold"]["2"], "Waiting for cast")
         self.assertEqual(story_worker.decode_episode_reply(b'{"version":4,"lines":{"1":"Hello"}}')["lines"]["1"], "Hello")
@@ -980,6 +988,8 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 checkpoint.write_bytes(b"unfinished checkpoint")
                 self.assertEqual(story_workflow.main(["cancel", "--run", run, "--yes", *base]), 0)
                 self.assertFalse(story_worker.read(work / ".local" / f"{run}.json")["active"])
+                self.assertTrue(first_result.is_file())
+                self.assertTrue(checkpoint.is_file())
                 self.assertEqual(story_workflow.main(["clear", "--run", run, "--yes", *base]), 0)
                 self.assertFalse(first_result.exists())
                 self.assertFalse(checkpoint.exists())
@@ -1140,6 +1150,26 @@ class StoryKyoukaContractTests(unittest.TestCase):
                     returncode=2, stdout=b"", stderr=b"unrecognized --list-bundles")), \
                     self.assertRaisesRegex(ValueError, "Upgrade Kyouka"):
                 story_kyouka.list_story_bundles(root)
+
+    def test_kyouka_inventory_requires_object_and_recovers_missing_truth_version(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdn, _tl, work, _kyouka, _lib = self._workspace(root)
+            cache = work / ".local" / "kyouka_inventory.json"
+            cache.write_text("[]", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Kyouka JSON object"):
+                story_workflow._read_kyouka_inventory(cache.parent)
+            with self.assertRaisesRegex(ValueError, "inventory payload"):
+                story_workflow._load_kyouka_inventory(cache.parent, cdn, ADV, data=[])
+
+            response = {
+                "status": "updated", "updated": True, "application_version": "1.0.148",
+                "db_path": "master_cdb_derived.db", "warnings": [], "error": None,
+            }
+            with mock.patch("core.story_kyouka._invoke", return_value=response):
+                result = story_kyouka.update_master_db(root / "kyouka")
+            self.assertTrue(result.updated)
+            self.assertIsNone(result.truth_version)
 
     def test_kyouka_root_guard_interpreter_path_and_bundle_traversal(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1395,6 +1425,35 @@ class StoryReceiptDurabilityTests(unittest.TestCase):
                 self.assertFalse(dest.exists())
                 self.assertEqual(story_worker.read(journal)["state"], "undone")
 
+    def test_interrupted_undo_and_cleared_blocked_receipts_recover_safely(self):
+        sid, run, payload = "1000001", "20261227-0123456789", b"receipt bytes"
+        source_sha = _sha256(b"source")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            output, journal = self._journal(
+                root, ADV, sid, self._receipt(sid, ADV, payload, state="undo_pending", run=run),
+            )
+            dest = output / ADV.filename(sid)
+            dest.write_bytes(payload)
+            state, _path, reason = story_apply.inspect_receipt(
+                sid, output, journal, expected_run=run, expected_source_sha=source_sha,
+            )
+            self.assertEqual((state, reason), ("recoverable_undo", "interrupted undo before unlink"))
+            self.assertEqual(story_apply.reconcile_pending_receipt(
+                sid, output, journal, expected_run=run, expected_source_sha=source_sha, for_undo=True,
+            )[0], "cleared_unpublished")
+            self.assertFalse(dest.exists())
+            self.assertEqual(story_worker.read(journal)["state"], "undone")
+
+            story_worker.save(journal, self._receipt(sid, ADV, payload, state="blocked", run=run))
+            dest.write_bytes(b"independent collision")
+            self.assertEqual(story_apply.inspect_receipt(sid, output, journal)[0], "conflict_blocked")
+            dest.unlink()
+            self.assertEqual(story_apply.reconcile_pending_receipt(sid, output, journal)[0],
+                             "cleared_unpublished")
+            self.assertFalse(dest.exists())
+            self.assertEqual(story_worker.read(journal)["state"], "undone")
+
     def test_receipt_provenance_hash_leaf_reparse_and_legacy_compatibility(self):
         sid, run, payload = "1000001", "20261227-0123456789", b"receipt bytes"
         with tempfile.TemporaryDirectory() as td:
@@ -1586,6 +1645,16 @@ class StoryPhase2WorkerProtocolTests(unittest.TestCase):
         self.assertEqual(story_worker.decode_reply(b"\xef\xbb\xbf  {\"batch\":\"deadbeef\",\"t\":{},\"hold\":{}}"),
                          {"batch": "deadbeef", "t": {}, "hold": {}})
 
+    def test_same_reply_normalizes_wire_format_and_preserves_version_type(self) -> None:
+        json_reply = b'{"version":4,"lines":{"1":"Hello","2":"Thanks"}}'
+        reordered = b'{ "lines" : {"2":"Thanks","1":"Hello"}, "version":4 }'
+        block_reply = b"@v4\n@1\nHello\n@2\nThanks\n@end\n"
+        self.assertTrue(story_workflow._same_reply(json_reply, reordered))
+        self.assertTrue(story_workflow._same_reply(json_reply, block_reply))
+        self.assertFalse(story_workflow._same_reply(
+            json_reply, b'{"version":true,"lines":{"1":"Hello","2":"Thanks"}}',
+        ))
+
     def test_mixed_slot_isolation_holds_replay_and_healthy_episode_progress(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "job"
@@ -1678,6 +1747,11 @@ class StoryPhase2WorkerProtocolTests(unittest.TestCase):
             with self.subTest(echo=echo), self.assertRaisesRegex(ValueError, "wire echo leak"):
                 story_worker._validate_value({"text": "日本語"}, echo)
         story_worker._validate_value({"text": "Literal @batch deadbeef"}, "Literal @batch deadbeef")
+        story_worker._validate_value({"text": "日本語"}, "The @batch process is ready")
+        story_worker._validate_value({"text": "日本語"}, "This @batch is ordinary prose")
+        for junk in ("TODO list", "Translator note: check", "placeholder"):
+            with self.subTest(junk=junk):
+                self.assertEqual(story_worker.check_line("日本語", junk), "dummy/note")
         lines = {str(i): {"text": f"日本語 source line number {i}", "role": "dialogue"}
                  for i in range(1, 4)}
         self.assertEqual(story_worker._collapse(lines, {k: "Same English" for k in lines}), set(lines))

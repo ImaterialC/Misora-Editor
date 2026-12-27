@@ -470,15 +470,18 @@ class TestMod12UIMixinsMtlDrawerExtract(unittest.TestCase):
         self.assertEqual(master.id, "self")
         self.assertIn("var_mtl_all_engine", misora.MisoraApp._TK_VAR_ATTRS)
 
-        misora_path = REPO_ROOT / "misora.py"
-        misora_tree = ast.parse(misora_path.read_text(encoding="utf-8"), filename=str(misora_path))
-        teardown = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
+        lifecycle_path = REPO_ROOT / "ui" / "kernels" / "lifecycle_prefs_kernel.py"
+        lifecycle_tree = ast.parse(lifecycle_path.read_text(encoding="utf-8"), filename=str(lifecycle_path))
+        next(
+            node for node in lifecycle_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_teardown_app_resources"
+        )
         attributes = {
-            node.attr for node in ast.walk(teardown)
+            node.attr for node in ast.walk(lifecycle_tree)
             if isinstance(node, ast.Attribute)
         }
         string_constants = {
-            node.value for node in ast.walk(teardown)
+            node.value for node in ast.walk(lifecycle_tree)
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         }
         self.assertIn("_mtl_drawer_poll_id", attributes | string_constants)
@@ -488,9 +491,14 @@ class TestMod12UIMixinsMtlDrawerExtract(unittest.TestCase):
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
                 and node.func.attr == "_cancel_mtl_all_batch"
-                for node in ast.walk(teardown)
+                for node in ast.walk(lifecycle_tree)
             )
         )
+        misora_path = REPO_ROOT / "misora.py"
+        misora_source = misora_path.read_text(encoding="utf-8")
+        misora_tree = ast.parse(misora_source, filename=str(misora_path))
+        wrapper = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
+        self.assertIn("lifecycle_prefs_kernel._teardown_app_resources(self)", ast.get_source_segment(misora_source, wrapper) or "")
 
     def test_05_symbol_indexer_includes_mtl_drawer_mixin(self) -> None:
         indexer_path = REPO_ROOT / "tools" / "generate_symbol_index.py"

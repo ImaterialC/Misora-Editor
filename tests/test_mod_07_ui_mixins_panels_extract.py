@@ -263,17 +263,30 @@ class TestMod07UIMixinsPanelsExtract(unittest.TestCase):
         )
         self.assertFalse(mapped_dash, "self.btn_dash must remain parented to self and unmapped")
 
-        misora_path = REPO_ROOT / "misora.py"
-        misora_tree = ast.parse(misora_path.read_text(encoding="utf-8"), filename=str(misora_path))
-        teardown = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
+        lifecycle_path = REPO_ROOT / "ui" / "kernels" / "lifecycle_prefs_kernel.py"
+        lifecycle_tree = ast.parse(lifecycle_path.read_text(encoding="utf-8"), filename=str(lifecycle_path))
+        teardown = next(
+            node for node in lifecycle_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_teardown_app_resources"
+        )
         identifiers = {
-            node.attr for node in ast.walk(teardown) if isinstance(node, ast.Attribute)
+            node.attr for node in ast.walk(lifecycle_tree) if isinstance(node, ast.Attribute)
         } | {
-            node.value for node in ast.walk(teardown)
+            node.value for node in ast.walk(lifecycle_tree)
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         }
         self.assertIn("_cont_resize_job", identifiers)
         self.assertIn("_color_picker_win", identifiers)
+        teardown_source = ast.get_source_segment(lifecycle_path.read_text(encoding="utf-8"), teardown) or ""
+        self.assertIn("_cancel_pending_jobs(self)", teardown_source)
+        self.assertIn("_release_tk_resources(self)", teardown_source)
+        misora_path = REPO_ROOT / "misora.py"
+        misora_tree = ast.parse(misora_path.read_text(encoding="utf-8"), filename=str(misora_path))
+        wrapper = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
+        self.assertIn(
+            "lifecycle_prefs_kernel._teardown_app_resources(self)",
+            ast.get_source_segment(misora_path.read_text(encoding="utf-8"), wrapper) or "",
+        )
 
     def test_05_symbol_indexer_includes_panels_mixin(self) -> None:
         indexer_path = REPO_ROOT / "tools" / "generate_symbol_index.py"
