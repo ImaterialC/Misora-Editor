@@ -1019,9 +1019,10 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
 class TestV154NativeAdvEditing(unittest.TestCase):
     """V154-STEP2 host bindings: real journal, checkpoint and XUAT decision paths.
 
-    All apps are MisoraApp.__new__ stubs; no Tk root is created. The production
-    QUALIFIED_TRANSITIONS set stays empty — positive cases patch it with a
-    test-only policy derived from the assessed target's own transition key.
+    All apps are MisoraApp.__new__ stubs; no Tk root is created. Owner decision
+    (2026-12-27) removed the QUALIFIED_TRANSITIONS policy gate: a clean
+    structural assessment plus the persisted opt-in permits the edit, so
+    positive cases propose directly and negatives exercise the real guards.
     """
 
     @staticmethod
@@ -1035,17 +1036,6 @@ class TestV154NativeAdvEditing(unittest.TestCase):
     @staticmethod
     def _window(*args: str) -> Record:
         return Record(cmd_id=85, cmd_name="cmd_85", args=list(args))
-
-    @classmethod
-    def _policy_for(cls, doc, index: int, command: int, *values: int, facts=None):
-        from core import adv_edits
-
-        kwargs = dict(policy=frozenset())
-        if facts:
-            kwargs.update(facts)
-        info = adv_edits.assess_existing_adv_edit(doc, index, command, **kwargs)
-        assert info.target is not None, info.reason
-        return frozenset(info.target.transition(v) for v in values)
 
     def _adv_app(self, td: str, records, box_idx: int):
         from core import adv_edits
@@ -1122,10 +1112,6 @@ class TestV154NativeAdvEditing(unittest.TestCase):
         app._record_saved_checkpoint(file_path, doc, "")
         return app, file_path, doc, entry
 
-    def _propose(self, app, command, value, policy):
-        with patch.object(__import__("core.adv_edits", fromlist=["x"]), "QUALIFIED_TRANSITIONS", policy):
-            return app._adv_propose(command, value)
-
     def test_01_apply_commits_one_native_delta_with_exact_rollback_state(self):
         from core import adv_edits
 
@@ -1135,18 +1121,16 @@ class TestV154NativeAdvEditing(unittest.TestCase):
                 self._size("23"), self._print("C", "three"),
             ]
             app, file_path, doc, entry = self._adv_app(td, records, 1)
-            policy = self._policy_for(doc, 1, 36, 23, facts=app._adv_facts())
-            with patch.object(adv_edits, "QUALIFIED_TRANSITIONS", policy):
-                proposal = app._adv_propose(36, 23)
-                self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
-                self.assertTrue(proposal.target.shared)
-                app._adv_pending = proposal
-                # Shared ranges require explicit consent bound to this proposal.
-                self.assertFalse(app._apply_native_adv(proposal))
-                self.assertEqual(doc.records[0].args, ["050"])
-                app._adv_pending = proposal
-                app._adv_consent = proposal
-                self.assertTrue(app._apply_native_adv(proposal))
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            self.assertTrue(proposal.target.shared)
+            app._adv_pending = proposal
+            # Shared ranges require explicit consent bound to this proposal.
+            self.assertFalse(app._apply_native_adv(proposal))
+            self.assertEqual(doc.records[0].args, ["050"])
+            app._adv_pending = proposal
+            app._adv_consent = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
             self.assertEqual(doc.records[0].args, ["23"])
             self.assertTrue(app.is_dirty)
             self.assertTrue(entry["dirty"])
@@ -1179,29 +1163,36 @@ class TestV154NativeAdvEditing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             records = [self._size("50"), self._print("A", "one")]
             app, file_path, doc, entry = self._adv_app(td, records, 0)
-            # Production policy (empty) can never produce an applicable proposal.
+            # Opt-out: the persisted preference gates every proposal.
+            app.adv_command_editing = False
+            self.assertEqual(app._adv_availability(36).code, "locked")
             denied = app._adv_propose(36, 23)
             self.assertNotIsInstance(denied, adv_edits.AdvEditProposal)
             self.assertFalse(app._apply_native_adv(denied))
             self.assertEqual(app.undo_journal.get_undo_depth(str(file_path)), 0)
+            app.adv_command_editing = True
+            # Out-of-domain and no-op destinations never produce a proposal.
+            for bad in (3, 101, 50, "23", True):
+                with self.subTest(value=bad):
+                    self.assertNotIsInstance(app._adv_propose(36, bad),
+                                             adv_edits.AdvEditProposal)
             # No pending proposal at all.
             self.assertFalse(app._apply_native_adv(None))
-            policy = self._policy_for(doc, 0, 36, 23, facts=app._adv_facts())
-            with patch.object(adv_edits, "QUALIFIED_TRANSITIONS", policy):
-                proposal = app._adv_propose(36, 23)
-                app._adv_pending = proposal
-                # Wrong pending identity and reentrancy are refused.
-                self.assertFalse(app._apply_native_adv(object()))
-                app._adv_busy = True
-                self.assertFalse(app._apply_native_adv(proposal))
-                app._adv_busy = False
-                # Single consumer needs no consent; stale re-plan after drift fails.
-                doc.records[0].args[0] = "60"
-                self.assertFalse(app._apply_native_adv(proposal))
-                doc.records[0].args[0] = "50"
-                self.assertEqual(app.undo_journal.get_undo_depth(str(file_path)), 0)
-                self.assertFalse(app.is_dirty)
-                self.assertFalse(entry["dirty"])
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            # Wrong pending identity and reentrancy are refused.
+            self.assertFalse(app._apply_native_adv(object()))
+            app._adv_busy = True
+            self.assertFalse(app._apply_native_adv(proposal))
+            app._adv_busy = False
+            # Single consumer needs no consent; stale re-plan after drift fails.
+            doc.records[0].args[0] = "60"
+            self.assertFalse(app._apply_native_adv(proposal))
+            doc.records[0].args[0] = "50"
+            self.assertEqual(app.undo_journal.get_undo_depth(str(file_path)), 0)
+            self.assertFalse(app.is_dirty)
+            self.assertFalse(entry["dirty"])
 
     def test_03_undo_redo_native_restores_exact_token_and_saved_baseline(self):
         from core import adv_edits
@@ -1209,12 +1200,12 @@ class TestV154NativeAdvEditing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             records = [self._size("050"), self._print("A", "one")]
             app, file_path, doc, entry = self._adv_app(td, records, 0)
-            policy = self._policy_for(doc, 0, 36, 23, facts=app._adv_facts())
-            with patch.object(adv_edits, "QUALIFIED_TRANSITIONS", policy):
-                proposal = app._adv_propose(36, 23)
-                app._adv_pending = proposal
-                self.assertTrue(app._apply_native_adv(proposal))
-            self.assertEqual(doc.records[0].args, ["23"])
+            proposal = app._adv_propose(36, 100)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            self.assertEqual(proposal.argument, "100")
+            app._adv_pending = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
+            self.assertEqual(doc.records[0].args, ["100"])
             self.assertTrue(app.is_dirty)
 
             # Successful primary write rebases the saved comparison.
@@ -1231,7 +1222,7 @@ class TestV154NativeAdvEditing(unittest.TestCase):
             self.assertFalse(app.is_dirty)
             self.assertFalse(entry["dirty"])
             saved_sources = dict(app._adv_saved_sources[str(file_path)])
-            self.assertEqual(saved_sources[doc.records[0].uid][2], ("23",))
+            self.assertEqual(saved_sources[doc.records[0].uid][2], ("100",))
 
             # Undo restores the exact original token "050", not a canonicalized form.
             app.on_undo()
@@ -1239,7 +1230,7 @@ class TestV154NativeAdvEditing(unittest.TestCase):
             self.assertTrue(app.is_dirty)
             self.assertTrue(entry["dirty"])
             app.on_redo()
-            self.assertEqual(doc.records[0].args, ["23"])
+            self.assertEqual(doc.records[0].args, ["100"])
             self.assertFalse(app.is_dirty)
             self.assertFalse(entry["dirty"])
 
@@ -1249,21 +1240,55 @@ class TestV154NativeAdvEditing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             records = [self._size("50"), self._print("A", "one")]
             app, file_path, doc, entry = self._adv_app(td, records, 0)
-            policy = self._policy_for(doc, 0, 36, 23, facts=app._adv_facts())
-            with patch.object(adv_edits, "QUALIFIED_TRANSITIONS", policy):
-                proposal = app._adv_propose(36, 23)
-                app._adv_pending = proposal
-                state = app.undo_journal._get_state(str(file_path))
-                depth, revision = len(state.undo_stack), state.revision
-                with patch.object(app.undo_journal, "record_native_adv",
-                                  side_effect=RuntimeError("journal boom")):
-                    self.assertFalse(app._apply_native_adv(proposal))
-                self.assertEqual(doc.records[0].args, ["50"])
-                self.assertFalse(app.is_dirty)
-                self.assertFalse(entry["dirty"])
-                self.assertEqual(len(state.undo_stack), depth)
-                self.assertEqual(state.revision, revision)
-                self.assertEqual(state.redo_stack, [])
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            state = app.undo_journal._get_state(str(file_path))
+            depth, revision = len(state.undo_stack), state.revision
+            last_active = app.undo_journal._last_active_file
+            with patch.object(app.undo_journal, "record_native_adv",
+                              side_effect=RuntimeError("journal boom")):
+                self.assertFalse(app._apply_native_adv(proposal))
+            self.assertEqual(doc.records[0].args, ["50"])
+            self.assertFalse(app.is_dirty)
+            self.assertFalse(entry["dirty"])
+            self.assertEqual(len(state.undo_stack), depth)
+            self.assertEqual(state.revision, revision)
+            self.assertEqual(state.redo_stack, [])
+            self.assertEqual(app.undo_journal._last_active_file, last_active)
+
+    def test_04b_checkpoint_failure_restores_args_dirty_and_stacks(self):
+        """Journal publication precedes checkpoint evaluation; a checkpoint
+        failure after the push must roll back args, dirty flags, undo/redo
+        stacks, revision and the active-file marker exactly."""
+        from core import adv_edits
+
+        with tempfile.TemporaryDirectory() as td:
+            records = [self._size("050"), self._print("A", "one")]
+            app, file_path, doc, entry = self._adv_app(td, records, 0)
+            proposal = app._adv_propose(36, 100)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            # The setup checkpoint exists, so evaluation really runs.
+            self.assertIn(str(file_path), app._saved_state_checkpoints)
+            state = app.undo_journal._get_state(str(file_path))
+            depth, revision = len(state.undo_stack), state.revision
+            redo_depth = len(state.redo_stack)
+            last_active = app.undo_journal._last_active_file
+            with patch.object(app, "_evaluate_checkpoints_for_op",
+                              side_effect=RuntimeError("checkpoint boom")):
+                self.assertFalse(app._apply_native_adv(proposal))
+            self.assertEqual(doc.records[0].args, ["050"])
+            self.assertFalse(app.is_dirty)
+            self.assertFalse(entry["dirty"])
+            self.assertEqual(len(state.undo_stack), depth)
+            self.assertEqual(len(state.redo_stack), redo_depth)
+            self.assertEqual(state.revision, revision)
+            self.assertEqual(app.undo_journal._last_active_file, last_active)
+            # Retry after the transient failure still commits cleanly.
+            app._adv_pending = app._adv_propose(36, 100)
+            self.assertTrue(app._apply_native_adv(app._adv_pending))
+            self.assertEqual(doc.records[0].args, ["100"])
 
     def test_05_history_trim_at_cap_and_redo_cleared(self):
         from core import adv_edits
@@ -1281,11 +1306,10 @@ class TestV154NativeAdvEditing(unittest.TestCase):
             state.redo_stack.append(
                 misora.UndoOperation("redoable", 0.0, [
                     BoxEditDelta(0, "A", "A", "x", "y", str(file_path))]))
-            policy = self._policy_for(doc, 0, 36, 23, facts=app._adv_facts())
-            with patch.object(adv_edits, "QUALIFIED_TRANSITIONS", policy):
-                proposal = app._adv_propose(36, 23)
-                app._adv_pending = proposal
-                self.assertTrue(app._apply_native_adv(proposal))
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
             self.assertEqual(len(state.undo_stack), 200)
             self.assertEqual(state.undo_stack[-1].label, "36 TEXT_SIZE boxes #1–#1")
             self.assertNotIn("filler 0", [o.label for o in state.undo_stack])
@@ -1303,11 +1327,10 @@ class TestV154NativeAdvEditing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             records = [self._size("50"), self._print("A", "one")]
             app, file_path, doc, entry = self._adv_app(td, records, 0)
-            policy = self._policy_for(doc, 0, 36, 23, facts=app._adv_facts())
-            with patch.object(adv_edits, "QUALIFIED_TRANSITIONS", policy):
-                proposal = app._adv_propose(36, 23)
-                app._adv_pending = proposal
-                self.assertTrue(app._apply_native_adv(proposal))
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
             state = app.undo_journal._get_state(str(file_path))
             delta = state.undo_stack[-1].deltas[0]
             # Document stays at the post-edit state so only the probed guard fails.
@@ -1341,11 +1364,10 @@ class TestV154NativeAdvEditing(unittest.TestCase):
             app, file_path, doc, entry = self._adv_app(td, records, 0)
             from core import adv_edits
 
-            policy = self._policy_for(doc, 0, 36, 23, facts=app._adv_facts())
-            with patch.object(adv_edits, "QUALIFIED_TRANSITIONS", policy):
-                proposal = app._adv_propose(36, 23)
-                app._adv_pending = proposal
-                self.assertTrue(app._apply_native_adv(proposal))
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
             app._raw_edit_mode = True
             app.on_undo()
             self.assertEqual(doc.records[0].args, ["23"])
@@ -1376,11 +1398,10 @@ class TestV154NativeAdvEditing(unittest.TestCase):
             app._sync_modified_boxes_to_xuat = Mock(
                 return_value=(SimpleNamespace(synced_files=set()), {"ineligible_box_count": 0}))
             app._clearable_xuat_sets = Mock(return_value=(set(), set(), set()))
-            policy = self._policy_for(doc, 0, 36, 23, facts=app._adv_facts())
-            with patch.object(adv_edits, "QUALIFIED_TRANSITIONS", policy):
-                proposal = app._adv_propose(36, 23)
-                app._adv_pending = proposal
-                self.assertTrue(app._apply_native_adv(proposal))
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
             self.assertTrue(app.on_save())
             # Command-only difference: zero XUAT work despite sync enabled + roots.
             app._sync_modified_boxes_to_xuat.assert_not_called()
@@ -1422,11 +1443,10 @@ class TestV154NativeAdvEditing(unittest.TestCase):
             app._sync_modified_boxes_to_xuat = Mock(
                 return_value=(SimpleNamespace(synced_files=set()), {"ineligible_box_count": 0}))
             app._clearable_xuat_sets = Mock(return_value=(set(), set(), set()))
-            policy = self._policy_for(doc, 0, 36, 23, facts=app._adv_facts())
-            with patch.object(adv_edits, "QUALIFIED_TRANSITIONS", policy):
-                proposal = app._adv_propose(36, 23)
-                app._adv_pending = proposal
-                self.assertTrue(app._apply_native_adv(proposal))
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
             # Comparison baseline becomes unavailable before the save.
             app._adv_baselines.pop(str(file_path), None)
             doc._adv_outstanding = True
@@ -1436,6 +1456,69 @@ class TestV154NativeAdvEditing(unittest.TestCase):
             app._sync_modified_boxes_to_xuat.assert_not_called()
             self.assertTrue(any("comparison unavailable" in str(c).lower()
                                 for c in app.logger.warning.call_args_list))
+
+    def test_10_stale_uid_cache_is_dropped_and_mixed_edit_syncs(self):
+        """Command-only save with a stale cached UID stays XUAT-free; the
+        write-back clears the stale entry set. A live retry UID still forces
+        selection, and a mixed text+command change takes the ordinary path."""
+        from core import adv_edits
+
+        with tempfile.TemporaryDirectory() as td:
+            records = [
+                self._size("50"), self._print("A", "one"), self._size("23"),
+                self._print("B", "two"),
+            ]
+            app, file_path, doc, entry = self._adv_app(td, records, 0)
+            app._save_document_entry = misora.MisoraApp._save_document_entry.__get__(app)
+            app._handle_stale_disk_diverged_before_save = Mock(return_value=(True, False))
+            app._sync_active_doc_from_widgets = Mock()
+            app._guard_save_story_xu003 = Mock(return_value=True)
+            app._get_backup_dir = Mock(return_value=None)
+            app._get_artificial_box_registry_path = Mock(return_value=Path(td) / "reg.json")
+            app.var_sync_xuat = _Value(True)
+            app.xuat_search_roots = [Path(td)]
+            app.sync_manager = Mock()
+            app._sync_modified_boxes_to_xuat = Mock(
+                return_value=(SimpleNamespace(synced_files=set()), {"ineligible_box_count": 0}))
+            app._clearable_xuat_sets = Mock(return_value=(set(), set(), set()))
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
+
+            # Stale cached UID (not present on any live box) is not a retry
+            # obligation: the command-only save performs zero XUAT work and
+            # the entry cache is rewritten from the authoritative live set.
+            stale_uid = max(r.uid for r in doc.records) + 1000
+            entry["modified_box_uids"] = {stale_uid}
+            self.assertTrue(app.on_save())
+            app._sync_modified_boxes_to_xuat.assert_not_called()
+            self.assertEqual(entry["modified_box_uids"], set())
+
+            # A still-valid retry UID on a non-current box forces real
+            # selection even though the content diff stays command-only.
+            other_uid = misora._get_box_uid(doc.boxes[1])
+            app._modified_box_uids = {other_uid}
+            app._modified_boxes = set()
+            doc.records[0].args[0] = "38"
+            app.is_dirty = True
+            entry["dirty"] = True
+            self.assertTrue(app.on_save())
+            call = app._sync_modified_boxes_to_xuat.call_args
+            self.assertEqual(call.kwargs["boxes_or_indices"], [1])
+            # The live retry UID survives the save for the next attempt.
+            self.assertEqual(entry["modified_box_uids"], {other_uid})
+            app._modified_box_uids = set()
+
+            # Mixed text + command change: command_only is False, so the
+            # speculative suppression does not apply and XUAT runs.
+            doc.records[1].args[1] = "one!"
+            doc.records[0].args[0] = "45"
+            app.is_dirty = True
+            entry["dirty"] = True
+            app._sync_modified_boxes_to_xuat.reset_mock()
+            self.assertTrue(app.on_save())
+            app._sync_modified_boxes_to_xuat.assert_called()
 
 
 if __name__ == "__main__":

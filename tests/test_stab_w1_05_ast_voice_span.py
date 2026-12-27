@@ -574,7 +574,13 @@ class TestV153AdvCommandProjection(unittest.TestCase):
 
 
 class TestV154AdvEdits(unittest.TestCase):
-    """V154-STEP2 pure planner contracts (core/adv_edits.py). No Tk, no host."""
+    """V154-STEP2 pure planner contracts (core/adv_edits.py). No Tk, no host.
+
+    Owner decision (2026-12-27): after persisted opt-in and a clean structural
+    assessment, argument zero of one existing 36/85 setter may be replaced.
+    The reviewed QUALIFIED_TRANSITIONS policy set and the policy/transition
+    APIs are removed; Size accepts the whole 4-100 range and Window 1-3.
+    """
 
     @staticmethod
     def _print(speaker: str, text: str) -> Record:
@@ -592,37 +598,7 @@ class TestV154AdvEdits(unittest.TestCase):
     def _cmd(cid: int, *args: str) -> Record:
         return Record(cmd_id=cid, cmd_name=f"cmd_{cid}", args=list(args))
 
-    @staticmethod
-    def _policy_for(doc, index: int, command: int, *values: int):
-        from core import adv_edits
-
-        info = adv_edits.assess_existing_adv_edit(doc, index, command, policy=frozenset())
-        assert info.target is not None, info.reason
-        return frozenset(info.target.transition(v) for v in values)
-
-    def test_production_policy_is_empty_and_denies_every_transition(self) -> None:
-        from core import adv_edits
-
-        self.assertEqual(adv_edits.QUALIFIED_TRANSITIONS, frozenset())
-        docs = (
-            ([self._size("50"), self._print("A", "one"), self._print("B", "two"),
-              self._size("23"), self._print("C", "three")], 1, 36),
-            ([self._window("2"), self._print("A", "one"), self._window("1"),
-              self._print("B", "two")], 0, 85),
-        )
-        for records, index, command in docs:
-            with self.subTest(command=command):
-                doc = StoryDocument(list(records))
-                before = doc.to_v2_text()
-                info = adv_edits.assess_existing_adv_edit(doc, index, command)
-                self.assertEqual(info.code, "unverified")
-                self.assertEqual(info.choices, ())
-                self.assertIsNotNone(info.target)
-                proposal = adv_edits.plan_existing_adv_edit(doc, index, command, 23)
-                self.assertNotIsInstance(proposal, adv_edits.AdvEditProposal)
-                self.assertEqual(doc.to_v2_text(), before)
-
-    def test_synthetic_policy_single_and_shared_proposals_do_not_mutate(self) -> None:
+    def test_assess_ok_lists_full_domain_choices_without_mutation(self) -> None:
         from core import adv_edits
 
         doc = StoryDocument([
@@ -630,69 +606,91 @@ class TestV154AdvEdits(unittest.TestCase):
             self._size("23"), self._print("C", "three"),
         ])
         before = doc.to_v2_text()
-        policy = self._policy_for(doc, 1, 36, 23, 38)
-        info = adv_edits.assess_existing_adv_edit(doc, 1, 36, policy=policy)
+        info = adv_edits.assess_existing_adv_edit(doc, 1, 36)
         self.assertEqual(info.code, "ok")
-        self.assertEqual(info.choices, (23, 38))
+        self.assertEqual(info.reason, "")
+        # Every in-range value except the current one is a choice, including
+        # off-preset values and both range boundaries.
+        self.assertEqual(info.choices, tuple(v for v in range(4, 101) if v != 50))
+        for edge in (4, 7, 99, 100):
+            self.assertIn(edge, info.choices)
+        self.assertNotIn(50, info.choices)
+        self.assertNotIn(3, info.choices)
+        self.assertNotIn(101, info.choices)
         target = info.target
         self.assertTrue(target.shared)
         self.assertEqual((target.first, target.last, target.count), (0, 1, 2))
         self.assertEqual(target.args, ("50",))
         self.assertEqual(target.value, 50)
         self.assertEqual(target.boundary, (3, doc.records[3].uid, ("23",)))
-
-        proposal = adv_edits.plan_existing_adv_edit(doc, 1, 36, 23, policy=policy)
-        self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
-        self.assertEqual(proposal.argument, "23")
-        self.assertEqual(proposal.projected.field(36), "23 · Inherited")
-        # Planning is pure: live records, boxes and serialization are untouched.
         self.assertEqual(doc.records[target.row].args, ["50"])
         self.assertEqual(doc.to_v2_text(), before)
 
-        # Single-consumer case and the Window command.
+        # Single-consumer Window case offers exactly the other named values.
         single = StoryDocument([
             self._window("2"), self._print("A", "one"), self._window("1"),
             self._print("B", "two"),
         ])
-        wpolicy = self._policy_for(single, 0, 85, 3)
-        winfo = adv_edits.assess_existing_adv_edit(single, 0, 85, policy=wpolicy)
+        winfo = adv_edits.assess_existing_adv_edit(single, 0, 85)
         self.assertEqual(winfo.code, "ok")
+        self.assertEqual(winfo.choices, (1, 3))
         self.assertFalse(winfo.target.shared)
-        wprop = adv_edits.plan_existing_adv_edit(single, 0, 85, 3, policy=wpolicy)
+        wprop = adv_edits.plan_existing_adv_edit(single, 0, 85, 3)
         self.assertIsInstance(wprop, adv_edits.AdvEditProposal)
         self.assertEqual(wprop.argument, "3")
         self.assertEqual(wprop.projected.field(85), "Emphasis · Script")
 
-    def test_value_validation_noop_offlist_and_forged_destinations(self) -> None:
+    def test_size_boundaries_off_preset_and_invalid_destinations(self) -> None:
         from core import adv_edits
 
         doc = StoryDocument([self._size("050"), self._print("A", "one")])
-        policy = self._policy_for(doc, 0, 36, 23)
-        info = adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=policy)
+        info = adv_edits.assess_existing_adv_edit(doc, 0, 36)
         self.assertEqual(info.target.value, 50)
         self.assertEqual(info.target.args, ("050",))
+        # Both range edges and off-preset values plan cleanly.
+        for value in (4, 7, 23, 99, 100):
+            with self.subTest(value=value):
+                proposal = adv_edits.plan_existing_adv_edit(doc, 0, 36, value)
+                self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+                self.assertEqual(proposal.argument, str(value))
         # Numeric equality is rejected even though "050" spells the same value.
         self.assertEqual(
-            adv_edits.plan_existing_adv_edit(doc, 0, 36, 50, policy=policy).code, "value")
-        # A destination outside the injected policy is refused for non-widget callers.
-        self.assertEqual(
-            adv_edits.plan_existing_adv_edit(doc, 0, 36, 38, policy=policy).code, "value")
-        for bad in (23.0, "23", True, None):
+            adv_edits.plan_existing_adv_edit(doc, 0, 36, 50).code, "value")
+        # Out-of-range, non-int, malformed and forged destinations are refused.
+        for bad in (3, 101, -4, 23.0, "23", " 23", "023", True, None):
             with self.subTest(value=bad):
                 self.assertEqual(
-                    adv_edits.plan_existing_adv_edit(doc, 0, 36, bad, policy=policy).code,
-                    "value")
-        # Off-list current values stay editable only toward qualified destinations.
-        off = StoryDocument([self._size("20"), self._print("A", "one")])
-        opolicy = self._policy_for(off, 0, 36, 23)
-        oinfo = adv_edits.assess_existing_adv_edit(off, 0, 36, policy=opolicy)
-        self.assertEqual(oinfo.choices, (23,))
-        self.assertNotIn(20, adv_edits.SIZES)
+                    adv_edits.plan_existing_adv_edit(doc, 0, 36, bad).code, "value")
+        # A current value outside 4-100 stays a valid source but is never a
+        # destination; only in-range replacements are offered.
+        off = StoryDocument([self._size("150"), self._print("A", "one")])
+        oinfo = adv_edits.assess_existing_adv_edit(off, 0, 36)
+        self.assertEqual(oinfo.code, "ok")
+        self.assertEqual(oinfo.target.value, 150)
+        self.assertNotIn(150, oinfo.choices)
+        self.assertIn(4, oinfo.choices)
+        self.assertIn(100, oinfo.choices)
+
+    def test_window_domain_validation(self) -> None:
+        from core import adv_edits
+
+        doc = StoryDocument([self._window("1"), self._print("A", "one")])
+        info = adv_edits.assess_existing_adv_edit(doc, 0, 85)
+        self.assertEqual(info.code, "ok")
+        self.assertEqual(info.choices, (2, 3))
+        for value in (2, 3):
+            with self.subTest(value=value):
+                proposal = adv_edits.plan_existing_adv_edit(doc, 0, 85, value)
+                self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+                self.assertEqual(proposal.argument, str(value))
+        for bad in (1, 0, 4, "2", 2.0, True, None):
+            with self.subTest(value=bad):
+                self.assertEqual(
+                    adv_edits.plan_existing_adv_edit(doc, 0, 85, bad).code, "value")
 
     def test_malformed_unknown_and_missing_sources_stay_view_only(self) -> None:
         from core import adv_edits
 
-        policy = None  # production denial already covered; use synthetic where target exists
         cases = (
             [self._size("abc"), self._print("A", "one")],
             [self._size("50", "extra"), self._print("A", "one")],
@@ -706,13 +704,13 @@ class TestV154AdvEdits(unittest.TestCase):
         for records in cases:
             with self.subTest(args=records[0].args):
                 doc = StoryDocument(list(records))
-                info = adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=policy)
+                info = adv_edits.assess_existing_adv_edit(doc, 0, 36)
                 self.assertEqual(info.code, "invalid")
                 self.assertIsNone(info.target)
         # Default (no setter) and mixed sources are not editable.
         doc = StoryDocument([self._print("A", "one")])
         self.assertEqual(
-            adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=policy).code, "source")
+            adv_edits.assess_existing_adv_edit(doc, 0, 36).code, "source")
         mixed = StoryDocument([
             self._print("A", "one "), self._window("2"), self._print("A", "two"),
         ])
@@ -721,25 +719,25 @@ class TestV154AdvEdits(unittest.TestCase):
         for command in (36, 85):
             with self.subTest(command=command):
                 self.assertEqual(
-                    adv_edits.assess_existing_adv_edit(mixed, 0, command, policy=policy).code,
+                    adv_edits.assess_existing_adv_edit(mixed, 0, command).code,
                     "source")
         # Unsupported command ids and bad indices/modes fail closed.
         doc = StoryDocument([self._size("50"), self._print("A", "one")])
         for command in (41, 113, -1, "36", True):
             with self.subTest(command=command):
                 self.assertEqual(
-                    adv_edits.assess_existing_adv_edit(doc, 0, command, policy=policy).code,
+                    adv_edits.assess_existing_adv_edit(doc, 0, command).code,
                     "mode")
         for kwargs in ({"clean": False}, {"trusted": False}):
             with self.subTest(**kwargs):
                 self.assertIn(
-                    adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=policy, **kwargs).code,
+                    adv_edits.assess_existing_adv_edit(doc, 0, 36, **kwargs).code,
                     ("mode", "trust"))
         self.assertEqual(
-            adv_edits.assess_existing_adv_edit(doc, 5, 36, policy=policy).code, "mode")
-        # Locks are reported before the qualification filter empties the choices.
+            adv_edits.assess_existing_adv_edit(doc, 5, 36).code, "mode")
+        # Locks anywhere inside the consumer range block the edit.
         self.assertEqual(
-            adv_edits.assess_existing_adv_edit(doc, 0, 36, locked={0}, policy=policy).code,
+            adv_edits.assess_existing_adv_edit(doc, 0, 36, locked={0}).code,
             "lock")
 
     def test_branch_barriers_before_within_and_after_last_print(self) -> None:
@@ -749,19 +747,19 @@ class TestV154AdvEdits(unittest.TestCase):
             with self.subTest(branch=branch, where="before-setter"):
                 doc = StoryDocument([self._cmd(branch), self._size("50"), self._print("A", "one")])
                 self.assertEqual(
-                    adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=frozenset()).code,
+                    adv_edits.assess_existing_adv_edit(doc, 0, 36).code,
                     "branch")
             with self.subTest(branch=branch, where="before-first-print"):
                 doc = StoryDocument([self._size("50"), self._cmd(branch), self._print("A", "one")])
                 self.assertEqual(
-                    adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=frozenset()).code,
+                    adv_edits.assess_existing_adv_edit(doc, 0, 36).code,
                     "branch")
             with self.subTest(branch=branch, where="after-last-print-eof"):
                 doc = StoryDocument([
                     self._size("50"), self._print("A", "one"), self._cmd(branch),
                 ])
                 self.assertEqual(
-                    adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=frozenset()).code,
+                    adv_edits.assess_existing_adv_edit(doc, 0, 36).code,
                     "branch")
             with self.subTest(branch=branch, where="between-prints"):
                 doc = StoryDocument([
@@ -769,7 +767,7 @@ class TestV154AdvEdits(unittest.TestCase):
                     self._print("B", "two"),
                 ])
                 self.assertEqual(
-                    adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=frozenset()).code,
+                    adv_edits.assess_existing_adv_edit(doc, 0, 36).code,
                     "branch")
             with self.subTest(branch=branch, where="after-overwrite"):
                 # A control after a proven same-ID overwrite does not taint the closed range.
@@ -777,8 +775,8 @@ class TestV154AdvEdits(unittest.TestCase):
                     self._size("50"), self._print("A", "one"), self._size("23"),
                     self._cmd(branch), self._print("B", "two"),
                 ])
-                info = adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=frozenset())
-                self.assertEqual(info.code, "unverified")
+                info = adv_edits.assess_existing_adv_edit(doc, 0, 36)
+                self.assertEqual(info.code, "ok")
                 self.assertIsNotNone(info.target)
                 self.assertEqual(info.target.boundary[2], ("23",))
         # A malformed or ambiguous overwrite is an uncertain boundary, not a reset.
@@ -787,14 +785,13 @@ class TestV154AdvEdits(unittest.TestCase):
             self._print("B", "two"),
         ])
         self.assertEqual(
-            adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=frozenset()).code, "boundary")
+            adv_edits.assess_existing_adv_edit(doc, 0, 36).code, "boundary")
         # Visibility and other fields never bound or taint the chosen command.
         doc = StoryDocument([
             self._window("2"), self._cmd(41, "false"), self._size("38"),
             self._print("A", "one"), self._print("B", "two"),
         ])
-        policy = self._policy_for(doc, 1, 36, 23)
-        info = adv_edits.assess_existing_adv_edit(doc, 1, 36, policy=policy)
+        info = adv_edits.assess_existing_adv_edit(doc, 1, 36)
         self.assertEqual(info.code, "ok")
         self.assertIsNone(info.target.boundary)
 
@@ -806,7 +803,8 @@ class TestV154AdvEdits(unittest.TestCase):
             self._size("50"), self._print("A", "one"), self._size("50"),
             self._print("B", "two"),
         ])
-        info = adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=frozenset())
+        info = adv_edits.assess_existing_adv_edit(doc, 0, 36)
+        self.assertEqual(info.code, "ok")
         self.assertEqual(info.target.boundary[2], ("50",))
         self.assertEqual((info.target.first, info.target.last), (0, 0))
         # Removed setters are inactive; the live one owns the range.
@@ -815,8 +813,7 @@ class TestV154AdvEdits(unittest.TestCase):
         ])
         doc.removed_records.add(doc.records[0].uid)
         doc._rebuild_boxes()
-        policy = self._policy_for(doc, 0, 36, 23)
-        info = adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=policy)
+        info = adv_edits.assess_existing_adv_edit(doc, 0, 36)
         self.assertEqual(info.code, "ok")
         self.assertEqual(info.target.value, 38)
         # Legacy tag(35) narration inside the range is view-only.
@@ -825,14 +822,13 @@ class TestV154AdvEdits(unittest.TestCase):
             self._print("A", "one"),
         ])
         self.assertEqual(
-            adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=frozenset()).code, "role")
+            adv_edits.assess_existing_adv_edit(doc, 0, 36).code, "role")
         # Locked earlier consumer blocks with box number and count.
         doc = StoryDocument([
             self._size("50"), self._print("A", "one"), self._print("B", "two"),
             self._size("23"), self._print("C", "three"),
         ])
-        policy = self._policy_for(doc, 1, 36, 23)
-        info = adv_edits.assess_existing_adv_edit(doc, 1, 36, locked={0}, policy=policy)
+        info = adv_edits.assess_existing_adv_edit(doc, 1, 36, locked={0})
         self.assertEqual(info.code, "lock")
         self.assertIn("#1", info.reason)
         self.assertIn("1 locked", info.reason)
@@ -840,7 +836,7 @@ class TestV154AdvEdits(unittest.TestCase):
         doc = StoryDocument([self._size("50"), self._print("A", "one")])
         doc.records[1]._pa04_continuation = True
         self.assertEqual(
-            adv_edits.assess_existing_adv_edit(doc, 0, 36, policy=frozenset()).code,
+            adv_edits.assess_existing_adv_edit(doc, 0, 36).code,
             "continuation")
 
     def test_stale_replan_and_command_only_classification(self) -> None:
@@ -850,15 +846,20 @@ class TestV154AdvEdits(unittest.TestCase):
             self._size("50"), self._print("A", "one"), self._print("B", "two"),
             self._size("23"), self._print("C", "three"),
         ])
-        policy = self._policy_for(doc, 1, 36, 23)
-        first = adv_edits.plan_existing_adv_edit(doc, 1, 36, 23, policy=policy)
+        first = adv_edits.plan_existing_adv_edit(doc, 1, 36, 23)
         self.assertIsInstance(first, adv_edits.AdvEditProposal)
-        # Replanning always re-assesses the live document: a changed source value
-        # falls outside the qualified transition and yields no proposal.
-        doc.records[0].args[0] = "60"
-        second = adv_edits.plan_existing_adv_edit(doc, 1, 36, 23, policy=policy)
+        # Replanning always re-assesses the live document: once the source
+        # turns invalid the same request yields no proposal.
+        doc.records[0].args[0] = "abc"
+        second = adv_edits.plan_existing_adv_edit(doc, 1, 36, 23)
         self.assertNotIsInstance(second, adv_edits.AdvEditProposal)
         doc.records[0].args[0] = "50"
+        # A structural change (branch barrier inside the open range) also
+        # invalidates replans.
+        doc.records.insert(3, self._cmd(7))
+        doc._rebuild_boxes()
+        third = adv_edits.plan_existing_adv_edit(doc, 1, 36, 23)
+        self.assertNotIsInstance(third, adv_edits.AdvEditProposal)
         # command_only: exactly one native argument token may differ.
         before = adv_edits.snapshot(doc)
         doc.records[0].args[0] = "38"
@@ -902,9 +903,9 @@ class TestV154AdvEdits(unittest.TestCase):
         ])
         lifetime = object()
         doc._adv_lifetime = lifetime
-        policy = self._policy_for(doc, 0, 36, 38)
-        proposal = adv_edits.plan_existing_adv_edit(doc, 0, 36, 38, policy=policy)
+        proposal = adv_edits.plan_existing_adv_edit(doc, 0, 36, 100)
         self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+        self.assertEqual(proposal.argument, "100")
         target = proposal.target
         old_records = [
             type(r)(cmd_id=r.cmd_id, cmd_name=r.cmd_name, args=list(r.args),
@@ -931,7 +932,7 @@ class TestV154AdvEdits(unittest.TestCase):
         doc._adv_lifetime = object()
         self.assertFalse(adv_edits.replay_matches(doc, delta, reverse=True))
         doc._adv_lifetime = lifetime
-        for bad_argument in ("050", "38 ", "999", "", "３８", "2147483648"):
+        for bad_argument in ("050", "100 ", "099", "150", "999", "", "３８", "2147483648", "50"):
             with self.subTest(argument=bad_argument):
                 forged = DocumentRecordsDelta(
                     delta.file_path, delta.old_records, delta.new_records,

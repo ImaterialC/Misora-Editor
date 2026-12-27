@@ -10082,15 +10082,25 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             delta.new_records[t.row].args[0] = proposal.argument
             label = f"{format_official_command_label(t.command)} boxes #{t.first+1}–#{t.last+1}"
             old_dirty = self.is_dirty, entry.get("dirty", False)
+            had_dirty = "dirty" in entry
+            journal = self.undo_journal
+            # Checkpoint evaluation can fail after a push trims history and clears redo.
+            with journal._lock:
+                state = journal._get_state(path)
+                history = (state.undo_stack[:], state.redo_stack[:], state.revision, journal._last_active_file)
             try:
                 doc.records[t.row].args[0] = proposal.argument
                 self._mark_document_dirty(path)
+                journal.record_native_adv(delta, label)
                 if str(path) in self._saved_state_checkpoints:
                     self._evaluate_checkpoints_for_op(UndoOperation(label, 0, [delta]))
-                self.undo_journal.record_native_adv(delta, label)
             except Exception:
                 doc.records[t.row].args[0] = t.args[0]
                 self.is_dirty, entry["dirty"] = old_dirty
+                if not had_dirty:
+                    entry.pop("dirty")
+                with journal._lock:
+                    state.undo_stack, state.redo_stack, state.revision, journal._last_active_file = history
                 raise
             doc._adv_outstanding = True
             self._refresh_native_adv()
@@ -11817,7 +11827,6 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             if uncertain:
                 self.logger.warning("ADV", "Saved comparison unavailable. Withholding speculative XUAT sync.")
             pending_uids = set(vars(self).get("_modified_box_uids", ()))
-            pending_uids.update(self.open_documents.get(doc_key, {}).get("modified_box_uids", ()))
 
             if self.is_bundle_file:
                 if not self._guard_save_story_xu003(self.current_doc, cur_p):
@@ -11925,6 +11934,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
                 self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
                 self.logger.info("File I/O", f"Saved v2 script '{self.current_file_path}'")
 
+            # The active UID set includes retained retries. Undo may have cleared cached entries.
+            if active_entry is not None:
+                active_entry["modified_box_uids"] = pending_uids.copy()
             if ((native_only or uncertain) and not self._modified_boxes and not pending_uids
                     and self.var_sync_xuat.get() and self.xuat_search_roots):
                 pass  # No new translation and no retry obligation.

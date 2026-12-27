@@ -9,9 +9,14 @@ from .adv_commands import (BRANCH_COMMANDS, CHANGE_WINDOW, TEXT_SIZE, WINDOW_NAM
 from .continuation_box import build_artificial_box_descriptors
 from .story_ast import StoryDocument
 
-SIZES = (23, 28, 30, 32, 38, 40, 45, 50, 60)
-# Populate only from reviewed client captures. Never read this from preferences.
-QUALIFIED_TRANSITIONS = frozenset()
+SIZES = (18, 20, 23, 28, 30, 32, 38, 40, 45, 50, 60)  # Picker presets
+SIZE_RANGE = range(4, 101)
+
+
+def _values(command):
+    if command == TEXT_SIZE:
+        return SIZE_RANGE
+    return WINDOW_NAMES if command == CHANGE_WINDOW else ()
 
 
 @dataclass(frozen=True)
@@ -25,7 +30,6 @@ class AdvEditTarget:
     value: int
     boundary: tuple | None
     consumers: tuple
-    context: tuple
 
     @property
     def first(self):
@@ -42,9 +46,6 @@ class AdvEditTarget:
     @property
     def shared(self):
         return len(self.consumers) > 1
-
-    def transition(self, value):
-        return self.command, self.value, value, self.shared, self.boundary is None, self.context
 
 
 @dataclass(frozen=True)
@@ -156,7 +157,7 @@ def _simulate(doc, target, argument, bundle):
 
 
 def assess_existing_adv_edit(doc, index, command, *, locked=(), clean=True,
-                             trusted=True, bundle=True, policy=None):
+                             trusted=True, bundle=True):
     blocked = AdvEditAvailability
     if (not clean or type(index) is not int or type(command) is not int
             or command not in (TEXT_SIZE, CHANGE_WINDOW) or not isinstance(doc, StoryDocument)
@@ -182,7 +183,6 @@ def assess_existing_adv_edit(doc, index, command, *, locked=(), clean=True,
             return blocked("invalid", "Invalid command or argument")
         boundary = None
         prints = []
-        context = []
         for pos, r in live:
             if r.cmd_id in BRANCH_COMMANDS:
                 return blocked("branch", "Branch path unknown")
@@ -193,7 +193,6 @@ def assess_existing_adv_edit(doc, index, command, *, locked=(), clean=True,
                     return blocked("boundary", "Invalid next setter")
                 boundary = pos, r.uid, tuple(r.args)
                 break
-            context.append(r.cmd_id)
             if r.cmd_id in (6, 35) or r.cmd_name in ("print", "tag"):
                 if r.cmd_id != 6 or r.cmd_name != "print" or len(r.args) < 2:
                     return blocked("role", "Unverified dialogue command")
@@ -218,17 +217,9 @@ def assess_existing_adv_edit(doc, index, command, *, locked=(), clean=True,
             return blocked("coverage", "Incomplete PRINT coverage")
         if any(getattr(r, "_pa04_continuation", False) for r in prints):
             return blocked("continuation", "Continuation group cannot be verified")
-        fields = tuple(tuple((x.cmd_id, x.args) for x in s.settings if x.cmd_id != command)
-                       for i, _, _ in consumers for s in states[i].segments)
         target = AdvEditTarget(index, doc.boxes[index].uid, source.source_uid, row,
-                               command, source.args, source.value, boundary, tuple(consumers),
-                               (bundle, tuple(context), fields, boundary and boundary[-1]))
-        permitted = QUALIFIED_TRANSITIONS if policy is None else policy
-        choices = tuple(v for v in (SIZES if command == TEXT_SIZE else WINDOW_NAMES)
-                        if v != source.value and target.transition(v) in permitted)
-        _ownership(doc, bundle)
-        if not choices:
-            return blocked("unverified", "No replacement verified in game", target)
+                               command, source.args, source.value, boundary, tuple(consumers))
+        choices = tuple(v for v in _values(command) if v != source.value)
         _simulate(doc, target, source.args[0], bundle)
         return AdvEditAvailability("ok", "", target, choices)
     except (IndexError, KeyError, AttributeError, TypeError, ValueError):
@@ -243,8 +234,8 @@ def replay_matches(doc, delta, reverse):
     if (delta.old_removed_records != delta.new_removed_records
             or len(delta.old_records) != len(delta.new_records)
             or type(argument) is not str or not argument.isascii() or not argument.isdecimal()
-            or len(argument) > 2 or str(int(argument)) != argument
-            or int(argument) not in (SIZES if target.command == TEXT_SIZE else WINDOW_NAMES)
+            or len(argument) > 3 or str(int(argument)) != argument
+            or int(argument) not in _values(target.command)
             or int(argument) == target.value):
         return False
     for i, (old, new) in enumerate(zip(delta.old_records, delta.new_records)):
@@ -269,7 +260,7 @@ def plan_existing_adv_edit(doc, index, command, value, *, token=(), **facts):
     if available.reason:
         return available
     if type(value) is not int or value not in available.choices:
-        return AdvEditAvailability("value", "Choose a different verified value")
+        return AdvEditAvailability("value", "Choose a different allowed value")
     try:
         projected = _simulate(doc, available.target, str(value), facts.get("bundle", True))
     except (IndexError, KeyError, AttributeError, TypeError, ValueError):

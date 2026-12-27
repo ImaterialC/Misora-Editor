@@ -600,7 +600,7 @@ class OptionsSettingsModal:
         ttk.Button(buttons, text="Cancel", command=self.close).pack(side="right", padx=(6, 0))
         ttk.Button(buttons, text="Apply & Save", command=self.apply_and_save, style="Pink.TButton").pack(side="right")
 
-        self._adv_error = ttk.Label(parent, text="", wraplength=400)
+        self._adv_error = ttk.Label(parent, text="", wraplength=400, style="Panel.TLabel")
         self._adv_error.pack(side="bottom", fill="x")
         self._appearance_canvas = canvas = tk.Canvas(parent, highlightthickness=0, bg=theme["bg_panel"])
         scroll = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
@@ -717,14 +717,15 @@ class OptionsSettingsModal:
         )
         self.preview_label.pack(fill="x", pady=(2, 10))
 
-        ttk.Label(body, text="Native ADV commands").pack(anchor="w")
+        ttk.Label(body, text="Native ADV commands", style="Panel.TLabel").pack(anchor="w")
         self._adv_var = tk.BooleanVar(master=self.window, value=getattr(app, "adv_command_editing", False) is True)
         self._adv_check = ttk.Checkbutton(
-            body, text="Allow editing Size and Window in story dialogue", variable=self._adv_var)
+            body, text="Allow editing Size and Window in story dialogue", variable=self._adv_var,
+            style="Panel.TCheckbutton")
         self._adv_check.pack(anchor="w", pady=3)
         self._adv_check.bind("<FocusIn>", lambda e: canvas.yview_moveto(1))
         ttk.Label(body, text="Applies to all open stories. A command can affect several boxes. "
-                  "Box locks still apply.", wraplength=370).pack(anchor="w", pady=(0, 8))
+                  "Box locks still apply.", wraplength=370, style="Panel.TLabel").pack(anchor="w", pady=(0, 8))
         self._bind_scoped_mousewheel(canvas, body)
 
         for variable in self._appearance_vars.values():

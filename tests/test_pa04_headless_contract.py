@@ -509,13 +509,15 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
             Record(cmd_id=36, cmd_name="situation", args=["23"]),
             Record(cmd_id=6, cmd_name="print", args=["C", "three"]),
         ])
-        facts = dict(clean=True, trusted=True, bundle=False, locked=frozenset(), policy=frozenset())
+        facts = dict(clean=True, trusted=True, bundle=False, locked=frozenset())
 
-        # Baseline: no continuation -> assessed (unverified only because the
-        # synthetic policy is empty, never a hard block).
+        # Baseline: no continuation -> assessed ok with the full 4-100 choice
+        # domain (owner decision 2026-12-27 removed the transition policy gate).
         base = adv_edits.assess_existing_adv_edit(doc, 0, 36, **facts)
-        self.assertEqual(base.code, "unverified")
+        self.assertEqual(base.code, "ok")
         self.assertIsNotNone(base.target)
+        self.assertIn(4, base.choices)
+        self.assertIn(100, base.choices)
 
         # Insert a continuation box inside the first size range.
         idx = insert_continuation_box(doc, 1)
@@ -538,13 +540,18 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
             self.assertEqual(again.code, blocked.code)
             self.assertEqual(again.reason, blocked.reason)
 
-            # Tampered registry restores nothing and the doc stays blocked by
-            # its live (unrestored) descriptors or fails safe either way.
+            # Tampered registry restores nothing: the reopened document carries
+            # no continuation markers, so it is an ordinary document and the
+            # planner assesses it on its own structural merits (ok here). The
+            # live marked document above remains blocked either way.
             tampered = StoryDocument.from_binary(doc.to_binary())
             registry.write_text("{bad json", encoding="utf-8")
             self.assertEqual(restore_artificial_box_tags(registry, "sha", tampered), 0)
             result = adv_edits.assess_existing_adv_edit(tampered, 0, 36, **facts)
-            self.assertNotEqual(result.code, "ok")
+            self.assertEqual(result.code, "ok")
+            # Sanity: the marked source document is still blocked after the
+            # failed restore attempt.
+            self.assertNotEqual(adv_edits.assess_existing_adv_edit(doc, 0, 36, **facts).code, "ok")
 
         # command_only classification is unaffected by continuation metadata:
         # identical snapshots classify False, a real 36/85 token diff True.

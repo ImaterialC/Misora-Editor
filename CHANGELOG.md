@@ -10,11 +10,11 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 ## [Unreleased]
 
 ### Added (v1.5.4 Step 2 candidate — not released)
-- **Gated native ADV command editing:** `core/adv_edits.py` pure planner (`assess_existing_adv_edit` / `plan_existing_adv_edit` / `snapshot` / `command_only` / `replay_matches`), `DocumentRecordsDelta.native_adv` + `record_native_adv` in `core/undo_journal.py`, host bindings in `misora.py` (default-off `adv_command_editing` preference, per-path saved argument baselines, shared-range consent, command-only XUAT fallback suppression), inline picker/confirm in `ui/adv_inspector.py`, and the `Allow editing Size and Window in story dialogue` checkbox in `ui/dialogs/options_modal.py`.
-- **`DEC-08` Step 2 addition:** explicit persisted opt-in may replace argument zero on one existing qualified single-argument `36`/`85` source in clean story Dialogue view, subject to the reviewed `QUALIFIED_TRANSITIONS` set.
+- **Gated native ADV command editing:** `core/adv_edits.py` pure planner (`assess_existing_adv_edit` / `plan_existing_adv_edit` / `snapshot` / `command_only` / `replay_matches`), `DocumentRecordsDelta.native_adv` + `record_native_adv` in `core/undo_journal.py`, host bindings in `misora.py` (default-off `adv_command_editing` preference, per-path saved argument baselines, shared-range consent, command-only XUAT fallback suppression, journal-before-checkpoint rollback), free-form Size entry (4–100) and Window picker in `ui/adv_inspector.py`, and the `Allow editing Size and Window in story dialogue` checkbox in `ui/dialogs/options_modal.py`.
+- **`DEC-08` Step 2 addition (domain amended 2026-12-27):** explicit persisted opt-in may replace argument zero on one existing qualified single-argument `36`/`85` source in clean story Dialogue view after a clean structural assessment — Size accepts the whole 4–100 range, Window accepts 1–3; the `QUALIFIED_TRANSITIONS` client-evidence gate is removed and live-game verification is out of scope for this step.
 
 ### Status
-- **Release blocker:** `QUALIFIED_TRANSITIONS` is intentionally empty — no 36/85 transition has reproducible client evidence, so both commands remain View-only even with the preference enabled. Static JP fixture trace (`9000003`, `2102099`, `4015001`) is recorded in `ImaterialC/A` → `Misora/Reports/2026-12-27_V154_CAT_ADV_Step2_Fixture_Trace_Evidence.md`.
+- Static JP fixture trace (`9000003`, `2102099`, `4015001`) is recorded in `ImaterialC/A` → `Misora/Reports/2026-12-27_V154_CAT_ADV_Step2_Fixture_Trace_Evidence.md`. Live game-client checks are OUT OF SCOPE for this step.
 
 - Queued roadmap target: `v1.5.5+` — **Misora Auto Story** (`story.bat` / headless Story CLI enhancements).
 

@@ -9,7 +9,7 @@ from ui.theme_utils import _wcag_muted_fg, best_contrast_fg
 from ui.widgets import create_tooltip
 from ui.pa01_layout import set_tooltip_text
 from core.adv_commands import WINDOW_NAMES
-from core.adv_edits import SIZES
+from core.adv_edits import SIZES, SIZE_RANGE
 from pathlib import Path
 
 
@@ -99,9 +99,12 @@ class AdvInspector(tk.Frame):
         self.confirmed = tk.BooleanVar(master=self)
         self.summary = ttk.Label(self.edit, justify="left")
         self.summary.pack(fill="x")
-        self.picker = ttk.Combobox(self.edit, state="readonly", exportselection=False)
+        self._align_id = None
+        self._selection = tk.StringVar(master=self)
+        self.picker = ttk.Combobox(self.edit, state="readonly", exportselection=False,
+                                   textvariable=self._selection)
         self.picker.pack(fill="x")
-        self.picker.bind("<<ComboboxSelected>>", self._choose)
+        self._selection_trace = self._selection.trace_add("write", self._choose)
         forecast_row = ttk.Frame(self.edit)
         self.forecast = tk.Text(forecast_row, height=3, width=1, wrap="word", state="disabled",
                                 font=self.font, takefocus=False)
@@ -116,15 +119,18 @@ class AdvInspector(tk.Frame):
         self.actions.pack(fill="x")
         self.apply_button = ttk.Button(self.actions, command=self._apply)
         self.cancel_button = ttk.Button(self.actions, text="Cancel", command=self._cancel)
-        self.apply_button.pack(fill="x")
-        self.cancel_button.pack(fill="x")
+        self.cancel_button.pack(side="right")
+        self.apply_button.pack(side="right", padx=(0, 4))
         for widget in (self.picker, self.confirm, self.apply_button, self.cancel_button, self.forecast):
             widget.bind("<Escape>", self._cancel)
         self.picker.bind("<MouseWheel>", self._wheel)
+        if self.tk.call("tk", "windowingsystem") == "x11":
+            for button in ("<Button-4>", "<Button-5>"):
+                self.picker.bind(button, lambda e: "break")
         for button in (self.apply_button, self.cancel_button):
             button.bind("<Return>", lambda e, w=button: (w.invoke(), "break")[1])
         self.forecast.bind("<Tab>", lambda e: self._focus_next_action())
-        self.bind("<Destroy>", lambda e: self._invalidate() if e.widget is self else None)
+        self.bind("<Destroy>", self._on_destroy)
         for command, title in ((TEXT_SIZE, "Size"), (CHANGE_WINDOW, "Window")):
             field = tk.Label(self.bar, takefocus=True, highlightthickness=2, anchor="w",
                              font=self.font, cursor="hand2", padx=4, pady=1)
@@ -185,7 +191,8 @@ class AdvInspector(tk.Frame):
         self._shape = shape
         for widget in (self.notice, self.summary, self.confirm):
             widget.configure(wraplength=max(32, width - 28))
-        self.after_idle(self._align)
+        if self._align_id is None and self.state is not None:
+            self._align_id = self.after_idle(self._align_idle)
         for widget in (*fields, self.menu_button):
             widget.grid_forget()
         for col in range(3):
@@ -200,12 +207,28 @@ class AdvInspector(tk.Frame):
         self.menu_button.grid(row=2 if separate_menu else 0,
                               column=0 if separate_menu else (2 if one_row else 1), sticky="e")
 
+    def _align_idle(self):
+        self._align_id = None
+        self._align()
+
+    def _cancel_align(self):
+        if self._align_id is not None:
+            self.after_cancel(self._align_id)
+            self._align_id = None
+
+    def _on_destroy(self, event):
+        if event.widget is self:
+            self._cancel_align()
+            self._selection.trace_remove("write", self._selection_trace)
+            self._invalidate()
+
     def _align(self):
         dual = getattr(self.app, "_dual_view_controller", None)
         if dual is not None:
             dual._sync_source_ruler_alignment()
 
     def hide(self):
+        self._cancel_align()
         self.cancel_edit()
         if self.state is not None:
             self.state = self.active = self.pressed = None
@@ -236,7 +259,8 @@ class AdvInspector(tk.Frame):
         unlocked = vars(self.app).get("adv_command_editing") is True
         status = "Unlocked" if unlocked else "Locked"
         saved = vars(self.app).get("_adv_saved_sources", {})
-        self.originals = dict(saved.get(str(Path(self.app.current_file_path).resolve()), ())) if saved else {}
+        path = getattr(self.app, "current_file_path", None)
+        self.originals = dict(saved.get(str(Path(path).resolve()), ())) if saved and path else {}
         self.changed = set()
         self.unknown = set()
         for segment in state.segments:
@@ -263,8 +287,8 @@ class AdvInspector(tk.Frame):
             star = any(s.get(command) and s.get(command).source_uid in self.changed for s in state.segments)
             if star:
                 color = theme["accent_yellow"]
-                value = value.replace(" · ", "* · ", 1) + (" Unsaved" if " · " in value else "* Unsaved")
-            action = "Edit if verified, otherwise view details" if unlocked else "View details"
+                value = value.replace(" · ", "* · ", 1) + (" · Unsaved" if " · " in value else "* · Unsaved")
+            action = "Edit if eligible, otherwise view details" if unlocked else "View details"
             set_tooltip_text(field, f"{name} · {status} · Double-click or Enter/Space · {action}")
             if command == TEXT_SIZE and vars(self.app).get("btn_size"):
                 set_tooltip_text(self.app.btn_size, f"Native Size · {status} · {action} · Inline size (Legacy)")
@@ -370,17 +394,18 @@ class AdvInspector(tk.Frame):
             return self._details(command)
         self.active = None
         self.details.pack_forget()
-        self.editing = command
         self.review = t = info.target
-        self.choices = (t.value,) + info.choices
-        values = [str(v) if command == TEXT_SIZE else WINDOW_NAMES[v] for v in self.choices]
-        if command == TEXT_SIZE and t.value not in SIZES:
-            values[0] += " (current only)"
-        self.picker.configure(values=values)
-        self.picker.current(0)
+        if command == TEXT_SIZE:
+            current = str(t.value)
+            self.picker.configure(state="normal", values=tuple(map(str, SIZES)))
+        else:
+            current = WINDOW_NAMES[t.value]
+            self.picker.configure(state="readonly", values=tuple(WINDOW_NAMES.values()))
+        self._selection.set(current)
+        self.editing = command
         reach = f"#{t.first+1}–#{t.last+1}" if t.shared else f"#{t.first+1}"
         name = "Size" if command == TEXT_SIZE else "Window"
-        self.summary.configure(text=f"{name} [{t.row:03d}] · {values[0]} · {reach} "
+        self.summary.configure(text=f"{name} [{t.row:03d}] · {current} · {reach} "
                                f"({len(t.consumers)} boxes, {t.active-t.first} earlier)")
         self.confirm.pack_forget()
         if t.shared:
@@ -390,6 +415,8 @@ class AdvInspector(tk.Frame):
         self.edit.pack(fill="x")
         self._choose()
         self.picker.focus_set()
+        if command == TEXT_SIZE:
+            self.picker.selection_range(0, "end")
         self._align()
         return "break"
 
@@ -401,14 +428,30 @@ class AdvInspector(tk.Frame):
         self.forecast.yview_moveto(0)
         self._align()
 
-    def _choose(self, event=None):
+    def _picked_value(self):
+        raw = self._selection.get()
+        if self.editing == TEXT_SIZE:
+            if not (1 <= len(raw) <= 3 and raw.isascii() and raw.isdecimal()):
+                return None
+            value = int(raw)
+            return value if value in SIZE_RANGE and str(value) == raw else None
+        if self.editing == CHANGE_WINDOW:
+            return next((v for v, name in WINDOW_NAMES.items() if name == raw), None)
+        return None
+
+    def _choose(self, *_):
+        if self.editing is None:
+            return
         self._invalidate()
         self.confirmed.set(False)
         self.confirm.configure(state="disabled")
         self.apply_button.configure(state="disabled")
-        if self.picker.current() <= 0 or self.editing is None:
+        value = self._picked_value()
+        if value is None and self.editing == TEXT_SIZE:
+            return self._message("Enter a whole number from 4 to 100 without spaces or leading zeros.")
+        if value is None or value == self.review.value:
             return self._message("Choose a different value to preview this box.")
-        proposal = self.app._adv_propose(self.editing, self.choices[self.picker.current()])
+        proposal = self.app._adv_propose(self.editing, value)
         if getattr(proposal, "argument", None) is None or proposal.target != self.review:
             return self._message("Source or eligibility changed. Reopen to review.")
         self.app._adv_pending = proposal
@@ -424,7 +467,7 @@ class AdvInspector(tk.Frame):
 
     def _apply(self):
         proposal = self.app._adv_pending
-        if (proposal and self.picker.current() > 0 and self.choices[self.picker.current()] == proposal.value
+        if (proposal and self._picked_value() == proposal.value
                 and self.app._apply_native_adv(proposal)):
             self.fields[proposal.target.command].focus_set()
         else:
@@ -464,7 +507,7 @@ class AdvInspector(tk.Frame):
         if value.startswith("Default"):
             text += "\nAssumed starting value. No command is stored for this default."
         text += "\nScript order only. Actual reach may differ.\n" + self.info
-        if info.target and command == TEXT_SIZE and info.target.value not in SIZES:
+        if info.target and command == TEXT_SIZE and info.target.value not in SIZE_RANGE:
             text += f"\n{info.target.value} (current only)"
         if self._rendered == text:
             return
