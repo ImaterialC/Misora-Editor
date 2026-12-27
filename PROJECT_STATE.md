@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-27 · `v1.5.8` Auto Story Phase 3 (branch `feat/v158-autostory-4mode-dashboard`).
-**Version authority:** root `__init__.py` (`1.5.8`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`).
+**Snapshot:** 2026-12-27 · `v1.5.9` Auto Story Phase 4 (branch `feat/v159-autostory-token-web-branches`).
+**Version authority:** root `__init__.py` (`1.5.9`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`).
 
 ## Current architecture
 
@@ -22,6 +22,7 @@
 - `v1.5.6` Auto Story Phase 1 adds the Kyouka v1.0.148+ adapter and pinned Story bundle sync, manifest-free root-bound inventory discovery, `--auto-download`, bounded timeout configuration, strict report/path validation, durable source-bound apply/undo receipts, protected color markup, ADV META/nameplate hardening and literal-`\n` ADV wrapping.
 - `v1.5.7` Auto Story Phase 2 adds the standalone block reply protocol, JSON compatibility, per-slot quarantine and partial episode installation, sparse retry with context and hints, durable `isolation.json` lifecycle, and launcher Option 6. The worker remains standard-library-only; see the Phase 2 verification report in `ImaterialC/A` for exact gate results.
 - `v1.5.8` Auto Story Phase 3 completes the three-phase Auto Story overhaul: Agent/Hybrid/ZIP/Web dispatch, arc-preserving batches, optional one-commit Hybrid Web publication, non-destructive partial collection, isolated retry routing, and a full-queue interactive offline dashboard. See the Phase 3 verification report in `ImaterialC/A` for pinned local and Hosted CI evidence.
+- `v1.5.9` Auto Story Phase 4 adds configurable token-budget batching, dedicated Web worker branches, direct `.txt` episode replies, deferred Hybrid Web publication and ready-to-paste full-queue dashboard controls.
 
 ## Latest verification snapshot
 

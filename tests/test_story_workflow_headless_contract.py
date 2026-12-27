@@ -287,15 +287,103 @@ class StoryPacketAndWorkerV4Tests(unittest.TestCase):
                 story_workflow._dispatch_options("hybrid", size, False)
         with self.assertRaises(ValueError):
             story_workflow._dispatch_options("agent", 2, False)
-        with self.assertRaisesRegex(ValueError, "--web-publish requires --via hybrid"):
+        with self.assertRaisesRegex(ValueError, "--web-publish and --no-web-publish require --via hybrid"):
             story_workflow._dispatch_options("web", None, True)
         story_workflow._dispatch_options("hybrid", 2, True)
         with self.assertRaises(ValueError):
             story_workflow.main(["new", "--via", "agent", "--batch-size", "1"])
         with self.assertRaisesRegex(ValueError, "require new, resume or retry-isolated"):
             story_workflow.main(["status", "--batch-size", "1"])
-        with self.assertRaisesRegex(ValueError, "--web-publish requires --via hybrid"):
+        with self.assertRaisesRegex(ValueError, "--web-publish and --no-web-publish require --via hybrid"):
             story_workflow.main(["new", "--via", "web", "--web-publish"])
+
+    def test_phase4_token_config_direct_reply_and_oversized_contract(self) -> None:
+        short = {"lines": {"1": {"text": "Hello"}}, "speakers": {}, "terms": {}, "term_rules": {},
+                 "tokens": {}, "meta": {}}
+        long = {"lines": {"1": {"text": ("Hello " * 400) + "こんにちは" * 400}},
+                "speakers": {"ヒヨリ": "Hiyori"}, "terms": {"魔石": "Magic Stone"},
+                "term_rules": {}, "tokens": {}, "meta": {"title": "長い会話"}}
+        short_tokens = story_workflow.estimate_episode_tokens(short)
+        long_tokens = story_workflow.estimate_episode_tokens(long)
+        self.assertGreater(long_tokens, short_tokens)
+        self.assertGreaterEqual(short_tokens, 500)
+
+        ids = ["1000001", "1000002", "1000003"]
+        token_map = {"1000001": 2000, "1000002": 2000, "1000003": 50000}
+        groups = story_workflow.partition_episodes_by_tokens(
+            ids, ADV, token_map, batch_tokens=4000)
+        covered = [sid for _bid, batch, _estimate, _oversized in groups for sid in batch]
+        self.assertEqual(covered, sorted(ids))
+        oversized = [row for row in groups if row[3]]
+        self.assertTrue(oversized)
+        self.assertEqual(len(oversized[0][1]), 1)
+        self.assertTrue(oversized[0][1][0] in ids)
+
+        for key in story_workflow._TOKEN_BUDGET_KEYS:
+            for bad in (True, 3999, 500001, 4000.0, "45000", None):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    story_workflow.validate_batch_tokens(bad, field=key)
+            self.assertEqual(story_workflow.validate_batch_tokens(4000, field=key), 4000)
+            self.assertEqual(story_workflow.validate_batch_tokens(500000, field=key), 500000)
+
+        with tempfile.TemporaryDirectory() as td:
+            config = Path(td) / "misora_config.json"
+            saved = story_workflow.save_workflow_config(config, {
+                "hybrid_batch_tokens": 41000,
+                "zip_batch_tokens": 31000,
+                "web_batch_tokens": 26000,
+            })
+            self.assertEqual(saved["hybrid_batch_tokens"], 41000)
+            loaded = story_workflow.load_misora_config(config)["story_workflow"]
+            self.assertEqual(loaded["zip_batch_tokens"], 31000)
+            resolved, sources = story_workflow.resolve_workflow_paths(
+                loaded, env={}, cli={}, raw_config={"story_workflow": loaded},
+                repo_root=Path(td), allow_auto=False)
+            self.assertEqual(resolved.hybrid_batch_tokens, 41000)
+            self.assertEqual(resolved.zip_batch_tokens, 31000)
+            self.assertEqual(resolved.web_batch_tokens, 26000)
+            self.assertEqual(sources["web_batch_tokens"], "saved")
+
+        for bad in (True, 3999, 500001, 4000.0, "4000"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                story_workflow.normalize_workflow_config({"hybrid_batch_tokens": bad})
+
+        valid = b"@v4\n@1\nHello @@Hiyori\n@hold 2\nWaiting for cast\n@end\n"
+        parsed = story_worker.decode_episode_reply(valid)
+        self.assertEqual(parsed["lines"]["1"], "Hello @Hiyori")
+        self.assertEqual(
+            story_worker.parse_direct_block_reply(valid.decode("utf-8"))["lines"]["1"],
+            "Hello @Hiyori",
+        )
+        self.assertEqual(parsed["hold"]["2"], "Waiting for cast")
+        self.assertEqual(story_worker.decode_episode_reply(b'{"version":4,"lines":{"1":"Hello"}}')["lines"]["1"], "Hello")
+        for bad in (
+            b"@batch deadbeef\n@1\nHello\n@end\n",
+            b"@1\nHello",
+            b"@1\nHello\n@1\nAgain\n@end\n",
+            b"@1\nFirst\nSecond\n@end\n",
+            b"@1\nHello\r@end\n",
+            b"@1\nHello\0\n@end\n",
+            b"@1\nHello\n@end\ntrailing",
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                story_worker.decode_episode_reply(bad)
+
+        with tempfile.TemporaryDirectory() as td:
+            archive = Path(td) / "reply.zip"
+            same_json = story_worker.encode({"version": 4, "lines": {"1": "Hello"}})
+            same_txt = b"@v4\n@1\nHello\n@end\n"
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("results/1000001.json", same_json)
+                zf.writestr("results/1000001.txt", same_txt)
+            self.assertIn("1000001.json", story_workflow._read_zip(
+                archive, {"1000001.json": "1000001"}))
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("results/1000001.json", same_json)
+                zf.writestr("results/1000001.txt", b"@v4\n@1\nDifferent\n@end\n")
+            with self.assertRaisesRegex(ValueError, "conflicting"):
+                story_workflow._read_zip(archive, {"1000001.json": "1000001"})
+
     def test_worker_json_bounds_duplicates_and_v4_mask_ruby_variable_checks(self) -> None:
         self.assertEqual(story_worker.decode(story_worker.encode({"ok": "✓"})), {"ok": "✓"})
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):

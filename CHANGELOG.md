@@ -7,6 +7,17 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.5.9] — 2026-12-27 (Auto Story Phase 4)
+
+### Added
+- **Token-budget batching:** Hybrid, ZIP and Web dispatch use configurable 4000–500000 token budgets, preserve complete arcs, and dedicate one batch to a single oversized episode.
+- **Zero-conflict Web worker branches:** each batch publishes and collects from `misora/<run>/<bid>` branches while legacy `main` replies remain collectable; collection remains read-only for dirty or unrelated-checkout Web repositories.
+- **Direct episode `.txt` replies:** Web and no-Python ZIP replies accept the standalone `@v4`/`@<id>`/`@hold`/`@end` block format alongside JSON v4 replies, with strict pair and hold handling.
+- **Deferred Web publication and dashboard controls:** Hybrid runs can be published later, while the full-queue dashboard exposes ready-to-paste Agent/ZIP/Web prompts, token/oversized badges, batch filters and persisted `Dispatched` state.
+
+### Verification
+- The Phase 4 local and Hosted CI evidence, exact SHAs and merge state are recorded in the `ImaterialC/A` verification report.
+
 ## [1.5.8] — 2026-12-27 (Auto Story Phase 3)
 
 ### Added

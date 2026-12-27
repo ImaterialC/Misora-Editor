@@ -196,6 +196,12 @@ Worker checkpoints retain completed translations sparsely and send only outstand
 
 Collection may install ready, healthy episodes from completed local Agent replies, returned ZIPs and configured Web results while a run remains active. Finished isolated episodes enter the durable quarantine ledger. In-progress Agent output and checkpoints remain available for later collection. The run becomes complete only when every episode is installed, already installed or superseded; each collect refreshes the dashboard.
 
+### Auto Story token budgets and Web branch publication (`v1.5.9`)
+
+Hybrid, ZIP and Web dispatch can pack complete arcs by deterministic episode token estimates and validated 4000–500000 per-run budgets. A single episode above effective capacity is retained in a one-episode oversized batch. ZIP/Web keep their backward-compatible single transport path when one batch fits, and expand to full batch cards for multi-batch runs.
+
+Web workers write replies to dedicated `misora/<run>/<bid>` branches rather than `main`; collection fetches worker branches and `main`, reads only pinned Git blobs, rejects symlinks and oversized blobs, and fail-closes conflicts without blocking healthy episodes. `collect` never requires a clean working tree or `main` checkout. Direct episode `.txt` replies use `@v4`, `@<id>`, `@hold <id>` and `@end`, with `@@` escaping and JSON v4 compatibility. Deferred Hybrid `publish-web --run <id>` publication adds Web batches without modifying live Agent output or checkpoints.
+
 ## Track 1 editor ergonomics (`BUG-NEW-01..04`)
 - Active-font `54d` calibration applies consistently across Dialogue ruler, overflow highlight, All Script cards, Dialogue Preview, and Auto Word Wrap.
 - Cross-box Undo/Redo (`core/undo_journal.py`, `MAX_HISTORY = 200` per file) jumps, scrolls, and focuses the affected box, flushes edits before navigation, and syncs Undo/Redo button tooltips.

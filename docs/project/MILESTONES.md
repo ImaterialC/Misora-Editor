@@ -1,6 +1,6 @@
 # Completed Milestones
 
-**Current baseline:** `v1.5.8` Auto Story Phase 3 (`feat/v158-autostory-4mode-dashboard`) · public release `1.5.0` · 2026-12-27.
+**Current baseline:** `v1.5.9` Auto Story Phase 4 (`feat/v159-autostory-token-web-branches`) · public release `1.5.0` · 2026-12-27.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
 
 ## DEF-10 — UI modular decomposition
