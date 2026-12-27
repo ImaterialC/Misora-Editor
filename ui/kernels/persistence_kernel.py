@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple, Union
 
+from ui.kernels import adv_host_kernel
 from ui.legacy_seam import legacy_host as legacy
 
 
@@ -344,26 +345,7 @@ def _record_saved_checkpoint(self, file_path: Optional[Union[str, legacy.Path]],
         if getattr(self, "logger", None):
             self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
 
-    baselines = vars(self).setdefault("_adv_baselines", {})
-    baselines.pop(key, None)
-    sources = vars(self).setdefault("_adv_saved_sources", {})
-    sources.pop(key, None)
-    effective = vars(self).setdefault("_adv_saved_effective", {})
-    effective.pop(key, None)
-    if key in self._saved_state_checkpoints and isinstance(doc, legacy.StoryDocument):
-        try:
-            baselines[key], sources[key], effective[key] = (
-                legacy.adv_edits.snapshot(doc), legacy.adv_edits.saved_sources(doc),
-                legacy.adv_edits.saved_box_effective_values(doc))
-            doc._adv_outstanding = False
-        except Exception as exc:
-            self.logger.warning("ADV", f"Saved comparison unavailable: {exc}")
-        try:
-            if doc is vars(self).get("current_doc") and vars(self).get("adv_inspector"):
-                self.adv_inspector.cancel_edit()
-                self._update_char_overflow_indicator()
-        except Exception as exc:
-            self.logger.warning("ADV", f"Saved marker refresh failed: {exc}")
+    adv_host_kernel.record_saved_baseline(self, key, doc)
 
 
 def _track_modified_box_uid(self, box_or_index: Any) -> None:
