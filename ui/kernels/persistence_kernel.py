@@ -13,6 +13,19 @@ def _saved_text(content, newline):
     return re.sub(r"\r\n|\r|\n", newline, content) if newline else content
 
 
+def _invalidate_search_cache_path(self, path: Optional[Union[str, legacy.Path]]) -> None:
+    """Evict a modified file path from ProjectSearchEngine's session LRU cache if present."""
+    if not path:
+        return
+    engine = getattr(self, "search_engine", None)
+    inv = getattr(engine, "invalidate_path", None)
+    if callable(inv):
+        try:
+            inv(path)
+        except Exception:
+            pass
+
+
 def _get_backup_dir(self) -> legacy.Path:
     """Return user-configured backup folder, defaulting to SCRIPT_DIR / 'backups'."""
     if self.backup_folder:
@@ -602,6 +615,7 @@ def _persist_document_core(
                     tier2_notice = "External overwrite invalidated the backup association."
                 written_size = write_bundle(None)
             saved_fp = self._refresh_entry_source_fingerprint(entry, cur_p)
+            _invalidate_search_cache_path(self, self.current_file_path if from_widgets else cur_p)
             if pending:
                 try:
                     dropped = tier2_kernel.finish(
@@ -625,6 +639,7 @@ def _persist_document_core(
                 self.current_file_path if from_widgets else cur_p, content,
                 encoding=encoding, has_bom=has_bom, newline=newline,
             )
+            _invalidate_search_cache_path(self, self.current_file_path if from_widgets else cur_p)
             metadata["saved_text"] = _saved_text(content, newline)
 
         if not plain:
@@ -1260,6 +1275,7 @@ def on_export_script(self, file_path: Optional[Union[str, legacy.Path]] = None) 
             return None
         target_path.parent.mkdir(parents=True, exist_ok=True)
         legacy.write_atomic_encoded(target_path, csif_text, encoding="utf-8", newline="\n")
+        _invalidate_search_cache_path(self, target_path)
     except Exception as exc:
         self.logger.exception("Failed to export script:", exc)
         legacy.messagebox.showerror("Export Failed", f"Could not write export file:\n{exc}", parent=self)

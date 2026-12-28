@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 from core.workspace import SEARCH_SCOPES, normalize_search_scope
 from ui import replace_prescan_dialog as prescan
 from ui.kernels.document_io_kernel import _box_structural_signature, search_scope_path
+from ui.kernels.persistence_kernel import _invalidate_search_cache_path
 from ui.legacy_seam import legacy_host as host
 
 
@@ -852,6 +853,7 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
                             backup_dir=None,
                             expected_source_sha256=expected,
                         )
+                        _invalidate_search_cache_path(self, fpath)
 
                         try:
                             mod_bak_path = host.make_collision_resistant_backup_path(fpath, bak_dir, tag="mod")
@@ -859,6 +861,7 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
                         except Exception as backup_exc:
                             try:
                                 self._restore_bundle_atomic(orig_bak_path, fpath)
+                                _invalidate_search_cache_path(self, fpath)
                             except Exception as restore_exc:
                                 # The write landed, but there is no valid redo image.
                                 replaced_files_count += 1
@@ -926,6 +929,7 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
                         )
                     else:
                         host.write_atomic_utf8(fpath, new_txt, encoding=decoded.encoding)
+                    _invalidate_search_cache_path(self, fpath)
                     per_file_deltas.append((str(fpath), old_txt, new_txt))
                     replaced_files_count += 1
         except Exception as ex:

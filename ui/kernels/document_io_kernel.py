@@ -1615,6 +1615,14 @@ def _inject_document_entry(
             self.logger.exception(f"Destination inject failed for '{cur_p}' -> '{safe_dest}':", exc)
         return False, f"{cur_p.name}: {exc}"
 
+    engine = getattr(self, "search_engine", None)
+    inv = getattr(engine, "invalidate_path", None)
+    if callable(inv):
+        try:
+            inv(safe_dest)
+        except Exception:
+            pass
+
     # Preserve entry["source_fingerprint"] & entry["stale_disk_diverged"] untouched (source file did not change).
     if isinstance(entry, dict):
         entry["last_injected_path"] = safe_dest

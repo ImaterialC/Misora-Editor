@@ -166,6 +166,7 @@ def attach(app, path, entry):
         return
     if entry.get("tier2") and entry["tier2"].owner[0] != id(entry.get("doc")):
         entry.pop("tier2")
+        entry.pop("_tier2_lineage_cache", None)
     if not os.environ.get("MISORA_PRISTINE_PIN"):
         return
     try:
@@ -186,7 +187,28 @@ def _proof(app, session):
     return sources, stamps
 
 
-def current(app, entry, *, full=False):
+def _doc_lineage_state(doc):
+    """Pure structural projection key matching every field inspected by backup.extract_groups(doc)."""
+    removed = doc.removed_records
+    rec_state = tuple(
+        (id(r), r.uid, r.cmd_id, r.cmd_name, r.category, tuple(r.args), bool(getattr(r, "_pa04_continuation", False)))
+        for r in doc.records
+        if r.uid not in removed
+    )
+    box_state = tuple(
+        (
+            box.kind,
+            box.speaker,
+            box.voice_cue,
+            bool(getattr(box, "_pa04_continuation", False)),
+            tuple((id(seg.record), seg.record.uid, seg.text, seg.raw) for seg in box.segs),
+        )
+        for box in doc.boxes
+    )
+    return rec_state, box_state
+
+
+def _verify_session_fast(app, entry):
     session = entry.get("tier2")
     require(session and not entry.get("stale_disk_diverged"), entry.get("tier2_error", "Unverified"))
     doc = entry["doc"]
@@ -199,6 +221,11 @@ def current(app, entry, *, full=False):
             "Workspace or backup folder changed")
     require(Path(os.environ.get("MISORA_PRISTINE_PIN", "")) == session.stamps[0][0],
             "Trust pin changed")
+    return session, doc
+
+
+def current(app, entry, *, full=False):
+    session, doc = _verify_session_fast(app, entry)
     if not full:
         require(all(_stamp(path) == stamp for path, stamp in session.stamps), "Evidence changed")
     if full:
@@ -276,6 +303,7 @@ def finish(app, entry, doc, pending, saved_fp, writer):
                  generation_valid=valid, validate_proof=validate, active_roots=app._get_xuat_index_roots())
     _, stamps = _proof(app, new)
     entry["tier2"] = replace(new, prior=sha, stamps=stamps)
+    entry.pop("_tier2_lineage_cache", None)
     return len(prior.links) - len(retained)
 
 
@@ -289,9 +317,20 @@ def original_for_index(app, index):
     if not entry or not entry.get("tier2") or entry.get("doc") is not app.current_doc:
         return None
     try:
-        for link in current(app, entry):
-            if link.current.index == index:
-                return original_snapshot(app.current_doc.boxes[index].snapshot(), link.source)
+        session, doc = _verify_session_fast(app, entry)
+        require(all(_stamp(path) == stamp for path, stamp in session.stamps), "Evidence changed")
+        state_key = (session, _doc_lineage_state(doc))
+        cached = entry.get("_tier2_lineage_cache")
+        if cached is not None and cached[0] == state_key:
+            source_by_index = cached[1]
+        else:
+            links = backup.follow_lineage(session.links, backup.extract_groups(doc))
+            source_by_index = {link.current.index: link.source for link in links}
+            entry["_tier2_lineage_cache"] = (state_key, source_by_index)
+        source = source_by_index.get(index)
+        if source is not None and 0 <= index < len(app.current_doc.boxes):
+            return original_snapshot(app.current_doc.boxes[index].snapshot(), source)
     except Exception as exc:
+        entry.pop("_tier2_lineage_cache", None)
         entry["tier2_error"] = str(exc) or type(exc).__name__
     return None

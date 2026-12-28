@@ -249,6 +249,12 @@ def _dictionary(app, revert):
             return False
         require(unchanged() and _locations(app) == (roots, directory), "Selection or paths changed.")
         backup.revert_xuat(current, old, chosen, directory, active)
+        engine = getattr(app, "search_engine", None)
+        if callable(getattr(engine, "invalidate_path", None)):
+            try:
+                engine.invalidate_path(current.path)
+            except Exception:
+                pass
         app._refresh_xuat_index_async()
         app.set_status(f"Reverted {len(chosen)} XUAT entries in {path.name}.")
         return True

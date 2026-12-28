@@ -958,6 +958,12 @@ def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
                 src_bak = orig_bak_str if reverse else mod_bak_str
                 prev_bak = mod_bak_str if reverse else orig_bak_str
                 self._restore_bundle_atomic(src_bak, fp)
+                _engine = getattr(self, "search_engine", None)
+                if callable(getattr(_engine, "invalidate_path", None)):
+                    try:
+                        _engine.invalidate_path(fp)
+                    except Exception:
+                        pass
                 applied_files.append((fp, True, prev_bak, None, False, None))
 
                 open_k = self._find_open_doc_key(fp)
@@ -989,6 +995,12 @@ def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
                     host.write_atomic_utf8(fp, text_to_set, encoding=enc, has_bom=has_bom, newline=nl)
                 else:
                     host.write_atomic_utf8(fp, text_to_set, encoding=enc)
+                _engine = getattr(self, "search_engine", None)
+                if callable(getattr(_engine, "invalidate_path", None)):
+                    try:
+                        _engine.invalidate_path(fp)
+                    except Exception:
+                        pass
                 applied_files.append((fp, False, prev_text, enc, has_bom, nl))
 
                 if open_k and open_k in self.open_documents:
@@ -1005,6 +1017,12 @@ def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
                 open_k = self._find_open_doc_key(rolled_fp)
                 if is_bdl:
                     self._restore_bundle_atomic(prev_val, rolled_fp)
+                    _engine = getattr(self, "search_engine", None)
+                    if callable(getattr(_engine, "invalidate_path", None)):
+                        try:
+                            _engine.invalidate_path(rolled_fp)
+                        except Exception:
+                            pass
                     if open_k and open_k in self.open_documents:
                         rb_ok, _ = self._sync_open_bundle_after_disk_restore(open_k, rolled_fp, active_k)
                         if not rb_ok:
@@ -1014,6 +1032,12 @@ def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
                         host.write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc, has_bom=r_bom, newline=r_nl)
                     else:
                         host.write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc)
+                    _engine = getattr(self, "search_engine", None)
+                    if callable(getattr(_engine, "invalidate_path", None)):
+                        try:
+                            _engine.invalidate_path(rolled_fp)
+                        except Exception:
+                            pass
                     if open_k and open_k in self.open_documents:
                         rb_ok, _ = self._sync_open_text_after_disk_restore(open_k, rolled_fp, prev_val, active_k)
                         if not rb_ok:

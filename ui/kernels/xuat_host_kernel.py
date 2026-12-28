@@ -173,6 +173,25 @@ def _sync_modified_boxes_to_xuat(
         backup_path_fn=host.make_collision_resistant_backup_path,
     )
 
+    search_engine = getattr(self, "search_engine", None)
+    if search_engine is not None:
+        synced_paths = getattr(result, "synced_file_paths", None)
+        if synced_paths:
+            inv = getattr(search_engine, "invalidate_path", None)
+            if callable(inv):
+                for sp in synced_paths:
+                    try:
+                        inv(sp)
+                    except Exception:
+                        pass
+        elif getattr(result, "synced_files", None):
+            clear_fn = getattr(search_engine, "clear_cache", None)
+            if callable(clear_fn):
+                try:
+                    clear_fn()
+                except Exception:
+                    pass
+
     if result.c3_conflict_keys:
         self.logger.warning(
             "XUAT Sync",
