@@ -2173,6 +2173,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _widget_owner_matches(self, kind: str) -> bool:
         return persistence_kernel._widget_owner_matches(self, kind)
 
+    def on_restore_original_source(self) -> None:
+        from ui.tier2_restore_dialog import show_restore
+        show_restore(self)
+
+    def on_xuat_backup(self) -> None:
+        from ui.tier2_restore_dialog import show_xuat_backup
+        show_xuat_backup(self)
+
+    def _tier2_original(self, index: int) -> Optional[BoxSnapshot]:
+        from ui.kernels.tier2_kernel import original_for_index
+        return original_for_index(self, index)
+
     def _flush_active_widget(self) -> bool:
         return persistence_kernel._flush_active_widget(self)
 

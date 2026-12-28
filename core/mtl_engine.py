@@ -40,6 +40,7 @@ MTL_ENGINES = [
     "Custom Offline HTTP",
     "ATLAS V14 (32-bit Bridge)",
     "LLM / OpenAI",
+    "Custom Offline CLI",
     "XUAT Cache",
 ]
 
@@ -221,6 +222,11 @@ class MTLConfig:
     custom_offline_http_token: str = ""
     custom_offline_http_trusted: bool = False
     custom_offline_http_trusted_url: str = ""
+    custom_cli_exe: str = ""
+    custom_cli_args: str = "[]"
+    custom_cli_protocol: str = "json_stdin"
+    custom_cli_trusted: bool = False
+    custom_cli_trusted_identity: str = ""
     atlas_python32_path: str = ""
     atlas_dll_dir: str = ""
     atlas_trusted: bool = False
@@ -239,6 +245,13 @@ class MTLConfig:
     mtl_auto_translate: bool = True
     mtl_pinned_engines: List[str] = field(default_factory=list)
     mtl_engine_order: List[str] = field(default_factory=lambda: list(EXTERNAL_ENGINES))
+
+    def __setattr__(self, name, value):
+        if name in ("custom_cli_exe", "custom_cli_args", "custom_cli_protocol"):
+            if name in vars(self) and vars(self)[name] != value:
+                self.custom_cli_trusted = False
+                self.custom_cli_trusted_identity = ""
+        super().__setattr__(name, value)
 
     def to_dict(self, secure: bool = False) -> Dict[str, Any]:
         deepl_key = protect_secret(self.deepl_api_key) if secure else self.deepl_api_key
@@ -266,6 +279,11 @@ class MTLConfig:
             "custom_offline_http_token": custom_token,
             "custom_offline_http_trusted": self.custom_offline_http_trusted,
             "custom_offline_http_trusted_url": self.custom_offline_http_trusted_url,
+            "custom_cli_exe": self.custom_cli_exe,
+            "custom_cli_args": self.custom_cli_args,
+            "custom_cli_protocol": self.custom_cli_protocol,
+            "custom_cli_trusted": self.custom_cli_trusted,
+            "custom_cli_trusted_identity": self.custom_cli_trusted_identity,
             "atlas_python32_path": self.atlas_python32_path,
             "atlas_dll_dir": self.atlas_dll_dir,
             "atlas_trusted": self.atlas_trusted,
@@ -301,6 +319,7 @@ class MTLConfig:
         for k in (
             "src_lang", "tgt_lang", "local_mtl_url", "local_mtl_trusted_url",
             "custom_offline_http_url", "custom_offline_http_trusted_url",
+            "custom_cli_exe", "custom_cli_args", "custom_cli_protocol", "custom_cli_trusted_identity",
             "atlas_python32_path", "atlas_dll_dir", "atlas_trusted_identity",
             "llm_base_url", "llm_model", "llm_system_prompt",
         ):
@@ -326,6 +345,12 @@ class MTLConfig:
         ):
             if isinstance(data.get(k), bool):
                 setattr(cfg, k, data[k])
+        from core.mtl_plugins.custom_cli_plugin import config_identity
+        cfg.custom_cli_trusted = (data.get("custom_cli_trusted") is True
+                                  and bool(cfg.custom_cli_trusted_identity)
+                                  and cfg.custom_cli_trusted_identity == config_identity(cfg))
+        if not cfg.custom_cli_trusted:
+            cfg.custom_cli_trusted_identity = ""
         for k in ("timeout_sec", "rate_limit_delay"):
             if isinstance(data.get(k), (int, float)) and not isinstance(data.get(k), bool):
                 setattr(cfg, k, float(data[k]))
@@ -393,7 +418,7 @@ class MTLEngine:
         tag_map: Dict[str, str] = {}
         to_translate = text
         if cfg.protect_tags:
-            if engine_name == "ATLAS V14 (32-bit Bridge)" and _MARKER_COLLISION_RE.search(text):
+            if engine_name in ("ATLAS V14 (32-bit Bridge)", "Custom Offline CLI") and _MARKER_COLLISION_RE.search(text):
                 raise ValueError(
                     "Input contains literal '__M_<n>__' text that collides with protected tag placeholders."
                 )

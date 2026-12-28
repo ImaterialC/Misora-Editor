@@ -268,6 +268,7 @@ def _reject_unsupported_structural_op(self, op_label: str) -> bool:
 
 def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
     """Open and display a .unity3d bundle or plain-text script file."""
+    tier2_input = legacy.Path(file_path).absolute()
     file_path = legacy.Path(file_path).resolve()
     if not file_path.is_file():
         self.logger.error("File I/O", f"Cannot find file: {file_path}")
@@ -582,6 +583,10 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
             from core.raw_text_snapshot import capture_raw_text_snapshot
             staged["cache"]["raw_text_snapshot"] = capture_raw_text_snapshot(doc)
         self.open_documents[file_path] = staged["cache"]
+        if is_bundle and isinstance(doc, legacy.StoryDocument):
+            from ui.kernels import tier2_kernel
+            staged["cache"]["tier2_alias"] = str(tier2_input) != str(file_path)
+            tier2_kernel.attach(self, file_path, staged["cache"])
         # Q-08: Record immutable original Box 0 metadata snapshot after cache pruning
         meta_key = self._norm_meta_path_key(file_path)
         if meta_key and isinstance(staged.get("cache"), dict):
@@ -1244,6 +1249,8 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
         entry["modified_box_uids"] = set()
         entry["current_box_idx"] = 0
         entry["is_box0_active"] = False
+        from ui.kernels import tier2_kernel
+        tier2_kernel.attach(self, file_path, entry)
         self._refresh_opened_files_list()
         return True
     except Exception as ex_reload:
@@ -2093,6 +2100,9 @@ def open_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
 
     from ui.kernels.persistence_kernel import workspace_session
     self._current_project_path = ws_path
+    from ui.kernels import tier2_kernel
+    for path, entry in self.open_documents.items():
+        tier2_kernel.attach(self, path, entry)
     # Missing files and unresolved locks during load are not user edits.
     self._workspace_baseline = workspace_session(self, ws_path).to_dict()
     self.last_project_dir = ws_path.parent

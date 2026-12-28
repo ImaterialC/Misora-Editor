@@ -14,6 +14,7 @@ from ui.widgets import create_tooltip
 _DEFAULT_NAMES = {
     "Local / Sugoi": "Sugoi",
     "Custom Offline HTTP": "Local",
+    "Custom Offline CLI": "Custom CLI",
     "ATLAS V14 (32-bit Bridge)": "ATLAS V14",
 }
 

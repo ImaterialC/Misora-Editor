@@ -566,6 +566,7 @@ def _persist_document_core(
             legacy.shutil.copy2(target, bak_path)
 
         saved_fp = None
+        tier2_notice = ""
         if bundle:
             def write_bundle(expected):
                 # An overwrite prompt can re-enter Tk. Re-read the live objects for the retry.
@@ -578,6 +579,15 @@ def _persist_document_core(
                     expected_source_sha256=expected,
                 )
 
+            tracked = entry.get("tier2") if isinstance(entry, dict) else None
+            pending = None
+            if tracked:
+                try:
+                    from ui.kernels import tier2_kernel
+                    from core.tier2_backup import write_tier2_sidecar_atomic
+                    pending = tier2_kernel.capture(self, entry, cur_p, doc, expected_sha)
+                except Exception as exc:
+                    tier2_notice = str(exc) or type(exc).__name__
             try:
                 written_size = write_bundle(expected_sha)
             except legacy.ExternalBundleModifiedError:
@@ -587,8 +597,24 @@ def _persist_document_core(
                     return refuse_save()
                 if not self._guard_save_story_xu003(self.current_doc if from_widgets else doc, cur_p):
                     return refuse_save()
+                pending = None
+                if tracked:
+                    tier2_notice = "External overwrite invalidated the backup association."
                 written_size = write_bundle(None)
             saved_fp = self._refresh_entry_source_fingerprint(entry, cur_p)
+            if pending:
+                try:
+                    dropped = tier2_kernel.finish(
+                        self, entry, doc, pending, saved_fp, write_tier2_sidecar_atomic)
+                    if dropped:
+                        tier2_notice = f"Skipped {dropped} ambiguous or incompatible groups."
+                except Exception as exc:
+                    tier2_notice = str(exc) or type(exc).__name__
+            if tier2_notice and entry.get("tier2") is tracked:
+                entry.pop("tier2", None)
+                entry["tier2_error"] = tier2_notice
+                if entry.get("doc") is doc and hasattr(doc, "_tier2_tracking"):
+                    doc._tier2_tracking = False
         else:
             metadata = self.open_documents.get(doc_key, {}) if from_widgets else entry
             encoding = metadata.get("encoding", "utf-8")
@@ -648,6 +674,14 @@ def _persist_document_core(
             else:
                 self.logger.info("File I/O", f"Saved inactive v2 script '{cur_p}'")
             _sync_entry_xuat(self, cur_p, entry, backup_dir, pending_uids)
+        if tier2_notice:
+            notice = f"Saved {cur_p.name}. Tier-2 backup warning — {tier2_notice}"
+            try:
+                self.logger.warning("Tier-2", notice)
+                self.show_toast(notice)
+            except Exception:
+                # A notification failure cannot invalidate a verified primary save.
+                pass
         return True
     except Exception as exc:
         refuse_save()
@@ -955,6 +989,8 @@ def _sync_open_bundle_after_disk_restore(
         self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
         entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
         entry["source_fingerprint"] = new_fp
+        from ui.kernels import tier2_kernel
+        tier2_kernel.attach(self, open_k, entry)
         entry["boxes_count"] = len(b_doc.boxes)
         entry["locked_box_uids"] = set(new_locked_uids)
         entry["original_jp_by_uid"] = dict(new_jp_by_uid)

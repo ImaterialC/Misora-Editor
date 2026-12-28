@@ -92,6 +92,10 @@ class DualViewController:
             anchor="w",
         )
         self.source_title.pack(side="left", fill="x", expand=True)
+        ttk.Button(self.header, text="XUAT Backup…", command=lambda: app.on_xuat_backup()).pack(side="right")
+        ttk.Button(self.header, text="Restore…", command=lambda: app.on_restore_original_source()).pack(side="right")
+        self.provenance = ttk.Label(self.source_frame, text="Unverified")
+        self.provenance.pack(anchor="w", padx=8)
 
         # Spacer aligned with Target's ruler_clean / selection_fallback_strip so top borders match.
         self.source_ruler_spacer = tk.Frame(self.source_frame, bg=panel_bg, height=16)
@@ -774,6 +778,7 @@ class DualViewController:
         cached = None
         index = int(getattr(app, "current_box_idx", -1))
 
+        verified = None
         if is_box0:
             orig_meta = self._original_box0_metadata()
             text = orig_meta["summary"]
@@ -782,7 +787,9 @@ class DualViewController:
             text = "Open a story file to view its original Dialogue Box snapshot."
             original = None
         else:
-            original = self._snapshot_for_index(index)
+            lookup = getattr(app, "_tier2_original", None)
+            verified = lookup(index) if callable(lookup) else None
+            original = verified if verified is not None else self._snapshot_for_index(index)
             if 0 <= index < len(getattr(doc, "boxes", ()) or ()):
                 cur_speaker = str(getattr(doc.boxes[index], "speaker", "") or "")
             else:
@@ -812,6 +819,9 @@ class DualViewController:
         )
         try:
             self.source_title.configure(text=src_header_text)
+            if getattr(self, "provenance", None) is not None:
+                self.provenance.configure(text="Tier-2 Verified" if verified is not None else
+                                          "Session Snapshot (Tier-1)" if original is not None else "Unverified")
             target_header = getattr(app, "lbl_dual_target", None)
             if target_header is not None and target_header.winfo_exists():
                 target_header.configure(text=tgt_header_text)
@@ -1100,7 +1110,9 @@ class DualViewController:
         source = getattr(card, "txt_source", None)
         if app is None or source is None:
             return
-        original = self._snapshot_for_index(box_index)
+        lookup = getattr(app, "_tier2_original", None)
+        verified = lookup(box_index) if callable(lookup) else None
+        original = verified if verified is not None else self._snapshot_for_index(box_index)
         raw_source_text = format_snapshot_clean_text(original) if original is not None else ""
         text = self._format_original(original, box_index) if original is not None else (
             "Original snapshot unavailable (ambiguous or unmatched)."
@@ -1145,7 +1157,9 @@ class DualViewController:
             lbl_src = getattr(card, "lbl_dual_src_actor", None)
             lbl_tgt = getattr(card, "lbl_dual_tgt_actor", None)
             if lbl_src is not None and lbl_src.winfo_exists():
-                lbl_src.configure(text=src_actor)
+                badge = ("Tier-2 Verified" if verified is not None else
+                         "Session Snapshot (Tier-1)" if original is not None else "Unverified")
+                lbl_src.configure(text=f"{src_actor} · {badge}")
             if lbl_tgt is not None and lbl_tgt.winfo_exists():
                 lbl_tgt.configure(text=tgt_actor)
             self._apply_pool_card_dual_layout(card, self.active and all_script)

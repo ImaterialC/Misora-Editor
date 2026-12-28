@@ -970,7 +970,7 @@ def on_translate_current_box(self) -> None:
     if not raw_text.strip():
         self.show_toast("Current box has no text to translate")
         return
-    orig_text = raw_text if self.mtl_config.active_engine == "ATLAS V14 (32-bit Bridge)" else raw_text.strip()
+    orig_text = raw_text if self.mtl_config.active_engine in ("ATLAS V14 (32-bit Bridge)", "Custom Offline CLI") else raw_text.strip()
 
     cfg = host.MTLConfig.from_dict(self.mtl_config.to_dict())
     engine_name = cfg.active_engine

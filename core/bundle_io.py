@@ -572,6 +572,13 @@ def save_bundle_story(
                     raise _rollback_error(env, exc, rollback_exc) from rollback_exc
             raise
 
+        # Capture resets the receipt before each attempt. Missing proof disables
+        # the secondary write and must never enter primary rollback handling.
+        try:
+            if getattr(doc, "_tier2_tracking", False):
+                doc._tier2_verified_sha = hashlib.sha256(check_tmp_bytes).hexdigest()
+        except Exception:
+            pass
         return out_path.stat().st_size
 
     finally:

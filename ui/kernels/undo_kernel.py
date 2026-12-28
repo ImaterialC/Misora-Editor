@@ -743,7 +743,13 @@ def _apply_box_snapshot_replace_delta(self, delta, reverse, refresh_ui) -> bool:
     if not self.current_doc or not (0 <= delta.box_index < len(self.current_doc.boxes)):
         return False
     old_uid = self.current_doc.boxes[delta.box_index].uid
-    self.current_doc.replace_box(delta.box_index, target_snap)
+    if delta.source == "tier2_restore":
+        from core.tier2_backup import apply_snapshot
+        before = delta.new_snapshot if reverse else delta.old_snapshot
+        if not apply_snapshot(self.current_doc, delta.box_index, delta.box_uid, before, target_snap):
+            return False
+    else:
+        self.current_doc.replace_box(delta.box_index, target_snap)
     new_uid = self.current_doc.boxes[delta.box_index].uid
     target_p = target_file or self.current_file_path
     open_k = None

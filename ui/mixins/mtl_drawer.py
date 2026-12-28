@@ -155,6 +155,8 @@ def _check_offline_engine_readiness(app: Any, engine_name: str) -> Optional[Tupl
                     "ATLAS V14 paths are not set. Configure 32-bit Python & ATLAS directory "
                     "and save user consent in MTL Settings.",
                 )
+        elif engine_name == "Custom Offline CLI" and not getattr(cfg, "custom_cli_exe", ""):
+            return ("Not configured", "Choose a console executable in MTL Settings.")
         elif engine_name == "Local / Sugoi":
             if not (getattr(cfg, "local_mtl_url", "") or "").strip():
                 return ("Not configured", "Sugoi URL is not set. Configure and save in MTL Settings.")
@@ -174,6 +176,7 @@ class MtlDrawerMixin:
         "Local / Sugoi",
         "Custom Offline HTTP",
         "ATLAS V14 (32-bit Bridge)",
+        "Custom Offline CLI",
         "LLM / OpenAI",
     )
 

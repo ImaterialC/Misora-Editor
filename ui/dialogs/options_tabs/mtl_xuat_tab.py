@@ -24,6 +24,7 @@ from core.mtl_plugins.atlas_supervisor import (
     normalize_atlas_python_path,
     validate_atlas_draft_inline,
 )
+from core.mtl_plugins.custom_cli_plugin import PROTOCOLS, config_identity
 from core.mtl_plugins.http_transport import validate_offline_loopback_url
 from ui import mtl_drawer_helpers as drawer, xuat_cache
 from ui.dialogs.mtl import AIPromptSettingsDialog, commit_mtl_config_transaction
@@ -38,6 +39,7 @@ _MTL_TAB_SPECS: tuple[tuple[str, str], ...] = (
     ("Local", "Custom Offline HTTP"),
     ("ATLAS V14", "ATLAS V14 (32-bit Bridge)"),
     ("LLM / OpenAI", "LLM / OpenAI"),
+    ("Custom CLI", "Custom Offline CLI"),
 )
 _MTL_ENGINE_TO_TAB: dict[str, str] = {eng_id: label for label, eng_id in _MTL_TAB_SPECS}
 _MTL_TAB_TO_ENGINE: dict[str, str] = {label: eng_id for label, eng_id in _MTL_TAB_SPECS}
@@ -690,6 +692,41 @@ def _build_mtl_providers_section(self, body: tk.Frame) -> None:
         "fg_muted",
     ).pack(anchor="w")
 
+    cli = self._mtl_tab_frames["Custom CLI"]
+    cli_keys = ("custom_cli_exe", "custom_cli_args", "custom_cli_protocol")
+    trust = self._mtl_vars["custom_cli_trusted"] = tk.BooleanVar(
+        master=self.window, value=saved_cfg.custom_cli_trusted and bool(config_identity(saved_cfg))
+        and saved_cfg.custom_cli_trusted_identity == config_identity(saved_cfg))
+
+    def cli_edit(*_):
+        trust.set(False)
+
+    def browse_cli():
+        path = filedialog.askopenfilename(parent=self.window, title="Choose a console translator")
+        if path:
+            self._mtl_vars["custom_cli_exe"].set(path)
+
+    for key, caption in zip(cli_keys, ("Executable", "Arguments (JSON)", "Protocol")):
+        row = self._role(tk.Frame(cli, bg=theme["bg_panel"]), "panel")
+        row.pack(fill="x", pady=2)
+        self._role(tk.Label(row, text=caption, width=17, anchor="w", bg=theme["bg_panel"],
+                            fg=fg_panel), "fg_text").pack(side="left")
+        var = self._mtl_vars[key] = tk.StringVar(master=self.window, value=getattr(saved_cfg, key))
+        if key == "custom_cli_protocol":
+            ttk.Combobox(row, values=PROTOCOLS, textvariable=var, state="readonly").pack(side="left")
+        else:
+            ttk.Entry(row, textvariable=var).pack(side="left", fill="x", expand=True)
+            if key == "custom_cli_exe":
+                ttk.Button(row, text="Browse…", command=browse_cli).pack(side="left")
+        self._track_trace(var, cli_edit)
+    self._role(tk.Label(cli, bg=theme["bg_panel"], fg=fg_panel, justify="left", wraplength=460,
+                        text='Use [] for no arguments. Arguments are stored in plain text. '
+                             'UTF-8 stdin/stdout uses plain text or JSON fields text, src_lang, tgt_lang '
+                             'and a single "translation" response. This program runs with your permissions. '
+                             'Process containment is not a sandbox.'), "fg_text").pack(anchor="w")
+    ttk.Checkbutton(cli, variable=trust, style="Panel.TCheckbutton",
+                    text="Trust and run this executable with these arguments and protocol").pack(anchor="w")
+
     # LLM / OpenAI tab
     tf_l = self._mtl_tab_frames["LLM / OpenAI"]
     r_l1 = self._role(tk.Frame(tf_l, bg=theme["bg_panel"]), "panel")
@@ -795,7 +832,7 @@ def _build_mtl_providers_section(self, body: tk.Frame) -> None:
     for key in (
         "active_engine", "src_lang", "tgt_lang", "timeout_sec", "protect_tags", "use_xuat_cache",
         "deepl_api_key", "deepl_use_pro", "local_mtl_trusted", "custom_offline_http_trusted",
-        "atlas_trusted", "llm_base_url", "llm_model", "llm_api_key",
+        "custom_cli_trusted", "atlas_trusted", "llm_base_url", "llm_model", "llm_api_key",
     ):
         self._track_trace(self._mtl_vars[key], lambda *_a: self._sync_mtl_action_bar())
 
@@ -1049,6 +1086,11 @@ def _build_mtl_draft_config(self) -> MTLConfig:
     atlas_ident = canonical_atlas_identity(cfg.atlas_python32_path, cfg.atlas_dll_dir)
     cfg.atlas_trusted = bool(self._mtl_vars["atlas_trusted"].get()) and bool(atlas_ident)
     cfg.atlas_trusted_identity = atlas_ident if cfg.atlas_trusted else ""
+    for key in ("custom_cli_exe", "custom_cli_args", "custom_cli_protocol"):
+        setattr(cfg, key, self._mtl_vars[key].get())
+    cli_identity = config_identity(cfg)
+    cfg.custom_cli_trusted = bool(self._mtl_vars["custom_cli_trusted"].get() and cli_identity)
+    cfg.custom_cli_trusted_identity = cli_identity if cfg.custom_cli_trusted else ""
 
     cfg.llm_base_url = str(self._mtl_vars["llm_base_url"].get() or "").strip()
     raw_llm = str(self._mtl_vars["llm_api_key"].get() or "").strip()
@@ -1083,6 +1125,12 @@ def _mtl_tab_test_gate_reason(self, tab_engine_id: str) -> Optional[str]:
         raw_k = str(self._mtl_vars["deepl_api_key"].get() or "").strip()
         if self._mtl_deepl_unresolved and not raw_k:
             return "Stored DeepL DPAPI key cannot be decrypted here. Enter a new key before testing."
+    elif tab_engine_id == "Custom Offline CLI":
+        draft = self._build_mtl_draft_config()
+        if not config_identity(draft):
+            return "Choose an executable and enter a JSON array of arguments."
+        if not draft.custom_cli_trusted:
+            return "Check Trust before testing the Custom CLI."
     elif tab_engine_id == "LLM / OpenAI":
         raw_k = str(self._mtl_vars["llm_api_key"].get() or "").strip()
         if self._mtl_llm_unresolved and not raw_k:
