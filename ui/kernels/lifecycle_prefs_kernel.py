@@ -325,6 +325,7 @@ def _cancel_pending_jobs(self) -> None:
         "_search_poll_job",
         "_mtl_poll_job",
         "_mtl_drawer_poll_id",
+        "_mtl_auto_after_id",
         "_mecab_poll_job",
         "_xuat_index_poll_id",
         "_xuat_view_poll",

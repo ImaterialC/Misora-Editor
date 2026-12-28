@@ -43,6 +43,26 @@ MTL_ENGINES = [
     "XUAT Cache",
 ]
 
+EXTERNAL_ENGINES = tuple(engine for engine in MTL_ENGINES if engine != "XUAT Cache")
+
+
+def _engine_ids(value: Any) -> List[str]:
+    if not isinstance(value, list):
+        return []
+    return list(dict.fromkeys(e for e in value if isinstance(e, str) and e in EXTERNAL_ENGINES))
+
+
+def normalize_display_names(names: Any) -> Dict[str, str]:
+    if not isinstance(names, dict):
+        return {}
+    return {
+        engine: label
+        for engine, raw in names.items()
+        if engine in EXTERNAL_ENGINES and isinstance(raw, str)
+        and (label := " ".join(raw.splitlines()).strip()[:32].rstrip()) and label.isprintable()
+    }
+
+
 _MARKER_COLLISION_RE = re.compile(r"__\s*[Mm]_\s*\d+\s*__")
 _STDLIB_URLOPEN = urllib.request.urlopen
 _SENSITIVE_REDIRECT_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
@@ -215,6 +235,10 @@ class MTLConfig:
     rate_limit_delay: float = 0.4
     ai_prompt_include_header: bool = True
     ai_prompt_include_speaker: bool = True
+    mtl_display_names: Dict[str, str] = field(default_factory=dict)
+    mtl_auto_translate: bool = True
+    mtl_pinned_engines: List[str] = field(default_factory=list)
+    mtl_engine_order: List[str] = field(default_factory=lambda: list(EXTERNAL_ENGINES))
 
     def to_dict(self, secure: bool = False) -> Dict[str, Any]:
         deepl_key = protect_secret(self.deepl_api_key) if secure else self.deepl_api_key
@@ -256,6 +280,10 @@ class MTLConfig:
             "rate_limit_delay": self.rate_limit_delay,
             "ai_prompt_include_header": self.ai_prompt_include_header,
             "ai_prompt_include_speaker": self.ai_prompt_include_speaker,
+            "mtl_display_names": dict(self.mtl_display_names),
+            "mtl_auto_translate": self.mtl_auto_translate,
+            "mtl_pinned_engines": list(self.mtl_pinned_engines),
+            "mtl_engine_order": list(self.mtl_engine_order),
         }
 
     @classmethod
@@ -263,6 +291,10 @@ class MTLConfig:
         cfg = cls()
         if not isinstance(data, dict):
             return cfg
+        cfg.mtl_display_names = normalize_display_names(data.get("mtl_display_names"))
+        cfg.mtl_pinned_engines = _engine_ids(data.get("mtl_pinned_engines"))
+        order = _engine_ids(data.get("mtl_engine_order"))
+        cfg.mtl_engine_order = order + [e for e in EXTERNAL_ENGINES if e not in order]
         if "active_engine" in data:
             raw_eng = data["active_engine"]
             cfg.active_engine = raw_eng if isinstance(raw_eng, str) else ""
@@ -290,6 +322,7 @@ class MTLConfig:
             "use_xuat_cache",
             "ai_prompt_include_header",
             "ai_prompt_include_speaker",
+            "mtl_auto_translate",
         ):
             if isinstance(data.get(k), bool):
                 setattr(cfg, k, data[k])

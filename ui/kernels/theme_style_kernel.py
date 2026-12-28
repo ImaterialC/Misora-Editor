@@ -909,6 +909,10 @@ def _apply_styles(self) -> None:
         foreground=[("active", fg_btn_hover), ("pressed", fg_btn_press)],
     )
 
+    # Compact drawer actions inherit the live Small / Pink palettes, including state maps.
+    for action in ("Card.Small.TButton", "Card.Pink.TButton"):
+        style.configure(action, padding=(2, 2), font=("Segoe UI", max(8, u_sz - 1)))
+
     # NGUI Ribbon — Prominent Action Buttons (Color, Grad, Ruby) (#7)
     style.configure(
         "RibbonPrimary.TButton",

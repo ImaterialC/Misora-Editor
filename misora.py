@@ -877,6 +877,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._filtered_glossary_items: List[Dict[str, str]] = list(NGUI_GLOSSARY_ITEMS)
         self._mtl_drawer_queue: queue.Queue = queue.Queue()
         self._mtl_drawer_poll_id: Optional[str] = None
+        self._mtl_auto_after_id: Optional[str] = None
+        self._mtl_auto_token: Optional[object] = None
+        self._mtl_auto_requests: Dict[str, int] = {}
         self._mtl_single_pending: int = 0
         self._mtl_batch_pending: Dict[int, int] = {}
         self._mtl_drawer_req_seq: int = 0
@@ -892,7 +895,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             }
         self._mtl_drawer_engine_vars: Dict[str, tk.BooleanVar] = {}
         for eng in self._MTL_DRAWER_ENGINE_ORDER:
-            enabled = bool(self._mtl_drawer_enabled_engines.get(eng, eng in ("XUAT Cache", "Google")))
+            enabled = eng == "XUAT Cache" or bool(self._mtl_drawer_enabled_engines.get(eng, eng == "Google"))
             self._mtl_drawer_enabled_engines[eng] = enabled
             self._mtl_drawer_engine_vars[eng] = tk.BooleanVar(master=self, value=enabled)
         self._mtl_drawer_active_context: Optional[Tuple[str, int, Any, str]] = None

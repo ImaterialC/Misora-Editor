@@ -321,6 +321,9 @@ def cached_external(app, engine_name: str, src_hash: str, box):
     if not cache or (engine_name, src_hash) not in cache:
         return None
     if external_gated(app):
+        if app_vars.get("_xuat_loading"):
+            # A pending scan cannot authorize reuse or establish that a result is stale.
+            return None
         expected = external_miss_decision(app, box)
         prov_map = app_vars.get("_mtl_drawer_cache_provenance")
         recorded = prov_map.get((engine_name, src_hash)) if isinstance(prov_map, dict) else None
@@ -450,9 +453,12 @@ def invalidate_external(app, *, force: bool = False) -> None:
             if not gated and prov in (None, ("ungated",)):
                 continue
             scratch = card.get("scratchpad")
-            has_text = bool(scratch is not None and scratch.winfo_exists() and scratch.get("1.0", "end-1c"))
-            had_content = bool(prov not in (None, ("stale",)) or has_text)
-            if scratch is not None and scratch.winfo_exists():
+            current = scratch.get("1.0", "end-1c") if scratch is not None and scratch.winfo_exists() else ""
+            had_content = bool(prov not in (None, ("stale",)) or current)
+            # A scan may finish while the user is typing. Keep edits visible
+            # but invalidate their provenance just like unedited provider text.
+            edited = current and "provider_text" in card and current != card["provider_text"]
+            if not edited and scratch is not None and scratch.winfo_exists():
                 scratch.delete("1.0", "end")
                 scratch.edit_reset()
             card["provider_text"] = None
