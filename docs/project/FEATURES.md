@@ -1,6 +1,6 @@
 # Feature & UX Backlog
 
-**Snapshot:** `v1.6.1` Final Consolidated Gate (`release/v161-marathon`) · public release `1.5.0` · 2026-12-29.
+**Snapshot:** `v1.6.2` Final Consolidated Gate (`release/v162-integrity-and-inspection`) · public release `1.5.0` · 2026-12-29.
 **Scope:** proposed capabilities and UX changes. These records are not blanket implementation authorization. Per-slice authorization is recorded in the owning issue/decision; all other proposals remain frozen.
 
 ## Package A follow-ons (parked)
