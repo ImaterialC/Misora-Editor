@@ -5,8 +5,15 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from core.text_encoding import BOM_UTF16_BE, BOM_UTF16_LE, DecodedText, detect_encoding_and_decode
+from core import win_clipboard
+from core.text_encoding import (
+    BOM_UTF16_BE,
+    BOM_UTF16_LE,
+    DecodedText,
+    detect_encoding_and_decode,
+)
 from core.undo_journal import BoxEditDelta, MasterUndoJournal
 from core.xuat_cleanup import (
     CleanupCandidate,
@@ -207,6 +214,29 @@ class TestBugfixW1ACoreDataSafety(unittest.TestCase):
             actual = archive.read_bytes()[len(BOM_UTF16_LE):].decode("utf-16-le")
             self.assertTrue(actual.startswith("existing\n# ["))
             self.assertNotIn("existing\n\r\n# [", actual)
+
+    def test_win_clipboard_ansi_only_content_falls_back_to_tk(self) -> None:
+        class Clipboard:
+            closed = False
+
+            def OpenClipboard(self, _owner):
+                return True
+
+            def IsClipboardFormatAvailable(self, fmt):
+                return fmt == win_clipboard.CF_TEXT
+
+            def CloseClipboard(self):
+                self.closed = True
+                return True
+
+        clipboard = Clipboard()
+        with (
+            mock.patch.object(win_clipboard.sys, "platform", "win32"),
+            mock.patch.object(win_clipboard, "_user32", clipboard),
+            mock.patch.object(win_clipboard, "_kernel32", object()),
+        ):
+            self.assertIsNone(win_clipboard.win32_clipboard_get())
+        self.assertTrue(clipboard.closed)
 
 
 if __name__ == "__main__":

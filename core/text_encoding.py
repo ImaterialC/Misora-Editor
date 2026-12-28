@@ -173,7 +173,7 @@ def encode_with_metadata(
     data = text.encode(encoding)
 
     if has_bom:
-        if norm_enc in ("utf-8", "utf-8-sig"):
+        if norm_enc == "utf-8":
             return BOM_UTF8 + data
         elif norm_enc == "utf-16-le":
             return BOM_UTF16_LE + data

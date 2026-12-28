@@ -67,7 +67,10 @@ def ruler_help(metrics: dict) -> str:
                     seen.add(item.row)
                     suffix = "" if item.cmd_id in (TEXT_SIZE, CHANGE_WINDOW, WINDOW_VISIBLE) else " · unmodelled"
                     rows.append(f"[{item.row:03d}] UID {item.source_uid} · {item.label} {item.args!r}{suffix}")
-        if not any(s.get(WINDOW_VISIBLE) for s in state.segments):
+        vis_settings = [s.get(WINDOW_VISIBLE) for s in state.segments]
+        if any(v is not None and v.value is False for v in vis_settings):
+            rows.append("Window hidden")
+        elif not any(v is not None and v.value is True for v in vis_settings):
             rows.append("Visibility unknown")
     return "\n".join(rows)
 
@@ -233,8 +236,11 @@ class AdvInspector(tk.Frame):
     def _on_destroy(self, event):
         if event.widget is self:
             self._cancel_align()
-            self._selection.trace_remove("write", self._selection_trace)
-            self.scope.trace_remove("write", self._scope_trace)
+            for variable, trace in ((self._selection, self._selection_trace), (self.scope, self._scope_trace)):
+                try:
+                    variable.trace_remove("write", trace)
+                except tk.TclError:
+                    pass
             self._invalidate()
 
     def _align(self):
@@ -410,9 +416,11 @@ class AdvInspector(tk.Frame):
 
     def _context(self):
         doc = self.app.current_doc
-        path = Path(self.app.current_file_path).resolve()
-        return (id(doc), id(doc.boxes), path, self.app.current_box_idx, id(self.app.open_documents.get(path)),
-                id(getattr(doc, "_adv_lifetime", None)), self.app._adv_facts())
+        raw_path = getattr(self.app, "current_file_path", None)
+        path = Path(raw_path).resolve() if raw_path else None
+        return (id(doc), id(getattr(doc, "boxes", None)), path, self.app.current_box_idx,
+                id(self.app.open_documents.get(path)), id(getattr(doc, "_adv_lifetime", None)),
+                self.app._adv_facts() if path else None)
 
     def open(self, command, invoker=None):
         if self.state is None or self.app._current_adv_state() is not self.state:
@@ -556,7 +564,7 @@ class AdvInspector(tk.Frame):
     def _apply(self):
         proposal = self.app._adv_pending
         if (proposal and proposal.target == self.review and self._picked_value() == proposal.value
-                and self.app._apply_native_adv(proposal)):
+                and self._context() == self.edit_context and self.app._apply_native_adv(proposal)):
             self.fields[proposal.target.command].focus_set()
         else:
             self._invalidate()

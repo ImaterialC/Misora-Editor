@@ -416,20 +416,28 @@ class _FakePanedWindow:
 class TestPA02aRestoreLifecycle(unittest.TestCase):
     def test_open_cache_capture_reload_and_close_lifecycle_contract(self):
         root = Path(__file__).resolve().parent.parent
-        source = (root / "misora.py").read_text(encoding="utf-8")
-        tree = ast.parse(source, filename="misora.py")
-        app = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "MisoraApp")
-        methods = {
-            node.name: node for node in app.body
-            if isinstance(node, ast.FunctionDef)
-        }
-        open_source = ast.get_source_segment(source, methods["open_file"])
-        close_source = ast.get_source_segment(source, methods["close_file"])
+        document_io_path = root / "ui" / "kernels" / "document_io_kernel.py"
+        document_io = document_io_path.read_text(encoding="utf-8")
+        document_tree = ast.parse(document_io, filename=str(document_io_path))
+        open_node = next(node for node in document_tree.body if isinstance(node, ast.FunctionDef) and node.name == "open_file")
+        open_source = ast.get_source_segment(document_io, open_node) or ""
+        lifecycle_path = root / "ui" / "kernels" / "lifecycle_prefs_kernel.py"
+        lifecycle = lifecycle_path.read_text(encoding="utf-8")
+        lifecycle_tree = ast.parse(lifecycle, filename=str(lifecycle_path))
+        close_node = next(node for node in lifecycle_tree.body if isinstance(node, ast.FunctionDef) and node.name == "close_file")
+        close_source = ast.get_source_segment(lifecycle, close_node) or ""
         self.assertIn("if not reload_from_disk and cache_k is not None", open_source)
         self.assertIn("capture_raw_text_snapshot(doc)", open_source)
         self.assertIn('staged["cache"]["raw_text_snapshot"]', open_source)
         self.assertIn('self.open_documents[file_path] = staged["cache"]', open_source)
         self.assertIn("del self.open_documents[doc_key]", close_source)
+        host_path = root / "misora.py"
+        host = host_path.read_text(encoding="utf-8")
+        host_tree = ast.parse(host, filename=str(host_path))
+        app = next(node for node in host_tree.body if isinstance(node, ast.ClassDef) and node.name == "MisoraApp")
+        methods = {node.name: node for node in app.body if isinstance(node, ast.FunctionDef)}
+        self.assertIn("document_io_kernel.open_file(self", ast.get_source_segment(host, methods["open_file"]) or "")
+        self.assertIn("lifecycle_prefs_kernel.close_file(self", ast.get_source_segment(host, methods["close_file"]) or "")
         # Snapshot capture is on the new-load/reload path, not the cache-hit path.
         self.assertLess(open_source.index('if staged["kind"] == "cache"'), open_source.index("capture_raw_text_snapshot(doc)"))
 

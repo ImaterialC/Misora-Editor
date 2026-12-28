@@ -60,7 +60,7 @@ def check_clean_indexed_sources(root: Path) -> None:
         raise RuntimeError(f"Unable to verify clean indexed sources: {exc}") from exc
     dirty = [
         line for line in result.stdout.splitlines()
-        if line.strip() and line.rstrip().endswith(".py")
+        if line.strip() and line.rstrip().strip('"').endswith(".py")
     ]
     if dirty:
         raise RuntimeError(
@@ -118,7 +118,7 @@ def domain_for(path: str, name: str) -> str:
 def parse_file(path: Path, root: Path) -> tuple[str, str, list[dict[str, object]]]:
     raw = path.read_bytes()
     # Strict decoding is intentional: malformed input must fail loudly.
-    source = raw.decode("utf-8", errors="strict")
+    source = raw.decode("utf-8-sig", errors="strict")
     rel = path.relative_to(root).as_posix()
     tree = ast.parse(source, filename=rel)
     rows: list[dict[str, object]] = []

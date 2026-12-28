@@ -15,8 +15,9 @@ import ctypes
 import os
 import sys
 import time
-from typing import Optional
+from typing import Iterator, Optional
 
+CF_TEXT = 1
 CF_UNICODETEXT = 13
 GMEM_MOVEABLE = 0x0002
 
@@ -81,6 +82,19 @@ def _resolve_owner_hwnd(hwnd: int) -> Optional[int]:
     return None
 
 
+def _clipboard_attempts(retries: int, delay: float) -> Iterator[int]:
+    deadline = time.monotonic() + 0.5
+    for attempt in range(max(1, int(retries))):
+        if attempt:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(remaining, 0.1, max(0.0, delay * attempt)))
+            if time.monotonic() >= deadline:
+                break
+        yield attempt
+
+
 def win32_clipboard_set(
     text: str,
     hwnd: int = 0,
@@ -109,10 +123,9 @@ def win32_clipboard_set(
     # client frame: OpenClipboard(top) still sends WM_DESTROYCLIPBOARD to revoke
     # stale owners in other Tk instances, while surviving Tk's inner-frame destroy.
     owner = _resolve_owner_hwnd(hwnd)
-    attempts = max(1, int(retries))
     transferred = False
     try:
-        for attempt in range(attempts):
+        for _ in _clipboard_attempts(retries, delay):
             if _user32.OpenClipboard(owner):
                 try:
                     if _user32.EmptyClipboard():
@@ -122,8 +135,6 @@ def win32_clipboard_set(
                             return True
                 finally:
                     _user32.CloseClipboard()
-            if attempt + 1 < attempts:
-                time.sleep(min(0.1, delay * (attempt + 1)))
         return False
     finally:
         if not transferred:
@@ -138,17 +149,16 @@ def win32_clipboard_get(
     """Read CF_UNICODETEXT with CRLF/CR normalization.
 
     Returns "" if the clipboard opened cleanly with no text format available,
-    or None if OpenClipboard failed after all retries (so callers can fall back).
+    or None on contention or ANSI-only text so callers can fall back to Tk.
     """
     if sys.platform != "win32" or _user32 is None or _kernel32 is None:
         return None
     owner = _resolve_owner_hwnd(hwnd)
-    attempts = max(1, int(retries))
-    for attempt in range(attempts):
+    for _ in _clipboard_attempts(retries, delay):
         if _user32.OpenClipboard(owner):
             try:
                 if not _user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
-                    return ""
+                    return None if _user32.IsClipboardFormatAvailable(CF_TEXT) else ""
                 handle = _user32.GetClipboardData(CF_UNICODETEXT)
                 if not handle:
                     return ""
@@ -168,6 +178,4 @@ def win32_clipboard_get(
                 return val.replace("\r\n", "\n").replace("\r", "\n")
             finally:
                 _user32.CloseClipboard()
-        if attempt + 1 < attempts:
-            time.sleep(min(0.1, delay * (attempt + 1)))
     return None

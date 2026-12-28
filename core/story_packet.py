@@ -1,6 +1,7 @@
 """Private narrative addresses and the native v4 worker boundary."""
 import json
 import re
+import unicodedata
 from collections import defaultdict
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -74,15 +75,15 @@ def fields(doc):
                 yield [i], 1, box, segment, role
             else:
                 yield [i], 0, box, segment, "narration"
-        elif record.cmd_id in META and args:
-            if not args[0].strip() or re.fullmatch(r"[+-]?\d+", args[0].strip()):
-                continue
-            yield [i], 0, 0, 0, META[record.cmd_id]
         # Real ADV layouts differ from the legacy AST command labels.
-        elif record.cmd_id in (11, 100) and args:
-            if not args[0].strip() or re.fullmatch(r"[+-]?\d+", args[0].strip()):
+        elif args and (record.cmd_id in META or record.cmd_id in (11, 100)):
+            text_norm = unicodedata.normalize("NFKC", args[0].strip())
+            if not text_norm or re.fullmatch(r"[+-]?\d+", text_norm):
                 continue
-            if record.cmd_id == 11 and len(args) == 2 and re.fullmatch(r"[+-]?\d+", args[1].strip()):
+            if record.cmd_id in META:
+                yield [i], 0, 0, 0, META[record.cmd_id]
+            elif record.cmd_id == 11 and len(args) == 2 and re.fullmatch(
+                    r"[+-]?\d+", unicodedata.normalize("NFKC", args[1].strip())):
                 yield [i], 0, None, 0, "choice"
             elif record.cmd_id == 100 and len(args) == 1:
                 yield [i], 0, None, 0, "location"

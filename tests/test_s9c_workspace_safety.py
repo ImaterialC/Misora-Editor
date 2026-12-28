@@ -91,7 +91,11 @@ class TestS9cWorkspaceSafety(unittest.TestCase):
 
         # 3. Positioned off-screen negative (x=-600, y=-300)
         clamped_neg = sanitize_window_geometry("1280x820-600-300", 1920, 1080)
-        self.assertEqual(clamped_neg, "1280x820+0+0")
+        self.assertEqual(clamped_neg, "1280x820+40+0")
+        self.assertEqual(
+            sanitize_window_geometry("1280x820+-600+-300", 1920, 1080),
+            "1280x820+0+0",
+        )
 
         # 4. Oversized window dimensions clamped to screen
         clamped_oversize = sanitize_window_geometry("3000x2000+0+0", 1920, 1080)

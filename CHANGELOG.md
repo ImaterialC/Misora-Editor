@@ -7,6 +7,20 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.6.0] — 2026-12-28 (Audit Remediation & Monolith Decomposition)
+
+### Fixed
+- **20-report Dual-AI audit remediation (Batches A–D):** hardened Auto Story receipts, worker replies and Kyouka cache recovery; AST/media/CSIF and bundle persistence; backend security, XUAT cleanup, MTL/ATLAS concurrency, search and logging; and desktop editing, UI contrast, geometry, ruby and lifecycle behavior.
+- **Network boundary correction:** Quick Launch HTTP validation rejects `*.localhost` while retaining `localhost`, numeric `127.0.0.0/8`, and `::1` loopback handling where authorized.
+- **Release hygiene:** removed the superseded `Audit_2026-12-27/` tree and reconciled headless-suite registrations from 43 to 46.
+
+### Changed
+- **Four-wave monolith decomposition (E1–E4):** `misora.py` reduced from 18,630 to 3,140 lines; `story_workflow.py` from 3,181 to 944; `options_modal.py` from 3,641 to 797; `mtl.py` from 2,689 to 42; and `xuat.py` from 2,561 to 34. Story orchestration, Win32 process support, UI kernels, dialog implementations and Options tabs now live in owned modules while compatibility re-exports remain.
+- Added three pure-headless CI suites, bringing the registered matrix to **46 suites** on Ubuntu and Windows.
+
+### Verification
+- Final Checkpoint 3 local and Hosted CI evidence, exact commit and PR head SHAs, Windows Tk results, merge state and cleanup are recorded in the `ImaterialC/A` verification report.
+
 ## [1.5.9] — 2026-12-27 (Auto Story Phase 4)
 
 ### Added

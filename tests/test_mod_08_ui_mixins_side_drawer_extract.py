@@ -312,13 +312,30 @@ class TestMod08UIMixinsSideDrawerExtract(unittest.TestCase):
         self.assertEqual(variable_attributes, {"var_glossary_filter"})
         self.assertTrue(variable_attributes.issubset(set(misora.MisoraApp._TK_VAR_ATTRS)))
 
+        lifecycle_path = REPO_ROOT / "ui" / "kernels" / "lifecycle_prefs_kernel.py"
+        lifecycle_source = lifecycle_path.read_text(encoding="utf-8")
+        lifecycle_tree = ast.parse(lifecycle_source, filename=str(lifecycle_path))
+        dialog_cleanup = next(
+            node for node in lifecycle_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_close_dialogs_and_hooks"
+        )
+        dialog_cleanup_source = ast.get_source_segment(lifecycle_source, dialog_cleanup) or ""
+        self.assertIn('modal.close(from_app=True)', dialog_cleanup_source)
+        self.assertIn('dual.destroy()', dialog_cleanup_source)
+        self.assertNotIn('_theme_hex_vars', dialog_cleanup_source)
+        teardown = next(
+            node for node in lifecycle_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_teardown_app_resources"
+        )
+        self.assertIn(
+            "_close_dialogs_and_hooks(self)",
+            ast.get_source_segment(lifecycle_source, teardown) or "",
+        )
         misora_path = REPO_ROOT / "misora.py"
-        misora_tree = ast.parse(misora_path.read_text(encoding="utf-8"), filename=str(misora_path))
-        teardown = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
-        teardown_source = ast.get_source_segment(misora_path.read_text(encoding="utf-8"), teardown) or ""
-        self.assertIn('modal.close(from_app=True)', teardown_source)
-        self.assertIn('dual.destroy()', teardown_source)
-        self.assertNotIn('_theme_hex_vars', teardown_source)
+        misora_source = misora_path.read_text(encoding="utf-8")
+        misora_tree = ast.parse(misora_source, filename=str(misora_path))
+        wrapper = _get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
+        self.assertIn("lifecycle_prefs_kernel._teardown_app_resources(self)", ast.get_source_segment(misora_source, wrapper) or "")
 
         modal_path = REPO_ROOT / "ui" / "dialogs" / "options_modal.py"
         modal_source = modal_path.read_text(encoding="utf-8")

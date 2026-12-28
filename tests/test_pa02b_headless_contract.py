@@ -407,16 +407,27 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             ),
         )
         modal = _source("ui/dialogs/options_modal.py")
+        tabs = "\n".join(
+            path.read_text(encoding="utf-8-sig")
+            for path in sorted((ROOT / "ui" / "dialogs" / "options_tabs").glob("*.py"))
+        )
         self.assertIn('tk.Toplevel(app)', modal)
         self.assertIn('self.window.title("Options & Settings")', modal)
-        self.assertIn('"Global (Nunito Bold)", "JP"', modal)
-        self.assertIn("APPEARANCE_COLOR_LABELS = {", modal)
-        self.assertIn('getattr(app, "_current_project_path", None)', modal)
-        self.assertIn('"Game Folder", game or "Not configured"', modal)
-        self.assertIn('"Translation Root", translation', modal)
-        self.assertIn('"Backups", backups', modal)
-        self.assertIn("font=self._resolve_preview_font_tuple()", modal)
-        self.assertIn("def _button_grid(", modal)
+        self.assertIn('"Global (Nunito Bold)", "JP"', tabs)
+        self.assertIn("APPEARANCE_COLOR_LABELS = {", tabs)
+        self.assertIn('getattr(app, "_current_project_path", None)', tabs)
+        self.assertIn('"Game Folder", game or "Not configured"', tabs)
+        self.assertIn('"Translation Root", translation', tabs)
+        self.assertIn('"Backups", backups', tabs)
+        self.assertIn("font=self._resolve_preview_font_tuple()", tabs)
+        self.assertIn("def _button_grid(", tabs)
+        for wrapper in (
+            "appearance_tab._build_appearance(self, parent)",
+            "paths_tab._build_paths(self, parent)",
+            "mtl_xuat_tab._build_mtl_xuat(self, parent)",
+            "ai_log_tab._build_ai_quick_launch(self, parent)",
+        ):
+            self.assertIn(wrapper, modal)
         for label in (
             "Project", "Game Folder", "Translation Root", "Backups",
             "Dialogue Font", "Live Preview (JP + EN)", "Reset Defaults",
@@ -424,7 +435,7 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             "MTL & XUAT Settings", "Log Level", "Log to File",
             "↗ Pop-out Log",
         ):
-            self.assertIn(label, modal)
+            self.assertIn(label, tabs)
         for command_label in (
             "Open Redirected Resources Folder", "Open Misora Program Folder",
             "Register .unity3d Association (Current User)...",
@@ -434,14 +445,14 @@ class TestPA02BHeadlessContract(unittest.TestCase):
             "EXTERNAL EDITOR", "(System Default)", "Browse...", '"Clear"',
             "self.window.lift()", 'text="SAFETY"',
         ):
-            self.assertIn(command_label, modal)
+            self.assertIn(command_label, tabs)
         for retired_label in (
             "Set / Change Editor Program...", "Clear Editor Selection",
             "SAFETY & EXTERNAL EDITOR", "External Editor:",
         ):
-            self.assertNotIn(retired_label, modal)
+            self.assertNotIn(retired_label, modal + tabs)
         self.assertNotIn("Offline Plugins", modal)
-        self.assertIn("controller.open_popout(master=app)", modal)
+        self.assertIn("controller.open_popout(master=app)", tabs)
         self.assertIn('variable.trace_remove("write", trace_id)', modal)
         self.assertIn("tooltip.on_destroy()", modal)
         self.assertIn("self.app = None", modal)
@@ -693,13 +704,25 @@ class Track5SelectionAndStyleTests(unittest.TestCase):
                      and isinstance(node.func, ast.Attribute) and node.func.attr == "Scrollbar"
                      and isinstance(node.func.value, ast.Name) and node.func.value.id == "tk"]
             self.assertFalse(calls, str(path))
-        tree = ast.parse(_source("misora.py"))
-        method = _method(tree, "MisoraApp", "_apply_styles")
+        style_path = ROOT / "ui" / "kernels" / "theme_style_kernel.py"
+        style_source = style_path.read_text(encoding="utf-8-sig")
+        tree = ast.parse(style_source, filename=str(style_path))
+        method = next(
+            node for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_apply_styles"
+        )
         literals = {node.value for node in ast.walk(method) if isinstance(node, ast.Constant)
                     and isinstance(node.value, str)}
         self.assertTrue({"TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"} <= literals)
         self.assertTrue(any(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                             and node.func.attr == "configure" for node in ast.walk(method)))
+        host_source = _source("misora.py")
+        host_tree = ast.parse(host_source)
+        wrapper = _method(host_tree, "MisoraApp", "_apply_styles")
+        self.assertIn(
+            "theme_style_kernel._apply_styles(self)",
+            ast.get_source_segment(host_source, wrapper) or "",
+        )
 
 
 class TestV154AdvEditingOption(unittest.TestCase):
@@ -790,7 +813,8 @@ class TestV154AdvEditingOption(unittest.TestCase):
     def test_adv_var_defaults_off_and_reads_app_state(self) -> None:
         # The checkbox is seeded from the app attribute and defaults to off.
         source = _source("ui/dialogs/options_modal.py")
-        self.assertIn('getattr(app, "adv_command_editing", False) is True', source)
+        appearance = _source("ui/dialogs/options_tabs/appearance_tab.py")
+        self.assertIn('getattr(app, "adv_command_editing", False) is True', appearance)
         self.assertIn("adv_command_editing_override=candidate", source)
         # Persistence failure must not flip the live app flag.
         tree = ast.parse(source, filename="options_modal.py")

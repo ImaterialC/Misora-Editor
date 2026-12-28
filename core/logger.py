@@ -106,19 +106,18 @@ class MisoraLogger:
             except Exception:
                 pass
 
-    def flush(self, timeout: float = 1.0) -> None:
-        """Wait for queued log entries to be fully written to disk (BUG-32 barrier)."""
+    def flush(self, timeout: float = 1.0) -> bool:
+        """Wait for queued and in-flight writes, returning False on timeout."""
         deadline = time.monotonic() + timeout
-        try:
-            with self._file_queue.all_tasks_done:
-                while self._file_queue.unfinished_tasks:
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        break
-                    self._file_queue.all_tasks_done.wait(timeout=min(remaining, 0.05))
-        except Exception:
-            while self._file_queue.unfinished_tasks and time.monotonic() < deadline:
-                time.sleep(0.005)
+        with self._file_queue.all_tasks_done:
+            while self._file_queue.unfinished_tasks:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._file_queue.all_tasks_done.wait(timeout=remaining)
+                if time.monotonic() > deadline:
+                    return False
+            return True
 
     def close(self, timeout: float = 2.0) -> bool:
         """Stop background log writer thread cleanly, draining queued entries within timeout (BUG-05 / AUD-15).
@@ -130,8 +129,7 @@ class MisoraLogger:
             self._closed = True
 
         # Phase 1: Graceful drain while _stop_event is NOT set so active writes complete.
-        self.flush(timeout=max(0.0, float(timeout)))
-        drained_cleanly = (self._file_queue.unfinished_tasks == 0)
+        drained_cleanly = self.flush(timeout=max(0.0, float(timeout)))
 
         with self._writer_lock:
             t = self._writer_thread
@@ -248,11 +246,7 @@ class MisoraLogger:
             if len(self._history) > self._max_history:
                 self._history = self._history[-self._max_history :]
 
-            # Real-time streaming to native Windows console
-            try:
-                print(entry.format_line(), file=sys.stdout, flush=True)
-            except Exception:
-                pass
+            console_line = entry.format_line()
 
             try:
                 self._ui_queue.put_nowait(entry)
@@ -271,13 +265,21 @@ class MisoraLogger:
                     except queue.Full:
                         pass
 
+        # A blocked console must never stall other log producers or the writer.
+        try:
+            print(console_line, file=sys.stdout, flush=True)
+        except Exception:
+            pass
+
     def _write_entry_to_file(self, entry: LogEntry) -> None:
         try:
             self.log_file_path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.log_file_path, "a", encoding="utf-8") as fh:
                 fh.write(entry.format_line() + "\n")
         except Exception as exc:
-            if not self._file_error_warned:
+            with self._lock:
+                if self._file_error_warned:
+                    return
                 self._file_error_warned = True
                 self.log_to_file = False
                 warn_entry = LogEntry(
@@ -287,6 +289,7 @@ class MisoraLogger:
                     message=f"Failed writing to log file '{self.log_file_path}': {exc}. Degraded to console-only.",
                 )
                 self._history.append(warn_entry)
+                del self._history[:-self._max_history]
                 try:
                     self._ui_queue.put_nowait(warn_entry)
                 except Exception:
@@ -331,17 +334,21 @@ class MisoraLogger:
         self.drain_ui_entries()
 
     def clear_log_file(self) -> bool:
-        self.flush()
+        drained = self.flush(timeout=1.0)
+        diagnostic = "Log writer still busy, file left intact."
         with self._lock:
-            try:
-                if self.log_file_path.exists():
-                    self.log_file_path.write_text("", encoding="utf-8")
-                return True
-            except Exception as exc:
-                self._file_error_warned = True
+            # Producers also hold _lock while enqueueing. A new write may
+            # have arrived between the flush barrier and acquiring _lock.
+            if drained and self.flush(timeout=0):
                 try:
-                    if sys.stderr is not None:
-                        print(f"[Misora] Failed to clear log file: {exc}", file=sys.stderr)
-                except Exception:
-                    pass
-                return False
+                    if self.log_file_path.exists():
+                        self.log_file_path.write_text("", encoding="utf-8")
+                    return True
+                except Exception as exc:
+                    diagnostic = f"Failed to clear log file: {exc}"
+        try:
+            if sys.stderr is not None:
+                print(f"[Misora] {diagnostic}", file=sys.stderr)
+        except Exception:
+            pass
+        return False

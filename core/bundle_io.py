@@ -103,6 +103,40 @@ def read_bundle_bytes_with_fingerprint(path: Union[str, Path]) -> Tuple[bytes, "
     raise BundleIOError(f"Bundle '{p.name}' was modified concurrently while loading.")
 
 
+def _backup_bundle(out_path: Path, backup_dir: Path) -> None:
+    """Reserve the backup exclusively, even when two writers use the same timestamp."""
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    counter = 0
+    while True:
+        suffix = f"_{counter}" if counter else ""
+        candidate = backup_dir / f"{out_path.stem}.bak_{stamp}{suffix}{out_path.suffix}"
+        counter += 1
+        if candidate.exists():
+            continue
+        try:
+            backup = candidate.open("xb")
+        except FileExistsError:
+            continue
+        break
+
+    try:
+        with backup, out_path.open("rb") as source:
+            shutil.copyfileobj(source, backup)
+        shutil.copystat(out_path, candidate)
+    except Exception:
+        candidate.unlink(missing_ok=True)
+        raise
+
+
+def _rollback_error(env: Any, save_error: Exception, rollback_error: Exception) -> BundleIOError:
+    try:
+        setattr(env, "_misora_poisoned", True)
+    except Exception:
+        pass
+    return BundleIOError(f"{save_error}; in-memory rollback failed; reload required ({rollback_error})")
+
+
 def replace_file_with_retry(
     tmp_path: Path,
     out_path: Path,
@@ -112,7 +146,9 @@ def replace_file_with_retry(
     guard and bounded retry for Windows sharing violations."""
     for attempt in range(5):
         try:
-            if source_fingerprint and out_path.is_file():
+            if source_fingerprint is not None:
+                if not out_path.is_file():
+                    raise BundleIOError(f"Target bundle '{out_path.name}' was deleted externally before save")
                 current_stat = out_path.stat()
                 if (current_stat.st_mtime_ns, current_stat.st_size) != source_fingerprint:
                     raise BundleIOError(
@@ -461,8 +497,8 @@ def save_bundle_story(
                 try:
                     val_to_set = new_data.decode("utf-8", "surrogateescape") if mode == "str" else new_data
                     setattr(d, attr, val_to_set)
-                    d.save()
                     wrote_in_memory = True
+                    d.save()
 
                     saved_bytes = env.file.save(packer="original")
                     tmp_path.write_bytes(saved_bytes)
@@ -523,21 +559,17 @@ def save_bundle_story(
 
             # Verification succeeded! Perform backup if requested
             if backup_dir is not None and out_path.is_file():
-                backup_dir = Path(backup_dir)
-                backup_dir.mkdir(parents=True, exist_ok=True)
-                ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                bak_path = backup_dir / f"{out_path.stem}.bak_{ts}{out_path.suffix}"
-                shutil.copy2(out_path, bak_path)
+                _backup_bundle(out_path, Path(backup_dir))
 
             # Atomic replace with fingerprint check and bounded retry for Windows sharing violations
             replace_file_with_retry(tmp_path, out_path, source_fingerprint)
-        except Exception:
+        except Exception as exc:
             if wrote_in_memory:
                 try:
                     setattr(d, attr, orig_val)
                     d.save()
-                except Exception:
-                    pass
+                except Exception as rollback_exc:
+                    raise _rollback_error(env, exc, rollback_exc) from rollback_exc
             raise
 
         return out_path.stat().st_size

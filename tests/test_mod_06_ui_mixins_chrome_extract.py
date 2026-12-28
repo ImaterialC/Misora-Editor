@@ -231,19 +231,32 @@ class TestMod06UIMixinsChromeExtract(unittest.TestCase):
             for n in ast.walk(tree)
         ))
 
-        src_path = REPO_ROOT / "misora.py"
-        misora_tree = ast.parse(read_source(src_path), filename=str(src_path))
-        teardown = get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
-        attrs = {n.attr for n in ast.walk(teardown) if isinstance(n, ast.Attribute)}
+        lifecycle_path = REPO_ROOT / "ui" / "kernels" / "lifecycle_prefs_kernel.py"
+        lifecycle_source = read_source(lifecycle_path)
+        lifecycle_tree = ast.parse(lifecycle_source, filename=str(lifecycle_path))
+        teardown = next(
+            n for n in lifecycle_tree.body
+            if isinstance(n, ast.FunctionDef) and n.name == "_teardown_app_resources"
+        )
+        attrs = {n.attr for n in ast.walk(lifecycle_tree) if isinstance(n, ast.Attribute)}
         str_consts = {
             n.value
-            for n in ast.walk(teardown)
+            for n in ast.walk(lifecycle_tree)
             if isinstance(n, ast.Constant) and isinstance(n.value, str)
         }
         for name in ("_status_after_id", "_toast_after_id"):
             self.assertIn(name, attrs | str_consts)
         for name in ("_toast_queue", "_toast_widget", "_toast_active"):
             self.assertIn(name, attrs)
+        teardown_source = ast.get_source_segment(lifecycle_source, teardown) or ""
+        self.assertIn("_cancel_pending_jobs(self)", teardown_source)
+        src_path = REPO_ROOT / "misora.py"
+        misora_tree = ast.parse(read_source(src_path), filename=str(src_path))
+        wrapper = get_method(misora_tree, "MisoraApp", "_teardown_app_resources")
+        self.assertIn(
+            "lifecycle_prefs_kernel._teardown_app_resources(self)",
+            ast.get_source_segment(read_source(src_path), wrapper) or "",
+        )
 
     def test_05_symbol_indexer_includes_legacy_seam_and_mixins(self) -> None:
         namespace = runpy.run_path(

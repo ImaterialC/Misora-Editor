@@ -179,7 +179,6 @@ class TestPA03QuickLaunchURLValidator(unittest.TestCase):
             "http://localhost",
             "http://localhost:3000/chat",
             "HTTP://LOCALHOST:3000",
-            "http://sub.localhost:8080/ui",
             "http://127.0.0.1:11434/",
             "http://127.0.1.5:8080",
             "http://[::1]:3000/v1",
@@ -191,6 +190,7 @@ class TestPA03QuickLaunchURLValidator(unittest.TestCase):
                 self.assertTrue(ok, msg=f"Expected valid for {url!r}, got error={err!r}")
                 self.assertTrue(norm)
                 self.assertEqual(err, "")
+        self.assertFalse(validate_quick_launch_url("http://sub.localhost:8080/ui")[0])
 
         ok_norm, norm_lc, err_lc = validate_quick_launch_url("HTTP://LOCALHOST:3000")
         self.assertTrue(ok_norm)
