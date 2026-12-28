@@ -148,13 +148,14 @@ class TestV161Batch5Tier2BackupAndCustomCli(unittest.TestCase):
         with self.assertRaises(ValueError):
             custom_cli_plugin.parse_arguments('["bad\\u0000arg"]')
 
-        ident = custom_cli_plugin.canonical_cli_identity(
-            r"C:\Tools\translator.exe", '["--stdin"]', "json_stdin"
-        )
+        tools = Path.cwd() / "Tools"
+        exe = str(tools / "translator.exe")
+        ident = custom_cli_plugin.canonical_cli_identity(exe, '["--stdin"]', "json_stdin")
         self.assertTrue(ident)
-        parsed = json.loads(ident)
-        self.assertEqual(parsed[1], ["--stdin"])
+        self.assertEqual(json.loads(ident), [exe, ["--stdin"], "json_stdin"])
         # Traversal / relative paths fail closed.
+        traversal = str(tools / ".." / "translator.exe")
+        self.assertEqual(custom_cli_plugin.canonical_cli_identity(traversal, "[]", "json_stdin"), "")
         self.assertEqual(custom_cli_plugin.canonical_cli_identity(r"..\translator.exe", "[]", "json_stdin"), "")
         self.assertEqual(custom_cli_plugin.canonical_cli_identity("translator.exe", "[]", "json_stdin"), "")
 
