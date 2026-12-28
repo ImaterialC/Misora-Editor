@@ -5,7 +5,7 @@ misora.core.mecab.runtime — App-owned async MeCab coordinator, live S1 consent
 
 Design guarantees:
 - Short non-I/O _state_lock never held during subprocess or tagger I/O.
-- Cache key isolates (text, resolved_backend, exe_identity, effective_dic_identity, charset, reading_target)
+- Cache key isolates (text, resolved_backend, exe_identity, effective_dic_identity, charset, reading_target, wakati, ruby_scope)
   so cached results can NEVER leak across backend or executable identity changes.
 - Retained probed metadata survives stop_worker() and 120 s idle timeouts for instant toggle OFF/ON hits,
   and automatically invalidates the LRU cache if a subsequent cold probe detects changed dic/charset.
@@ -15,6 +15,7 @@ Design guarantees:
 from __future__ import annotations
 
 from collections import OrderedDict
+from dataclasses import replace
 import queue
 import threading
 import time
@@ -81,15 +82,7 @@ class MecabRuntime:
     @property
     def config(self) -> MecabConfig:
         with self._state_lock:
-            return MecabConfig(
-                backend=self._config.backend,
-                exe_path=self._config.exe_path,
-                dic_dir=self._config.dic_dir,
-                trusted=self._config.trusted,
-                trusted_identity=self._config.trusted_identity,
-                render_style=self._config.render_style,
-                reading_target=self._config.reading_target,
-            )
+            return replace(self._config)
 
     @property
     def config_epoch(self) -> int:
@@ -223,17 +216,24 @@ class MecabRuntime:
         resolved_backend: str,
         reading_target: str,
         *,
+        wakati: Optional[bool] = None,
+        ruby_scope: Optional[str] = None,
         exe_identity: str = "",
         probed_dic: str = "",
         probed_charset: str = "",
     ) -> Optional[Tuple[Any, ...]]:
-        """Build a strict cache key that isolates backend, exe_identity, dic_identity, charset, and target."""
+        """Use the job snapshot on insertion and the current settings on lookup."""
+        presentation = (
+            reading_target,
+            self._config.wakati if wakati is None else wakati,
+            self._config.ruby_scope if ruby_scope is None else ruby_scope,
+        )
         if resolved_backend == "python":
-            return (text, "python", "", "", "utf-8", reading_target)
+            return (text, "python", "", "", "utf-8", *presentation)
         if resolved_backend == "mecab_exe":
             if not exe_identity or not probed_dic or not probed_charset:
                 return None
-            return (text, "mecab_exe", exe_identity, probed_dic, probed_charset, reading_target)
+            return (text, "mecab_exe", exe_identity, probed_dic, probed_charset, *presentation)
         return None
 
     def get_cached(self, text: str) -> Optional[MecabResult]:
@@ -346,6 +346,8 @@ class MecabRuntime:
                 original,
                 _py_line,
                 reading_target=target,
+                wakati=cfg.wakati,
+                ruby_scope=cfg.ruby_scope,
                 charset="utf-8",
                 backend_used=used_kind[0],
             )
@@ -359,7 +361,9 @@ class MecabRuntime:
                     error=None,
                 )
             with self._state_lock:
-                key = self._cache_key_for_locked(original, "python", target)
+                key = self._cache_key_for_locked(
+                    original, "python", target, wakati=cfg.wakati, ruby_scope=cfg.ruby_scope,
+                )
             return res, key
 
         # resolved == "mecab_exe"
@@ -396,6 +400,8 @@ class MecabRuntime:
             original,
             _exe_line,
             reading_target=target,
+            wakati=cfg.wakati,
+            ruby_scope=cfg.ruby_scope,
             charset=active_charset or "utf-8",
             backend_used="mecab_exe",
         )
@@ -410,6 +416,8 @@ class MecabRuntime:
                     original,
                     "mecab_exe",
                     target,
+                    wakati=cfg.wakati,
+                    ruby_scope=cfg.ruby_scope,
                     exe_identity=exe_ident,
                     probed_dic=self._last_probed_dic,
                     probed_charset=self._last_probed_charset,

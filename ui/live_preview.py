@@ -39,6 +39,49 @@ def schedule(app):
     app._live_preview_timer = app.after(40, render)
 
 
+def refresh_mecab(app):
+    """A transform toggle, committed settings or released spawn hold can change ruby."""
+    if vars(app).get("preview_split") and _active(app):
+        schedule(app)
+
+
+def preview_tokens(app, text):
+    """Use the live target text, never the original source pane's snapshot."""
+    runtime = vars(app).get("_mecab_runtime")
+    if runtime is None or not text or text.isascii():
+        return ()
+    cfg = runtime.config
+    if cfg.render_style != "ruby" or cfg.reading_target == "none":
+        return ()
+
+    import weakref
+
+    key = (id(app.current_doc), app.current_box_idx, runtime.dispatch_epoch, text)
+    if vars(app).get("_preview_mecab_pending") == key:
+        return ()
+    host = weakref.ref(app)
+
+    def ready(result):
+        # Drained on the UI thread. Re-resolve the current editor and cache
+        # instead of ever painting a worker result onto a possibly newer box.
+        owner = host()
+        if owner is None or vars(owner).get("_destroyed") or vars(owner).get("_preview_mecab_pending") != key:
+            return
+        del owner._preview_mecab_pending
+        if (not result.error and id(owner.current_doc) == key[0]
+                and owner.current_box_idx == key[1] and owner._mecab_runtime.get_cached(text) is not None):
+            refresh_mecab(owner)
+
+    result = runtime.request_async("dialogue_preview", text, ready)
+    if result is None:
+        app._preview_mecab_pending = key
+        app._schedule_mecab_poll()
+        return ()
+    if result.error or result.clean_text != text:
+        return ()
+    return result.tokens if any(t.has_ruby or t.word_break_after for t in result.tokens) else ()
+
+
 def install_box_wheel(app):
     """Precede widget and class scrolling, including cards created by virtualization."""
     surfaces = (app.gd_canvas, app.continuous_wrap)

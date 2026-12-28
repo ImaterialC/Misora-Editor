@@ -881,6 +881,8 @@ def _on_mecab_config_committed(self) -> None:
     rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
     if rt is not None:
         rt.sync_from_config(self.mecab_config)
+    from ui.live_preview import refresh_mecab
+    refresh_mecab(self)
     refresh_raw = getattr(self, "_refresh_raw_text_panel", None)
     if callable(refresh_raw):
         try:

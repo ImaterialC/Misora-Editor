@@ -14,6 +14,7 @@ from __future__ import annotations
 import csv
 import re
 import unicodedata
+from dataclasses import replace
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from core.mecab.config import MecabResult, MecabToken, READING_TARGETS
@@ -34,6 +35,8 @@ _EOL_RE = re.compile(r"\r\n|\r|\n")
 # BMP CJK Unified Ideographs + Ext A + Compatibility + SMP Ext B–F & Compat Supplement
 _KANJI_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff\U00020000-\U0002fa1f]")
 
+_KANA_RE = re.compile(r"[\u3041-\u3096\u3099\u309a\u309d-\u309f\u30a1-\u30fa\u30fc-\u30ff\uff66-\uff9f]")
+_JAPANESE_RE = re.compile(rf"(?:{_KANJI_RE.pattern}|{_KANA_RE.pattern}|[々〇])+")
 _DAKUTEN_MARKS = frozenset(("\u3099", "\u309a", "\uff9e", "\uff9f"))
 _CHUNK_BREAK_CHARS = frozenset(("。", "！", "？", "、", ".", ","))
 
@@ -415,7 +418,7 @@ def kana_to_hepburn(text: str) -> str:
 
 def convert_reading(reading: str, target: str) -> str:
     """Convert a kana reading string to the requested reading target."""
-    if not reading or target == "wakati":
+    if not reading or target in ("none", "wakati"):
         return ""
     norm = unicodedata.normalize("NFKC", reading)
     if target == "hiragana":
@@ -431,7 +434,7 @@ def split_okurigana_token(surface: str, reading: str, reading_target: str) -> Li
     """Strip matching leading/trailing non-kanji kana conservatively with exact index safety."""
     if not surface:
         return []
-    if reading_target == "wakati":
+    if reading_target in ("none", "wakati"):
         return [MecabToken(surface=surface)]
     if not reading or not _KANJI_RE.search(surface):
         return [MecabToken(surface=surface)]
@@ -479,31 +482,27 @@ def split_okurigana_token(surface: str, reading: str, reading_target: str) -> Li
     return tokens
 
 
-def format_inline_tokens(
-    tokens: Sequence[MecabToken],
-    reading_target: str,
-) -> str:
-    """Format token stream into inline text ('漢字(かんじ)' or single-spaced Wakati)."""
-    if reading_target == "wakati":
-        parts: List[str] = []
-        prev_was_word = False
-        for tok in tokens:
-            if tok.is_newline or tok.is_protected or (not tok.surface) or all(_is_ws_or_ctrl(c) for c in tok.surface):
-                parts.append(tok.surface)
-                prev_was_word = False
-            else:
-                if prev_was_word:
-                    parts.append(" ")
-                parts.append(tok.surface)
-                prev_was_word = True
-        return "".join(parts)
+def _format_word(surface: str, reading: str, target: str, scope: str) -> List[MecabToken]:
+    if scope != "all_japanese":
+        return split_okurigana_token(surface, reading, target)
+    if target == "none" or not _JAPANESE_RE.fullmatch(surface):
+        return [MecabToken(surface)]
+    if not reading or reading == "*":
+        # Only kana can supply its own reading. Never guess an unknown kanji.
+        reading = surface if all(_KANA_RE.fullmatch(c) for c in surface) else ""
+    converted = convert_reading(reading, target)
+    return [MecabToken(surface, converted, has_ruby=bool(converted))]
 
-    parts = []
-    for tok in tokens:
-        if tok.has_ruby and tok.reading:
-            parts.append(f"{tok.surface}({tok.reading})")
-        else:
-            parts.append(tok.surface)
+
+def format_inline_tokens(tokens: Sequence[MecabToken], reading_target: str = "") -> str:
+    """Share inline rendering with selection copy, omitting a trailing partial gap."""
+    parts: List[str] = []
+    for i, tok in enumerate(tokens):
+        parts.append(tok.surface)
+        if tok.has_ruby and tok.reading and reading_target not in ("none", "wakati"):
+            parts.append(f"({tok.reading})")
+        if tok.word_break_after and i + 1 < len(tokens):
+            parts.append(" ")
     return "".join(parts)
 
 
@@ -512,11 +511,15 @@ def format_mecab_text(
     tokenize_line_fn: Callable[[str], Sequence[Tuple[str, str]]],
     *,
     reading_target: str = "hiragana",
+    wakati: bool = False,
+    ruby_scope: str = "kanji_only",
     charset: str = "utf-8",
     backend_used: str = "",
 ) -> MecabResult:
     """Split, chunk, tokenize, align, strip okurigana, and format text into a MecabResult."""
     original = str(text or "")
+    if reading_target == "wakati":
+        reading_target, wakati = "none", True
     target = reading_target if reading_target in READING_TARGETS else "hiragana"
     if not original:
         return MecabResult(
@@ -540,16 +543,22 @@ def format_mecab_text(
         elif kind == "whitespace":
             tokens.append(MecabToken(surface=span))
         else:
+            # Only mark boundaries between backend words within this plain span.
+            # Prefix/stem/suffix display pieces belong to the same morpheme.
+            span_start = len(tokens)
             sub_runs = split_cp932_encodable(span) if is_cp932 else [(True, span)]
             for encodable, sub in sub_runs:
                 if not encodable:
                     tokens.append(MecabToken(surface=sub))
+                    span_start = len(tokens)
                     continue
                 for chunk in chunk_plain_run(sub, charset=charset, max_bytes=MAX_CHUNK_BYTES):
                     raw_rows = tokenize_line_fn(chunk)
                     aligned = align_surface_tokens(chunk, raw_rows)
                     for surf, reading in aligned:
-                        tokens.extend(split_okurigana_token(surf, reading, target))
+                        if wakati and len(tokens) > span_start:
+                            tokens[-1] = replace(tokens[-1], word_break_after=True)
+                        tokens.extend(_format_word(surf, reading, target, ruby_scope))
 
     # Defensive surface-parity verification
     if "".join(t.surface for t in tokens) != original:

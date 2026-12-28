@@ -834,7 +834,7 @@ class DualViewController:
 
         self.apply_theme(sync_pool=False)
 
-        # Display-mode & fallback transitions (Box 0, cache hit, cache miss, Wakati, error)
+        # Display-mode & fallback transitions (Box 0, cache hit, cache miss, no reading, error)
         ruby_view = getattr(self, "source_ruby_view", None)
         all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
         cfg = runtime.config if runtime is not None else None
@@ -842,7 +842,7 @@ class DualViewController:
             is_mecab
             and cfg is not None
             and cfg.render_style == "ruby"
-            and cfg.reading_target != "wakati"
+            and cfg.reading_target != "none"
         )
 
         if is_box0 and orig_meta is not None:
@@ -854,7 +854,7 @@ class DualViewController:
         elif original is not None and is_mecab and cached is not None and getattr(cached, "error", None) is None:
             self._dual_source_inflight = None
             self._dual_source_gen += 1
-            if want_ruby and getattr(cached, "reading_target", "") != "wakati" and ruby_view is not None:
+            if want_ruby and ruby_view is not None:
                 self._apply_source_ruby_theme()
                 ruby_view.set_tokens(cached.tokens)
                 self._set_source_body_mode("ruby")
@@ -924,7 +924,7 @@ class DualViewController:
                         cur_cfg = rt.config
                         if (
                             cur_cfg.render_style == "ruby"
-                            and getattr(result, "reading_target", "") != "wakati"
+                            and cur_cfg.reading_target != "none"
                             and rv is not None
                             and rv.winfo_exists()
                         ):

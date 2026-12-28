@@ -382,9 +382,12 @@ class BottomDockMixin:
             return
         var = getattr(self, "var_raw_text_transform", None)
         is_mecab = str(var.get() if var is not None else "Original").strip().lower() == "mecab"
+        # The Preview fast path need not cross into Tcl to query the transform.
+        self._preview_mecab_enabled = is_mecab
         self._mecab_last_surfaced_error = None
         runtime = getattr(self, "_mecab_runtime", None)
         if not is_mecab:
+            vars(self).pop("_preview_mecab_pending", None)
             self._mecab_raw_text_inflight = None
             self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
             if runtime is not None and callable(getattr(runtime, "stop_worker", None)):
@@ -394,6 +397,8 @@ class BottomDockMixin:
                     pass
         self._sync_raw_text_mecab_button()
         self._refresh_raw_text_panel()
+        from ui.live_preview import refresh_mecab
+        refresh_mecab(self)
         dual = getattr(self, "_dual_view_controller", None)
         if dual is not None and not getattr(dual, "destroyed", False):
             all_script = bool(getattr(getattr(self, "var_continuous_view", None), "get", lambda: False)())
@@ -886,19 +891,19 @@ class BottomDockMixin:
         except Exception:
             pass
 
-        # Display-mode & fallback transitions (guarantee zero stale Ruby on miss/error/Box0/Wakati)
+        # Display-mode & fallback transitions (guarantee zero stale Ruby on miss/error/Box0/no reading)
         ruby_view = getattr(self, "raw_text_ruby_view", None)
         cfg = runtime.config if runtime is not None else None
         want_ruby = bool(
             is_mecab
             and cfg is not None
             and cfg.render_style == "ruby"
-            and cfg.reading_target != "wakati"
+            and cfg.reading_target != "none"
         )
         if not is_box0 and original is not None and is_mecab and cached is not None and getattr(cached, "error", None) is None:
             self._mecab_raw_text_inflight = None
             self._mecab_raw_text_gen = int(getattr(self, "_mecab_raw_text_gen", 0)) + 1
-            if want_ruby and getattr(cached, "reading_target", "") != "wakati" and ruby_view is not None:
+            if want_ruby and ruby_view is not None:
                 self._apply_raw_text_ruby_theme()
                 ruby_view.set_tokens(cached.tokens)
                 self._set_raw_text_body_mode("ruby")
@@ -985,7 +990,7 @@ class BottomDockMixin:
                             cur_cfg = rt.config
                             if (
                                 cur_cfg.render_style == "ruby"
-                                and getattr(result, "reading_target", "") != "wakati"
+                                and cur_cfg.reading_target != "none"
                                 and rv is not None
                                 and rv.winfo_exists()
                             ):

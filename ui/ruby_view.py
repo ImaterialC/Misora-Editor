@@ -264,6 +264,7 @@ class RubyCanvasView(tk.Frame):
             pad_y=6,
             ruby_gap=1,
             line_gap=4,
+            word_gap_px=max(2, round(self._measure_base(" "))),
         )
         layout = compute_ruby_layout(
             self._tokens,

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from core.mecab.config import MecabToken
+from core.mecab.formatter import format_inline_tokens
 
 
 @dataclass(frozen=True)
@@ -23,6 +24,7 @@ class RubyLayoutMetrics:
     pad_y: int = 6
     ruby_gap: int = 1
     line_gap: int = 4
+    word_gap_px: int = 4
 
 
 @dataclass(frozen=True)
@@ -115,11 +117,13 @@ def compute_ruby_layout(
 
         # Wrap to next line when current line already has a token and this cell would overflow.
         # Single oversized tokens stay on the empty line without infinite wrapping.
-        if line_has_token and (x - pad_x) + cell_w > usable_w:
+        gap = max(0, metrics.word_gap_px) if line_has_token and tok_tuple[idx - 1].word_break_after else 0
+        if line_has_token and (x - pad_x) + gap + cell_w > usable_w:
             y += pitch
             x = float(pad_x)
             line_idx += 1
-            line_has_token = False
+        else:
+            x += gap
 
         base_x = x + (cell_w - base_w) * 0.5
         base_y = y + float(ruby_band)
@@ -222,10 +226,4 @@ def extract_selected_inline(layout: Optional[RubyLayoutResult], start_idx: int, 
     if bounds is None or layout is None:
         return ""
     lo, hi = bounds
-    parts: List[str] = []
-    for tok in layout.tokens[lo : hi + 1]:
-        if tok.has_ruby and tok.reading:
-            parts.append(f"{tok.surface}({tok.reading})")
-        else:
-            parts.append(tok.surface)
-    return "".join(parts)
+    return format_inline_tokens(layout.tokens[lo : hi + 1])

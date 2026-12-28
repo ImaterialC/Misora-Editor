@@ -1238,6 +1238,7 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
 
     canvas.configure(bg=t["bg_panel"])
     canvas.delete("preview_frame")
+    vars(canvas).pop("_preview_fonts", None)
     canvas.delete("preview_nameplate")
     if hasattr(self, "_dialogue_preview_images"):
         self._dialogue_preview_images.clear()
@@ -1349,7 +1350,29 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
     txt_w.delete("1.0", legacy.tk.END)
     self._configure_editor_rich_tags(txt_w, d_fam, d_sz)
     txt_w.tag_configure("compiled_player", font=(d_fam, -preview_px, "bold"))
-    txt_w.tag_configure("compiled_ruby", font=(d_fam, -max(6, preview_px // 2), "bold"))
+    txt_w.tag_configure("compiled_ruby", font=(d_fam, -max(6, round(preview_px * 0.50)), "bold"))
+
+    tokens = ()
+    if vars(self).get("_preview_mecab_enabled"):
+        from ui.live_preview import preview_tokens
+        tokens = preview_tokens(self, raw_text)
+    if tokens or ("[" in raw_text and "[rub:" in raw_text.lower()):
+        from ui.preview_ruby import parse_preview_ruby, render_preview_ruby
+
+        lines = parse_preview_ruby(raw_text, tokens)
+        # Canvas windows always sit above drawings. Keep the Text populated
+        # for inspection, but hide its window while the Canvas owns the ink.
+        canvas.itemconfigure(self._dialogue_preview_win, state="hidden")
+        try:
+            render_preview_ruby(
+                self, lines, family=d_fam, preview_px=preview_px, foreground=text_fg,
+                x=txt_x, y=txt_y, frame_y=frame_y, frame_h=frame_h,
+            )
+        finally:
+            txt_w.config(state="disabled")
+        canvas.configure(scrollregion=canvas.bbox("all"))
+        return
+
     self._insert_compiled_ngui_text(txt_w, "1.0", raw_text)
     txt_w.config(state="disabled")
 
@@ -1361,7 +1384,7 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
                  for n in range(1, last + 1))
     content_h = int(txt_w.tk.call(str(txt_w), "count", "-update", "-ypixels", "1.0", "end"))
     canvas.coords(self._dialogue_preview_win, txt_x, txt_y)
-    canvas.itemconfigure(self._dialogue_preview_win, width=min(8192, max(win_w, widest + 2)),
+    canvas.itemconfigure(self._dialogue_preview_win, state="normal", width=min(8192, max(win_w, widest + 2)),
                          height=min(8192, max(max_inner_h, content_h)))
     canvas.tag_raise(self._dialogue_preview_win)
     canvas.configure(scrollregion=canvas.bbox("all"))
