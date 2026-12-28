@@ -1,11 +1,11 @@
 # Feature & UX Backlog
 
-**Snapshot:** `v1.5.0` Release Cut (based on `main@df257c4b5a0428217350f0a51ac72e7dee449239`) · public release `1.5.0` · 2026-12-25.
+**Snapshot:** `v1.6.1` Final Consolidated Gate (`release/v161-marathon`) · public release `1.5.0` · 2026-12-29.
 **Scope:** proposed capabilities and UX changes. These records are not blanket implementation authorization. Per-slice authorization is recorded in the owning issue/decision; all other proposals remain frozen.
 
 ## Package A follow-ons (parked)
 
-`PA-05b2` (optional Custom Offline CLI / arbitrary executable runner), `PA-05c` (Tier-2 `BackUp Translation` sidecar persistence & `Restore Original Source` implementing the [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md) for `T-11`/`T-13` — requires separate Project Lead GO), and `PA-06` (4-scope Find & Replace / `T-17..T-19`) remain parked, frozen, and unauthorized under open [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40). `Q-18` (Game-style Dialogue Preview Ruby) also remains a separate parked, out-of-scope proposal under Feature Freeze.
+`PA-05b2` (optional Custom Offline CLI / arbitrary executable runner), `PA-05c` (Tier-2 `BackUp Translation` sidecar persistence & `Restore Original Source` implementing the [Tier-2 backup contract](../specs/TIER2_BACKUP_CONTRACT.md) for `T-11`/`T-13`), `PA-06` (4-scope Find & Replace / `T-17..T-19`), and `Q-18` (Game-style Dialogue Preview Ruby) were historically parked/unauthorized under open [Issue #40](https://github.com/ImaterialC/Misora-Editor/issues/40) and are now implemented in **`v1.6.1`** (`release/v161-marathon`, Batches 3–5; see [DEC-32](DECISIONS.md#dec-32) and [MILESTONES.md](MILESTONES.md)). `T-14` automated ZIP/EXE packaging remains deferred.
 
 Historical governance pointers (not active/deferred proposals):
 - **Issue #46 — MeCab Render-Only Furigana & Dual-Backend Tokenizer** was authorized by `PROJECT-LEAD-GO` in [DEC-26](DECISIONS.md#dec-26) ([Issue #46 comment `#issuecomment-7762801798`](https://github.com/ImaterialC/Misora-Editor/issues/46#issuecomment-7762801798)) and is shipped in [MILESTONES.md](MILESTONES.md) (PR #47 · `041bf23f` · Issue #46 closed [#7783328979](https://github.com/ImaterialC/Misora-Editor/issues/46#issuecomment-7783328979); native Windows 125% OS DPI visual QA tracked in [MANUAL_QA.md](MANUAL_QA.md)).

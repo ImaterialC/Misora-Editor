@@ -15,6 +15,7 @@ from ui.pa01_layout import (
     INITIAL_INSERT_TIP,
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
+    bind_editor_reflow,
     collapse_left_panel_if_narrow,
     get_pa01_box_cluster_palette,
     is_pa01_narrow_mode,
@@ -77,7 +78,7 @@ class PanelsMixin:
         )
         self.btn_tab_search.pack(side="left", padx=(2, 2))
         self.btn_tab_search.bind("<Double-Button-1>", lambda _e: self.on_show_find())
-        _legacy_create_tooltip(self.btn_tab_search, "Search Results — Switch to project/bundle search hits (double-click to Find)")
+        _legacy_create_tooltip(self.btn_tab_search, "Search Results — Double-click to Find")
 
         self.btn_tab_files = tk.Button(
             self.dock_tab_bar,
@@ -89,6 +90,7 @@ class PanelsMixin:
             command=lambda: self._switch_dock_tab("files"),
         )
         self.btn_tab_files.pack(side="left", padx=(2, 2))
+        _legacy_create_tooltip(self.btn_tab_files, "Opened Files — Double-click to open another file")
         self.btn_tab_files.bind("<Double-Button-1>", lambda e: self.on_open_file())
 
         self.btn_dock_pin = ttk.Button(
@@ -119,7 +121,8 @@ class PanelsMixin:
             "label_accent"
         )
 
-        self.btn_clear_res = ttk.Button(left_header, text="Clear", style="Small.TButton", command=self.on_clear_search)
+        self.lbl_results_title.pack(fill="x", pady=(0, 2))
+        self.btn_clear_res = ttk.Button(left_header, text="Clear", width=5, style="Small.TButton", command=self.on_clear_search)
         self.btn_clear_res.pack(side="right")
         _legacy_create_tooltip(self.btn_clear_res, "Clear Search Results")
 
@@ -132,7 +135,6 @@ class PanelsMixin:
         self.btn_clear_highlights.pack(side="right", padx=(0, 3))
         _legacy_create_tooltip(self.btn_clear_highlights, "Clear editor search highlights (keep search results)")
 
-        self.lbl_results_title.pack(side="left", fill="x", expand=True)
 
         self.tree_container = self._tag_role(tk.Frame(self.tab_search_frame, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
         self.tree_container.pack(fill="both", expand=True, padx=4, pady=(0, 6))
@@ -432,7 +434,7 @@ class PanelsMixin:
         self.cb_compiled.pack(side="left", fill="y", padx=(2, 0))
         self.var_preview_compiled.trace_add("write", lambda *_: sync_pa01_preview_button(self))
         sync_pa01_preview_button(self)
-        _legacy_create_tooltip(self.cb_compiled, "Compiled Preview — Toggle read-only formatting preview in Dialogue view")
+        _legacy_create_tooltip(self.cb_compiled, "Preview • Show the game frame below editable Dialogue")
 
         self.btn_dual_view = tk.Button(
             header_left,
@@ -463,9 +465,10 @@ class PanelsMixin:
             "ribbon",
         )
         self.nav_capsule.pack(side="left", fill="y")
+        from ui.pa01_layout import NavigationButton
         self.ico_prev = load_pa01_icon(self, "nav_prev", bg_hex=btn_bg, size=(18, 18))
         self.btn_prev = self._tag_role(
-            tk.Button(
+            NavigationButton(
                 self.nav_capsule, text="Prev", image=self.ico_prev,
                 compound="left" if self.ico_prev is not None else "none",
                 font=("Segoe UI", 9, "bold"),
@@ -490,10 +493,11 @@ class PanelsMixin:
             "label_ribbon",
         )
         self.lbl_box_counter.pack(side="left", fill="y")
+        _legacy_create_tooltip(self.lbl_box_counter, "Current dialogue box and total count")
         _add_vsep(self.nav_capsule)
         self.ico_next = load_pa01_icon(self, "nav_next", bg_hex=btn_bg, size=(18, 18))
         self.btn_next = self._tag_role(
-            tk.Button(
+            NavigationButton(
                 self.nav_capsule, text="Next", image=self.ico_next,
                 compound="right" if self.ico_next is not None else "none",
                 font=("Segoe UI", 9, "bold"),
@@ -561,6 +565,7 @@ class PanelsMixin:
             "entry_speaker"
         )
         self.entry_speaker.pack(side="left")
+        _legacy_create_tooltip(self.entry_speaker, "Edit the speaker or choose a name from suggestions")
         self.entry_speaker.bind("<FocusIn>", lambda e: self._on_speaker_focus_in())
         self.entry_speaker.bind("<Button-1>", lambda e: self.after_idle(self._on_speaker_entry_clicked))
         self.entry_speaker.bind("<KeyRelease>", self._on_speaker_key_release)
@@ -1366,12 +1371,17 @@ class PanelsMixin:
 
         text_container = self._tag_role(tk.Frame(self.gd_inner, bg=t["bg_panel"]), "panel")
         text_container.pack(fill="both", expand=True, padx=6, pady=(2, 10))
+        self.preview_split = tk.PanedWindow(
+            text_container, orient=tk.VERTICAL, bg=t["border"], bd=0, sashwidth=5,
+            sashrelief="flat", opaqueresize=True,
+        )
+        self.preview_split.pack(fill="both", expand=True)
         self.dual_split = tk.PanedWindow(
-            text_container, orient=tk.HORIZONTAL, bg=t["bg_panel"],
+            self.preview_split, orient=tk.HORIZONTAL, bg=t["bg_panel"],
             bd=0, relief="flat", sashwidth=4, sashrelief="flat",
             showhandle=False, opaqueresize=True,
         )
-        self.dual_split.pack(fill="both", expand=True)
+        self.preview_split.add(self.dual_split, stretch="always", minsize=90)
         self.dual_target_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
         self.dual_source_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
         self.dual_split.add(self.dual_target_frame, stretch="always")
@@ -1390,6 +1400,7 @@ class PanelsMixin:
         # DualViewController packs this label only while Dual View is active.
 
         self.adv_inspector = AdvInspector(self)
+        bind_editor_reflow(self)
 
         # Pixel-Calibrated Horizontal Ruler for Clean View (S17 / BUG-40, FEAT-09)
         self.ruler_clean = tk.Canvas(
@@ -1530,7 +1541,7 @@ class PanelsMixin:
 
         # Code-Drawn Game-Style Dialogue Preview (S18 / FEAT-10, NO-02, NO-12)
         self.dialogue_preview_canvas = self._tag_role(
-            tk.Canvas(self.dual_target_frame, bg=t["bg_panel"], highlightthickness=0, bd=0),
+            tk.Canvas(self.preview_split, bg=t["bg_panel"], width=1, height=180, highlightthickness=0, bd=0),
             "panel",
         )
         self.txt_dialogue_preview = tk.Text(
@@ -1948,7 +1959,7 @@ class PanelsMixin:
         if is_cont:
             title = "All Script"
         else:
-            title = "Dialogue Preview" if is_prev else "Dialogue"
+            title = ("Dialogue + Preview" if self.current_doc else "Dialogue Preview") if is_prev else "Dialogue"
         self.lbl_gd_title.config(text=title)
 
     def _on_toggle_ngui_ribbon(self) -> None:
@@ -1972,6 +1983,8 @@ class PanelsMixin:
         """Keep Dialogue Preview scrollregion synced on resize without accumulating canvas items."""
         if not hasattr(self, "dialogue_preview_canvas") or not self.dialogue_preview_canvas.winfo_exists():
             return
+        from ui.live_preview import schedule
+        schedule(self)
         try:
             bbox = self.dialogue_preview_canvas.bbox("all")
             if bbox:

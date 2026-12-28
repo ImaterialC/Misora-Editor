@@ -1,7 +1,19 @@
 # Completed Milestones
 
-**Current baseline:** `v1.6.0` Checkpoint 3 release candidate (`release/v160-audit-remediation`) · public release `1.5.0` · 2026-12-28.
+**Current baseline:** `v1.6.1` Final Consolidated Gate (`release/v161-marathon`) · public release `1.5.0` · 2026-12-29.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
+
+## v1.6.1 — full marathon (Batches 1–6)
+
+**Complete on `release/v161-marathon`.** Six sequential implementation batches plus follow-up alignment/render fix (`515deba2`):
+- **Batch 1 (`b9e29779`):** dark menubar (`ui/dark_menubar.py`), full `ttk` dark polish, `Dark -> Light` fix, inline `AdvInspector` on `speaker_view_row` (`Size:`/`Type:`, `adv_default_edit_scope` modal), live split auto-resize Preview, ruler tooltips & `Ctrl+wheel` nav.
+- **Batch 2 (`e1055074`):** MTL live auto-translate, engine pin/reorder, per-card gear config & separate renameable Sugoi/Local.
+- **Batch 3 (`7cb4f9b0`):** `MECAB-02` independent Wakati/full-JP Romaji Ruby & `Q-18` Dialogue Preview Ruby.
+- **Batch 4 (`2f2b83fe`):** `PA-06` 4-scope Find & Replace (`T-17`–`T-19`) and `T-05`/`T-06b`/`T-07`/`T-08`/`T-22` ergonomics.
+- **Batch 5 (`057cacb4`):** `PA-05c` Tier-2 backup/Original Data (`T-11`/`T-13`) and `PA-05b2` custom offline CLI plugin.
+- **Batch 6 (`7553be68`):** `PERF-01`/`T-12` incremental cache and bounded parallel XUAT & search scanning (`build_xuat_index` 60×40 = 2,400 pairs: cold `125.85 ms`, warm `53.97 ms`, ~2.33× speedup).
+
+Windows / Python 3.12 verification: **47 headless suites** registered in `.github/workflows/ci-headless.yml` Step D; isolated live Windows Tk suites passed (`test_v154_adv_live_tk` 8/8, `test_v15_track5_live_tk` 8/8, `test_v15_s04_layout_drawer_controls` 8/8, `test_pa02b_live_tk` 7/7, `test_v15_s03_all_script_preview_paste` 10/10, `test_v161_theme_live_tk` 1/1, `test_v15_s09_core_fixes_54d` `test_probe_5`/`test_probe_5b` PASS with pre-existing `test_probe_2` baseline debt). `COMPILE PASS` (280 tracked `.py` files). Native 125% OS DPI and live game-client checks remain open in [MANUAL_QA.md](MANUAL_QA.md).
 
 ## v1.6.0 — audit remediation and monolith decomposition
 

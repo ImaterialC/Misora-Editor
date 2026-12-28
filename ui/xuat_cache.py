@@ -24,6 +24,40 @@ PILLS = {
     None: ("No match", "#F1F5F9", "#627188"),
 }
 WARN_PILL = ("#FEF3C7", "#92400E")
+DARK_PILLS = {
+    ACTIVE: ("#173326", "#86EFAC"),
+    BACKUP: ("#182942", "#93C5FD"),
+    ARCHIVE: ("#3B2C16", "#FCD34D"),
+    None: ("#2A2738", "#B4AFC4"),
+}
+
+
+def _pill_colors(app, category=None):
+    from ui.theme_utils import is_light_theme
+    if is_light_theme(getattr(app, "theme", None) or "#ffffff"):
+        return WARN_PILL if category == ARCHIVE else PILLS[category][1:]
+    return DARK_PILLS[category]
+
+
+def refresh_card_colors(app):
+    """Repaint in place without replacing the user's scratchpad or source."""
+    t = app.theme
+    for card in getattr(app, "_mtl_drawer_cards", {}).values():
+        card["frame"].configure(bg=t["bg_panel"], highlightbackground=t["border"])
+        card["lbl_engine"].master.configure(bg=t["bg_panel"])
+        card["lbl_engine"].configure(bg=t["bg_panel"], fg=t["misora_pink"])
+        card["scratchpad"].configure(bg=t["bg_editor"], fg=t["fg_text"],
+                                     insertbackground=t["misora_pink"], selectbackground=t["highlight_bg"],
+                                     selectforeground=t["fg_text"])
+        if "pill" in card:
+            card["btn_open"].master.configure(bg=t["bg_panel"])
+            bg, fg = _pill_colors(app, card.get("pill_category"))
+            card["pill"].configure(bg=bg, fg=fg)
+            bg, fg = _pill_colors(app, ARCHIVE)
+            card["warn_banner"].configure(bg=bg, fg=fg)
+
+
+
 MAX_CARD_ERROR_CHARS = 450
 _TRUNC_SUFFIX = "… (see Log)"
 _CONTROL_BIDI_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
@@ -287,6 +321,9 @@ def cached_external(app, engine_name: str, src_hash: str, box):
     if not cache or (engine_name, src_hash) not in cache:
         return None
     if external_gated(app):
+        if app_vars.get("_xuat_loading"):
+            # A pending scan cannot authorize reuse or establish that a result is stale.
+            return None
         expected = external_miss_decision(app, box)
         prov_map = app_vars.get("_mtl_drawer_cache_provenance")
         recorded = prov_map.get((engine_name, src_hash)) if isinstance(prov_map, dict) else None
@@ -416,9 +453,12 @@ def invalidate_external(app, *, force: bool = False) -> None:
             if not gated and prov in (None, ("ungated",)):
                 continue
             scratch = card.get("scratchpad")
-            has_text = bool(scratch is not None and scratch.winfo_exists() and scratch.get("1.0", "end-1c"))
-            had_content = bool(prov not in (None, ("stale",)) or has_text)
-            if scratch is not None and scratch.winfo_exists():
+            current = scratch.get("1.0", "end-1c") if scratch is not None and scratch.winfo_exists() else ""
+            had_content = bool(prov not in (None, ("stale",)) or current)
+            # A scan may finish while the user is typing. Keep edits visible
+            # but invalidate their provenance just like unedited provider text.
+            edited = current and "provider_text" in card and current != card["provider_text"]
+            if not edited and scratch is not None and scratch.winfo_exists():
                 scratch.delete("1.0", "end")
                 scratch.edit_reset()
             card["provider_text"] = None
@@ -572,7 +612,8 @@ def sync_card(app):
         row = _selection(app, match) or match.preferred
     conflict = bool(match and match.conflict and not row)
     n_warn = _snapshot_warn_count(snapshot) if is_usable else 0
-    text, bg, fg = PILLS[row.category if row else None]
+    category = row.category if row else None
+    text = PILLS[category][0]
     text = text or row.file_path.name
     hint = _describe(row) if row else "No matching translation"
     show_banner = False
@@ -605,7 +646,7 @@ def sync_card(app):
             hint += "\n" + banner_tip
         else:
             text = f"⚠ {n_warn} corrupt skipped"
-            bg, fg = WARN_PILL
+            category = ARCHIVE
             hint = banner_tip
     if match and not match.registered:
         text += " *"
@@ -613,6 +654,8 @@ def sync_card(app):
     if match and len(match.rows) > 1:
         hint += f"\n{len(match.rows)} source rows · click to inspect"
     clickable = bool((match and (match.rows or match.problem)) or n_warn > 0)
+    card["pill_category"] = category
+    bg, fg = _pill_colors(app, category)
     card["pill"].configure(text=text, bg=bg, fg=fg, cursor="hand2" if clickable else "")
     for name in ("pill", "btn_open"):
         card[name]._tooltip.set_text(hint)
@@ -698,7 +741,8 @@ def _viewer(app, row, lines):
         bar.pack(side="bottom" if axis == "x" else "right", fill=axis)
     view.pack(fill="both", expand=True)
     view.insert("1.0", "\n".join(line for line, _ in lines))
-    view.tag_configure("hit", background="#FEF3C7", foreground="#92400E")
+    bg, fg = _pill_colors(app, ARCHIVE)
+    view.tag_configure("hit", background=bg, foreground=fg)
     view.tag_add("hit", f"{row.line_number}.0", f"{row.line_number}.end")
     view.configure(state="disabled")
     view.see(f"{row.line_number}.0")
@@ -745,8 +789,8 @@ class ScanReportDialog(tk.Toplevel):
             note = tk.Label(
                 self,
                 text=f"⚠ {n_warn} corrupt file{plural} skipped; missing entries may fall back to external MTL.",
-                bg=WARN_PILL[0],
-                fg=WARN_PILL[1],
+                bg=_pill_colors(app, ARCHIVE)[0],
+                fg=_pill_colors(app, ARCHIVE)[1],
                 anchor="w",
                 justify="left",
                 padx=10,
@@ -848,7 +892,8 @@ def open_scan_report(app, parent=None):
 
 
 def build_header(app, frame, header):
-    pill = tk.Label(header, anchor="w", padx=4, pady=2, width=1, font=("Segoe UI", 8, "bold"))
+    bg, fg = _pill_colors(app)
+    pill = tk.Label(header, bg=bg, fg=fg, anchor="w", padx=4, pady=2, width=1, font=("Segoe UI", 8, "bold"))
     pill.pack(side="left", padx=(4, 0), fill="x", expand=True)
     pill.bind("<Button-1>", lambda _: refresh_dialogue(app, inspect=True))
     actions = tk.Frame(frame, bg=app.theme["bg_panel"])
@@ -856,8 +901,8 @@ def build_header(app, frame, header):
     warn_banner = tk.Label(
         frame,
         text="",
-        bg=WARN_PILL[0],
-        fg=WARN_PILL[1],
+        bg=_pill_colors(app, ARCHIVE)[0],
+        fg=_pill_colors(app, ARCHIVE)[1],
         anchor="w",
         justify="left",
         padx=6,

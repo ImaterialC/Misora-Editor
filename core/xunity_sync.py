@@ -92,6 +92,7 @@ class BatchSyncResult:
     freshness_failed_tokens: Set[str] = field(default_factory=set)
     io_failed_tokens: Set[str] = field(default_factory=set)
     synced_files: Set[str] = field(default_factory=set)
+    synced_file_paths: Set[Path] = field(default_factory=set)
     c3_conflict_keys: List[str] = field(default_factory=list)
     c1_declined_keys: List[str] = field(default_factory=list)
     freshness_aborted_files: List[str] = field(default_factory=list)
@@ -810,6 +811,7 @@ class XUnitySyncManager:
                     newline=write_nl,
                 )
                 result.synced_files.add(tf_path.name)
+                result.synced_file_paths.add(tf_path)
                 written_files.add(tf_norm)
             except Exception:
                 result.io_failed_files.append(tf_path.name)

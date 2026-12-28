@@ -190,14 +190,14 @@ def _restore_failed_undo_op(self, cur_fp: Optional[str], op: Any, was_undo: bool
 
 
 def _should_sync_clean_view_after_history(self) -> bool:
-    """Return True only when Page View dialogue editor is active (not Box 0, All Script, or Preview)."""
+    """Page View remains editable alongside a story preview."""
     if getattr(self, "is_box0_active", False):
         return False
     var_cont = getattr(self, "var_continuous_view", None)
     if var_cont is not None and var_cont.get():
         return False
     var_prev = getattr(self, "var_preview_compiled", None)
-    if var_prev is not None and var_prev.get():
+    if not self.current_doc and var_prev is not None and var_prev.get():
         return False
     return True
 
@@ -226,7 +226,7 @@ def _after_undo_redo_jump(self, prev_target: int) -> str:
                 target_w = None
                 if getattr(self, "is_box0_active", False):
                     target_w = getattr(self, "txt_box0_summary", None)
-                elif not (var_prev is not None and var_prev.get()):
+                elif self.current_doc or not (var_prev is not None and var_prev.get()):
                     target_w = getattr(self, "txt_dialogue", None)
                 if target_w is not None:
                     try:
@@ -743,7 +743,13 @@ def _apply_box_snapshot_replace_delta(self, delta, reverse, refresh_ui) -> bool:
     if not self.current_doc or not (0 <= delta.box_index < len(self.current_doc.boxes)):
         return False
     old_uid = self.current_doc.boxes[delta.box_index].uid
-    self.current_doc.replace_box(delta.box_index, target_snap)
+    if delta.source == "tier2_restore":
+        from core.tier2_backup import apply_snapshot
+        before = delta.new_snapshot if reverse else delta.old_snapshot
+        if not apply_snapshot(self.current_doc, delta.box_index, delta.box_uid, before, target_snap):
+            return False
+    else:
+        self.current_doc.replace_box(delta.box_index, target_snap)
     new_uid = self.current_doc.boxes[delta.box_index].uid
     target_p = target_file or self.current_file_path
     open_k = None
@@ -952,6 +958,12 @@ def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
                 src_bak = orig_bak_str if reverse else mod_bak_str
                 prev_bak = mod_bak_str if reverse else orig_bak_str
                 self._restore_bundle_atomic(src_bak, fp)
+                _engine = getattr(self, "search_engine", None)
+                if callable(getattr(_engine, "invalidate_path", None)):
+                    try:
+                        _engine.invalidate_path(fp)
+                    except Exception:
+                        pass
                 applied_files.append((fp, True, prev_bak, None, False, None))
 
                 open_k = self._find_open_doc_key(fp)
@@ -983,6 +995,12 @@ def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
                     host.write_atomic_utf8(fp, text_to_set, encoding=enc, has_bom=has_bom, newline=nl)
                 else:
                     host.write_atomic_utf8(fp, text_to_set, encoding=enc)
+                _engine = getattr(self, "search_engine", None)
+                if callable(getattr(_engine, "invalidate_path", None)):
+                    try:
+                        _engine.invalidate_path(fp)
+                    except Exception:
+                        pass
                 applied_files.append((fp, False, prev_text, enc, has_bom, nl))
 
                 if open_k and open_k in self.open_documents:
@@ -999,6 +1017,12 @@ def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
                 open_k = self._find_open_doc_key(rolled_fp)
                 if is_bdl:
                     self._restore_bundle_atomic(prev_val, rolled_fp)
+                    _engine = getattr(self, "search_engine", None)
+                    if callable(getattr(_engine, "invalidate_path", None)):
+                        try:
+                            _engine.invalidate_path(rolled_fp)
+                        except Exception:
+                            pass
                     if open_k and open_k in self.open_documents:
                         rb_ok, _ = self._sync_open_bundle_after_disk_restore(open_k, rolled_fp, active_k)
                         if not rb_ok:
@@ -1008,6 +1032,12 @@ def _apply_bulk_file_delta(self, delta, reverse, refresh_ui) -> bool:
                         host.write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc, has_bom=r_bom, newline=r_nl)
                     else:
                         host.write_atomic_utf8(rolled_fp, prev_val, encoding=r_enc)
+                    _engine = getattr(self, "search_engine", None)
+                    if callable(getattr(_engine, "invalidate_path", None)):
+                        try:
+                            _engine.invalidate_path(rolled_fp)
+                        except Exception:
+                            pass
                     if open_k and open_k in self.open_documents:
                         rb_ok, _ = self._sync_open_text_after_disk_restore(open_k, rolled_fp, prev_val, active_k)
                         if not rb_ok:

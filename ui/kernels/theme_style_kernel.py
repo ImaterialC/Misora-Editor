@@ -129,7 +129,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
     r_sz = int(self.prefs["raw_font_size"])
     u_sz = int(self.prefs["ui_font_size"])
 
-    accent_fg = legacy.best_contrast_fg(t["misora_pink"])
+    from ui.theme_utils import action_colors
+    action_bg, action_hover, _ = action_colors(t)
+    accent_fg = legacy.best_contrast_fg(action_bg)
     panel_fg = legacy._ensure_wcag_fg(t["fg_text"], t["bg_panel"], "#14141a", "#ffffff", min_ratio=4.5)
     editor_fg = legacy._ensure_wcag_fg(t["fg_text"], t["bg_editor"], "#14141a", "#ffffff", min_ratio=4.5)
     hl_fg = legacy._ensure_wcag_fg(t["fg_text"], t["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5)
@@ -141,7 +143,7 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
             menu_obj.configure(
                 bg=t["bg_panel"],
                 fg=panel_fg,
-                activebackground=t["misora_pink"],
+                activebackground=action_bg,
                 activeforeground=accent_fg,
             )
         except Exception:
@@ -150,6 +152,19 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
     def walk(w: legacy.tk.Widget) -> None:
         role = getattr(w, "_misora_role", None)
         try:
+            if isinstance(w, legacy.tk.Spinbox):
+                w.configure(bg=t["bg_editor"], fg=editor_fg, insertbackground=editor_fg,
+                            buttonbackground=t["bg_panel"], readonlybackground=t["bg_editor"],
+                            disabledbackground=t["bg_panel"], disabledforeground=t["fg_muted"],
+                            highlightbackground=t["border"], highlightcolor=t["misora_pink"],
+                            selectbackground=action_bg, selectforeground=accent_fg)
+            elif isinstance(w, legacy.ttk.Combobox):
+                # Tk caches the Tcl popdown, outside winfo_children().
+                listing = f"{w}.popdown.f.l"
+                if self.tk.call("winfo", "exists", listing):
+                    self.tk.call(listing, "configure", "-background", t["bg_editor"],
+                                 "-foreground", editor_fg, "-selectbackground", action_bg,
+                                 "-selectforeground", accent_fg, "-highlightbackground", t["border"])
             if role == "dark":
                 w.configure(bg=t["bg_dark"])
             elif role in ("panel", "actions_toolbar"):
@@ -184,9 +199,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
                 w.configure(bg=t["bg_editor"], fg=t["border"])
             elif role == "ribbon_primary_btn":
                 w.configure(
-                    bg=t["misora_pink"],
+                    bg=action_bg,
                     fg=accent_fg,
-                    activebackground=t["misora_pink_hover"],
+                    activebackground=action_hover,
                     activeforeground=accent_fg,
                 )
             elif role == "ribbon_btn":
@@ -315,7 +330,7 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
     self.txt_results.tag_configure("selected_row", background=t["highlight_bg"], foreground=hl_fg)
     self.txt_results.tag_configure(
         "match_hl",
-        background=t["misora_pink"],
+        background=action_bg,
         foreground=accent_fg,
         font=("Segoe UI", u_sz, "bold"),
     )
@@ -393,17 +408,8 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
         self._render_continuous_view()
     elif hasattr(self, "_compute_as_card_metrics"):
         self._compute_as_card_metrics()
-    if (
-        getattr(self, "var_preview_compiled", None)
-        and self.var_preview_compiled.get()
-        and not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-        and not getattr(self, "is_box0_active", False)
-        and self.current_doc
-        and self.current_doc.boxes
-        and 0 <= self.current_box_idx < len(self.current_doc.boxes)
-    ):
-        cur_box = self.current_doc.boxes[self.current_box_idx]
-        self._render_dialogue_preview_frame(cur_box.speaker, cur_box.clean_text)
+    from ui.live_preview import schedule
+    schedule(self)
     if hasattr(self, "_update_bottom_tab_styles"):
         self._update_bottom_tab_styles()
     if hasattr(self, "qe_body_wrap") and self.qe_body_wrap.winfo_exists():
@@ -521,11 +527,20 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
         ai_panel.apply_theme()
 
     legacy.refresh_pa01_theme_icons(self)
+    from ui.dark_menubar import sync_menubar
+    from ui.xuat_cache import refresh_card_colors
+    sync_menubar(self)
+    refresh_card_colors(self)
+    for key, color in (("preview_split", "border"), ("dual_split", "bg_panel")):
+        split = vars(self).get(key)
+        if split is not None:
+            split.configure(bg=t[color])
+    self._update_char_overflow_indicator()
     if vars(self).get("_subtitle_workspace"):
         self._subtitle_workspace.apply_theme()
     legacy.sync_pa01_nav_capsule(self)
 
-    if not vars(self).get("subtitle_session") and self.var_preview_compiled.get():
+    if not self.current_doc and not vars(self).get("subtitle_session") and self.var_preview_compiled.get():
         self._update_views()
     else:
         self._highlight_ngui_tags()
@@ -642,12 +657,13 @@ def _apply_styles(self) -> None:
     fg_on_panel = legacy.best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
     fg_on_editor = legacy.best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
 
-    accent_bg = t["misora_pink"]
-    accent_hover = t["misora_pink_hover"]
-    accent_press = t["misora_pink_active"]
+    from ui.theme_utils import action_colors
+    accent_bg, accent_hover, accent_press = action_colors(t)
     fg_accent = legacy.best_contrast_fg(accent_bg)
     fg_accent_hover = legacy.best_contrast_fg(accent_hover)
     fg_accent_press = legacy.best_contrast_fg(accent_press)
+    if dark_panel:
+        fg_accent = fg_accent_hover = fg_accent_press = "#f3eef9"
 
     btn_bg = self._shift_hex(t["bg_panel"], 10 if dark_panel else -8)
     btn_hover = self._shift_hex(t["bg_panel"], 22 if dark_panel else -16)
@@ -680,7 +696,7 @@ def _apply_styles(self) -> None:
     # WCAG-safe Checkbox & Radiobutton clarity across Light & Dark themes (U21)
     ind_bg_unsel = t["bg_editor"]
     ind_fg_unsel = legacy.best_contrast_fg(ind_bg_unsel, t["fg_text"], "#ffffff")
-    ind_bg_sel = t["misora_pink"]
+    ind_bg_sel = accent_bg
     ind_fg_sel = legacy.best_contrast_fg(ind_bg_sel)
     ind_bg_dis = self._shift_hex(t["bg_panel"], 18 if dark_panel else -18)
     ind_fg_dis = legacy._wcag_muted_fg(t["fg_muted"], ind_bg_dis, legacy.best_contrast_fg(ind_bg_dis, t["fg_text"], "#ffffff"))
@@ -776,9 +792,9 @@ def _apply_styles(self) -> None:
         "Nav.TButton",
         background=btn_bg,
         foreground=fg_btn,
-        bordercolor=t["misora_pink"],
+        bordercolor=t["border"],
         darkcolor=t["border"],
-        lightcolor=t["misora_pink"],
+        lightcolor=t["border"],
         borderwidth=1,
         relief="raised",
         font=("Segoe UI", max(8, u_sz - 1), "bold"),
@@ -893,6 +909,10 @@ def _apply_styles(self) -> None:
         foreground=[("active", fg_btn_hover), ("pressed", fg_btn_press)],
     )
 
+    # Compact drawer actions inherit the live Small / Pink palettes, including state maps.
+    for action in ("Card.Small.TButton", "Card.Pink.TButton"):
+        style.configure(action, padding=(2, 2), font=("Segoe UI", max(8, u_sz - 1)))
+
     # NGUI Ribbon — Prominent Action Buttons (Color, Grad, Ruby) (#7)
     style.configure(
         "RibbonPrimary.TButton",
@@ -944,40 +964,47 @@ def _apply_styles(self) -> None:
         foreground=[("active", fg_hl), ("pressed", fg_btn_press)],
     )
 
-    style.configure(
-        "TEntry",
-        fieldbackground=t["bg_editor"],
-        foreground=fg_on_editor,
-        insertcolor=t["misora_pink"],
-        bordercolor=t["border"],
-        lightcolor=t["border"],
-        darkcolor=t["border"],
-    )
-    style.map(
-        "TEntry",
-        fieldbackground=[("disabled", t["bg_panel"]), ("readonly", t["bg_panel"])],
-        foreground=[("disabled", t["fg_muted"]), ("readonly", fg_on_panel)],
-    )
-
-    style.configure(
-        "TCombobox",
-        fieldbackground=t["bg_editor"],
-        background=btn_bg,
-        foreground=fg_on_editor,
-        arrowcolor=t["misora_pink"],
-    )
-    style.map(
-        "TCombobox",
-        fieldbackground=[("readonly", t["bg_editor"])],
-        foreground=[("readonly", fg_on_editor)],
-        selectbackground=[("readonly", t["bg_editor"])],
-        selectforeground=[("readonly", fg_on_editor)],
-    )
+    for field in ("TEntry", "TSpinbox", "TCombobox"):
+        style.configure(field, fieldbackground=t["bg_editor"], background=btn_bg,
+                        foreground=fg_on_editor, arrowcolor=fg_btn, insertcolor=t["misora_pink"],
+                        bordercolor=t["border"], lightcolor=t["border"], darkcolor=t["border"],
+                        selectbackground=accent_bg, selectforeground=fg_accent)
+        # Override clam's state maps as well as its defaults.
+        edge = [("focus", t["misora_pink"]), ("", t["border"])]
+        style.map(field, bordercolor=edge, lightcolor=edge, darkcolor=edge,
+                  background=[("disabled", t["bg_panel"]), ("active", btn_hover), ("", btn_bg)],
+                  arrowcolor=[("disabled", t["fg_muted"]), ("", fg_btn)],
+                  fieldbackground=[("disabled", t["bg_panel"]), ("", t["bg_editor"])],
+                  foreground=[("disabled", t["fg_muted"]), ("", fg_on_editor)],
+                  selectbackground=[("readonly", t["bg_editor"]), ("", accent_bg)],
+                  selectforeground=[("readonly", fg_on_editor), ("", fg_accent)])
+    for pattern, options in (
+        ("*TCombobox*Listbox.", dict(background=t["bg_editor"], foreground=fg_on_editor,
+                                   highlightBackground=t["border"], selectBackground=accent_bg,
+                                   selectForeground=fg_accent)),
+        ("*Spinbox.", dict(background=t["bg_editor"], foreground=fg_on_editor,
+                          buttonBackground=btn_bg, readonlyBackground=t["bg_editor"],
+                          disabledBackground=t["bg_panel"], disabledForeground=t["fg_muted"],
+                          insertBackground=fg_on_editor, highlightBackground=t["border"],
+                          selectBackground=accent_bg, selectForeground=fg_accent)),
+    ):
+        for name, color in options.items():
+            self.option_add(pattern + name, color)
+    for name in ("TNotebook", "TNotebook.Tab"):
+        style.configure(name, background=t["bg_panel"], foreground=fg_on_panel,
+                        bordercolor=t["border"], lightcolor=t["border"], darkcolor=t["border"])
+    style.configure("TNotebook.Tab", padding=(9, 4))
+    style.map("TNotebook.Tab",
+              background=[("selected", accent_bg), ("active", btn_hover), ("", btn_bg)],
+              foreground=[("selected", fg_accent), ("active", fg_btn_hover),
+                          ("", t["fg_muted"] if dark_panel else fg_btn)],
+              lightcolor=[("", t["border"])], darkcolor=[("", t["border"])],
+              bordercolor=[("", t["border"])])
 
     # Treeview & Treeview.Heading Styling (BUG-31 / DEP-1 FIRST)
     tree_bg = t["bg_editor"]
     tree_fg = legacy.best_contrast_fg(tree_bg, t["fg_text"], "#ffffff")
-    sel_bg = t["misora_pink"]
+    sel_bg = accent_bg
     sel_fg = legacy.best_contrast_fg(sel_bg)
     heading_bg = btn_bg
     heading_fg = legacy.best_contrast_fg(heading_bg, t["fg_text"], "#ffffff")
@@ -1025,7 +1052,7 @@ def _apply_styles(self) -> None:
         sb_thumb_hover = self._shift_hex(t["border"], -32)
         sb_dark = sb_thumb
         sb_light = sb_thumb
-    sb_press = t["misora_pink_active"]
+    sb_press = accent_press
     sb_arrow_press = legacy.best_contrast_fg(sb_press)
 
     for sb_style in ("TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"):
@@ -1187,9 +1214,9 @@ def _highlight_secret_whitespace(self, text_widget: legacy.tk.Text) -> None:
 
 
 def _hide_dialogue_preview_and_restore_editor(self) -> None:
-    """Hide Dialogue Preview canvas and restore ruler_clean above clean_editor_row in exact pack order."""
-    if hasattr(self, "dialogue_preview_canvas") and self._is_widget_packed(self.dialogue_preview_canvas):
-        self.dialogue_preview_canvas.pack_forget()
+    """Restore the editor above the optional preview pane."""
+    from ui.live_preview import sync_split
+    sync_split(self)
     if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
         if self.show_column_ruler and hasattr(self, "ruler_clean"):
             if self._is_widget_packed(self.ruler_clean):
@@ -1211,40 +1238,49 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
 
     canvas.configure(bg=t["bg_panel"])
     canvas.delete("preview_frame")
+    vars(canvas).pop("_preview_fonts", None)
     canvas.delete("preview_nameplate")
     if hasattr(self, "_dialogue_preview_images"):
         self._dialogue_preview_images.clear()
     else:
         self._dialogue_preview_images = []
 
-    metrics = self._measure_dialogue_metrics(raw_text)
+    from assets.preview_frames import get_dialogue_frame_image
+    from core.adv_commands import CHANGE_WINDOW, TEXT_SIZE
+    from core.adv_edits import effective_value
+    from core.ruler_tiers import digit_sample
+
+    state = self._current_adv_state()
+    size = (effective_value(state, TEXT_SIZE) if state else None) or 23
+    window_type = (effective_value(state, CHANGE_WINDOW) if state else None) or 1
+    q = size
+    if state and size == 23 and window_type == 1:
+        fit = self._measure_clean_dialogue(raw_text, state)["resize_result"]
+        q = fit.q or (9 if fit.range_status == "out-of-range" else 23)
+
+    # Resize the stage to the viewport, never to the message or its tier.
+    width, height = canvas.winfo_width(), canvas.winfo_height()
+    frame_w = max(220, min(760, width - 32, round((height - 34) * 5.35)))
+    frame_h = round(frame_w / 5.35)
+    frame_x = max(0, (width - frame_w) // 2)
+    frame_y = max(17, (height - frame_h + 12) // 2)
+    pad_x = max(18, round(frame_w * .06))
+    pad_y = max(12, round(frame_h * .19))
+    win_w = frame_w - 2 * pad_x
+    max_inner_h = frame_h - 2 * pad_y
     f = self._get_dialogue_measure_font()
-    safe_w = metrics["safe_w"]
-    line_h = max(16, int(f.metrics("linespace") or 18) + 4)
-    safe_h = line_h * 3
-
-    pad_x = 18
-    pad_y = 12
-    arrow_safe_zone = 28
-    frame_x = 12
-    frame_y = 26
-    frame_w = safe_w + pad_x * 2 + arrow_safe_zone
-    frame_h = safe_h + pad_y * 2
-
-    cream_bg = "#F8F6F0"
+    reference = legacy.tkfont.Font(root=canvas, family=d_fam, size=-100)
+    base_px = min(win_w * 100 / max(1, reference.measure(digit_sample(57))),
+                  max_inner_h * 100 / (3 * reference.metrics("linespace")))
+    preview_px = max(7, min(96, round(base_px * q / 23)))
+    cream_bg = {2: "#F7F8FC", 3: "#FFFFFF"}.get(window_type, "#F8F6F0")
     outer_gold = "#C8A86B"
-    inner_rim = "#FFFFFF"
     plate_bg = "#C24270"
     plate_fg = legacy.best_contrast_fg(plate_bg, "#FFFFFF", "#1A1A1A")
     text_fg = legacy.best_contrast_fg(cream_bg, "#333333", "#1A1A1A")
     arrow_fg = "#FF6B9E"
 
-    # Clean-room Pillow rounded capsule (zero AtlasAdv sprites; NO-02)
-    cap_img = legacy.get_dialogue_capsule_image(
-        frame_w, frame_h,
-        fill_hex=cream_bg, border_hex=outer_gold, inner_rim_hex=inner_rim,
-        radius=16, master=canvas,
-    )
+    cap_img = get_dialogue_frame_image(frame_w, frame_h, window_type, master=canvas)
     if cap_img is not None:
         self._dialogue_preview_images.append(cap_img)
         canvas.create_image(frame_x, frame_y, image=cap_img, anchor="nw", tags=("preview_frame", "preview_capsule"))
@@ -1264,7 +1300,10 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
     # Name plate ONLY when speaker is non-empty (narration has NO nameplate)
     sp_clean = (speaker or "").strip()
     if sp_clean:
-        plate_w = max(96, int(f.measure(sp_clean)) + 28)
+        box = self.current_doc.boxes[self.current_box_idx]
+        if getattr(box, "voice_cue", None):
+            sp_clean += "   ♪"
+        plate_w = min(frame_w - 32, max(round(frame_w / 3), int(f.measure(sp_clean)) + 28))
         plate_h = 24
         plate_x1 = frame_x + 16
         plate_y1 = frame_y - 14
@@ -1294,7 +1333,7 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
     if tri_img is not None:
         self._dialogue_preview_images.append(tri_img)
         canvas.create_image(
-            frame_x + frame_w - 18, frame_y + frame_h - 14,
+            frame_x + frame_w - pad_x // 2 - 4, frame_y + frame_h - pad_y - 4,
             image=tri_img, anchor="center", tags=("preview_frame", "preview_arrow"),
         )
     else:
@@ -1304,20 +1343,12 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
             tags=("preview_frame", "preview_arrow"),
         )
 
-    # Keep embedded Text strictly inside inner safe zone so it never overlaps ▼ or right/bottom gold border (U-19)
-    max_px = max(safe_w, max((ln["pixel_width"] for ln in metrics["lines"]), default=0))
-    line_cnt = max(3, metrics["line_count"])
-    max_inner_w = max(40, frame_w - pad_x - arrow_safe_zone - 6)
-    win_w = min(max_px + 24, max_inner_w)
-    max_inner_h = max(24, frame_h - pad_y * 2 - 2)
     txt_x = frame_x + pad_x
     txt_y = frame_y + pad_y
-
-    txt_w.config(state="normal")
+    txt_w._preview_px = preview_px
     txt_w.configure(
-        wrap="none",
-        height=min(line_cnt, max(3, max_inner_h // max(1, line_h))),
-        font=self._get_dialogue_font_tuple(d_sz),
+        state="normal", wrap="none", padx=0, pady=0, bd=0, highlightthickness=0,
+        spacing1=0, spacing2=0, spacing3=0, font=(d_fam, -preview_px),
         bg=cream_bg,
         fg=text_fg,
         selectbackground=t["highlight_bg"],
@@ -1325,16 +1356,45 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
     )
     txt_w.delete("1.0", legacy.tk.END)
     self._configure_editor_rich_tags(txt_w, d_fam, d_sz)
+    txt_w.tag_configure("compiled_player", font=(d_fam, -preview_px, "bold"))
+    txt_w.tag_configure("compiled_ruby", font=(d_fam, -max(6, round(preview_px * 0.50)), "bold"))
+
+    tokens = ()
+    if vars(self).get("_preview_mecab_enabled"):
+        from ui.live_preview import preview_tokens
+        tokens = preview_tokens(self, raw_text)
+    if tokens or ("[" in raw_text and "[rub:" in raw_text.lower()):
+        from ui.preview_ruby import parse_preview_ruby, render_preview_ruby
+
+        lines = parse_preview_ruby(raw_text, tokens)
+        # Canvas windows always sit above drawings. Keep the Text populated
+        # for inspection, but hide its window while the Canvas owns the ink.
+        canvas.itemconfigure(self._dialogue_preview_win, state="hidden")
+        try:
+            render_preview_ruby(
+                self, lines, family=d_fam, preview_px=preview_px, foreground=text_fg,
+                x=txt_x, y=txt_y, frame_y=frame_y, frame_h=frame_h,
+            )
+        finally:
+            txt_w.config(state="disabled")
+        canvas.configure(scrollregion=canvas.bbox("all"))
+        return
+
     self._insert_compiled_ngui_text(txt_w, "1.0", raw_text)
     txt_w.config(state="disabled")
 
+    # Preserve actual rich-run extents. A line outside the model can cross the rim.
+    txt_w.xview_moveto(0)
+    txt_w.yview_moveto(0)
+    last = int(txt_w.index("end-1c").split(".")[0])
+    widest = max((txt_w.count(f"{n}.0", f"{n}.end", "xpixels") or (0,))[0]
+                 for n in range(1, last + 1))
+    content_h = int(txt_w.tk.call(str(txt_w), "count", "-update", "-ypixels", "1.0", "end"))
     canvas.coords(self._dialogue_preview_win, txt_x, txt_y)
-    canvas.itemconfigure(self._dialogue_preview_win, width=win_w, height=max_inner_h)
+    canvas.itemconfigure(self._dialogue_preview_win, state="normal", width=min(8192, max(win_w, widest + 2)),
+                         height=min(8192, max(max_inner_h, content_h)))
     canvas.tag_raise(self._dialogue_preview_win)
-
-    total_w = frame_x + frame_w + 16
-    total_h = frame_y + frame_h + 16
-    canvas.configure(width=total_w, height=total_h, scrollregion=(0, 0, total_w, total_h))
+    canvas.configure(scrollregion=canvas.bbox("all"))
 
 
 def _get_or_create_compiled_style_tag(
@@ -1351,6 +1411,8 @@ def _get_or_create_compiled_style_tag(
     """Return a cached Tkinter tag name configured with the requested compiled NGUI style."""
     d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
     d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
+    preview_px = getattr(widget, "_preview_px", None)
+    d_sz = preview_px or d_sz
     eff_sz = max(7, d_sz - 2) if sub_mode != 0 else d_sz
     if font_scale != 1.0:
         eff_sz = max(7, int(round(eff_sz * font_scale)))
@@ -1361,7 +1423,7 @@ def _get_or_create_compiled_style_tag(
     if tag_name not in widget.tag_names():
         weight = "bold" if bold else "normal"
         slant = "italic" if italic else "roman"
-        font_tuple = (d_fam, eff_sz, weight, slant)
+        font_tuple = (d_fam, -eff_sz if preview_px else eff_sz, weight, slant)
         cfg: Dict[str, Any] = {
             "font": font_tuple,
             "underline": underline,
@@ -1472,7 +1534,7 @@ def _insert_compiled_ngui_text(
                     if val.endswith("%"):
                         font_scale = max(0.5, min(3.0, float(val[:-1]) / 100.0))
                     else:
-                        base_d_sz = int(self.prefs.get("dialogue_font_size", 12))
+                        base_d_sz = 23 if getattr(widget, "_preview_px", None) else int(self.prefs.get("dialogue_font_size", 12))
                         font_scale = max(0.5, min(3.0, float(val) / base_d_sz))
                 except Exception:
                     font_scale = 1.0
@@ -1512,7 +1574,7 @@ def _insert_compiled_ngui_text(
 
 def _highlight_ngui_tags(self) -> None:
     """Apply non-destructive syntax coloring to NGUI & Priconne ruby tags."""
-    if self.var_preview_compiled.get():
+    if not self.current_doc and self.var_preview_compiled.get():
         return
 
     self.txt_dialogue.tag_remove("ngui_tag", "1.0", legacy.tk.END)
@@ -1556,10 +1618,10 @@ def _sync_gd_scroll_bounds(self, _event: Optional[legacy.tk.Event] = None) -> No
     """Keep Game Display canvas width matched to viewport and clamp scrollregion."""
     canvas_w = max(240, self.gd_canvas.winfo_width())
     canvas_h = max(80, self.gd_canvas.winfo_height())
-    self.gd_canvas.itemconfigure(self._gd_canvas_win, width=canvas_w)
 
     req_h = self.gd_inner.winfo_reqheight()
     bound_h = max(req_h, canvas_h)
+    self.gd_canvas.itemconfigure(self._gd_canvas_win, width=canvas_w, height=bound_h)
     self.gd_canvas.configure(scrollregion=(0, 0, canvas_w, bound_h))
 
     if req_h <= canvas_h:
@@ -1608,6 +1670,8 @@ def _auto_resize_dialogue_box(self) -> None:
         if src_widget is not None and src_widget.winfo_exists():
             src_lines = src_widget.get("1.0", "end-1c").split("\n")
             target_lines = max(target_lines, min(32, len(src_lines) + 1))
+    if self.current_doc and self.var_preview_compiled.get():
+        target_lines = 5
     self.txt_dialogue.configure(height=target_lines)
     if dual is not None and hasattr(dual, "_sync_geometry_parity"):
         dual._sync_geometry_parity()
@@ -1642,7 +1706,7 @@ def _highlight_ngui_tags_for_widget(self, w: legacy.tk.Text) -> None:
     """Syntax-color NGUI tags and pixel-calibrated overflow within a specific Text widget."""
     if not w.winfo_exists():
         return
-    if self.var_preview_compiled.get():
+    if not self.current_doc and self.var_preview_compiled.get():
         self._apply_overflow_highlights(w)
         return
     w.tag_remove("ngui_tag", "1.0", legacy.tk.END)

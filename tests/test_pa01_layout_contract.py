@@ -218,7 +218,7 @@ class TestPA01StaticHeadlessContracts(unittest.TestCase):
         self.assertIn('Meta (Dialogue Box #0)', all_script)
         self.assertIn('({len(self._selected_boxes)} selected)', all_script)
         self.assertIn('Dialogue Box selection mode', all_script)
-        self.assertIn('Selected all {len(self._selected_boxes)} dialogue boxes', all_script)
+        self.assertIn('Selected all {len(self._selected_boxes)} boxes{suffix}', all_script)
         self.assertIn('Deselected all dialogue boxes (0 selected)', all_script)
         self.assertIn(
             'Translation Lock (Ctrl+L) — Protect active dialogue box from batch/paste/replace',

@@ -21,19 +21,26 @@ BACKEND_LABEL_TO_MODE: Dict[str, str] = {v: k for k, v in BACKEND_MODE_LABELS.it
 
 RENDER_STYLES: Tuple[str, ...] = ("ruby", "inline")
 RENDER_STYLE_LABELS: Dict[str, str] = {
-    "ruby": "Above-Kanji Ruby",
+    "ruby": "Above-Text Ruby",
     "inline": "Inline Parentheses",
 }
 RENDER_LABEL_TO_STYLE: Dict[str, str] = {v: k for k, v in RENDER_STYLE_LABELS.items()}
 
-READING_TARGETS: Tuple[str, ...] = ("hiragana", "katakana", "romaji", "wakati")
+READING_TARGETS: Tuple[str, ...] = ("none", "hiragana", "katakana", "romaji")
 READING_TARGET_LABELS: Dict[str, str] = {
     "hiragana": "Hiragana",
     "katakana": "Katakana",
     "romaji": "Romaji",
-    "wakati": "Wakati",
+    "none": "None",
 }
 READING_LABEL_TO_TARGET: Dict[str, str] = {v: k for k, v in READING_TARGET_LABELS.items()}
+
+RUBY_SCOPES: Tuple[str, ...] = ("kanji_only", "all_japanese")
+RUBY_SCOPE_LABELS = {
+    "kanji_only": "Kanji Only (Furigana)",
+    "all_japanese": "All Japanese Text (Kanji + Kana)",
+}
+RUBY_LABEL_TO_SCOPE = {v: k for k, v in RUBY_SCOPE_LABELS.items()}
 
 NON_SANDBOX_DISCLOSURE: str = (
     "Note: Windows Job Object supervision provides process lifecycle containment only "
@@ -69,6 +76,8 @@ class MecabConfig:
     trusted_identity: str = ""
     render_style: str = "ruby"
     reading_target: str = "hiragana"
+    wakati: bool = False
+    ruby_scope: str = "kanji_only"
 
     @property
     def current_identity(self) -> str:
@@ -88,6 +97,8 @@ class MecabConfig:
             self.is_exe_trusted,
             self.render_style,
             self.reading_target,
+            self.wakati,
+            self.ruby_scope,
         )
 
     @classmethod
@@ -119,6 +130,10 @@ class MecabConfig:
         render_style = raw_style if isinstance(raw_style, str) and raw_style in RENDER_STYLES else "ruby"
 
         raw_target = data.get("reading_target")
+        wakati = data.get("wakati") is True
+        if raw_target == "wakati":
+            raw_target, wakati = "none", True
+        scope = data.get("ruby_scope")
         reading_target = raw_target if isinstance(raw_target, str) and raw_target in READING_TARGETS else "hiragana"
 
         cur_ident = canonical_mecab_identity(exe_path, dic_dir)
@@ -132,6 +147,8 @@ class MecabConfig:
             trusted_identity=cur_ident if is_bound else "",
             render_style=render_style,
             reading_target=reading_target,
+            wakati=wakati,
+            ruby_scope=scope if scope in RUBY_SCOPES else "kanji_only",
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -145,7 +162,11 @@ class MecabConfig:
             "trusted": is_bound,
             "trusted_identity": cur_ident if is_bound else "",
             "render_style": self.render_style if self.render_style in RENDER_STYLES else "ruby",
-            "reading_target": self.reading_target if self.reading_target in READING_TARGETS else "hiragana",
+            "reading_target": "none" if self.reading_target == "wakati" else (
+                self.reading_target if self.reading_target in READING_TARGETS else "hiragana"
+            ),
+            "wakati": self.wakati is True or self.reading_target == "wakati",
+            "ruby_scope": self.ruby_scope if self.ruby_scope in RUBY_SCOPES else "kanji_only",
         }
 
 
@@ -158,6 +179,7 @@ class MecabToken:
     has_ruby: bool = False
     is_protected: bool = False
     is_newline: bool = False
+    word_break_after: bool = False
 
 
 @dataclass(frozen=True)

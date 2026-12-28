@@ -164,7 +164,7 @@ def get_icon(
         try:
             target_tk = root.tk if root else getattr(getattr(tk, "_default_root", None), "tk", None)
             if target_tk:
-                target_tk.call("image", "type", img._name)
+                target_tk.call("image", "type", str(img))
                 return img
             else:
                 _ICON_CACHE.pop(cache_key, None)
@@ -214,6 +214,17 @@ def get_pa01_icon(
     """Retrieve a theme-aware PA-01 vector icon from pa01/{light|dark}/<name>."""
     variant = "light" if is_light else "dark"
     return get_icon(f"pa01/{variant}/{name}", size=size, master=master, dpi_aware=dpi_aware)
+
+
+def muted_chevron(master: tk.Widget, icon, foreground: str, background: str):
+    """Composite the vector alpha onto the current panel before Tk stipples it."""
+    from PIL import Image, ImageTk
+
+    mask = ImageTk.getimage(icon).getchannel("A")
+    face = Image.new("RGB", mask.size, background)
+    face.paste(foreground, (0, 0, *mask.size), mask)
+    return ImageTk.PhotoImage(face, master=master)
+
 
 
 def prune_icon_cache(root_widget: Optional[tk.Widget] = None) -> int:

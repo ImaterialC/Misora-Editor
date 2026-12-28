@@ -264,6 +264,7 @@ class RubyCanvasView(tk.Frame):
             pad_y=6,
             ruby_gap=1,
             line_gap=4,
+            word_gap_px=max(2, round(self._measure_base(" "))),
         )
         layout = compute_ruby_layout(
             self._tokens,
@@ -470,7 +471,8 @@ class RubyCanvasView(tk.Frame):
         if self._destroyed or self._context_menu is None:
             return "break"
         self._last_click_token = self._canvas_hit(event)
-        self._context_menu.tk_popup(event.x_root, event.y_root)
+        from ui.dark_menubar import popup
+        popup(self._context_menu, event.x_root, event.y_root)
         return "break"
 
     def destroy(self) -> None:

@@ -154,7 +154,11 @@ class SubtitleWorkspaceController:
         self.panes.configure(bg=t["border"])
         for w in (self.text, self.original):
             w.configure(font=font, fg=fg, bg=bg if w is self.text else t["bg_panel"], insertbackground=fg)
-        self.text.tag_configure("search_hit", background="#ffe39a", foreground="#2e2100")
+        from ui.theme_utils import get_search_hit_palette
+        hit = get_search_hit_palette(t)
+        self.text.tag_configure("search_hit", background=hit["bg"], foreground=hit["fg"], underline=True)
+        self.text.tag_raise("search_hit")
+        self.text.tag_raise("sel")
         style = ttk.Style(self.frame)
         style.configure("Movie.Treeview", background=bg, fieldbackground=bg, foreground=fg,
                         rowheight=max(24, int(self.app.dialogue_font_size * 2.5)))

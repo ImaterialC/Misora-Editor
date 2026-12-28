@@ -6,6 +6,7 @@ misora.core.mtl_plugins - Static built-in offline MTL plugin registry and live S
 Supports only static built-in offline engines behind core/mtl_engine.py (DEC-25):
 - "Local / Sugoi"
 - "Custom Offline HTTP"
+- "Custom Offline CLI"
 - "ATLAS V14 (32-bit Bridge)"
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ OFFLINE_ENGINES: Tuple[str, ...] = (
     "Local / Sugoi",
     "Custom Offline HTTP",
     "ATLAS V14 (32-bit Bridge)",
+    "Custom Offline CLI",
 )
 
 _BEARER_RE = re.compile(r"(Bearer\s+)([^\s,;\"']+)", re.IGNORECASE)
@@ -60,6 +62,20 @@ def canonical_atlas_identity(python32_path: str, dll_dir: str) -> str:
     return f"{norm_py}|{norm_dll}"
 
 
+def canonical_cli_identity(exe, args, protocol):
+    from core.mtl_plugins.custom_cli_plugin import canonical_cli_identity as identity
+    return identity(exe, args, protocol)
+
+
+def _trusted_cli(cfg):
+    from core.mtl_plugins.custom_cli_plugin import config_identity
+    identity = config_identity(cfg)
+    if (getattr(cfg, "custom_cli_trusted", False) is True
+            and getattr(cfg, "custom_cli_trusted_identity", "") == identity):
+        return identity
+    return ""
+
+
 class OfflinePluginRuntime:
     """App-owned runtime holding authoritative live S1 consent/identity state and the ATLAS supervisor."""
 
@@ -69,6 +85,7 @@ class OfflinePluginRuntime:
         self._sugoi_trusted_url: str = ""
         self._custom_http_trusted: bool = False
         self._custom_http_trusted_url: str = ""
+        self._cli_identity = ""
         self._atlas_trusted: bool = False
         self._atlas_trusted_identity: str = ""
         if atlas_supervisor is None:
@@ -108,6 +125,7 @@ class OfflinePluginRuntime:
             self._sugoi_trusted_url = local_trusted_url if local_trusted else ""
             self._custom_http_trusted = custom_trusted
             self._custom_http_trusted_url = custom_trusted_url if custom_trusted else ""
+            self._cli_identity = _trusted_cli(cfg)
             self._atlas_trusted = atlas_trusted
             self._atlas_trusted_identity = atlas_trusted_ident if atlas_trusted else ""
 
@@ -117,6 +135,11 @@ class OfflinePluginRuntime:
     def require_consent(self, engine_id: str, cfg: Any) -> None:
         """Verify live S1 consent and bound provider identity immediately before I/O (fail closed)."""
         with self._lock:
+            if engine_id == "Custom Offline CLI":
+                if not self._cli_identity or _trusted_cli(cfg) != self._cli_identity:
+                    raise ValueError("Custom Offline CLI requires saved consent for this executable, arguments and protocol.")
+                return
+
             if engine_id == "Local / Sugoi":
                 cur_url = (getattr(cfg, "local_mtl_url", "") or "").strip()
                 cfg_trusted = bool(getattr(cfg, "local_mtl_trusted", False))
@@ -180,6 +203,7 @@ class OfflinePluginRuntime:
             self._sugoi_trusted_url = ""
             self._custom_http_trusted = False
             self._custom_http_trusted_url = ""
+            self._cli_identity = ""
             self._atlas_trusted = False
             self._atlas_trusted_identity = ""
         if self.atlas_supervisor is not None:
@@ -198,6 +222,10 @@ def get_offline_plugin(engine_id: str) -> Optional[Callable[..., str]]:
         return translate
     if engine_id == "ATLAS V14 (32-bit Bridge)":
         from core.mtl_plugins.atlas_plugin import translate
+
+        return translate
+    if engine_id == "Custom Offline CLI":
+        from core.mtl_plugins.custom_cli_plugin import translate
 
         return translate
     return None

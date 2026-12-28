@@ -119,6 +119,18 @@ def report_callback_exception(self, exc, val, tb) -> None:  # type: ignore[overr
         pass
 
 
+def _confirm_workspace_close(self) -> bool:
+    path = vars(self).get("_current_project_path")
+    if not path or getattr(self, "_test_bypass_dialogs", False) is True:
+        return True
+    if not self._workspace_dirty:
+        return True
+    answer = legacy.messagebox.askyesnocancel(
+        "Save Project", f"Save Project changes to {path.name}?", parent=self
+    )
+    return answer is False or (answer is True and self.save_project(path))
+
+
 def _on_app_exit(self) -> None:
     """Save configuration cleanly on window close and exit (S3).
 
@@ -156,6 +168,9 @@ def _on_app_exit(self) -> None:
             if ans:
                 if not self._save_document_entry(p):
                     return
+
+        if not _confirm_workspace_close(self):
+            return
 
         # Sweep pending after jobs first (BUG-32)
         try:
@@ -325,6 +340,7 @@ def _cancel_pending_jobs(self) -> None:
         "_search_poll_job",
         "_mtl_poll_job",
         "_mtl_drawer_poll_id",
+        "_mtl_auto_after_id",
         "_mecab_poll_job",
         "_xuat_index_poll_id",
         "_xuat_view_poll",
@@ -478,6 +494,10 @@ def destroy(self, app_class: type) -> None:
                 with legacy.suppress(Exception):
                     legacy.dispose_unity_env(self.current_unity_env)
                 self.current_unity_env = None
+            timer = vars(self).pop("_live_preview_timer", None)
+            if timer:
+                with legacy.suppress(legacy.tk.TclError):
+                    self.after_cancel(timer)
             with legacy.suppress(Exception):
                 legacy.prune_icon_cache(self)
             with legacy.suppress(Exception):
@@ -645,6 +665,7 @@ def _load_user_prefs(self) -> Dict[str, Any]:
                     if isinstance(val, int) and not isinstance(val, bool) and lo <= val <= hi:
                         prefs[k] = val
                 self.adv_command_editing = raw.get("adv_command_editing") is True
+                self.adv_default_edit_scope = "shared" if raw.get("adv_default_edit_scope") == "shared" else "local"
                 saved_theme = raw.get("theme")
                 if isinstance(saved_theme, dict):
                     for tk_key in merged_theme:
@@ -875,6 +896,8 @@ def _on_mecab_config_committed(self) -> None:
     rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
     if rt is not None:
         rt.sync_from_config(self.mecab_config)
+    from ui.live_preview import refresh_mecab
+    refresh_mecab(self)
     refresh_raw = getattr(self, "_refresh_raw_text_panel", None)
     if callable(refresh_raw):
         try:
@@ -930,6 +953,7 @@ def _save_user_prefs(
         payload = {
             "config_version": 4,
             "adv_command_editing": permission,
+            "adv_default_edit_scope": getattr(self, "adv_default_edit_scope", "local"),
             "setup_wizard_completed": bool(getattr(self, "_setup_wizard_completed", False)),
             "dialogue_font_family": str(self.prefs["dialogue_font_family"]),
             "dialogue_font_size": int(self.prefs["dialogue_font_size"]),
@@ -1152,6 +1176,9 @@ def _apply_setup_wizard_result(
         self.xuat_search_roots = []
         if getattr(self, "_ui_ready", False) and hasattr(self, "_refresh_xuat_index_async"):
             self._refresh_xuat_index_async(show_progress=False)
+
+    if vars(self).get("_folder_path_scope") == "project":
+        self._sync_scope_widgets()
 
     gloss_dir = str(res.glossary_dir or "").strip()
     gloss_cand = legacy.GlossaryConfig(
@@ -1588,6 +1615,7 @@ def _prune_document_caches(
 def _reset_editor_to_empty_state(self) -> None:
     """Reset active editor state cleanly when no open tab can be activated (MAP-014/039)."""
     self._current_project_path = None
+    self._workspace_baseline = None
     self._active_doc_lifetime_id = ""
     self._clear_widget_owners()
     self._qe_session = None
@@ -1634,7 +1662,17 @@ def _reset_editor_to_empty_state(self) -> None:
             pass
 
 
-def close_file(self, file_path: legacy.Path) -> bool:
+def _confirm_document_close(self, key, is_active):
+    info = self.open_documents.get(key)
+    if not ((is_active and self.is_dirty) or (info and info.get("dirty"))):
+        return True
+    answer = legacy.messagebox.askyesnocancel(
+        "Unsaved Changes", f"'{key.name}' has unsaved changes.\nSave before closing?", parent=self
+    )
+    return answer is False or (answer is True and self._save_document_entry(key))
+
+
+def close_file(self, file_path: legacy.Path, *, prepared=False) -> bool:
     """Close an opened file from in-memory cache, prompting if dirty (S3).
 
     Returns True if the file was closed, False if close was cancelled or aborted.
@@ -1646,23 +1684,13 @@ def close_file(self, file_path: legacy.Path) -> bool:
         self.current_file_path
         and self._norm_meta_path_key(file_path) == self._norm_meta_path_key(self.current_file_path)
     )
-    if is_active:
-        if not self._flush_active_widget():
+    if not prepared:
+        if is_active and not self._flush_active_widget():
             return False
-
-    info = self.open_documents.get(doc_key)
-    is_dirty = (is_active and self.is_dirty) or bool(info and info.get("dirty", False))
-
-    if is_dirty:
-        ans = legacy.messagebox.askyesnocancel(
-            "Unsaved Changes",
-            f"'{file_path.name}' has unsaved changes.\nSave before closing?",
-            parent=self,
-        )
-        if ans is None:
+        if not _confirm_document_close(self, doc_key, is_active):
             return False
-        if ans:
-            if not self._save_document_entry(doc_key):
+        if doc_key in self.open_documents and len(self.open_documents) == 1:
+            if not _confirm_workspace_close(self):
                 return False
 
     if is_active:
@@ -1731,6 +1759,8 @@ def close_others(self, keep_path: legacy.Path) -> None:
     """Close all opened files except keep_path."""
     keep_path = legacy.Path(keep_path).resolve()
     to_close = [p for p in list(self.open_documents.keys()) if p != keep_path]
+    if to_close and len(to_close) == len(self.open_documents):
+        return close_all_files(self)
     for p in to_close:
         if not self.close_file(p):
             break
@@ -1743,6 +1773,8 @@ def close_all_unmodified(self) -> None:
         is_dirty = (p == self.current_file_path and self.is_dirty) or info.get("dirty", False)
         if not is_dirty:
             to_close.append(p)
+    if to_close and len(to_close) == len(self.open_documents):
+        return close_all_files(self)
     for p in to_close:
         if not self.close_file(p):
             break
@@ -1750,9 +1782,17 @@ def close_all_unmodified(self) -> None:
 
 def close_all_files(self) -> None:
     """Close all opened files, prompting on any unsaved changes."""
-    for p in list(self.open_documents.keys()):
-        if not self.close_file(p):
-            break
+    paths = list(self.open_documents)
+    if not paths or not self._flush_active_widget():
+        return
+    for path in paths:
+        if not _confirm_document_close(self, path, path == self.current_file_path):
+            return
+    if not _confirm_workspace_close(self):
+        return
+    # Keep the active editor until last. Cancel above leaves every tab intact.
+    for path in sorted(paths, key=lambda p: p == self.current_file_path):
+        close_file(self, path, prepared=True)
 
 
 def _close_all_documents_without_prompt(self) -> None:
@@ -1788,6 +1828,7 @@ def _close_all_documents_without_prompt(self) -> None:
     if self.current_unity_env is not None and not vars(self).get("subtitle_session"):
         legacy.dispose_unity_env(self.current_unity_env)
     self._current_project_path = None
+    self._workspace_baseline = None
     self._active_doc_lifetime_id = ""
     self._clear_widget_owners()
     self._qe_session = None

@@ -21,6 +21,7 @@ import re
 import stat
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from enum import Enum
 import unicodedata
 from dataclasses import dataclass, field
@@ -651,52 +652,220 @@ def _format_decode_error(raw: bytes, exc: UnicodeDecodeError) -> str:
     return f"line {line_no}, byte {abs_offset}: {encoding} decode error ({reason})"
 
 
+PARALLEL_XUAT_THRESHOLD = 4
+MAX_XUAT_WORKERS = 8
+
+
+def _xuat_worker_count(file_count: int) -> int:
+    """Return bounded worker count for parallel XUAT file scanning."""
+    return min(MAX_XUAT_WORKERS, max(2, os.cpu_count() or 2), max(1, file_count))
+
+
+@dataclass(frozen=True)
+class _FileScanOutcome:
+    """Immutable per-file scan outcome keyed by original discovery order."""
+    order_idx: int
+    path: Path
+    status: str  # "ok", "decode_skip", "unsafe", "error", "cancelled"
+    rows: Optional[Tuple[XuatEntry, ...]] = None
+    stamp: Optional[Tuple[int, ...]] = None
+    digest: Optional[str] = None
+    recent_raw: Optional[bytes] = None
+    error_reason: str = ""
+
+
+def _scan_single_file(
+    order_idx: int,
+    path: Path,
+    rel: str,
+    category: str,
+    roots: Tuple[Path, ...],
+    prev_digest: Optional[str],
+    prev_rows: Optional[Tuple[XuatEntry, ...]],
+    prev_recent: Optional[bytes],
+    prev_stamp: Optional[Tuple[int, ...]],
+    cancel_event: Optional[threading.Event],
+) -> _FileScanOutcome:
+    """Read, hash, decode, and parse a single discovered XUAT file without mutating shared index state."""
+    if cancel_event and cancel_event.is_set():
+        return _FileScanOutcome(order_idx=order_idx, path=path, status="cancelled")
+    try:
+        digest = prev_digest
+        rows = prev_rows
+        # Two writes can share one filesystem clock tick. Compare bytes
+        # for recent files through the next scan, without rehashing identical data.
+        cached_stamp = prev_stamp if prev_recent is None else None
+        stamp, raw = _read_source(path, category, roots, cached_stamp)
+        if cancel_event and cancel_event.is_set():
+            return _FileScanOutcome(order_idx=order_idx, path=path, status="cancelled")
+        recent_raw = (
+            raw if (raw is not None and stamp[-1] >= time.time_ns() - 2_000_000_000) else None
+        )
+        if raw is not None and (raw != prev_recent or stamp != prev_stamp):
+            digest = hashlib.sha256(raw).hexdigest()
+            if rows is None or digest != prev_digest:
+                if cancel_event and cancel_event.is_set():
+                    return _FileScanOutcome(order_idx=order_idx, path=path, status="cancelled")
+                try:
+                    decoded = detect_encoding_and_decode(raw)
+                except UnicodeDecodeError as dec_exc:
+                    return _FileScanOutcome(
+                        order_idx=order_idx,
+                        path=path,
+                        status="decode_skip",
+                        error_reason=_format_decode_error(raw, dec_exc),
+                    )
+                if cancel_event and cancel_event.is_set():
+                    return _FileScanOutcome(order_idx=order_idx, path=path, status="cancelled")
+                try:
+                    rows = tuple(_parse_rows(path, rel, decoded.text, category))
+                except _UnsafePath:
+                    return _FileScanOutcome(order_idx=order_idx, path=path, status="unsafe")
+        return _FileScanOutcome(
+            order_idx=order_idx,
+            path=path,
+            status="ok",
+            rows=rows,
+            stamp=stamp,
+            digest=digest,
+            recent_raw=recent_raw,
+        )
+    except Exception as exc:
+        return _FileScanOutcome(
+            order_idx=order_idx,
+            path=path,
+            status="error",
+            error_reason=str(exc),
+        )
+
+
+def _merge_scan_outcome(idx: XuatIndex, outcome: _FileScanOutcome) -> bool:
+    """Merge one per-file outcome into idx in deterministic discovery order. Returns False if cancelled."""
+    if outcome.status == "cancelled":
+        return False
+    if outcome.status == "ok":
+        if outcome.recent_raw is not None:
+            idx.recent_bytes[outcome.path] = outcome.recent_raw
+        idx.file_rows[outcome.path] = outcome.rows
+        idx.files_indexed.append(outcome.path)
+        idx.file_stats[outcome.path] = outcome.stamp
+        idx.file_fingerprints[outcome.path] = outcome.digest
+    elif outcome.status == "decode_skip":
+        _record_skip(idx, outcome.path, outcome.error_reason, blocking=False)
+        if idx.health in (ScanHealth.OK, ScanHealth.EXCLUDED, ScanHealth.MISSING):
+            idx.health = ScanHealth.PARTIAL
+    elif outcome.status == "unsafe":
+        idx.excluded_paths.append(outcome.path)
+        if idx.health == ScanHealth.OK:
+            idx.health = ScanHealth.EXCLUDED
+    else:
+        idx.health = ScanHealth.ERROR
+        _record_skip(idx, outcome.path, outcome.error_reason, blocking=True)
+    return True
+
+
 def _scan(roots, category, previous, cancel_event, progress_cb=None):
     """Open even reused files to catch sharing violations. Only hash changed stamps."""
     idx = XuatIndex(list(dict.fromkeys(_strip_long_path_prefix(p).absolute() for p in roots)))
     if previous is None or previous.roots != idx.roots:
         previous = XuatIndex()
-    for path, rel in _files(idx, category, cancel_event):
-        idx.files_scanned += 1
-        if progress_cb:
-            try:
-                progress_cb(idx.files_scanned, path.name)
-            except Exception:
-                pass
+
+    discovered = list(_files(idx, category, cancel_event))
+    if cancel_event and cancel_event.is_set():
+        idx.health = ScanHealth.CANCELLED
+        return idx
+
+    roots_tuple = tuple(idx.roots)
+    if len(discovered) < PARALLEL_XUAT_THRESHOLD:
+        for order_idx, (path, rel) in enumerate(discovered):
+            if cancel_event and cancel_event.is_set():
+                idx.health = ScanHealth.CANCELLED
+                return idx
+            idx.files_scanned += 1
+            if progress_cb:
+                try:
+                    progress_cb(idx.files_scanned, path.name)
+                except Exception:
+                    pass
+            outcome = _scan_single_file(
+                order_idx,
+                path,
+                rel,
+                category,
+                roots_tuple,
+                previous.file_fingerprints.get(path),
+                previous.file_rows.get(path),
+                previous.recent_bytes.get(path),
+                previous.file_stats.get(path),
+                cancel_event,
+            )
+            if not _merge_scan_outcome(idx, outcome):
+                idx.health = ScanHealth.CANCELLED
+                return idx
+    else:
+        outcomes: List[Optional[_FileScanOutcome]] = [None] * len(discovered)
+        cancelled = False
+        pool = ThreadPoolExecutor(
+            max_workers=_xuat_worker_count(len(discovered)),
+            thread_name_prefix="misora-xuat",
+        )
         try:
-            digest = previous.file_fingerprints.get(path)
-            rows = previous.file_rows.get(path)
-            # Two writes can share one filesystem clock tick. Compare bytes
-            # for recent files through the next scan, without rehashing identical data.
-            recent = previous.recent_bytes.get(path)
-            cached_stamp = previous.file_stats.get(path) if recent is None else None
-            stamp, raw = _read_source(path, category, idx.roots, cached_stamp)
-            if raw is not None and stamp[-1] >= time.time_ns() - 2_000_000_000:
-                idx.recent_bytes[path] = raw
-            if raw is not None and (raw != recent or stamp != previous.file_stats.get(path)):
-                digest = hashlib.sha256(raw).hexdigest()
-                if rows is None or digest != previous.file_fingerprints.get(path):
-                    try:
-                        decoded = detect_encoding_and_decode(raw)
-                    except UnicodeDecodeError as dec_exc:
-                        _record_skip(idx, path, _format_decode_error(raw, dec_exc), blocking=False)
-                        if idx.health in (ScanHealth.OK, ScanHealth.EXCLUDED, ScanHealth.MISSING):
-                            idx.health = ScanHealth.PARTIAL
-                        continue
-                    try:
-                        rows = tuple(_parse_rows(path, rel, decoded.text, category))
-                    except _UnsafePath:
-                        idx.excluded_paths.append(path)
-                        if idx.health == ScanHealth.OK:
-                            idx.health = ScanHealth.EXCLUDED
-                        continue
-            idx.file_rows[path] = rows
-            idx.files_indexed.append(path)
-            idx.file_stats[path] = stamp
-            idx.file_fingerprints[path] = digest
-        except Exception as exc:
-            idx.health = ScanHealth.ERROR
-            _record_skip(idx, path, str(exc), blocking=True)
+            future_to_meta: Dict[Any, Tuple[int, Path]] = {}
+            for order_idx, (path, rel) in enumerate(discovered):
+                if cancel_event and cancel_event.is_set():
+                    cancelled = True
+                    break
+                fut = pool.submit(
+                    _scan_single_file,
+                    order_idx,
+                    path,
+                    rel,
+                    category,
+                    roots_tuple,
+                    previous.file_fingerprints.get(path),
+                    previous.file_rows.get(path),
+                    previous.recent_bytes.get(path),
+                    previous.file_stats.get(path),
+                    cancel_event,
+                )
+                future_to_meta[fut] = (order_idx, path)
+            if not cancelled:
+                for fut in as_completed(future_to_meta):
+                    order_idx, path = future_to_meta[fut]
+                    if cancel_event and cancel_event.is_set():
+                        cancelled = True
+                        break
+                    outcome = fut.result()
+                    outcomes[order_idx] = outcome
+                    if outcome.status == "cancelled":
+                        cancelled = True
+                        break
+                    idx.files_scanned += 1
+                    if progress_cb:
+                        try:
+                            progress_cb(idx.files_scanned, path.name)
+                        except Exception:
+                            pass
+                    if cancel_event and cancel_event.is_set():
+                        cancelled = True
+                        break
+        except Exception:
+            cancelled = True
+            raise
+        finally:
+            if cancelled:
+                pool.shutdown(wait=False, cancel_futures=True)
+            else:
+                pool.shutdown(wait=True)
+
+        if cancelled or (cancel_event and cancel_event.is_set()):
+            idx.health = ScanHealth.CANCELLED
+            return idx
+
+        for outcome in outcomes:
+            if outcome is None or not _merge_scan_outcome(idx, outcome):
+                idx.health = ScanHealth.CANCELLED
+                return idx
 
     if cancel_event and cancel_event.is_set():
         idx.health = ScanHealth.CANCELLED

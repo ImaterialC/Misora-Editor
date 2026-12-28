@@ -2,9 +2,28 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from ui.legacy_seam import legacy_host as legacy
+
+
+def _saved_text(content, newline):
+    """Mirror encode_with_metadata's newline conversion for stale-disk checks."""
+    return re.sub(r"\r\n|\r|\n", newline, content) if newline else content
+
+
+def _invalidate_search_cache_path(self, path: Optional[Union[str, legacy.Path]]) -> None:
+    """Evict a modified file path from ProjectSearchEngine's session LRU cache if present."""
+    if not path:
+        return
+    engine = getattr(self, "search_engine", None)
+    inv = getattr(engine, "invalidate_path", None)
+    if callable(inv):
+        try:
+            inv(path)
+        except Exception:
+            pass
 
 
 def _get_backup_dir(self) -> legacy.Path:
@@ -382,13 +401,12 @@ def _sync_active_doc_from_widgets(self) -> None:
         return
     if not 0 <= self.current_box_idx < len(self.current_doc.boxes):
         return
-    if not self.var_preview_compiled.get():
-        if self.var_continuous_view.get():
-            self._sync_continuous_box_from_widget()
-        elif (vars(self).get("_widget_owners") and self._widget_owner_matches("dialogue")
-              and self.txt_dialogue.get("1.0", "end-1c") != self.current_doc.boxes[self.current_box_idx].clean_text):
-            if not self._on_dialogue_edited():
-                raise ValueError("Could not commit the active dialogue before saving.")
+    if self.var_continuous_view.get():
+        self._sync_continuous_box_from_widget()
+    elif (vars(self).get("_widget_owners") and self._widget_owner_matches("dialogue")
+          and self.txt_dialogue.get("1.0", "end-1c") != self.current_doc.boxes[self.current_box_idx].clean_text):
+        if not self._on_dialogue_edited():
+            raise ValueError("Could not commit the active dialogue before saving.")
 
     # Use the speaker transaction so a merge retains its full records undo.
     if (getattr(self.current_doc, "supports_speaker_edit", True)
@@ -561,6 +579,7 @@ def _persist_document_core(
             legacy.shutil.copy2(target, bak_path)
 
         saved_fp = None
+        tier2_notice = ""
         if bundle:
             def write_bundle(expected):
                 # An overwrite prompt can re-enter Tk. Re-read the live objects for the retry.
@@ -573,6 +592,15 @@ def _persist_document_core(
                     expected_source_sha256=expected,
                 )
 
+            tracked = entry.get("tier2") if isinstance(entry, dict) else None
+            pending = None
+            if tracked:
+                try:
+                    from ui.kernels import tier2_kernel
+                    from core.tier2_backup import write_tier2_sidecar_atomic
+                    pending = tier2_kernel.capture(self, entry, cur_p, doc, expected_sha)
+                except Exception as exc:
+                    tier2_notice = str(exc) or type(exc).__name__
             try:
                 written_size = write_bundle(expected_sha)
             except legacy.ExternalBundleModifiedError:
@@ -582,8 +610,25 @@ def _persist_document_core(
                     return refuse_save()
                 if not self._guard_save_story_xu003(self.current_doc if from_widgets else doc, cur_p):
                     return refuse_save()
+                pending = None
+                if tracked:
+                    tier2_notice = "External overwrite invalidated the backup association."
                 written_size = write_bundle(None)
             saved_fp = self._refresh_entry_source_fingerprint(entry, cur_p)
+            _invalidate_search_cache_path(self, self.current_file_path if from_widgets else cur_p)
+            if pending:
+                try:
+                    dropped = tier2_kernel.finish(
+                        self, entry, doc, pending, saved_fp, write_tier2_sidecar_atomic)
+                    if dropped:
+                        tier2_notice = f"Skipped {dropped} ambiguous or incompatible groups."
+                except Exception as exc:
+                    tier2_notice = str(exc) or type(exc).__name__
+            if tier2_notice and entry.get("tier2") is tracked:
+                entry.pop("tier2", None)
+                entry["tier2_error"] = tier2_notice
+                if entry.get("doc") is doc and hasattr(doc, "_tier2_tracking"):
+                    doc._tier2_tracking = False
         else:
             metadata = self.open_documents.get(doc_key, {}) if from_widgets else entry
             encoding = metadata.get("encoding", "utf-8")
@@ -594,6 +639,8 @@ def _persist_document_core(
                 self.current_file_path if from_widgets else cur_p, content,
                 encoding=encoding, has_bom=has_bom, newline=newline,
             )
+            _invalidate_search_cache_path(self, self.current_file_path if from_widgets else cur_p)
+            metadata["saved_text"] = _saved_text(content, newline)
 
         if not plain:
             _save_box_registry(
@@ -642,6 +689,14 @@ def _persist_document_core(
             else:
                 self.logger.info("File I/O", f"Saved inactive v2 script '{cur_p}'")
             _sync_entry_xuat(self, cur_p, entry, backup_dir, pending_uids)
+        if tier2_notice:
+            notice = f"Saved {cur_p.name}. Tier-2 backup warning — {tier2_notice}"
+            try:
+                self.logger.warning("Tier-2", notice)
+                self.show_toast(notice)
+            except Exception:
+                # A notification failure cannot invalidate a verified primary save.
+                pass
         return True
     except Exception as exc:
         refuse_save()
@@ -844,7 +899,7 @@ def _has_pending_reload_edits(self) -> bool:
     if (not state.get("_qe_stale") and self._widget_owner_matches("quick_edit")
             and self.txt_quick_edit.get("1.0", "end-1c") != box.clean_text):
         return True
-    return (self._widget_owner_matches("dialogue") and not self.var_preview_compiled.get()
+    return (self._widget_owner_matches("dialogue")
             and not self.var_continuous_view.get()
             and self.txt_dialogue.get("1.0", "end-1c") != box.clean_text)
 
@@ -949,6 +1004,8 @@ def _sync_open_bundle_after_disk_restore(
         self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
         entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
         entry["source_fingerprint"] = new_fp
+        from ui.kernels import tier2_kernel
+        tier2_kernel.attach(self, open_k, entry)
         entry["boxes_count"] = len(b_doc.boxes)
         entry["locked_box_uids"] = set(new_locked_uids)
         entry["original_jp_by_uid"] = dict(new_jp_by_uid)
@@ -995,6 +1052,7 @@ def _sync_open_text_after_disk_restore(
     """Reload open v2 or plain-text entry after disk restore; never fall back v2 to plain_text (MAP-012)."""
     entry = self.open_documents[open_k]
     is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
+    entry["saved_text"] = _saved_text(text_to_set, entry.get("newline"))
     if text_to_set.startswith("#!priconne-story") and entry.get("doc") is not None:
         try:
             v2_doc = legacy.StoryDocument.from_v2_text(text_to_set)
@@ -1104,18 +1162,8 @@ def on_save_project(self, save_as: bool = False) -> bool:
     return False
 
 
-def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
-    """Save .misora v1 workspace session (strictly refs + state + stable locks ONLY)."""
-    if not self._flush_active_widget():
-        return False
-    self._save_active_document_state()
-    self._exit_raw_edit_mode(refresh=False)
-    if hasattr(self, "_cancel_mtl_box_requests"):
-        self._cancel_mtl_box_requests()
-    if hasattr(self, "_cancel_mtl_all_batch"):
-        self._cancel_mtl_all_batch()
-
-    ws_path = legacy.Path(workspace_path).resolve()
+def workspace_session(self, ws_path):
+    """Project identity is the persisted session, independent of unsaved story text."""
     ws_dir = ws_path.parent
 
     file_entries: List[legacy.WorkspaceFileEntry] = []
@@ -1125,6 +1173,9 @@ def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         doc = entry.get("doc") if isinstance(entry, dict) else None
         locked_uids = set(entry.get("locked_box_uids", set())) if isinstance(entry, dict) else set()
         orig_jp_by_uid = dict(entry.get("original_jp_by_uid", {})) if isinstance(entry, dict) else {}
+        if raw_p == self.current_file_path:
+            locked_uids = set(getattr(self, "_locked_box_uids", locked_uids))
+            orig_jp_by_uid = getattr(self, "_original_jp_by_uid", orig_jp_by_uid)
         sub = entry.get("subtitle")
         if sub:
             stable_pairs = [legacy.compute_stable_lock_key(r.orig_index, r.text)
@@ -1141,9 +1192,9 @@ def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         active_file_str = rel_active if rel_active else str(cur_p)
 
     view_mode = "continuous" if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get() else "dialogue"
-    search_scope = self.scope_var.get() if hasattr(self, "scope_var") else "project"
+    search_scope = self.scope_var.get() if hasattr(self, "scope_var") else "current"
 
-    session = legacy.WorkspaceSession(
+    return legacy.WorkspaceSession(
         files=file_entries,
         active_file=active_file_str,
         active_box_idx=(self.subtitle_session.index if vars(self).get("subtitle_session")
@@ -1152,7 +1203,22 @@ def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         view_mode=view_mode,
         search_scope=search_scope,
     )
+
+
+def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
+    """Save .misora v1 workspace session (strictly refs + state + stable locks ONLY)."""
+    if not self._flush_active_widget():
+        return False
+    self._save_active_document_state()
+    self._exit_raw_edit_mode(refresh=False)
+    if hasattr(self, "_cancel_mtl_box_requests"):
+        self._cancel_mtl_box_requests()
+    if hasattr(self, "_cancel_mtl_all_batch"):
+        self._cancel_mtl_all_batch()
+
+    ws_path = legacy.Path(workspace_path).resolve()
     try:
+        session = workspace_session(self, ws_path)
         legacy.save_workspace(ws_path, session)
     except Exception as exc:
         self.logger.exception(f"Failed to save project '{ws_path.name}':", exc)
@@ -1160,10 +1226,11 @@ def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         return False
 
     self._current_project_path = ws_path
+    self._workspace_baseline = session.to_dict()
     self.last_project_dir = ws_path.parent
     self.lbl_status.config(
         text=(
-            f"Saved project '{ws_path.name}' ({len(file_entries)} file(s)) — "
+            f"Saved project '{ws_path.name}' ({len(session.files)} file(s)) — "
             "story edits are not yet written to bundle/XUAT (Ctrl+Shift+S to inject)."
         )
     )
@@ -1208,6 +1275,7 @@ def on_export_script(self, file_path: Optional[Union[str, legacy.Path]] = None) 
             return None
         target_path.parent.mkdir(parents=True, exist_ok=True)
         legacy.write_atomic_encoded(target_path, csif_text, encoding="utf-8", newline="\n")
+        _invalidate_search_cache_path(self, target_path)
     except Exception as exc:
         self.logger.exception("Failed to export script:", exc)
         legacy.messagebox.showerror("Export Failed", f"Could not write export file:\n{exc}", parent=self)

@@ -245,7 +245,8 @@ class TestPA02BHeadlessContract(unittest.TestCase):
         self.assertNotIn('"\n\n".join', dual)
         self.assertNotIn('"\n\n".join', dock)
         self.assertNotIn("ttk.Combobox(", dual, "Dual header must not duplicate MeCab combobox")
-        self.assertNotIn("ttk.Button(", dual, "Dual header must not duplicate Restore button")
+        self.assertIn('text="XUAT Backup…"', dual)
+        self.assertIn('text="Restore…"', dual)
         self.assertIn("Target (Editable Translation)", panels)
         self.assertIn('text="◫ Dual"', panels)
         self.assertNotIn('text="[ ◫ Dual ]"', panels)
@@ -756,6 +757,7 @@ class TestV154AdvEditingOption(unittest.TestCase):
         modal._adv_saving = saving
         modal._adv_var = (SimpleNamespace(get=lambda: candidate)
                           if adv_var is self._MISSING else adv_var)
+        modal._adv_scope = SimpleNamespace(get=lambda: "local")
         modal._adv_error = Mock()
         modal._apply_appearance = Mock()
         modal._restore_original_appearance = Mock()

@@ -546,7 +546,7 @@ class Track5ChromeAndTitleTests(unittest.TestCase):
         self.assertEqual(title(), f"*story.txt — Sub — {base}")
 
     def test_aud18a_workspace_from_dict_strict_type_validation(self):
-        """AUD-18a: WorkspaceSession.from_dict rejects bool schema_version, non-bool is_box0_active, and unhashable view_mode/search_scope."""
+        """AUD-18a: WorkspaceSession.from_dict rejects bool schema_version, non-bool is_box0_active, unhashable view_mode, and normalizes non-str search_scope to 'current' (v1.6.1 PA-06)."""
         from core.workspace import WorkspaceError, WorkspaceSession
 
         base = {"schema_version": 1, "files": []}
@@ -554,12 +554,12 @@ class Track5ChromeAndTitleTests(unittest.TestCase):
             {"schema_version": True},
             {"is_box0_active": "false"},
             {"view_mode": ["dialogue"]},
-            {"search_scope": {"a": 1}},
         ):
             payload = dict(base, **bad_patch)
             with self.subTest(bad_patch=bad_patch):
                 with self.assertRaises(WorkspaceError):
                     WorkspaceSession.from_dict(payload)
+        self.assertEqual(WorkspaceSession.from_dict(dict(base, search_scope={"a": 1})).search_scope, "current")
 
     def test_aud18b_win32_clipboard_alloc_before_empty_clipboard(self):
         """AUD-18b: GlobalAlloc/GlobalLock failure returns False without opening or emptying the user clipboard."""

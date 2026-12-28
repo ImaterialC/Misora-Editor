@@ -166,6 +166,11 @@ def _diff_affected_engines(prev_cfg: MTLConfig, new_cfg: MTLConfig) -> set[str]:
     ):
         changed.add("Custom Offline HTTP")
 
+    if any(getattr(prev_cfg, field, None) != getattr(new_cfg, field, None)
+           for field in ("custom_cli_exe", "custom_cli_args", "custom_cli_protocol",
+                         "custom_cli_trusted", "custom_cli_trusted_identity")):
+        changed.add("Custom Offline CLI")
+
     if (
         getattr(prev_cfg, "atlas_python32_path", "") != getattr(new_cfg, "atlas_python32_path", "")
         or getattr(prev_cfg, "atlas_dll_dir", "") != getattr(new_cfg, "atlas_dll_dir", "")

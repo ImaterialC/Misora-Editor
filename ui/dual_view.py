@@ -83,6 +83,8 @@ class DualViewController:
         u_sz = int(getattr(app, "prefs", {}).get("ui_font_size", 9) or 9)
         self.header = tk.Frame(self.source_frame, bg=panel_bg)
         self.header.pack(fill="x", padx=8, pady=(4, 2))
+        style = ttk.Style(self.header)
+        style.configure("DualHdr.TButton", padding=(6, 0), font=("Segoe UI", max(8, u_sz - 1)))
         self.source_title = tk.Label(
             self.header,
             text="Source (Read-Only)",
@@ -92,6 +94,31 @@ class DualViewController:
             anchor="w",
         )
         self.source_title.pack(side="left", fill="x", expand=True)
+        self.btn_xuat_backup = ttk.Button(
+            self.header, text="XUAT Backup…", style="DualHdr.TButton",
+            command=lambda: app.on_xuat_backup(),
+        )
+        self.btn_xuat_backup.pack(side="right")
+        self.btn_restore_original = ttk.Button(
+            self.header, text="Restore…", style="DualHdr.TButton",
+            command=lambda: app.on_restore_original_source(),
+        )
+        self.btn_restore_original.pack(side="right", padx=(0, 2))
+        self.provenance = tk.Label(
+            self.header,
+            text="Unverified",
+            bg=panel_bg,
+            fg=theme["fg_muted"],
+            font=("Segoe UI", max(8, u_sz - 1)),
+            anchor="e",
+        )
+        self.provenance.pack(side="right", padx=(4, 6))
+        self._provenance_tooltip = create_tooltip(
+            self.provenance,
+            "Source provenance — Unverified",
+            delay_ms=350,
+        )
+        self._tooltip_refs.append(self._provenance_tooltip)
 
         # Spacer aligned with Target's ruler_clean / selection_fallback_strip so top borders match.
         self.source_ruler_spacer = tk.Frame(self.source_frame, bg=panel_bg, height=16)
@@ -212,7 +239,6 @@ class DualViewController:
         )
 
         for target_w in (
-            getattr(app, "adv_inspector", None),
             getattr(app, "ruler_clean", None),
             getattr(app, "selection_fallback_strip", None),
             getattr(app, "txt_dialogue", None),
@@ -306,10 +332,9 @@ class DualViewController:
             ruler = getattr(app, "ruler_clean", None)
             fallback = getattr(app, "selection_fallback_strip", None)
             is_box0 = bool(getattr(app, "is_box0_active", False))
-            inspector = getattr(app, "adv_inspector", None)
             target_h = 0
             spacer_bg = app.theme["bg_panel"]
-            for strip in (inspector, ruler, fallback):
+            for strip in (ruler, fallback):
                 if strip is None or (is_box0 and strip is not fallback):
                     continue
                 if not strip.winfo_exists() or strip.winfo_manager() != "pack":
@@ -358,8 +383,6 @@ class DualViewController:
                     self.source_text.configure(height=tgt_h)
                 return
 
-            if bool(getattr(getattr(app, "var_preview_compiled", None), "get", lambda: False)()):
-                return
             txt_dlg = getattr(app, "txt_dialogue", None)
             if txt_dlg is None or not txt_dlg.winfo_exists():
                 return
@@ -527,10 +550,12 @@ class DualViewController:
         if button is None:
             return
         try:
+            from ui.theme_utils import action_colors
+            bg = action_colors(app.theme)[0] if self.active else app.theme["bg_panel"]
             button.configure(
                 relief="sunken" if self.active else "flat",
-                bg=app.theme["misora_pink"] if self.active else app.theme["bg_panel"],
-                fg=best_contrast_fg(app.theme["misora_pink"] if self.active else app.theme["bg_panel"]),
+                bg=bg, fg=best_contrast_fg(bg),
+                activebackground=bg, activeforeground=best_contrast_fg(bg),
             )
         except Exception:
             pass
@@ -776,6 +801,7 @@ class DualViewController:
         cached = None
         index = int(getattr(app, "current_box_idx", -1))
 
+        verified = None
         if is_box0:
             orig_meta = self._original_box0_metadata()
             text = orig_meta["summary"]
@@ -784,7 +810,9 @@ class DualViewController:
             text = "Open a story file to view its original Dialogue Box snapshot."
             original = None
         else:
-            original = self._snapshot_for_index(index)
+            lookup = getattr(app, "_tier2_original", None)
+            verified = lookup(index) if callable(lookup) else None
+            original = verified if verified is not None else self._snapshot_for_index(index)
             if 0 <= index < len(getattr(doc, "boxes", ()) or ()):
                 cur_speaker = str(getattr(doc.boxes[index], "speaker", "") or "")
             else:
@@ -814,6 +842,17 @@ class DualViewController:
         )
         try:
             self.source_title.configure(text=src_header_text)
+            if getattr(self, "provenance", None) is not None and self.provenance.winfo_exists():
+                if verified is not None:
+                    prov_badge, prov_tip = "Tier-2 Verified", "Source provenance — Tier-2 Verified backup"
+                elif original is not None:
+                    prov_badge, prov_tip = "Tier-1 Snapshot", "Source provenance — Session Snapshot (Tier-1)"
+                else:
+                    prov_badge, prov_tip = "Unverified", "Source provenance — Unverified"
+                self.provenance.configure(text=prov_badge)
+                ptip = getattr(self, "_provenance_tooltip", None)
+                if ptip is not None and hasattr(ptip, "set_text"):
+                    ptip.set_text(prov_tip)
             target_header = getattr(app, "lbl_dual_target", None)
             if target_header is not None and target_header.winfo_exists():
                 target_header.configure(text=tgt_header_text)
@@ -836,7 +875,7 @@ class DualViewController:
 
         self.apply_theme(sync_pool=False)
 
-        # Display-mode & fallback transitions (Box 0, cache hit, cache miss, Wakati, error)
+        # Display-mode & fallback transitions (Box 0, cache hit, cache miss, no reading, error)
         ruby_view = getattr(self, "source_ruby_view", None)
         all_script = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
         cfg = runtime.config if runtime is not None else None
@@ -844,7 +883,7 @@ class DualViewController:
             is_mecab
             and cfg is not None
             and cfg.render_style == "ruby"
-            and cfg.reading_target != "wakati"
+            and cfg.reading_target != "none"
         )
 
         if is_box0 and orig_meta is not None:
@@ -856,7 +895,7 @@ class DualViewController:
         elif original is not None and is_mecab and cached is not None and getattr(cached, "error", None) is None:
             self._dual_source_inflight = None
             self._dual_source_gen += 1
-            if want_ruby and getattr(cached, "reading_target", "") != "wakati" and ruby_view is not None:
+            if want_ruby and ruby_view is not None:
                 self._apply_source_ruby_theme()
                 ruby_view.set_tokens(cached.tokens)
                 self._set_source_body_mode("ruby")
@@ -926,7 +965,7 @@ class DualViewController:
                         cur_cfg = rt.config
                         if (
                             cur_cfg.render_style == "ruby"
-                            and getattr(result, "reading_target", "") != "wakati"
+                            and cur_cfg.reading_target != "none"
                             and rv is not None
                             and rv.winfo_exists()
                         ):
@@ -988,6 +1027,21 @@ class DualViewController:
             self.header.configure(bg=panel_bg)
             self.source_body_row.configure(bg=panel_bg)
             self.source_title.configure(bg=panel_bg, fg=theme["fg_text"])
+            prov_lbl = getattr(self, "provenance", None)
+            if prov_lbl is not None and prov_lbl.winfo_exists():
+                prov_lbl.configure(
+                    bg=panel_bg,
+                    fg=theme["fg_muted"],
+                    font=("Segoe UI", max(8, u_sz - 1)),
+                )
+            try:
+                ttk.Style(self.header).configure(
+                    "DualHdr.TButton",
+                    padding=(6, 0),
+                    font=("Segoe UI", max(8, u_sz - 1)),
+                )
+            except Exception:
+                pass
             target_header = getattr(app, "lbl_dual_target", None)
             if target_header is not None:
                 target_header.configure(bg=panel_bg, fg=theme["fg_text"])
@@ -1102,7 +1156,9 @@ class DualViewController:
         source = getattr(card, "txt_source", None)
         if app is None or source is None:
             return
-        original = self._snapshot_for_index(box_index)
+        lookup = getattr(app, "_tier2_original", None)
+        verified = lookup(box_index) if callable(lookup) else None
+        original = verified if verified is not None else self._snapshot_for_index(box_index)
         raw_source_text = format_snapshot_clean_text(original) if original is not None else ""
         text = self._format_original(original, box_index) if original is not None else (
             "Original snapshot unavailable (ambiguous or unmatched)."
@@ -1148,6 +1204,28 @@ class DualViewController:
             lbl_tgt = getattr(card, "lbl_dual_tgt_actor", None)
             if lbl_src is not None and lbl_src.winfo_exists():
                 lbl_src.configure(text=src_actor)
+                dual_hdr = getattr(card, "dual_hdr", None)
+                lbl_prov = getattr(card, "lbl_dual_src_provenance", None)
+                if lbl_prov is None and dual_hdr is not None and dual_hdr.winfo_exists():
+                    lbl_prov = tk.Label(
+                        dual_hdr,
+                        text="",
+                        font=("Segoe UI", 7),
+                        anchor="e",
+                    )
+                    lbl_prov.grid(row=0, column=0, sticky="e", padx=(0, 6))
+                    card.lbl_dual_src_provenance = lbl_prov
+                if lbl_prov is not None and lbl_prov.winfo_exists():
+                    badge = (
+                        "Tier-2 Verified" if verified is not None
+                        else "Tier-1" if original is not None
+                        else "Unverified"
+                    )
+                    lbl_prov.configure(
+                        text=badge,
+                        bg=theme["bg_panel"],
+                        fg=theme["fg_muted"],
+                    )
             if lbl_tgt is not None and lbl_tgt.winfo_exists():
                 lbl_tgt.configure(text=tgt_actor)
             self._apply_pool_card_dual_layout(card, self.active and all_script)
@@ -1425,6 +1503,10 @@ class DualViewController:
         self.target_frame = None
         self.header = None
         self.source_title = None
+        self.btn_xuat_backup = None
+        self.btn_restore_original = None
+        self.provenance = None
+        self._provenance_tooltip = None
         self.source_ruler_spacer = None
         self.source_box0_meta = None
         self._src_box0_row_title = None

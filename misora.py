@@ -738,6 +738,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self.font_manager = FontManager(SCRIPT_DIR / "assets" / "fonts", logger=self.logger)
         self._font_migration_notice: Optional[str] = None
         # Load persistent user preferences (fonts, theme colors, paths, mtl settings)
+        self.adv_default_edit_scope = "local"
         self.adv_command_editing = False
         self._adv_baselines = {}
         self._adv_saved_sources = {}
@@ -762,6 +763,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         # State Variables
         self.current_file_path: Optional[Path] = None
         self._current_project_path: Optional[Path] = None
+        self._workspace_baseline = None
         self.current_doc: Optional[StoryDocument] = None
         self.current_unity_env: Any = None
         self.current_text_obj: Any = None
@@ -876,6 +878,9 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         self._filtered_glossary_items: List[Dict[str, str]] = list(NGUI_GLOSSARY_ITEMS)
         self._mtl_drawer_queue: queue.Queue = queue.Queue()
         self._mtl_drawer_poll_id: Optional[str] = None
+        self._mtl_auto_after_id: Optional[str] = None
+        self._mtl_auto_token: Optional[object] = None
+        self._mtl_auto_requests: Dict[str, int] = {}
         self._mtl_single_pending: int = 0
         self._mtl_batch_pending: Dict[int, int] = {}
         self._mtl_drawer_req_seq: int = 0
@@ -891,7 +896,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             }
         self._mtl_drawer_engine_vars: Dict[str, tk.BooleanVar] = {}
         for eng in self._MTL_DRAWER_ENGINE_ORDER:
-            enabled = bool(self._mtl_drawer_enabled_engines.get(eng, eng in ("XUAT Cache", "Google")))
+            enabled = eng == "XUAT Cache" or bool(self._mtl_drawer_enabled_engines.get(eng, eng == "Google"))
             self._mtl_drawer_enabled_engines[eng] = enabled
             self._mtl_drawer_engine_vars[eng] = tk.BooleanVar(master=self, value=enabled)
         self._mtl_drawer_active_context: Optional[Tuple[str, int, Any, str]] = None
@@ -974,6 +979,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             )
             self._apply_styles()
             self._build_menu()
+            self.menubar = self._all_menus[0]
             self._build_search_bar()
 
             _rpt(0.70, "Initializing editor panels…")
@@ -981,6 +987,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self._build_side_drawer()
             self._build_status_bar()
             self._bind_shortcuts()
+            from ui.live_preview import install_box_wheel
+            install_box_wheel(self)
 
             _rpt(0.85, "Applying theme and fonts…")
             # Sync initial widget fonts & colors with saved preferences
@@ -1444,7 +1452,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
             return
 
-        if self.var_preview_compiled.get():
+        if not self.current_doc and self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
             self._update_views()
         if self.var_continuous_view.get() and self.current_doc:
@@ -1468,7 +1476,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return theme_style_kernel._render_dialogue_preview_frame(self, speaker, raw_text)
 
     def _on_toggle_preview_compiled(self) -> None:
-        """Toggle between editable raw NGUI tags and compiled Dialogue Preview (disabled in All Script & Box 0)."""
+        """Toggle a live story split or a read-only plain text preview."""
         if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
             if getattr(self, "var_preview_compiled", None):
                 self.var_preview_compiled.set(False)
@@ -1484,6 +1492,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.lbl_status.config(text="Meta (Box 0) does not have a compiled game preview.")
             return
         self._flush_quick_edit_session()
+        if self.current_doc and self.current_doc.boxes:
+            from ui.live_preview import sync_split
+            sync_split(self)
+            self._auto_resize_dialogue_box()
+            self._update_top_header_title()
+            self.lbl_status.config(text="Live preview on" if self.var_preview_compiled.get()
+                                   else "Live preview off")
+            return
         if self.var_preview_compiled.get():
             if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
                 try:
@@ -1619,7 +1635,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.show_toast(f"Dialogue Box #{self.current_box_idx + 1} is locked.")
             return
 
-        if self.var_preview_compiled.get():
+        if not self.current_doc and self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
             self._update_views()
         if self.var_continuous_view.get() and self.current_doc:
@@ -2157,6 +2173,18 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def _widget_owner_matches(self, kind: str) -> bool:
         return persistence_kernel._widget_owner_matches(self, kind)
 
+    def on_restore_original_source(self) -> None:
+        from ui.tier2_restore_dialog import show_restore
+        show_restore(self)
+
+    def on_xuat_backup(self) -> None:
+        from ui.tier2_restore_dialog import show_xuat_backup
+        show_xuat_backup(self)
+
+    def _tier2_original(self, index: int) -> Optional[BoxSnapshot]:
+        from ui.kernels.tier2_kernel import original_for_index
+        return original_for_index(self, index)
+
     def _flush_active_widget(self) -> bool:
         return persistence_kernel._flush_active_widget(self)
 
@@ -2363,7 +2391,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def on_delete_artificial_box(self) -> bool:
         return box_edit_kernel.on_delete_artificial_box(self)
 
-    def on_box_copy(self) -> None:
+    def on_box_copy(self) -> bool:
         return box_clipboard_raw_kernel.on_box_copy(self)
 
     def on_box_cut(self) -> None:
@@ -2392,6 +2420,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     # -------------------------------------------------------------------------
     # S10 Virtualized All Script Card Pool (U-15, U-17, U-20, U-04) & Quick Edit (U-03)
     # -------------------------------------------------------------------------
+
+    def on_hide_search(self, event=None):
+        self._hide_search_bar()
+        return "break"
 
     def on_clear_search_highlights(self, *, silent: bool = False) -> None:
         return adv_host_kernel.on_clear_search_highlights(self, silent=silent)
@@ -2708,21 +2740,16 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             clear_hl = getattr(self, "on_clear_search_highlights", None)
             if callable(clear_hl):
                 clear_hl(silent=True)
-        t = self.theme
-        active_fg = best_contrast_fg(t["misora_pink"])
-        normal_fg = best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+        from ui.pa01_layout import sync_dock_tabs
+        sync_dock_tabs(self)
 
         if tab_name == "files":
             self.tab_search_frame.pack_forget()
             self.tab_files_frame.pack(fill="both", expand=True)
-            self.btn_tab_files.configure(bg=t["misora_pink"], fg=active_fg)
-            self.btn_tab_search.configure(bg=t["bg_panel"], fg=normal_fg)
             self._refresh_opened_files_list()
         else:
             self.tab_files_frame.pack_forget()
             self.tab_search_frame.pack(fill="both", expand=True)
-            self.btn_tab_search.configure(bg=t["misora_pink"], fg=active_fg)
-            self.btn_tab_files.configure(bg=t["bg_panel"], fg=normal_fg)
 
     def _refresh_opened_files_list(self) -> None:
         return lifecycle_prefs_kernel._refresh_opened_files_list(self)
@@ -2760,6 +2787,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_save_project(self, save_as: bool = False) -> bool:
         return persistence_kernel.on_save_project(self, save_as)
+
+    @property
+    def _workspace_dirty(self) -> bool:
+        """Compare on demand so undoing a session change also clears the prompt."""
+        path = vars(self).get("_current_project_path")
+        baseline = vars(self).get("_workspace_baseline")
+        return bool(path and baseline is not None and
+                    persistence_kernel.workspace_session(self, path).to_dict() != baseline)
 
     def save_project(self, workspace_path: Union[str, Path]) -> bool:
         return persistence_kernel.save_project(self, workspace_path)

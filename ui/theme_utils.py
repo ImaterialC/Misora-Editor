@@ -23,34 +23,34 @@ THEME_PRESETS: Dict[str, Dict[str, str]] = {
         "highlight_bg": "#e8dbfa",
     },
     "Misora Classic (Dark)": {
-        "bg_dark": "#14141a",
-        "bg_panel": "#1e1e26",
-        "bg_editor": "#181820",
-        "border": "#30303e",
-        "fg_text": "#f0f0f5",
-        "fg_muted": "#9898a8",
-        "misora_pink": "#ff7da7",
-        "misora_pink_hover": "#ff99ba",
-        "misora_pink_active": "#e05a87",
+        "bg_dark": "#181620",
+        "bg_panel": "#211e2a",
+        "bg_editor": "#14131b",
+        "border": "#42394f",
+        "fg_text": "#f3eef9",
+        "fg_muted": "#c1b8ce",
+        "misora_pink": "#d1afe6",
+        "misora_pink_hover": "#ddbfef",
+        "misora_pink_active": "#ad8bc9",
         "accent_blue": "#68b5f3",
         "accent_green": "#6ad18a",
         "accent_yellow": "#f5c26b",
-        "highlight_bg": "#382433",
+        "highlight_bg": "#392c46",
     },
     "Midnight Violet": {
         "bg_dark": "#161224",
         "bg_panel": "#201a33",
         "bg_editor": "#130f20",
-        "border": "#3a2f5c",
+        "border": "#483b60",
         "fg_text": "#f1ecfa",
-        "fg_muted": "#9c8ec0",
-        "misora_pink": "#a66cff",
-        "misora_pink_hover": "#b98aff",
-        "misora_pink_active": "#894be8",
+        "fg_muted": "#bfb4d2",
+        "misora_pink": "#cdb1ed",
+        "misora_pink_hover": "#e3c8fa",
+        "misora_pink_active": "#b49bd4",
         "accent_blue": "#79c0ff",
         "accent_green": "#7ee787",
         "accent_yellow": "#e3b341",
-        "highlight_bg": "#362459",
+        "highlight_bg": "#392c50",
     },
     "Clean Daylight": {
         "bg_dark": "#eceef2",
@@ -70,8 +70,8 @@ THEME_PRESETS: Dict[str, Dict[str, str]] = {
 }
 
 SEARCH_HIT_PALETTE: Dict[str, Dict[str, str]] = {
-    "light": {"bg": "#fde68a", "fg": "#451a03"},
-    "dark": {"bg": "#78350f", "fg": "#fffbeb"},
+    "light": {"bg": "#ffda57", "fg": "#451a03"},
+    "dark": {"bg": "#ffc145", "fg": "#321800"},
 }
 
 
@@ -79,9 +79,9 @@ def get_search_hit_palette(theme: Dict[str, str]) -> Dict[str, str]:
     """Return WCAG >= 4.5 readable Amber Light/Dark palette tokens for `search_hit`."""
     is_light = wcag_relative_luminance(theme.get("bg_panel", "#ffffff")) >= 0.179
     base = SEARCH_HIT_PALETTE["light" if is_light else "dark"]
-    raw_bg = str(theme.get("search_hit_bg", "")).strip()
+    # Reserve gold for hits even when a custom theme reuses selection or overflow fills.
+    bg = base["bg"]
     raw_fg = str(theme.get("search_hit_fg", "")).strip()
-    bg = raw_bg if HEX_COLOR_RE.match(raw_bg) else base["bg"]
     fg_pref = raw_fg if HEX_COLOR_RE.match(raw_fg) else base["fg"]
     fg = _ensure_wcag_fg(fg_pref, bg, "#1a1a1a", "#ffffff", min_ratio=4.5)
     return {"bg": bg, "fg": fg}
@@ -111,6 +111,15 @@ def is_light_theme(theme_or_bg: Dict[str, str] | str) -> bool:
     else:
         bg = theme_or_bg.get("bg_dark", theme_or_bg.get("bg_panel", "#000000"))
     return wcag_relative_luminance(bg) >= 0.179
+
+
+def action_colors(theme: Dict[str, str]) -> tuple[str, str, str]:
+    """Button fills are separate from the brighter accent used for text."""
+    if not is_light_theme(theme):
+        return "#4c3563", "#604278", "#3e2b52"
+    base = theme.get("misora_pink", "#673b90")
+    return base, theme.get("misora_pink_hover", base), theme.get("misora_pink_active", base)
+
 
 
 def wcag_contrast_ratio(hex_a: str, hex_b: str) -> float:

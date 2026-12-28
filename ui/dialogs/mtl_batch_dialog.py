@@ -316,7 +316,7 @@ class BatchTranslateDialog(tk.Toplevel):
                     cached = source.row if source else None
                     if not raw_clean and not cached:
                         continue
-                    src_input = raw_text if cfg.active_engine == "ATLAS V14 (32-bit Bridge)" else raw_clean
+                    src_input = raw_text if cfg.active_engine in ("ATLAS V14 (32-bit Bridge)", "Custom Offline CLI") else raw_clean
                     try:
                         res = (
                             cached.value

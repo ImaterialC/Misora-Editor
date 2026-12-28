@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-28 · `v1.6.0` Checkpoint 3 release candidate (branch `release/v160-audit-remediation`).
-**Version authority:** root `__init__.py` (`1.6.0`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`).
+**Snapshot:** 2026-12-29 · `v1.6.1` Final Consolidated Gate candidate (branch `release/v161-marathon`).
+**Version authority:** root `__init__.py` (`1.6.1`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`).
 
 ## Current architecture
 
@@ -24,10 +24,11 @@
 - `v1.5.7` Auto Story Phase 2 adds the standalone block reply protocol, JSON compatibility, per-slot quarantine and partial episode installation, sparse retry with context and hints, durable `isolation.json` lifecycle, and launcher Option 6. The worker remains standard-library-only; see the Phase 2 verification report in `ImaterialC/A` for exact gate results.
 - `v1.5.8` Auto Story Phase 3 completes the three-phase Auto Story overhaul: Agent/Hybrid/ZIP/Web dispatch, arc-preserving batches, optional one-commit Hybrid Web publication, non-destructive partial collection, isolated retry routing, and a full-queue interactive offline dashboard. See the Phase 3 verification report in `ImaterialC/A` for pinned local and Hosted CI evidence.
 - `v1.5.9` Auto Story Phase 4 adds configurable token-budget batching, dedicated Web worker branches, direct `.txt` episode replies, deferred Hybrid Web publication and ready-to-paste full-queue dashboard controls.
+- `v1.6.1` marathon (Batches 1–6, `release/v161-marathon`) completes: (1) dark menubar (`ui/dark_menubar.py`), full `ttk` dark polish, bidirectional `Light -> Dark -> Light -> Dark` parity, relocated inline `AdvInspector` (`Size:`/`Type:` + `adv_default_edit_scope` modal), live split auto-resize Preview, ruler tooltips & `Ctrl+wheel` nav (`b9e29779`); (2) MTL live auto-translate, engine pin/reorder, per-card gear config & separate renameable Sugoi/Local (`e1055074`); (3) `MECAB-02` independent Wakati/full-JP Romaji Ruby & `Q-18` Dialogue Preview Ruby (`7cb4f9b0`); (4) `PA-06` 4-scope Find & Replace (`T-17`–`T-19`) and `T-05`/`T-06b`/`T-07`/`T-08`/`T-22` ergonomics (`2f2b83fe`); (5) `PA-05c` Tier-2 backup/Original Data (`T-11`/`T-13`) and `PA-05b2` custom offline CLI plugin (`057cacb4`); and (6) `PERF-01`/`T-12` incremental cache & bounded parallel XUAT/search scanning (`7553be68`), plus Dual View alignment, `pa01_layout` teardown guard and live Preview canvas rendering (`515deba2`). Headless CI now registers **47 suites**.
 
 ## Latest verification snapshot
 
-- **`v1.6.0` release-candidate worktree (Windows / Python 3.12):** all 46 registered headless suites passed, 620 tests (`614 PASS / 6 SKIP / 0 FAIL / 0 ERROR`); the seven requested safety/live-Tk suites passed, 50 tests (`50 PASS / 0 SKIP / 0 FAIL / 0 ERROR`). In-memory compile passed for 271 tracked Python files; `PROJECT_STATE.md` was 10,185 bytes, `AGENTS.md` 5,125 bytes, `.pyc` count was zero, and `git diff --check` passed. Ruff reported 154 diagnostics in touched test files, with no diagnostics newly introduced versus their `HEAD` versions. N-4 regeneration/check and Hosted CI are pending the release commit sequence.
+- **`v1.6.1` Final Consolidated Gate (Windows / Python 3.12):** 47 registered headless suites in `.github/workflows/ci-headless.yml` Step D (exact post-Commit-B re-run recorded in PR/handoff); isolated live Windows Tk suites passed: `test_v154_adv_live_tk` (8/8), `test_v15_track5_live_tk` (8/8), `test_v15_s04_layout_drawer_controls` (8/8), `test_pa02b_live_tk` (7/7), `test_v15_s03_all_script_preview_paste` (10/10), `test_v161_theme_live_tk` (1/1), `test_v15_s09_core_fixes_54d` (`test_probe_5` & `test_probe_5b` PASS; pre-existing `test_probe_2` baseline debt per `TEST_DEBT.md` #2). `COMPILE PASS` (280 tracked `.py` files), AST zero-`import misora` across `ui/**`, `ui/ruby_layout.py` zero `tkinter`, `core/story_worker.py` zero `core.*`, 9-mixin MRO & Rule 22 parity (`1.6.1`) passed. `PERF-01` `build_xuat_index` (60×40 = 2,400 pairs): cold `125.85 ms`, warm `53.97 ms` (~2.33× speedup).
 - **`v1.5.8` Auto Story Phase 3:** local and Hosted CI verification results, exact SHAs, report and merge state are recorded in the Phase 3 verification report in `ImaterialC/A`.
 - **Track 5 baseline (`main@df257c4b`):** Step A passed (232 tracked Python files), Step D passed (43 suites: 461 PASS / 2 SKIP / 0 FAIL / 0 ERROR), Live Windows Tk passed (6 suites: 36/36 PASS), and N-4 `CHECK PASS` at indexed revision `bfa156ff`.
 - **`v1.5.0` Release Cut gate:** Step A passed (234 tracked Python files); Rule 22, 4-module runtime version parity and Step B passed. Step D passed (43 suites, 461 PASS / 2 SKIP / 0 FAIL / 0 ERROR). Live Windows Tk passed (9 suites, 62 PASS / 0 SKIP / 0 FAIL / 0 ERROR). PRE/POST bytecode count remained 106. N-4 regeneration and parity follow the source commit.
@@ -35,10 +36,10 @@
 
 ## Active work state
 
-- Feature Freeze remains active for `PA-05b2`, `PA-05c`, `PA-06`, `Q-18`, and deferred `T-14` automated ZIP/EXE packaging. Each needs a separate charter and explicit Project Lead GO. `PERF-01` / `T-12` remains deferred.
-- `PA-04` is graduated. `PA-05c` remains parked/frozen and still requires separate Project Lead authorization. `SUB-02` live subtitle playback verification is pending. `Track 4`, Issue #46, `PA-05a`, and Desktop Glossary v4 native Windows 125% OS DPI checks remain open.
+- `v1.6.1` Batches 1–6 (`release/v161-marathon`) implement `PA-05b2`, `PA-05c` (`T-11`/`T-13`), `PA-06` (`T-17`–`T-19`), `Q-18`, `MECAB-02`, and `PERF-01`/`T-12`. `T-14` automated ZIP/EXE packaging remains deferred/frozen.
+- `PA-04` is graduated. `SUB-02` live subtitle playback verification, native Windows 125% OS DPI checks (`Track 4`, Issue #46, `PA-05a`, Desktop Glossary v4, `v1.6.1` visual polish), and live game-client verification remain open in [MANUAL_QA.md](docs/project/MANUAL_QA.md).
 - `T-08b` remains ACTIVE pending formal M-1/M-2 sign-off. `T-16` remains ACTIVE — REPRO NEEDED. See [BUGS.md](docs/project/BUGS.md) and [MANUAL_QA.md](docs/project/MANUAL_QA.md).
-- The three-phase Auto Story overhaul (`v1.5.6`–`v1.5.8`) is complete; `v1.6.0` remains a release candidate pending N-4 and Hosted CI. New proposals live in [FEATURES.md](docs/project/FEATURES.md), test caveats in [TEST_DEBT.md](docs/project/TEST_DEBT.md), and completed engineering in [MILESTONES.md](docs/project/MILESTONES.md). Docs-only and N-4 commits do not increment `__version__` (`DEC-31`).
+- The three-phase Auto Story overhaul (`v1.5.6`–`v1.5.8`) is complete; `v1.6.1` closes with 47 headless CI suites and N-4 parity. New proposals live in [FEATURES.md](docs/project/FEATURES.md), test caveats in [TEST_DEBT.md](docs/project/TEST_DEBT.md), and completed engineering in [MILESTONES.md](docs/project/MILESTONES.md). Docs-only and N-4 commits do not increment `__version__` (`DEC-31`).
 
 ## How to start an AI task
 

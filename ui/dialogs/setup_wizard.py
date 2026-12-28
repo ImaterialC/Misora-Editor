@@ -281,10 +281,10 @@ class FirstRunSetupWizard(tk.Toplevel):
             self._build_path_field(
                 body,
                 key="game",
-                label="Game Folder (Mod / Translation Root)",
+                label="Game Folder",
                 var=self._var_game,
-                browse_title="Select Game / Mod Folder (BepInEx, MelonLoader, XUAT)",
-                tooltip="Auto-derives RedirectedResources (for Safe Inject) and XUAT en\\Text root.",
+                browse_title="Select Game Folder or translation Text folder",
+                tooltip="Choose the game install or its BepInEx\\Translation\\en\\Text folder.",
             )
             self._build_path_field(
                 body,
@@ -562,8 +562,7 @@ class FirstRunSetupWizard(tk.Toplevel):
                     lbl.configure(text=res.status, fg=self._fg_muted)
                 else:
                     prefix = "Auto-detected · " if key in self._auto_filled_fields else ""
-                    extra = f" ({res.detail})" if (key == "game" and res.detail) else ""
-                    lbl.configure(text=f"✓ {prefix}{res.status}{extra}", fg=self._fg_ok)
+                    lbl.configure(text=f"✓ {prefix}{res.status}", fg=self._fg_ok)
             except tk.TclError:
                 pass
 

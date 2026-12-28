@@ -5,6 +5,7 @@ from tkinter import ttk
 from typing import Any, Dict, List
 
 from ui.ai_prompt_panel import AIPromptPanel
+from ui.mtl_drawer_helpers import disarm
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.pa01_layout import collapse_left_panel_if_narrow, sync_right_rail_visibility
 from ui.theme_utils import contrast_safe_accent_fg
@@ -302,6 +303,7 @@ class SideDrawerMixin:
         self._switch_side_drawer_tab(tab)
 
     def _close_side_drawer(self) -> None:
+        disarm(self)
         if not hasattr(self, "h_paned") or not self.h_paned.winfo_exists():
             self._side_drawer_visible = False
             sync_right_rail_visibility(self)
@@ -324,6 +326,8 @@ class SideDrawerMixin:
     def _switch_side_drawer_tab(self, tab: str) -> Any:
         if tab not in ("mtl", "ai_prompt", "glossary"):
             tab = "mtl"
+        if tab != "mtl":
+            disarm(self)
         self._side_drawer_tab = tab
         for frame in (
             getattr(self, "tab_mtl_frame", None),

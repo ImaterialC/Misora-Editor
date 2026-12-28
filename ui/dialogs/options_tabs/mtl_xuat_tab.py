@@ -16,6 +16,7 @@ from core.mtl_engine import (
     MTLEngine,
     MTL_ENGINES,
     _call_with_supported_kwargs,
+    normalize_display_names,
 )
 from core.mtl_plugins import OFFLINE_ENGINES, canonical_atlas_identity
 from core.mtl_plugins.atlas_supervisor import (
@@ -23,8 +24,9 @@ from core.mtl_plugins.atlas_supervisor import (
     normalize_atlas_python_path,
     validate_atlas_draft_inline,
 )
+from core.mtl_plugins.custom_cli_plugin import PROTOCOLS, config_identity
 from core.mtl_plugins.http_transport import validate_offline_loopback_url
-from ui import xuat_cache
+from ui import mtl_drawer_helpers as drawer, xuat_cache
 from ui.dialogs.mtl import AIPromptSettingsDialog, commit_mtl_config_transaction
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import best_contrast_fg
@@ -33,10 +35,11 @@ from ui.theme_utils import best_contrast_fg
 _MTL_TAB_SPECS: tuple[tuple[str, str], ...] = (
     ("Google", "Google"),
     ("DeepL", "DeepL"),
-    ("Local / Sugoi", "Local / Sugoi"),
-    ("Custom HTTP", "Custom Offline HTTP"),
+    ("Sugoi", "Local / Sugoi"),
+    ("Local", "Custom Offline HTTP"),
     ("ATLAS V14", "ATLAS V14 (32-bit Bridge)"),
     ("LLM / OpenAI", "LLM / OpenAI"),
+    ("Custom CLI", "Custom Offline CLI"),
 )
 _MTL_ENGINE_TO_TAB: dict[str, str] = {eng_id: label for label, eng_id in _MTL_TAB_SPECS}
 _MTL_TAB_TO_ENGINE: dict[str, str] = {label: eng_id for label, eng_id in _MTL_TAB_SPECS}
@@ -129,6 +132,8 @@ def _reset_mtl_page_refs(self) -> None:
         tab_frames.clear()
     for attr in (
         "_mtl_engine_notebook",
+        "_mtl_active_combo",
+        "_mtl_order_refresh",
         "_mtl_xuat_frame",
         "_mtl_save_btn",
         "_mtl_test_btn",
@@ -162,6 +167,12 @@ def select_mtl_engine(self, engine_name: str) -> None:
         try:
             if nb.winfo_exists():
                 nb.select(tab_frames[tab_label])
+                canvas = _safe_opt_get(self, "_mtl_scroll_canvas", None)
+                if canvas is not None:
+                    canvas.update_idletasks()
+                    section = nb.master
+                    canvas.yview_moveto(section.winfo_y() / max(1, section.master.winfo_height()))
+                nb.focus_set()
         except Exception:
             pass
     self._sync_mtl_action_bar()
@@ -315,14 +326,7 @@ def _build_mtl_xuat(self, parent: tk.Frame) -> None:
     ).pack(fill="x", pady=(0, 4))
     eng_grid = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
     eng_grid.pack(fill="x", pady=(0, 6))
-    for col in range(2):
-        eng_grid.grid_columnconfigure(col, weight=1, uniform="mtl_eng")
-    for idx, (name, variable) in enumerate(getattr(app, "_mtl_drawer_engine_vars", {}).items()):
-        r, c = divmod(idx, 2)
-        ttk.Checkbutton(
-            eng_grid, text=name, variable=variable,
-            command=lambda key=name: app._on_mtl_drawer_engine_toggled(key),
-        ).grid(row=r, column=c, sticky="w", padx=(0 if c == 0 else 8, 4), pady=2)
+    _build_engine_order(self, eng_grid)
     safety = getattr(app, "var_xuat_safety_backup", None)
     if safety is not None:
         ttk.Checkbutton(
@@ -334,6 +338,52 @@ def _build_mtl_xuat(self, parent: tk.Frame) -> None:
     self._build_mecab_section(body)
     self._build_glossary_section(body)
     self._bind_scoped_mousewheel(canvas, body)
+
+
+def _build_engine_order(self, grid):
+    """Move within each pin group, including disabled providers in Options."""
+    app = self.app
+    variables = getattr(app, "_mtl_drawer_engine_vars", {})
+    grid.grid_columnconfigure(0, weight=1)
+    self._role(tk.Label(grid, text="XUAT Cache  ·  Always first", bg=app.theme["bg_panel"],
+                        fg=app.theme["fg_muted"]), "fg_muted").grid(row=0, column=0, sticky="w")
+    rows = {}
+
+    def move(engine, step):
+        drawer.move(app, engine, step, visible_only=False)
+        # Order, like card visibility, is saved immediately and independently of provider drafts.
+        self._mtl_saved_snapshot_cfg.mtl_engine_order = list(app.mtl_config.mtl_engine_order)
+        redraw()
+
+    def redraw():
+        cfg = app.mtl_config
+        for index, engine in enumerate(drawer.ordered_engines(cfg), 1):
+            if engine not in rows:
+                continue
+            check, arrows = rows[engine]
+            prefix = "📌 " if engine in cfg.mtl_pinned_engines else ""
+            check.configure(text=prefix + drawer.display_name(engine, cfg))
+            check.grid(row=index, column=0, sticky="w", pady=1)
+            for col, (step, button) in enumerate(arrows.items(), 1):
+                button.grid(row=index, column=col, padx=1)
+                button.configure(state="normal" if drawer.neighbor(cfg, engine, step) else "disabled")
+
+    for _, engine in _MTL_TAB_SPECS:
+        if engine not in variables:
+            continue
+        check = ttk.Checkbutton(grid, variable=variables[engine], style="Panel.TCheckbutton",
+                                command=lambda e=engine: app._on_mtl_drawer_engine_toggled(e))
+        self._track_tooltip(check, engine)
+        arrows = {}
+        for step, glyph in ((-1, "▲"), (1, "▼")):
+            button = ttk.Button(grid, text=glyph, style="Small.TButton", width=2,
+                                command=lambda e=engine, s=step: move(e, s))
+            self._track_tooltip(button, "Move within this pin group. Order saves immediately.")
+            arrows[step] = button
+        rows[engine] = check, arrows
+    self._mtl_order_refresh = redraw
+    if rows:
+        redraw()
 
 
 def _build_mtl_providers_section(self, body: tk.Frame) -> None:
@@ -376,13 +426,9 @@ def _build_mtl_providers_section(self, body: tk.Frame) -> None:
         "fg_text",
     ).pack(side="left")
     self._mtl_vars["active_engine"] = tk.StringVar(master=self.window, value=saved_cfg.active_engine)
-    ttk.Combobox(
-        row_shared,
-        textvariable=self._mtl_vars["active_engine"],
-        values=MTL_ENGINES,
-        state="readonly",
-        width=22,
-    ).pack(side="left", padx=(4, 10))
+    self._mtl_active_combo = ttk.Combobox(row_shared, state="readonly", width=22)
+    self._mtl_active_combo.pack(side="left", padx=(4, 10))
+    drawer.bind_selector(self._mtl_active_combo, MTL_ENGINES, self._mtl_vars["active_engine"], saved_cfg)
     self._role(tk.Label(row_shared, text="From:", bg=theme["bg_panel"], fg=theme["fg_muted"]), "fg_muted").pack(side="left")
     self._mtl_vars["src_lang"] = tk.StringVar(master=self.window, value=saved_cfg.src_lang)
     tk.Entry(row_shared, textvariable=self._mtl_vars["src_lang"], width=5, bg=theme["bg_editor"], fg=fg_editor, bd=1, relief="solid").pack(side="left", padx=(2, 6))
@@ -416,6 +462,16 @@ def _build_mtl_providers_section(self, body: tk.Frame) -> None:
         tf = self._role(tk.Frame(nb, bg=theme["bg_panel"], padx=8, pady=8), "panel")
         nb.add(tf, text=tab_label)
         self._mtl_tab_frames[tab_label] = tf
+        row = self._role(tk.Frame(tf, bg=theme["bg_panel"]), "panel")
+        row.pack(fill="x", pady=(0, 6))
+        self._role(tk.Label(row, text="Display Name:", bg=theme["bg_panel"], fg=fg_panel),
+                   "fg_text").pack(side="left")
+        name = tk.StringVar(master=self.window, value=saved_cfg.mtl_display_names.get(_eng_id, ""))
+        self._mtl_vars["name:" + _eng_id] = name
+        entry = drawer.name_entry(row, textvariable=name, width=32)
+        entry.pack(side="left", padx=4)
+        self._track_tooltip(entry, f"Leave blank for {tab_label}. Up to 32 characters.")
+        self._track_trace(name, lambda *_: self._sync_mtl_action_bar())
 
     # Google tab
     tf_g = self._mtl_tab_frames["Google"]
@@ -467,7 +523,7 @@ def _build_mtl_providers_section(self, body: tk.Frame) -> None:
     ).pack(anchor="w", pady=(4, 0))
 
     # Local / Sugoi tab
-    tf_s = self._mtl_tab_frames["Local / Sugoi"]
+    tf_s = self._mtl_tab_frames["Sugoi"]
     r_s = self._role(tk.Frame(tf_s, bg=theme["bg_panel"]), "panel")
     r_s.pack(fill="x", pady=2)
     self._role(tk.Label(r_s, text="Server URL:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
@@ -492,12 +548,12 @@ def _build_mtl_providers_section(self, body: tk.Frame) -> None:
     )
     ttk.Checkbutton(
         tf_s,
-        text="Trust this loopback endpoint (required S1 consent before Local / Sugoi I/O)",
+        text="Trust this loopback endpoint (required S1 consent before Sugoi I/O)",
         variable=self._mtl_vars["local_mtl_trusted"],
     ).pack(anchor="w")
 
     # Custom HTTP tab
-    tf_c = self._mtl_tab_frames["Custom HTTP"]
+    tf_c = self._mtl_tab_frames["Local"]
     r_c1 = self._role(tk.Frame(tf_c, bg=theme["bg_panel"]), "panel")
     r_c1.pack(fill="x", pady=2)
     self._role(tk.Label(r_c1, text="Endpoint URL:", width=14, anchor="w", bg=theme["bg_panel"], fg=fg_panel), "fg_text").pack(side="left")
@@ -636,6 +692,41 @@ def _build_mtl_providers_section(self, body: tk.Frame) -> None:
         "fg_muted",
     ).pack(anchor="w")
 
+    cli = self._mtl_tab_frames["Custom CLI"]
+    cli_keys = ("custom_cli_exe", "custom_cli_args", "custom_cli_protocol")
+    trust = self._mtl_vars["custom_cli_trusted"] = tk.BooleanVar(
+        master=self.window, value=saved_cfg.custom_cli_trusted and bool(config_identity(saved_cfg))
+        and saved_cfg.custom_cli_trusted_identity == config_identity(saved_cfg))
+
+    def cli_edit(*_):
+        trust.set(False)
+
+    def browse_cli():
+        path = filedialog.askopenfilename(parent=self.window, title="Choose a console translator")
+        if path:
+            self._mtl_vars["custom_cli_exe"].set(path)
+
+    for key, caption in zip(cli_keys, ("Executable", "Arguments (JSON)", "Protocol")):
+        row = self._role(tk.Frame(cli, bg=theme["bg_panel"]), "panel")
+        row.pack(fill="x", pady=2)
+        self._role(tk.Label(row, text=caption, width=17, anchor="w", bg=theme["bg_panel"],
+                            fg=fg_panel), "fg_text").pack(side="left")
+        var = self._mtl_vars[key] = tk.StringVar(master=self.window, value=getattr(saved_cfg, key))
+        if key == "custom_cli_protocol":
+            ttk.Combobox(row, values=PROTOCOLS, textvariable=var, state="readonly").pack(side="left")
+        else:
+            ttk.Entry(row, textvariable=var).pack(side="left", fill="x", expand=True)
+            if key == "custom_cli_exe":
+                ttk.Button(row, text="Browse…", command=browse_cli).pack(side="left")
+        self._track_trace(var, cli_edit)
+    self._role(tk.Label(cli, bg=theme["bg_panel"], fg=fg_panel, justify="left", wraplength=460,
+                        text='Use [] for no arguments. Arguments are stored in plain text. '
+                             'UTF-8 stdin/stdout uses plain text or JSON fields text, src_lang, tgt_lang '
+                             'and a single "translation" response. This program runs with your permissions. '
+                             'Process containment is not a sandbox.'), "fg_text").pack(anchor="w")
+    ttk.Checkbutton(cli, variable=trust, style="Panel.TCheckbutton",
+                    text="Trust and run this executable with these arguments and protocol").pack(anchor="w")
+
     # LLM / OpenAI tab
     tf_l = self._mtl_tab_frames["LLM / OpenAI"]
     r_l1 = self._role(tk.Frame(tf_l, bg=theme["bg_panel"]), "panel")
@@ -741,7 +832,7 @@ def _build_mtl_providers_section(self, body: tk.Frame) -> None:
     for key in (
         "active_engine", "src_lang", "tgt_lang", "timeout_sec", "protect_tags", "use_xuat_cache",
         "deepl_api_key", "deepl_use_pro", "local_mtl_trusted", "custom_offline_http_trusted",
-        "atlas_trusted", "llm_base_url", "llm_model", "llm_api_key",
+        "custom_cli_trusted", "atlas_trusted", "llm_base_url", "llm_model", "llm_api_key",
     ):
         self._track_trace(self._mtl_vars[key], lambda *_a: self._sync_mtl_action_bar())
 
@@ -957,6 +1048,12 @@ def _build_mtl_draft_config(self) -> MTLConfig:
     if not isinstance(base_cfg, MTLConfig):
         base_cfg = MTLConfig()
     cfg = MTLConfig.from_dict(base_cfg.to_dict())
+    names = dict(cfg.mtl_display_names)
+    for _, engine in _MTL_TAB_SPECS:
+        var = self._mtl_vars.get("name:" + engine)
+        if var is not None:
+            names[engine] = var.get()
+    cfg.mtl_display_names = normalize_display_names(names)
     cfg.active_engine = str(self._mtl_vars["active_engine"].get() or "Google")
     cfg.src_lang = str(self._mtl_vars["src_lang"].get() or "").strip() or "ja"
     cfg.tgt_lang = str(self._mtl_vars["tgt_lang"].get() or "").strip() or "en"
@@ -989,6 +1086,11 @@ def _build_mtl_draft_config(self) -> MTLConfig:
     atlas_ident = canonical_atlas_identity(cfg.atlas_python32_path, cfg.atlas_dll_dir)
     cfg.atlas_trusted = bool(self._mtl_vars["atlas_trusted"].get()) and bool(atlas_ident)
     cfg.atlas_trusted_identity = atlas_ident if cfg.atlas_trusted else ""
+    for key in ("custom_cli_exe", "custom_cli_args", "custom_cli_protocol"):
+        setattr(cfg, key, self._mtl_vars[key].get())
+    cli_identity = config_identity(cfg)
+    cfg.custom_cli_trusted = bool(self._mtl_vars["custom_cli_trusted"].get() and cli_identity)
+    cfg.custom_cli_trusted_identity = cli_identity if cfg.custom_cli_trusted else ""
 
     cfg.llm_base_url = str(self._mtl_vars["llm_base_url"].get() or "").strip()
     raw_llm = str(self._mtl_vars["llm_api_key"].get() or "").strip()
@@ -1023,6 +1125,12 @@ def _mtl_tab_test_gate_reason(self, tab_engine_id: str) -> Optional[str]:
         raw_k = str(self._mtl_vars["deepl_api_key"].get() or "").strip()
         if self._mtl_deepl_unresolved and not raw_k:
             return "Stored DeepL DPAPI key cannot be decrypted here. Enter a new key before testing."
+    elif tab_engine_id == "Custom Offline CLI":
+        draft = self._build_mtl_draft_config()
+        if not config_identity(draft):
+            return "Choose an executable and enter a JSON array of arguments."
+        if not draft.custom_cli_trusted:
+            return "Check Trust before testing the Custom CLI."
     elif tab_engine_id == "LLM / OpenAI":
         raw_k = str(self._mtl_vars["llm_api_key"].get() or "").strip()
         if self._mtl_llm_unresolved and not raw_k:
@@ -1043,7 +1151,7 @@ def _mtl_tab_test_gate_reason(self, tab_engine_id: str) -> Optional[str]:
         except ValueError as exc:
             return str(exc)
         if not self._mtl_vars["local_mtl_trusted"].get():
-            return "Check Trust before testing Local / Sugoi."
+            return "Check Trust before testing Sugoi."
     elif tab_engine_id == "ATLAS V14 (32-bit Bridge)":
         ok, _norm_py, msg = validate_atlas_draft_inline(
             str(self._mtl_vars["atlas_python32_path"].get() or ""),
@@ -1119,6 +1227,15 @@ def _save_mtl_settings(self) -> bool:
         self._set_mtl_status("Save aborted: preferences could not be written.", role="status_error")
         return False
     self._mtl_saved_snapshot_cfg = MTLConfig.from_dict(draft.to_dict())
+    for _, engine in _MTL_TAB_SPECS:
+        var = self._mtl_vars.get("name:" + engine)
+        if var is not None:
+            var.set(draft.mtl_display_names.get(engine, ""))
+    combo = _safe_opt_get(self, "_mtl_active_combo", None)
+    if combo is not None:
+        drawer.configure_selector(combo, MTL_ENGINES, self._mtl_vars["active_engine"], draft)
+        self._mtl_order_refresh()
+        drawer.sync_cards(app)
 
     def _sync_dpapi(val: str) -> tuple[str, bool]:
         raw = val or ""

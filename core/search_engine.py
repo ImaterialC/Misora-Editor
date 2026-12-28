@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 import unicodedata
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .bundle_io import NoTextAssetBundleError, load_bundle_story, dispose_unity_env
 from .lipsync_others import (
@@ -43,6 +46,15 @@ MAX_REGEX_PATTERN_LEN = 512
 MAX_REGEX_LINE_LEN = 65536
 MAX_REGEX_GROUP_DEPTH = 16
 MAX_FINITE_REPEAT = 1000
+
+MAX_SEARCH_FILE_CACHE = 256
+PARALLEL_SEARCH_THRESHOLD = 4
+MAX_SEARCH_WORKERS = 8
+
+_REAL_LOAD_BUNDLE_STORY = load_bundle_story
+_REAL_LOAD_BUNDLE_SUBTITLE = load_bundle_subtitle
+_REAL_LOAD_BUNDLE_LIPSYNC = load_bundle_lipsync
+_REAL_READ_TEXT_FILE_STRICTLY = read_text_file_strictly
 
 try:
     import re._parser as _re_parser  # type: ignore[attr-defined]
@@ -597,10 +609,132 @@ class SearchResult:
     match_in_speaker: bool = False
 
 
+@dataclass(frozen=True)
+class _CachedSearchEntry:
+    """Immutable pure-Python parsed file snapshot for thread-safe LRU search caching."""
+    kind: str  # "story", "subtitle", "lipsync", "text", "skipped_lipsync", "ignored_bundle"
+    metadata: Tuple[Tuple[str, str], ...] = ()
+    story_boxes: Tuple[Tuple[str, str, str], ...] = ()
+    subtitle_rows: Tuple[Tuple[str, str], ...] = ()
+    lipsync_tag: str = ""
+    lipsync_boxes: Tuple[Tuple[str, str], ...] = ()
+    text_lines: Tuple[str, ...] = ()
+    skipped_reason: str = ""
+
+
+@dataclass(frozen=True)
+class _FileSearchOutcome:
+    """Immutable per-file worker outcome preserving deterministic merge order and thread-safe callbacks."""
+    order_idx: int
+    file_path: Path
+    results: List[SearchResult]
+    errors: List[Tuple[Path, str]]
+    skipped_lipsync: List[Tuple[Path, str]]
+
+
+def _search_worker_count(candidate_count: int) -> int:
+    """Return bounded worker count for parallel search scanning."""
+    return min(MAX_SEARCH_WORKERS, max(2, os.cpu_count() or 2), max(1, candidate_count))
+
+
 class ProjectSearchEngine:
     """
     Search engine supporting both binary Unity3D assets and standard text files.
     """
+
+    def __init__(self, max_cache_entries: int = MAX_SEARCH_FILE_CACHE) -> None:
+        self._max_cache_entries = max(0, int(max_cache_entries))
+        self._cache_lock = threading.Lock()
+        self._file_cache: "OrderedDict[Tuple[str, int, int], _CachedSearchEntry]" = OrderedDict()
+        self._path_to_cache_key: Dict[str, Tuple[str, int, int]] = {}
+
+    def _ensure_cache_state(
+        self,
+    ) -> Tuple[
+        threading.Lock,
+        "OrderedDict[Tuple[str, int, int], _CachedSearchEntry]",
+        Dict[str, Tuple[str, int, int]],
+        int,
+    ]:
+        lock = getattr(self, "_cache_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._cache_lock = lock
+            self._file_cache = OrderedDict()
+            self._path_to_cache_key = {}
+            self._max_cache_entries = MAX_SEARCH_FILE_CACHE
+        return lock, self._file_cache, self._path_to_cache_key, self._max_cache_entries
+
+    @staticmethod
+    def _norm_cache_path(path: Union[str, Path]) -> str:
+        try:
+            resolved = Path(path).resolve()
+        except (OSError, RuntimeError, ValueError):
+            resolved = Path(os.path.abspath(os.fspath(path)))
+        return os.path.normcase(os.path.normpath(str(resolved)))
+
+    def _cache_get(
+        self, norm_path: str, mtime_ns: int, size: int
+    ) -> Optional[_CachedSearchEntry]:
+        lock, cache, path_index, _max_entries = self._ensure_cache_state()
+        key = (norm_path, mtime_ns, size)
+        with lock:
+            hit = cache.get(key)
+            if hit is not None:
+                cache.move_to_end(key)
+                return hit
+            old_key = path_index.get(norm_path)
+            if old_key is not None and old_key != key:
+                cache.pop(old_key, None)
+                path_index.pop(norm_path, None)
+            return None
+
+    def _cache_put(
+        self, norm_path: str, mtime_ns: int, size: int, entry: _CachedSearchEntry
+    ) -> None:
+        lock, cache, path_index, max_entries = self._ensure_cache_state()
+        if max_entries <= 0:
+            return
+        key = (norm_path, mtime_ns, size)
+        with lock:
+            old_key = path_index.get(norm_path)
+            if old_key is not None and old_key != key:
+                cache.pop(old_key, None)
+            cache[key] = entry
+            cache.move_to_end(key)
+            path_index[norm_path] = key
+            while len(cache) > max_entries:
+                evicted_key, _ = cache.popitem(last=False)
+                if path_index.get(evicted_key[0]) == evicted_key:
+                    path_index.pop(evicted_key[0], None)
+
+    def invalidate_path(self, path: Union[str, Path]) -> bool:
+        """Evict any cached parsed entry for `path` from the session LRU cache."""
+        lock, cache, path_index, _max_entries = self._ensure_cache_state()
+        norm_path = self._norm_cache_path(path)
+        with lock:
+            removed = False
+            old_key = path_index.pop(norm_path, None)
+            if old_key is not None and cache.pop(old_key, None) is not None:
+                removed = True
+            stale = [k for k in cache if k[0] == norm_path]
+            for k in stale:
+                cache.pop(k, None)
+                removed = True
+            return removed
+
+    def clear_cache(self) -> None:
+        """Clear all entries from the session parsed-file LRU cache."""
+        lock, cache, path_index, _max_entries = self._ensure_cache_state()
+        with lock:
+            cache.clear()
+            path_index.clear()
+
+    def cache_size(self) -> int:
+        """Return the current number of cached parsed-file entries."""
+        lock, cache, _path_index, _max_entries = self._ensure_cache_state()
+        with lock:
+            return len(cache)
 
     @staticmethod
     def _norm_search_with_spans(text: str, match_case: bool = False) -> Tuple[str, List[Tuple[int, int]]]:
@@ -901,27 +1035,350 @@ class ProjectSearchEngine:
                     match_in_speaker=False,
                 ))
 
-    def search_file(
+    @staticmethod
+    def _build_story_cache_entry(story_doc: StoryDocument) -> _CachedSearchEntry:
+        metadata_items: List[Tuple[str, str]] = []
+        if story_doc.has_metadata():
+            meta = story_doc.get_metadata()
+            for f_name, f_val in (
+                ("Title", meta.get("title", "")),
+                ("Subtitle", meta.get("subtitle", "")),
+                ("Summary", meta.get("summary", "")),
+            ):
+                if f_val:
+                    metadata_items.append((f_name, f_val))
+        boxes = tuple(
+            (box.clean_text, box.text, box.speaker or "")
+            for box in story_doc.boxes
+        )
+        return _CachedSearchEntry(
+            kind="story",
+            metadata=tuple(metadata_items),
+            story_boxes=boxes,
+        )
+
+    @staticmethod
+    def _build_subtitle_cache_entry(subtitle_doc: SubtitleDocument) -> _CachedSearchEntry:
+        rows = tuple(
+            (f"[{format_timecode(row.start_time)}–{format_timecode(row.end_time)}]", row.text)
+            for row in subtitle_doc.rows
+        )
+        return _CachedSearchEntry(kind="subtitle", subtitle_rows=rows)
+
+    @staticmethod
+    def _build_lipsync_cache_entry(
+        lipsync_doc: LipSyncOthersDocument, file_path: Path
+    ) -> _CachedSearchEntry:
+        asset_name = getattr(getattr(lipsync_doc, "meta", None), "asset_name", "") or file_path.stem
+        boxes = tuple((box.clean_text, box.text) for box in lipsync_doc.boxes)
+        return _CachedSearchEntry(
+            kind="lipsync",
+            lipsync_tag=f"[{asset_name}]",
+            lipsync_boxes=boxes,
+        )
+
+    def _search_cached_story_entry(
+        self,
+        entry: _CachedSearchEntry,
+        file_path: Path,
+        matcher: Callable[[str], List[Tuple[int, int, str]]],
+        results: List[SearchResult],
+        should_cancel: Optional[Callable[[], bool]] = None,
+    ) -> None:
+        for f_name, f_val in entry.metadata:
+            for start, end, _match_text in matcher(f_val):
+                snippet, hs, he = self._build_highlighted_snippet(f_val, start, end)
+                results.append(SearchResult(
+                    file_path=file_path,
+                    file_type="bundle",
+                    line_number=0,
+                    box_index=-1,
+                    speaker=f"[Metadata: {f_name}]",
+                    full_text=f_val,
+                    match_snippet=snippet,
+                    start_pos=start,
+                    end_pos=end,
+                    snippet_start=hs,
+                    snippet_end=he,
+                    match_in_speaker=False,
+                ))
+
+        for box_idx, (clean_text, raw_text, speaker) in enumerate(entry.story_boxes):
+            if should_cancel and should_cancel():
+                break
+            diag_matches = matcher(clean_text)
+            if not diag_matches and raw_text != clean_text:
+                raw_matches = matcher(raw_text)
+                if raw_matches:
+                    diag_matches = []
+                    raw_map = self._build_raw_to_clean_map(raw_text)
+                    for r_s, r_e, _ in raw_matches:
+                        c_s = raw_map[min(r_s, len(raw_map) - 1)]
+                        c_e = raw_map[min(r_e, len(raw_map) - 1)]
+                        if c_e <= c_s:
+                            c_e = min(len(clean_text), c_s + max(1, r_e - r_s))
+                        diag_matches.append((c_s, c_e, clean_text[c_s:c_e]))
+
+            for start, end, _match_text in diag_matches:
+                snippet, hs, he = self._build_highlighted_snippet(clean_text, start, end)
+                results.append(SearchResult(
+                    file_path=file_path,
+                    file_type="bundle",
+                    line_number=box_idx + 1,
+                    box_index=box_idx,
+                    speaker=speaker or "System",
+                    full_text=clean_text,
+                    match_snippet=snippet,
+                    start_pos=start,
+                    end_pos=end,
+                    snippet_start=hs,
+                    snippet_end=he,
+                    match_in_speaker=False,
+                ))
+
+            if speaker:
+                spk_matches = matcher(speaker)
+                for start, end, _match_text in spk_matches:
+                    snippet, hs, he = self._build_highlighted_snippet(speaker, start, end)
+                    results.append(SearchResult(
+                        file_path=file_path,
+                        file_type="bundle",
+                        line_number=box_idx + 1,
+                        box_index=box_idx,
+                        speaker=speaker,
+                        full_text=clean_text,
+                        match_snippet=snippet,
+                        start_pos=start,
+                        end_pos=end,
+                        snippet_start=hs,
+                        snippet_end=he,
+                        match_in_speaker=True,
+                    ))
+
+    def _search_cached_subtitle_entry(
+        self,
+        entry: _CachedSearchEntry,
+        file_path: Path,
+        matcher: Callable[[str], List[Tuple[int, int, str]]],
+        results: List[SearchResult],
+        should_cancel: Optional[Callable[[], bool]] = None,
+    ) -> None:
+        for row_idx, (tc_label, row_text) in enumerate(entry.subtitle_rows):
+            if should_cancel and should_cancel():
+                break
+            matches = matcher(row_text)
+            if not matches:
+                continue
+            for start, end, _match_text in matches:
+                snippet, hs, he = self._build_highlighted_snippet(row_text, start, end)
+                results.append(SearchResult(
+                    file_path=file_path,
+                    file_type="subtitle_bundle",
+                    line_number=row_idx + 1,
+                    box_index=row_idx,
+                    speaker=tc_label,
+                    full_text=row_text,
+                    match_snippet=snippet,
+                    start_pos=start,
+                    end_pos=end,
+                    snippet_start=hs,
+                    snippet_end=he,
+                    match_in_speaker=False,
+                ))
+
+    def _search_cached_lipsync_entry(
+        self,
+        entry: _CachedSearchEntry,
+        file_path: Path,
+        matcher: Callable[[str], List[Tuple[int, int, str]]],
+        results: List[SearchResult],
+        should_cancel: Optional[Callable[[], bool]] = None,
+    ) -> None:
+        tag_label = entry.lipsync_tag
+        for box_idx, (clean_text, raw_text) in enumerate(entry.lipsync_boxes):
+            if should_cancel and should_cancel():
+                break
+            diag_matches = matcher(clean_text)
+            if not diag_matches and raw_text != clean_text:
+                raw_matches = matcher(raw_text)
+                if raw_matches:
+                    diag_matches = []
+                    raw_map = self._build_raw_to_clean_map(raw_text)
+                    for r_s, r_e, _ in raw_matches:
+                        c_s = raw_map[min(r_s, len(raw_map) - 1)]
+                        c_e = raw_map[min(r_e, len(raw_map) - 1)]
+                        if c_e <= c_s:
+                            c_e = min(len(clean_text), c_s + max(1, r_e - r_s))
+                        diag_matches.append((c_s, c_e, clean_text[c_s:c_e]))
+            for start, end, _match_text in diag_matches:
+                snippet, hs, he = self._build_highlighted_snippet(clean_text, start, end)
+                results.append(SearchResult(
+                    file_path=file_path,
+                    file_type="lipsync_bundle",
+                    line_number=box_idx + 1,
+                    box_index=box_idx,
+                    speaker=tag_label,
+                    full_text=clean_text,
+                    match_snippet=snippet,
+                    start_pos=start,
+                    end_pos=end,
+                    snippet_start=hs,
+                    snippet_end=he,
+                    match_in_speaker=False,
+                ))
+
+    def _search_text_lines(
+        self,
+        lines: Sequence[str],
+        file_path: Path,
+        matcher: Callable[[str], List[Tuple[int, int, str]]],
+        results: List[SearchResult],
+        should_cancel: Optional[Callable[[], bool]] = None,
+    ) -> None:
+        for line_idx, line in enumerate(lines, 1):
+            if should_cancel and should_cancel():
+                break
+            matches = matcher(line)
+            for start, end, _match_text in matches:
+                snippet, hs, he = self._build_highlighted_snippet(line, start, end)
+                results.append(SearchResult(
+                    file_path=file_path,
+                    file_type="text",
+                    line_number=line_idx,
+                    box_index=None,
+                    speaker="",
+                    full_text=line,
+                    match_snippet=snippet,
+                    start_pos=start,
+                    end_pos=end,
+                    snippet_start=hs,
+                    snippet_end=he,
+                    match_in_speaker=False,
+                ))
+
+    def _load_disk_bundle_cached(self, file_path: Path) -> _CachedSearchEntry:
+        """Load a disk .unity3d/.asset bundle with (norm_path, mtime_ns, size) LRU caching."""
+        use_cache = (
+            load_bundle_story is _REAL_LOAD_BUNDLE_STORY
+            and load_bundle_subtitle is _REAL_LOAD_BUNDLE_SUBTITLE
+            and load_bundle_lipsync is _REAL_LOAD_BUNDLE_LIPSYNC
+        )
+        norm_path: Optional[str] = None
+        stat_before: Optional[Tuple[int, int]] = None
+        if use_cache:
+            try:
+                st = file_path.stat()
+                stat_before = (st.st_mtime_ns, st.st_size)
+                norm_path = self._norm_cache_path(file_path)
+                cached = self._cache_get(norm_path, stat_before[0], stat_before[1])
+                if cached is not None:
+                    return cached
+            except OSError:
+                use_cache = False
+
+        entry: _CachedSearchEntry
+        try:
+            story_doc, env_to_free, _, _ = load_bundle_story(file_path)
+            try:
+                entry = self._build_story_cache_entry(story_doc)
+            finally:
+                dispose_unity_env(env_to_free)
+        except NoTextAssetBundleError:
+            sub_env = None
+            try:
+                sub_doc, sub_env, _, _ = load_bundle_subtitle(file_path)
+                entry = self._build_subtitle_cache_entry(sub_doc)
+            except MonoBehaviourNotFoundError:
+                ls_env = None
+                try:
+                    ls_doc, ls_env, _, _ = load_bundle_lipsync(file_path)
+                    entry = self._build_lipsync_cache_entry(ls_doc, file_path)
+                except UnsupportedLipSyncBundleError as ls_exc:
+                    entry = _CachedSearchEntry(kind="skipped_lipsync", skipped_reason=str(ls_exc))
+                except MonoBehaviourNotFoundError:
+                    entry = _CachedSearchEntry(kind="ignored_bundle")
+                finally:
+                    if ls_env is not None:
+                        dispose_unity_env(ls_env)
+            finally:
+                if sub_env is not None:
+                    dispose_unity_env(sub_env)
+
+        if use_cache and norm_path is not None and stat_before is not None:
+            try:
+                st_after = file_path.stat()
+                if (st_after.st_mtime_ns, st_after.st_size) == stat_before:
+                    self._cache_put(norm_path, stat_before[0], stat_before[1], entry)
+            except OSError:
+                pass
+        return entry
+
+    def _load_disk_text_cached(self, file_path: Path) -> Tuple[str, ...]:
+        """Read and split a disk text file with (norm_path, mtime_ns, size) LRU caching."""
+        use_cache = read_text_file_strictly is _REAL_READ_TEXT_FILE_STRICTLY
+        norm_path: Optional[str] = None
+        stat_before: Optional[Tuple[int, int]] = None
+        if use_cache:
+            try:
+                st = file_path.stat()
+                stat_before = (st.st_mtime_ns, st.st_size)
+                norm_path = self._norm_cache_path(file_path)
+                cached = self._cache_get(norm_path, stat_before[0], stat_before[1])
+                if cached is not None and cached.kind == "text":
+                    return cached.text_lines
+            except OSError:
+                use_cache = False
+
+        decoded = read_text_file_strictly(file_path)
+        lines = tuple(line for line, _eol in split_lines_preserve_eol(decoded.text))
+
+        if use_cache and norm_path is not None and stat_before is not None:
+            try:
+                st_after = file_path.stat()
+                if (st_after.st_mtime_ns, st_after.st_size) == stat_before:
+                    self._cache_put(
+                        norm_path,
+                        stat_before[0],
+                        stat_before[1],
+                        _CachedSearchEntry(kind="text", text_lines=lines),
+                    )
+            except OSError:
+                pass
+        return lines
+
+    @staticmethod
+    def _make_cancel_checker(
+        should_cancel: Optional[Callable[[], bool]],
+        cancel_event: Optional[threading.Event],
+    ) -> Optional[Callable[[], bool]]:
+        if should_cancel is None and cancel_event is None:
+            return None
+        if cancel_event is None:
+            return should_cancel
+        if should_cancel is None:
+            return cancel_event.is_set
+        return lambda: cancel_event.is_set() or bool(should_cancel())
+
+    def _search_file_with_matcher(
         self,
         file_path: Union[str, Path],
         options: SearchOptions,
+        matcher: Callable[[str], List[Tuple[int, int, str]]],
         doc: Optional[Union[StoryDocument, SubtitleDocument, LipSyncOthersDocument, str]] = None,
         on_error: Optional[Callable[[Path, str], None]] = None,
         should_cancel: Optional[Callable[[], bool]] = None,
         on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
     ) -> List[SearchResult]:
-        """Search inside a single file (.unity3d bundle or plain text), optionally using in-memory StoryDocument, SubtitleDocument, LipSyncOthersDocument, or text."""
         if should_cancel and should_cancel():
             return []
         file_path = Path(file_path)
         if not file_path.is_file() and doc is None:
             return []
 
-        matcher = self._compile_matcher(options)
         results: List[SearchResult] = []
         ext = file_path.suffix.lower()
 
-        # 0. In-memory open SubtitleDocument / LipSyncOthersDocument snapshot.
+        # 0. In-memory open SubtitleDocument / LipSyncOthersDocument snapshot (never touches disk/cache).
         if isinstance(doc, SubtitleDocument):
             if options.include_bundles:
                 self._search_subtitle_document(doc, file_path, matcher, results, should_cancel)
@@ -942,119 +1399,21 @@ class ProjectSearchEngine:
             if should_cancel and should_cancel():
                 return results
             try:
-                story_doc = doc if isinstance(doc, StoryDocument) else None
-                if story_doc is None:
-                    try:
-                        story_doc, env_to_free, _, _ = load_bundle_story(file_path)
-                        dispose_unity_env(env_to_free)
-                    except NoTextAssetBundleError:
-                        sub_env = None
-                        try:
-                            sub_doc, sub_env, _, _ = load_bundle_subtitle(file_path)
-                        except MonoBehaviourNotFoundError:
-                            ls_env = None
-                            try:
-                                ls_doc, ls_env, _, _ = load_bundle_lipsync(file_path)
-                            except UnsupportedLipSyncBundleError as ls_exc:
-                                # Dummy category (home, lose, etc.) or zero-JP gacha bundle; skip silently.
-                                if on_skipped_lipsync:
-                                    on_skipped_lipsync(file_path, str(ls_exc))
-                                return results
-                            except MonoBehaviourNotFoundError:
-                                # Non-ADV/non-subtitle/non-LipSync MonoBehaviour bundle (e.g. UIAtlas); ignore cleanly.
-                                return results
-                            finally:
-                                if ls_env is not None:
-                                    dispose_unity_env(ls_env)
-                            self._search_lipsync_document(ls_doc, file_path, matcher, results, should_cancel)
-                            return results
-                        finally:
-                            if sub_env is not None:
-                                dispose_unity_env(sub_env)
-                        self._search_subtitle_document(sub_doc, file_path, matcher, results, should_cancel)
-                        return results
+                if isinstance(doc, StoryDocument):
+                    entry = self._build_story_cache_entry(doc)
+                else:
+                    entry = self._load_disk_bundle_cached(file_path)
 
-                # Check Story Metadata (Box 0: Title, Subtitle, Summary)
-                if story_doc.has_metadata():
-                    meta = story_doc.get_metadata()
-                    for f_name, f_val in (
-                        ("Title", meta.get("title", "")),
-                        ("Subtitle", meta.get("subtitle", "")),
-                        ("Summary", meta.get("summary", "")),
-                    ):
-                        if not f_val:
-                            continue
-                        for start, end, _match_text in matcher(f_val):
-                            snippet, hs, he = self._build_highlighted_snippet(f_val, start, end)
-                            results.append(SearchResult(
-                                file_path=file_path,
-                                file_type="bundle",
-                                line_number=0,
-                                box_index=-1,
-                                speaker=f"[Metadata: {f_name}]",
-                                full_text=f_val,
-                                match_snippet=snippet,
-                                start_pos=start,
-                                end_pos=end,
-                                snippet_start=hs,
-                                snippet_end=he,
-                                match_in_speaker=False,
-                            ))
-
-                for box_idx, box in enumerate(story_doc.boxes):
-                    if should_cancel and should_cancel():
-                        break
-                    # Check dialogue text matches
-                    diag_matches = matcher(box.clean_text)
-                    if not diag_matches and box.text != box.clean_text:
-                        raw_matches = matcher(box.text)
-                        if raw_matches:
-                            # Map raw spans accurately to clean_text rather than fabricating full box (QW-E06)
-                            diag_matches = []
-                            raw_map = self._build_raw_to_clean_map(box.text)
-                            for r_s, r_e, _ in raw_matches:
-                                c_s = raw_map[min(r_s, len(raw_map) - 1)]
-                                c_e = raw_map[min(r_e, len(raw_map) - 1)]
-                                if c_e <= c_s:
-                                    c_e = min(len(box.clean_text), c_s + max(1, r_e - r_s))
-                                diag_matches.append((c_s, c_e, box.clean_text[c_s:c_e]))
-
-                    for start, end, _match_text in diag_matches:
-                        snippet, hs, he = self._build_highlighted_snippet(box.clean_text, start, end)
-                        results.append(SearchResult(
-                            file_path=file_path,
-                            file_type="bundle",
-                            line_number=box_idx + 1,
-                            box_index=box_idx,
-                            speaker=box.speaker or "System",
-                            full_text=box.clean_text,
-                            match_snippet=snippet,
-                            start_pos=start,
-                            end_pos=end,
-                            snippet_start=hs,
-                            snippet_end=he,
-                            match_in_speaker=False,
-                        ))
-
-                    # Check speaker matches (independent of dialogue matches)
-                    if box.speaker:
-                        spk_matches = matcher(box.speaker)
-                        for start, end, _match_text in spk_matches:
-                            snippet, hs, he = self._build_highlighted_snippet(box.speaker, start, end)
-                            results.append(SearchResult(
-                                file_path=file_path,
-                                file_type="bundle",
-                                line_number=box_idx + 1,
-                                box_index=box_idx,
-                                speaker=box.speaker,
-                                full_text=box.clean_text,
-                                match_snippet=snippet,
-                                start_pos=start,
-                                end_pos=end,
-                                snippet_start=hs,
-                                snippet_end=he,
-                                match_in_speaker=True,
-                            ))
+                if entry.kind == "story":
+                    self._search_cached_story_entry(entry, file_path, matcher, results, should_cancel)
+                elif entry.kind == "subtitle":
+                    self._search_cached_subtitle_entry(entry, file_path, matcher, results, should_cancel)
+                elif entry.kind == "lipsync":
+                    self._search_cached_lipsync_entry(entry, file_path, matcher, results, should_cancel)
+                elif entry.kind == "skipped_lipsync":
+                    if on_skipped_lipsync:
+                        on_skipped_lipsync(file_path, entry.skipped_reason)
+                # "ignored_bundle" -> non-ADV/non-subtitle/non-LipSync MonoBehaviour; return [] cleanly.
             except Exception as e:
                 if on_error:
                     on_error(file_path, f"Bundle load error: {e}")
@@ -1063,35 +1422,225 @@ class ProjectSearchEngine:
         elif ext in (".txt", ".json", ".csv", ".tsv") and options.include_text:
             try:
                 if isinstance(doc, str):
-                    lines = [line for line, _eol in split_lines_preserve_eol(doc)]
+                    lines: Sequence[str] = [line for line, _eol in split_lines_preserve_eol(doc)]
                 else:
-                    decoded = read_text_file_strictly(file_path)
-                    lines = [line for line, _eol in split_lines_preserve_eol(decoded.text)]
-                for line_idx, line in enumerate(lines, 1):
-                    if should_cancel and should_cancel():
-                        break
-                    matches = matcher(line)
-                    for start, end, _match_text in matches:
-                        snippet, hs, he = self._build_highlighted_snippet(line, start, end)
-                        results.append(SearchResult(
-                            file_path=file_path,
-                            file_type="text",
-                            line_number=line_idx,
-                            box_index=None,
-                            speaker="",
-                            full_text=line,
-                            match_snippet=snippet,
-                            start_pos=start,
-                            end_pos=end,
-                            snippet_start=hs,
-                            snippet_end=he,
-                            match_in_speaker=False,
-                        ))
+                    lines = self._load_disk_text_cached(file_path)
+                self._search_text_lines(lines, file_path, matcher, results, should_cancel)
             except Exception as e:
                 if on_error:
                     on_error(file_path, f"Text read error: {e}")
 
         return results
+
+    def search_file(
+        self,
+        file_path: Union[str, Path],
+        options: SearchOptions,
+        doc: Optional[Union[StoryDocument, SubtitleDocument, LipSyncOthersDocument, str]] = None,
+        on_error: Optional[Callable[[Path, str], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
+        on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> List[SearchResult]:
+        """Search inside a single file (.unity3d bundle or plain text), optionally using in-memory StoryDocument, SubtitleDocument, LipSyncOthersDocument, or text."""
+        cancel_fn = self._make_cancel_checker(should_cancel, cancel_event)
+        if cancel_fn and cancel_fn():
+            return []
+        file_path = Path(file_path)
+        if not file_path.is_file() and doc is None:
+            return []
+        matcher = self._compile_matcher(options)
+        return self._search_file_with_matcher(
+            file_path,
+            options,
+            matcher,
+            doc=doc,
+            on_error=on_error,
+            should_cancel=cancel_fn,
+            on_skipped_lipsync=on_skipped_lipsync,
+        )
+
+    def search_files(
+        self,
+        files: Iterable[Union[str, Path]],
+        options: SearchOptions,
+        on_progress: Optional[Callable[[int, int, str], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
+        in_memory_docs: Optional[Dict[Path, Any]] = None,
+        on_error: Optional[Callable[[Path, str], None]] = None,
+        skip_paths: Optional[set] = None,
+        on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> List[SearchResult]:
+        """Search an explicit sequence of files with bounded parallelism and deterministic result ordering."""
+        cancel_fn = self._make_cancel_checker(should_cancel, cancel_event)
+        if cancel_fn and cancel_fn():
+            return []
+
+        raw_files = [Path(f) for f in files]
+        total_files = len(raw_files)
+        if total_files == 0:
+            return []
+
+        resolved_mem_docs: Dict[Path, Any] = {}
+        if in_memory_docs:
+            for k, v in in_memory_docs.items():
+                try:
+                    rk = Path(k).resolve()
+                except (OSError, RuntimeError):
+                    rk = Path(k)
+                resolved_mem_docs[rk] = v
+
+        candidates: List[Tuple[int, int, Path, Any]] = []
+        for idx, fp in enumerate(raw_files, 1):
+            if cancel_fn and cancel_fn():
+                return []
+            try:
+                resolved_fp = fp.resolve()
+            except (OSError, RuntimeError):
+                resolved_fp = fp
+            if skip_paths and (fp in skip_paths or resolved_fp in skip_paths):
+                continue
+            mem_doc = None
+            if in_memory_docs:
+                if fp in in_memory_docs:
+                    mem_doc = in_memory_docs[fp]
+                elif resolved_fp in in_memory_docs:
+                    mem_doc = in_memory_docs[resolved_fp]
+                elif resolved_fp in resolved_mem_docs:
+                    mem_doc = resolved_mem_docs[resolved_fp]
+            candidates.append((len(candidates), idx, fp, mem_doc))
+
+        if not candidates:
+            return []
+
+        matcher = self._compile_matcher(options)
+        use_fast_path = type(self).search_file is ProjectSearchEngine.search_file
+        all_results: List[SearchResult] = []
+
+        if len(candidates) < PARALLEL_SEARCH_THRESHOLD:
+            for _order_idx, orig_idx, fp, mem_doc in candidates:
+                if cancel_fn and cancel_fn():
+                    break
+                if on_progress:
+                    on_progress(orig_idx, total_files, fp.name)
+                if cancel_fn and cancel_fn():
+                    break
+                if use_fast_path:
+                    res = self._search_file_with_matcher(
+                        fp,
+                        options,
+                        matcher,
+                        doc=mem_doc,
+                        on_error=on_error,
+                        should_cancel=cancel_fn,
+                        on_skipped_lipsync=on_skipped_lipsync,
+                    )
+                else:
+                    res = self.search_file(
+                        fp,
+                        options,
+                        doc=mem_doc,
+                        on_error=on_error,
+                        should_cancel=cancel_fn,
+                        on_skipped_lipsync=on_skipped_lipsync,
+                    )
+                all_results.extend(res)
+            return all_results
+
+        local_cancel = threading.Event()
+
+        def _worker_is_cancelled() -> bool:
+            return local_cancel.is_set() or (cancel_fn is not None and bool(cancel_fn()))
+
+        def _scan_worker(order_idx: int, fp: Path, mem_doc: Any) -> _FileSearchOutcome:
+            if _worker_is_cancelled():
+                return _FileSearchOutcome(order_idx, fp, [], [], [])
+            local_errors: List[Tuple[Path, str]] = []
+            local_skipped: List[Tuple[Path, str]] = []
+
+            def _rec_err(err_fp: Path, reason: str) -> None:
+                local_errors.append((err_fp, reason))
+
+            def _rec_skip(sk_fp: Path, reason: str) -> None:
+                local_skipped.append((sk_fp, reason))
+
+            if use_fast_path:
+                res = self._search_file_with_matcher(
+                    fp,
+                    options,
+                    matcher,
+                    doc=mem_doc,
+                    on_error=_rec_err if on_error else None,
+                    should_cancel=_worker_is_cancelled,
+                    on_skipped_lipsync=_rec_skip if on_skipped_lipsync else None,
+                )
+            else:
+                res = self.search_file(
+                    fp,
+                    options,
+                    doc=mem_doc,
+                    on_error=_rec_err if on_error else None,
+                    should_cancel=_worker_is_cancelled,
+                    on_skipped_lipsync=_rec_skip if on_skipped_lipsync else None,
+                )
+            return _FileSearchOutcome(order_idx, fp, res, local_errors, local_skipped)
+
+        outcomes: List[Optional[_FileSearchOutcome]] = [None] * len(candidates)
+        cancelled = False
+        pool = ThreadPoolExecutor(
+            max_workers=_search_worker_count(len(candidates)),
+            thread_name_prefix="misora-search",
+        )
+        try:
+            future_to_order: Dict[Any, int] = {}
+            for order_idx, _orig_idx, fp, mem_doc in candidates:
+                if _worker_is_cancelled():
+                    local_cancel.set()
+                    cancelled = True
+                    break
+                fut = pool.submit(_scan_worker, order_idx, fp, mem_doc)
+                future_to_order[fut] = order_idx
+
+            if not cancelled:
+                completed = 0
+                for fut in as_completed(future_to_order):
+                    if _worker_is_cancelled():
+                        local_cancel.set()
+                        cancelled = True
+                        break
+                    outcome = fut.result()
+                    outcomes[outcome.order_idx] = outcome
+                    completed += 1
+                    if on_progress:
+                        on_progress(completed, total_files, outcome.file_path.name)
+                    if _worker_is_cancelled():
+                        local_cancel.set()
+                        cancelled = True
+                        break
+        except Exception:
+            local_cancel.set()
+            cancelled = True
+            raise
+        finally:
+            if cancelled:
+                pool.shutdown(wait=False, cancel_futures=True)
+            else:
+                pool.shutdown(wait=True)
+
+        # Merge strictly in canonical discovery order (file_order, box_idx, match_start).
+        for outcome in outcomes:
+            if outcome is None:
+                continue
+            if on_error:
+                for err_fp, err_msg in outcome.errors:
+                    on_error(err_fp, err_msg)
+            if on_skipped_lipsync:
+                for sk_fp, sk_msg in outcome.skipped_lipsync:
+                    on_skipped_lipsync(sk_fp, sk_msg)
+            all_results.extend(outcome.results)
+
+        return all_results
 
     def search_directory(
         self,
@@ -1104,11 +1653,15 @@ class ProjectSearchEngine:
         on_error: Optional[Callable[[Path, str], None]] = None,
         skip_paths: Optional[set] = None,
         on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> List[SearchResult]:
         """
         Search recursively through all candidate files in a directory.
         Provides live progress callbacks, error reporting, and cancellation checks.
         """
+        cancel_fn = self._make_cancel_checker(should_cancel, cancel_event)
+        if cancel_fn and cancel_fn():
+            return []
         directory = Path(directory)
         if not directory.is_dir():
             return []
@@ -1136,11 +1689,12 @@ class ProjectSearchEngine:
                 continue
             if Path(root).name.casefold() == "bepinex":
                 dirs[:] = [name for name in dirs if name.casefold() not in {"plugins", "config"}]
-            if should_cancel and should_cancel():
+            dirs.sort(key=str.casefold)
+            if cancel_fn and cancel_fn():
                 dirs[:] = []
                 break
-            for f in files:
-                if should_cancel and should_cancel():
+            for f in sorted(files, key=str.casefold):
+                if cancel_fn and cancel_fn():
                     break
                 ext = Path(f).suffix.lower()
                 if ext in exts:
@@ -1148,30 +1702,16 @@ class ProjectSearchEngine:
             if not recursive:
                 break
 
-        total_files = len(all_files)
-        all_results: List[SearchResult] = []
+        if cancel_fn and cancel_fn():
+            return []
 
-        for idx, fp in enumerate(all_files, 1):
-            if should_cancel and should_cancel():
-                break
-            resolved_fp = fp.resolve()
-            if skip_paths and (fp in skip_paths or resolved_fp in skip_paths):
-                continue
-            if on_progress:
-                on_progress(idx, total_files, fp.name)
-            mem_doc = None
-            if in_memory_docs:
-                mem_doc = in_memory_docs.get(fp)
-                if mem_doc is None:
-                    mem_doc = in_memory_docs.get(resolved_fp)
-            res = self.search_file(
-                fp,
-                options,
-                doc=mem_doc,
-                on_error=on_error,
-                should_cancel=should_cancel,
-                on_skipped_lipsync=on_skipped_lipsync,
-            )
-            all_results.extend(res)
-
-        return all_results
+        return self.search_files(
+            all_files,
+            options,
+            on_progress=on_progress,
+            should_cancel=cancel_fn,
+            in_memory_docs=in_memory_docs,
+            on_error=on_error,
+            skip_paths=skip_paths,
+            on_skipped_lipsync=on_skipped_lipsync,
+        )

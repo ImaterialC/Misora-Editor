@@ -22,6 +22,9 @@ from core.mecab import (
     RENDER_LABEL_TO_STYLE,
     RENDER_STYLE_LABELS,
     RENDER_STYLES,
+    RUBY_LABEL_TO_SCOPE,
+    RUBY_SCOPE_LABELS,
+    RUBY_SCOPES,
     MecabConfig,
     canonical_mecab_identity,
     detect_python_backend,
@@ -83,6 +86,10 @@ def _build_mecab_section(self, body: tk.Frame) -> None:
             master=self.window,
             value=READING_TARGET_LABELS.get(committed.reading_target, READING_TARGET_LABELS["hiragana"]),
         )
+        self._mecab_vars["ruby_scope"] = tk.StringVar(
+            master=self.window, value=RUBY_SCOPE_LABELS[committed.ruby_scope],
+        )
+        self._mecab_vars["wakati"] = tk.BooleanVar(master=self.window, value=committed.wakati)
         self._mecab_vars["exe_path"] = tk.StringVar(master=self.window, value=committed.exe_path)
         self._mecab_vars["dic_dir"] = tk.StringVar(master=self.window, value=committed.dic_dir)
         self._mecab_vars["trusted"] = tk.BooleanVar(master=self.window, value=committed.is_exe_trusted)
@@ -135,7 +142,7 @@ def _build_mecab_section(self, body: tk.Frame) -> None:
         width=18,
     )
     cmb_style.pack(side="left", padx=(0, 10))
-    self._track_tooltip(cmb_style, "Above-Kanji Ruby (Dialogue + Raw Text) or Inline Parentheses (All Script uses Inline)")
+    self._track_tooltip(cmb_style, "Above-Text Ruby (Dialogue + Raw Text) or Inline Parentheses (All Script uses Inline)")
 
     self._role(
         tk.Label(row_fmt, text="Reading:", anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
@@ -149,7 +156,21 @@ def _build_mecab_section(self, body: tk.Frame) -> None:
         width=12,
     )
     cmb_target.pack(side="left")
-    self._track_tooltip(cmb_target, "Target display reading: Hiragana, Katakana, Romaji, or Wakati word spacing")
+    self._track_tooltip(cmb_target, "Choose None for word spacing without readings")
+
+    row_scope = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
+    row_scope.pack(fill="x", pady=2)
+    self._role(
+        tk.Label(row_scope, text="Ruby Scope:", width=16, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"]),
+        "fg_text",
+    ).pack(side="left")
+    ttk.Combobox(
+        row_scope, textvariable=self._mecab_vars["ruby_scope"],
+        values=tuple(RUBY_SCOPE_LABELS[s] for s in RUBY_SCOPES), state="readonly", width=32,
+    ).pack(side="left")
+    ttk.Checkbutton(
+        row_scope, text="Word spacing (Wakati)", variable=self._mecab_vars["wakati"],
+    ).pack(side="left", padx=(10, 0))
 
     # Row 3: mecab.exe path
     row_exe = self._role(tk.Frame(frame, bg=theme["bg_panel"]), "panel")
@@ -247,7 +268,7 @@ def _build_mecab_section(self, body: tk.Frame) -> None:
     # Draft traces
     self._track_trace(self._mecab_vars["exe_path"], self._on_mecab_path_draft_edited)
     self._track_trace(self._mecab_vars["dic_dir"], self._on_mecab_path_draft_edited)
-    for key in ("backend", "render_style", "reading_target", "trusted"):
+    for key in ("backend", "render_style", "reading_target", "ruby_scope", "wakati", "trusted"):
         self._track_trace(self._mecab_vars[key], self._on_mecab_option_draft_changed)
 
     self._sync_mecab_controls_state()
@@ -279,6 +300,8 @@ def _refresh_mecab_surfaces_after_hold_release(self) -> None:
     app = getattr(self, "app", None)
     if app is None or getattr(app, "_destroyed", False):
         return
+    from ui.live_preview import refresh_mecab
+    refresh_mecab(app)
     refresh_raw = getattr(app, "_refresh_raw_text_panel", None)
     if callable(refresh_raw):
         try:
@@ -323,6 +346,8 @@ def _build_mecab_candidate_config(self) -> MecabConfig:
         trusted_identity="",
         render_style=render_style,
         reading_target=reading_target,
+        ruby_scope=RUBY_LABEL_TO_SCOPE.get(self._mecab_vars["ruby_scope"].get(), "kanji_only"),
+        wakati=bool(self._mecab_vars["wakati"].get()),
     )
     if cand.trusted and cand.current_identity:
         cand.trusted_identity = cand.current_identity

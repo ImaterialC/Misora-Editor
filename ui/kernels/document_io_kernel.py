@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from ui.legacy_seam import legacy_host as legacy
@@ -41,7 +42,7 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
             legacy.messagebox.showwarning(
                 "No Story Files Found",
                 f"Folder '{folder.name}' contains no Princess Connect story files (.unity3d, .asset, .txt).\n\n"
-                f"Search and project scopes were left completely unchanged.",
+                f"The search scope and Game Folder were left unchanged.",
                 parent=self
             )
             return
@@ -58,7 +59,6 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
         if ans:
             self.selected_search_folder = folder
             self.last_opened_dir = folder
-            self.folder_path_var.set(str(folder))
             self.scope_var.set("folder")
             self._sync_scope_widgets()
             self._save_user_prefs(silent=True)
@@ -74,7 +74,7 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
             self._sync_scope_widgets()
             self._save_user_prefs(silent=True)
             self.lbl_status.config(
-                text=f"Opened \"{story_files[0].name}\" from folder. Search scope set to Current File(s)."
+                text=f"Opened \"{story_files[0].name}\" from folder. Search scope set to Current File."
             )
         except Exception as exc:  # noqa: BLE001
             self.logger.error(source_label, f"Could not open {story_files[0].name}: {exc}")
@@ -96,19 +96,18 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
                         opened += 1
                     except Exception as exc:  # noqa: BLE001
                         self.logger.error(source_label, f"Could not open {sf.name}: {exc}")
-                # When all files are opened into tabs, switch scope to Current File(s)
+                # When all files are opened into tabs, switch scope to Current File
                 self.scope_var.set("current")
                 self._sync_scope_widgets()
                 self._save_user_prefs(silent=True)
                 self.lbl_status.config(
-                    text=f"Opened {opened} file(s) into tabs. Search scope set to Current File(s)."
+                    text=f"Opened {opened} file(s) into tabs. Search scope set to Current File."
                 )
             else:
                 self.lbl_status.config(text=f"{source_label} cancelled by user.")
         elif ans is False:
             # "No" = Set search scope to this folder only (open nothing)
             self.selected_search_folder = folder
-            self.folder_path_var.set(str(folder))
             self.scope_var.set("folder")
             self._sync_scope_widgets()
             self._save_user_prefs(silent=True)
@@ -119,6 +118,22 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
         else:
             # "Cancel" = Abort: do nothing, touch nothing!
             self.lbl_status.config(text=f"{source_label} cancelled. No changes made.")
+
+
+def search_scope_path(self, scope: str) -> Optional[Path]:
+    """Honor the displayed path, including an explicit clear, for Find and Replace All."""
+    displayed = vars(self).get("_folder_path_scope")
+    field = getattr(self, "folder_path_var", None)
+    if field is not None and displayed in (None, scope):
+        entered = field.get().strip()
+        if entered:
+            return Path(entered)
+        if displayed == scope:
+            return None
+    # Legacy callers may set the scope directly without displaying the path row.
+    if scope == "folder":
+        return getattr(self, "selected_search_folder", None)
+    return getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
 
 
 def _set_project_folder(self, folder: Union[str, legacy.Path]) -> None:
@@ -136,6 +151,8 @@ def _resolve_xuat_text_root(self, proj_dir: Optional[legacy.Path]) -> Optional[l
     """Resolve XUAT text root strictly to Translation\\en\\Text (or Text)."""
     if not proj_dir:
         return None
+    if proj_dir.name.casefold() == "text" and proj_dir.is_dir():
+        return proj_dir
     candidates = [
         proj_dir / "src" / "BepInEx" / "Translation" / "en" / "Text",
         proj_dir / "BepInEx" / "Translation" / "en" / "Text",
@@ -251,6 +268,7 @@ def _reject_unsupported_structural_op(self, op_label: str) -> bool:
 
 def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
     """Open and display a .unity3d bundle or plain-text script file."""
+    tier2_input = legacy.Path(file_path).absolute()
     file_path = legacy.Path(file_path).resolve()
     if not file_path.is_file():
         self.logger.error("File I/O", f"Cannot find file: {file_path}")
@@ -347,6 +365,7 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
                         "encoding": decoded.encoding,
                         "has_bom": decoded.has_bom,
                         "newline": decoded.newline,
+                        "saved_text": content,
                     },
                 }
             else:
@@ -370,6 +389,7 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
                         "encoding": decoded.encoding,
                         "has_bom": decoded.has_bom,
                         "newline": decoded.newline,
+                        "saved_text": content,
                     },
                 }
         except Exception as e:
@@ -563,6 +583,10 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
             from core.raw_text_snapshot import capture_raw_text_snapshot
             staged["cache"]["raw_text_snapshot"] = capture_raw_text_snapshot(doc)
         self.open_documents[file_path] = staged["cache"]
+        if is_bundle and isinstance(doc, legacy.StoryDocument):
+            from ui.kernels import tier2_kernel
+            staged["cache"]["tier2_alias"] = str(tier2_input) != str(file_path)
+            tier2_kernel.attach(self, file_path, staged["cache"])
         # Q-08: Record immutable original Box 0 metadata snapshot after cache pruning
         meta_key = self._norm_meta_path_key(file_path)
         if meta_key and isinstance(staged.get("cache"), dict):
@@ -730,8 +754,8 @@ def _update_views(self) -> None:
                 self._focus_continuous_box(-1, move_cursor=True)
             else:
                 self._clear_widget_owners("dialogue", "speaker", "quick_edit")
-                if hasattr(self, "dialogue_preview_canvas") and self._is_widget_packed(self.dialogue_preview_canvas):
-                    self.dialogue_preview_canvas.pack_forget()
+                from ui.live_preview import sync_split
+                sync_split(self)
                 if hasattr(self, "clean_editor_row") and self._is_widget_packed(self.clean_editor_row):
                     self.clean_editor_row.pack_forget()
                 if hasattr(self, "ruler_clean") and self._is_widget_packed(self.ruler_clean):
@@ -766,15 +790,7 @@ def _update_views(self) -> None:
     if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
         self.panel_box0_metadata.pack_forget()
     self._clear_hidden_box0_widgets()
-    if compiled and not self.var_continuous_view.get():
-        if hasattr(self, "clean_editor_row") and self._is_widget_packed(self.clean_editor_row):
-            self.clean_editor_row.pack_forget()
-        if hasattr(self, "ruler_clean") and self._is_widget_packed(self.ruler_clean):
-            self.ruler_clean.pack_forget()
-        if hasattr(self, "dialogue_preview_canvas") and not self._is_widget_packed(self.dialogue_preview_canvas):
-            self.dialogue_preview_canvas.pack(fill="both", expand=True)
-    else:
-        self._hide_dialogue_preview_and_restore_editor()
+    self._hide_dialogue_preview_and_restore_editor()
 
     total_boxes = len(self.current_doc.boxes)
     self.current_box_idx = max(0, min(self.current_box_idx, total_boxes - 1))
@@ -820,12 +836,6 @@ def _update_views(self) -> None:
         dual = getattr(self, "_dual_view_controller", None)
         if dual is not None and getattr(dual, "active", False):
             dual._sync_pool_cards()
-    elif compiled:
-        self._clear_widget_owners("dialogue")
-        self._render_dialogue_preview_frame(box.speaker, box.clean_text)
-        self.gd_canvas.yview_moveto(0.0)
-        self.gd_inner.update_idletasks()
-        self._sync_gd_scroll_bounds()
     else:
         self.txt_dialogue.config(state="normal")
         self.txt_dialogue.delete("1.0", legacy.tk.END)
@@ -962,15 +972,10 @@ def _sync_clean_view_to_current_box(self) -> None:
     if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists() and not self.var_continuous_view.get():
         self.txt_dialogue.config(state="normal")
         self.txt_dialogue.delete("1.0", legacy.tk.END)
-        if self.var_preview_compiled.get():
-            self._insert_compiled_ngui_text(self.txt_dialogue, "1.0", box.clean_text)
-            self.txt_dialogue.config(state="disabled")
-            self._clear_widget_owners("dialogue")
-        else:
-            self.txt_dialogue.insert("1.0", box.clean_text)
-            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
-            self._highlight_ngui_tags()
-            self._highlight_dialogue_matches()
+        self.txt_dialogue.insert("1.0", box.clean_text)
+        self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+        self._highlight_ngui_tags()
+        self._highlight_dialogue_matches()
         self._auto_resize_dialogue_box()
     self._update_char_overflow_indicator()
 
@@ -1219,6 +1224,7 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
         entry["encoding"] = decoded.encoding
         entry["has_bom"] = decoded.has_bom
         entry["newline"] = decoded.newline
+        entry["saved_text"] = decoded.text
         if v2_doc is not None:
             entry["doc"] = v2_doc
             entry["env"] = None
@@ -1243,6 +1249,8 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
         entry["modified_box_uids"] = set()
         entry["current_box_idx"] = 0
         entry["is_box0_active"] = False
+        from ui.kernels import tier2_kernel
+        tier2_kernel.attach(self, file_path, entry)
         self._refresh_opened_files_list()
         return True
     except Exception as ex_reload:
@@ -1606,6 +1614,14 @@ def _inject_document_entry(
         if getattr(self, "logger", None):
             self.logger.exception(f"Destination inject failed for '{cur_p}' -> '{safe_dest}':", exc)
         return False, f"{cur_p.name}: {exc}"
+
+    engine = getattr(self, "search_engine", None)
+    inv = getattr(engine, "invalidate_path", None)
+    if callable(inv):
+        try:
+            inv(safe_dest)
+        except Exception:
+            pass
 
     # Preserve entry["source_fingerprint"] & entry["stale_disk_diverged"] untouched (source file did not change).
     if isinstance(entry, dict):
@@ -2039,6 +2055,7 @@ def open_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
     # Safeguard 3: All files missing grace -> restore empty state cleanly
     if not opened_entries:
         self._current_project_path = None
+        self._workspace_baseline = None
         self._update_top_header_title()
         self._sync_scope_widgets()
         self._update_views()
@@ -2089,7 +2106,13 @@ def open_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         self.logger.warning("Workspace", full_notice)
         legacy.messagebox.showwarning("Project Open Notice", full_notice, parent=self)
 
+    from ui.kernels.persistence_kernel import workspace_session
     self._current_project_path = ws_path
+    from ui.kernels import tier2_kernel
+    for path, entry in self.open_documents.items():
+        tier2_kernel.attach(self, path, entry)
+    # Missing files and unresolved locks during load are not user edits.
+    self._workspace_baseline = workspace_session(self, ws_path).to_dict()
     self.last_project_dir = ws_path.parent
     self.lbl_status.config(text=f"Opened project '{ws_path.name}' ({len(opened_entries)} file(s)).")
     return True

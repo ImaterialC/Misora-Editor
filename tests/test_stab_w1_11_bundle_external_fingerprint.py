@@ -194,6 +194,8 @@ class TestStabW111BundleExternalFingerprint(unittest.TestCase):
         app.speaker_var = _DummyVar("")
         app.xuat_search_roots = []
         app.selected_search_folder = None
+        app._card_widgets = {}
+        app._test_bypass_dialogs = True
         app.lbl_status = _DummyLabel("Ready")
         app.txt_dialogue = _DummyText("")
         app.txt_continuous = _DummyText("")

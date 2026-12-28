@@ -84,6 +84,8 @@ def restore_stable_locks(
 
 def _cancel_mtl_box_requests(self) -> None:
     """Cancel in-flight single-box F8 and Dialogue drawer translation events."""
+    from ui.mtl_drawer_helpers import disarm
+    disarm(self)
     self_vars = vars(self) if hasattr(self, "__dict__") else {}
     ev = self_vars.get("_mtl_box_cancel_event")
     if ev is not None:
@@ -430,7 +432,8 @@ def _on_mtl_drawer_apply_engine(self, engine_name: str) -> bool:
     self._mark_document_dirty(self.current_file_path)
     self._dirty_state_changed()
     self._update_views()
-    self.show_toast(f"✓ Applied {engine_name} translation to Box {b_idx + 1}")
+    from ui.mtl_drawer_helpers import display_name
+    self.show_toast(f"✓ Applied {display_name(engine_name, self.mtl_config)} translation to Box {b_idx + 1}")
     return True
 
 
@@ -967,7 +970,7 @@ def on_translate_current_box(self) -> None:
     if not raw_text.strip():
         self.show_toast("Current box has no text to translate")
         return
-    orig_text = raw_text if self.mtl_config.active_engine == "ATLAS V14 (32-bit Bridge)" else raw_text.strip()
+    orig_text = raw_text if self.mtl_config.active_engine in ("ATLAS V14 (32-bit Bridge)", "Custom Offline CLI") else raw_text.strip()
 
     cfg = host.MTLConfig.from_dict(self.mtl_config.to_dict())
     engine_name = cfg.active_engine

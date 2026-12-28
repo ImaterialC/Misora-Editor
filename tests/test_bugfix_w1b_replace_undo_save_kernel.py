@@ -94,6 +94,10 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
         app._saved_state_checkpoints = {}
         app.sync_manager = None
         app.search_engine = None
+        app.mtl_config = None
+        app._card_widgets = {}
+        app.txt_dialogue = None
+        app._test_bypass_dialogs = True
         app.logger = Mock()
         app.lbl_status = Mock()
         app.set_status = Mock()
@@ -379,6 +383,7 @@ class TestBugfixW1BReplaceUndoSaveKernel(unittest.TestCase):
             app.var_sync_xuat = _Value(False)
             app.xuat_search_roots = []
             app.undo_journal = MasterUndoJournal()
+            app.search_engine = None
             app.logger = Mock()
             app._get_backup_dir = Mock(return_value=root / "backups")
             app._find_open_doc_key = misora.MisoraApp._find_open_doc_key.__get__(app)
