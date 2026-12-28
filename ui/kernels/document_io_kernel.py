@@ -221,6 +221,7 @@ def _load_supported_bundle(
     """
     try:
         doc, env, obj, asset_name = legacy.load_bundle_story(file_path)
+        doc._bundle_asset_name = asset_name
         return doc, env, obj, asset_name, "story"
     except legacy.NoTextAssetBundleError:
         try:
@@ -270,6 +271,9 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
     """Open and display a .unity3d bundle or plain-text script file."""
     tier2_input = legacy.Path(file_path).absolute()
     file_path = legacy.Path(file_path).resolve()
+    if legacy.canonical_path_key(file_path) in vars(self).get("_bundle_mutating", ()):
+        self.set_status("Bundle recovery in progress. Try again when it finishes.", is_error=True)
+        return False
     if not file_path.is_file():
         self.logger.error("File I/O", f"Cannot find file: {file_path}")
         legacy.messagebox.showerror("File Error", f"Cannot find file: {file_path}")
@@ -1496,6 +1500,8 @@ def _collect_open_doc_descriptors(
                 is_dirty=is_dirty,
                 is_active=(key == pref_key),
                 stale_disk_diverged=bool(info.get("stale_disk_diverged", False)),
+                asset_name=getattr(getattr(doc, "meta", None), "asset_name",
+                                   getattr(doc, "_bundle_asset_name", None)),
             )
         )
 
@@ -1523,6 +1529,8 @@ def _collect_open_doc_descriptors(
                 is_dirty=bool(getattr(self, "is_dirty", False)),
                 is_active=(cur_key == pref_key),
                 stale_disk_diverged=False,
+                asset_name=getattr(getattr(doc, "meta", None), "asset_name",
+                                   getattr(doc, "_bundle_asset_name", None)),
             )
         )
 
@@ -1535,6 +1543,7 @@ def _collect_open_doc_descriptors(
                 is_dirty=d.is_dirty,
                 is_active=(legacy.canonical_path_key(d.path) == cur_key),
                 stale_disk_diverged=d.stale_disk_diverged,
+                asset_name=d.asset_name,
             )
             for d in descriptors
         ]
@@ -1551,6 +1560,8 @@ def _inject_document_entry(
     """Execute a single planned inject target (in-place delegation or separate destination)."""
     cur_p = legacy.Path(path).resolve()
     target_dest = legacy.Path(legacy.os.path.abspath(str(dest_path)))
+    if legacy.canonical_path_key(target_dest.resolve()) in vars(self).get("_bundle_mutating", ()):
+        return False, f"{target_dest.name}: Bundle recovery in progress."
 
     # Branch A: In-place save preserves 100% of DEC-18, DEC-21, .bak, XU003, registry, and XUAT sync.
     if legacy.canonical_path_key(target_dest) == legacy.canonical_path_key(cur_p):

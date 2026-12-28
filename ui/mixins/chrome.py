@@ -394,6 +394,8 @@ class ChromeMixin:
         tools_menu.add_command(label="Translator Assistant...", command=self.on_open_translator_assistant, accelerator="Ctrl+T")
         tools_menu.add_command(label="Translate Current Box", command=self.on_translate_current_box, accelerator="F8")
         tools_menu.add_command(label="Batch Translate Story...", command=self.on_batch_translate)
+        tools_menu.add_command(label="Check Installed Bundle Integrity...", command=self.on_open_bundle_integrity_checker)
+        tools_menu.add_command(label="Inspect Installed Translations...", command=self.on_open_translation_inspector)
         tools_menu.add_command(label="XUAT Translation Archiving...", command=self.on_clean_archive_xuat)
         tools_menu.add_command(
             label="Clear Dialogue (Keep Skeleton Only)...",

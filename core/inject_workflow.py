@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from core.story_files import StoryError, assert_no_reparse_in_path, is_windows_reserved_name
+from core.story_family import canonical_install_filename
 
 _DOC_TYPE_LABELS: Dict[str, str] = {
     "story": "ADV",
@@ -41,6 +42,7 @@ class OpenDocDescriptor:
     is_dirty: bool
     is_active: bool
     stale_disk_diverged: bool = False
+    asset_name: Optional[str] = None
 
     @property
     def type_label(self) -> str:
@@ -324,6 +326,9 @@ def build_inject_plan(
             forced_in_place = True
         elif valid_dest_dir is not None:
             t_dest = valid_dest_dir / d.path.name
+            if is_path_inside_redirected_resources(t_dest):
+                name, _ = canonical_install_filename(d.path, doc_kind=d.doc_kind, asset_name=d.asset_name)
+                t_dest = valid_dest_dir / name
             same = canonical_path_key(t_dest) == canonical_path_key(d.path)
             forced_in_place = False
         else:

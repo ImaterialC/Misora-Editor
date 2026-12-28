@@ -1,6 +1,6 @@
 # Misora — Technical Specification & Invariants
 
-**Applies to:** `v1.6.1` Final Consolidated Gate (`release/v161-marathon`) · public release baseline `1.5.0`.
+**Applies to:** `v1.6.2` Final Consolidated Gate (`release/v162-integrity-and-inspection`) · public release baseline `1.5.0`.
 **Purpose:** current runtime/data contracts only. No issue backlog, milestone log, or research transcript.
 **Authority:** verify implementation in working-tree source and tests before modifying; binding exceptions/waivers live in [DECISIONS.md](../project/DECISIONS.md). Module ownership lives in [ARCHITECTURE.md](../architecture/ARCHITECTURE.md).
 

@@ -139,6 +139,9 @@ def _on_app_exit(self) -> None:
     """
     if getattr(self, "_exit_in_progress", False):
         return
+    if vars(self).get("_bundle_mutating"):
+        self.set_status("Wait for bundle recovery to finish before exiting.", is_error=True)
+        return
     self._exit_in_progress = True
     completed_destroy = False
     try:
@@ -225,6 +228,10 @@ def _teardown_app_resources(self) -> None:
 
 
 def _close_dialogs_and_hooks(self) -> None:
+    from ui.kernels.bundle_tools_kernel import dialogs
+    for dialog in dialogs(self):
+        with legacy.suppress(Exception):
+            dialog.close(shutdown=True)
     if vars(self).get("_subtitle_workspace") is not None:
         with legacy.suppress(Exception):
             self._subtitle_workspace.destroy()

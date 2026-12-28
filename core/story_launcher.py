@@ -260,6 +260,7 @@ def _show_runs(lib):
     print("1 Start / Resume     2 Collect & Apply to Game     3 Undo Last Apply")
     print("4 Switch Type / Browse Arcs     5 Settings / Paths")
     print("6 Retry Isolated Episodes", f"({len(lib.isolations)} open)" if lib.isolations else "")
+    print("7 Check Installed Integrity     8 Inspect Installed Translations")
     print("S. Sync CDN via Kyouka     0 Exit")
     return active
 
@@ -366,12 +367,16 @@ def _launcher(args, cfg, overrides, family):
         except _ERRORS as exc:
             print("Story:", exc)
             guided = False
+            print("7 Check Installed Integrity     8 Inspect Installed Translations")
             command = input("Enter Retry | S. Sync CDN via Kyouka | 4 Switch Type | 5 Settings | 0 Exit > ").strip()
             lib = None
         try:
             if command == "0":
                 return 0
-            if command.lower() == "s":
+            if command in ("7", "8"):
+                action = "check-integrity" if command == "7" else "inspect-translations"
+                installed_tools(args, cfg, paths, wrap, no_db, action, launcher=True)
+            elif command.lower() == "s":
                 if not paths.cdn_root or not paths.translation_root or not _is_translation_root(paths.translation_root):
                     raise ValueError("Configure CDN and translation project in Settings first.")
                 lib = lib or _workflow_module().Library(paths, wrap, family, launch=not args.no_open)
@@ -391,9 +396,185 @@ def _launcher(args, cfg, overrides, family):
                 elif choice:
                     family = choice
             elif command:
-                print("Invalid command. Enter 1, 2, 3, 4, 5, 6, S, or 0.")
+                print("Invalid command. Enter 1–8, S, or 0.")
         except _ERRORS as exc:
             print("Story:", exc)
+
+
+def _report_installed(rows):
+    counts = Counter(r.status for r in rows)
+    print("Installed", len(rows), *(f"{key}={n}" for key, n in sorted(counts.items())))
+    affected = {}
+    for row in rows:
+        if getattr(row, "cdn_missing", False):
+            print(row.item.relative, "cdn_missing", row.cdn_warning)
+        if getattr(row, "jp_labels", 0):
+            print(row.item.relative, "JP nameplates (info)", row.jp_labels)
+        if row.status in ("OK", "CLEAN", "CLEAN_CACHED"):
+            continue
+        label = f"{row.item.relative}  {row.status}"
+        affected[label] = row
+        print(label, row.reason)
+        if hasattr(row, "size"):
+            print(" ", row.size, "bytes", row.sha, "verified backups", len(row.backups))
+        for finding in getattr(row, "findings", ()):
+            slot = finding.slot
+            print(" ", finding.status, slot.key, "box", slot.box, "segment", slot.segment,
+                  repr(finding.original or slot.text[:160]))
+    return affected
+
+
+def _retranslate(audit, row, wrap, no_db, launch):
+    from .bundle_integrity import quarantine
+
+    item = row.item
+    original = audit.pristine(item)
+    if not audit.paths.work_dir or not item.source.version:
+        raise ValueError("Configure Auto Story with a work directory and manifest before dispatch")
+    lib = _workflow_module().Library(audit.paths, wrap, item.family, launch=launch)
+    options = _choose_dispatch(lib)
+    if not options:
+        return
+    lib.dispatch_db(no_db)
+    with lock(ensure_safe_directory(lib.state)):
+        lib.scan(inspect_ids=[item.sid])
+        if (lib.manifest_version != item.source.version or item.sid not in lib.manifest
+                or lib.source(item.sid) != item.source.path):
+            raise ValueError("Auto Story selected a different CDN source. Refresh before dispatch.")
+        if item.sid in lib.busy or item.sid in lib.isolations or item.sid in lib.skipped:
+            raise ValueError(f"Resolve Auto Story status before dispatch: {lib.status(item.sid)}")
+    parked = quarantine(audit, row, original=original)
+    print("Quarantined", parked)
+    with lock(lib.state):
+        lib.scan(inspect_ids=[item.sid])
+        if (lib.manifest_version != item.source.version or item.sid not in lib.manifest
+                or audit.source(item.family, item.sid) != item.source
+                or lib.source(item.sid) != item.source.path or audit.pristine(item).sha != original.sha):
+            raise ValueError("CDN changed. Quarantine preserved, refresh before dispatch.")
+        run = lib.create([item.sid], no_db=no_db)
+        if run:
+            lib.send(run, no_db=no_db, **options)
+        else:
+            print("Quarantine preserved. Resolve the reservation or receipt before starting a new run.")
+
+
+def _installed_action(audit, row, wrap, no_db, launch):
+    from datetime import datetime
+    from . import bundle_integrity as health
+
+    integrity = isinstance(row, health.Health)
+    actions = {}
+    if row.status == "NEEDS_INTEGRITY_CHECK":
+        return "check-integrity"
+    if row.status == "DUPLICATE_CONFLICT":
+        print("Duplicate installed ID. Compare both paths and hashes before resolving manually.")
+        return
+    if not integrity and not row.confirmed:
+        return choose("Blank slots need pristine evidence", {
+            "Sync missing CDN for this ID and retry": "sync",
+            "Check Installed Integrity": "check-integrity",
+        })
+    if row.status == "MISNAMED":
+        actions[f"Auto-Rename to {row.item.canonical.name}"] = "rename"
+    elif not row.item.misnamed:
+        if row.status == "REPAIRABLE":
+            actions["Repair vs CDN (preserve the aligned script)"] = "repair"
+        if not integrity or (row.status == "CORRUPT" and row.cdn_sha):
+            label = "Rebuild from pristine + XUAT (replaces the entire script)" if integrity else "Fill affected slots from XUAT"
+            actions[label + " / BackUp Translation"] = "fill"
+        if not integrity or row.backups:
+            actions["Restore Verified Backup"] = "restore"
+    if row.item.source and row.item.source.stat and row.item.source.version:
+        actions["Quarantine & Re-translate"] = "queue"
+    actions["Quarantine only"] = "park"
+    actions["Sync missing CDN for this ID and retry"] = "sync"
+    if not integrity:
+        actions["Check Installed Integrity"] = "check-integrity"
+    action = choose(str(row.item.relative), actions)
+    if not action or action in ("check-integrity", "sync"):
+        return action
+    backup = None
+    if action == "restore":
+        backups = health.verified_backups(audit, row)
+        if not backups:
+            print("No verified, eligible backup found.")
+            return
+        choices = {}
+        for b in backups:
+            suffix = "" if b.remaining is None else f" · {b.remaining} issues remaining"
+            date = datetime.fromtimestamp(b.mtime_ns / 1e9).isoformat(timespec="seconds")
+            choices[f"{date} · {b.size} bytes · {b.path}{suffix}"] = b
+        backup = choose("Verified backup", choices)
+        if not backup:
+            return
+    if input(f"Confirm {action} for {row.item.relative} [y/N] > ").strip().lower() != "y":
+        return
+    if action == "queue":
+        _retranslate(audit, row, wrap, no_db, launch)
+    elif action == "park":
+        print("Quarantined", health.quarantine(audit, row))
+    elif action == "rename":
+        print("Renamed", health.auto_rename(audit, row))
+        return "check-integrity"
+    else:
+        rollback, inspection = health.recover(audit, row, backup=backup, fill=action == "fill")
+        print("Rollback", rollback, "·", inspection.status)
+        return "inspect-translations"
+
+
+def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
+    from .bundle_integrity import Audit, auto_rename, check_integrity
+    from .story_family import family_for
+    from .translation_inspector import inspect_translations
+
+    families = tuple(FAMILIES.values()) if args.type in (None, "all") else (FAMILIES[args.type],)
+    ids = None
+    if args.ids is not None:
+        ids = {sid.strip() for sid in args.ids.split(",")}
+        if any(family_for(sid) not in families for sid in ids):
+            raise ValueError("ID does not match --type")
+    audit = Audit(paths, config_path=cfg.absolute(), backup_dir=load_misora_config(cfg).get("backup_folder"))
+    sync, deep, clear, fix = args.sync_cdn, args.deep, args.clear_cache, args.fix_names
+    if launcher:
+        choices = {"All installed types": tuple(FAMILIES.values())}
+        choices.update({FAMILY_LABEL[f.name]: (f,) for f in FAMILIES.values()})
+        families = choose("Scope", choices)
+        if not families:
+            return 0
+        sync = input("Sync missing CDN originals via Kyouka [y/N] > ").strip().lower() == "y"
+        if action == "inspect-translations":
+            mode = input("Enter Incremental | D Deep | C Clear cache and rescan > ").strip().lower()
+            deep, clear = mode == "d", mode == "c"
+    while True:
+        selection = dict(families=families, ids=ids, sync_cdn=sync)
+        if action == "check-integrity":
+            rows = check_integrity(audit, **selection)
+            if fix:
+                for row in rows:
+                    if row.status == "MISNAMED":
+                        print("Renamed", auto_rename(audit, row))
+                rows = check_integrity(audit, families=families, ids=ids)
+        else:
+            rows = inspect_translations(audit, deep=deep, clear_cache=clear, **selection)
+        affected = _report_installed(rows)
+        sync = clear = fix = False
+        if not (launcher or args.interactive) or not affected:
+            return int(bool(affected) and not launcher)
+        row = choose("Recover or inspect one installed file", affected)
+        if not row:
+            return 0
+        try:
+            next_action = _installed_action(audit, row, wrap, no_db, not args.no_open)
+        except _ERRORS as exc:
+            print("Recovery stopped:", exc)
+            continue
+        if not next_action:
+            return 0
+        ids = {row.item.sid}
+        sync = next_action == "sync"
+        if not sync:
+            action = next_action
+        deep, clear, fix = True, False, False
 
 
 def episodes(lib, run):
