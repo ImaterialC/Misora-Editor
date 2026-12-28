@@ -1,0 +1,238 @@
+"""Translation completeness of installed stories. No document or Unity object escapes a scan."""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
+
+from . import story_config as config, story_worker as worker
+from .glossary_v4.masking import PROTECTED_SPAN_RE
+from .installed_bundles import Audit, Candidate, Slot, inspect_file, read, stamp
+from .story_files import ensure_safe_directory, write_bytes_atomic
+
+
+# Restrict the exception to faces with symbolic eyes. A parenthesized utterance
+# or a standalone kana interjection is still Japanese.
+_FACE = re.compile(r"[（(][;；´｀\s]*[・^＾≧＞ಥTﾟ゜°ಠ눈￣ω；;｀´><≖]"
+                   r"[ω▽∀Дロ口дへヮワェエノツ益ー〇○oＯ皿ん﹏_]+"
+                   r"[・^＾≦＜ಥTﾟ゜°ಠ눈￣ω；;｀´><≖][;；\s]*[）)]")
+
+
+def japanese(text):
+    plain = PROTECTED_SPAN_RE.sub("", text)
+    return bool(worker.JP.search(_FACE.sub("", plain)))
+
+
+@dataclass(frozen=True)
+class Finding:
+    status: str
+    slot: Slot
+    original: str = ""
+
+
+@dataclass(frozen=True)
+class Inspection:
+    item: Candidate
+    status: str
+    sha: str = ""
+    findings: tuple[Finding, ...] = ()
+    legit_empty_count: int = 0
+    jp_labels: int = 0
+    reason: str = ""
+    cdn_sha: str | None = None
+
+    @property
+    def affected(self):
+        return {f.slot.key for f in self.findings}
+
+    @property
+    def confirmed(self):
+        return any(f.status in ("MISSING_EMPTY", "UNTRANSLATED_JP") for f in self.findings)
+
+
+def classify(item, view, original=None, proven=(), reason=""):
+    """Match real record/field ordinals, independent of speaker regrouping and PA-04 taps."""
+    if original:
+        drift = view.differences(original)
+        if drift:
+            return Inspection(item, "NEEDS_INTEGRITY_CHECK", view.sha,
+                              reason="CDN mismatch: " + ", ".join(drift))
+    source = {s.key: s for s in original.slots} if original else {}
+    findings = []
+    legit = labels = 0
+    for slot in view.slots:
+        if slot.role == "label":
+            labels += japanese(slot.text)
+        elif slot.blank:
+            jp = source.get(slot.key)
+            if slot.continuation:
+                continue
+            if slot.key in proven or (jp and jp.blank):
+                legit += 1
+            elif jp:
+                findings.append(Finding("MISSING_EMPTY", slot, jp.text[:160]))
+            else:
+                findings.append(Finding("UNVERIFIED_EMPTY_NO_CDN", slot))
+        elif japanese(slot.text):
+            findings.append(Finding("UNTRANSLATED_JP", slot))
+    kinds = {f.status for f in findings}
+    status = "MIXED_INCOMPLETE" if len(kinds) > 1 else next(iter(kinds), "CLEAN")
+    return Inspection(item, status, view.sha, tuple(findings), legit, labels, reason,
+                      original.sha if original else None)
+
+
+def _empty():
+    return dict(schema_version=1, pristine_empty_slots={}, verified_bundles={})
+
+
+def _hash(value):
+    return isinstance(value, str) and bool(re.fullmatch("[a-f0-9]{64}", value))
+
+
+def _validate(data):
+    checksum = data.pop("checksum", None)
+    if (checksum != worker.digest(worker.encode(data)) or data.keys() != _empty().keys()
+            or type(data["schema_version"]) is not int or data["schema_version"] != 1):
+        raise ValueError("invalid ledger checksum or version")
+    for table in ("pristine_empty_slots", "verified_bundles"):
+        rows = data[table]
+        if not isinstance(rows, dict):
+            raise ValueError("invalid ledger table")
+        for row in rows.values():
+            if not isinstance(row, dict) or not _hash(row.get("binding")):
+                raise ValueError("invalid ledger binding")
+            if table == "pristine_empty_slots":
+                if (set(row) != {"binding", "cdn_sha256", "empty_slots"}
+                        or not _hash(row["cdn_sha256"]) or not isinstance(row["empty_slots"], list)
+                        or not all(isinstance(k, str) for k in row["empty_slots"])):
+                    raise ValueError("invalid empty-slot proof")
+            elif (set(row) != {"binding", "sha256", "cdn_sha256", "size", "mtime_ns", "status",
+                               "verified_at", "legit_empty_count", "jp_labels"}
+                  or not _hash(row["sha256"]) or row["status"] != "CLEAN"
+                  or (row["cdn_sha256"] is not None and not _hash(row["cdn_sha256"]))
+                  or not isinstance(row["verified_at"], str)
+                  or any(type(row[k]) is not int or row[k] < 0
+                         for k in ("size", "mtime_ns", "legit_empty_count", "jp_labels"))):
+                raise ValueError("invalid clean fingerprint")
+    return data
+
+
+class Ledger:
+    def __init__(self, audit):
+        self.audit = audit
+        self.path = audit.state / ("translation_inspection_ledger.json" if audit.paths.work_dir
+                                   else "misora_inspection_ledger.json")
+
+    def load(self):
+        try:
+            if config.checked(self.path).exists():
+                with self.path.open("rb") as stream:
+                    return _validate(worker.decode(stream.read(worker.LIMIT + 1)))
+        except (ValueError, RecursionError, TypeError, KeyError) as exc:
+            self.audit.progress(f"Invalid inspection ledger, rebuilding: {exc}")
+        return _empty()
+
+    def save(self, data):
+        while True:
+            raw = worker.encode(dict(data, checksum=worker.digest(worker.encode(data))))
+            if len(raw) <= worker.LIMIT:
+                write_bytes_atomic(self.path, raw)
+                return
+            # Prefer losing a cache hit to accepting partial evidence.
+            table = max((data["verified_bundles"], data["pristine_empty_slots"]), key=len)
+            for key in list(table)[:max(1, len(table) // 8)]:
+                del table[key]
+
+    def clear(self):
+        with config.lock(ensure_safe_directory(self.audit.state)):
+            self.save(_empty())
+
+
+def _content_signature(path):
+    if not stamp(path):
+        return None
+    return read(path)[1]
+
+
+def _inspect(audit, item, data, registry, deep):
+    if item.duplicate or item.misnamed:
+        return Inspection(item, "NEEDS_INTEGRITY_CHECK",
+                          reason="DUPLICATE_CONFLICT" if item.duplicate else "MISNAMED"), None, None
+    rel = item.relative.as_posix()
+    src = item.source
+    signature = src.signature if src else None
+    before = stamp(item.path)
+    _, sha = read(item.path)
+    if before != stamp(item.path) or (src and stamp(src.path) != src.stat):
+        raise ValueError("file changed before cache lookup")
+    binding = worker.digest(worker.encode([str(item.path), before, sha, signature, registry]))
+    cached = data["verified_bundles"].get(rel)
+    if not deep and cached and cached["binding"] == binding and cached["sha256"] == sha:
+        return Inspection(item, "CLEAN_CACHED", sha, legit_empty_count=cached["legit_empty_count"],
+                          jp_labels=cached["jp_labels"], cdn_sha=cached["cdn_sha256"]), cached, None
+
+    view = inspect_file(item, item.path, audit.registry, expected=sha)
+    if view.hazards:
+        return Inspection(item, "NEEDS_INTEGRITY_CHECK", sha, reason=", ".join(view.hazards)), None, None
+    blanks = {s.key for s in view.slots if s.blank and s.role != "label" and not s.continuation}
+    proof_binding = worker.digest(worker.encode([item.sid, signature, view.asset, view.path_id,
+                                                 view.layout, view.others]))
+    proof = data["pristine_empty_slots"].get(item.sid)
+    if deep or not proof or proof["binding"] != proof_binding:
+        proof = None
+    proven = set(proof["empty_slots"]) if proof else set()
+    original = None
+    reason = ""
+    if blanks - proven:
+        try:
+            original = audit.pristine(item)
+        except Exception as exc:  # UnityPy can surface backend-specific decode errors.
+            reason = str(exc)
+        if original and not view.differences(original):
+            proof = dict(binding=proof_binding, cdn_sha256=original.sha,
+                         empty_slots=[s.key for s in original.slots if s.blank and s.role != "label"])
+    result = classify(item, view, original, proven if not original else (), reason)
+    if proof and not original:
+        result = replace(result, cdn_sha=proof["cdn_sha256"])
+    clean = None
+    if stamp(item.path) != before or (src and stamp(src.path) != src.stat):
+        raise ValueError("file changed while inspecting")
+    if result.status == "CLEAN":
+        clean = dict(binding=binding, sha256=sha, size=before[0], mtime_ns=before[1],
+                     status="CLEAN", verified_at=datetime.now(timezone.utc).isoformat(),
+                     cdn_sha256=proof["cdn_sha256"] if proof else None,
+                     legit_empty_count=result.legit_empty_count, jp_labels=result.jp_labels)
+    return result, clean, proof
+
+
+def inspect_translations(audit: Audit, *, deep=False, clear_cache=False, **selection):
+    items = audit.candidates(**selection)
+    ledger = Ledger(audit)
+    results = []
+    # A clear, deep rescan and an incremental scan must never publish stale
+    # snapshots over one another. Sync has already released this lock.
+    with config.lock(ensure_safe_directory(audit.state)):
+        data = _empty() if clear_cache else ledger.load()
+        registry = _content_signature(audit.registry)
+
+        def inspect(item):
+            try:
+                return _inspect(audit, item, data, registry, deep)
+            except Exception as exc:
+                return Inspection(item, "NEEDS_INTEGRITY_CHECK", reason=f"PARSE_ERROR: {exc}"), None, None
+
+        for result, clean, proof in audit.parallel(items, inspect, summary=lambda row: row[0]):
+            results.append(result)
+            item = result.item
+            rel = item.relative.as_posix()
+            if clean:
+                data["verified_bundles"][rel] = clean
+            else:
+                data["verified_bundles"].pop(rel, None)
+            if proof:
+                data["pristine_empty_slots"][item.sid] = proof
+            elif deep:
+                data["pristine_empty_slots"].pop(item.sid, None)
+        if not audit.cancelled and registry == _content_signature(audit.registry):
+            ledger.save(data)
+    return results

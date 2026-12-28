@@ -439,28 +439,15 @@ def _raise_scan_error(exc):
     raise exc
 
 
-def _scan_redirected_resources(
-    resources: Path,
-    *,
-    output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
-    family=ADV,
-) -> tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]:
-    """Recursively index non-empty family bundles under RedirectedResources/.
-
-    Follows PrincessRedirector 2.0.0 hygiene: skips dot-dirs, _disabled/_backup, symlinks/reparse
-    points, other families, and flags 0-byte bundles separately without treating them as
-    valid installed translations.
-    """
-    clean_subdir = validate_output_subdir(output_subdir)
-    out_parts = tuple(clean_subdir.split("/"))
+def iter_resource_bundles(resources: Path, cancel_event=None):
+    """Include zero-byte and misnamed candidates without treating them as installed translations."""
     root_abs = assert_no_reparse_in_path(os.path.abspath(resources), must_exist=True)
     if not root_abs.is_dir():
         raise ValueError(f"RedirectedResources path is not a directory: {root_abs}")
 
-    candidates: dict[str, list[tuple[tuple[int, int, str], InstalledBundle]]] = {}
-    zero_byte_lists: dict[str, list[str]] = {}
-
     for dirpath, dirnames, filenames in os.walk(root_abs, topdown=True, followlinks=False, onerror=_raise_scan_error):
+        if cancel_event and cancel_event.is_set():
+            return
         cur_dir = Path(dirpath)
         kept_dirs: list[str] = []
         for dname in dirnames:
@@ -472,32 +459,41 @@ def _scan_redirected_resources(
             kept_dirs.append(dname)
         dirnames[:] = sorted(kept_dirs, key=str.casefold)
 
-        rel_dir = cur_dir.relative_to(root_abs)
-        dir_parts = () if rel_dir == Path(".") else rel_dir.parts
-
         for fname in filenames:
-            sid = family.key(fname.lower())
-            if not sid:
+            if cancel_event and cancel_event.is_set():
+                return
+            if not fname.lower().endswith(".unity3d"):
                 continue
             full_path = cur_dir / fname
             fst = os.lstat(full_path)
             if is_reparse_or_symlink(fst) or not stat.S_ISREG(fst.st_mode):
                 continue
-            rel_posix = f"{'/'.join(dir_parts)}/{fname}" if dir_parts else fname
-            if fst.st_size == 0:
-                zero_byte_lists.setdefault(sid, []).append(rel_posix)
-                continue
-            rank, origin = _classify_resource_path(dir_parts, out_parts)
-            depth = len(dir_parts)
-            entry = InstalledBundle(
-                story_id=sid,
-                origin=origin,
-                rel_path=rel_posix,
-                abs_path=full_path,
-                priority_rank=rank,
-                depth=depth,
-            )
-            candidates.setdefault(sid, []).append(((rank, depth, rel_posix.casefold()), entry))
+            yield full_path, full_path.relative_to(root_abs), fst
+
+
+def _scan_redirected_resources(
+    resources: Path,
+    *,
+    output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
+    family=ADV,
+) -> tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]:
+    """Only canonical, nonempty files participate in Auto Story ownership."""
+    out_parts = tuple(validate_output_subdir(output_subdir).split("/"))
+    candidates: dict[str, list[tuple[tuple[int, int, str], InstalledBundle]]] = {}
+    zero_byte_lists: dict[str, list[str]] = {}
+    for full_path, relative, fst in iter_resource_bundles(resources):
+        sid = family.key(full_path.name.lower())
+        if not sid:
+            continue
+        rel_posix = relative.as_posix()
+        if fst.st_size == 0:
+            zero_byte_lists.setdefault(sid, []).append(rel_posix)
+            continue
+        dir_parts = relative.parent.parts
+        rank, origin = _classify_resource_path(dir_parts, out_parts)
+        depth = len(dir_parts)
+        entry = InstalledBundle(sid, origin, rel_posix, full_path, rank, depth)
+        candidates.setdefault(sid, []).append(((rank, depth, rel_posix.casefold()), entry))
 
     installed: dict[str, InstalledBundle] = {}
     for sid, items in candidates.items():
@@ -727,7 +723,8 @@ def _sync_ids(ids, families, entries):
     return selected
 
 
-def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, update_master_db=False):
+def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, update_master_db=False,
+             missing_only=False, cancel_event=None, progress=None):
     """Inventory once. Callers hold the state lock for all mutating syncs."""
     if check_only and update_master_db:
         raise ValueError("--check-only cannot update the master DB")
@@ -751,7 +748,7 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
     entries = {name: {} for name in FAMILIES}
     for item in report.entries:
         entries[item.family][item.sid] = item
-    selected = _sync_ids(ids, families, entries)
+    selected = set(ids) if missing_only else _sync_ids(ids, families, entries)
     paths, groups = {}, {}
     previous = _read_kyouka_inventory(lib.state)
     baselines = {}
@@ -761,6 +758,8 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
                 raise ValueError(f"Missing Kyouka manifest: {family.manifest}")
             continue
         old_version, old_hashes, cached = _load_kyouka_inventory(lib.state, cdn, family, data=previous)
+        if missing_only and old_version and int(old_version) > int(report.truth_version):
+            raise ValueError("Refusing to downgrade the cached Kyouka TruthVersion")
         if old_version and int(old_version) < int(report.truth_version):
             baselines[family] = old_hashes
         rows = entries[family.name]
@@ -784,7 +783,7 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
                 counts[status] += 1
             if status == "up_to_date":
                 paths[family.name, sid] = path.relative_to(cdn).as_posix()
-            else:
+            elif not missing_only or status == "missing_local":
                 paths.pop((family.name, sid), None)
                 groups.setdefault(item.manifest, {})[item.name] = item
         print(family.name, *(f"{key}={counts[key]}" for key in
@@ -793,10 +792,16 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
         return 0
     ensure_safe_directory(cdn)
     failed = False
-    for manifest, requested in groups.items():
+    chunks = ((manifest, group, names) for manifest, group in groups.items()
+              for names in (story_kyouka._bundle_chunks(group) if missing_only else (group.keys(),)))
+    for manifest, requested, names in chunks:
+        if cancel_event and cancel_event.is_set():
+            return 1
+        if progress:
+            progress(f"Kyouka {manifest} · {len(names)} bundles · TruthVersion {report.truth_version}")
         result = story_kyouka.sync_story_bundles(
             root, cdn, truth_version=report.truth_version, manifest_name=manifest,
-            bundle_names=requested.keys(), **options,
+            bundle_names=names, **options,
         )
         for warning in result.warnings:
             print("Kyouka:", warning)

@@ -221,6 +221,7 @@ def _load_supported_bundle(
     """
     try:
         doc, env, obj, asset_name = legacy.load_bundle_story(file_path)
+        doc._bundle_asset_name = asset_name
         return doc, env, obj, asset_name, "story"
     except legacy.NoTextAssetBundleError:
         try:
@@ -1496,6 +1497,8 @@ def _collect_open_doc_descriptors(
                 is_dirty=is_dirty,
                 is_active=(key == pref_key),
                 stale_disk_diverged=bool(info.get("stale_disk_diverged", False)),
+                asset_name=getattr(getattr(doc, "meta", None), "asset_name",
+                                   getattr(doc, "_bundle_asset_name", None)),
             )
         )
 
@@ -1523,6 +1526,8 @@ def _collect_open_doc_descriptors(
                 is_dirty=bool(getattr(self, "is_dirty", False)),
                 is_active=(cur_key == pref_key),
                 stale_disk_diverged=False,
+                asset_name=getattr(getattr(doc, "meta", None), "asset_name",
+                                   getattr(doc, "_bundle_asset_name", None)),
             )
         )
 
@@ -1535,6 +1540,7 @@ def _collect_open_doc_descriptors(
                 is_dirty=d.is_dirty,
                 is_active=(legacy.canonical_path_key(d.path) == cur_key),
                 stale_disk_diverged=d.stale_disk_diverged,
+                asset_name=d.asset_name,
             )
             for d in descriptors
         ]

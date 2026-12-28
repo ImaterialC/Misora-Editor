@@ -783,7 +783,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Misora Story CLI v4")
     parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
                                                        "collect", "cancel", "clear", "config", "sync",
-                                                       "retry-isolated", "publish-web"])
+                                                       "retry-isolated", "publish-web",
+                                                       "check-integrity", "inspect-translations"])
+    parser.add_argument("--sync-cdn", action="store_true", help="fetch missing pristine originals only")
+    parser.add_argument("--fix-names", action="store_true", help="rename verified bare installed bundles")
+    parser.add_argument("--deep", action="store_true", help="bypass both inspection caches")
+    parser.add_argument("--clear-cache", action="store_true", help="reset the inspection ledger before scanning")
+    parser.add_argument("--interactive", action="store_true", help="offer installed bundle recovery actions")
     parser.add_argument("--type", choices=(*FAMILIES, "all"), help="default all for sync, adv or run type otherwise")
     parser.add_argument("--check-only", action="store_true", help="compare CDN to Kyouka without writing")
     parser.add_argument("--version", help="pin Kyouka TruthVersion for sync")
@@ -823,9 +829,19 @@ def main(argv=None):
         _dispatch_options(args.via or "agent", **dispatch)
     if args.action == "publish-web" and not args.run:
         raise ValueError("publish-web requires --run")
-    if args.action != "sync" and (args.check_only or args.update_master_db or args.version is not None
-                                  or args.type == "all"):
-        raise ValueError("--check-only, --version, --update-master-db and --type all require sync")
+    audit = args.action in ("check-integrity", "inspect-translations")
+    if (args.sync_cdn or args.interactive) and not audit:
+        raise ValueError("--sync-cdn and --interactive require an installed bundle scan")
+    if args.fix_names and args.action != "check-integrity":
+        raise ValueError("--fix-names requires check-integrity")
+    if (args.deep or args.clear_cache) and args.action != "inspect-translations":
+        raise ValueError("--deep and --clear-cache require inspect-translations")
+    if audit and (args.run or args.arc is not None):
+        raise ValueError("Use --ids to select installed episodes")
+    if args.action != "sync" and (args.check_only or args.update_master_db or args.version is not None):
+        raise ValueError("--check-only, --version and --update-master-db require sync")
+    if args.type == "all" and not audit and args.action != "sync":
+        raise ValueError("--type all requires sync or an installed bundle scan")
     if args.auto_download and args.action != "new":
         raise ValueError("--auto-download requires new")
     if args.action == "sync" and (args.run or args.arc is not None):
@@ -852,6 +868,8 @@ def main(argv=None):
     if not args.action:
         return _launcher(args, cfg, overrides, family)
     paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
+    if audit:
+        return _interactive.installed_tools(args, cfg, paths, wrap, no_db, args.action)
     run = args.run
     if run and args.action != "new" and paths.translation_root:
         previous = read_record(paths.work_dir, run, paths.translation_root / _RESOURCES)

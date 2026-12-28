@@ -1,0 +1,398 @@
+"""Installed bundle diagnostics and explicitly requested, evidence-bound recovery."""
+from __future__ import annotations
+
+import secrets
+import tempfile
+from collections import defaultdict
+from contextlib import ExitStack
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+from . import bundle_io, continuation_box, lipsync_others, story_config as config
+from . import story_packet, story_worker as worker, subtitle_io
+from .installed_bundles import Audit, Candidate, describe, inspect_file, opened, read
+from .story_ast import game_to_xuat, xuat_to_game
+from .story_family import ADV, MOVIE, installed_identity
+from .story_files import ensure_safe_directory, publish_file_atomic, write_bytes_atomic
+from .translation_inspector import Inspection, classify, japanese
+
+
+@dataclass(frozen=True)
+class Backup:
+    path: Path
+    sha: str
+    mtime_ns: int
+    size: int
+    remaining: int | None = None
+
+
+@dataclass(frozen=True)
+class Health:
+    item: Candidate
+    status: str
+    sha: str
+    size: int
+    reason: str
+    cdn_sha: str | None
+    cdn_warning: str
+    backups: tuple[Backup, ...] = ()
+
+    @property
+    def cdn_missing(self):
+        return self.cdn_sha is None
+
+
+def _backup_index(audit):
+    """Only actual bundles qualify. A receipt or JSON worker reply is never a bundle."""
+    roots = [audit.backups, config._REPO_ROOT / "backups"]
+    if audit.paths.work_dir:
+        roots.append(audit.paths.work_dir / "jobs")
+    result = defaultdict(list)
+    for root in set(roots):
+        if not config.checked(root).is_dir():
+            continue
+        for path, _, stat in config.iter_resource_bundles(root, audit.cancel_event):
+            stem = path.stem.split(".bak_", 1)[0]
+            identity = installed_identity(stem + ".unity3d")
+            if identity and stat.st_size:
+                result[identity[1]].append((stat.st_mtime_ns, path, stat.st_size))
+    return result
+
+
+def _verified(audit, item, index, original, current, inspection=None):
+    for mtime, path, size in sorted(index.get(item.sid, ()), reverse=True):
+        if audit.cancelled:
+            break
+        try:
+            view = inspect_file(item, path, audit.registry)
+            if view.sha == current or view.hazards or (original and view.differences(original)):
+                continue
+            remaining = None
+            if inspection:
+                candidate = classify(item, view, original)
+                if candidate.status == "NEEDS_INTEGRITY_CHECK" or not candidate.affected < inspection.affected:
+                    continue
+                remaining = len(candidate.findings)
+            yield Backup(path, view.sha, mtime, size, remaining)
+        except Exception:
+            # A single malformed historical file cannot invalidate another candidate.
+            continue
+
+
+def verified_backups(audit, result):
+    if isinstance(result, Health):
+        return result.backups
+    original = audit.pristine(result.item)
+    return tuple(_verified(audit, result.item, _backup_index(audit), original, result.sha, result))
+
+
+def check_integrity(audit: Audit, **selection):
+    items = audit.candidates(**selection)
+    index = _backup_index(audit)
+
+    def inspect(item):
+        original = view = None
+        sha = warning = reason = ""
+        size = 0
+        try:
+            original = audit.pristine(item)
+        except Exception as exc:
+            warning = str(exc)
+        try:
+            raw, sha = read(item.path)
+            size = len(raw)
+            view = inspect_file(item, item.path, audit.registry, expected=sha)
+        except Exception as exc:
+            reason = f"PARSE_ERROR: {exc}"
+        drift = view.differences(original) if view and original else ()
+        if view and view.hazards:
+            reason = ", ".join(view.hazards)
+        if drift:
+            reason += (" · " if reason else "") + "CDN mismatch: " + ", ".join(drift)
+        if item.duplicate:
+            status = "DUPLICATE_CONFLICT"
+        elif not view or view.hazards or set(drift) - {"others"}:
+            status = "CORRUPT"
+        elif item.misnamed:
+            status = "MISNAMED"
+        elif drift:
+            status = "REPAIRABLE"
+        else:
+            status = "OK"
+        backups = () if status == "OK" else tuple(_verified(audit, item, index, original, sha))
+        return Health(item, status, sha, size, reason, original.sha if original else None,
+                      warning, backups)
+
+    return list(audit.parallel(items, inspect))
+
+
+def _guard(audit, result, original=None):
+    item = result.item
+    if audit.cancelled or not result.sha:
+        raise ValueError("Cancelled or no stable installed fingerprint")
+    current = audit.candidates(ids={item.sid}, families=(item.family,))
+    if len(current) != 1 or current[0].path != item.path or item.duplicate:
+        raise ValueError("Installed path changed or duplicate ID. Scan again.")
+    if current[0].source != item.source:
+        raise ValueError("CDN TruthVersion or source changed. Scan again.")
+    if original:
+        if result.cdn_sha and original.sha != result.cdn_sha:
+            raise ValueError("CDN TruthVersion or source changed. Scan again.")
+        read(item.source.path, original.sha)
+    if config.checked(item.path).stat().st_nlink != 1:
+        raise ValueError("Installed path has a hard-link alias")
+    return read(item.path, result.sha)[0]
+
+
+def _tag():
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + secrets.token_hex(5)
+
+
+def _owned_receipt(audit, result, backup):
+    """Retire only an exact, run-bound claim. Never grant undo rights over new bytes."""
+    from . import story_apply
+    from .story_dispatch import RUN, read_record
+
+    item = result.item
+    output = audit.resources / config.DEFAULT_OUTPUT_SUBDIR
+    if not audit.paths.work_dir or item.path != output / item.family.filename(item.sid):
+        return None
+    matches = []
+    for run_path in audit.state.glob("*.json"):
+        run = run_path.stem
+        if not RUN.fullmatch(run):
+            continue
+        journal = config.checked(audit.state / run / f"{item.sid}.json")
+        if not journal.exists():
+            continue
+        record = read_record(audit.paths.work_dir, run, audit.resources)
+        binding = (record.get("bindings") or {}).get(item.sid)
+        if record.get("version") != 4 or not binding or not binding.get("sha"):
+            continue
+        receipt = worker.read(journal)
+        if (receipt.get("state") != "installed" or receipt.get("sha") != result.sha
+                or receipt.get("run") != run or receipt.get("sid") != item.sid):
+            continue
+        story_apply.owned_output(item.sid, output, receipt, expected_run=run,
+                                 expected_source_sha=binding["sha"])
+        matches.append((journal, receipt))
+    if len(matches) > 1:
+        raise ValueError("Multiple receipts claim this file")
+    if matches:
+        write_bytes_atomic(backup.with_suffix(".receipt.json"), worker.encode(matches[0][1]),
+                           overwrite=False)
+        return matches[0]
+
+
+def _retire(claim, backup):
+    if claim:
+        journal, receipt = claim
+        try:
+            if worker.read(config.checked(journal)) != receipt:
+                raise ValueError("receipt changed")
+            write_bytes_atomic(journal, worker.encode(receipt | {"state": "undone"}))
+        except (ValueError, OSError, config.StoryError) as exc:
+            raise ValueError(f"Bundle already preserved at {backup}. Receipt needs review: {exc}") from exc
+
+
+def _backup(audit, result, data):
+    path = result.item.path
+    backup = audit.backups / f"{path.stem}.bak_{_tag()}{path.suffix}"
+    write_bytes_atomic(backup, data, overwrite=False)
+    read(backup, result.sha)
+    return backup
+
+
+def auto_rename(audit, result):
+    item = result.item
+    if not isinstance(result, Health) or result.status != "MISNAMED" or not item.misnamed:
+        raise ValueError("Select a verified misnamed bundle")
+    with config.lock(ensure_safe_directory(audit.state)):
+        data = _guard(audit, result)
+        view = inspect_file(item, item.path, audit.registry, expected=result.sha)
+        if view.hazards:
+            raise ValueError("Unsafe installed content")
+        _backup(audit, result, data)
+        _guard(audit, result)
+        publish_file_atomic(item.path, item.canonical)
+    return item.canonical
+
+
+def quarantine(audit, result, *, original=None):
+    """Keep an intact, verified copy even when the backup volume differs."""
+    if result.status in ("OK", "CLEAN", "CLEAN_CACHED", "NEEDS_INTEGRITY_CHECK"):
+        raise ValueError("Select a damaged or incomplete bundle in the appropriate tool")
+    if isinstance(result, Inspection) and not result.confirmed:
+        raise ValueError("Unverified blanks alone do not establish that a bundle is incomplete")
+    with config.lock(ensure_safe_directory(audit.state)):
+        data = _guard(audit, result, original)
+        path = result.item.path
+        group = "incomplete_quarantine" if isinstance(result, Inspection) else "corrupt_quarantine"
+        tag = _tag()
+        dest = ensure_safe_directory(audit.backups / group / tag) / path.name
+        if path.stat().st_dev == dest.parent.stat().st_dev:
+            parked = dest
+        else:
+            write_bytes_atomic(dest, data, overwrite=False)
+            read(dest, result.sha)
+            parked = ensure_safe_directory(audit.resources / "_backup" / group / tag) / path.name
+        claim = _owned_receipt(audit, result, dest)
+        _guard(audit, result, original)
+        publish_file_atomic(path, parked)
+        read(parked, result.sha)
+        _retire(claim, dest)
+        return dest
+
+
+def _literals(audit, wanted):
+    from . import tier2_backup as tier, xuat_index as xuat
+
+    active = config.checked(audit.resources.parent / "Text")
+    backup = audit.backups
+    if backup.name.casefold() != xuat.BACKUP.casefold():
+        backup /= xuat.BACKUP
+    backup = config.checked(backup)
+    sources = xuat.CacheSources(active.is_dir(), backup if backup.is_dir() else None)
+    game = xuat.build_xuat_index([active] if sources.active else [], cancel_event=audit.cancel_event)
+    cache = xuat.CacheSnapshot.build(sources, game, cancel_event=audit.cancel_event)
+    if not cache.complete or audit.cancelled:
+        raise ValueError("Incomplete XUAT index")
+    values = defaultdict(set)
+    verified = {}
+    for index in cache.enabled.values():
+        for entry in index.entries:
+            key = xuat.unescape_xuat_key(entry.raw_key)
+            if key not in wanted or key.startswith(("r:", "sr:")):
+                continue
+            path = entry.file_path
+            if path.name.startswith("xuat-") and index is cache.backup:
+                if path not in verified:
+                    header = tier.parse_json(tier.read_checked(path).partition(b"\n")[0][2:])
+                    current = SimpleNamespace(relative=header["source"],
+                                              root_sha256=tier.digest(str(active).encode()))
+                    verified[path] = set(tier.read_xuat_backup(path, backup, current).rows)
+                if (entry.raw_key, entry.raw_value) not in verified[path]:
+                    raise ValueError("Tier-2 export changed while reading")
+            values[key].add(entry.value)
+    return {key: next(iter(rows)) for key, rows in values.items() if len(rows) == 1}
+
+
+def _translations(audit, original, keys):
+    slots = [s for s in original.slots if s.key in keys and japanese(s.text)]
+    values = _literals(audit, {game_to_xuat(s.text) for s in slots})
+    edits = {}
+    for slot in slots:
+        src = game_to_xuat(slot.text)
+        value = values.get(src)
+        if not value or worker.check_line(src, value) or worker.LEAK.search(value):
+            continue
+        parts = story_packet.BREAK.split(slot.text)
+        parts[::2] = [xuat_to_game(line) for line in value.split("\n")]
+        edits[slot.key] = "".join(parts)
+    if not edits:
+        raise ValueError("No unambiguous verified literal JP=EN matches")
+    return edits
+
+
+def _save(loaded, doc, family, scratch, sha):
+    if family is ADV:
+        bundle_io.save_bundle_story(loaded.env, loaded.text_asset_obj, doc, scratch,
+                                    expected_source_sha256=sha)
+    else:
+        save = subtitle_io.save_bundle_subtitle if family is MOVIE else lipsync_others.save_bundle_lipsync
+        save(loaded.env, loaded.mb_obj, doc, scratch, expected_source_sha256=sha)
+
+
+def _rebuild(audit, result, original, scratch, fill):
+    item = result.item
+    family = item.family
+    with ExitStack() as stack:
+        base = stack.enter_context(opened(scratch, family, item.sid))
+        if base.fingerprint.sha256 != original.sha:
+            raise ValueError("Staged source changed")
+        doc = base.doc
+        view = original
+        if result.status != "CORRUPT":
+            installed = stack.enter_context(opened(item.path, family, item.sid))
+            view = describe(installed, family, item.sid, audit.registry)
+            if (view.sha != result.sha or view.hazards
+                    or set(view.differences(original)) - {"others"}):
+                raise ValueError("Cannot transfer across changed or ambiguous structures")
+            if family is ADV:
+                # This is the exact aligned script including registered PA-04 records.
+                # Only the container and target reader come from pristine CDN.
+                doc = installed.doc
+        edits = {}
+        if fill:
+            keys = result.affected if isinstance(result, Inspection) else {s.key for s in original.slots}
+            edits = _translations(audit, original, keys)
+        expected = {}
+        for slot in view.slots:
+            text = edits.get(slot.key, slot.text)
+            expected[slot.key] = text
+            if family is ADV:
+                doc.records[slot.index].args[slot.arg] = text
+            elif family is MOVIE:
+                doc.set_row_text(slot.index, text)
+            else:
+                row = doc.all_records[slot.index]
+                if row.is_translatable and not lipsync_others.is_placeholder_lines(text):
+                    row.lines = text
+                elif text or row.is_translatable:
+                    raise ValueError(f"Unsafe LipSync placeholder change at row {slot.index}")
+        _save(base, doc, family, scratch, original.sha)
+        continuation_doc = None
+        registry = scratch.parent / "registry.json"
+        if family is ADV and any(s.continuation for s in view.slots):
+            continuation_doc = doc
+            continuation_box.save_artificial_box_registry_entry(
+                registry, read(scratch)[1], doc, source_path=str(item.path))
+    staged = inspect_file(item, scratch, registry)
+    if {s.key: s.text for s in staged.slots} != expected:
+        raise ValueError("Staged translation round-trip mismatch")
+    return staged, continuation_doc
+
+
+def recover(audit, result, *, backup=None, fill=False):
+    """Publish one verified replacement. Returns a rollback path and remaining findings."""
+    item = result.item
+    if item.duplicate or item.misnamed or result.status in ("NEEDS_INTEGRITY_CHECK", "OK",
+                                                            "CLEAN", "CLEAN_CACHED"):
+        raise ValueError("Resolve naming/identity issues first, then select an affected file")
+    if backup and fill:
+        raise ValueError("Choose one recovery method")
+    if not backup and not fill and result.status != "REPAIRABLE":
+        raise ValueError("Repair requires a readable and structurally aligned translation")
+    with config.lock(ensure_safe_directory(audit.state)):
+        raw = _guard(audit, result)
+        original = audit.pristine(item) if item.source and item.source.stat else None
+        if not original and (not backup or isinstance(result, Inspection) or result.cdn_sha):
+            raise ValueError("Verified pristine source required")
+        with tempfile.TemporaryDirectory(prefix=".misora-", dir=item.path.parent) as directory:
+            scratch = Path(directory) / item.canonical.name
+            continuation_doc = None
+            if backup:
+                if backup not in verified_backups(audit, result):
+                    raise ValueError("Select a verified backup for this bundle")
+                write_bytes_atomic(scratch, read(backup.path, backup.sha)[0], overwrite=False)
+                staged = inspect_file(item, scratch, audit.registry, expected=backup.sha)
+            else:
+                write_bytes_atomic(scratch, read(item.source.path, original.sha)[0], overwrite=False)
+                staged, continuation_doc = _rebuild(audit, result, original, scratch, fill)
+            if staged.hazards or (original and staged.differences(original)):
+                raise ValueError("Replacement failed final integrity checks")
+            inspected = classify(item, staged, original)
+            if isinstance(result, Inspection) and not inspected.affected < result.affected:
+                raise ValueError("No strict improvement in missing/untranslated slots")
+            rollback = _backup(audit, result, raw)
+            claim = _owned_receipt(audit, result, rollback)
+            read(scratch, staged.sha)
+            _guard(audit, result, original)
+            if continuation_doc is not None:
+                continuation_box.save_artificial_box_registry_entry(
+                    config.checked(audit.registry), staged.sha, continuation_doc, source_path=str(item.path))
+            publish_file_atomic(scratch, item.path, overwrite=True, forbidden_samefile_path=rollback)
+            _retire(claim, rollback)
+            return rollback, inspected

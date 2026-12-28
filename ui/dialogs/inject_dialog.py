@@ -501,6 +501,14 @@ class InjectDialog(tk.Toplevel):
             self._lbl_dest_badge.configure(text=badge, fg=self._pal["fg_muted"])
 
         # Populate preview rows.
+        renamed = [t for t in plan.targets if t.dest_path and t.dest_path.name != t.source_path.name]
+        if renamed:
+            first = renamed[0]
+            more = f" (+{len(renamed) - 1} more)" if len(renamed) > 1 else ""
+            self._lbl_dest_badge.configure(
+                text=f"Auto-renamed for game: {first.source_path.name} → {first.dest_path.name}{more}",
+                fg=self._pal["warn_fg"],
+            )
         for item_id in self._tree.get_children():
             self._tree.delete(item_id)
         for target in plan.targets:
@@ -508,6 +516,8 @@ class InjectDialog(tk.Toplevel):
             action_txt = target.status_label
             if target.dest_path is not None and not target.same_as_source and not target.collision:
                 action_txt = f"{target.status_label} ({target.dest_path.parent.name})"
+            if target in renamed:
+                action_txt = f"→ {target.dest_path.name} · {target.status_label}"
             self._tree.insert(
                 "",
                 "end",
