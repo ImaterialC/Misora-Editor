@@ -432,7 +432,7 @@ class PanelsMixin:
         self.cb_compiled.pack(side="left", fill="y", padx=(2, 0))
         self.var_preview_compiled.trace_add("write", lambda *_: sync_pa01_preview_button(self))
         sync_pa01_preview_button(self)
-        _legacy_create_tooltip(self.cb_compiled, "Compiled Preview — Toggle read-only formatting preview in Dialogue view")
+        _legacy_create_tooltip(self.cb_compiled, "Preview • Show the game frame below editable Dialogue")
 
         self.btn_dual_view = tk.Button(
             header_left,
@@ -463,9 +463,10 @@ class PanelsMixin:
             "ribbon",
         )
         self.nav_capsule.pack(side="left", fill="y")
+        from ui.pa01_layout import NavigationButton
         self.ico_prev = load_pa01_icon(self, "nav_prev", bg_hex=btn_bg, size=(18, 18))
         self.btn_prev = self._tag_role(
-            tk.Button(
+            NavigationButton(
                 self.nav_capsule, text="Prev", image=self.ico_prev,
                 compound="left" if self.ico_prev is not None else "none",
                 font=("Segoe UI", 9, "bold"),
@@ -493,7 +494,7 @@ class PanelsMixin:
         _add_vsep(self.nav_capsule)
         self.ico_next = load_pa01_icon(self, "nav_next", bg_hex=btn_bg, size=(18, 18))
         self.btn_next = self._tag_role(
-            tk.Button(
+            NavigationButton(
                 self.nav_capsule, text="Next", image=self.ico_next,
                 compound="right" if self.ico_next is not None else "none",
                 font=("Segoe UI", 9, "bold"),
@@ -1366,12 +1367,17 @@ class PanelsMixin:
 
         text_container = self._tag_role(tk.Frame(self.gd_inner, bg=t["bg_panel"]), "panel")
         text_container.pack(fill="both", expand=True, padx=6, pady=(2, 10))
+        self.preview_split = tk.PanedWindow(
+            text_container, orient=tk.VERTICAL, bg=t["border"], bd=0, sashwidth=5,
+            sashrelief="flat", opaqueresize=True,
+        )
+        self.preview_split.pack(fill="both", expand=True)
         self.dual_split = tk.PanedWindow(
-            text_container, orient=tk.HORIZONTAL, bg=t["bg_panel"],
+            self.preview_split, orient=tk.HORIZONTAL, bg=t["bg_panel"],
             bd=0, relief="flat", sashwidth=4, sashrelief="flat",
             showhandle=False, opaqueresize=True,
         )
-        self.dual_split.pack(fill="both", expand=True)
+        self.preview_split.add(self.dual_split, stretch="always", minsize=90)
         self.dual_target_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
         self.dual_source_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
         self.dual_split.add(self.dual_target_frame, stretch="always")
@@ -1530,7 +1536,7 @@ class PanelsMixin:
 
         # Code-Drawn Game-Style Dialogue Preview (S18 / FEAT-10, NO-02, NO-12)
         self.dialogue_preview_canvas = self._tag_role(
-            tk.Canvas(self.dual_target_frame, bg=t["bg_panel"], highlightthickness=0, bd=0),
+            tk.Canvas(self.preview_split, bg=t["bg_panel"], width=1, height=180, highlightthickness=0, bd=0),
             "panel",
         )
         self.txt_dialogue_preview = tk.Text(
@@ -1948,7 +1954,7 @@ class PanelsMixin:
         if is_cont:
             title = "All Script"
         else:
-            title = "Dialogue Preview" if is_prev else "Dialogue"
+            title = ("Dialogue + Preview" if self.current_doc else "Dialogue Preview") if is_prev else "Dialogue"
         self.lbl_gd_title.config(text=title)
 
     def _on_toggle_ngui_ribbon(self) -> None:
@@ -1972,6 +1978,8 @@ class PanelsMixin:
         """Keep Dialogue Preview scrollregion synced on resize without accumulating canvas items."""
         if not hasattr(self, "dialogue_preview_canvas") or not self.dialogue_preview_canvas.winfo_exists():
             return
+        from ui.live_preview import schedule
+        schedule(self)
         try:
             bbox = self.dialogue_preview_canvas.bbox("all")
             if bbox:

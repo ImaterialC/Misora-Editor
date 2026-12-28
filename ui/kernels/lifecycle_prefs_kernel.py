@@ -478,6 +478,10 @@ def destroy(self, app_class: type) -> None:
                 with legacy.suppress(Exception):
                     legacy.dispose_unity_env(self.current_unity_env)
                 self.current_unity_env = None
+            timer = vars(self).pop("_live_preview_timer", None)
+            if timer:
+                with legacy.suppress(legacy.tk.TclError):
+                    self.after_cancel(timer)
             with legacy.suppress(Exception):
                 legacy.prune_icon_cache(self)
             with legacy.suppress(Exception):
@@ -645,6 +649,7 @@ def _load_user_prefs(self) -> Dict[str, Any]:
                     if isinstance(val, int) and not isinstance(val, bool) and lo <= val <= hi:
                         prefs[k] = val
                 self.adv_command_editing = raw.get("adv_command_editing") is True
+                self.adv_default_edit_scope = "shared" if raw.get("adv_default_edit_scope") == "shared" else "local"
                 saved_theme = raw.get("theme")
                 if isinstance(saved_theme, dict):
                     for tk_key in merged_theme:
@@ -930,6 +935,7 @@ def _save_user_prefs(
         payload = {
             "config_version": 4,
             "adv_command_editing": permission,
+            "adv_default_edit_scope": getattr(self, "adv_default_edit_scope", "local"),
             "setup_wizard_completed": bool(getattr(self, "_setup_wizard_completed", False)),
             "dialogue_font_family": str(self.prefs["dialogue_font_family"]),
             "dialogue_font_size": int(self.prefs["dialogue_font_size"]),

@@ -549,10 +549,8 @@ class ShellIntegrationMixin:
         menu.add_command(label="Copy Full Path", command=lambda: self._copy_to_clipboard(str(target_path)))
         menu.add_command(label="Copy File Name", command=lambda: self._copy_to_clipboard(target_path.name))
 
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+        from ui.dark_menubar import popup
+        popup(menu, event.x_root, event.y_root)
 
     def _open_containing_folder(self, target_path: Path) -> None:
         """Reveal file in Windows Explorer."""

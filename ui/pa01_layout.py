@@ -6,11 +6,12 @@ MisoraApp or the legacy host module.
 from __future__ import annotations
 
 import re
+import tkinter as tk
 from typing import Any, Dict, List, Optional, Tuple
 
 from assets.icon import get_icon, get_pa01_icon
 from core.continuation_box import is_artificial_box
-from ui.theme_utils import HEX_COLOR_RE, best_contrast_fg, wcag_relative_luminance
+from ui.theme_utils import HEX_COLOR_RE, action_colors, best_contrast_fg, wcag_relative_luminance
 
 PA01_NARROW_WIDTH = 1000
 PA01_COMPACT_TOOLBAR_WIDTH = 760
@@ -784,14 +785,12 @@ def get_pa01_box_cluster_palette(
 def sync_pa01_view_segments(app: Any) -> None:
     """Sync the single Dialogue <-> All Script toggle switch button (always keeps text label)."""
     theme = getattr(app, "theme", {}) or {}
-    selected_bg = "#4b2e68"
-    selected_fg = "#ffffff"
-    normal_bg = str(theme.get("bg_editor", "#f5f5f5"))
-    normal_fg = str(theme.get("fg_text", "#202020"))
+    selected_bg = action_colors(theme)[0]
+    selected_fg = best_contrast_fg(selected_bg)
     selected = bool(getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)())
 
-    bg = selected_bg if selected else normal_bg
-    fg = selected_fg if selected else normal_fg
+    # The segment always names the currently active mode.
+    bg, fg = selected_bg, selected_fg
     label = "All Script" if selected else "Dialogue"
     icon_name = "mode_all_script" if selected else "mode_dialogue"
 
@@ -957,6 +956,38 @@ def toggle_pa01_box_selection(app: Any) -> None:
         app._on_select_all_boxes()
 
 
+class NavigationButton(tk.Button):
+    """Keep Tk's native disabled state while swapping the chevron with it."""
+
+    def set_chevrons(self, normal, muted):
+        self._chevrons = (normal, muted)
+        self.configure(state=self.cget("state"))
+
+    def configure(self, cnf=None, **kw):
+        if "state" in kw and hasattr(self, "_chevrons"):
+            kw["image"] = self._chevrons[str(kw["state"]) == "disabled"]
+        return super().configure(cnf, **kw)
+
+    config = configure
+
+
+def sync_dock_tabs(app: Any) -> None:
+    theme = getattr(app, "theme", None)
+    if not theme:
+        return
+    active, hover, _ = action_colors(theme)
+    for name in ("search", "files"):
+        tab = getattr(app, "btn_tab_" + name, None)
+        if tab is None:
+            continue
+        selected = getattr(app, "_left_dock_tab", "search") == name
+        bg = active if selected else theme["bg_panel"]
+        tab.configure(bg=bg, fg=best_contrast_fg(bg), activebackground=hover,
+                      activeforeground=best_contrast_fg(hover), highlightbackground=theme["border"],
+                      disabledforeground=theme["fg_muted"])
+
+
+
 def refresh_pa01_theme_icons(app: Any) -> None:
     """Re-bind light/dark PA-01 vector icons and 1px dividers after a theme switch."""
     theme = getattr(app, "theme", {}) or {}
@@ -978,9 +1009,14 @@ def refresh_pa01_theme_icons(app: Any) -> None:
     except Exception:
         r_btn_bg = str(theme.get("bg_editor", "#f5f5f5"))
 
+    sync_dock_tabs(app)
+    panel = theme.get("bg_panel", "#ffffff")
+    if getattr(app, "nav_capsule", None) is not None:
+        app.nav_capsule.configure(bg=panel, highlightbackground=border_col)
+        app.lbl_box_counter.configure(bg=panel, fg=theme["fg_text"])
     row1_bindings = (
-        ("btn_prev", "nav_prev", r_btn_bg, "ico_prev"),
-        ("btn_next", "nav_next", r_btn_bg, "ico_next"),
+        ("btn_prev", "nav_prev", panel, "ico_prev"),
+        ("btn_next", "nav_next", panel, "ico_next"),
     )
     for attr_name, icon_name, bg_hex, ico_attr in row1_bindings:
         widget = getattr(app, attr_name, None)
@@ -989,9 +1025,15 @@ def refresh_pa01_theme_icons(app: Any) -> None:
         try:
             if not widget.winfo_exists():
                 continue
+            widget.configure(bg=panel, fg=theme["fg_text"], activebackground=theme["highlight_bg"],
+                             activeforeground=theme["fg_text"], disabledforeground=theme["fg_muted"],
+                             highlightbackground=border_col)
             ico = load_pa01_icon(app, icon_name, bg_hex=bg_hex, size=(18, 18))
             if ico is not None:
+                from assets.icon import muted_chevron
                 widget.configure(image=ico)
+                if isinstance(widget, NavigationButton):
+                    widget.set_chevrons(ico, muted_chevron(widget, ico, theme["fg_muted"], panel))
                 widget._pa01_icon_ref = ico
                 setattr(app, ico_attr, ico)
         except Exception:
@@ -1056,7 +1098,10 @@ def refresh_pa01_theme_icons(app: Any) -> None:
                 is_locked = False
                 if getattr(app, "current_doc", None) and not getattr(app, "is_box0_active", False):
                     is_locked = getattr(app, "current_box_idx", -1) in getattr(app, "_locked_boxes", set())
-                lock_bg = str(btn_lock.cget("bg") or theme.get("bg_panel", "#ffffff"))
+                lock_bg = theme["accent_yellow"] if is_locked else panel
+                btn_lock.configure(bg=lock_bg, fg=best_contrast_fg(lock_bg), highlightbackground=border_col,
+                                   activebackground=theme["highlight_bg"], activeforeground=theme["fg_text"],
+                                   disabledforeground=theme["fg_muted"])
                 ico_lock = load_pa01_icon(app, "lock_closed" if is_locked else "lock_open", bg_hex=lock_bg, size=(18, 18))
                 if ico_lock is not None:
                     btn_lock.configure(image=ico_lock, compound="none")
@@ -1069,6 +1114,10 @@ def refresh_pa01_theme_icons(app: Any) -> None:
     if btn_pin is not None:
         try:
             if btn_pin.winfo_exists():
+                pinned = getattr(app, "_is_speaker_pinned", False)
+                btn_pin.configure(bg=theme["highlight_bg"] if pinned else panel, fg=theme["fg_text"],
+                                  activebackground=theme["highlight_bg"], activeforeground=theme["fg_text"],
+                                  highlightbackground=border_col, relief="sunken" if pinned else "flat")
                 getter = getattr(app, "get_icon", None)
                 ico_pin = (
                     getter("pin", (16, 16), dpi_aware=True)

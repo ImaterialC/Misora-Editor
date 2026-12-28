@@ -424,7 +424,8 @@ class BottomDockMixin:
         is_on = str(var.get() if var is not None else "Original").strip().lower() == "mecab"
         legacy_best = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
         theme = getattr(self, "theme", {}) or {}
-        active_bg = theme.get("misora_pink", "#c45ca8")
+        from ui.theme_utils import action_colors
+        active_bg = action_colors(theme)[0]
         panel_bg = theme.get("bg_panel", "#ffffff")
         bg = active_bg if is_on else panel_bg
         fg = (
@@ -500,7 +501,8 @@ class BottomDockMixin:
             return
         legacy_best = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
         theme = self.theme
-        active_bg = theme["misora_pink"]
+        from ui.theme_utils import action_colors
+        active_bg = action_colors(theme)[0]
         active_fg = legacy_best(active_bg)
         normal_bg = theme["bg_panel"]
         normal_fg = _ensure_wcag_fg(

@@ -622,7 +622,7 @@ class SearchReplaceMixin:
                             ]
                             self.logger.warning("Search", f"Skipped inaccessible paths: {', '.join(formatted_skipped)}")
                         self.logger.info("Search", f"Search finished. Total matches={total}, skipped={skip_count}")
-                        if not self.var_preview_compiled.get():
+                        if self.current_doc or not self.var_preview_compiled.get():
                             if self.var_continuous_view.get():
                                 self._highlight_continuous_matches()
                             else:

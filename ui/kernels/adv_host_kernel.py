@@ -277,11 +277,9 @@ def _on_size_dropdown_clicked(self) -> None:
                          ("Close size tag", None)):
         legacy.add_command(label=title, command=lambda size=value: self.on_insert_font_size(size))
     menu.add_cascade(label="Inline size (Legacy)", menu=legacy)
-    try:
-        menu.tk_popup(self.btn_size.winfo_rootx(),
-                      self.btn_size.winfo_rooty() + self.btn_size.winfo_height())
-    finally:
-        menu.grab_release()
+    from ui.dark_menubar import popup
+    popup(menu, self.btn_size.winfo_rootx(),
+          self.btn_size.winfo_rooty() + self.btn_size.winfo_height())
 
 
 def on_insert_font_size(self, size_val: Optional[str]) -> None:
@@ -352,7 +350,7 @@ def on_clear_search_highlights(self, *, silent: bool = False) -> None:
 
 def _highlight_dialogue_matches(self, explicit_span: Optional[Tuple[int, int]] = None) -> None:
     """Highlight active search keyword spans inside the single-box dialogue editor."""
-    if self.var_preview_compiled.get():
+    if not self.current_doc and self.var_preview_compiled.get():
         return
 
     self.txt_dialogue.tag_remove("search_hit", "1.0", host.tk.END)
@@ -649,8 +647,6 @@ def _on_quick_edit_changed(self) -> bool:
     # View-Aware Live Sync (never calls _render_continuous_view)
     if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
         self._patch_as_visible_card_body(box_idx)
-    elif getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
-        self._render_dialogue_preview_frame(updated_box.speaker, updated_box.clean_text)
     else:
         # Guardrail #5: suppress _on_dialogue_edited loop and reset edit_modified(False)
         if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
@@ -1088,7 +1084,7 @@ def _current_adv_state(self) -> Optional[host.BoxAdvState]:
     doc = getattr(self, "current_doc", None)
     if (not isinstance(doc, host.StoryDocument) or not doc.boxes
             or getattr(self, "is_box0_active", False) or vars(self).get("subtitle_session")
-            or self.var_continuous_view.get() or self.var_preview_compiled.get()):
+            or self.var_continuous_view.get()):
         return None
     index = self.current_box_idx
     if not 0 <= index < len(doc.boxes):
@@ -1246,6 +1242,8 @@ def _measure_dialogue_lines(self, text, f, tier_widths, state=None):
 
 def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
     """Show a fitted estimate only for clean story Dialogue."""
+    from ui.live_preview import schedule
+    schedule(self)
     lbl = getattr(self, "lbl_char_overflow", None)
     if not lbl or not lbl.winfo_exists():
         return
@@ -1414,6 +1412,8 @@ def _draw_single_pixel_ruler(
     """Render active-font multi-tier auto-resize ruler (54d / 59 / 66 / 74 / 75+) with dynamic 4L/5L highlight."""
     if not canvas or not canvas.winfo_exists():
         return
+    from ui.dialogue_ruler import bind_zone_help
+    bind_zone_help(canvas, x0, self._get_ruler_measure_font(), canvas is self.ruler_clean)
     t = self.theme
     light = self._is_light_theme()
     palette = host.get_tier_palette(light)

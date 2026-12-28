@@ -54,12 +54,9 @@ class SpeakerAutocompleteMixin:
                 command=lambda: self._jump_to_speaker(""),
             )
 
-        try:
-            x = self.btn_speaker_dropdown.winfo_rootx()
-            y = self.btn_speaker_dropdown.winfo_rooty() + self.btn_speaker_dropdown.winfo_height()
-            menu.tk_popup(x, y)
-        finally:
-            menu.grab_release()
+        from ui.dark_menubar import popup
+        popup(menu, self.btn_speaker_dropdown.winfo_rootx(),
+              self.btn_speaker_dropdown.winfo_rooty() + self.btn_speaker_dropdown.winfo_height())
 
     def _jump_to_speaker(self, speaker_name: str) -> Optional[int]:
         """Jump to the next occurrence of speaker_name (wrapping around) without mutating any speaker (U-3)."""

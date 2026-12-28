@@ -730,8 +730,8 @@ def _update_views(self) -> None:
                 self._focus_continuous_box(-1, move_cursor=True)
             else:
                 self._clear_widget_owners("dialogue", "speaker", "quick_edit")
-                if hasattr(self, "dialogue_preview_canvas") and self._is_widget_packed(self.dialogue_preview_canvas):
-                    self.dialogue_preview_canvas.pack_forget()
+                from ui.live_preview import sync_split
+                sync_split(self)
                 if hasattr(self, "clean_editor_row") and self._is_widget_packed(self.clean_editor_row):
                     self.clean_editor_row.pack_forget()
                 if hasattr(self, "ruler_clean") and self._is_widget_packed(self.ruler_clean):
@@ -766,15 +766,7 @@ def _update_views(self) -> None:
     if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
         self.panel_box0_metadata.pack_forget()
     self._clear_hidden_box0_widgets()
-    if compiled and not self.var_continuous_view.get():
-        if hasattr(self, "clean_editor_row") and self._is_widget_packed(self.clean_editor_row):
-            self.clean_editor_row.pack_forget()
-        if hasattr(self, "ruler_clean") and self._is_widget_packed(self.ruler_clean):
-            self.ruler_clean.pack_forget()
-        if hasattr(self, "dialogue_preview_canvas") and not self._is_widget_packed(self.dialogue_preview_canvas):
-            self.dialogue_preview_canvas.pack(fill="both", expand=True)
-    else:
-        self._hide_dialogue_preview_and_restore_editor()
+    self._hide_dialogue_preview_and_restore_editor()
 
     total_boxes = len(self.current_doc.boxes)
     self.current_box_idx = max(0, min(self.current_box_idx, total_boxes - 1))
@@ -820,12 +812,6 @@ def _update_views(self) -> None:
         dual = getattr(self, "_dual_view_controller", None)
         if dual is not None and getattr(dual, "active", False):
             dual._sync_pool_cards()
-    elif compiled:
-        self._clear_widget_owners("dialogue")
-        self._render_dialogue_preview_frame(box.speaker, box.clean_text)
-        self.gd_canvas.yview_moveto(0.0)
-        self.gd_inner.update_idletasks()
-        self._sync_gd_scroll_bounds()
     else:
         self.txt_dialogue.config(state="normal")
         self.txt_dialogue.delete("1.0", legacy.tk.END)
@@ -962,15 +948,10 @@ def _sync_clean_view_to_current_box(self) -> None:
     if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists() and not self.var_continuous_view.get():
         self.txt_dialogue.config(state="normal")
         self.txt_dialogue.delete("1.0", legacy.tk.END)
-        if self.var_preview_compiled.get():
-            self._insert_compiled_ngui_text(self.txt_dialogue, "1.0", box.clean_text)
-            self.txt_dialogue.config(state="disabled")
-            self._clear_widget_owners("dialogue")
-        else:
-            self.txt_dialogue.insert("1.0", box.clean_text)
-            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
-            self._highlight_ngui_tags()
-            self._highlight_dialogue_matches()
+        self.txt_dialogue.insert("1.0", box.clean_text)
+        self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+        self._highlight_ngui_tags()
+        self._highlight_dialogue_matches()
         self._auto_resize_dialogue_box()
     self._update_char_overflow_indicator()
 

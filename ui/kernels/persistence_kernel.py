@@ -382,13 +382,12 @@ def _sync_active_doc_from_widgets(self) -> None:
         return
     if not 0 <= self.current_box_idx < len(self.current_doc.boxes):
         return
-    if not self.var_preview_compiled.get():
-        if self.var_continuous_view.get():
-            self._sync_continuous_box_from_widget()
-        elif (vars(self).get("_widget_owners") and self._widget_owner_matches("dialogue")
-              and self.txt_dialogue.get("1.0", "end-1c") != self.current_doc.boxes[self.current_box_idx].clean_text):
-            if not self._on_dialogue_edited():
-                raise ValueError("Could not commit the active dialogue before saving.")
+    if self.var_continuous_view.get():
+        self._sync_continuous_box_from_widget()
+    elif (vars(self).get("_widget_owners") and self._widget_owner_matches("dialogue")
+          and self.txt_dialogue.get("1.0", "end-1c") != self.current_doc.boxes[self.current_box_idx].clean_text):
+        if not self._on_dialogue_edited():
+            raise ValueError("Could not commit the active dialogue before saving.")
 
     # Use the speaker transaction so a merge retains its full records undo.
     if (getattr(self.current_doc, "supports_speaker_edit", True)
@@ -844,7 +843,7 @@ def _has_pending_reload_edits(self) -> bool:
     if (not state.get("_qe_stale") and self._widget_owner_matches("quick_edit")
             and self.txt_quick_edit.get("1.0", "end-1c") != box.clean_text):
         return True
-    return (self._widget_owner_matches("dialogue") and not self.var_preview_compiled.get()
+    return (self._widget_owner_matches("dialogue")
             and not self.var_continuous_view.get()
             and self.txt_dialogue.get("1.0", "end-1c") != box.clean_text)
 

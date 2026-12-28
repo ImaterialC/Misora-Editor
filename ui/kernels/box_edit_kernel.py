@@ -363,7 +363,6 @@ def on_insert_continuation_box(self) -> bool:
 
     if (
         not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-        and not (getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
         and hasattr(self, "txt_dialogue")
     ):
         try:
@@ -602,7 +601,6 @@ def on_delete_artificial_box(self) -> bool:
 
     if (
         not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-        and not (getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
         and hasattr(self, "txt_dialogue")
     ):
         try:
@@ -653,9 +651,7 @@ def _commit_speaker_edit(self, source: str = "keyboard") -> bool:
         else:
             cur_tx = box.clean_text
     else:
-        if getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
-            cur_tx = box.clean_text
-        elif (
+        if (
             hasattr(self, "txt_dialogue")
             and self.txt_dialogue.winfo_exists()
             and self._widget_owner_matches("dialogue")
@@ -825,9 +821,6 @@ def _commit_speaker_edit(self, source: str = "keyboard") -> bool:
         self._patch_as_visible_card_header(target_idx)
         self._set_as_active_card(None, target_idx)
         self._refresh_quick_edit_pane()
-    elif getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
-        if resolved_box is not None:
-            self._render_dialogue_preview_frame(updated_sp, resolved_box.clean_text)
     else:
         if (
             resolved_box is not None
@@ -862,7 +855,6 @@ def _commit_speaker_edit(self, source: str = "keyboard") -> bool:
     self._stamp_widget_owner("speaker", self._expected_widget_owner("speaker"))
     if (
         not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
-        and not (getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
         and hasattr(self, "txt_dialogue")
         and self.txt_dialogue.winfo_exists()
     ):
@@ -870,6 +862,8 @@ def _commit_speaker_edit(self, source: str = "keyboard") -> bool:
     dual = getattr(self, "_dual_view_controller", None)
     if dual is not None:
         dual.refresh_source()
+    from ui.live_preview import schedule
+    schedule(self)
     self._dirty_state_changed()
     if pin_released:
         disp_sp = updated_sp or "(Narration)"
@@ -890,7 +884,7 @@ def _commit_widget_edit(self, widget: Optional[host.tk.Widget] = None) -> None:
         return
     if getattr(self, "_suppress_continuous_events", False):
         return
-    if getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+    if not self.current_doc and self.var_preview_compiled.get():
         return
 
     if widget is None:
@@ -1006,7 +1000,7 @@ def _on_dialogue_edited(self) -> bool:
     Returns True if a real mutation occurred (content changed), False if no-op (S2).
     Only marks dirty and records undo when content actually changed.
     """
-    if self.var_preview_compiled.get():
+    if not self.current_doc and self.var_preview_compiled.get():
         return False
     if getattr(self, "is_box0_active", False):
         return False

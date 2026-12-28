@@ -253,6 +253,9 @@ class OptionsSettingsModal:
                         fg=editor_fg,
                         insertbackground=accent_fg,
                         buttonbackground=panel_bg,
+                        readonlybackground=editor_bg, disabledbackground=panel_bg,
+                        disabledforeground=muted_fg, highlightbackground=theme["border"],
+                        selectbackground=theme["highlight_bg"], selectforeground=editor_fg,
                     )
             except Exception:
                 pass
@@ -475,12 +478,15 @@ class OptionsSettingsModal:
             return
         self._adv_saving = True
         candidate = self._adv_var.get()
+        previous_scope = getattr(app, "adv_default_edit_scope", "local")
         try:
             self._apply_appearance(save=False)
+            app.adv_default_edit_scope = self._adv_scope.get()
             saved = app._save_user_prefs(silent=True, adv_command_editing_override=candidate)
         except Exception:
             saved = False
         if not saved:
+            app.adv_default_edit_scope = previous_scope
             state = "enabled" if getattr(app, "adv_command_editing", False) is True else "locked"
             self._adv_error.configure(text=f"Could not save. Native ADV editing remains {state}.")
             self._adv_saving = False

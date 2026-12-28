@@ -190,14 +190,14 @@ def _restore_failed_undo_op(self, cur_fp: Optional[str], op: Any, was_undo: bool
 
 
 def _should_sync_clean_view_after_history(self) -> bool:
-    """Return True only when Page View dialogue editor is active (not Box 0, All Script, or Preview)."""
+    """Page View remains editable alongside a story preview."""
     if getattr(self, "is_box0_active", False):
         return False
     var_cont = getattr(self, "var_continuous_view", None)
     if var_cont is not None and var_cont.get():
         return False
     var_prev = getattr(self, "var_preview_compiled", None)
-    if var_prev is not None and var_prev.get():
+    if not self.current_doc and var_prev is not None and var_prev.get():
         return False
     return True
 
@@ -226,7 +226,7 @@ def _after_undo_redo_jump(self, prev_target: int) -> str:
                 target_w = None
                 if getattr(self, "is_box0_active", False):
                     target_w = getattr(self, "txt_box0_summary", None)
-                elif not (var_prev is not None and var_prev.get()):
+                elif self.current_doc or not (var_prev is not None and var_prev.get()):
                     target_w = getattr(self, "txt_dialogue", None)
                 if target_w is not None:
                     try:

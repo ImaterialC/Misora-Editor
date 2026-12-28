@@ -848,9 +848,8 @@ class AIPromptPanel:
 
         panel_bg = t["bg_panel"]
         editor_bg = t["bg_editor"]
-        accent_bg = t["misora_pink"]
-        accent_hover = t.get("misora_pink_hover", accent_bg)
-        accent_press = t.get("misora_pink_active", accent_bg)
+        from ui.theme_utils import action_colors
+        accent_bg, accent_hover, accent_press = action_colors(t)
 
         panel_fg = _legacy_best_contrast_fg(panel_bg, t["fg_text"], "#ffffff")
         editor_fg = _legacy_best_contrast_fg(editor_bg, t["fg_text"], "#ffffff")
@@ -1011,7 +1010,7 @@ class AIPromptPanel:
                     self.txt_ai_prompt.configure(
                         bg=editor_bg,
                         fg=editor_fg,
-                        insertbackground=accent_bg,
+                        insertbackground=t["misora_pink"],
                         selectbackground=t["highlight_bg"],
                         selectforeground=hl_fg,
                         font=("Segoe UI", u_sz),

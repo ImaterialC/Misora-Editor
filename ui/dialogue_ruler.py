@@ -4,6 +4,31 @@ from __future__ import annotations
 from core.ruler_tiers import PROFILE_CALIBRATED_S23_NORMAL, digit_sample
 
 
+def bind_zone_help(canvas, origin, font, clean):
+    """Use the drawing origin and active font even after scrolling or changing DPI."""
+    from ui.widgets import create_tooltip
+
+    canvas._tier_zones = [(origin + font.measure(digit_sample(s.digits)), s)
+                          for s in PROFILE_CALIBRATED_S23_NORMAL.steps]
+    if hasattr(canvas, "_tier_help"):
+        return
+    tip = canvas._tier_help = create_tooltip(canvas, "Dialogue ruler", 350)
+
+    def update(event):
+        step = next((s for end, s in canvas._tier_zones if event.x <= end), None)
+        zone = (f"Up to {step.digits}d · {step.lines}L · q{step.q}" if step
+                else "Beyond 144d · outside the calibrated range")
+        title = "Normal, Size 23" if clean else "All Script · Dialogue reference only"
+        tip.set_text(f"{title} — {zone}\n"
+                     "Digit equivalents × lines. The tighter limit sets the scale.\n"
+                     "57d/3L · 60d/3L · 67d/4L · 72d/4L · 96d/5L · 115d/5L · 144d/6L\n"
+                     "Amber past 57d, red past 60d. Underlines mark lines 4 and up.")
+
+    canvas.bind("<Enter>", update, add="+")
+    canvas.bind("<Motion>", update, add="+")
+
+
+
 def draw_calibrated_ruler(canvas, origin, widths, result, palette, font, selector):
     if getattr(result, "profile_id", None) != PROFILE_CALIBRATED_S23_NORMAL.profile_id:
         return

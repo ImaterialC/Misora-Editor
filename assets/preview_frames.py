@@ -5,7 +5,7 @@ Clean-Room Priconne-Style Preview Frame Generator & Bounded PhotoImage Cache.
 
 Generates anti-aliased rounded dialogue capsules, nameplates, pink triangle
 indicators, All Script card caps, pale-blue dotted rules, and voice badges
-purely via Pillow (zero copyrighted AtlasAdv sprites; NO-02).
+purely via Pillow (NO-02).
 """
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def _cache_get(key: Tuple[Any, ...], root: Optional[tk.Misc]) -> Optional[tk.Pho
     try:
         target_tk = root.tk if root else getattr(getattr(tk, "_default_root", None), "tk", None)
         if target_tk:
-            target_tk.call("image", "type", img._name)
+            target_tk.call("image", "type", str(img))
             return img
     except Exception:
         pass
@@ -64,6 +64,82 @@ def _cache_put(key: Tuple[Any, ...], pil_img: Any, root: Optional[tk.Misc]) -> O
             break
     _PREVIEW_CACHE[key] = tk_img
     return tk_img
+
+
+def get_dialogue_frame_image(width, height, window_type=1, master=None):
+    """Draw the three native window silhouettes at four samples per axis."""
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        return None
+    root = _resolve_root(master)
+    w, h = max(80, int(width)), max(40, int(height))
+    key = (id(root) if root else 0, "dialogue", window_type, w, h)
+    cached = _cache_get(key, root)
+    if cached is not None:
+        return cached
+
+    gold = "#C8A86B"
+    image = Image.new("RGBA", (4 * w, 4 * h))
+    draw = ImageDraw.Draw(image)
+    right, bottom = image.width - 1, image.height - 1
+    if window_type == 2:
+        # A continuous scalloped perimeter with a pair of detached thought bubbles.
+        import math
+        cream = "#F7F8FC"
+        edge = "#B8AA93"
+        radius = min(52, h // 2)
+        base = bottom - radius
+        path = []
+        for x, y, dx, dy in ((radius, radius, right - 2 * radius, 0),
+                             (right - radius, radius, 0, base - 2 * radius),
+                             (right - radius, base - radius, 2 * radius - right, 0),
+                             (radius, base - radius, 0, 2 * radius - base)):
+            length = abs(dx or dy)
+            waves = max(2, round(length / (radius * 2.4)))
+            for i in range(waves * 24):
+                u = i / (waves * 24)
+                offset = (radius - 6) * math.sin(math.pi * u * waves) ** 2 / length
+                path.append((x + dx * u + dy * offset, y + dy * u - dx * offset))
+        draw.polygon(path, fill=cream)
+        draw.line(path + path[:1], fill=edge, width=6, joint="curve")
+        for x, r in ((right // 5, radius // 2), (right // 5 - radius, radius // 4)):
+            draw.ellipse((x - r, bottom - 2 * r, x + r, bottom), fill=cream, outline=edge, width=4)
+    elif window_type == 3:
+        inset = min(56, h // 2)
+        path = []
+        for x, y, dx, dy in ((inset, inset, right - 2 * inset, 0),
+                             (right - inset, inset, 0, bottom - 2 * inset),
+                             (right - inset, bottom - inset, 2 * inset - right, 0),
+                             (inset, bottom - inset, 0, 2 * inset - bottom)):
+            length = abs(dx or dy)
+            n = max(5, round(length / 102))
+            for i in range(n):
+                u = i / n
+                peak = u + (0.27 if i % 2 else 0.65) / n
+                if dx < 0 and i == n * 3 // 4:
+                    peak = u + 1.6 / n
+                depth = (inset - 6) * (0.65 if i % 3 == 1 else 1) / length
+                path.extend(((x + dx * u, y + dy * u),
+                             (x + dx * peak + dy * depth, y + dy * peak - dx * depth)))
+        draw.polygon(path, fill="white")
+        draw.line(path + path[:1], fill=gold, width=6, joint="curve")
+    else:
+        radius = min(84, h)
+        for pad, outline, stroke in ((0, gold, 8), (8, "white", 6), (14, "#E1CCA4", 3)):
+            draw.rounded_rectangle((pad, pad, right - pad, bottom - pad), radius - pad,
+                                   fill="#F8F6F0", outline=outline, width=stroke)
+        for x, sx in ((0, 1), (right, -1)):
+            for y, sy in ((0, 1), (bottom, -1)):
+                def corner(a, b):
+                    return x + sx * a, y + sy * b
+                draw.polygon([corner(29, 41), corner(41, 29), corner(53, 41), corner(41, 53)], fill=gold)
+                for a, b in ((68, 25), (25, 68)):
+                    cx, cy = corner(a, b)
+                    draw.arc((cx - 14, cy - 14, cx + 14, cy + 14),
+                             90 if sx < 0 else 270, 390 if sx < 0 else 570, fill=gold, width=4)
+    return _cache_put(key, image.resize((w, h), Image.Resampling.LANCZOS), root)
+
 
 
 def get_dialogue_capsule_image(

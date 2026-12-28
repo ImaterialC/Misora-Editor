@@ -212,7 +212,6 @@ class DualViewController:
         )
 
         for target_w in (
-            getattr(app, "adv_inspector", None),
             getattr(app, "ruler_clean", None),
             getattr(app, "selection_fallback_strip", None),
             getattr(app, "txt_dialogue", None),
@@ -306,10 +305,9 @@ class DualViewController:
             ruler = getattr(app, "ruler_clean", None)
             fallback = getattr(app, "selection_fallback_strip", None)
             is_box0 = bool(getattr(app, "is_box0_active", False))
-            inspector = getattr(app, "adv_inspector", None)
             target_h = 0
             spacer_bg = app.theme["bg_panel"]
-            for strip in (inspector, ruler, fallback):
+            for strip in (ruler, fallback):
                 if strip is None or (is_box0 and strip is not fallback):
                     continue
                 if not strip.winfo_exists() or strip.winfo_manager() != "pack":
@@ -358,8 +356,6 @@ class DualViewController:
                     self.source_text.configure(height=tgt_h)
                 return
 
-            if bool(getattr(getattr(app, "var_preview_compiled", None), "get", lambda: False)()):
-                return
             txt_dlg = getattr(app, "txt_dialogue", None)
             if txt_dlg is None or not txt_dlg.winfo_exists():
                 return
@@ -527,10 +523,12 @@ class DualViewController:
         if button is None:
             return
         try:
+            from ui.theme_utils import action_colors
+            bg = action_colors(app.theme)[0] if self.active else app.theme["bg_panel"]
             button.configure(
                 relief="sunken" if self.active else "flat",
-                bg=app.theme["misora_pink"] if self.active else app.theme["bg_panel"],
-                fg=best_contrast_fg(app.theme["misora_pink"] if self.active else app.theme["bg_panel"]),
+                bg=bg, fg=best_contrast_fg(bg),
+                activebackground=bg, activeforeground=best_contrast_fg(bg),
             )
         except Exception:
             pass
