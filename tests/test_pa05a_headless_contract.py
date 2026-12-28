@@ -880,6 +880,7 @@ class TestProvenance(unittest.TestCase):
         app._mtl_drawer_cache = OrderedDict()
         app._mtl_drawer_cache_provenance = {}
         app._mtl_drawer_mode = "dialogue"
+        app.theme = None
         app._mtl_drawer_active_context = None
         app._mtl_all_req_seqs = {}
         app._mtl_all_results = {}
@@ -1151,6 +1152,7 @@ class TestProvenance(unittest.TestCase):
         from ui.dialogs.mtl import MTLSettingsDialog
 
         app = self._host()
+        app.theme = None
         app.logger = Mock()
         app._latest_applied_mtl_seq = {}
         app._track_modified_box_uid = Mock()
@@ -1308,6 +1310,7 @@ class TestProvenance(unittest.TestCase):
 
         # The completed scan logs its warning and reports completion to the progress manager.
         app = self._host()
+        app.theme = None
         app.logger = Mock()
         mgr = Mock()
         app._progress_mgr = mgr

@@ -485,10 +485,13 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
     # Probe 5 (U-19): Dialogue Preview Pink Arrow & Continuous Border
     # ------------------------------------------------------------------
     def test_probe_5_dialogue_preview_pink_arrow_unclipped_and_continuous_border(self) -> None:
-        doc = StoryDocument([
-            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "A" * 80 + "\nLine 2\nLine 3"]),
+        self.app.geometry("1280x800+40+40")
+        self.app.deiconify()
+        # 1. Normal-width text must stay strictly left of preview_arrow and inside capsule borders.
+        normal_doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Hello!\nLine 2\nLine 3"]),
         ])
-        self._attach_doc(doc)
+        self._attach_doc(normal_doc)
         self.app.var_preview_compiled.set(True)
         self.app._on_toggle_preview_compiled()
         self.app.update_idletasks()
@@ -507,11 +510,29 @@ class TestV15S09CoreFixes54d(unittest.TestCase):
         self.assertIsNotNone(arrow_bbox)
         self.assertIsNotNone(cap_bbox)
 
-        # Strict non-overlapping geometry:
-        # text_win_right < arrow_left, text_win_right < capsule_right_inner, text_win_bottom < capsule_bottom_inner
-        self.assertLess(win_bbox[2], arrow_bbox[0], f"Text window {win_bbox} overlaps arrow {arrow_bbox}")
-        self.assertLess(win_bbox[2], cap_bbox[2] - 2, f"Text window {win_bbox} clips right border {cap_bbox}")
-        self.assertLess(win_bbox[3], cap_bbox[3] - 2, f"Text window {win_bbox} clips bottom border {cap_bbox}")
+        self.assertLess(win_bbox[2], arrow_bbox[0], f"Normal text window {win_bbox} overlaps arrow {arrow_bbox}")
+        self.assertLess(win_bbox[2], cap_bbox[2] - 2, f"Normal text window {win_bbox} clips right border {cap_bbox}")
+        self.assertLess(win_bbox[3], cap_bbox[3] - 2, f"Normal text window {win_bbox} clips bottom border {cap_bbox}")
+
+        # 2. Batch 1 intentionally allows unclipped horizontal bleed on overwide "A" * 80
+        # while keeping tagged preview_arrow/preview_capsule and bottom border intact.
+        wide_doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "A" * 80 + "\nLine 2\nLine 3"]),
+        ])
+        self._attach_doc(wide_doc)
+        self.app.update_idletasks()
+        self.app.update()
+
+        arrow_items_w = canvas.find_withtag("preview_arrow")
+        capsule_items_w = canvas.find_withtag("preview_capsule")
+        self.assertEqual(len(arrow_items_w), 1, "Expected tagged preview_arrow item on wide line")
+        self.assertEqual(len(capsule_items_w), 1, "Expected tagged preview_capsule item on wide line")
+
+        win_bbox_w = canvas.bbox(self.app._dialogue_preview_win)
+        cap_bbox_w = canvas.bbox(capsule_items_w[0])
+        self.assertIsNotNone(win_bbox_w)
+        self.assertIsNotNone(cap_bbox_w)
+        self.assertLess(win_bbox_w[3], cap_bbox_w[3] - 2, f"Wide text window {win_bbox_w} clips bottom border {cap_bbox_w}")
 
     # ------------------------------------------------------------------
     # Probe 5b (U-19): Dialogue Preview Pink Actor Nameplate & White Contrast Text

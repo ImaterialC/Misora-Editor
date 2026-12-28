@@ -703,12 +703,13 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
         self.assertIn("def on_box_new(self) -> None:", host_src)
         self.assertIn("def on_insert_continuation_box(self) -> bool:", host_src)
 
-        # 5. CI registration (46 suites) & permissions lock
+        # 5. CI registration (47 suites) & permissions lock
         ci_src = _read(".github/workflows/ci-headless.yml")
         self.assertIn("tests.test_pa04_headless_contract", ci_src)
+        self.assertIn("tests.test_v161_headless_contract", ci_src)
         self.assertIn("permissions:\n  contents: read", ci_src)
         registered = [ln.strip().rstrip("\\").strip() for ln in ci_src.splitlines() if ln.strip().startswith("tests.test_")]
-        self.assertEqual(len(registered), 46)
+        self.assertEqual(len(registered), 47)
 
         # 6. Shipped authorization and outstanding live-client gate have separate owners.
         milestone = next(line for line in _read("docs/project/MILESTONES.md").splitlines()

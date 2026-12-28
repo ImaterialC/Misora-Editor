@@ -491,14 +491,14 @@ class TestPA01LayoutHelpers(unittest.TestCase):
             cb_cont=toggle,
         )
         sync_pa01_view_segments(app)
-        self.assertEqual(toggle.options["bg"], "#f4f4f4")
-        self.assertEqual(toggle.options["fg"], "#202020")
+        self.assertEqual(toggle.options["bg"], "#673b90")
+        self.assertEqual(toggle.options["fg"], "#ffffff")
         self.assertEqual(toggle.options["text"], "Dialogue")
         self.assertEqual(toggle.options["relief"], "flat")
 
         app.var_continuous_view = SimpleNamespace(get=lambda: True)
         sync_pa01_view_segments(app)
-        self.assertEqual(toggle.options["bg"], "#4b2e68")
+        self.assertEqual(toggle.options["bg"], "#673b90")
         self.assertEqual(toggle.options["fg"], "#ffffff")
         self.assertEqual(toggle.options["text"], "All Script")
         self.assertEqual(toggle.options["relief"], "flat")

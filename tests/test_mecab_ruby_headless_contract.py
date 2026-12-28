@@ -139,6 +139,8 @@ class TestMecabConfig(unittest.TestCase):
             "exe_path": self._ValueVar(committed.exe_path),
             "dic_dir": self._ValueVar(committed.dic_dir),
             "trusted": self._ValueVar(committed.is_exe_trusted),
+            "ruby_scope": self._ValueVar("Kanji only"),
+            "wakati": self._ValueVar(getattr(committed, "wakati_enabled", False)),
         }
         modal._mecab_suppress_draft_traces = False
         modal._mecab_hold_active = False
@@ -1174,7 +1176,7 @@ class TestMecabIntegrationAndGovernance(unittest.TestCase):
     def test_host_routing_fallback_pool_and_refresh_dedup_contracts(self):
         dock = self.read("ui/mixins/bottom_dock.py")
         dual = self.read("ui/dual_view.py")
-        self.assertIn('cfg.reading_target != "wakati"', dock)
+        self.assertIn('cfg.reading_target != "none"', dock)
         self.assertIn('cfg.render_style == "ruby"', dock)
         self.assertIn('"text"', dock)
         all_script = self.read("ui/mixins/all_script_view.py")
@@ -1229,12 +1231,12 @@ class TestMecabIntegrationAndGovernance(unittest.TestCase):
         ci = self.read(".github/workflows/ci-headless.yml")
         ci_suites = [line.strip().rstrip("\\").strip()
                      for line in ci.splitlines() if line.strip().startswith("tests.test_")]
-        self.assertEqual(len(ci_suites), 46)
+        self.assertEqual(len(ci_suites), 47)
         self.assertIn("tests.test_mecab_ruby_headless_contract", ci_suites)
         self.assertIn("tests.test_pa05b_headless_contract", ci_suites)
         self.assertNotIn("upload-artifact", ci)
         pa04 = self.read("tests/test_pa04_headless_contract.py")
-        self.assertIn("len(registered), 46", pa04)
+        self.assertIn("len(registered), 47", pa04)
         opts = self.read("ui/dialogs/options_modal.py")
         from ui.dialogs.options_modal import CATEGORIES
         self.assertEqual(CATEGORIES, (("appearance", "Appearance & Customize"),
@@ -1243,7 +1245,9 @@ class TestMecabIntegrationAndGovernance(unittest.TestCase):
                                       ("ai_quick_launch", "AI Quick Launch"),
                                       ("debug", "Log")))
         self.assertNotIn("Offline Plugins", opts)
-        self.assertNotIn(" · ", self.read("ui/dual_view.py"))
+        dual_src = self.read("ui/dual_view.py")
+        self.assertIn("lbl_src.configure(text=src_actor)", dual_src)
+        self.assertIn("lbl_dual_src_provenance", dual_src)
         for rel in ("ui/dual_view.py", "ui/mixins/bottom_dock.py"):
             source = self.read(rel)
             self.assertNotIn("ttk.Combobox(", source)

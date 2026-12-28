@@ -7,6 +7,23 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.6.1] — 2026-12-29 (v1.6.1 Full Marathon: Batches 1–6)
+
+### Added
+- **Batch 1 — Theme Polish, Inline ADV Controls & Preview (`b9e29779`):** custom dark menubar (`ui/dark_menubar.py`), full `ttk` dark theming (`TSpinbox`, `TNotebook.Tab`, `TEntry`, `TCombobox`), bidirectional `Dark -> Light` fix, relocated inline `AdvInspector` (`Size:`/`Type:` on `speaker_view_row` with `adv_default_edit_scope` modal and tooltip provenance), live split auto-resize Preview, ruler tooltips and `Ctrl+wheel` navigation.
+- **Batch 2 — MTL Workflow Polish (`e1055074`):** live auto-translate, engine pin/reorder, per-card gear config and separate renameable Sugoi/Local entries.
+- **Batch 3 — Ruby Expansion (`7cb4f9b0`):** `MECAB-02` independent Wakati/full-JP Romaji Ruby and `Q-18` Dialogue Preview Ruby.
+- **Batch 4 — Search & Ergonomics (`2f2b83fe`):** `PA-06` 4-scope Find & Replace (`T-17`–`T-19`) and `T-05`/`T-06b`/`T-07`/`T-08`/`T-22` ergonomics.
+- **Batch 5 — Tier-2 Backup & Custom CLI Plugin (`057cacb4`):** `PA-05c` Tier-2 backup/Original Data (`T-11`/`T-13`) and `PA-05b2` custom offline CLI plugin.
+- **Batch 6 — Incremental Cache & Parallel Scanning (`7553be68`):** `PERF-01`/`T-12` incremental cache and bounded parallel XUAT & search scanning. Measured `build_xuat_index` (60 files × 40 lines = 2,400 pairs): cold `125.85 ms`, warm `53.97 ms` (~2.33× speedup).
+
+### Fixed
+- Dual View alignment, `pa01_layout` teardown guard and live Preview canvas rendering (`515deba2`).
+
+### Verification
+- Registered **47 headless CI suites** (`tests.test_v161_headless_contract` added). Reconciled `tests/test_v154_adv_live_tk.py` and `tests/test_v15_s09_core_fixes_54d.py::test_probe_5`; added `tests/test_v161_theme_live_tk.py` bidirectional `Light -> Dark -> Light -> Dark` live-Tk check.
+- Pre-existing `test_probe_2` baseline debt remains honestly noted per `TEST_DEBT.md` #2. Native Windows 125% OS DPI and live game-client checks remain open in `docs/project/MANUAL_QA.md`.
+
 ## [1.6.0] — 2026-12-28 (Audit Remediation & Monolith Decomposition)
 
 ### Fixed

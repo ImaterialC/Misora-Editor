@@ -58,7 +58,10 @@ class TestSugoiResponseFormatting(unittest.TestCase):
 
 class TestRegistryAndFailClosedRouting(unittest.TestCase):
     def test_static_registry_and_no_module_scope_misora_import(self):
-        self.assertEqual(OFFLINE_ENGINES, ("Local / Sugoi", "Custom Offline HTTP", "ATLAS V14 (32-bit Bridge)"))
+        self.assertEqual(
+            OFFLINE_ENGINES,
+            ("Local / Sugoi", "Custom Offline HTTP", "ATLAS V14 (32-bit Bridge)", "Custom Offline CLI"),
+        )
         for path in (ROOT / "core/mtl_plugins").glob("*.py"):
             source = path.read_text(encoding="utf-8-sig")
             self.assertNotRegex(source, r"(?m)^\s*(?:import\s+misora(?:\s|$)|from\s+misora\s+import\b)")
@@ -783,7 +786,7 @@ class TestGovernanceLocks(unittest.TestCase):
             self.assertIn(parked, feature)
         ci = self.read(".github/workflows/ci-headless.yml")
         self.assertIn("permissions:\n  contents: read", ci)
-        self.assertEqual(sum(line.strip().startswith("tests.test_") for line in ci.splitlines()), 46)
+        self.assertEqual(sum(line.strip().startswith("tests.test_") for line in ci.splitlines()), 47)
         self.assertIn("tests.test_pa05b_headless_contract", ci)
 
     def test_pa05a_selective_invalidation_preserves_manual_scratchpad(self):
