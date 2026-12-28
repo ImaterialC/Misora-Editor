@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+import os
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
+from core.workspace import SEARCH_SCOPES, normalize_search_scope
+from ui import replace_prescan_dialog as prescan
+from ui.kernels.document_io_kernel import _box_structural_signature, search_scope_path
 from ui.legacy_seam import legacy_host as host
 
 
@@ -230,7 +236,7 @@ def on_replace_next(self) -> None:
 
 
 def on_replace_all(self) -> None:
-    """Replace all occurrences in current file or across project/folder (BUG-24)."""
+    """Use editor undo locally and a confirmed disk transaction for broad scopes."""
     find_text = self.search_var.get()
     replace_text = self.replace_var.get()
     if not find_text:
@@ -256,16 +262,60 @@ def on_replace_all(self) -> None:
         return
 
     self._flush_quick_edit_session()
-    scope = self.scope_var.get()
-    if scope == "current":
+    scope = normalize_search_scope(self.scope_var.get())
+    if scope == "current" or (scope == "opened" and len(self.open_documents) <= 1):
         return _replace_current(self, find_text, replace_text, matcher, use_regex, ignore_ws)
 
-    plan = _plan_replace_all(self, scope, matcher, find_text)
-    if plan is None or not _confirm_replace_all(self, plan, find_text, replace_text):
+    if vars(self).get("_replace_preview_active"):
         return
-    result = _write_replace_all(self, plan, matcher, replace_text, use_regex, ignore_ws)
-    _refresh_replaced_files(self, plan, result, find_text, replace_text)
-    _summarize_replace_all(self, plan, result, find_text, replace_text)
+    self._replace_preview_active = True
+    try:
+        if not self._flush_active_widget():
+            return
+        self._save_active_document_state()
+        try:
+            files, errors, roots = _enumerate_candidates(self, scope)
+            label = SEARCH_SCOPES[scope]
+            if scope != "opened":
+                label += "\n" + "\n".join(map(str, roots))
+            dirty = sum(_dirty(self, path) for path in files)
+            choice = prescan.ask_prescan(self, label, len(files), dirty, find_text, replace_text)
+            if choice == "current":
+                self.scope_var.set("current")
+                self._sync_scope_widgets()
+                return _replace_current(self, find_text, replace_text, matcher, use_regex, ignore_ws)
+            if choice != "scan":
+                return
+            snapshots = MappingProxyType({path: _snapshot(self, path) for path in files
+                                          if path in self.open_documents})
+            active = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
+            plan = prescan.run_scan(self, _scan_replace_all, files, matcher, snapshots, active,
+                                    label, tuple(errors))
+        except Exception as exc:
+            host.messagebox.showerror("Replace All", f"Preview failed: {exc}")
+            return
+        if plan is None:
+            self.set_status("Replace All cancelled. No files changed.")
+            return
+        # Only the UI thread can invalidate a cache, and only the entry we scanned.
+        for path in plan.conflicts:
+            entry = self.open_documents.get(path)
+            if entry is not None and _snapshot(self, path) == snapshots[path]:
+                entry["stale_disk_diverged"] = True
+        for path, reason in plan.scan_errors:
+            self.logger.warning("Search", f"Skipped '{path}' during Replace All: {reason}")
+        if not _confirm_replace_all(self, plan, find_text, replace_text):
+            return
+        current = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
+        if current != active or not self._flush_active_widget():
+            self.set_status("Editor changed during preview. Run Replace All again.")
+            return
+        self._save_active_document_state()
+        result = _write_replace_all(self, plan, matcher, replace_text, use_regex, ignore_ws)
+        _refresh_replaced_files(self, plan, result, find_text, replace_text)
+        _summarize_replace_all(self, plan, result, find_text, replace_text)
+    finally:
+        self._replace_preview_active = False
 
 
 def _replace_current(self, find_text, replace_text, matcher, use_regex, ignore_ws):
@@ -427,14 +477,40 @@ def _replace_current(self, find_text, replace_text, matcher, use_regex, ignore_w
             host.messagebox.showinfo("Replace All", f"'{find_text}' not found in current file.")
 
 
+class _DiskConflict(ValueError):
+    """Disk no longer agrees with the open document's saved state."""
+
+
+class _OpenSnapshot(NamedTuple):
+    dirty: bool
+    stale: bool
+    sha256: Optional[str]
+    saved_text: Optional[str]
+    plain_text: Optional[str]
+    encoding: Optional[str]
+    has_bom: Optional[bool]
+    signatures: tuple
+    segments: tuple
+    records: tuple
+    locked: frozenset
+    identity: int
+
+
 class _ReplacePlan(NamedTuple):
+    scope: str
+    candidates: int
+    locked_hits: int
+    cross_hits: int
+    fingerprints: dict
+    snapshots: MappingProxyType
     active_k: Optional[host.Path]
     matching_files: Dict[host.Path, int]
     total_matches: int
     scan_errors: List[Tuple[str, str]]
+    conflicts: tuple
     skipped_unsupported_lipsync: int
     skipped_movies: int
-    movie_note: str
+    bundle_note: str
     dirty_open: List[host.Path]
 
 
@@ -447,188 +523,211 @@ class _ReplaceResult(NamedTuple):
     pre_replace_snapshots: Dict[host.Path, Dict[str, Any]]
 
 
-def _plan_replace_all(self, scope, matcher, find_text) -> Optional[_ReplacePlan]:
-    # Multi-file Replace All (MAP-010 / MAP-011 / DEC-21)
-    self._save_active_document_state()
-    target_roots: List[host.Path] = []
-    if scope == "folder":
-        fp = self.folder_path_var.get().strip() or (str(self.selected_search_folder) if self.selected_search_folder else "")
-        if fp and host.Path(fp).exists():
-            target_roots = [host.Path(fp)]
-        else:
-            host.messagebox.showerror("Replace All", "Please select a valid folder for Folder scope.")
-            return
+def _enumerate_candidates(self, scope):
+    """Only directory metadata here. Never open content before the scope decision."""
+    errors = []
+    if scope == "opened":
+        roots = tuple(self.open_documents)
     else:
-        active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-        resolved_roots = self._resolve_project_search_roots(active_proj) if active_proj else []
-        target_roots = list(resolved_roots)
-        target_roots.extend(root for root in self.xuat_search_roots if root not in target_roots)
+        folder = search_scope_path(self, scope)
+        if scope == "folder":
+            roots = [folder] if folder and folder.is_dir() else []
+        else:
+            roots = self._resolve_project_search_roots(folder) if folder else []
+        if not roots:
+            raise ValueError(f"Choose a valid folder for {SEARCH_SCOPES[scope]}.")
 
-    inc_bdl = bool(getattr(self, "var_inc_bundles", None) and self.var_inc_bundles.get())
-    inc_txt = bool(getattr(self, "var_inc_text", None) and self.var_inc_text.get()) if getattr(self, "var_inc_text", None) is not None else True
+    bundles = self.var_inc_bundles.get()
+    text = self.var_inc_text.get()
+    files = {}
 
-    seen_paths: Set[str] = set()
-    candidate_files: List[host.Path] = []
-    for root in target_roots:
-        root_p = host.Path(root).resolve()
-        if root_p.is_file():
-            norm_fp = host.os.path.normcase(host.os.path.abspath(str(root_p)))
-            if norm_fp not in seen_paths:
-                seen_paths.add(norm_fp)
-                candidate_files.append(root_p)
-        elif root_p.is_dir():
-            if inc_bdl:
-                for pat in ("*.unity3d", "*.asset"):
-                    for f in root_p.rglob(pat):
-                        fp = f.resolve()
-                        norm_fp = host.os.path.normcase(host.os.path.abspath(str(fp)))
-                        if norm_fp not in seen_paths and fp.is_file():
-                            seen_paths.add(norm_fp)
-                            candidate_files.append(fp)
-            if inc_txt:
-                for f in root_p.rglob("*.txt"):
-                    fp = f.resolve()
-                    if host._is_excluded_xuat_file(fp):
-                        continue
-                    norm_fp = host.os.path.normcase(host.os.path.abspath(str(fp)))
-                    if norm_fp not in seen_paths and fp.is_file():
-                        seen_paths.add(norm_fp)
-                        candidate_files.append(fp)
+    def add(path):
+        suffix = path.suffix.lower()
+        if ((bundles and suffix in (".unity3d", ".asset"))
+                or (text and suffix == ".txt" and not host._is_excluded_xuat_file(path))):
+            if not path.is_symlink():
+                files[path.resolve()] = None
 
-    active_k = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
-    (matching_files, total_matches, scan_errors,
-     skipped_unsupported_lipsync, skipped_movies) = _scan_replace_all(self, candidate_files, matcher, active_k)
+    def inaccessible(exc):
+        errors.append((str(exc.filename), str(exc)))
 
-    movie_note = (f"\n\nSkipped {skipped_movies} movie bundle(s). Use Current File to replace cues."
-                  if skipped_movies else "")
-    if skipped_unsupported_lipsync and getattr(self, "logger", None):
-        self.logger.info(
-            "Search",
-            f"Replace All skipped {skipped_unsupported_lipsync} dummy/empty LipSyncOthers bundle(s).",
-        )
+    for root in roots:
+        if scope == "opened":
+            add(Path(root))
+            continue
+        parts = [part.casefold() for part in Path(root).parts]
+        if any(a == "bepinex" and b in {"plugins", "config"} for a, b in zip(parts, parts[1:])):
+            errors.append((str(root), "BepInEx plugins and config are outside the search scope"))
+            continue
+        for directory, children, names in os.walk(root, onerror=inaccessible):
+            base = Path(directory)
+            children[:] = [name for name in children
+                           if not (base.name.lower() == "bepinex" and name.lower() in {"plugins", "config"})
+                           and not os.path.isjunction(base / name)]
+            for name in names:
+                add(base / name)
+    return tuple(files), errors, roots
 
-    if not matching_files:
-        no_match_msg = f"No matches for '{find_text}' found across {len(candidate_files)} files."
-        no_match_msg += movie_note
-        if skipped_unsupported_lipsync:
-            no_match_msg += f"\n\nSkipped {skipped_unsupported_lipsync} dummy/empty LipSyncOthers bundle(s)."
-        if scan_errors:
-            err_lines = "\n".join(f"  • {host.Path(p).name}: {err}" for p, err in scan_errors[:5])
-            if len(scan_errors) > 5:
-                err_lines += f"\n  ... and {len(scan_errors) - 5} more (see log)"
-            no_match_msg += f"\n\nSkipped/unreadable file(s) ({len(scan_errors)}):\n{err_lines}"
-            self.lbl_status.config(
-                text=f"Replace All: 0 matches ({len(scan_errors)} file(s) skipped/failed)."
-            )
-        host.messagebox.showinfo("Replace All", no_match_msg)
-        return
 
-    # Refuse/prompt before overwriting dirty open documents (BUG-24)
-    dirty_open: List[host.Path] = []
-    for fp in matching_files:
-        open_k = self._find_open_doc_key(fp)
-        if open_k and open_k in self.open_documents:
-            is_active_dirty = (open_k == active_k and getattr(self, "is_dirty", False))
-            if self.open_documents[open_k].get("dirty", False) or is_active_dirty:
-                dirty_open.append(open_k)
-    return _ReplacePlan(
-        active_k, matching_files, total_matches, scan_errors,
-        skipped_unsupported_lipsync, skipped_movies, movie_note, dirty_open,
+def _dirty(self, path):
+    return bool(self.open_documents.get(path, {}).get("dirty")
+                or (path == self.current_file_path and self.is_dirty))
+
+
+def _segments(box):
+    segs = getattr(box, "segs", ()) or ()
+    return tuple(host.game_to_xuat(seg.text) for seg in segs) if len(segs) > 1 else ()
+
+
+def _snapshot(self, path):
+    entry = self.open_documents.get(path)
+    if entry is None:
+        return None
+    doc = entry.get("doc")
+    boxes = getattr(doc, "boxes", ()) or ()
+    removed = getattr(doc, "removed_records", ())
+    locks = entry.get("locked_box_uids") or ()
+    return _OpenSnapshot(
+        _dirty(self, path), bool(entry.get("stale_disk_diverged")),
+        getattr(entry.get("source_fingerprint"), "sha256", None), entry.get("saved_text"),
+        entry.get("plain_text") if doc is None else None,
+        entry.get("encoding"), entry.get("has_bom"),
+        tuple(_box_structural_signature(box) for box in boxes),
+        tuple(_segments(box) for box in boxes),
+        # Box signatures omit metadata and commands. Detect edits to those too,
+        # even when the document was already dirty at the start of the preview.
+        tuple((rec.uid, rec.cmd_id, rec.cmd_name, tuple(rec.args))
+              for rec in getattr(doc, "records", ()) if rec.uid not in removed),
+        frozenset(i for i, box in enumerate(boxes) if host._get_box_uid(box) in locks),
+        id(entry),
     )
 
 
-def _scan_replace_all(self, candidate_files, matcher, active_k):
-    matching_files: Dict[host.Path, int] = {}
-    total_matches = 0
-    scan_errors: List[Tuple[str, str]] = []
-    skipped_unsupported_lipsync = 0
-    skipped_movies = 0
+def _story_counts(doc, snapshot, matcher, stopped):
+    # BUG-24 permits replacing saved content in dirty unlocked files only
+    # after explicit overwrite consent. Locked identity must always agree.
+    use_snapshot = snapshot and (not snapshot.dirty or snapshot.locked)
+    if use_snapshot and len(snapshot.signatures) != len(doc.boxes):
+        raise ValueError("Open and saved box counts differ")
+    hits = locked = cross = 0
+    for index, box in enumerate(doc.boxes):
+        if stopped.is_set():
+            break
+        if use_snapshot:
+            signature = snapshot.signatures[index]
+            segments = snapshot.segments[index]
+            if signature != _box_structural_signature(box) or segments != _segments(box):
+                raise ValueError("Open and saved box signatures differ")
+            text = signature[3]
+        else:
+            text, segments = box.clean_text, _segments(box)
+        flat = matcher(text)
+        if not flat:
+            continue
+        if snapshot and index in snapshot.locked:
+            locked += len(flat)
+        elif segments:
+            # Mirror _replace_box_preserving_segments, including regex anchors.
+            hits += sum(len(matcher(part)) for part in segments)
+            offset = 0
+            boundaries = []
+            for part in segments[:-1]:
+                offset += len(part)
+                boundaries.append(offset)
+            cross += sum(any(start < b < end for b in boundaries) for start, end, _ in flat)
+        else:
+            hits += len(flat)
+    return hits, locked, cross
 
-    for cf in candidate_files:
+
+def _scan_replace_all(stopped, files, matcher, snapshots, active, label, initial_errors):
+    """Worker receives values only. Parsed environments belong exclusively to this thread."""
+    errors = list(initial_errors)
+    conflicts = []
+    matching, fingerprints = {}, {}
+    locked = cross = movies = unsupported = other_bundles = 0
+    for path in files:
+        if stopped.is_set():
+            return None
+        env = None
         try:
-            if cf.suffix.lower() in (".unity3d", ".asset"):
-                bundle_env = None
-                try:
+            snap = snapshots.get(path)
+            sha = host.compute_file_fingerprint(path).sha256
+            if snap and (snap.stale or (snap.sha256 and snap.sha256 != sha)):
+                raise _DiskConflict("Stale disk conflict. Reload before replacing.")
+            if path.suffix.lower() == ".txt":
+                decoded = host.read_text_file_strictly(path)
+                text = decoded.text
+                if snap and ((snap.saved_text is not None and snap.saved_text != text)
+                             or (snap.encoding and snap.encoding != decoded.encoding)
+                             or (snap.has_bom is not None and snap.has_bom != decoded.has_bom)):
+                    raise _DiskConflict("Text changed on disk. Reload before replacing.")
+                if snap and snap.saved_text is not None:
+                    text = snap.saved_text
+                if text.startswith("#!priconne-story"):
                     try:
-                        b_doc, bundle_env, _, _, _bkind = self._load_supported_bundle(cf)
-                    except host.UnsupportedLipSyncBundleError:
-                        skipped_unsupported_lipsync += 1
-                        continue
-                    except host.MonoBehaviourNotFoundError:
-                        continue
-                    if _bkind == "movie_subtitle":
-                        skipped_movies += 1
-                        continue
-                    open_k = self._find_open_doc_key(cf)
-                    locked_uids: Set[int] = set()
-                    if open_k and open_k in self.open_documents:
-                        entry = self.open_documents[open_k]
-                        old_doc = entry.get("doc")
-                        old_locked_uids = set(entry.get("locked_box_uids", set()) or ())
-                        is_entry_dirty = bool(entry.get("dirty", False)) or (
-                            open_k == active_k and bool(getattr(self, "is_dirty", False))
-                        )
-                        if old_doc is not None and old_locked_uids:
-                            if not is_entry_dirty:
-                                ok, target_locked_uids, _, _, err_reason = self._snapshot_and_remap_doc_metadata(
-                                    old_doc, entry, b_doc
-                                )
-                                if not ok:
-                                    scan_errors.append((str(cf), f"Locked box verification failed: {err_reason}"))
-                                    if getattr(self, "logger", None):
-                                        self.logger.warning(
-                                            "Search",
-                                            f"Skipped '{cf}' during Replace All scan: {err_reason}",
-                                        )
-                                    continue
-                                locked_uids = target_locked_uids
-                            else:
-                                old_boxes = getattr(old_doc, "boxes", None) or []
-                                disk_boxes = getattr(b_doc, "boxes", None) or []
-                                if len(old_boxes) == len(disk_boxes):
-                                    for i, ob in enumerate(old_boxes):
-                                        ouid = host._get_box_uid(ob)
-                                        if ouid in old_locked_uids and (
-                                            self._box_structural_signature(disk_boxes[i])
-                                            == self._box_structural_signature(ob)
-                                        ):
-                                            duid = host._get_box_uid(disk_boxes[i])
-                                            if duid is not None:
-                                                locked_uids.add(duid)
-                    elif open_k is not None and open_k == active_k:
-                        locked_uids = set(getattr(self, "_locked_box_uids", set()) or ())
-
-                    c = 0
-                    for box in b_doc.boxes:
-                        b_uid = host._get_box_uid(box)
-                        if b_uid is not None and b_uid in locked_uids:
-                            continue
-                        c += len(matcher(box.clean_text))
-                    if c > 0:
-                        matching_files[cf] = c
-                        total_matches += c
-                finally:
-                    if bundle_env is not None:
-                        host.dispose_unity_env(bundle_env)
+                        doc = host.StoryDocument.from_v2_text(text)
+                    except Exception as exc:
+                        if snap is None:
+                            raise
+                        raise _DiskConflict(f"Cannot reparse saved story: {exc}") from exc
+                else:
+                    doc = None
+                    if snap and not snap.dirty and snap.saved_text is None and snap.plain_text is not None:
+                        if snap.plain_text != text:
+                            raise _DiskConflict("Open and saved text differ")
+                        text = snap.plain_text
             else:
-                decoded = host.read_text_file_strictly(cf)
-                c = len(matcher(decoded.text))
-                if c > 0:
-                    matching_files[cf] = c
-                    total_matches += c
-        except Exception as scan_ex:
-            scan_errors.append((str(cf), str(scan_ex)))
-            if getattr(self, "logger", None):
-                self.logger.warning("Search", f"Failed scanning '{cf}' during Replace All: {scan_ex}")
-    return matching_files, total_matches, scan_errors, skipped_unsupported_lipsync, skipped_movies
+                doc, env, _, _, kind = host.MisoraApp._load_supported_bundle(path)
+                if kind == "movie_subtitle":
+                    movies += 1
+                    continue
+            if doc is None:
+                count = len(matcher(text))
+            else:
+                count, skipped, spanning = _story_counts(doc, snap, matcher, stopped)
+                locked += skipped
+                cross += spanning
+            if count:
+                matching[path] = count
+                fingerprints[path] = sha
+        except _DiskConflict as exc:
+            conflicts.append(path)
+            errors.append((str(path), str(exc)))
+        except host.MonoBehaviourNotFoundError:
+            other_bundles += 1
+        except host.UnsupportedLipSyncBundleError:
+            unsupported += 1
+        except Exception as exc:
+            errors.append((str(path), str(exc)))
+        finally:
+            if env is not None:
+                host.dispose_unity_env(env)
+    dirty = [path for path in matching if path in snapshots and snapshots[path].dirty]
+    note = f"\nSkipped {movies} movie bundle(s). Use Current File to replace cues." if movies else ""
+    if other_bundles:
+        note += f"\nSkipped {other_bundles:,} bundle(s) without editable story data."
+    return _ReplacePlan(label, len(files), locked, cross, fingerprints, snapshots, active,
+                        matching, sum(matching.values()), errors, tuple(conflicts),
+                        unsupported, movies, note, dirty)
+
+
+def _preview_summary(plan):
+    return (f"{plan.scope} · {plan.candidates:,} candidates\n"
+            f"{plan.total_matches:,} match(es) across {len(plan.matching_files):,} file(s).\n"
+            f"Skipped matches: {plan.locked_hits:,} locked, {plan.cross_hits:,} cross-segment.\n"
+            f"Skipped files: {len(plan.scan_errors):,} errors, "
+            f"{plan.skipped_unsupported_lipsync:,} empty/unsupported LipSyncOthers.")
 
 
 def _confirm_replace_all(self, plan: _ReplacePlan, find_text, replace_text) -> bool:
     if plan.dirty_open:
-        dirty_list = "\n".join(f"  • {p.name} ({p})" for p in plan.dirty_open)
+        dirty_list = "\n".join(f"  • {p}" for p in plan.dirty_open[:5])
+        if len(plan.dirty_open) > 5:
+            dirty_list += f"\n  … and {len(plan.dirty_open) - 5} more"
         ans = host.messagebox.askyesno(
             "Unsaved Changes in Open Files",
-            f"The following {len(plan.dirty_open)} open document(s) have unsaved changes that would be overwritten by Replace All:\n\n"
+            f"{len(plan.dirty_open)} open document(s) have unsaved changes that would be overwritten by Replace All:\n\n"
             f"{dirty_list}\n\n"
             f"Proceed and overwrite these unsaved changes?",
             default=host.messagebox.NO,
@@ -639,10 +738,8 @@ def _confirm_replace_all(self, plan: _ReplacePlan, find_text, replace_text) -> b
             return False
 
     confirm_msg = (
-        f"Replace All across multiple files:\n\n"
-        f"Search query: '{find_text}'\n"
-        f"Replacement:  '{replace_text}'\n\n"
-        f"Found ~{plan.total_matches} match(es) across {len(plan.matching_files)} file(s)."
+        f"Find   {prescan.preview(find_text)}\nReplace with   {prescan.preview(replace_text)}\n\n"
+        + _preview_summary(plan)
     )
     if plan.scan_errors:
         err_lines = "\n".join(f"  • {host.Path(p).name}: {err}" for p, err in plan.scan_errors[:5])
@@ -652,7 +749,11 @@ def _confirm_replace_all(self, plan: _ReplacePlan, find_text, replace_text) -> b
             f"\n\nWarning: {len(plan.scan_errors)} file(s) failed scan/verification and will be skipped:\n"
             f"{err_lines}"
         )
-    confirm_msg += plan.movie_note + "\n\nProceed with replacement?"
+    confirm_msg += plan.bundle_note
+    if not plan.matching_files:
+        host.messagebox.showinfo("Replace All — No matches", confirm_msg)
+        return False
+    confirm_msg += "\n\nWrite these changes to disk?"
     ans = host.messagebox.askyesno(
         "Confirm Multi-File Replace All",
         confirm_msg,
@@ -673,11 +774,18 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
 
     for fpath in plan.matching_files:
         try:
+            snap = plan.snapshots.get(fpath)
+            if _snapshot(self, fpath) != snap:
+                raise ValueError("Open document or locks changed after preview")
+            expected = plan.fingerprints[fpath]
+            if host.compute_file_fingerprint(fpath).sha256 != expected:
+                if snap is not None:
+                    self.open_documents[fpath]["stale_disk_diverged"] = True
+                raise ValueError("File changed on disk after preview")
             if fpath.suffix.lower() in (".unity3d", ".asset"):
                 bundle_env = None
                 try:
                     doc, bundle_env, obj, _, _bkind = self._load_supported_bundle(fpath)
-                    rep_fp = self._extract_or_compute_bundle_fingerprint(doc, fpath)
                     open_k = self._find_open_doc_key(fpath)
                     locked_uids = set()
                     if open_k and open_k in self.open_documents:
@@ -742,7 +850,7 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
                             doc,
                             fpath,
                             backup_dir=None,
-                            expected_source_sha256=(rep_fp.sha256 if rep_fp is not None else None),
+                            expected_source_sha256=expected,
                         )
 
                         try:
@@ -779,15 +887,35 @@ def _write_replace_all(self, plan: _ReplacePlan, matcher, replace_text, use_rege
             else:
                 decoded = host.read_text_file_strictly(fpath)
                 old_txt = decoded.text
-                if matcher(old_txt):
+                if old_txt.startswith("#!priconne-story"):
+                    doc = host.StoryDocument.from_v2_text(old_txt)
+                    changed = False
+                    for index in range(len(doc.boxes)):
+                        if snap and index in snap.locked:
+                            continue
+                        modified, _, _ = self._replace_box_preserving_segments(
+                            doc, index, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws
+                        )
+                        changed |= modified
+                    if not changed:
+                        continue
+                    new_txt = doc.to_v2_text()
+                    if not self._guard_save_story_xu003(doc, fpath, serialized_v2_text=new_txt):
+                        raise ValueError("XU003 blocked story replacement.")
+                else:
                     new_txt, _ = self._apply_compiled_replacement(
                         old_txt, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
                     )
                     if not self._guard_save_plain_text_xu003(new_txt, fpath):
                         raise ValueError("XU003 blocked text replacement.")
+                if new_txt != old_txt:
                     bak_dir = self._get_backup_dir()
                     bak_path = host.make_collision_resistant_backup_path(fpath, bak_dir, tag="bak")
                     host.shutil.copy2(fpath, bak_path)
+                    if host.compute_file_fingerprint(fpath).sha256 != expected:
+                        if snap is not None:
+                            self.open_documents[fpath]["stale_disk_diverged"] = True
+                        raise ValueError("Text changed on disk before write")
                     if decoded.has_bom or (decoded.newline and decoded.newline != "\n"):
                         host.write_atomic_utf8(
                             fpath,
@@ -827,7 +955,7 @@ def _refresh_replaced_files(self, plan: _ReplacePlan, result: _ReplaceResult, fi
                     old_doc = snap["doc"] if snap else entry.get("doc")
                     old_env = entry.get("env")
                     old_jp_map = snap["original_jp_by_uid"] if snap else entry.get("original_jp_by_uid", {})
-                    old_uids_set: Set[int] = set()
+                    old_uids_set: set[int] = set()
                     if isinstance(old_jp_map, dict):
                         for u in old_jp_map.keys():
                             if u is not None:
@@ -939,21 +1067,15 @@ def _refresh_replaced_files(self, plan: _ReplacePlan, result: _ReplaceResult, fi
 def _summarize_replace_all(self, plan: _ReplacePlan, result: _ReplaceResult, find_text, replace_text) -> None:
     all_issues = plan.scan_errors + result.replace_errors + result.refresh_errors
     status_msg = f"Bulk Replace Complete: Updated {result.replaced_files_count} file(s)."
-    summary_msg = f"Successfully replaced '{find_text}' across {result.replaced_files_count} file(s)."
-    if result.cross_segment_skipped_count > 0:
-        status_msg += f" ({result.cross_segment_skipped_count} cross-segment skipped)"
-        summary_msg += (
-            f"\n\nSkipped {result.cross_segment_skipped_count} cross-segment match(es) "
-            f"to preserve pause boundaries."
-        )
-    summary_msg += plan.movie_note
+    summary_msg = (f"Updated {result.replaced_files_count} file(s) on disk.\n"
+                   f"{prescan.preview(find_text)} → {prescan.preview(replace_text)}\n\n"
+                   + _preview_summary(plan) + plan.bundle_note)
+    if plan.cross_hits:
+        status_msg += f" ({plan.cross_hits} cross-segment skipped)"
     if plan.skipped_movies:
         status_msg += f" ({plan.skipped_movies} movies skipped)"
     if plan.skipped_unsupported_lipsync > 0:
         status_msg += f" ({plan.skipped_unsupported_lipsync} dummy/empty LipSyncOthers skipped)"
-        summary_msg += (
-            f"\n\nSkipped {plan.skipped_unsupported_lipsync} dummy/empty LipSyncOthers bundle(s)."
-        )
     if all_issues:
         issue_lines = "\n".join(f"  • {host.Path(p).name}: {err}" for p, err in all_issues[:8])
         if len(all_issues) > 8:
@@ -966,6 +1088,6 @@ def _summarize_replace_all(self, plan: _ReplacePlan, result: _ReplaceResult, fin
         self.logger.info(
             "Search",
             f"Bulk replaced '{find_text}' -> '{replace_text}' in {result.replaced_files_count} file(s) "
-            f"(issues={len(all_issues)}, cross_seg_skipped={result.cross_segment_skipped_count})",
+            f"(issues={len(all_issues)}, cross_seg_skipped={plan.cross_hits})",
         )
     host.messagebox.showinfo("Replace All Complete", summary_msg)

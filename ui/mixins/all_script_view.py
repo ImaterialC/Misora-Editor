@@ -734,6 +734,7 @@ class AllScriptViewMixin:
         if has_meta:
             selected.add(-1)
         self._selected_boxes = selected
+        self._as_selection_anchor = None
         self._as_shift_range = None
         self._as_shift_cursor = None
         if hasattr(self, "var_select_box_mode"):
@@ -744,8 +745,8 @@ class AllScriptViewMixin:
         else:
             self._update_dialogue_select_box_ui()
         self._update_select_all_boxes_ui()
-        suffix = " (including Meta)" if has_meta else ""
-        self.show_toast(f"Selected all {len(self._selected_boxes)} dialogue boxes{suffix}")
+        suffix = " (including Box 0)" if has_meta else ""
+        self.show_toast(f"Selected all {len(self._selected_boxes)} boxes{suffix}")
 
     def _on_deselect_all_boxes(self) -> None:
         """Clear all box selections while keeping Translation Lock states untouched (Q-10)."""
@@ -1109,6 +1110,7 @@ class AllScriptViewMixin:
             highlightbackground=body_border,
             highlightcolor=body_border,
         )
+        self._configure_editor_rich_tags(box0.txt_summary, d_font_tuple[0], d_sz)
         box0.txt_summary.delete("1.0", tk.END)
         box0.txt_summary.insert("1.0", meta.get("summary", ""))
         box0.txt_summary.tag_remove("line_overflow", "1.0", tk.END)

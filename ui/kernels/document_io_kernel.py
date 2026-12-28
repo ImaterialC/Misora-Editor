@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from ui.legacy_seam import legacy_host as legacy
@@ -41,7 +42,7 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
             legacy.messagebox.showwarning(
                 "No Story Files Found",
                 f"Folder '{folder.name}' contains no Princess Connect story files (.unity3d, .asset, .txt).\n\n"
-                f"Search and project scopes were left completely unchanged.",
+                f"The search scope and Game Folder were left unchanged.",
                 parent=self
             )
             return
@@ -58,7 +59,6 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
         if ans:
             self.selected_search_folder = folder
             self.last_opened_dir = folder
-            self.folder_path_var.set(str(folder))
             self.scope_var.set("folder")
             self._sync_scope_widgets()
             self._save_user_prefs(silent=True)
@@ -74,7 +74,7 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
             self._sync_scope_widgets()
             self._save_user_prefs(silent=True)
             self.lbl_status.config(
-                text=f"Opened \"{story_files[0].name}\" from folder. Search scope set to Current File(s)."
+                text=f"Opened \"{story_files[0].name}\" from folder. Search scope set to Current File."
             )
         except Exception as exc:  # noqa: BLE001
             self.logger.error(source_label, f"Could not open {story_files[0].name}: {exc}")
@@ -96,19 +96,18 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
                         opened += 1
                     except Exception as exc:  # noqa: BLE001
                         self.logger.error(source_label, f"Could not open {sf.name}: {exc}")
-                # When all files are opened into tabs, switch scope to Current File(s)
+                # When all files are opened into tabs, switch scope to Current File
                 self.scope_var.set("current")
                 self._sync_scope_widgets()
                 self._save_user_prefs(silent=True)
                 self.lbl_status.config(
-                    text=f"Opened {opened} file(s) into tabs. Search scope set to Current File(s)."
+                    text=f"Opened {opened} file(s) into tabs. Search scope set to Current File."
                 )
             else:
                 self.lbl_status.config(text=f"{source_label} cancelled by user.")
         elif ans is False:
             # "No" = Set search scope to this folder only (open nothing)
             self.selected_search_folder = folder
-            self.folder_path_var.set(str(folder))
             self.scope_var.set("folder")
             self._sync_scope_widgets()
             self._save_user_prefs(silent=True)
@@ -119,6 +118,22 @@ def _process_opened_folder(self, folder: legacy.Path, source_label: str = "Folde
         else:
             # "Cancel" = Abort: do nothing, touch nothing!
             self.lbl_status.config(text=f"{source_label} cancelled. No changes made.")
+
+
+def search_scope_path(self, scope: str) -> Optional[Path]:
+    """Honor the displayed path, including an explicit clear, for Find and Replace All."""
+    displayed = vars(self).get("_folder_path_scope")
+    field = getattr(self, "folder_path_var", None)
+    if field is not None and displayed in (None, scope):
+        entered = field.get().strip()
+        if entered:
+            return Path(entered)
+        if displayed == scope:
+            return None
+    # Legacy callers may set the scope directly without displaying the path row.
+    if scope == "folder":
+        return getattr(self, "selected_search_folder", None)
+    return getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
 
 
 def _set_project_folder(self, folder: Union[str, legacy.Path]) -> None:
@@ -136,6 +151,8 @@ def _resolve_xuat_text_root(self, proj_dir: Optional[legacy.Path]) -> Optional[l
     """Resolve XUAT text root strictly to Translation\\en\\Text (or Text)."""
     if not proj_dir:
         return None
+    if proj_dir.name.casefold() == "text" and proj_dir.is_dir():
+        return proj_dir
     candidates = [
         proj_dir / "src" / "BepInEx" / "Translation" / "en" / "Text",
         proj_dir / "BepInEx" / "Translation" / "en" / "Text",
@@ -347,6 +364,7 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
                         "encoding": decoded.encoding,
                         "has_bom": decoded.has_bom,
                         "newline": decoded.newline,
+                        "saved_text": content,
                     },
                 }
             else:
@@ -370,6 +388,7 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
                         "encoding": decoded.encoding,
                         "has_bom": decoded.has_bom,
                         "newline": decoded.newline,
+                        "saved_text": content,
                     },
                 }
         except Exception as e:
@@ -1200,6 +1219,7 @@ def _reload_diverged_entry_from_disk(self, file_path: legacy.Path, entry: Dict[s
         entry["encoding"] = decoded.encoding
         entry["has_bom"] = decoded.has_bom
         entry["newline"] = decoded.newline
+        entry["saved_text"] = decoded.text
         if v2_doc is not None:
             entry["doc"] = v2_doc
             entry["env"] = None
@@ -2020,6 +2040,7 @@ def open_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
     # Safeguard 3: All files missing grace -> restore empty state cleanly
     if not opened_entries:
         self._current_project_path = None
+        self._workspace_baseline = None
         self._update_top_header_title()
         self._sync_scope_widgets()
         self._update_views()
@@ -2070,7 +2091,10 @@ def open_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         self.logger.warning("Workspace", full_notice)
         legacy.messagebox.showwarning("Project Open Notice", full_notice, parent=self)
 
+    from ui.kernels.persistence_kernel import workspace_session
     self._current_project_path = ws_path
+    # Missing files and unresolved locks during load are not user edits.
+    self._workspace_baseline = workspace_session(self, ws_path).to_dict()
     self.last_project_dir = ws_path.parent
     self.lbl_status.config(text=f"Opened project '{ws_path.name}' ({len(opened_entries)} file(s)).")
     return True

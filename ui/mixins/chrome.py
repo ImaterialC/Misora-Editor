@@ -495,14 +495,14 @@ class ChromeMixin:
         )
         self.search_entry.grid(row=0, column=1, padx=(0, 8), pady=2, sticky="ew")
         self.search_entry.bind("<Return>", lambda e: self.on_start_search())
-        self.search_entry.bind("<Escape>", lambda e: self._hide_search_bar())
+        self.search_entry.bind("<Escape>", lambda e: self.on_hide_search(e))
 
         self.ico_find = self.get_icon("search", (14, 14))
         self.ico_cancel = self.get_icon("cancel", (14, 14))
-        self.btn_find = ttk.Button(self.search_grid, text=" Find in Files", image=self.ico_find, compound="left", style="SearchPink.TButton", command=self.on_start_search, width=14)
+        self.btn_find = ttk.Button(self.search_grid, text=" Find", image=self.ico_find, compound="left", style="SearchPink.TButton", command=self.on_start_search, width=11)
         self.btn_find.grid(row=0, column=2, padx=4, pady=2, sticky="nsew")
 
-        self.btn_cancel = ttk.Button(self.search_grid, text=" Cancel", image=self.ico_cancel, compound="left", style="Search.TButton", command=self.on_cancel_search, state="disabled", width=14)
+        self.btn_cancel = ttk.Button(self.search_grid, text=" Cancel", image=self.ico_cancel, compound="left", style="Search.TButton", command=self.on_cancel_search, state="disabled", width=11)
         self.btn_cancel.grid(row=0, column=3, padx=4, pady=2, sticky="nsew")
 
         self.ico_close = self.get_icon("close", (12, 12))
@@ -534,13 +534,13 @@ class ChromeMixin:
             ),
             "entry_editor"
         )
-        self.replace_entry.bind("<Escape>", lambda e: self._hide_search_bar())
+        self.replace_entry.bind("<Escape>", lambda e: self.on_hide_search(e))
         self.replace_entry.bind("<Return>", lambda e: self.on_replace_next())
 
         self.ico_replace = self.get_icon("replace", (14, 14))
         self.ico_replace_all = self.get_icon("replace_all", (14, 14))
-        self.btn_replace = ttk.Button(self.search_grid, text=" Replace", image=self.ico_replace, compound="left", style="Search.TButton", command=self.on_replace_next, width=14)
-        self.btn_replace_all = ttk.Button(self.search_grid, text=" Replace All", image=self.ico_replace_all, compound="left", style="Search.TButton", command=self.on_replace_all, width=14)
+        self.btn_replace = ttk.Button(self.search_grid, text=" Replace", image=self.ico_replace, compound="left", style="Search.TButton", command=self.on_replace_next, width=11)
+        self.btn_replace_all = ttk.Button(self.search_grid, text=" Replace All", image=self.ico_replace_all, compound="left", style="Search.TButton", command=self.on_replace_all, width=11)
         _legacy_create_tooltip(self.btn_replace, "Replace Next — Replace the current match in editor (Ctrl+H)")
         _legacy_create_tooltip(self.btn_replace_all, "Replace All — Replace all matching occurrences across active scope")
 
@@ -566,28 +566,10 @@ class ChromeMixin:
         self.cb_rx.pack(side="left", padx=4)
         _legacy_create_tooltip(self.cb_rx, "Regex — Interpret Find query as a Python regular expression")
 
-        self.cb_ws = ttk.Checkbutton(row2, text="Ignore Whitespace & {playername}", variable=self.var_ignore_ws, style="Panel.TCheckbutton")
+        self.cb_ws = ttk.Checkbutton(row2, text="Ignore spaces + player", variable=self.var_ignore_ws, style="Panel.TCheckbutton")
         self.cb_ws.pack(side="left", padx=4)
         _legacy_create_tooltip(self.cb_ws, "Ignore Whitespace & {playername} — Match text regardless of linebreaks or {0}/{playername}")
 
-        self._tag_role(tk.Label(row2, text="|", bg=t["bg_panel"], fg=t["border"]), "label_sep").pack(side="left", padx=6)
-
-        self._tag_role(tk.Label(row2, text="Scope:", bg=t["bg_panel"], fg=t["fg_muted"]), "label_muted").pack(side="left", padx=(0, 4))
-        self.scope_var = tk.StringVar(master=self, value="project")
-
-        self.rb_proj = ttk.Radiobutton(row2, text="Project", variable=self.scope_var, value="project", style="Panel.TRadiobutton", command=self._sync_scope_widgets)
-        self.rb_proj.pack(side="left", padx=2)
-        _legacy_create_tooltip(self.rb_proj, "Project Scope — Search across the configured project folder")
-
-        self.rb_folder = ttk.Radiobutton(row2, text="Folder", variable=self.scope_var, value="folder", style="Panel.TRadiobutton", command=self._sync_scope_widgets)
-        self.rb_folder.pack(side="left", padx=2)
-        _legacy_create_tooltip(self.rb_folder, "Folder Scope — Search inside the chosen folder path")
-
-        self.rb_cur = ttk.Radiobutton(row2, text="Current File(s)", variable=self.scope_var, value="current", style="Panel.TRadiobutton", command=self._sync_scope_widgets)
-        self.rb_cur.pack(side="left", padx=2)
-        _legacy_create_tooltip(self.rb_cur, "Current File(s) Scope — Search only across opened workspace files")
-
-        self._tag_role(tk.Label(row2, text="|", bg=t["bg_panel"], fg=t["border"]), "label_sep").pack(side="left", padx=6)
         self.cb_bdl = ttk.Checkbutton(row2, text=".unity3d", variable=self.var_inc_bundles, style="Panel.TCheckbutton")
         self.cb_bdl.pack(side="left", padx=2)
         _legacy_create_tooltip(self.cb_bdl, "Include Bundles — Include .unity3d story bundles in search")
@@ -595,12 +577,24 @@ class ChromeMixin:
         self.cb_txt.pack(side="left", padx=2)
         _legacy_create_tooltip(self.cb_txt, "Include Text — Include .txt scripts in search")
 
-        self._tag_role(tk.Label(row2, text="|", bg=t["bg_panel"], fg=t["border"]), "label_sep").pack(side="left", padx=6)
+        from core.workspace import SEARCH_SCOPES
+        scope_row = self._tag_role(tk.Frame(self.search_frame, bg=t["bg_panel"]), "panel")
+        scope_row.pack(fill="x", padx=8, pady=(0, 3))
+        self.scope_var = tk.StringVar(master=self, value="current")
+        for attr, token in (("rb_cur", "current"), ("rb_opened", "opened"),
+                            ("rb_folder", "folder"), ("rb_proj", "project")):
+            radio = ttk.Radiobutton(scope_row, text=SEARCH_SCOPES[token], variable=self.scope_var,
+                                    value=token, style="Panel.TRadiobutton", command=self._sync_scope_widgets)
+            radio.pack(side="left", padx=3)
+            setattr(self, attr, radio)
+            _legacy_create_tooltip(radio, f"Find and Replace All in {SEARCH_SCOPES[token]}")
+        row2 = self._tag_role(tk.Frame(self.search_frame, bg=t["bg_panel"]), "panel")
+        row2.pack(fill="x", padx=8, pady=(0, 3))
 
         # Browse [...] button on LEFT of entry
         self.btn_browse_search_folder = ttk.Button(row2, text="...", style="Small.TButton", command=self.on_browse_scope_path, width=3)
         self.btn_browse_search_folder.pack(side="left", padx=(0, 2))
-        _legacy_create_tooltip(self.btn_browse_search_folder, "Browse Search Folder — Choose folder path for Folder search scope")
+        _legacy_create_tooltip(self.btn_browse_search_folder, "Choose a search folder or Game Folder")
 
         # Directory path entry on RIGHT of [...], expands to fill remaining space
         self.folder_path_var = tk.StringVar(master=self, value="")
@@ -621,7 +615,14 @@ class ChromeMixin:
         self.folder_path_entry.bind("<Return>", lambda e: self.on_start_search())
         self.folder_path_entry.bind("<FocusOut>", lambda e: self._save_user_prefs(silent=True))
 
-        # Initialize scope widgets with project path
+        _legacy_create_tooltip(self.btn_find, "Find all matches in the selected scope (Enter)")
+        _legacy_create_tooltip(self.btn_cancel, "Stop the running search")
+        _legacy_create_tooltip(self.folder_path_entry, "Selected Folder or Game Folder for this search")
+        for row in self.search_frame.winfo_children():
+            for control in row.winfo_children():
+                if control not in (self.search_entry, self.replace_entry):
+                    control.bind("<Escape>", self.on_hide_search)
+
         self._sync_scope_widgets()
 
     def _show_replace_row(self) -> None:

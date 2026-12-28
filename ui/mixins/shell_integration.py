@@ -369,7 +369,7 @@ class ShellIntegrationMixin:
                     messagebox.showwarning(
                         "Empty File(s)",
                         f"The dropped file(s) are completely empty (0 bytes).\n\n"
-                        f"No files were opened, and search/project scopes were left unchanged.",
+                        f"No files were opened, and the search scope and Game Folder were left unchanged.",
                         parent=self
                     )
                     return
@@ -741,7 +741,7 @@ class ShellIntegrationMixin:
         subprocess.Popen(["explorer.exe", str(bak_dir)])
 
     def on_open_project_folder(self) -> None:
-        """Open the Project Root / Mod Translation directory in Windows Explorer."""
+        """Open the Game Folder in Windows Explorer."""
         p = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
         if not p or not Path(p).exists():
             if getattr(self, "xuat_search_roots", None) and self.xuat_search_roots:
@@ -749,7 +749,7 @@ class ShellIntegrationMixin:
         if p and Path(p).exists():
             subprocess.Popen(["explorer.exe", str(p)])
         else:
-            ans = messagebox.askyesno("Project Folder", "Project / Mod translation folder is not set. Configure it now?")
+            ans = messagebox.askyesno("Game Folder", "Game Folder is not set. Configure it now?")
             if ans:
                 self.on_open_paths_dialog()
 
@@ -790,7 +790,7 @@ class ShellIntegrationMixin:
         if p and p.exists():
             subprocess.Popen(["explorer.exe", str(p)])
         else:
-            messagebox.showinfo("Text Translation Folder", "Text translation folder could not be found. Configure the Project / Mod Folder in 'Configure Paths & Backups...'.")
+            messagebox.showinfo("Text Translation Folder", "Text translation folder could not be found. Configure the Game Folder in 'Configure Paths & Backups...'.")
 
     def on_open_redirected_resources_folder(self) -> None:
         """Open the RedirectedResources directory in Windows Explorer (supports BepInEx, MelonLoader, custom)."""
@@ -807,7 +807,7 @@ class ShellIntegrationMixin:
         if p and p.exists():
             subprocess.Popen(["explorer.exe", str(p)])
         else:
-            messagebox.showinfo("Redirected Resources Folder", "RedirectedResources folder could not be found. Configure the Project / Mod Folder in 'Configure Paths & Backups...' or set Inject Destination in Options -> Paths & Folders.")
+            messagebox.showinfo("Redirected Resources Folder", "RedirectedResources folder could not be found. Configure the Game Folder in 'Configure Paths & Backups...' or set Inject Destination in Options -> Paths & Folders.")
 
     def on_open_selected_search_folder(self) -> None:
         """Open the currently selected search folder in Windows Explorer."""
@@ -817,7 +817,7 @@ class ShellIntegrationMixin:
             messagebox.showinfo("Search Folder", "No search folder is currently set. Choose one using the [...] button in the search bar or drag & drop a folder.")
 
     def on_open_paths_dialog(self) -> None:
-        """Dialog to configure Backup Folder, Project/Mod Folder, Datamine Tool, External Editors, Config, and Debug Log."""
+        """Dialog to configure Backup Folder, Game Folder, Datamine Tool, External Editors, Config, and Debug Log."""
         _legacy_script_dir = resolve_legacy_symbol("SCRIPT_DIR", _DEFAULT_SCRIPT_DIR)
         _legacy_config_path = resolve_legacy_symbol("CONFIG_PATH", _DEFAULT_CONFIG_PATH)
         _legacy_debug_log_path = resolve_legacy_symbol("DEBUG_LOG_PATH", _DEFAULT_DEBUG_LOG_PATH)
@@ -828,9 +828,11 @@ class ShellIntegrationMixin:
         dlg.title("Configure Paths, Backups & Folders")
         dlg.geometry("660x540")
         dlg.minsize(600, 480)
-        dlg.transient(self)
+        previous_grab = self.grab_current()
+        dlg.transient(previous_grab or self)
         dlg.grab_set()
         dlg.configure(bg=t["bg_panel"])
+        self._apply_windows_title_bar_theme(dlg)
 
         fg_panel = _legacy_best_contrast_fg(t["bg_panel"])
         fg_editor = _legacy_best_contrast_fg(t["bg_editor"])
@@ -892,25 +894,25 @@ class ShellIntegrationMixin:
         # 2. Project / Mod Root Folder (BepInEx, MelonLoader, XUAT, custom)
         def _browse_project():
             init_d = ent_project.get().strip() or self._get_project_display_path()
-            d = filedialog.askdirectory(initialdir=init_d, title="Select Project Root / Mod Folder (BepInEx, MelonLoader, etc.)")
+            d = filedialog.askdirectory(initialdir=init_d, title="Select Game Folder")
             if d:
                 ent_project.delete(0, tk.END)
                 ent_project.insert(0, d)
 
         def _open_project_folder_ui():
-            b = ent_project.get().strip() or self._get_project_display_path()
+            b = ent_project.get().strip()
             if b and Path(b).exists():
                 subprocess.Popen(["explorer.exe", str(b)])
             else:
-                messagebox.showinfo("Project Folder", "Folder does not exist.")
+                messagebox.showinfo("Game Folder", "Folder does not exist.")
 
-        r2, ent_project = make_row(content, "Project / Mod Folder:", browse_cmd=_browse_project, open_cmd=_open_project_folder_ui)
-        cur_proj = str(self.project_folder) if getattr(self, "project_folder", None) else self._get_project_display_path()
+        r2, ent_project = make_row(content, "Game Folder:", browse_cmd=_browse_project, open_cmd=_open_project_folder_ui)
+        cur_proj = self._get_project_display_path(browse=False)
         ent_project.insert(0, cur_proj)
 
         lbl_proj_hint = tk.Label(
             content,
-            text="Root directory for translation/mod project (BepInEx, MelonLoader, XUAT, etc.)",
+            text=r"Game install or BepInEx\Translation\en\Text folder.",
             font=("Segoe UI", 8),
             bg=t["bg_panel"],
             fg=t["fg_muted"]
@@ -981,6 +983,8 @@ class ShellIntegrationMixin:
             _legacy_safe_grab_release(dlg)
             if dlg.winfo_exists():
                 dlg.destroy()
+            if previous_grab is not None and previous_grab.winfo_exists():
+                previous_grab.grab_set()
 
         def _save_and_close():
             if var_use_default_bak.get():
@@ -993,12 +997,13 @@ class ShellIntegrationMixin:
             if proj_val:
                 p = Path(proj_val)
                 self._set_project_folder(p)
-                if self.scope_var.get() == "project":
-                    self.folder_path_var.set(str(self.project_folder))
             else:
                 self.project_folder = None
                 self.bepinex_project_folder = None
                 self.xuat_search_roots = []
+                self._refresh_xuat_index_async(show_progress=False)
+            if self.scope_var.get() == "project":
+                self._sync_scope_widgets()
 
             dm_val = ent_datamine.get().strip()
             self.datamine_exe = Path(dm_val) if dm_val else None
@@ -1013,10 +1018,13 @@ class ShellIntegrationMixin:
             self.lbl_status.config(text="Updated paths and backup configuration.")
             self.show_toast("Paths and backup settings saved successfully!")
             _safe_close()
+            modal = vars(self).get("_options_modal")
+            if modal and modal.window is previous_grab and modal._active_category == "paths":
+                modal.show_category("paths")
             messagebox.showinfo(
                 "Settings Saved",
                 "Paths, backups, and preferences have been saved successfully.",
-                parent=self,
+                parent=previous_grab or self,
             )
 
         dlg.protocol("WM_DELETE_WINDOW", _safe_close)

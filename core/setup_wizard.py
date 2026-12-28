@@ -6,6 +6,7 @@ Zero tkinter, zero UnityPy, and zero misora imports (Rule 22).
 """
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -122,44 +123,57 @@ def _has_cdn_hints(path: Path) -> bool:
     return False
 
 
-def validate_game_folder(raw: Optional[Union[str, Path]]) -> PathValidationResult:
-    """Validate an optional Game / Mod root folder and report derived RedirectedResources/XUAT roots."""
+def validate_readable_folder(raw: Optional[Union[str, Path]], label: str) -> PathValidationResult:
+    """Inspect an optional existing folder, including all ancestors, without writing a probe."""
     text = str(raw).strip() if raw is not None else ""
     if not text:
         return PathValidationResult(ok=True, path=None, status="Not set (optional)")
-
     checked, err = validate_inject_destination_dir(text)
-    if checked is None or err is not None:
-        return PathValidationResult(
-            ok=False,
-            path=None,
-            status="",
-            error=_format_path_error(err or "Invalid game folder path.", "Game folder"),
-        )
-    if not _safe_is_dir(checked):
-        return PathValidationResult(
-            ok=False,
-            path=None,
-            status="",
-            error=f"Game folder does not exist: '{checked}'",
-        )
+    if checked is None or err:
+        return PathValidationResult(False, None, "", _format_path_error(err or "Invalid path", label))
+    try:
+        with os.scandir(checked) as entries:
+            next(entries, None)
+    except FileNotFoundError:
+        return PathValidationResult(False, None, "", f"{label} does not exist: '{checked}'")
+    except OSError as exc:
+        return PathValidationResult(False, None, "", f"Cannot read {label}: {exc}")
+    return PathValidationResult(True, checked, "Readable folder")
+
+
+def validate_game_folder(raw: Optional[Union[str, Path]]) -> PathValidationResult:
+    """Recognize an install, a translation tree, direct Text or a custom working folder."""
+    result = validate_readable_folder(raw, "Game Folder")
+    checked = result.path
+    if not checked:
+        return result
+
+    text_dir = checked if checked.name.casefold() == "text" else None
+    if text_dir is None:
+        for rel in _XUAT_TEXT_REL_CANDIDATES:
+            candidate, error = validate_inject_destination_dir(checked / rel)
+            if error:
+                return PathValidationResult(False, None, "", _format_path_error(error, "Translation"))
+            if candidate and candidate.exists():
+                child = validate_readable_folder(candidate, "Translation folder")
+                if not child.ok:
+                    return child
+                text_dir = child.path
+                break
 
     rr_info = resolve_redirected_resources_dir(project_folder=checked)
-    has_xuat = any(_safe_is_dir(checked / rel) for rel in _XUAT_TEXT_REL_CANDIDATES)
-    notes = ["Valid Game Folder"]
-    if rr_info.path is not None and rr_info.exists:
+    notes = ["Readable Game Folder"]
+    if text_dir:
+        notes.append(r"XUAT en\Text detected")
+    else:
+        notes.append(r"No BepInEx\Translation\en\Text found")
+    if rr_info.exists and rr_info.path:
+        child = validate_readable_folder(rr_info.path, "RedirectedResources")
+        if not child.ok:
+            return child
         notes.append("RedirectedResources detected")
-    elif rr_info.path is not None:
-        notes.append("RedirectedResources will be created on inject")
-    if has_xuat:
-        notes.append("XUAT en\\Text detected")
-
-    return PathValidationResult(
-        ok=True,
-        path=checked,
-        status=" · ".join(notes),
-        detail=str(rr_info.path) if rr_info.path is not None else "",
-    )
+    return PathValidationResult(True, checked, " · ".join(notes),
+                                detail=str(rr_info.path) if rr_info.path else "")
 
 
 def validate_cdn_folder(raw: Optional[Union[str, Path]]) -> PathValidationResult:

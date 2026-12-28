@@ -11,7 +11,7 @@ from core.inject_workflow import (
     resolve_redirected_resources_dir,
     validate_inject_destination_dir,
 )
-from core.setup_wizard import validate_cdn_folder
+from core.setup_wizard import validate_cdn_folder, validate_game_folder, validate_readable_folder
 from ui.legacy_seam import resolve_legacy_symbol
 from ui.widgets import create_tooltip
 
@@ -65,7 +65,7 @@ def _build_paths(self, parent: tk.Frame) -> None:
     if app is None:
         return
     theme = app.theme
-    self._section_title(parent, "Paths & Folders", "Project, Game Folder, Translation Root, CDN Folder, and Backups remain distinct path roles.")
+    self._section_title(parent, "Paths & Folders", "A Project (.misora) remembers your workspace. The Game Folder contains game translations.")
 
     scroll_wrap = self._role(tk.Frame(parent, bg=theme["bg_panel"]), "panel")
     scroll_wrap.pack(fill="both", expand=True)
@@ -109,7 +109,12 @@ def _build_paths(self, parent: tk.Frame) -> None:
 
     self._path_row(body, "Project", project)
     self._path_row(body, "Game Folder", game or "Not configured")
+    check = validate_game_folder(game)
+    self._path_row(body, "Game Folder check", check.status if check.ok else check.error)
     self._path_row(body, "Translation Root", translation)
+    if roots:
+        check = validate_readable_folder(translation, "Translation Root")
+        self._path_row(body, "Translation check", check.status if check.ok else check.error)
     self._path_row(body, "Backups", backups)
 
     ttk.Separator(body, orient="horizontal").pack(fill="x", pady=(10, 4))

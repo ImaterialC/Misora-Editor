@@ -70,8 +70,8 @@ THEME_PRESETS: Dict[str, Dict[str, str]] = {
 }
 
 SEARCH_HIT_PALETTE: Dict[str, Dict[str, str]] = {
-    "light": {"bg": "#fde68a", "fg": "#451a03"},
-    "dark": {"bg": "#78350f", "fg": "#fffbeb"},
+    "light": {"bg": "#ffda57", "fg": "#451a03"},
+    "dark": {"bg": "#ffc145", "fg": "#321800"},
 }
 
 
@@ -79,9 +79,9 @@ def get_search_hit_palette(theme: Dict[str, str]) -> Dict[str, str]:
     """Return WCAG >= 4.5 readable Amber Light/Dark palette tokens for `search_hit`."""
     is_light = wcag_relative_luminance(theme.get("bg_panel", "#ffffff")) >= 0.179
     base = SEARCH_HIT_PALETTE["light" if is_light else "dark"]
-    raw_bg = str(theme.get("search_hit_bg", "")).strip()
+    # Reserve gold for hits even when a custom theme reuses selection or overflow fills.
+    bg = base["bg"]
     raw_fg = str(theme.get("search_hit_fg", "")).strip()
-    bg = raw_bg if HEX_COLOR_RE.match(raw_bg) else base["bg"]
     fg_pref = raw_fg if HEX_COLOR_RE.match(raw_fg) else base["fg"]
     fg = _ensure_wcag_fg(fg_pref, bg, "#1a1a1a", "#ffffff", min_ratio=4.5)
     return {"bg": bg, "fg": fg}

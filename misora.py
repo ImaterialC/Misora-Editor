@@ -763,6 +763,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         # State Variables
         self.current_file_path: Optional[Path] = None
         self._current_project_path: Optional[Path] = None
+        self._workspace_baseline = None
         self.current_doc: Optional[StoryDocument] = None
         self.current_unity_env: Any = None
         self.current_text_obj: Any = None
@@ -2378,7 +2379,7 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     def on_delete_artificial_box(self) -> bool:
         return box_edit_kernel.on_delete_artificial_box(self)
 
-    def on_box_copy(self) -> None:
+    def on_box_copy(self) -> bool:
         return box_clipboard_raw_kernel.on_box_copy(self)
 
     def on_box_cut(self) -> None:
@@ -2407,6 +2408,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
     # -------------------------------------------------------------------------
     # S10 Virtualized All Script Card Pool (U-15, U-17, U-20, U-04) & Quick Edit (U-03)
     # -------------------------------------------------------------------------
+
+    def on_hide_search(self, event=None):
+        self._hide_search_bar()
+        return "break"
 
     def on_clear_search_highlights(self, *, silent: bool = False) -> None:
         return adv_host_kernel.on_clear_search_highlights(self, silent=silent)
@@ -2770,6 +2775,14 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def on_save_project(self, save_as: bool = False) -> bool:
         return persistence_kernel.on_save_project(self, save_as)
+
+    @property
+    def _workspace_dirty(self) -> bool:
+        """Compare on demand so undoing a session change also clears the prompt."""
+        path = vars(self).get("_current_project_path")
+        baseline = vars(self).get("_workspace_baseline")
+        return bool(path and baseline is not None and
+                    persistence_kernel.workspace_session(self, path).to_dict() != baseline)
 
     def save_project(self, workspace_path: Union[str, Path]) -> bool:
         return persistence_kernel.save_project(self, workspace_path)

@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 from ui.legacy_seam import legacy_host as legacy
+
+
+def _saved_text(content, newline):
+    """Mirror encode_with_metadata's newline conversion for stale-disk checks."""
+    return re.sub(r"\r\n|\r|\n", newline, content) if newline else content
 
 
 def _get_backup_dir(self) -> legacy.Path:
@@ -593,6 +599,7 @@ def _persist_document_core(
                 self.current_file_path if from_widgets else cur_p, content,
                 encoding=encoding, has_bom=has_bom, newline=newline,
             )
+            metadata["saved_text"] = _saved_text(content, newline)
 
         if not plain:
             _save_box_registry(
@@ -994,6 +1001,7 @@ def _sync_open_text_after_disk_restore(
     """Reload open v2 or plain-text entry after disk restore; never fall back v2 to plain_text (MAP-012)."""
     entry = self.open_documents[open_k]
     is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
+    entry["saved_text"] = _saved_text(text_to_set, entry.get("newline"))
     if text_to_set.startswith("#!priconne-story") and entry.get("doc") is not None:
         try:
             v2_doc = legacy.StoryDocument.from_v2_text(text_to_set)
@@ -1103,18 +1111,8 @@ def on_save_project(self, save_as: bool = False) -> bool:
     return False
 
 
-def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
-    """Save .misora v1 workspace session (strictly refs + state + stable locks ONLY)."""
-    if not self._flush_active_widget():
-        return False
-    self._save_active_document_state()
-    self._exit_raw_edit_mode(refresh=False)
-    if hasattr(self, "_cancel_mtl_box_requests"):
-        self._cancel_mtl_box_requests()
-    if hasattr(self, "_cancel_mtl_all_batch"):
-        self._cancel_mtl_all_batch()
-
-    ws_path = legacy.Path(workspace_path).resolve()
+def workspace_session(self, ws_path):
+    """Project identity is the persisted session, independent of unsaved story text."""
     ws_dir = ws_path.parent
 
     file_entries: List[legacy.WorkspaceFileEntry] = []
@@ -1124,6 +1122,9 @@ def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         doc = entry.get("doc") if isinstance(entry, dict) else None
         locked_uids = set(entry.get("locked_box_uids", set())) if isinstance(entry, dict) else set()
         orig_jp_by_uid = dict(entry.get("original_jp_by_uid", {})) if isinstance(entry, dict) else {}
+        if raw_p == self.current_file_path:
+            locked_uids = set(getattr(self, "_locked_box_uids", locked_uids))
+            orig_jp_by_uid = getattr(self, "_original_jp_by_uid", orig_jp_by_uid)
         sub = entry.get("subtitle")
         if sub:
             stable_pairs = [legacy.compute_stable_lock_key(r.orig_index, r.text)
@@ -1140,9 +1141,9 @@ def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         active_file_str = rel_active if rel_active else str(cur_p)
 
     view_mode = "continuous" if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get() else "dialogue"
-    search_scope = self.scope_var.get() if hasattr(self, "scope_var") else "project"
+    search_scope = self.scope_var.get() if hasattr(self, "scope_var") else "current"
 
-    session = legacy.WorkspaceSession(
+    return legacy.WorkspaceSession(
         files=file_entries,
         active_file=active_file_str,
         active_box_idx=(self.subtitle_session.index if vars(self).get("subtitle_session")
@@ -1151,7 +1152,22 @@ def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         view_mode=view_mode,
         search_scope=search_scope,
     )
+
+
+def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
+    """Save .misora v1 workspace session (strictly refs + state + stable locks ONLY)."""
+    if not self._flush_active_widget():
+        return False
+    self._save_active_document_state()
+    self._exit_raw_edit_mode(refresh=False)
+    if hasattr(self, "_cancel_mtl_box_requests"):
+        self._cancel_mtl_box_requests()
+    if hasattr(self, "_cancel_mtl_all_batch"):
+        self._cancel_mtl_all_batch()
+
+    ws_path = legacy.Path(workspace_path).resolve()
     try:
+        session = workspace_session(self, ws_path)
         legacy.save_workspace(ws_path, session)
     except Exception as exc:
         self.logger.exception(f"Failed to save project '{ws_path.name}':", exc)
@@ -1159,10 +1175,11 @@ def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
         return False
 
     self._current_project_path = ws_path
+    self._workspace_baseline = session.to_dict()
     self.last_project_dir = ws_path.parent
     self.lbl_status.config(
         text=(
-            f"Saved project '{ws_path.name}' ({len(file_entries)} file(s)) — "
+            f"Saved project '{ws_path.name}' ({len(session.files)} file(s)) — "
             "story edits are not yet written to bundle/XUAT (Ctrl+Shift+S to inject)."
         )
     )

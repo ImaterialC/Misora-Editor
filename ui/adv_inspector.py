@@ -78,6 +78,10 @@ class AdvInspector(tk.Frame):
     def __init__(self, app):
         super().__init__(getattr(app, "speaker_view_row", None) or app.dual_target_frame)
         self.app = app
+        from ui.pa01_layout import arrange_inline_fields
+        self.master.bind("<Configure>", lambda event: arrange_inline_fields(app), add="+")
+        self.bind("<Configure>", lambda event: arrange_inline_fields(app), add="+")
+        self.bind("<Map>", lambda event: arrange_inline_fields(app), add="+")
         self.state = self.editing = self.picker = None
         self.fields = {}
         self.captions = {}

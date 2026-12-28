@@ -11,6 +11,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from core.workspace import normalize_search_scope
 from core.search_engine import (
     ProjectSearchEngine,
     SearchOptions,
@@ -18,9 +19,9 @@ from core.search_engine import (
     validate_safe_regex_pattern,
 )
 from core.story_ast import Record, StoryDocument
+from ui.kernels.document_io_kernel import search_scope_path
 from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import contrast_safe_accent_fg
-
 
 _DEFAULT_SCRIPT_DIR = Path(__file__).resolve().parents[2]
 
@@ -71,6 +72,7 @@ class SearchReplaceMixin:
 
         # Check candidate locations for Text and RedirectedResources (OR condition per Guard 1)
         sub_bases = [
+            p / "src" / "BepInEx" / "Translation" / "en",
             p / "BepInEx" / "Translation" / "en",
             p / "Translation" / "en",
             p,
@@ -96,22 +98,16 @@ class SearchReplaceMixin:
             return [p]
         return []
 
-    def _get_project_display_path(self) -> str:
-        """Return the effective project directory path (BepInEx, MelonLoader, XUAT, etc.)."""
-        _legacy_script_dir = resolve_legacy_symbol("SCRIPT_DIR", _DEFAULT_SCRIPT_DIR)
-        p = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
-        if p and Path(p).exists():
-            return str(p)
-        if getattr(self, "xuat_search_roots", None) and self.xuat_search_roots:
-            first_root = self.xuat_search_roots[0]
-            if first_root.exists():
-                self.project_folder = first_root
-                self.bepinex_project_folder = first_root
-                return str(first_root)
-        parent_dir = _legacy_script_dir.parent
-        self.project_folder = parent_dir
-        self.bepinex_project_folder = parent_dir
-        return str(parent_dir)
+    def _get_project_display_path(self, *, browse=True) -> str:
+        """Never infer a Whole Game root from the editor executable's parent."""
+        folder = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+        if folder:
+            return str(folder)
+        roots = getattr(self, "xuat_search_roots", None)
+        if roots:
+            return str(roots[0])
+        # Preserve the legacy picker start location without making it a search target.
+        return str(resolve_legacy_symbol("SCRIPT_DIR", _DEFAULT_SCRIPT_DIR).parent) if browse else ""
 
     def _on_folder_path_var_trace(self) -> None:
         """Synchronize project_folder or selected_search_folder when user edits folder_path_var."""
@@ -120,7 +116,8 @@ class SearchReplaceMixin:
         scope_v = getattr(self, "scope_var", None)
         if not scope_v:
             return
-        s = scope_v.get()
+        s = normalize_search_scope(scope_v.get())
+        self._folder_path_scope = s
         val = self.folder_path_var.get().strip()
         if s == "project":
             if val:
@@ -134,14 +131,16 @@ class SearchReplaceMixin:
                 ):
                     self._set_project_folder(p)
         elif s == "folder":
-            if val:
-                self.selected_search_folder = Path(val)
+            self.selected_search_folder = Path(val) if val else None
 
     def _sync_scope_widgets(self) -> None:
         """Update folder/project path entry and browse button based on scope selection."""
         if not (hasattr(self, "folder_path_entry") and hasattr(self, "btn_browse_search_folder")):
             return
-        scope = self.scope_var.get()
+        scope = normalize_search_scope(self.scope_var.get())
+        if self.scope_var.get() != scope:
+            self.scope_var.set(scope)
+        self._folder_path_scope = scope
         self._syncing_folder_path_var = True
         try:
             if scope == "folder":
@@ -162,8 +161,8 @@ class SearchReplaceMixin:
                     self.folder_path_entry.pack(side="left", fill="x", expand=True, padx=(0, 2))
                 self.folder_path_entry.config(state="normal")
                 self.btn_browse_search_folder.config(state="normal")
-                self.folder_path_var.set(self._get_project_display_path())
-            else:  # "current"
+                self.folder_path_var.set(self._get_project_display_path(browse=False))
+            else:  # Current File or Opened Files
                 self.btn_browse_search_folder.pack_forget()
                 self.folder_path_entry.pack_forget()
                 self.folder_path_entry.config(state="readonly")
@@ -173,31 +172,37 @@ class SearchReplaceMixin:
 
     def on_browse_scope_path(self) -> None:
         """Browse button handler for the active search scope ([...] on left of directory entry)."""
-        scope = self.scope_var.get()
+        scope = normalize_search_scope(self.scope_var.get())
         if scope == "project":
             self.on_browse_project_folder()
         elif scope == "folder":
-            self.on_open_folder()
+            picker = resolve_legacy_symbol("filedialog", filedialog)
+            folder = picker.askdirectory(parent=self, title="Select Folder to Search In")
+            if folder:
+                self.selected_search_folder = Path(folder)
+                self.folder_path_var.set(folder)
+                self._save_user_prefs(silent=True)
 
     def on_browse_project_folder(self) -> None:
-        """Browse and configure the Project Root / Mod Translation Folder."""
+        """Browse and configure the Game Folder."""
         _legacy_filedialog = resolve_legacy_symbol("filedialog", filedialog)
         init_dir = self._get_project_display_path()
-        d = _legacy_filedialog.askdirectory(initialdir=init_dir, title="Select Project Root / Mod Folder (BepInEx, MelonLoader, etc.)")
+        d = _legacy_filedialog.askdirectory(initialdir=init_dir, title="Select Game Folder")
         if d:
             p = Path(d)
             self._set_project_folder(p)
             self.folder_path_var.set(str(p))
             self._save_user_prefs(silent=True)
-            self.lbl_status.config(text=f"Project folder set to: {p}")
-            self.show_toast(f"Project folder set to: {p.name}")
+            self.lbl_status.config(text=f"Game Folder set to: {p}")
+            self.show_toast(f"Game Folder set to: {p.name}")
 
     def on_show_find(self) -> None:
         if not getattr(self, "_search_bar_visible", False):
             # search_frame and h_paned are both direct children of self (root)
             self.search_frame.pack(before=self.h_paned, fill="x", padx=8, pady=(6, 4))
             self._search_bar_visible = True
-        self._sync_scope_widgets()
+        if vars(self).get("_folder_path_scope") != self.scope_var.get():
+            self._sync_scope_widgets()
         if getattr(self, "_replace_row_visible", False):
             self._hide_replace_row()
         self.search_entry.focus_set()
@@ -211,7 +216,8 @@ class SearchReplaceMixin:
         if not getattr(self, "_search_bar_visible", False):
             self.search_frame.pack(before=self.h_paned, fill="x", padx=8, pady=(6, 4))
             self._search_bar_visible = True
-        self._sync_scope_widgets()
+        if vars(self).get("_folder_path_scope") != self.scope_var.get():
+            self._sync_scope_widgets()
         if not getattr(self, "_replace_row_visible", False):
             self._show_replace_row()
         self.search_entry.focus_set()
@@ -223,7 +229,7 @@ class SearchReplaceMixin:
         if getattr(self, "_is_searching", False) and getattr(self, "_search_thread", None) and self._search_thread.is_alive():
             return
 
-        query = self.search_var.get().strip()
+        query = self.search_var.get()
         if not query:
             self._is_searching = False
             return
@@ -246,15 +252,12 @@ class SearchReplaceMixin:
             include_bundles=self.var_inc_bundles.get(),
             include_text=self.var_inc_text.get()
         )
-        self.active_search_options = opts
-        self._search_highlights_active = True
-
-        scope = self.scope_var.get()
+        scope = normalize_search_scope(self.scope_var.get())
         target_paths: List[Path] = []
 
-        if scope == "current":
-            if getattr(self, "open_documents", None):
-                target_paths = list(self.open_documents.keys())
+        if scope in ("current", "opened"):
+            if scope == "opened" and getattr(self, "open_documents", None):
+                target_paths = list(self.open_documents)
             elif self.current_file_path:
                 target_paths = [self.current_file_path]
             else:
@@ -262,11 +265,9 @@ class SearchReplaceMixin:
                 _legacy_messagebox.showinfo("Search", "No file is currently open.")
                 return
         elif scope == "folder":
-            ent_val = self.folder_path_var.get().strip() if hasattr(self, "folder_path_var") else ""
-            if ent_val and Path(ent_val).is_dir():
-                self.selected_search_folder = Path(ent_val)
-            if self.selected_search_folder and self.selected_search_folder.is_dir():
-                target_paths = [self.selected_search_folder]
+            folder = search_scope_path(self, scope)
+            if folder and folder.is_dir():
+                target_paths = [folder]
             else:
                 fld = _legacy_filedialog.askdirectory(title="Select Folder to Search In")
                 if not fld:
@@ -276,14 +277,25 @@ class SearchReplaceMixin:
                 self.folder_path_var.set(str(fld))
                 target_paths = [self.selected_search_folder]
         else:
-            ent_val = self.folder_path_var.get().strip() if hasattr(self, "folder_path_var") else ""
-            if ent_val and Path(ent_val).is_dir():
-                self._set_project_folder(Path(ent_val))
-            active_proj = getattr(self, "project_folder", None) or getattr(self, "bepinex_project_folder", None)
+            active_proj = search_scope_path(self, scope)
             target_paths = self._resolve_project_search_roots(active_proj)
+            if not target_paths:
+                _legacy_messagebox.showinfo("Whole Game", "Choose a Game Folder to search.")
+                return
 
-        if vars(self).get("subtitle_session") and not self._flush_active_widget():
-            return
+        # Resolve pending edits before publishing a running search or taking snapshots.
+        if hasattr(self, "_flush_active_widget"):
+            try:
+                should_flush = bool(vars(self).get("subtitle_session") or self.winfo_viewable())
+            except Exception:
+                should_flush = True
+            if should_flush and self._flush_active_widget() is False:
+                return
+        if hasattr(self, "_save_active_document_state"):
+            self._save_active_document_state()
+
+        self.active_search_options = opts
+        self._search_highlights_active = True
         self._reset_search_results_state()
         self._switch_dock_tab("search")
         self.lbl_results_title.config(text="Searching...")
@@ -299,25 +311,16 @@ class SearchReplaceMixin:
             self._progress_mgr.start("search", current_seq, f"Searching '{query}'...", cancel_event=cancel_event)
         self.logger.info("Search", f"Started search query='{query}' scope={scope} roots={len(target_paths)}")
 
-        # Commit pending editor state before making worker-thread snapshots. A withdrawn
-        # shell has no user-editable widget contents to flush (headless/hidden host parity).
-        if hasattr(self, "_flush_active_widget"):
-            try:
-                editor_is_viewable = bool(self.winfo_viewable())
-            except Exception:
-                editor_is_viewable = True
-            if editor_is_viewable:
-                self._flush_active_widget()
-        if hasattr(self, "_save_active_document_state"):
-            self._save_active_document_state()
-
         mem_docs: Dict[Path, Any] = {}
         skip_paths: set = set()
         initial_skipped: List[Tuple[Path, str]] = []
 
         if getattr(self, "open_documents", None):
+            roots = {Path(path).resolve() for path in target_paths}
             for fp, entry in self.open_documents.items():
                 resolved_fp = Path(fp).resolve()
+                if resolved_fp not in roots and roots.isdisjoint(resolved_fp.parents):
+                    continue
                 if isinstance(entry, dict):
                     if entry.get("subtitle") or entry.get("doc"):
                         orig_doc = entry["subtitle"].doc if entry.get("subtitle") else entry["doc"]
@@ -784,6 +787,9 @@ class SearchReplaceMixin:
         if not jump:
             return
 
+        clear = getattr(self, "on_clear_search_highlights", None)
+        if callable(clear):
+            clear(silent=True)
         self._search_highlights_active = True
         self._flush_quick_edit_session()
         if getattr(res, "file_type", "") != "subtitle_bundle" and self.var_preview_compiled.get():
@@ -814,6 +820,10 @@ class SearchReplaceMixin:
             if self.var_continuous_view.get():
                 self._update_views()
                 self._focus_continuous_box(-1, move_cursor=True, char_offset=res.start_pos)
+                card = getattr(self, "_as_box0_card", None)
+                if card is not None and "Summary" in res.speaker:
+                    card.txt_summary.tag_add("search_hit", f"1.0 + {res.start_pos}c", f"1.0 + {res.end_pos}c")
+                    card.txt_summary.see(f"1.0 + {res.start_pos}c")
             else:
                 self._update_views()
                 if "Title" in res.speaker:

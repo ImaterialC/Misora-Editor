@@ -257,17 +257,10 @@ def on_copy_script(self) -> None:
 
 def on_select_whole_story(self) -> None:
     """Select whole story / all text across document."""
-    if self.var_continuous_view.get():
-        if self.current_doc:
-            if not self.var_select_box_mode.get():
-                self.var_select_box_mode.set(True)
-            self._selected_boxes = set(range(len(self.current_doc.boxes)))
-            self._reset_as_selection_anchor()
-            self._update_select_all_boxes_ui()
-            if hasattr(self, "_refresh_as_visible_selection_slots"):
-                self._refresh_as_visible_selection_slots()
-            self.show_toast(f"Selected all {len(self.current_doc.boxes)} dialogue boxes")
-        elif hasattr(self, "txt_continuous") and self.txt_continuous.winfo_exists():
+    if self.current_doc:
+        self._on_select_all_boxes()
+    elif self.var_continuous_view.get():
+        if hasattr(self, "txt_continuous") and self.txt_continuous.winfo_exists():
             self.txt_continuous.focus_set()
             self.txt_continuous.tag_add("sel", "1.0", "end-1c")
             self.show_toast("Selected active story")
@@ -641,13 +634,13 @@ def _on_card_paste_caret(self, box_idx: int, txt_widget: host.tk.Text) -> str:
     return "break"
 
 
-def on_box_copy(self) -> None:
+def on_box_copy(self) -> bool:
     """Copy selected box(es) or current box to box clipboard using CSIF format (Part C.1)."""
     if vars(self).get("subtitle_session"):
-        return
-    if not self.current_doc or not self.current_doc.boxes:
+        return False
+    if not self.current_doc:
         self.show_toast("No story document loaded")
-        return
+        return False
     self._commit_widget_edit()
     sel_set = set(getattr(self, "_selected_boxes", set()) or ())
     box0_active = bool(getattr(self, "is_box0_active", False))
@@ -666,15 +659,15 @@ def on_box_copy(self) -> None:
                 if self.safe_clipboard_set(meta_csif) is False:
                     self.show_toast("Failed to copy Meta (Dialogue Box #0) metadata to clipboard", is_error=True)
                     self.set_status("Failed to copy Meta (Dialogue Box #0) metadata (OS clipboard busy).", is_error=True)
-                    return
+                    return False
                 self._box_clipboard = []
                 self._box_clipboard_jp_keys = None
                 self._box_clipboard_text = meta_csif
                 self.show_toast("📋📦 Copied Meta (Dialogue Box #0) metadata (CSIF)")
                 self.lbl_status.config(text="Copied Meta (Dialogue Box #0) metadata in CSIF format to clipboard")
-                return
+                return True
         self.show_toast("No dialogue boxes selected to copy")
-        return
+        return False
 
     include_meta = True if (-1 in sel_set) else "auto"
 
@@ -688,7 +681,7 @@ def on_box_copy(self) -> None:
     if self.safe_clipboard_set(csif_str) is False:
         self.show_toast("Failed to copy dialogue box(es) to clipboard", is_error=True)
         self.set_status("Failed to copy dialogue box(es) to clipboard (OS clipboard busy).", is_error=True)
-        return
+        return False
 
     self._box_clipboard = [self._snapshot_box(self.current_doc.boxes[idx]) for idx in targets]
     orig_jp_map = getattr(self, "_original_jp_by_uid", {}) or {}
@@ -699,6 +692,7 @@ def on_box_copy(self) -> None:
     self._box_clipboard_text = csif_str
     self.show_toast(f"📋📦 Copied {len(targets)} dialogue box(es) (CSIF)")
     self.lbl_status.config(text=f"Copied {len(targets)} dialogue box(es) in CSIF format to clipboard")
+    return True
 
 
 def on_box_cut(self) -> None:
@@ -711,6 +705,8 @@ def on_box_cut(self) -> None:
     if self._reject_unsupported_structural_op("Cut dialogue box"):
         return
     self._flush_quick_edit_session()
+    if not self._selected_boxes and getattr(self, "is_box0_active", False):
+        return
     raw_targets = sorted(self._selected_boxes) if self._selected_boxes else [self.current_box_idx]
     raw_targets = [idx for idx in raw_targets if 0 <= idx < len(self.current_doc.boxes)]
     if not raw_targets:
@@ -725,8 +721,11 @@ def on_box_cut(self) -> None:
 
     self._sync_modified_uids_from_indices()
     targets = unlocked_targets
+    previous = self._selected_boxes
     self._selected_boxes = set(targets)
-    self.on_box_copy()
+    if self.on_box_copy() is False:
+        self._selected_boxes = previous
+        return
     orig_jp_map = getattr(self, "_original_jp_by_uid", None)
     deleted_uids = [host._get_box_uid(self.current_doc.boxes[idx]) for idx in targets]
     deleted_jp_keys = [

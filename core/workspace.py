@@ -26,7 +26,27 @@ WORKSPACE_SCHEMA_VERSION: int = 1
 MISORA_WORKSPACE_EXT: str = ".misora"
 
 _VALID_VIEW_MODES = {"dialogue", "continuous"}
-_VALID_SEARCH_SCOPES = {"project", "folder", "current"}
+SEARCH_SCOPES = {
+    "current": "Current File",
+    "opened": "Opened Files",
+    "folder": "Selected Folder",
+    "project": "Whole Game",
+}
+
+
+def normalize_search_scope(value: object) -> str:
+    """Keep legacy project/folder tokens on disk. Unknown input stays local."""
+    if not isinstance(value, str):
+        return "current"
+    token = " ".join(value.casefold().replace("_", " ").replace("-", " ").split())
+    for key, label in SEARCH_SCOPES.items():
+        if token in (key, label.casefold()):
+            return key
+    return {
+        "open": "opened", "open files": "opened", "current file(s)": "opened",
+        "all open": "opened", "all open files": "opened",
+        "current files": "opened", "game": "project", "whole project": "project",
+    }.get(token, "current")
 
 
 class WorkspaceError(ValueError):
@@ -108,12 +128,12 @@ class WorkspaceSession:
     active_box_idx: int = 0
     is_box0_active: bool = False
     view_mode: str = "dialogue"
-    search_scope: str = "project"
+    search_scope: str = "current"
     schema_version: int = WORKSPACE_SCHEMA_VERSION
 
     def to_dict(self) -> Dict[str, Any]:
         view_mode = self.view_mode if self.view_mode in _VALID_VIEW_MODES else "dialogue"
-        search_scope = self.search_scope if self.search_scope in _VALID_SEARCH_SCOPES else "project"
+        search_scope = normalize_search_scope(self.search_scope)
         return {
             "schema_version": WORKSPACE_SCHEMA_VERSION,
             "files": [f.to_dict() for f in self.files],
@@ -157,11 +177,7 @@ class WorkspaceSession:
         if view_mode not in _VALID_VIEW_MODES:
             view_mode = "dialogue"
 
-        search_scope = data.get("search_scope", "project")
-        if not isinstance(search_scope, str):
-            raise WorkspaceError(f"Workspace 'search_scope' must be a string, got {search_scope!r}.")
-        if search_scope not in _VALID_SEARCH_SCOPES:
-            search_scope = "project"
+        search_scope = normalize_search_scope(data.get("search_scope"))
 
         return cls(
             schema_version=WORKSPACE_SCHEMA_VERSION,

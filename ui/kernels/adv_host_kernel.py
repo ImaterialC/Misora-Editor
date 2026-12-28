@@ -320,6 +320,9 @@ def on_clear_search_highlights(self, *, silent: bool = False) -> None:
     if vars(self).get("_subtitle_workspace"):
         self._subtitle_workspace.text.tag_remove("search_hit", "1.0", "end")
     self._search_highlights_active = False
+    summary = getattr(vars(self).get("_as_box0_card"), "txt_summary", None)
+    if summary is not None and summary.winfo_exists():
+        summary.tag_remove("search_hit", "1.0", host.tk.END)
     for attr in ("txt_dialogue", "txt_continuous", "txt_box0_summary", "txt_all_script"):
         w = getattr(self, attr, None)
         if w is not None:

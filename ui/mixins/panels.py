@@ -15,6 +15,7 @@ from ui.pa01_layout import (
     INITIAL_INSERT_TIP,
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
+    bind_editor_reflow,
     collapse_left_panel_if_narrow,
     get_pa01_box_cluster_palette,
     is_pa01_narrow_mode,
@@ -77,7 +78,7 @@ class PanelsMixin:
         )
         self.btn_tab_search.pack(side="left", padx=(2, 2))
         self.btn_tab_search.bind("<Double-Button-1>", lambda _e: self.on_show_find())
-        _legacy_create_tooltip(self.btn_tab_search, "Search Results — Switch to project/bundle search hits (double-click to Find)")
+        _legacy_create_tooltip(self.btn_tab_search, "Search Results — Double-click to Find")
 
         self.btn_tab_files = tk.Button(
             self.dock_tab_bar,
@@ -89,6 +90,7 @@ class PanelsMixin:
             command=lambda: self._switch_dock_tab("files"),
         )
         self.btn_tab_files.pack(side="left", padx=(2, 2))
+        _legacy_create_tooltip(self.btn_tab_files, "Opened Files — Double-click to open another file")
         self.btn_tab_files.bind("<Double-Button-1>", lambda e: self.on_open_file())
 
         self.btn_dock_pin = ttk.Button(
@@ -119,7 +121,8 @@ class PanelsMixin:
             "label_accent"
         )
 
-        self.btn_clear_res = ttk.Button(left_header, text="Clear", style="Small.TButton", command=self.on_clear_search)
+        self.lbl_results_title.pack(fill="x", pady=(0, 2))
+        self.btn_clear_res = ttk.Button(left_header, text="Clear", width=5, style="Small.TButton", command=self.on_clear_search)
         self.btn_clear_res.pack(side="right")
         _legacy_create_tooltip(self.btn_clear_res, "Clear Search Results")
 
@@ -132,7 +135,6 @@ class PanelsMixin:
         self.btn_clear_highlights.pack(side="right", padx=(0, 3))
         _legacy_create_tooltip(self.btn_clear_highlights, "Clear editor search highlights (keep search results)")
 
-        self.lbl_results_title.pack(side="left", fill="x", expand=True)
 
         self.tree_container = self._tag_role(tk.Frame(self.tab_search_frame, bg=t["bg_editor"], bd=1, relief="solid"), "editor_box")
         self.tree_container.pack(fill="both", expand=True, padx=4, pady=(0, 6))
@@ -491,6 +493,7 @@ class PanelsMixin:
             "label_ribbon",
         )
         self.lbl_box_counter.pack(side="left", fill="y")
+        _legacy_create_tooltip(self.lbl_box_counter, "Current dialogue box and total count")
         _add_vsep(self.nav_capsule)
         self.ico_next = load_pa01_icon(self, "nav_next", bg_hex=btn_bg, size=(18, 18))
         self.btn_next = self._tag_role(
@@ -562,6 +565,7 @@ class PanelsMixin:
             "entry_speaker"
         )
         self.entry_speaker.pack(side="left")
+        _legacy_create_tooltip(self.entry_speaker, "Edit the speaker or choose a name from suggestions")
         self.entry_speaker.bind("<FocusIn>", lambda e: self._on_speaker_focus_in())
         self.entry_speaker.bind("<Button-1>", lambda e: self.after_idle(self._on_speaker_entry_clicked))
         self.entry_speaker.bind("<KeyRelease>", self._on_speaker_key_release)
@@ -1396,6 +1400,7 @@ class PanelsMixin:
         # DualViewController packs this label only while Dual View is active.
 
         self.adv_inspector = AdvInspector(self)
+        bind_editor_reflow(self)
 
         # Pixel-Calibrated Horizontal Ruler for Clean View (S17 / BUG-40, FEAT-09)
         self.ruler_clean = tk.Canvas(
