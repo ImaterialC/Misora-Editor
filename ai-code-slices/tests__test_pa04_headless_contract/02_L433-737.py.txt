@@ -1,0 +1,305 @@
+class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
+    def test_06_headless_host_guards_batch_hazards_drift_and_flush(self) -> None:
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Line 1"]),
+            Record(cmd_id=91, cmd_name="choice", args=["A"]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Line 2"]),
+        ])
+        events: list[str] = []
+        journal = MasterUndoJournal()
+
+        def _make_stub():
+            return SimpleNamespace(
+                current_doc=doc,
+                current_file_path=Path("story.v2.txt"),
+                current_box_idx=0,
+                is_box0_active=False,
+                undo_journal=journal,
+                _pa04_skip_warning_session=True,  # Even when True, hazards must still prompt!
+                _reject_unsupported_structural_op=lambda _label: False,
+                var_continuous_view=SimpleNamespace(get=lambda: True),
+                var_preview_compiled=SimpleNamespace(get=lambda: False),
+                _flush_quick_edit_session=lambda: events.append("flush_qe"),
+                _flush_continuous_card_edits=lambda: events.append("flush_cards"),
+                _flush_active_widget=lambda: (events.append("flush_widget"), True)[1],
+                _sync_modified_uids_from_indices=lambda: None,
+                _clear_widget_owners=lambda *a: None,
+                _resync_box_indices_from_uids=lambda: None,
+                _mark_document_dirty=lambda *a: None,
+                _update_views=lambda: None,
+                _sync_clean_view_to_current_box=lambda: None,
+                _dirty_state_changed=lambda: None,
+                _sync_edit_menu_states=lambda: None,
+                _reset_as_selection_anchor=lambda: None,
+                show_toast=lambda msg, **kw: events.append(f"toast:{msg}"),
+                logger=SimpleNamespace(info=lambda *a: None, error=lambda *a: None),
+                _modified_box_uids=set(),
+                _locked_box_uids=set(),
+                _original_jp_by_uid={},
+                _selected_boxes=set(),
+            )
+
+        # 1. Active undo batch fails closed immediately
+        app = _make_stub()
+        with journal.batch("outer"):
+            self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(doc.boxes), 2)
+
+        # 2. Hazard-adjacent insertion commits without a modal and reports a toast.
+        events.clear()
+        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=AssertionError("Insert must be modal-free")):
+            self.assertTrue(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(doc.boxes), 3)
+        self.assertEqual(events[:3], ["flush_qe", "flush_cards", "flush_widget"])
+        self.assertTrue(any("near ADV control command" in event for event in events))
+
+        # 3. A failed editor flush remains fail-closed.
+        events.clear()
+        app.current_box_idx = 0
+        app._flush_active_widget = lambda: False
+        with mock.patch.object(misora, "ask_continuation_box_confirmation", side_effect=AssertionError("No modal expected")):
+            self.assertFalse(misora.MisoraApp.on_insert_continuation_box(app))
+        self.assertEqual(len(doc.boxes), 3)
+
+    def test_08_v154_adv_edit_blocked_by_continuation_and_registry_reopen(self) -> None:
+        """V154-STEP2: PA-04 continuation ownership stays fail-closed for ADV edits.
+
+        A continuation print inside the assessed consumer range must block the
+        edit, and the block must survive a registry save -> serialize -> reopen
+        -> restore_tags round-trip with identical assessment results.
+        """
+        from core import adv_edits
+
+        doc = StoryDocument([
+            Record(cmd_id=36, cmd_name="situation", args=["50"]),
+            Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+            Record(cmd_id=36, cmd_name="situation", args=["23"]),
+            Record(cmd_id=6, cmd_name="print", args=["C", "three"]),
+        ])
+        facts = dict(clean=True, trusted=True, bundle=False, locked=frozenset())
+
+        # Baseline: no continuation -> assessed ok with the full 4-100 choice
+        # domain (owner decision 2026-12-27 removed the transition policy gate).
+        base = adv_edits.assess_existing_adv_edit(doc, 0, 36, **facts)
+        self.assertEqual(base.code, "ok")
+        self.assertIsNotNone(base.target)
+        self.assertIn(4, base.choices)
+        self.assertIn(100, base.choices)
+
+        # Insert a continuation box inside the first size range.
+        idx = insert_continuation_box(doc, 1)
+        self.assertTrue(is_artificial_box(doc, idx))
+        blocked = adv_edits.assess_existing_adv_edit(doc, 0, 36, **facts)
+        self.assertNotEqual(blocked.code, "ok")
+        self.assertTrue(blocked.reason)
+
+        # Registry round-trip: tags/links are persisted by uid and restored on
+        # a reopened document; the assessment must block identically.
+        with tempfile.TemporaryDirectory() as td:
+            registry = Path(td) / "registry.json"
+            save_artificial_box_registry_entry(registry, "sha", doc, source_path="fixture.v2.txt")
+            payload = json.loads(registry.read_text(encoding="utf-8"))
+            self.assertTrue(payload)
+
+            reopened = StoryDocument.from_binary(doc.to_binary())
+            self.assertEqual(restore_artificial_box_tags(registry, "sha", reopened), 1)
+            again = adv_edits.assess_existing_adv_edit(reopened, 0, 36, **facts)
+            self.assertEqual(again.code, blocked.code)
+            self.assertEqual(again.reason, blocked.reason)
+
+            # Tampered registry restores nothing: the reopened document carries
+            # no continuation markers, so it is an ordinary document and the
+            # planner assesses it on its own structural merits (ok here). The
+            # live marked document above remains blocked either way.
+            tampered = StoryDocument.from_binary(doc.to_binary())
+            registry.write_text("{bad json", encoding="utf-8")
+            self.assertEqual(restore_artificial_box_tags(registry, "sha", tampered), 0)
+            result = adv_edits.assess_existing_adv_edit(tampered, 0, 36, **facts)
+            self.assertEqual(result.code, "ok")
+            # Sanity: the marked source document is still blocked after the
+            # failed restore attempt.
+            self.assertNotEqual(adv_edits.assess_existing_adv_edit(doc, 0, 36, **facts).code, "ok")
+
+        # command_only classification is unaffected by continuation metadata:
+        # identical snapshots classify False, a real 36/85 token diff True.
+        before = adv_edits.snapshot(doc)
+        self.assertFalse(adv_edits.command_only(before, before))
+
+    def test_09_v155_local_override_with_downstream_continuation_and_registry(self) -> None:
+        """V155-STEP3: Target/next continuations fail closed; downstream shifts (+1/+2)
+        preserve ownership, leading/trailing owned taps, output SHA registry, reopen,
+        tag restore, deletion, and negative tamper controls."""
+        import hashlib
+        from core import adv_edits
+        from core.continuation_box import build_artificial_box_descriptors
+
+        for label, records in (
+            ("plus_two", [
+                Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+                Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+                Record(cmd_id=6, cmd_name="print", args=["C", "three"]),
+            ]),
+            ("plus_one_reset", [
+                Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+                Record(cmd_id=36, cmd_name="situation", args=["23"]),
+                Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+                Record(cmd_id=6, cmd_name="print", args=["C", "three"]),
+            ]),
+        ):
+            with self.subTest(case=label):
+                doc = StoryDocument(records)
+                # Insert continuation after box #2 (index 1 -> artificial at index 2)
+                cont_idx = insert_continuation_box(doc, 1)
+                self.assertTrue(is_artificial_box(doc, cont_idx))
+                facts = dict(clean=True, trusted=True, bundle=False, locked=frozenset())
+
+                # Target continuation and immediately preceding box both refuse
+                self.assertEqual(adv_edits.assess_local_adv_override(doc, cont_idx, 36, **facts).code, "continuation")
+                self.assertEqual(adv_edits.assess_local_adv_override(doc, cont_idx - 1, 36, **facts).code, "continuation")
+
+                # Upstream box #1 (index 0) is allowed and shifts downstream continuation by +1 or +2
+                proposal = adv_edits.plan_local_adv_override(doc, 0, 36, 38, **facts)
+                self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+                specs, updated = adv_edits.prepare_local_override(doc, proposal)
+                shift = len(specs)
+                self.assertEqual(shift, 1 if label == "plus_one_reset" else 2)
+
+                before_desc, _ = build_artificial_box_descriptors(doc, is_bundle=False)
+                doc.records = updated
+                doc._rebuild_boxes()
+                after_desc, _ = build_artificial_box_descriptors(doc, is_bundle=False)
+                self.assertEqual(len(after_desc), 1)
+                self.assertEqual(
+                    after_desc,
+                    [dict(d, record_idx=d["record_idx"] + shift) for d in before_desc],
+                )
+
+                # Actual serialized binary SHA-256 -> registry save -> reopen -> restore -> delete
+                raw_bytes = doc.to_binary()
+                sha = hashlib.sha256(raw_bytes).hexdigest()
+                with tempfile.TemporaryDirectory() as td:
+                    registry = Path(td) / "registry.json"
+                    save_artificial_box_registry_entry(registry, sha, doc, source_path="fixture.unity3d")
+
+                    # Negative control: wrong SHA restores nothing
+                    wrong_doc = StoryDocument.from_binary(raw_bytes)
+                    self.assertEqual(restore_artificial_box_tags(registry, "0" * 64, wrong_doc), 0)
+
+                    # Negative control: descriptor tamper restores nothing
+                    reopened = StoryDocument.from_binary(raw_bytes)
+                    self.assertEqual(restore_artificial_box_tags(registry, sha, reopened), 1)
+                    self.assertTrue(is_artificial_box(reopened, cont_idx))
+                    self.assertEqual(adv_edits.assess_local_adv_override(reopened, cont_idx - 1, 36, **facts).code, "continuation")
+
+                    # Delete restored continuation box cleanly
+                    delete_artificial_box(reopened, cont_idx)
+                    self.assertEqual(len(reopened.boxes), 3)
+                    self.assertEqual(build_artificial_box_descriptors(reopened, is_bundle=False), ([], []))
+
+                    # Tampered descriptor file fails closed
+                    registry.write_text('{"entries": "corrupt"}', encoding="utf-8")
+                    self.assertEqual(restore_artificial_box_tags(registry, sha, StoryDocument.from_binary(raw_bytes)), 0)
+
+        # Unsafe split of leading/trailing owned tap fails proof
+        split_doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["A", "one"]),
+            Record(cmd_id=6, cmd_name="print", args=["B", "two"]),
+        ])
+        insert_continuation_box(split_doc, 0)
+        # Artificially mark box 0 print as owned by tap at index 1 to trigger split guard
+        split_doc.records[0]._pa04_owner_uid = split_doc.records[1].uid
+        self.assertEqual(adv_edits.assess_local_adv_override(split_doc, 0, 36, bundle=False).code, "continuation")
+
+    def test_07_wcag_palette_imports_version_ci_governance_and_legacy_assets(self) -> None:
+        # 1. WCAG >= 4.5 contrast in both Light and canonical Dark ("Misora Classic (Dark)") presets
+        for preset_name in ("Misora Purple & White", "Misora Classic (Dark)"):
+            pal = _compute_dialog_palette(THEME_PRESETS[preset_name])
+            pairs = [
+                ("fg_main/bg_main", pal["fg_main"], pal["bg_main"]),
+                ("fg_panel/bg_panel", pal["fg_panel"], pal["bg_panel"]),
+                ("fg_muted/bg_panel", pal["fg_muted"], pal["bg_panel"]),
+                ("badge", pal["badge_fg"], pal["accent"]),
+                ("hazard_title", pal["hazard_title_fg"], pal["hazard_bg"]),
+                ("hazard_body", pal["hazard_body_fg"], pal["hazard_bg"]),
+                ("safe_fg", pal["safe_fg"], pal["safe_bg"]),
+                ("cancel_btn", pal["cancel_fg"], pal["cancel_bg"]),
+                ("confirm_btn", pal["confirm_fg"], pal["confirm_bg"]),
+            ]
+            for label, fg, bg in pairs:
+                with self.subTest(preset=preset_name, pair=label):
+                    ratio = wcag_contrast_ratio(fg, bg)
+                    self.assertGreaterEqual(ratio, 4.5, f"{preset_name} {label}: {fg} on {bg} = {ratio:.2f}")
+
+        # 2. core/continuation_box.py: stdlib + core.story_ast only
+        core_tree = ast.parse(_read("core/continuation_box.py"), filename="core/continuation_box.py")
+        imported = set()
+        for node in ast.walk(core_tree):
+            if isinstance(node, ast.Import):
+                imported.update(a.name.split(".")[0] for a in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                imported.add(node.module)
+                imported.add(node.module.split(".")[0])
+        self.assertNotIn("tkinter", imported)
+        self.assertNotIn("misora", imported)
+        self.assertNotIn("ui", imported)
+
+        # 3. ui/dialogs/continuation_warning.py: zero module-scope import misora, uses legacy_seam, master=, grab/wait
+        dlg_src = _read("ui/dialogs/continuation_warning.py")
+        dlg_tree = ast.parse(dlg_src, filename="ui/dialogs/continuation_warning.py")
+        for node in dlg_tree.body:
+            if isinstance(node, ast.Import):
+                self.assertFalse(any(a.name.split(".")[0] == "misora" for a in node.names))
+            elif isinstance(node, ast.ImportFrom):
+                self.assertNotEqual((node.module or "").split(".")[0], "misora")
+        self.assertIn("from ui.legacy_seam import", dlg_src)
+        self.assertIn("master=self", dlg_src)
+        self.assertIn("safe_grab_release", dlg_src)
+        self.assertIn("apply_window_icon", dlg_src)
+        self.assertIn("grab_set()", dlg_src)
+        self.assertIn("wait_window(", dlg_src)
+        self.assertIn("<Escape>", dlg_src)
+        self.assertIn("WM_DELETE_WINDOW", dlg_src)
+
+        # 4. Single-source version format/parity & legacy on_box_new() untouched
+        import re
+        import core.mtl_engine as mtl_engine
+        m = re.search(r'^__version__\s*=\s*"(\d+\.\d+\.\d+(?:\.\d+)?)"\s*$', _read("__init__.py"), re.M)
+        self.assertIsNotNone(m, "Root __init__.py must declare a valid single-source __version__")
+        self.assertEqual(mtl_engine.APP_VERSION, m.group(1))
+        host_src = _read("misora.py")
+        self.assertIn("def on_box_new(self) -> None:", host_src)
+        self.assertIn("def on_insert_continuation_box(self) -> bool:", host_src)
+
+        # 5. CI registration (48 suites) & permissions lock
+        ci_src = _read(".github/workflows/ci-headless.yml")
+        self.assertIn("tests.test_pa04_headless_contract", ci_src)
+        self.assertIn("tests.test_v161_headless_contract", ci_src)
+        self.assertIn("tests.test_v162_integrity_and_translation_inspection", ci_src)
+        self.assertIn("permissions:\n  contents: read", ci_src)
+        registered = [ln.strip().rstrip("\\").strip() for ln in ci_src.splitlines() if ln.strip().startswith("tests.test_")]
+        self.assertEqual(len(registered), 48)
+
+        # 6. Shipped authorization and outstanding live-client gate have separate owners.
+        milestone = next(line for line in _read("docs/project/MILESTONES.md").splitlines()
+                         if line.startswith("| PA-04 |"))
+        for marker in ("PROJECT-LEAD-GO", "Issue #38 comment 7556953059", "T-09", "PR #39", "WISH-08", "WISH-01", "WISH-07"):
+            self.assertIn(marker, milestone)
+        qa = _read("docs/project/MANUAL_QA.md")
+        self.assertIn("PA-04 — Live Game Client: SIGNED OFF", qa)
+
+        # 7. DEC-04: zero legacy PNGs modified
+        if (REPO_ROOT / ".git").exists():
+            proc = subprocess.run(
+                ["git", "diff", "--name-only", "HEAD", "--", "assets/icons"],
+                cwd=str(REPO_ROOT),
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.assertEqual(proc.stdout.strip(), "", "Legacy icon PNGs must never be modified (DEC-04)")
+
+
+if __name__ == "__main__":
+    unittest.main()

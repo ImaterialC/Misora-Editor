@@ -1,0 +1,525 @@
+def _on_quick_edit_focus_out(self, _event: host.tk.Event) -> None:
+    """Flush Quick Edit session when focus leaves Quick Edit for a non-QE widget."""
+    def _deferred() -> None:
+        if getattr(self, "_destroyed", False):
+            return
+        try:
+            focused = self.focus_get()
+        except Exception:
+            focused = None
+        if focused is not None and focused in getattr(self, "_qe_seg_widgets", ()):
+            return
+        self._flush_quick_edit_session()
+    try:
+        self.after_idle(_deferred)
+    except Exception:
+        pass
+
+
+def _on_quick_edit_changed(self) -> bool:
+    """Live-update StoryDocument records & active view surface from unified Quick Edit without rebuilding All Script."""
+    if getattr(self, "_suppress_qe_events", False):
+        return False
+    if not self.current_doc or not self.current_doc.boxes or getattr(self, "is_box0_active", False):
+        return False
+    if not hasattr(self, "txt_quick_edit") or not self.txt_quick_edit.winfo_exists() or not self._qe_seg_widgets:
+        return False
+    if not self._widget_owner_matches("quick_edit"):
+        return False
+
+    sess = getattr(self, "_qe_session", None)
+    if not sess or sess.get("doc") is not self.current_doc:
+        box_idx = max(0, min(self.current_box_idx, len(self.current_doc.boxes) - 1))
+        box = self.current_doc.boxes[box_idx]
+        box_uid = host._get_box_uid(box)
+        sess = {
+            "file_path": str(self.current_file_path or ""),
+            "doc": self.current_doc,
+            "box_uid": box_uid,
+            "box_index": box_idx,
+            "old_snapshot": self._snapshot_box(box),
+            "dirty": False,
+        }
+        self._qe_session = sess
+    else:
+        box_uid = sess.get("box_uid")
+        box_idx = sess.get("box_index", self.current_box_idx)
+        if box_uid is not None:
+            found_idx = next(
+                (i for i, b in enumerate(self.current_doc.boxes) if host._get_box_uid(b) == box_uid),
+                None,
+            )
+            if found_idx is not None:
+                box_idx = found_idx
+        if not (0 <= box_idx < len(self.current_doc.boxes)):
+            return False
+        box = self.current_doc.boxes[box_idx]
+        if sess.get("old_snapshot") is None:
+            sess["old_snapshot"] = self._snapshot_box(box)
+
+    new_tx = self.txt_quick_edit.get("1.0", "end-1c")
+    if new_tx == box.clean_text:
+        return False
+
+    try:
+        self.current_doc.inject_box(box_idx, None, new_tx)
+    except Exception as exc:
+        self.logger.exception(f"Quick Edit inject_box failed for box {box_idx}:", exc)
+        self.set_status(f"Error updating box #{box_idx + 1}: {exc}", is_error=True)
+        return False
+
+    updated_box = self.current_doc.boxes[box_idx]
+    updated_uid = host._get_box_uid(updated_box)
+    self._stamp_widget_owner("quick_edit", (id(self.current_doc), updated_uid, str(self.current_file_path or "")))
+    was_session_dirty = bool(sess.get("dirty"))
+    sess["dirty"] = True
+    sess["box_index"] = box_idx
+    self._modified_boxes.add(box_idx)
+    self._track_modified_box_uid(box_idx)
+    if box_uid is not None and hasattr(self, "_modified_box_uids"):
+        self._modified_box_uids.add(box_uid)
+
+    n_segs = len(updated_box.segs)
+    if hasattr(self, "lbl_qe_segs_badge") and self.lbl_qe_segs_badge.winfo_exists():
+        self.lbl_qe_segs_badge.config(text=f"[{n_segs} segs]" if n_segs > 1 else "")
+
+    # Guardrail #6: only trigger dirty UI sync on initial clean->dirty transition
+    if not was_session_dirty or not self.is_dirty:
+        self._mark_document_dirty(self.current_file_path)
+        self._dirty_state_changed()
+
+    # View-Aware Live Sync (never calls _render_continuous_view)
+    if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+        self._patch_as_visible_card_body(box_idx)
+    else:
+        # Guardrail #5: suppress _on_dialogue_edited loop and reset edit_modified(False)
+        if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+            prev_sup = self._suppress_continuous_events
+            self._suppress_continuous_events = True
+            try:
+                self.txt_dialogue.config(state="normal")
+                self.txt_dialogue.delete("1.0", host.tk.END)
+                self.txt_dialogue.insert("1.0", updated_box.clean_text)
+                self.txt_dialogue.edit_modified(False)
+                self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+                self._highlight_ngui_tags()
+                self._highlight_dialogue_matches()
+                self._update_gutter_clean()
+                self._auto_resize_dialogue_box()
+            finally:
+                self._suppress_continuous_events = prev_sup
+
+    self._update_char_overflow_indicator(updated_box.clean_text)
+    try:
+        self._update_raw_view()
+    except Exception:
+        pass
+    return True
+
+
+def _flush_quick_edit_session(self, sync_from_widget: bool = True) -> bool:
+    """Commit any pending Quick Edit session as ONE BoxSnapshotReplaceDelta Undo transaction."""
+    sess = getattr(self, "_qe_session", None)
+    if not sess:
+        return True
+    if (
+        sync_from_widget
+        and getattr(self, "_bottom_tab", "raw") == "quick_edit"
+        and self._qe_seg_widgets
+        and hasattr(self, "txt_quick_edit")
+        and self.txt_quick_edit.winfo_exists()
+        and sess.get("doc") is self.current_doc
+    ):
+        self._on_quick_edit_changed()
+
+    if not sess.get("dirty"):
+        return True
+
+    doc = sess.get("doc")
+    if doc is None or doc is not self.current_doc:
+        sess["dirty"] = False
+        return True
+
+    box_uid = sess.get("box_uid")
+    box_idx = sess.get("box_index", 0)
+    if box_uid is not None:
+        found_idx = next(
+            (i for i, b in enumerate(doc.boxes) if host._get_box_uid(b) == box_uid),
+            None,
+        )
+        if found_idx is not None:
+            box_idx = found_idx
+    if not (0 <= box_idx < len(doc.boxes)):
+        sess["dirty"] = False
+        return True
+
+    updated_box = doc.boxes[box_idx]
+    old_snap: host.BoxSnapshot = sess["old_snapshot"]
+    new_snap = self._snapshot_box(updated_box)
+    if new_snap != old_snap:
+        self.undo_journal.record(
+            host.BoxSnapshotReplaceDelta(
+                box_index=box_idx,
+                old_snapshot=old_snap,
+                new_snapshot=new_snap,
+                file_path=sess.get("file_path", ""),
+                box_uid=box_uid,
+                source="quick_edit",
+            ),
+            label=f"Edit box #{box_idx + 1}",
+        )
+        self._mark_document_dirty(self.current_file_path)
+        self._dirty_state_changed()
+
+    if (
+        sess.get("doc") is self.current_doc
+        and self._qe_seg_widgets
+        and hasattr(self, "txt_quick_edit")
+        and self.txt_quick_edit.winfo_exists()
+        and box_idx == getattr(self, "current_box_idx", -1)
+    ):
+        sess["old_snapshot"] = new_snap
+        sess["box_index"] = box_idx
+        sess["dirty"] = False
+    else:
+        self._qe_session = None
+    return True
+
+
+def _refresh_continuous_box_header(self, box_idx: int) -> None:
+    """Update a single box header in Continuous View in-place when its speaker changes."""
+    if not self.current_doc or not (0 <= box_idx < len(self.current_doc.boxes)):
+        return
+    if not hasattr(self, "_card_widgets") or box_idx not in self._card_widgets:
+        return
+    box = self.current_doc.boxes[box_idx]
+    card_info = self._card_widgets[box_idx]
+    lbl_sp = card_info.get("lbl_sp")
+    if lbl_sp:
+        t = self.theme
+        speaker_disp = box.speaker if box.speaker else "(Narration)"
+        speaker_color = t["misora_pink"] if box.speaker else t["fg_muted"]
+        lbl_sp.config(text=speaker_disp, fg=speaker_color)
+
+
+def _on_dialogue_key_up(self, _event: host.tk.Event) -> Optional[str]:
+    """Navigate to previous box when pressing Up at top line of Clean Dialogue View."""
+    if self.txt_dialogue.compare("insert linestart", "==", "1.0"):
+        if self.current_box_idx > 0:
+            self.on_prev_box()
+            self.txt_dialogue.mark_set("insert", "end-1c")
+            self.txt_dialogue.see("insert")
+            return "break"
+    return None
+
+
+def _on_dialogue_key_down(self, _event: host.tk.Event) -> Optional[str]:
+    """Navigate to next box when pressing Down at bottom line of Clean Dialogue View."""
+    if self.txt_dialogue.compare("insert lineend", ">=", "end-1c"):
+        if self.current_doc and self.current_box_idx < len(self.current_doc.boxes) - 1:
+            self.on_next_box()
+            self.txt_dialogue.mark_set("insert", "1.0")
+            self.txt_dialogue.see("insert")
+            return "break"
+    return None
+
+
+def _update_box0_char_counter(self) -> None:
+    if not hasattr(self, "lbl_box0_summary_len") or not hasattr(self, "txt_box0_summary"):
+        return
+    txt = self.txt_box0_summary.get("1.0", "end-1c")
+    chars = len(txt)
+    lines = txt.count("\n") + (1 if txt else 0)
+    self.lbl_box0_summary_len.config(
+        text=f"Summary: {chars} chars | {lines} lines (In-game capacity: {host.BOX0_SUMMARY_MAX_DIGITS}d × {host.BOX0_SUMMARY_MAX_LINES}L)"
+    )
+
+
+def _navigate_pinned_speaker(self, direction: str) -> None:
+    """Navigate Prev/Next strictly within current StoryDocument matching _pinned_speaker_name (no wrap-around; U-02)."""
+    self._flush_quick_edit_session()
+    doc = self.current_doc
+    if not doc or not doc.boxes:
+        return
+    target_sp = self._pinned_speaker_name
+    matches = [i for i, b in enumerate(doc.boxes) if b.speaker == target_sp]
+    disp = target_sp if target_sp else "(Narration)"
+    total_m = len(matches)
+
+    if direction == "next":
+        start = 0 if getattr(self, "is_box0_active", False) else (self.current_box_idx + 1)
+        nxt = next((i for i in matches if i >= start), None)
+        if nxt is None:
+            self.show_toast(f"Speaker {disp} — this is the last time speaking in this chapter")
+            return
+        self.is_box0_active = False
+        self.current_box_idx = nxt
+        k = matches.index(nxt) + 1
+    else:
+        if getattr(self, "is_box0_active", False):
+            self.show_toast(f"Speaker {disp} — this is the first time speaking in this chapter")
+            return
+        prv = next((i for i in reversed(matches) if i < self.current_box_idx), None)
+        if prv is None:
+            self.show_toast(f"Speaker {disp} — this is the first time speaking in this chapter")
+            return
+        self.is_box0_active = False
+        self.current_box_idx = prv
+        k = matches.index(prv) + 1
+
+    if self.var_continuous_view.get():
+        self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+    else:
+        self._update_views()
+    self.show_toast(f"Speaker {disp} — Box #{self.current_box_idx + 1} ({k} of {total_m})")
+
+
+def on_prev_box(self) -> None:
+    if vars(self).get("subtitle_session"):
+        return self._subtitle_workspace.move(-1)
+    self._flush_quick_edit_session()
+    self._commit_widget_edit()
+    self._close_speaker_autocomplete()
+    if hasattr(self, "_cancel_mtl_box_requests"):
+        self._cancel_mtl_box_requests()
+    if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
+        self._navigate_pinned_speaker("prev")
+        return
+    if self.is_box0_active:
+        return
+
+    if self.current_doc and self.current_box_idx == 0:
+        if self.current_doc.has_metadata():
+            self.is_box0_active = True
+            if self.var_continuous_view.get():
+                self._as_shift_range = None
+                self._as_shift_cursor = None
+                self._as_selection_anchor = -1
+                self._focus_continuous_box(-1, move_cursor=True)
+            else:
+                self._update_views()
+        return
+
+    if self.current_doc and self.current_box_idx > 0:
+        self.current_box_idx -= 1
+        if self.var_continuous_view.get():
+            self._as_shift_range = None
+            self._as_shift_cursor = None
+            self._as_selection_anchor = self.current_box_idx
+            self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+        else:
+            self._update_views()
+
+
+def on_next_box(self) -> None:
+    if vars(self).get("subtitle_session"):
+        return self._subtitle_workspace.move(1)
+    self._flush_quick_edit_session()
+    self._commit_widget_edit()
+    self._close_speaker_autocomplete()
+    if hasattr(self, "_cancel_mtl_box_requests"):
+        self._cancel_mtl_box_requests()
+    if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
+        self._navigate_pinned_speaker("next")
+        return
+    if self.is_box0_active:
+        self.is_box0_active = False
+        self.current_box_idx = 0
+        if self.var_continuous_view.get():
+            self._as_shift_range = None
+            self._as_shift_cursor = None
+            self._as_selection_anchor = 0
+            self._focus_continuous_box(0, move_cursor=True)
+        else:
+            self._update_views()
+        return
+
+    if self.current_doc and self.current_box_idx < len(self.current_doc.boxes) - 1:
+        self.current_box_idx += 1
+        if self.var_continuous_view.get():
+            self._as_shift_range = None
+            self._as_shift_cursor = None
+            self._as_selection_anchor = self.current_box_idx
+            self._focus_continuous_box(self.current_box_idx, move_cursor=True)
+        else:
+            self._update_views()
+
+
+def record_saved_baseline(self, key: str, doc: Any) -> None:
+    baselines = vars(self).setdefault("_adv_baselines", {})
+    baselines.pop(key, None)
+    sources = vars(self).setdefault("_adv_saved_sources", {})
+    sources.pop(key, None)
+    effective = vars(self).setdefault("_adv_saved_effective", {})
+    effective.pop(key, None)
+    if key in self._saved_state_checkpoints and isinstance(doc, host.StoryDocument):
+        try:
+            baselines[key], sources[key], effective[key] = (
+                host.adv_edits.snapshot(doc), host.adv_edits.saved_sources(doc),
+                host.adv_edits.saved_box_effective_values(doc))
+            doc._adv_outstanding = False
+        except Exception as exc:
+            self.logger.warning("ADV", f"Saved comparison unavailable: {exc}")
+        try:
+            if doc is vars(self).get("current_doc") and vars(self).get("adv_inspector"):
+                self.adv_inspector.cancel_edit()
+                self._update_char_overflow_indicator()
+        except Exception as exc:
+            self.logger.warning("ADV", f"Saved marker refresh failed: {exc}")
+
+
+def _adv_settings(self):
+    modal = self._open_options_dialog("appearance")
+    if modal is not None:
+        self.after_idle(modal.focus_adv_editing)
+
+
+def _adv_facts(self):
+    doc = self.current_doc
+    path = host.Path(self.current_file_path).resolve()
+    entry = self.open_documents.get(path, {})
+    journal = self.undo_journal
+    clean = (self.adv_command_editing is True and self._current_adv_state() is not None
+             and not getattr(self, "_raw_edit_mode", False)
+             and entry.get("doc") is doc and not entry.get("stale_disk_diverged")
+             and not journal._batch_depth and journal._get_key(path) == journal._active_file)
+    trusted = (getattr(doc, "_adv_lifetime", None) is not None
+               and not getattr(doc, "_adv_raw_replaced", False)
+               and str(path) in vars(self).get("_adv_baselines", {}))
+    return dict(clean=clean, trusted=trusted,
+                locked=frozenset(i for i in range(len(doc.boxes)) if self.is_box_locked(i)),
+                bundle=self.is_bundle_file)
+
+
+def _adv_availability(self, command):
+    if vars(self).get("adv_command_editing") is not True:
+        return host.adv_edits.AdvEditAvailability("locked", "Locked · enable editing in Appearance")
+    if not self._current_adv_state() or not self.current_file_path:
+        return host.adv_edits.AdvEditAvailability("mode", "Story dialogue required")
+    return host.adv_edits.assess_adv_scopes(
+        self.current_doc, self.current_box_idx, command, **self._adv_facts())
+
+
+def _adv_flush(self):
+    if not self._adv_facts()["clean"] or vars(self).get("_speaker_focus_out_after_id"):
+        return False
+    doc, i = self.current_doc, self.current_box_idx
+    box = doc.boxes[i]
+    session = vars(self).get("_qe_session")
+    quick = getattr(self, "_bottom_tab", "raw") == "quick_edit" and bool(self._qe_seg_widgets)
+    kinds = ("dialogue", "speaker", "quick_edit") if quick else ("dialogue", "speaker")
+    if (any(not self._widget_owner_matches(k) or self._widget_owners.get(k) != self._expected_widget_owner(k)
+            for k in kinds)
+            or (session and session.get("dirty") and
+                (session.get("doc") is not doc or session.get("box_uid") != box.uid))):
+        return False
+    text = self.txt_dialogue.get("1.0", "end-1c")
+    qe = self.txt_quick_edit.get("1.0", "end-1c") if quick else box.clean_text
+    speaker = self.speaker_var.get()
+    if sum((text != box.clean_text, qe != box.clean_text, speaker != box.speaker)) > 1:
+        return False
+    expected = qe if qe != box.clean_text else text
+    if qe != box.clean_text and not self._on_quick_edit_changed():
+        return False
+    if not self._flush_quick_edit_session(sync_from_widget=False):
+        return False
+    if speaker != box.speaker and not self._commit_speaker_edit(source="flush"):
+        return False
+    if text != box.clean_text:
+        self._commit_widget_edit(self.txt_dialogue)
+    return (doc is self.current_doc and i == self.current_box_idx and i < len(doc.boxes)
+            and doc.boxes[i].uid == box.uid and doc.boxes[i].speaker == speaker
+            and doc.boxes[i].clean_text == expected == self.txt_dialogue.get("1.0", "end-1c")
+            and (not quick or self.txt_quick_edit.get("1.0", "end-1c") == expected))
+
+
+def _adv_propose(self, command, value, scope=None):
+    if scope not in (None, "local", "shared", "replace"):
+        return host.adv_edits.AdvEditAvailability("scope", "Unknown edit scope")
+    doc = self.current_doc
+    facts = self._adv_facts()
+    path = host.Path(self.current_file_path).resolve()
+    token = (vars(self).get("_adv_epoch", 0), str(path), id(self.open_documents.get(path)), id(doc), id(doc.boxes),
+             id(getattr(doc, "_adv_lifetime", None)), facts["locked"], host.adv_edits.snapshot(doc),
+             tuple(sorted(doc.removed_records)), self._resolve_active_dialogue_font_parts(),
+             self.dialogue_font_size, self.tk.call("tk", "scaling"), facts["bundle"])
+    if scope == "local":
+        return host.adv_edits.plan_local_adv_override(doc, self.current_box_idx, command,
+                                                value, token=token + ("local",), **facts)
+    proposal = host.adv_edits.plan_existing_adv_edit(doc, self.current_box_idx, command,
+                                                value, token=token, **facts)
+    if isinstance(proposal, host.adv_edits.AdvEditProposal):
+        actual = "shared" if proposal.target.shared else "replace"
+        if scope is not None and scope != actual:
+            return host.adv_edits.AdvEditAvailability("scope", "Command reach changed")
+    return proposal
+
+
+def _adv_forecast(self, proposal):
+    try:
+        font = self._get_dialogue_measure_font()
+        widths = host.measure_resize_widths(font.measure, host.PROFILE_CALIBRATED_S23_NORMAL)
+        text = self.current_doc.boxes[self.current_box_idx].clean_text
+        metrics = self._measure_dialogue_lines(text, font, widths, proposal.projected)
+        return host.ruler_help(metrics)
+    except (host.tk.TclError, ValueError, TypeError, OverflowError):
+        return "Normal reference unavailable"
+
+
+def _refresh_native_adv(self):
+    self._adv_projection = self._clean_metrics = None
+    try:
+        self.adv_inspector.cancel_edit()
+        self._dirty_state_changed()
+        self._update_raw_view()
+        self._update_char_overflow_indicator()
+        self._apply_overflow_highlights(self.txt_dialogue)
+        self._schedule_pixel_ruler_redraw()
+    except Exception as exc:
+        self.logger.warning("ADV", f"Refresh failed: {exc}")
+
+
+def _apply_native_adv(self, proposal):
+    if (not isinstance(proposal, host.adv_edits.AdvEditProposal)
+            or self._adv_pending is not proposal or vars(self).get("_adv_busy")
+            or (proposal.target.shared and vars(self).get("_adv_consent") is not proposal)):
+        return False
+    self._adv_busy = True
+    try:
+        t = proposal.target
+        local = isinstance(t, host.adv_edits.LocalAdvTarget)
+        scope = "local" if local else "shared" if t.shared else "replace"
+        if (not self._adv_flush() or self._adv_pending is not proposal
+                or (t.shared and vars(self).get("_adv_consent") is not proposal)
+                or self._adv_propose(t.command, proposal.value, scope) != proposal):
+            return False
+        doc = self.current_doc
+        path = host.Path(self.current_file_path).resolve()
+        locks = set(self._locked_box_uids)
+        jp = dict(self._original_jp_by_uid or {})
+        if local:
+            specs, updated = host.adv_edits.prepare_local_override(doc, proposal)
+            reach = f"box #{t.active + 1}"
+        else:
+            updated = host.copy.deepcopy(doc.records)
+            updated[t.row].args[0] = proposal.argument
+            reach = f"boxes #{t.first+1}–#{t.last+1}"
+        delta = host.DocumentRecordsDelta(
+            str(path), host.copy.deepcopy(doc.records), updated,
+            set(doc.removed_records), set(doc.removed_records), t.active, t.active,
+            old_locked_uids=locks, new_locked_uids=locks.copy(),
+            old_jp_by_uid=jp, new_jp_by_uid=jp.copy(),
+            native_adv=None if local else (doc._adv_lifetime, t, proposal.argument),
+            native_adv_override=(doc._adv_lifetime, t, specs) if local else None)
+        host._commit_adv_change(self, delta, label=f"{host.format_official_command_label(t.command)} {reach}")
+        self._refresh_native_adv()
+        return True
+    except Exception as exc:
+        self.logger.warning("ADV", f"Could not commit command: {exc}")
+        self._refresh_native_adv()
+        return False
+    finally:
+        self._adv_busy = False
+        self._adv_pending = self._adv_consent = None
+
+

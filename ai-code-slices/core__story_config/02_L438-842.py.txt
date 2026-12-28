@@ -1,0 +1,405 @@
+def _raise_scan_error(exc):
+    raise exc
+
+
+def iter_resource_bundles(resources: Path, cancel_event=None):
+    """Include zero-byte and misnamed candidates without treating them as installed translations."""
+    root_abs = assert_no_reparse_in_path(os.path.abspath(resources), must_exist=True)
+    if not root_abs.is_dir():
+        raise ValueError(f"RedirectedResources path is not a directory: {root_abs}")
+
+    for dirpath, dirnames, filenames in os.walk(root_abs, topdown=True, followlinks=False, onerror=_raise_scan_error):
+        if cancel_event and cancel_event.is_set():
+            return
+        cur_dir = Path(dirpath)
+        kept_dirs: list[str] = []
+        for dname in dirnames:
+            if dname.startswith(".") or dname.casefold() in IGNORED_RESOURCE_DIRS:
+                continue
+            dst = os.lstat(cur_dir / dname)
+            if is_reparse_or_symlink(dst) or not stat.S_ISDIR(dst.st_mode):
+                continue
+            kept_dirs.append(dname)
+        dirnames[:] = sorted(kept_dirs, key=str.casefold)
+
+        for fname in filenames:
+            if cancel_event and cancel_event.is_set():
+                return
+            if not fname.lower().endswith(".unity3d"):
+                continue
+            full_path = cur_dir / fname
+            fst = os.lstat(full_path)
+            if is_reparse_or_symlink(fst) or not stat.S_ISREG(fst.st_mode):
+                continue
+            yield full_path, full_path.relative_to(root_abs), fst
+
+
+def _scan_redirected_resources(
+    resources: Path,
+    *,
+    output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
+    family=ADV,
+) -> tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]:
+    """Only canonical, nonempty files participate in Auto Story ownership."""
+    out_parts = tuple(validate_output_subdir(output_subdir).split("/"))
+    candidates: dict[str, list[tuple[tuple[int, int, str], InstalledBundle]]] = {}
+    zero_byte_lists: dict[str, list[str]] = {}
+    for full_path, relative, fst in iter_resource_bundles(resources):
+        sid = family.key(full_path.name.lower())
+        if not sid:
+            continue
+        rel_posix = relative.as_posix()
+        if fst.st_size == 0:
+            zero_byte_lists.setdefault(sid, []).append(rel_posix)
+            continue
+        dir_parts = relative.parent.parts
+        rank, origin = _classify_resource_path(dir_parts, out_parts)
+        depth = len(dir_parts)
+        entry = InstalledBundle(sid, origin, rel_posix, full_path, rank, depth)
+        candidates.setdefault(sid, []).append(((rank, depth, rel_posix.casefold()), entry))
+
+    installed: dict[str, InstalledBundle] = {}
+    for sid, items in candidates.items():
+        items.sort(key=lambda pair: pair[0])
+        winner = items[0][1]
+        dups = tuple(item[1].rel_path for item in items[1:])
+        installed[sid] = (
+            InstalledBundle(
+                story_id=winner.story_id,
+                origin=winner.origin,
+                rel_path=winner.rel_path,
+                abs_path=winner.abs_path,
+                priority_rank=winner.priority_rank,
+                depth=winner.depth,
+                duplicates=dups,
+            )
+            if dups
+            else winner
+        )
+    zero_byte = {sid: tuple(sorted(paths, key=str.casefold)) for sid, paths in zero_byte_lists.items()}
+    return installed, zero_byte
+
+
+def _paths_overlap_resolved(path_a: Path, path_b: Path) -> bool:
+    ra = path_a.resolve()
+    rb = path_b.resolve()
+    return ra.is_relative_to(rb) or rb.is_relative_to(ra)
+
+
+def _resolve_config_path(explicit: Path | None) -> Path:
+    if explicit is not None:
+        return explicit
+    env_cfg = (os.environ.get(_CONFIG_ENV_VAR) or "").strip()
+    if env_cfg:
+        return Path(env_cfg)
+    return _REPO_ROOT / DEFAULT_CONFIG_FILENAME
+
+
+def select_targets(text, manifest, family=ADV, new=(), *, quiet=False):
+    """Expand only explicit selectors. An empty match must never mean all new."""
+    selected = set()
+    for part in re.split(r"[,\s]+", text.strip().lower()):
+        if not part:
+            continue
+        if part == "new":
+            selected.update(set(new) & manifest.keys())
+            continue
+        if part == "all":
+            selected.update(manifest)
+            continue
+        if family is LIPSYNC and re.fullmatch(r"[a-z0-9]+_[0-9]+", part):
+            selected.add(part)
+            continue
+        prefix = part.removeprefix("movie_") if family is MOVIE else part
+        separator = r"-(?:movie_)?" if family is MOVIE else "-"
+        interval = re.fullmatch(r"([0-9]+)" + separator + r"([0-9]+)", prefix)
+        if interval and family is not LIPSYNC:
+            lo, hi = interval.groups()
+            width = 9 if family is MOVIE else 7
+            if len(lo) != width or len(hi) != width or lo > hi:
+                raise ValueError(f"invalid range: {part}")
+            matches = {sid for sid in manifest if lo <= sid.removeprefix("movie_") <= hi}
+        elif re.fullmatch(family.pattern, part):
+            matches = {part}
+        else:
+            matches = {sid for sid in manifest if sid.startswith(part)
+                       or (family is MOVIE and sid.removeprefix("movie_").startswith(prefix))}
+        if not matches and not quiet:
+            print(part, "not listed")
+        selected.update(matches)
+    return sorted(selected)
+
+
+def manifest_rows(path, family=ADV):
+    rows = {}
+    saw_lipsync = False
+    for line in _read(path).splitlines():
+        fields = line.split(",")
+        sid = family.key(fields[0][2:]) if fields[0].startswith("a/") else None
+        if (not sid and family is LIPSYNC
+                and re.fullmatch(r"a/lipsyncothers_lipsync_[a-z0-9]+_[0-9]+\.unity3d", fields[0])):
+            saw_lipsync = True
+        if sid:
+            if len(fields) < 2 or not re.fullmatch("[0-9a-fA-F]{32}", fields[1]) or sid in rows:
+                raise ValueError(f"invalid manifest entry {sid}")
+            rows[sid] = fields[1].lower()
+    if not rows and not saw_lipsync:
+        raise ValueError(f"empty story manifest {path}")
+    return rows
+
+
+@contextmanager
+def lock(root):
+    with (assert_no_reparse_in_path(root / ".lock")).open("a+b") as stream:
+        stream.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def checked(path):
+    return assert_no_reparse_in_path(path, must_exist=False)
+
+
+def _read_kyouka_inventory(state_dir):
+    path = checked(state_dir / "kyouka_inventory.json")
+    if not path.exists():
+        return {}
+    if not path.is_file() or path.stat().st_size > story_kyouka.MAX_KYOUKA_STDOUT_BYTES:
+        raise ValueError("Invalid Kyouka inventory file")
+    data = story_kyouka._decode_strict_json(path.read_bytes())
+    if not isinstance(data, dict):
+        raise ValueError("Invalid Kyouka inventory payload")
+    return data
+
+
+def _load_kyouka_inventory(state_dir, cdn_root, family, *, data=None):
+    """Treat the cache as local input. Never trust a stored path across CDN roots."""
+    if data is None:
+        data = _read_kyouka_inventory(state_dir)
+    if not isinstance(data, dict):
+        raise ValueError("Invalid Kyouka inventory payload")
+    if data.get("cdn_root") != str(cdn_root.resolve()):
+        return None, {}, {}
+    version = data.get("truth_version")
+    if (type(data.get("schema_version")) is not int or data["schema_version"] != 1
+            or not isinstance(version, str) or not re.fullmatch("[0-9]+", version)
+            or not isinstance(data.get("manifests"), list) or not isinstance(data.get("entries"), dict)):
+        raise ValueError("Invalid Kyouka inventory header")
+    if family.manifest not in data["manifests"]:
+        return None, {}, {}
+    rows = data["entries"].get(family.name)
+    if not isinstance(rows, dict):
+        raise ValueError("Invalid Kyouka inventory family")
+    hashes, paths = {}, {}
+    for sid, row in rows.items():
+        if (not isinstance(row, dict) or row.get("manifest") != family.manifest
+                or not isinstance(row.get("name"), str) or family.key(row["name"].lower()) != sid
+                or not isinstance(row.get("raw_path"), str) or "bundle_path" not in row):
+            raise ValueError(f"Invalid Kyouka inventory entry: {sid}")
+        _, hashes[sid] = story_kyouka.bundle_metadata(row)
+        rel = story_kyouka._validate_bundle_relpath(cdn_root, row["bundle_path"])
+        if rel:
+            paths[sid] = rel
+    return version, hashes, paths
+
+
+def _save_kyouka_inventory(state_dir, cdn_root, report, downloaded_paths):
+    entries = {name: {} for name in FAMILIES}
+    for item in report.entries:
+        entries[item.family][item.sid] = {
+            "name": item.name, "raw_path": item.raw_path, "manifest": item.manifest,
+            "bundle_path": downloaded_paths.get((item.family, item.sid)),
+            "size_bytes": item.size_bytes, "content_md5": item.content_md5,
+        }
+    data = {"schema_version": 1, "cdn_root": str(cdn_root.resolve()),
+            "truth_version": report.truth_version, "manifests": report.manifests_matched,
+            "entries": entries}
+    payload = worker.encode(data)
+    if len(payload) > story_kyouka.MAX_KYOUKA_STDOUT_BYTES:
+        raise ValueError("Kyouka inventory exceeds 32 MiB")
+    write_bytes_atomic(state_dir / "kyouka_inventory.json", payload, overwrite=True)
+
+
+def _snapshot_path(state_dir, family):
+    name = "inventory.json" if family is ADV else f"inventory-{family.name}.json"
+    return checked(state_dir / name)
+
+
+def _source_path(cdn, family, sid, paths):
+    names = family.source_names(sid)
+    if sid in paths:
+        path = checked(cdn / paths[sid])
+        if path.is_file():
+            return path
+    for name in names:
+        path = checked(cdn / "a" / family.group / "assetbundle" / name)
+        if path.is_file():
+            return path
+    return path
+
+
+def _local_status(path, item):
+    if not path.is_file():
+        return "missing_local"
+    size = path.stat().st_size
+    if not size or (item.size_bytes is not None and size != item.size_bytes):
+        return "outdated_local"
+    if item.content_md5:
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "md5").hexdigest() != item.content_md5:
+                return "outdated_local"
+    return "up_to_date"
+
+
+def _sync_ids(ids, families, entries):
+    if ids is None:
+        return None
+    # Route mixed-family selectors without interpreting a movie range as an ADV range.
+    tokens = (re.split(r"[,\s]+", ids.strip().lower()) if isinstance(ids, str)
+              else [str(t).strip().lower() for t in ids])
+    selected = set()
+    for token in tokens:
+        if not token:
+            continue
+        found = set()
+        for family in families:
+            if family is MOVIE and ADV in families and re.fullmatch(ADV.pattern, token):
+                continue
+            if "-" in token:
+                if family is LIPSYNC:
+                    continue
+                first = token.partition("-")[0].removeprefix("movie_")
+                if len(first) != (9 if family is MOVIE else 7):
+                    continue
+            matches = select_targets(token, entries[family.name], family, quiet=True)
+            found.update(entries[family.name].keys() & set(matches))
+        if not found:
+            raise ValueError(f"No matching Kyouka bundle: {token}")
+        selected.update(found)
+    if not selected:
+        raise ValueError("Empty Kyouka selection")
+    return selected
+
+
+def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, update_master_db=False,
+             missing_only=False, cancel_event=None, progress=None):
+    """Inventory once. Callers hold the state lock for all mutating syncs."""
+    if check_only and update_master_db:
+        raise ValueError("--check-only cannot update the master DB")
+    root = lib.paths.kyouka_root
+    if not root:
+        raise ValueError("Configure --kyouka-root or select Kyouka folder in Settings")
+    cdn = checked(lib.paths.cdn_root)
+    if cdn.exists() and not cdn.is_dir():
+        raise ValueError("Expected a CDN directory")
+    options = {"python_exe": lib.paths.kyouka_python, "timeout": lib.paths.kyouka_timeout_seconds}
+    if update_master_db:
+        db = story_kyouka.update_master_db(root, **options)
+        print("Kyouka Master DB", db.status, db.db_path)
+        for warning in db.warnings:
+            print("Kyouka:", warning)
+    report = story_kyouka.list_story_bundles(root, version=version, **options)
+    print("Kyouka", report.application_version, "TruthVersion", report.truth_version)
+    for warning in report.warnings:
+        print("Kyouka:", warning)
+    families = tuple(families or (lib.family,))
+    entries = {name: {} for name in FAMILIES}
+    for item in report.entries:
+        entries[item.family][item.sid] = item
+    selected = set(ids) if missing_only else _sync_ids(ids, families, entries)
+    paths, groups = {}, {}
+    previous = _read_kyouka_inventory(lib.state)
+    baselines = {}
+    for family in FAMILIES.values():
+        if family.manifest not in report.manifests_matched:
+            if family in families:
+                raise ValueError(f"Missing Kyouka manifest: {family.manifest}")
+            continue
+        old_version, old_hashes, cached = _load_kyouka_inventory(lib.state, cdn, family, data=previous)
+        if missing_only and old_version and int(old_version) > int(report.truth_version):
+            raise ValueError("Refusing to downgrade the cached Kyouka TruthVersion")
+        if old_version and int(old_version) < int(report.truth_version):
+            baselines[family] = old_hashes
+        rows = entries[family.name]
+        for sid, rel in cached.items():
+            if sid in rows and old_hashes[sid] == rows[sid].content_md5:
+                paths[family.name, sid] = rel
+        if family not in families:
+            continue
+        installed, _ = _scan_redirected_resources(lib.resources, family=family)
+        counts = Counter()
+        for sid, item in rows.items():
+            if selected is not None and sid not in selected:
+                continue
+            if sid in installed:
+                counts["already_installed"] += 1
+                if selected is None:
+                    continue
+            path = _source_path(cdn, family, sid, cached)
+            status = _local_status(path, item)
+            if sid not in installed:
+                counts[status] += 1
+            if status == "up_to_date":
+                paths[family.name, sid] = path.relative_to(cdn).as_posix()
+            elif not missing_only or status == "missing_local":
+                paths.pop((family.name, sid), None)
+                groups.setdefault(item.manifest, {})[item.name] = item
+        print(family.name, *(f"{key}={counts[key]}" for key in
+                             ("already_installed", "up_to_date", "missing_local", "outdated_local")))
+    if check_only:
+        return 0
+    ensure_safe_directory(cdn)
+    failed = False
+    chunks = ((manifest, group, names) for manifest, group in groups.items()
+              for names in (story_kyouka._bundle_chunks(group) if missing_only else (group.keys(),)))
+    for manifest, requested, names in chunks:
+        if cancel_event and cancel_event.is_set():
+            return 1
+        if progress:
+            progress(f"Kyouka {manifest} · {len(names)} bundles · TruthVersion {report.truth_version}")
+        result = story_kyouka.sync_story_bundles(
+            root, cdn, truth_version=report.truth_version, manifest_name=manifest,
+            bundle_names=names, **options,
+        )
+        for warning in result.warnings:
+            print("Kyouka:", warning)
+        if not result.complete or result.status != "ok":
+            print("Kyouka:", result.error_message or result.status)
+            failed = True
+        for row in result.results:
+            item = requested[row.name]
+            if (row.error_message or not row.bundle_path or row.integrity_passed is False
+                    or row.download_status not in ("downloaded", "reused_cache", "skipped")
+                    or row.conversion_status != "disabled" or row.raw_path != item.raw_path
+                    or row.size_bytes != item.size_bytes or row.content_md5 != item.content_md5
+                    or _local_status(checked(cdn / row.bundle_path), row) != "up_to_date"):
+                print(row.name, row.error_message or "raw bundle verification failed")
+                failed = True
+                continue
+            paths[item.family, item.sid] = row.bundle_path
+    # A cache-only CDN has no previous on-disk manifest. Preserve its first
+    # discovery baseline before replacing the only copy on a later sync.
+    for family, hashes in baselines.items():
+        if _has_disk_manifest(cdn, family):
+            continue
+        snapshot = _snapshot_path(lib.state, family)
+        if not snapshot.exists():
+            sources = cdn / "a" / family.group / "assetbundle"
+            worker.save(snapshot, {"cdn": str(sources.resolve()), "entries": hashes,
+                                   "new": [], "changed": []})
+    _save_kyouka_inventory(lib.state, cdn, report, paths)
+    return int(failed)
+
+
+def _workflow_module():
+    """Resolve the live facade, including story.bat's python -m entry point."""
+    main = sys.modules.get("__main__")
+    if getattr(getattr(main, "__spec__", None), "name", None) == f"{__package__}.story_workflow":
+        return main
+    from . import story_workflow
+    return story_workflow

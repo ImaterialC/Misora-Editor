@@ -1,0 +1,404 @@
+    def test_kyouka_inventory_requires_object_and_recovers_missing_truth_version(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdn, _tl, work, _kyouka, _lib = self._workspace(root)
+            cache = work / ".local" / "kyouka_inventory.json"
+            cache.write_text("[]", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Kyouka JSON object"):
+                story_workflow._read_kyouka_inventory(cache.parent)
+            with self.assertRaisesRegex(ValueError, "inventory payload"):
+                story_workflow._load_kyouka_inventory(cache.parent, cdn, ADV, data=[])
+
+            response = {
+                "status": "updated", "updated": True, "application_version": "1.0.148",
+                "db_path": "master_cdb_derived.db", "warnings": [], "error": None,
+            }
+            with mock.patch("core.story_kyouka._invoke", return_value=response):
+                result = story_kyouka.update_master_db(root / "kyouka")
+            self.assertTrue(result.updated)
+            self.assertIsNone(result.truth_version)
+
+    def test_kyouka_root_guard_interpreter_path_and_bundle_traversal(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            entry = root / "kyouka_asset_explorer.py"
+            entry.write_text("# entry\n", encoding="utf-8")
+            python_shim = root / "python-shim.exe"
+            python_shim.write_bytes(b"disposable executable shim")
+            truth = {"version": "123"}
+            calls = []
+            with (
+                mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)),
+                mock.patch.object(story_kyouka, "assert_no_reparse_in_path",
+                                  wraps=story_kyouka.assert_no_reparse_in_path) as guard,
+            ):
+                story_kyouka.list_story_bundles(root, python_exe=python_shim)
+            guarded = {Path(call.args[0]).resolve() for call in guard.call_args_list}
+            self.assertIn(root.resolve(), guarded)
+            self.assertIn(entry.resolve(), guarded)
+            self.assertNotIn(python_shim.resolve(), guarded)
+            self.assertEqual(calls[-1][0][0], str(python_shim.absolute()))
+            with mock.patch.object(
+                story_kyouka, "assert_no_reparse_in_path",
+                side_effect=story_files.StoryValidationError("reparse root"),
+            ):
+                self.assertFalse(story_kyouka.is_kyouka_root(root))
+
+            with self.assertRaises(story_files.StoryValidationError):
+                story_kyouka._validate_bundle_relpath(root, "../outside.unity3d")
+            with self.assertRaises(story_files.StoryValidationError):
+                story_kyouka._validate_bundle_relpath(root, "a/../../outside.unity3d")
+
+    def test_kyouka_update_db_timeout_and_config_persistence(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "kyouka_asset_explorer.py").write_text("# entry\n", encoding="utf-8")
+            truth, calls = {"version": "456"}, []
+            with mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)):
+                result = story_kyouka.update_master_db(root, force=True, timeout=47)
+            self.assertTrue(result.updated)
+            args, kwargs = calls[-1]
+            self.assertIn("--update-master-db", args)
+            self.assertIn("--force", args)
+            self.assertEqual(kwargs["timeout"], 47)
+
+            config = root / "misora_config.json"
+            saved = story_workflow.save_workflow_config(config, {
+                "kyouka_root": str(root), "kyouka_python": sys.executable, "kyouka_timeout_seconds": 47,
+            })
+            loaded = story_workflow.load_misora_config(config)["story_workflow"]
+            self.assertEqual(saved["kyouka_timeout_seconds"], 47)
+            self.assertEqual(loaded["kyouka_root"], str(root))
+            self.assertEqual(loaded["kyouka_python"], sys.executable)
+            self.assertEqual(story_kyouka.validate_timeout(47), 47)
+            for invalid in (True, 9, 3601, 10.0):
+                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                    story_workflow.save_workflow_config(config, {"kyouka_timeout_seconds": invalid})
+
+            cli_root = root / "cli"
+            cli_root.mkdir()
+            cdn, tl, work, kyouka, _lib = self._workspace(cli_root)
+            cli_truth, cli_calls = {"version": "456"}, []
+            with mock.patch("core.story_kyouka.subprocess.run",
+                            side_effect=self._runner(cli_truth, cli_calls)):
+                self.assertEqual(story_workflow.main([
+                    "sync", "--type", "adv", "--ids", "1000001", "--update-master-db",
+                    "--kyouka-timeout", "47", "--cdn-root", str(cdn),
+                    "--translation-root", str(tl), "--work-dir", str(work),
+                    "--kyouka-root", str(kyouka), "--config", str(root / "cli-config.json"),
+                ]), 0)
+            self.assertIn("--update-master-db", cli_calls[0][0])
+            self.assertIn("--list-bundles", cli_calls[1][0])
+            self.assertEqual(cli_calls[0][1]["timeout"], 47)
+
+    def test_sync_check_only_grouped_download_inventory_precedence_and_baselines(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdn, tl, work, _kyouka, lib = self._workspace(root)
+            truth, calls = {"version": "100"}, []
+            outdated_path = cdn / Path(self._BUNDLES[0][3])
+            outdated_path.parent.mkdir(parents=True)
+            outdated_path.write_bytes(b"wrong bundle")
+            before = self._file_snapshot(cdn, work, tl)
+            with mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)):
+                status = StringIO()
+                with redirect_stdout(status):
+                    self.assertEqual(lib.sync_cdn(families=(ADV, LIPSYNC, MOVIE), check_only=True), 0)
+                self.assertIn("outdated_local=1", status.getvalue())
+                self.assertIn("missing_local=1", status.getvalue())
+                self.assertEqual(self._file_snapshot(cdn, work, tl), before)
+                self.assertEqual(lib.sync_cdn(families=(ADV, LIPSYNC, MOVIE)), 0)
+                first_sync_calls = [args for args, _kwargs in calls if "--bundle-list" in args]
+                self.assertEqual(len(first_sync_calls), 2)
+                self.assertEqual(
+                    {args[args.index("--manifest") + 1] for args in first_sync_calls},
+                    {"^storydata2_assetmanifest$", "^lipsyncothers2_assetmanifest$"},
+                )
+                for args in first_sync_calls:
+                    self.assertIn("--no-convert", args)
+                    self.assertEqual(args[args.index("--content-profile") + 1], "all")
+                    self.assertEqual(args[args.index("--mode") + 1], "skip")
+                    self.assertTrue(args[args.index("--bundle-list") + 1].endswith("targets.txt"))
+                    self.assertEqual(args[-1], "--json")
+                inventory_path = work / ".local" / "kyouka_inventory.json"
+                self.assertTrue(inventory_path.is_file())
+                inventory_entries = json.loads(inventory_path.read_text(encoding="utf-8"))["entries"]
+                self.assertEqual(inventory_entries["adv"]["1000001"]["bundle_path"], self._BUNDLES[0][3])
+                self.assertEqual(
+                    inventory_entries["lipsync"]["love_1812"]["content_md5"],
+                    hashlib.md5(f"100:{self._BUNDLES[2][2]}".encode()).hexdigest(),
+                )
+                self.assertFalse((cdn / "manifests").exists())
+                for family in (ADV, LIPSYNC, MOVIE):
+                    family_lib = story_workflow.Library(lib.paths, False, family)
+                    with mock.patch(
+                        "core.story_workflow.inspect_lipsync_bundle",
+                        return_value=SimpleNamespace(status="translatable", message=""),
+                    ):
+                        family_lib.scan()
+                    self.assertEqual(family_lib.manifest_version, "100")
+                    self.assertEqual(len(family_lib.available), 1)
+
+                truth["version"] = "101"
+                self.assertEqual(lib.sync_cdn(families=(ADV, LIPSYNC, MOVIE)), 0)
+                baseline_paths = [
+                    work / ".local" / "inventory.json",
+                    work / ".local" / "inventory-lipsync.json",
+                    work / ".local" / "inventory-movie.json",
+                ]
+                baselines = [path.read_bytes() for path in baseline_paths]
+                self.assertTrue(all(json.loads(data)["entries"] for data in baselines))
+                truth["version"] = "102"
+                self.assertEqual(lib.sync_cdn(families=(ADV, LIPSYNC, MOVIE)), 0)
+                self.assertEqual([path.read_bytes() for path in baseline_paths], baselines)
+                self.assertEqual(json.loads(inventory_path.read_text(encoding="utf-8"))["truth_version"], "102")
+
+                lower = cdn / "manifests" / "99"
+                lower.mkdir(parents=True)
+                data, _ = self._catalogue("99")
+                row = data["entries"][0]
+                (lower / "storydata2_assetmanifest").write_text(
+                    f"a/{row['name']},{row['content_md5']},0000000000000000,common,{row['size_bytes']},\n",
+                    encoding="utf-8",
+                )
+                lib.scan()
+                self.assertEqual(lib.manifest_version, "102")
+
+                higher = cdn / "manifests" / "103"
+                higher.mkdir(parents=True)
+                (higher / "storydata2_assetmanifest").write_text(
+                    "a/storydata_1000001.unity3d," + "0" * 32 + ",0000000000000000,common,20,\n",
+                    encoding="utf-8",
+                )
+                lib.scan()
+                self.assertEqual(lib.manifest_version, "103")
+                self.assertEqual(lib.manifest["1000001"], "0" * 32)
+                calls_list = [args for args, _kwargs in calls if "--list-bundles" in args]
+                self.assertEqual(len(calls_list), 4)
+
+    def test_local_bundle_missing_and_outdated_detection(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "bundle.unity3d"
+            payload = b"verified bundle"
+            item = SimpleNamespace(size_bytes=len(payload), content_md5=hashlib.md5(payload).hexdigest())
+            self.assertEqual(story_workflow._local_status(path, item), "missing_local")
+            path.write_bytes(b"x" * len(payload))
+            self.assertEqual(story_workflow._local_status(path, item), "outdated_local")
+            path.write_bytes(payload)
+            self.assertEqual(story_workflow._local_status(path, item), "up_to_date")
+
+    def test_new_auto_download_requires_selector_then_uses_manifest_free_inventory(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdn, tl, work, kyouka, _lib = self._workspace(root)
+            truth, calls = {"version": "123"}, []
+            base = [
+                "--cdn-root", str(cdn), "--translation-root", str(tl), "--work-dir", str(work),
+                "--config", str(root / "config.json"), "--kyouka-root", str(kyouka),
+                "--no-db", "--no-open",
+            ]
+            with mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)):
+                with self.assertRaisesRegex(ValueError, "Use --ids"):
+                    story_workflow.main(["new", "--auto-download", *base])
+                self.assertFalse(any("--list-bundles" in args for args, _ in calls))
+
+                docs = {
+                    "1000001": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "おはよう"])]),
+                }
+                opened = StoryWorkflowLifecycleAndRoutesTests()._fake_opened_ctx(docs)
+                with mock.patch("core.story_workflow.opened", side_effect=opened):
+                    self.assertEqual(story_workflow.main([
+                        "new", "--auto-download", "--ids", "1000001", "--via", "agent", *base,
+                    ]), 0)
+                run_ids = _run_ids(work)
+                self.assertEqual(len(run_ids), 1)
+                record = json.loads((work / ".local" / f"{next(iter(run_ids))}.json").read_text(encoding="utf-8"))
+                self.assertIn("1000001", record["bindings"])
+                self.assertTrue((work / "jobs" / next(iter(run_ids)) / "1000001.packet").is_file())
+                self.assertFalse((cdn / "manifests").exists())
+                self.assertTrue(any("--bundle-list" in args for args, _ in calls))
+
+
+class StoryReceiptDurabilityTests(unittest.TestCase):
+    def _journal(self, root: Path, family, sid: str, receipt: dict):
+        output = root / "output"
+        output.mkdir(exist_ok=True)
+        journal = root / "state" / "run" / f"{sid}.json"
+        journal.parent.mkdir(parents=True, exist_ok=True)
+        story_worker.save(journal, receipt)
+        return output, journal
+
+    @staticmethod
+    def _receipt(sid: str, family, payload: bytes, *, state="pending", run="20261227-0123456789",
+                 source_sha=None):
+        return {
+            "sha": _sha256(payload), "file": family.filename(sid), "state": state,
+            "sid": sid, "source_sha": source_sha or _sha256(b"source"), "run": run,
+        }
+
+    def test_pending_crash_reconciliation_on_apply_and_direct_undo_all_families(self):
+        for family, sid in ((ADV, "1000001"), (MOVIE, "movie_900672401"),
+                            (LIPSYNC, "love_1812")):
+            with self.subTest(family=family.name), tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                run = "20261227-0123456789"
+                payload = ("installed " + sid).encode()
+                output, journal = self._journal(root, family, sid, self._receipt(sid, family, payload, run=run))
+                status, dest, reason = story_apply.inspect_receipt(
+                    sid, output, journal, expected_run=run, expected_source_sha=_sha256(b"source"),
+                )
+                self.assertEqual((status, reason), ("recoverable_clear", "interrupted before publish"))
+                self.assertEqual(story_apply.reconcile_pending_receipt(
+                    sid, output, journal, expected_run=run, expected_source_sha=_sha256(b"source"),
+                )[0], "cleared_unpublished")
+                self.assertEqual(story_worker.read(journal)["state"], "undone")
+                story_worker.save(journal, self._receipt(sid, family, payload, run=run))
+                story_apply.undo(sid, output, journal, expected_run=run,
+                                 expected_source_sha=_sha256(b"source"))
+                self.assertFalse(dest.exists())
+                self.assertEqual(story_worker.read(journal)["state"], "undone")
+
+                story_worker.save(journal, self._receipt(sid, family, payload, run=run))
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(payload)
+                state, promoted = story_apply.reconcile_pending_receipt(
+                    sid, output, journal, expected_run=run, expected_source_sha=_sha256(b"source"),
+                )
+                self.assertEqual((state, promoted), ("promoted", dest))
+                self.assertEqual(story_worker.read(journal)["state"], "installed")
+                story_worker.save(journal, self._receipt(sid, family, payload, run=run))
+                story_apply.undo(sid, output, journal, expected_run=run,
+                                 expected_source_sha=_sha256(b"source"))
+                self.assertFalse(dest.exists())
+                self.assertEqual(story_worker.read(journal)["state"], "undone")
+
+    def test_interrupted_undo_and_cleared_blocked_receipts_recover_safely(self):
+        sid, run, payload = "1000001", "20261227-0123456789", b"receipt bytes"
+        source_sha = _sha256(b"source")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            output, journal = self._journal(
+                root, ADV, sid, self._receipt(sid, ADV, payload, state="undo_pending", run=run),
+            )
+            dest = output / ADV.filename(sid)
+            dest.write_bytes(payload)
+            state, _path, reason = story_apply.inspect_receipt(
+                sid, output, journal, expected_run=run, expected_source_sha=source_sha,
+            )
+            self.assertEqual((state, reason), ("recoverable_undo", "interrupted undo before unlink"))
+            self.assertEqual(story_apply.reconcile_pending_receipt(
+                sid, output, journal, expected_run=run, expected_source_sha=source_sha, for_undo=True,
+            )[0], "cleared_unpublished")
+            self.assertFalse(dest.exists())
+            self.assertEqual(story_worker.read(journal)["state"], "undone")
+
+            story_worker.save(journal, self._receipt(sid, ADV, payload, state="blocked", run=run))
+            dest.write_bytes(b"independent collision")
+            self.assertEqual(story_apply.inspect_receipt(sid, output, journal)[0], "conflict_blocked")
+            dest.unlink()
+            self.assertEqual(story_apply.reconcile_pending_receipt(sid, output, journal)[0],
+                             "cleared_unpublished")
+            self.assertFalse(dest.exists())
+            self.assertEqual(story_worker.read(journal)["state"], "undone")
+
+    def test_receipt_provenance_hash_leaf_reparse_and_legacy_compatibility(self):
+        sid, run, payload = "1000001", "20261227-0123456789", b"receipt bytes"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            receipt = self._receipt(sid, ADV, payload, state="installed", run=run)
+            output, journal = self._journal(root, ADV, sid, receipt)
+            dest = output / ADV.filename(sid)
+            dest.write_bytes(payload)
+            self.assertEqual(story_apply.inspect_receipt(
+                sid, output, journal, expected_run=run, expected_source_sha=_sha256(b"source"),
+            )[0], "installed")
+            for expected_run, expected_source, changed in (
+                ("20261227-9999999999", _sha256(b"source"), receipt),
+                (run, _sha256(b"other"), receipt),
+                (run, _sha256(b"source"), receipt | {"file": "wrong.unity3d"}),
+                (run, _sha256(b"source"), receipt | {"sha": "0" * 64}),
+            ):
+                story_worker.save(journal, changed)
+                state, _path, _reason = story_apply.inspect_receipt(
+                    sid, output, journal, expected_run=expected_run,
+                    expected_source_sha=expected_source,
+                )
+                self.assertEqual(state, "conflict_blocked")
+
+            story_worker.save(journal, {"sha": _sha256(payload), "file": ADV.filename(sid), "state": "installed"})
+            self.assertEqual(story_apply.inspect_receipt(sid, output, journal)[0], "installed")
+
+            story_worker.save(journal, self._receipt(sid, ADV, payload, state="pending", run=run))
+            original = story_apply.assert_no_reparse_in_path
+
+            def reject_destination(path, **kwargs):
+                if Path(path) == dest:
+                    raise story_files.StoryValidationError("reparse destination")
+                return original(path, **kwargs)
+
+            with mock.patch("core.story_apply.assert_no_reparse_in_path", side_effect=reject_destination):
+                self.assertEqual(story_apply.inspect_receipt(sid, output, journal)[0], "conflict_blocked")
+
+    def test_publish_collision_blocks_equal_byte_adoption(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source, output, journal = root / "source.unity3d", root / "output", root / "state" / "run.json"
+            source.write_bytes(b"source")
+            output.mkdir()
+            dest = output / ADV.filename("1000001")
+            dest.write_bytes(b"same staged bytes")
+            journal.parent.mkdir()
+
+            def fake_rebuild(_source, scratch, _binding, _addresses, _restored, _wrap, *, sid=None):
+                scratch.write_bytes(b"same staged bytes")
+
+            with mock.patch("core.story_apply.rebuild", side_effect=fake_rebuild), \
+                    self.assertRaises(story_files.StoryValidationError):
+                story_apply.install(
+                    "1000001", source, output, {"sha": _sha256(b"source")}, [], {}, lambda text: text,
+                    journal, lambda: False, run_id="20261227-0123456789",
+                )
+            receipt = story_worker.read(journal)
+            self.assertEqual(receipt["state"], "blocked")
+            self.assertEqual(dest.read_bytes(), b"same staged bytes")
+            self.assertEqual(story_apply.inspect_receipt(
+                "1000001", output, journal, expected_run="20261227-0123456789",
+            )[0], "conflict_blocked")
+
+    def test_fsync_happens_before_publish_and_after_directory_entry_changes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target = root / "receipt.json"
+            events = []
+            real_replace = os.replace
+            with (
+                mock.patch("core.story_worker.os.fsync", side_effect=lambda _fd: events.append("file_fsync")),
+                mock.patch("core.story_worker.os.replace",
+                           side_effect=lambda src, dst: (events.append("replace"), real_replace(src, dst))),
+                mock.patch("core.story_worker.fsync_directory_best_effort",
+                           side_effect=lambda _path: events.append("directory_fsync")),
+            ):
+                story_worker.save(target, {"state": "pending"})
+            self.assertLess(events.index("file_fsync"), events.index("replace"))
+            self.assertLess(events.index("replace"), events.index("directory_fsync"))
+
+            staged, published = root / "staged", root / "published"
+            staged.write_bytes(b"publish")
+            events.clear()
+            if os.name == "nt":
+                real_publish = os.rename
+                publisher = "rename"
+                patch_target = "core.story_files.os.rename"
+            else:
+                real_publish = os.link
+                publisher = "link"
+                patch_target = "core.story_files.os.link"
+            with (
+                mock.patch(patch_target, side_effect=lambda *args: (events.append(publisher), real_publish(*args))),
+                mock.patch("core.story_files.fsync_directory_best_effort",
+                           side_effect=lambda _path: events.append("directory_fsync")),
+            ):
+                story_files.publish_file_atomic(staged, published, overwrite=False)
+            self.assertEqual(events, [publisher, "directory_fsync"])
+
+

@@ -1,0 +1,450 @@
+    def _quarantine(self, run, sid, glossary, answer, reason, *, hints=None, fallback=None):
+        fields, packet, assignment = self.replay(run, sid, glossary)
+        binding = self.current(run)["bindings"][sid]
+        case = self.isolations.get(sid)
+        # A truncated retry must not erase earlier progress. Re-audit every
+        # reused value against this run, including cross-window collapse.
+        prior = {}
+        if case and case["source_sha"] == binding["sha"]:
+            prior.update(case["preserved_lines"])
+        if fallback:
+            prior.update(fallback)
+        saved, defects = worker.audit_partial(packet, answer, assignment, sources(fields), fallback=prior)
+        if hints:
+            for key in hints:
+                saved.pop(key, None)
+            defects.update(hints)
+        self.isolations[sid] = record_isolation(
+            self.state, self.family, sid, run=run, source_sha=binding["sha"],
+            preserved_lines=saved, isolated_slots=defects, episode_error=reason)
+        print(sid, "isolated", reason, "| preserved", len(saved))
+        path = self._reply(run, sid)
+        return {"isolated": True, "reason": reason, "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+
+    def apply(self, run, *, rejected=None):
+        if rejected is None and self.current(run).get("batches"):
+            return self.collect(run)
+        return self._apply_prepared(run, self.prepare(run), rejected or {})
+
+    def _apply_prepared(self, run, glossary, rejected, *, blocked=None):
+        record = self.runs[run]
+        wrap = story_apply.wrapper(self.wrap and self.family is ADV)
+        retrying = {sid for other in self.runs.values() if other.get("active")
+                    for sid, origin in other.get("retry_of", {}).items() if origin == run}
+        counts = Counter()
+        errors = {}
+        flags_by_id = record.setdefault("flags", {})
+        for sid, binding in record["bindings"].items():
+            previous = record.get("errors", {}).get(sid, {})
+            if previous.get("isolated") and self.isolations.get(sid, {}).get("run") != run:
+                # A newer retry owns this case, or has already resolved it.
+                errors[sid] = previous
+                counts["superseded"] += 1
+                continue
+            if previous.get("isolated") and sid in retrying:
+                # A late return must not consume an active retry's reservation or seed.
+                errors[sid] = previous
+                counts["isolated"] += 1
+                continue
+            try:
+                if sid in self.empty or (sid in self.installed and self.installed[sid].duplicates):
+                    raise ValueError("installed elsewhere, refusing collision")
+                state, _ = story_apply.reconcile_pending_receipt(
+                    sid, self.output, self.receipt(run, sid),
+                    expected_run=run, expected_source_sha=binding.get("sha"),
+                )
+                if state in ("already_installed", "promoted"):
+                    self._resolve_case(sid, run)
+                    counts["already installed"] += 1
+                    continue
+                if state == "conflict_blocked" or sid in self.installed:
+                    raise ValueError("ownership uncertain, missing or edited, refusing collision")
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, exc)
+                errors[sid] = {"reason": str(exc), "collision": True}
+                counts["failed"] += 1
+                continue
+            if "hold" in binding:
+                print(sid, "extraction hold", binding["hold"])
+                counts["held"] += 1
+                continue
+            path = self._reply(run, sid)
+            if blocked and sid in blocked and not path.exists():
+                errors[sid] = {"reason": blocked[sid], "mtime": 0}
+                counts["held"] += 1
+                continue
+            try:
+                saved = {}
+                agent_hash = _transport(record, binding).get("agent_hash")
+                checkpoint = checked(path.with_name(".ckpt_" + path.name))
+                # A verified final from another lane wins over any partial worker state.
+                if agent_hash and checkpoint.exists():
+                    packet = worker.read(checked(self.jobs / run / f"{sid}.packet"))
+                    try:
+                        saved, held, isolated, finished = worker.checkpoint_details(
+                            checkpoint, agent_hash, binding["lines"], lines=packet["lines"])
+                    except (ValueError, OSError):
+                        if not path.exists():
+                            raise
+                        held, isolated, finished = {}, {}, False
+                    incoming_holds = sid in rejected and "hold" in rejected[sid][0] and rejected[sid][2]
+                    if finished and isolated and not incoming_holds and not path.exists():
+                        hints = {k: v["reason"] for k, v in isolated.items()} | held
+                        reason = f"{len(isolated)} isolated, {len(held)} held"
+                        errors[sid] = self._quarantine(
+                            run, sid, glossary, {"version": 4, "lines": saved}, reason, hints=hints)
+                        counts["isolated"] += 1
+                        continue
+                    if finished and held and not incoming_holds and not path.exists():
+                        print(sid, "held slots", ", ".join(held))
+                        counts["held"] += 1
+                        continue
+                if sid in rejected and not path.exists():
+                    answer, reason, hints = rejected[sid]
+                    errors[sid] = self._quarantine(run, sid, glossary, answer, reason, hints=hints, fallback=saved)
+                    counts["isolated"] += 1
+                    continue
+                if not path.exists():
+                    case = self.isolations.get(sid)
+                    if case and case["run"] == run:
+                        errors[sid] = {"isolated": True, "reason": case["episode_error"], "mtime": 0}
+                        counts["isolated"] += 1
+                    else:
+                        counts["queued"] += 1
+                    continue
+                answer = {}
+                try:
+                    answer = worker.read(path)
+                    fields, restored, report = self.review(run, sid, glossary, answer)
+                except ValueError as exc:
+                    reason = blocked[sid] if blocked and sid in blocked else str(exc)
+                    errors[sid] = self._quarantine(run, sid, glossary, answer, reason, fallback=saved)
+                    counts["isolated"] += 1
+                    continue
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, "failed", exc)
+                errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                counts["failed"] += 1
+                continue
+            try:
+                if self.manifest.get(sid) != record["manifest"][sid]:
+                    raise ValueError("CDN manifest changed")
+                # Assignment.finish already includes line gaps in its flags.
+                flags_by_id[sid] = (sum(map(len, report["flags"].values()))
+                                    + sum(key[0] != "line" for key, _reason in report["gaps"]))
+                review_path = checked(self.jobs / run / f"{sid}.review.json")
+
+                def report_movie(cues, *, sid=sid, review_path=review_path, report=report):
+                    worker.save(review_path, report | {"cues": cues})
+                    flags = Counter(flag for cue in cues for flag in cue["flags"])
+                    flags_by_id[sid] += sum(flags.values())
+                    print(sid, "subtitle review", sum(flags.values()), "flags", review_path)
+
+                if self.family is not MOVIE:
+                    worker.save(review_path, report)
+
+                def occupied(sid=sid):
+                    installed, empty = _scan_redirected_resources(self.resources, family=self.family)
+                    return sid in installed or sid in empty
+
+                story_apply.install(sid, self.source(sid), self.output, binding, fields,
+                                    restored, wrap, self.receipt(run, sid), occupied,
+                                    run_id=run,
+                                    **({"report_movie": report_movie} if self.family is MOVIE else {}))
+                self._resolve_case(sid, run)
+                counts["installed"] += 1
+            except Exception as exc:  # noqa: BLE001 - Isolate third-party bundle failures per episode.
+                counts["failed"] += 1
+                errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                print(sid, exc)
+        record["errors"] = errors
+        if counts["installed"] + counts["already installed"] + counts["superseded"] == len(record["bindings"]):
+            record.update(active=False, phase="completed")
+        else:
+            record.update(active=True, phase="sent")
+        self.persist(record)
+        self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
+        self.handoff(run, present=False)
+        summary = [f"{k} {counts[k]}" for k in
+                   ("installed", "already installed", "queued", "held", "isolated", "failed")]
+        if counts["superseded"]:
+            summary.append(f"superseded {counts['superseded']}")
+        summary.append(f"review flags {sum(flags_by_id.values())}")
+        if self.family is ADV:
+            summary.append("Wrap: ON" if self.wrap else "Wrap: OFF")
+        print(run, " | ".join(summary))
+        if counts["isolated"]:
+            print(f"Run 'story.bat retry-isolated --type {self.family.name}' or choose Option 6 to retry.")
+        return 1 if counts["failed"] else 2 if counts["held"] or counts["isolated"] or counts["queued"] else 0
+
+    def web(self, *, write=True):
+        if not self.paths.web_repo_dir:
+            raise ValueError("set story_workflow.web_repo_dir to a dedicated GitHub checkout")
+        repo, slug = _validate_web_repo(self.paths.web_repo_dir, self.paths.web_repo,
+                                       self.protected + ((self.root, "work_dir"), (_REPO_ROOT, "Misora")),
+                                       require_clean_main=write)
+        for args in (((), ("--push",)) if write else ((),)):
+            actual = _infer_web_repo(_git(repo, "remote", "get-url", *args, "origin").strip())
+            if not actual or slug.casefold() != actual.casefold():
+                raise ValueError("web repository mismatch")
+        if not write:
+            return repo, slug
+        _sync_web_repo(repo)
+        if _git(repo, "rev-parse", "HEAD") != _git(repo, "rev-parse", "origin/main"):
+            raise ValueError("unexpected local commits")
+        return repo, slug
+
+    def retry_isolated(self, ids=None, *, via="agent", no_db=False, batch_size=None, batch_tokens=None,
+                       web_publish=False, no_web_publish=False):
+        """Reserve a fresh run under the same lock as scan and dispatch."""
+        return _dispatch.retry_isolated(self, ids, via=via, no_db=no_db, batch_size=batch_size,
+                                        batch_tokens=batch_tokens, web_publish=web_publish,
+                                        no_web_publish=no_web_publish)
+
+    def _retry_seed(self, run, sid, glossary):
+        return _dispatch._retry_seed(self, run, sid, glossary)
+
+    def send(self, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
+             web_publish=False, no_web_publish=False):
+        return _dispatch.send(self, run, via, no_db=no_db, batch_size=batch_size,
+                              batch_tokens=batch_tokens, web_publish=web_publish,
+                              no_web_publish=no_web_publish)
+
+    def _publish_packets(self, record, packets):
+        """Publish only verified private packets. No worker folders or checkpoints are copied."""
+        return _web._publish_packets(self, record, packets)
+
+    def publish_web(self, run):
+        return _web.publish_web(self, run)
+
+    def _web_results(self, run, names, *, blocked=None):
+        return _web._web_results(self, run, names, blocked=blocked)
+
+    def _import_reply(self, run, sid, glossary, data, checkpoint, rejected):
+        return _dispatch._import_reply(self, run, sid, glossary, data, checkpoint, rejected)
+
+    def collect(self, run, archive=None):
+        return _dispatch.collect(self, run, archive)
+
+    def remove(self, run, action, yes):
+        record = self.runs[run]
+        if action != "undo":
+            self.current(run)
+        ids = record["bindings"]
+        if any(not re.fullmatch(self.family.pattern, sid) for sid in ids):
+            raise ValueError("invalid receipt address")
+        print(action, run, len(ids), "episodes", ", ".join(ids))
+        if not yes and input("Confirm [y/N] ").lower() != "y":
+            return 0
+        if action == "cancel":
+            record["active"] = False
+            self.persist(record)
+            return 0
+        failed = 0
+        for sid in ids:
+            try:
+                if action == "undo":
+                    binding = ids.get(sid) if isinstance(ids, dict) else None
+                    story_apply.undo(sid, self.output, self.receipt(run, sid), expected_run=run,
+                                     expected_source_sha=binding.get("sha") if isinstance(binding, dict) else None)
+                elif action == "clear" and ids[sid] and "file" in ids[sid]:
+                    reply = self.result(run, sid)
+                    self._returned(run, sid).unlink(missing_ok=True)
+                    reply.unlink(missing_ok=True)
+                    checked(reply.with_name(".ckpt_" + reply.name)).unlink(missing_ok=True)
+            except (ValueError, OSError, StoryError) as exc:
+                print(sid, exc)
+                failed += 1
+        if action == "clear":
+            _prune_backups(self.jobs / run, keep=0)
+        return int(bool(failed))
+
+
+def sum_counts(groups):
+    counts = Counter()
+    for (_, status), ids in groups.items():
+        counts[status] += len(ids)
+    return counts
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Misora Story CLI v4")
+    parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
+                                                       "collect", "cancel", "clear", "config", "sync",
+                                                       "retry-isolated", "publish-web",
+                                                       "check-integrity", "inspect-translations"])
+    parser.add_argument("--sync-cdn", action="store_true", help="fetch missing pristine originals only")
+    parser.add_argument("--fix-names", action="store_true", help="rename verified bare installed bundles")
+    parser.add_argument("--deep", action="store_true", help="bypass both inspection caches")
+    parser.add_argument("--clear-cache", action="store_true", help="reset the inspection ledger before scanning")
+    parser.add_argument("--interactive", action="store_true", help="offer installed bundle recovery actions")
+    parser.add_argument("--type", choices=(*FAMILIES, "all"), help="default all for sync, adv or run type otherwise")
+    parser.add_argument("--check-only", action="store_true", help="compare CDN to Kyouka without writing")
+    parser.add_argument("--version", help="pin Kyouka TruthVersion for sync")
+    parser.add_argument("--update-master-db", action="store_true", help="update Kyouka master DB during sync")
+    parser.add_argument("--auto-download", action="store_true", help="fetch missing sources for new")
+    parser.add_argument("--kyouka-timeout", type=int, help="Kyouka timeout in seconds (10..3600)")
+    parser.add_argument("--ids", help="comma-separated IDs, e.g. 1001001, love_1812 or movie_900672401")
+    parser.add_argument("--arc", help="status by ID prefix, LipSync category or all")
+    parser.add_argument("--via", choices=["agent", "hybrid", "zip", "web"])
+    parser.add_argument("--batch-size", type=int, help="override token budgets with 1..500 episodes per batch")
+    parser.add_argument("--batch-tokens", type=int, help="run token budget (4000..500000)")
+    parser.add_argument("--web-publish", action="store_true", help="require Hybrid Web publication")
+    parser.add_argument("--no-web-publish", action="store_true", help="skip automatic Hybrid Web publication")
+    for key in _TOKEN_BUDGET_KEYS:
+        parser.add_argument("--" + key.replace("_", "-"), type=int, help="default token budget (4000..500000)")
+    parser.add_argument("--run")
+    parser.add_argument("--no-db", action="store_true", help="skip unit attribution on first dispatch")
+    parser.add_argument("--no-open", action="store_true", help="skip browser and clipboard")
+    parser.add_argument("--zip", type=Path)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--word-wrap", choices=["on", "off"])
+    for name in _WORKFLOW_PATH_KEYS:
+        parser.add_argument("--" + name.replace("_", "-"))
+    args = parser.parse_args(argv)
+    if args.via is not None and args.action not in ("new", "resume", "retry-isolated"):
+        raise ValueError("--via requires new, resume or retry-isolated")
+    if args.zip is not None and args.action not in ("collect", "apply"):
+        raise ValueError("--zip requires collect or apply")
+    if args.run is not None and args.action == "new":
+        raise ValueError("--run cannot be used with new")
+    dispatch = {"batch_size": args.batch_size, "batch_tokens": args.batch_tokens,
+                "web_publish": args.web_publish, "no_web_publish": args.no_web_publish}
+    if args.batch_size is not None or args.batch_tokens is not None or args.web_publish or args.no_web_publish:
+        if args.action not in ("new", "resume", "retry-isolated"):
+            raise ValueError("batch and Web publish options require new, resume or retry-isolated")
+        _dispatch_options(args.via or "agent", **dispatch)
+    if args.action == "publish-web" and not args.run:
+        raise ValueError("publish-web requires --run")
+    audit = args.action in ("check-integrity", "inspect-translations")
+    if (args.sync_cdn or args.interactive) and not audit:
+        raise ValueError("--sync-cdn and --interactive require an installed bundle scan")
+    if args.fix_names and args.action != "check-integrity":
+        raise ValueError("--fix-names requires check-integrity")
+    if (args.deep or args.clear_cache) and args.action != "inspect-translations":
+        raise ValueError("--deep and --clear-cache require inspect-translations")
+    if audit and (args.run or args.arc is not None):
+        raise ValueError("Use --ids to select installed episodes")
+    if args.action != "sync" and (args.check_only or args.update_master_db or args.version is not None):
+        raise ValueError("--check-only, --version and --update-master-db require sync")
+    if args.type == "all" and not audit and args.action != "sync":
+        raise ValueError("--type all requires sync or an installed bundle scan")
+    if args.auto_download and args.action != "new":
+        raise ValueError("--auto-download requires new")
+    if args.action == "sync" and (args.run or args.arc is not None):
+        raise ValueError("Use --ids to select bundles for sync")
+    if args.action == "retry-isolated" and (args.run or args.arc is not None):
+        raise ValueError("Use --ids to select isolated episodes")
+    cfg = _resolve_config_path(args.config)
+    overrides = {k: getattr(args, k) for k in _WORKFLOW_PATH_KEYS if getattr(args, k)}
+    overrides.update({key: getattr(args, key) for key in _TOKEN_BUDGET_KEYS if getattr(args, key) is not None})
+    if args.kyouka_timeout is not None:
+        overrides["kyouka_timeout_seconds"] = args.kyouka_timeout
+    if args.output_subdir and args.output_subdir != DEFAULT_OUTPUT_SUBDIR:
+        raise ValueError("CLI v4 only installs in Auto/Misora")
+    if args.action == "config":
+        if args.word_wrap:
+            overrides["word_wrap"] = args.word_wrap == "on"
+        if args.no_db:
+            overrides.update(master_db=None, no_db=True)
+        elif args.master_db:
+            overrides["no_db"] = False
+        print(save_workflow_config(cfg, overrides))
+        return 0
+    family = ADV if args.type in (None, "all") else FAMILIES[args.type]
+    if not args.action:
+        return _launcher(args, cfg, overrides, family)
+    paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
+    if audit:
+        return _interactive.installed_tools(args, cfg, paths, wrap, no_db, args.action)
+    run = args.run
+    if run and args.action != "new" and paths.translation_root:
+        previous = read_record(paths.work_dir, run, paths.translation_root / _RESOURCES)
+        saved_family = previous.get("family", "adv")
+        if args.action not in ("undo", "status") and previous.get("version") != 4:
+            raise ValueError(LEGACY)
+        if saved_family not in FAMILIES or (args.type and args.type != saved_family):
+            raise ValueError("run family mismatch")
+        family = FAMILIES[saved_family]
+        paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
+    if not paths.cdn_root:
+        raise ValueError("configure cdn_root")
+    if not paths.translation_root or not _is_translation_root(paths.translation_root):
+        raise ValueError("configure translation_root")
+    lib = Library(paths, wrap, family, launch=not args.no_open)
+    if args.action == "sync":
+        families = FAMILIES.values() if args.type in (None, "all") else (family,)
+        options = {"families": families, "ids": args.ids, "version": args.version,
+                   "update_master_db": args.update_master_db}
+        if args.check_only:
+            return lib.sync_cdn(check_only=True, **options)
+        ensure_safe_directory(lib.state)
+        with lock(lib.state):
+            return lib.sync_cdn(**options)
+    ready = _is_cdn_root(paths.cdn_root, family, work_dir=paths.work_dir)
+    if not ready and not args.auto_download and args.action != "undo":
+        raise ValueError("configure cdn_root or run sync first")
+    if args.action == "status":
+        lib.scan()
+        lib.show("" if args.arc == "all" else args.arc)
+        if lib.isolations:
+            print("Open isolations", len(lib.isolations))
+        return 0
+    ensure_safe_directory(lib.state)
+    with lock(lib.state):
+        if args.action == "undo" and run:
+            lib.runs = {run: lib.read_run(run)}
+            return lib.remove(run, "undo", args.yes)
+        selector = args.ids if args.ids is not None else args.arc
+        if args.auto_download and not ready:
+            if not selector:
+                raise ValueError("Use --ids for the first download or run sync first")
+            if lib.sync_cdn(ids=selector):
+                return 1
+        lib.scan(inspect_ids=())
+        if args.action == "retry-isolated":
+            return lib.retry_isolated(args.ids, via=args.via or "agent", no_db=no_db, **dispatch)
+        if args.action == "new":
+            ids = select_targets(selector, lib.manifest, family, lib.new) if selector is not None else None
+            if args.auto_download and ready:
+                missing = (set(ids if ids is not None else lib.new) - lib.available
+                           - lib.installed.keys() - lib.empty.keys() - lib.busy.keys())
+                if missing:
+                    if lib.sync_cdn(ids=sorted(missing)):
+                        return 1
+                    lib.scan(inspect_ids=())
+            lib.inspect(ids if ids is not None else lib.new)
+            run = lib.create(ids, no_db=no_db)
+            if not run:
+                return 0
+        elif run not in lib.runs:
+            raise ValueError("select an existing --run")
+        if args.action in ("new", "resume"):
+            record = lib.current(run)
+            if (args.action == "resume" and not args.via and record["active"]
+                    and (record.get("agent_hash") or record.get("batches"))):
+                lib.prepare(run)
+                lib.handoff(run)
+                return 0
+            return lib.send(run, args.via or "agent", no_db=no_db, **dispatch)
+        if args.action == "publish-web":
+            return lib.publish_web(run)
+        if args.action == "collect":
+            if not args.zip and lib.current(run).get("via") == "agent":
+                return lib.apply(run)
+            return lib.collect(run, args.zip)
+        if args.action == "apply":
+            if args.zip and lib.current(run).get("batches"):
+                return lib.collect(run, args.zip)
+            return lib.apply(run)
+        return lib.remove(run, args.action, args.yes)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (EOFError, KeyboardInterrupt):
+        sys.exit(1)
+    except _ERRORS as error:
+        sys.exit(f"Story: {error}")

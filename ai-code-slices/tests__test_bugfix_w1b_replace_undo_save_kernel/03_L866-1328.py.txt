@@ -1,0 +1,463 @@
+    def test_15_aud10_apply_delta_box_structural_and_records_atomicity(self):
+        """AUD-10: Failed BoxStructuralDelta and DocumentRecordsDelta leave zero partial AST mutation."""
+        from core.story_ast import BoxSnapshot
+        from core.undo_journal import BoxStructuralDelta, DocumentRecordsDelta
+
+        with tempfile.TemporaryDirectory(prefix="misora_aud10_") as td:
+            root = Path(td)
+            fp = root / "atomic.v2.txt"
+            doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Peco", "Orig"])])
+            app = self._make_app(root)
+            app.current_file_path = fp
+            app.current_doc = doc
+            app._ensure_delta_target_active = Mock(return_value=True)
+            app._exit_raw_edit_mode = Mock()
+            app._clear_widget_owners = Mock()
+            app._resync_box_indices_from_uids = Mock()
+
+            # 1. BoxStructuralDelta multi-insert fails on 2nd snapshot -> 1st insert rolled back
+            snap1 = BoxSnapshot(speaker="Kokkoro", voice_cue="", kind="print", seg_texts=["S1"])
+            snap2 = BoxSnapshot(speaker="Kyaru", voice_cue="", kind="print", seg_texts=["S2"])
+            delta = BoxStructuralDelta("insert", 1, [snap1, snap2], file_path=str(fp))
+            orig_insert = doc.insert_box
+            count = {"n": 0}
+
+            def fail_second_insert(*args, **kwargs):
+                count["n"] += 1
+                if count["n"] == 2:
+                    raise RuntimeError("insert 2 failed")
+                return orig_insert(*args, **kwargs)
+
+            doc.insert_box = fail_second_insert
+            with self.assertRaises(RuntimeError):
+                app._apply_delta(delta, reverse=False, refresh_ui=False)
+            doc.insert_box = orig_insert
+            self.assertEqual([b.clean_text for b in doc.boxes], ["Orig"])
+
+            # 2. DocumentRecordsDelta fails in _rebuild_boxes -> old records restored
+            rec_delta = DocumentRecordsDelta(
+                file_path=str(fp),
+                old_records=[Record(cmd_id=6, cmd_name="print", args=["Peco", "Orig"])],
+                new_records=[Record(cmd_id=6, cmd_name="print", args=["Kyaru", "Mutated"])],
+            )
+            orig_rebuild = doc._rebuild_boxes
+            rb_calls = {"n": 0}
+
+            def fail_first_rebuild():
+                rb_calls["n"] += 1
+                if rb_calls["n"] == 1:
+                    raise RuntimeError("rebuild boom")
+                return orig_rebuild()
+
+            doc._rebuild_boxes = fail_first_rebuild
+            with self.assertRaises(RuntimeError):
+                app._apply_delta(rec_delta, reverse=False, refresh_ui=False)
+            doc._rebuild_boxes = orig_rebuild
+            self.assertEqual([b.clean_text for b in doc.boxes], ["Orig"])
+
+    def test_16_aud19bc_bundle_io_rollback_and_textasset_disambiguation(self):
+        """AUD-19b/c: save_bundle_story rolls back in-memory script on failure; load_bundle_story_with_fingerprint disambiguates TextAssets."""
+        from types import SimpleNamespace
+        from core import bundle_io
+
+        with tempfile.TemporaryDirectory(prefix="misora_aud19_") as td:
+            root = Path(td)
+            bp = root / "sample.unity3d"
+            bp.write_bytes(b"BUNDLE")
+
+            # AUD-19c: unreadable TextAsset raises BundleIOError (NOT NoTextAssetBundleError)
+            bad_ta = SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=1, read=Mock(side_effect=RuntimeError("corrupt")))
+            fake_env_bad = SimpleNamespace(objects=[bad_ta])
+            with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=lambda _b: fake_env_bad)):
+                with self.assertRaises(bundle_io.BundleIOError) as ctx:
+                    bundle_io.load_bundle_story_with_fingerprint(bp)
+                self.assertNotIsInstance(ctx.exception, bundle_io.NoTextAssetBundleError)
+
+            # AUD-19c: two ambiguous storydata* TextAssets fail closed
+            ta1 = SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=1, read=lambda: SimpleNamespace(m_Name="storydata_1", m_Script=b""))
+            ta2 = SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=2, read=lambda: SimpleNamespace(m_Name="storydata_2", m_Script=b""))
+            fake_env_ambig = SimpleNamespace(objects=[ta1, ta2])
+            with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=lambda _b: fake_env_ambig)):
+                with self.assertRaisesRegex(bundle_io.BundleIOError, "ambiguous"):
+                    bundle_io.load_bundle_story_with_fingerprint(bp)
+
+            # AUD-19b: save_bundle_story restores d.m_Script and calls d.save() on verification failure
+            saved_vals = []
+
+            class _FakeData:
+                m_Name = "storydata_1"
+                m_Script = b"ORIGINAL_BYTES"
+
+                def save(self):
+                    saved_vals.append(self.m_Script)
+
+            fake_data = _FakeData()
+            fake_obj = SimpleNamespace(path_id=1, read=lambda: fake_data)
+            fake_env = SimpleNamespace(
+                objects=[fake_obj],
+                file=SimpleNamespace(save=lambda packer="original": b"REPACKED"),
+            )
+            doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["Peco", "Hi"])])
+            with patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=Mock(side_effect=RuntimeError("reopen fail")))):
+                with self.assertRaises(bundle_io.BundleIOError):
+                    bundle_io.save_bundle_story(fake_env, fake_obj, doc, bp)
+            self.assertEqual(fake_data.m_Script, b"ORIGINAL_BYTES")
+            self.assertEqual(saved_vals[-1], b"ORIGINAL_BYTES")
+
+    def test_17_aud03_selection_uid_remap_and_subtitle_structural_guards(self):
+        with tempfile.TemporaryDirectory(prefix="misora_aud03_") as td:
+            app = self._make_app(Path(td))
+            app.current_file_path = Path(td) / "selection.v2.txt"
+            app.current_doc = StoryDocument([
+                Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Zero"]),
+                Record(cmd_id=10, cmd_name="touch", args=[]),
+                Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "One"]),
+                Record(cmd_id=10, cmd_name="touch", args=[]),
+                Record(cmd_id=6, cmd_name="print", args=["Kyaru", "Two"]),
+            ])
+            app._selected_boxes = {1, 2}
+            app._as_selection_anchor = 1
+            app._as_shift_range = {1, 2}
+            app._as_shift_cursor = 2
+            app.var_select_box_mode = _Value(True)
+            app.open_documents = {app.current_file_path: {"selected_boxes": {1, 2}}}
+            selected_uids, box0 = app._snapshot_selected_box_uids()
+            app.current_doc.insert_box(
+                0,
+                BoxSnapshot(speaker="Inserted", voice_cue="", kind="print", seg_texts=["new"]),
+            )
+            app._restore_selected_box_uids(selected_uids, box0)
+            self.assertEqual(app._selected_boxes, {2, 3})
+            self.assertEqual(app.open_documents[app.current_file_path]["selected_boxes"], {2, 3})
+            self.assertIsNone(app._as_selection_anchor)
+            self.assertIsNone(app._as_shift_range)
+            self.assertIsNone(app._as_shift_cursor)
+            self.assertTrue(app.var_select_box_mode.get())
+
+        app = self._make_app(Path("."))
+        app.subtitle_session = object()
+        app.on_box_new()
+        app.on_box_copy()
+        app.on_box_cut()
+        app._update_views.assert_not_called()
+
+    def test_18_aud23d_teardown_cancels_pending_dnd_after_job(self):
+        app = SimpleNamespace(
+            _teardown_done=False,
+            _dnd_after_job="after#dnd",
+            _TK_VAR_ATTRS=misora.MisoraApp._TK_VAR_ATTRS,
+            _cleanup_drag_and_drop=Mock(),
+            after_cancel=Mock(),
+            search_cancel_flag=False,
+        )
+        misora.MisoraApp._teardown_app_resources(app)
+        app.after_cancel.assert_any_call("after#dnd")
+        self.assertIsNone(app._dnd_after_job)
+        app._cleanup_drag_and_drop.assert_called_once()
+
+
+class TestV154NativeAdvEditing(unittest.TestCase):
+    """V154-STEP2 host bindings: real journal, checkpoint and XUAT decision paths.
+
+    All apps are MisoraApp.__new__ stubs; no Tk root is created. Owner decision
+    (2026-12-27) removed the QUALIFIED_TRANSITIONS policy gate: a clean
+    structural assessment plus the persisted opt-in permits the edit, so
+    positive cases propose directly and negatives exercise the real guards.
+    """
+
+    @staticmethod
+    def _print(speaker: str, text: str) -> Record:
+        return Record(cmd_id=6, cmd_name="print", args=[speaker, text])
+
+    @staticmethod
+    def _size(*args: str) -> Record:
+        return Record(cmd_id=36, cmd_name="situation", args=list(args))
+
+    @staticmethod
+    def _window(*args: str) -> Record:
+        return Record(cmd_id=85, cmd_name="cmd_85", args=list(args))
+
+    def _adv_app(self, td: str, records, box_idx: int):
+        from core import adv_edits
+
+        root = Path(td)
+        file_path = (root / "story.v2.txt").resolve()
+        file_path.write_text("", encoding="utf-8")
+        doc = StoryDocument(list(records))
+        doc._adv_lifetime = object()
+        entry = {
+            "doc": doc,
+            "dirty": False,
+            "modified_box_uids": set(),
+            "encoding": "utf-8",
+            "has_bom": False,
+            "newline": "\n",
+        }
+        app = TestBugfixW1BReplaceUndoSaveKernel._make_app(self, root)
+        app.current_file_path = file_path
+        app.current_doc = doc
+        app.current_box_idx = box_idx
+        app.is_bundle_file = False
+        app.is_dirty = False
+        app.open_documents = {file_path: entry}
+        app.undo_journal.set_active_file(str(file_path))
+        app.adv_command_editing = True
+        app._adv_baselines = {}
+        app._adv_saved_sources = {}
+        app._adv_saved_effective = {}
+        app._adv_pending = None
+        app._adv_consent = None
+        app._adv_epoch = 0
+        app._adv_projection = None
+        app.prefs = {}
+        app.dialogue_font_size = 16
+        app.tk = SimpleNamespace(call=lambda *a, **k: 1.0)
+        app._raw_edit_mode = False
+        app._locked_boxes = set()
+        app._locked_box_uids = set()
+        app._original_jp_by_uid = {}
+        app._modified_boxes = set()
+        app._modified_box_uids = set()
+        owners = {"dialogue": object(), "speaker": object()}
+        app._widget_owners = dict(owners)
+        app._widget_owner_matches = Mock(return_value=True)
+        app._expected_widget_owner = Mock(side_effect=lambda k: owners[k])
+        app.txt_dialogue = _Text(doc.boxes[box_idx].clean_text)
+        app.speaker_var = _Value(doc.boxes[box_idx].speaker)
+        app._bottom_tab = "dialogue"
+        app._qe_seg_widgets = {}
+        app._qe_session = None
+        app._speaker_focus_out_after_id = None
+        app._on_quick_edit_changed = Mock(return_value=True)
+        app._flush_quick_edit_session = Mock(return_value=True)
+        app._commit_speaker_edit = Mock(return_value=True)
+        app._commit_widget_edit = Mock()
+        app.adv_inspector = Mock()
+        app._update_raw_view = Mock()
+        app._update_char_overflow_indicator = Mock()
+        app._apply_overflow_highlights = Mock()
+        app._schedule_pixel_ruler_redraw = Mock()
+        app._clean_metrics = None
+        app._record_saved_checkpoint = misora.MisoraApp._record_saved_checkpoint.__get__(app)
+        app._evaluate_checkpoints_for_op = misora.MisoraApp._evaluate_checkpoints_for_op.__get__(app)
+        app._find_open_doc_key = misora.MisoraApp._find_open_doc_key.__get__(app)
+        app._mark_document_dirty = misora.MisoraApp._mark_document_dirty.__get__(app)
+        app._current_adv_state = misora.MisoraApp._current_adv_state.__get__(app)
+        app._adv_facts = misora.MisoraApp._adv_facts.__get__(app)
+        app._adv_propose = misora.MisoraApp._adv_propose.__get__(app)
+        app._adv_flush = misora.MisoraApp._adv_flush.__get__(app)
+        app._apply_native_adv = misora.MisoraApp._apply_native_adv.__get__(app)
+        app._apply_delta = misora.MisoraApp._apply_delta.__get__(app)
+        app._refresh_native_adv = misora.MisoraApp._refresh_native_adv.__get__(app)
+        # Establish the saved baseline + companion marker exactly like a fresh load.
+        app._record_saved_checkpoint(file_path, doc, "")
+        return app, file_path, doc, entry
+
+    def test_01_apply_commits_one_native_delta_with_exact_rollback_state(self):
+        from core import adv_edits
+
+        with tempfile.TemporaryDirectory() as td:
+            records = [
+                self._size("050"), self._print("A", "one"), self._print("B", "two"),
+                self._size("23"), self._print("C", "three"),
+            ]
+            app, file_path, doc, entry = self._adv_app(td, records, 1)
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            self.assertTrue(proposal.target.shared)
+            app._adv_pending = proposal
+            # Shared ranges require explicit consent bound to this proposal.
+            self.assertFalse(app._apply_native_adv(proposal))
+            self.assertEqual(doc.records[0].args, ["050"])
+            app._adv_pending = proposal
+            app._adv_consent = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
+            self.assertEqual(doc.records[0].args, ["23"])
+            self.assertTrue(app.is_dirty)
+            self.assertTrue(entry["dirty"])
+            state = app.undo_journal._get_state(str(file_path))
+            self.assertEqual(len(state.undo_stack), 1)
+            op = state.undo_stack[-1]
+            self.assertEqual(len(op.deltas), 1)
+            delta = op.deltas[0]
+            self.assertIsInstance(delta, misora.DocumentRecordsDelta)
+            self.assertIsNotNone(delta.native_adv)
+            lifetime, target, argument = delta.native_adv
+            self.assertIs(lifetime, doc._adv_lifetime)
+            self.assertEqual(argument, "23")
+            self.assertEqual((delta.old_box_idx, delta.new_box_idx), (1, 1))
+            self.assertFalse(delta.old_is_box0)
+            self.assertFalse(delta.new_is_box0)
+            self.assertIsNone(delta.old_modified_uids)
+            self.assertIsNone(delta.new_modified_uids)
+            # Untouched records are deep-copied snapshots, not live aliases.
+            self.assertIsNot(delta.old_records[1], doc.records[1])
+            self.assertEqual(delta.old_records[0].args, ["050"])
+            self.assertEqual(delta.new_records[0].args, ["23"])
+            # Star source marker: saved 050 vs current 23.
+            saved = dict(app._adv_saved_sources[str(file_path)])
+            self.assertEqual(saved[doc.records[0].uid][2], ("050",))
+
+    def test_02_denied_stale_reentrant_and_unconfirmed_calls_have_no_side_effects(self):
+        from core import adv_edits
+
+        with tempfile.TemporaryDirectory() as td:
+            records = [self._size("50"), self._print("A", "one")]
+            app, file_path, doc, entry = self._adv_app(td, records, 0)
+            # Opt-out: the persisted preference gates every proposal.
+            app.adv_command_editing = False
+            self.assertEqual(app._adv_availability(36).code, "locked")
+            denied = app._adv_propose(36, 23)
+            self.assertNotIsInstance(denied, adv_edits.AdvEditProposal)
+            self.assertFalse(app._apply_native_adv(denied))
+            self.assertEqual(app.undo_journal.get_undo_depth(str(file_path)), 0)
+            app.adv_command_editing = True
+            # Out-of-domain and no-op destinations never produce a proposal.
+            for bad in (3, 101, 50, "23", True):
+                with self.subTest(value=bad):
+                    self.assertNotIsInstance(app._adv_propose(36, bad),
+                                             adv_edits.AdvEditProposal)
+            # No pending proposal at all.
+            self.assertFalse(app._apply_native_adv(None))
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            # Wrong pending identity and reentrancy are refused.
+            self.assertFalse(app._apply_native_adv(object()))
+            app._adv_busy = True
+            self.assertFalse(app._apply_native_adv(proposal))
+            app._adv_busy = False
+            # Single consumer needs no consent; stale re-plan after drift fails.
+            doc.records[0].args[0] = "60"
+            self.assertFalse(app._apply_native_adv(proposal))
+            doc.records[0].args[0] = "50"
+            self.assertEqual(app.undo_journal.get_undo_depth(str(file_path)), 0)
+            self.assertFalse(app.is_dirty)
+            self.assertFalse(entry["dirty"])
+
+    def test_03_undo_redo_native_restores_exact_token_and_saved_baseline(self):
+        from core import adv_edits
+
+        with tempfile.TemporaryDirectory() as td:
+            records = [self._size("050"), self._print("A", "one")]
+            app, file_path, doc, entry = self._adv_app(td, records, 0)
+            proposal = app._adv_propose(36, 100)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            self.assertEqual(proposal.argument, "100")
+            app._adv_pending = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
+            self.assertEqual(doc.records[0].args, ["100"])
+            self.assertTrue(app.is_dirty)
+
+            # Successful primary write rebases the saved comparison.
+            app._save_document_entry = misora.MisoraApp._save_document_entry.__get__(app)
+            app._handle_stale_disk_diverged_before_save = Mock(return_value=(True, False))
+            app._sync_active_doc_from_widgets = Mock()
+            app._guard_save_story_xu003 = Mock(return_value=True)
+            app._get_backup_dir = Mock(return_value=None)
+            app._get_artificial_box_registry_path = Mock(return_value=Path(td) / "reg.json")
+            app.var_sync_xuat = _Value(False)
+            app._save_user_prefs = Mock()
+            self.assertTrue(app.on_save())
+            self.assertEqual(file_path.read_text(encoding="utf-8"), doc.to_v2_text())
+            self.assertFalse(app.is_dirty)
+            self.assertFalse(entry["dirty"])
+            saved_sources = dict(app._adv_saved_sources[str(file_path)])
+            self.assertEqual(saved_sources[doc.records[0].uid][2], ("100",))
+
+            # Undo restores the exact original token "050", not a canonicalized form.
+            app.on_undo()
+            self.assertEqual(doc.records[0].args, ["050"])
+            self.assertTrue(app.is_dirty)
+            self.assertTrue(entry["dirty"])
+            app.on_redo()
+            self.assertEqual(doc.records[0].args, ["100"])
+            self.assertFalse(app.is_dirty)
+            self.assertFalse(entry["dirty"])
+
+    def test_04_journal_failure_restores_args_dirty_and_stacks(self):
+        from core import adv_edits
+
+        with tempfile.TemporaryDirectory() as td:
+            records = [self._size("50"), self._print("A", "one")]
+            app, file_path, doc, entry = self._adv_app(td, records, 0)
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            state = app.undo_journal._get_state(str(file_path))
+            depth, revision = len(state.undo_stack), state.revision
+            last_active = app.undo_journal._last_active_file
+            with patch.object(app.undo_journal, "record_native_adv",
+                              side_effect=RuntimeError("journal boom")):
+                self.assertFalse(app._apply_native_adv(proposal))
+            self.assertEqual(doc.records[0].args, ["50"])
+            self.assertFalse(app.is_dirty)
+            self.assertFalse(entry["dirty"])
+            self.assertEqual(len(state.undo_stack), depth)
+            self.assertEqual(state.revision, revision)
+            self.assertEqual(state.redo_stack, [])
+            self.assertEqual(app.undo_journal._last_active_file, last_active)
+
+    def test_04b_checkpoint_failure_restores_args_dirty_and_stacks(self):
+        """Journal publication precedes checkpoint evaluation; a checkpoint
+        failure after the push must roll back args, dirty flags, undo/redo
+        stacks, revision and the active-file marker exactly."""
+        from core import adv_edits
+
+        with tempfile.TemporaryDirectory() as td:
+            records = [self._size("050"), self._print("A", "one")]
+            app, file_path, doc, entry = self._adv_app(td, records, 0)
+            proposal = app._adv_propose(36, 100)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            # The setup checkpoint exists, so evaluation really runs.
+            self.assertIn(str(file_path), app._saved_state_checkpoints)
+            state = app.undo_journal._get_state(str(file_path))
+            depth, revision = len(state.undo_stack), state.revision
+            redo_depth = len(state.redo_stack)
+            last_active = app.undo_journal._last_active_file
+            with patch.object(app, "_evaluate_checkpoints_for_op",
+                              side_effect=RuntimeError("checkpoint boom")):
+                self.assertFalse(app._apply_native_adv(proposal))
+            self.assertEqual(doc.records[0].args, ["050"])
+            self.assertFalse(app.is_dirty)
+            self.assertFalse(entry["dirty"])
+            self.assertEqual(len(state.undo_stack), depth)
+            self.assertEqual(len(state.redo_stack), redo_depth)
+            self.assertEqual(state.revision, revision)
+            self.assertEqual(app.undo_journal._last_active_file, last_active)
+            # Retry after the transient failure still commits cleanly.
+            app._adv_pending = app._adv_propose(36, 100)
+            self.assertTrue(app._apply_native_adv(app._adv_pending))
+            self.assertEqual(doc.records[0].args, ["100"])
+
+    def test_05_history_trim_at_cap_and_redo_cleared(self):
+        from core import adv_edits
+        from core.undo_journal import BoxEditDelta
+
+        with tempfile.TemporaryDirectory() as td:
+            records = [self._size("50"), self._print("A", "one")]
+            app, file_path, doc, entry = self._adv_app(td, records, 0)
+            state = app.undo_journal._get_state(str(file_path))
+            for i in range(200):
+                state.undo_stack.append(
+                    misora.UndoOperation(f"filler {i}", 0.0, [
+                        BoxEditDelta(0, "A", "A", "x", "y", str(file_path))]))
+            state.revision = 200
+            state.redo_stack.append(
+                misora.UndoOperation("redoable", 0.0, [
+                    BoxEditDelta(0, "A", "A", "x", "y", str(file_path))]))
+            proposal = app._adv_propose(36, 23)
+            self.assertIsInstance(proposal, adv_edits.AdvEditProposal)
+            app._adv_pending = proposal
+            self.assertTrue(app._apply_native_adv(proposal))
+            self.assertEqual(len(state.undo_stack), 200)
+            self.assertEqual(state.undo_stack[-1].label, "36 TEXT_SIZE boxes #1–#1")
+            self.assertNotIn("filler 0", [o.label for o in state.undo_stack])
+            self.assertEqual(state.redo_stack, [])
+            # Undo of the native op still works at the cap.
+            app.on_undo()
+            self.assertEqual(doc.records[0].args, ["50"])
+            self.assertEqual(len(state.undo_stack), 199)
+            self.assertEqual(len(state.redo_stack), 1)
+

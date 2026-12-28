@@ -1,0 +1,533 @@
+def _current_adv_state(self) -> Optional[host.BoxAdvState]:
+    """The box list is replaced on every structural rebuild, even at equal count."""
+    doc = getattr(self, "current_doc", None)
+    if (not isinstance(doc, host.StoryDocument) or not doc.boxes
+            or getattr(self, "is_box0_active", False) or vars(self).get("subtitle_session")
+            or self.var_continuous_view.get()):
+        return None
+    index = self.current_box_idx
+    if not 0 <= index < len(doc.boxes):
+        return None
+    cache = getattr(self, "_adv_projection", None)
+    if cache is None or cache[0] is not doc or cache[1] is not doc.boxes:
+        self._adv_projection = (doc, doc.boxes, host.resolve_document_adv_state(doc))
+    return self._adv_projection[2].get(index)
+
+
+def _clear_dialogue_estimate(self) -> None:
+    inspector = getattr(self, "adv_inspector", None)
+    if inspector is not None:
+        inspector.hide()
+    if getattr(self, "_clean_metrics", None) is not None:
+        self._clean_metrics = None
+        self._last_ruler_tier_state = (1, 1)
+        self._schedule_pixel_ruler_redraw()
+        widget = self.txt_dialogue
+        for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow"):
+            widget.tag_remove(tag, "1.0", "end")
+    if hasattr(self, "lbl_char_overflow"):
+        host.set_tooltip_text(self.lbl_char_overflow, "Dialogue · legacy wrap target 54d")
+        self.lbl_char_overflow.configure(text="—", fg=self.theme["fg_muted"])
+
+
+def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
+    """Legacy fixed-view, preview, wrap and import contract."""
+    widths = self._get_tier_reference_widths()
+    return self._measure_dialogue_lines(text, self._get_dialogue_measure_font(), widths)
+
+
+def _measure_clean_dialogue(self, text: str, state: host.BoxAdvState) -> Dict[str, Any]:
+    """Share one measurement across overlays, indicator and ruler."""
+    font = self._get_dialogue_measure_font()
+    try:
+        widths = host.measure_resize_widths(font.measure, host.PROFILE_CALIBRATED_S23_NORMAL)
+    except (host.tk.TclError, ValueError, TypeError, OverflowError):
+        widths = {}
+    key = (text, font, self._resolve_active_dialogue_font_parts(), self.dialogue_font_size,
+           self.tk.call("tk", "scaling"),
+           tuple(widths.items()))
+    cache = getattr(self, "_clean_metrics", None)
+    if (cache and cache["adv_state"] is state and cache["key"] == key
+            and cache["resize_result"].range_status != "unavailable"):
+        return cache
+    try:
+        metrics = self._measure_dialogue_lines(text, font, widths, state)
+    except (host.tk.TclError, ValueError, TypeError, OverflowError):
+        metrics = self._measure_dialogue_lines(text, font, {}, state)
+    metrics["key"] = key
+    metrics["paint_key"] = (metrics["resize_result"], key[1:])
+    if not cache or cache["paint_key"] != metrics["paint_key"]:
+        self._schedule_pixel_ruler_redraw()
+    self._clean_metrics = metrics
+    return metrics
+
+
+def _measure_dialogue_lines(self, text, f, tier_widths, state=None):
+    clean = state is not None
+    baseline, warning = (57, 60) if clean else (host.DIALOGUE_MAX_DIGITS, 59)
+    safe_w = tier_widths.get(baseline, 0)
+    tier2_w = tier_widths.get(warning, 0)
+    digit_w = safe_w / float(baseline)
+    placeholder_sample = "PlayerName"
+
+    raw_lines = text.split("\n") if text else [""]
+    line_metrics: List[Dict[str, Any]] = []
+
+    for line_no, raw_line in enumerate(raw_lines, start=1):
+        units: List[Tuple[int, str]] = []
+        pos = 0
+        for m in host.NGUI_TOKEN_RE.finditer(raw_line):
+            if m.start() > pos:
+                for j in range(pos, m.start()):
+                    units.append((j, raw_line[j]))
+            tok = m.group(0)
+            ruby_m = host.RUBY_RE.fullmatch(tok)
+            if ruby_m:
+                base_start = m.start(3)
+                base_end = m.end(3)
+                if base_start >= 0 and base_end >= base_start:
+                    for j in range(base_start, base_end):
+                        units.append((j, raw_line[j]))
+            elif host.PLACEHOLDER_RE.fullmatch(tok):
+                units.append((m.start(), placeholder_sample))
+            pos = m.end()
+        if pos < len(raw_line):
+            for j in range(pos, len(raw_line)):
+                units.append((j, raw_line[j]))
+
+        full_rendered = "".join(piece for _, piece in units)
+        pixel_width = int(f.measure(full_rendered)) if full_rendered and safe_w else 0
+        overflow_raw_start: Optional[int] = None
+        tier2_overflow_raw_start: Optional[int] = None
+
+        if pixel_width > safe_w and units:
+            lo, hi = 1, len(units)
+            while lo < hi:
+                mid = (lo + hi) // 2
+                w_mid = int(f.measure("".join(piece for _, piece in units[:mid])))
+                if w_mid > safe_w:
+                    hi = mid
+                else:
+                    lo = mid + 1
+            overflow_raw_start = units[lo - 1][0]
+
+        if pixel_width > tier2_w and units:
+            lo, hi = 1, len(units)
+            while lo < hi:
+                mid = (lo + hi) // 2
+                w_mid = int(f.measure("".join(piece for _, piece in units[:mid])))
+                if w_mid > tier2_w:
+                    hi = mid
+                else:
+                    lo = mid + 1
+            tier2_overflow_raw_start = units[lo - 1][0]
+
+        line_metrics.append({
+            "line_no": line_no,
+            "pixel_width": pixel_width,
+            "overflow_raw_start": overflow_raw_start,
+            "tier2_overflow_raw_start": tier2_overflow_raw_start,
+            "raw_len": len(raw_line),
+        })
+
+    line_count = len(raw_lines)
+    max_px = max((l["pixel_width"] for l in line_metrics), default=0)
+    if clean:
+        tier_info = host.evaluate_dialogue_resize(
+            max_px, line_count, tier_widths, host.PROFILE_CALIBRATED_S23_NORMAL,
+            state, inline_size=bool(host.SIZE_RE.search(text)),
+        )
+    else:
+        tier_info = host.compute_dialogue_tier(max_px, line_count, tier_widths)
+    metrics = {
+        "safe_w": safe_w,
+        "digit_w": digit_w,
+        "line_count": line_count,
+        "has_line_overflow": line_count >= 4,
+        "has_width_overflow": any(l["overflow_raw_start"] is not None for l in line_metrics),
+        "lines": line_metrics,
+        "tier_widths_px": tier_widths,
+        "tier": tier_info.tier,
+        "horiz_tier": tier_info.horiz_tier,
+        "vert_tier": tier_info.vert_tier,
+        "effective_limit_digits": tier_info.effective_limit_digits,
+        "exceeds_tier2": tier_info.exceeds_tier2,
+    }
+    if clean:
+        metrics.update(resize_result=tier_info, adv_state=state,
+                       effective_cap_w=tier_info.effective_cap_w)
+    return metrics
+
+
+def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
+    """Show a fitted estimate only for clean story Dialogue."""
+    from ui.live_preview import schedule
+    schedule(self)
+    lbl = getattr(self, "lbl_char_overflow", None)
+    if not lbl or not lbl.winfo_exists():
+        return
+    t = self.theme
+    palette = host.get_tier_palette(self._is_light_theme())
+    state = self._current_adv_state()
+    if state is None:
+        self._clear_dialogue_estimate()
+    if getattr(self, "is_box0_active", False):
+        host.set_tooltip_text(lbl, "Box 0 summary · 57d × 5 lines")
+        ov_fg = palette[5]["fg"]
+        if text is None:
+            if hasattr(self, "txt_box0_summary") and self.txt_box0_summary.winfo_exists():
+                text = self.txt_box0_summary.get("1.0", "end-1c")
+            elif self.current_doc and hasattr(self.current_doc, "get_metadata"):
+                text = str(self.current_doc.get_metadata().get("summary", "") or "")
+            else:
+                text = ""
+        f = self._get_dialogue_measure_font()
+        ref_54d_w = self._get_54d_reference_safe_w()
+        d_equiv, line_count, is_ov = host.measure_box0_summary_metrics(text, f.measure, ref_54d_w)
+        lbl.config(
+            text=f"{d_equiv}/{host.BOX0_SUMMARY_MAX_DIGITS}d · {line_count}/{host.BOX0_SUMMARY_MAX_LINES}L",
+            bg=t["bg_panel"],
+            fg=ov_fg if is_ov else t["fg_muted"],
+        )
+        self._last_ruler_tier_state = (1, 1)
+        return
+    if text is None:
+        if (state is None and getattr(self, "current_doc", None)
+                and self.current_doc.boxes and 0 <= self.current_box_idx < len(self.current_doc.boxes)):
+            text = self.current_doc.boxes[self.current_box_idx].clean_text
+        elif hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+            text = self.txt_dialogue.get("1.0", "end-1c")
+        else:
+            text = ""
+    metrics = (self._measure_clean_dialogue(text, state) if state is not None
+               else self._measure_dialogue_metrics(text))
+    digit_w = max(1e-6, float(metrics["digit_w"]))
+    max_px = max((l["pixel_width"] for l in metrics["lines"]), default=0)
+    d_equiv = int(round(max_px / digit_w))
+    line_count = metrics["line_count"]
+    fit = metrics.get("resize_result")
+    if fit is not None:
+        help_text = host.ruler_help(metrics)
+        host.set_tooltip_text(lbl, help_text)
+        self.adv_inspector.refresh(state, help_text, bool(host.SIZE_RE.search(text)))
+        observed = ">57" if fit.width_pressure and d_equiv <= 57 else str(d_equiv)
+        if fit.range_status == "unavailable":
+            observed = "?"
+        prefix = "~" if fit.assumptions and fit.selected_step else ""
+        limit = fit.effective_limit_digits or "?"
+        cap_lines = (host.PROFILE_CALIBRATED_S23_NORMAL.steps[fit.selected_step - 1].lines
+                     if fit.selected_step else None)
+        lines_label = f"{line_count}/{cap_lines}L" if cap_lines else f"{line_count}L"
+        color = t["fg_muted"] if fit.tier == 1 else palette[fit.tier]["fg"]
+        if host.wcag_contrast_ratio(t["bg_panel"], color) < 4.5:
+            color = host.best_contrast_fg(t["bg_panel"])
+        lbl.config(text=f"{prefix}{observed}/{limit}d · {lines_label}",
+                   bg=t["bg_panel"], fg=color)
+        return
+    if "tier" in metrics and "vert_tier" in metrics:
+        tier = int(metrics["tier"])
+        vert_tier = int(metrics["vert_tier"])
+        eff_limit = metrics.get("effective_limit_digits")
+    else:
+        fallback_widths = metrics.get("tier_widths_px") or {
+            host.DIALOGUE_MAX_DIGITS: int(metrics["safe_w"]),
+        }
+        tier_info = host.compute_dialogue_tier(max_px, line_count, fallback_widths)
+        tier = tier_info.tier
+        vert_tier = tier_info.vert_tier
+        eff_limit = tier_info.effective_limit_digits
+    limit_str = f"{eff_limit}d" if eff_limit is not None else "75+d"
+    suffix = "" if tier == 1 else f" · T{tier}"
+    d_prefix = ">" if (metrics["has_width_overflow"] and d_equiv <= host.DIALOGUE_MAX_DIGITS) else ""
+    fg = t["fg_muted"] if tier == 1 else palette[min(5, max(2, tier))]["fg"]
+    lbl.config(
+        text=f"{d_prefix}{d_equiv}/{limit_str} · {line_count}/{host.DIALOGUE_MAX_LINES}L{suffix}",
+        bg=t["bg_panel"],
+        fg=fg,
+    )
+    new_tier_state = (tier, vert_tier)
+    if new_tier_state != getattr(self, "_last_ruler_tier_state", (1, 1)):
+        self._last_ruler_tier_state = new_tier_state
+        if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
+            self._schedule_pixel_ruler_redraw()
+
+
+def _raise_dialogue_tags(widget: host.tk.Text) -> None:
+    available = widget.tag_names()
+    for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow",
+                "ngui_tag", "search_hit", "sel"):
+        if tag in available:
+            widget.tag_raise(tag)
+
+
+def _apply_overflow_highlights(self, widget: Optional[host.tk.Text]) -> None:
+    """Draw disjoint width bands and an independent logical-line underline."""
+    if not widget or not widget.winfo_exists():
+        return
+    if widget is not getattr(self, "txt_dialogue", None):
+        if widget is getattr(self, "txt_dialogue_preview", None):
+            for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow"):
+                widget.tag_remove(tag, "1.0", "end")
+        return
+    for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow"):
+        widget.tag_remove(tag, "1.0", "end")
+    state = self._current_adv_state()
+    if state is None:
+        return
+    text = widget.get("1.0", "end-1c")
+    metrics = self._measure_clean_dialogue(text, state)
+    if metrics["resize_result"].range_status == "unavailable":
+        return
+    for line in metrics["lines"]:
+        number = line["line_no"]
+        end = f"{number}.end"
+        amber = line["overflow_raw_start"]
+        red = line["tier2_overflow_raw_start"]
+        if number >= 4 and line["raw_len"]:
+            widget.tag_add("line_overflow_vertical", f"{number}.0", end)
+        # Tk's +Nc walks characters even when line.column counts UTF-16 units.
+        if amber is not None and (red is None or amber < red):
+            stop = end if red is None else f"{number}.0 + {red}c"
+            widget.tag_add("line_overflow_tier2", f"{number}.0 + {amber}c", stop)
+        if red is not None:
+            widget.tag_add("line_overflow", f"{number}.0 + {red}c", end)
+    self._raise_dialogue_tags(widget)
+
+
+def _apply_gutter_overflow_tag(self, gutter_widget: Optional[host.tk.Text]) -> None:
+    """Color vertical line-number gutter red from line 4+ (3 or more linebreaks)."""
+    if not gutter_widget or not gutter_widget.winfo_exists():
+        return
+    if getattr(self, "is_box0_active", False) and gutter_widget == getattr(self, "gutter_clean", None):
+        try:
+            gutter_widget.tag_remove("gutter_overflow", "1.0", host.tk.END)
+        except Exception:
+            pass
+        return
+    try:
+        ov_fg = "#ff5c7c" if not self._is_light_theme() else "#c9184a"
+        d_sz = self.dialogue_font_size
+        gutter_widget.tag_configure(
+            "gutter_overflow",
+            foreground=ov_fg,
+            font=self._get_dialogue_font_tuple(d_sz, "bold"),
+        )
+        gutter_widget.tag_remove("gutter_overflow", "1.0", host.tk.END)
+        total_lines = int(gutter_widget.index("end-1c").split(".")[0])
+        if total_lines >= 4:
+            gutter_widget.tag_add("gutter_overflow", "4.0", host.tk.END)
+    except Exception:
+        pass
+
+
+def _draw_single_pixel_ruler(
+    self,
+    canvas: host.tk.Canvas,
+    x0: int,
+    *,
+    active_tier: int = 1,
+    active_vert_tier: int = 1,
+) -> None:
+    """Render active-font multi-tier auto-resize ruler (54d / 59 / 66 / 74 / 75+) with dynamic 4L/5L highlight."""
+    if not canvas or not canvas.winfo_exists():
+        return
+    from ui.dialogue_ruler import bind_zone_help
+    bind_zone_help(canvas, x0, self._get_ruler_measure_font(), canvas is self.ruler_clean)
+    t = self.theme
+    light = self._is_light_theme()
+    palette = host.get_tier_palette(light)
+    gutter_bg = palette[1]["band"]
+    gutter_fg = palette[1]["tick"]
+    marker_fg = t["misora_pink"]
+
+    canvas.configure(bg=gutter_bg)
+    clean = canvas is getattr(self, "ruler_clean", None)
+    keep_item = getattr(self, "_pa01_select_box_canvas_item", None) if clean else None
+    for item_id in canvas.find_all():
+        if item_id != keep_item:
+            canvas.delete(item_id)
+
+    state = self._current_adv_state() if clean else None
+    if state is not None:
+        metrics = self._measure_clean_dialogue(self.txt_dialogue.get("1.0", "end-1c"), state)
+        canvas.configure(bg=t["bg_panel"])
+        host.draw_calibrated_ruler(canvas, x0, metrics["tier_widths_px"], metrics["resize_result"],
+                              palette, self._get_ruler_measure_font(), keep_item)
+        return
+
+    tier_widths = self._get_tier_reference_widths()
+    safe_w = tier_widths[host.DIALOGUE_MAX_DIGITS]
+    w59 = tier_widths[59]
+    w66 = tier_widths[66]
+    w74 = tier_widths[74]
+    digit_w = safe_w / float(host.DIALOGUE_MAX_DIGITS)
+    ch = max(20, int(canvas.winfo_height() or 20))
+    cw = max(int(canvas.winfo_width() or 0), int(x0 + w74 + 120))
+
+    x54 = x0 + safe_w
+    x59 = x0 + w59
+    x66 = x0 + w66
+    x74 = x0 + w74
+
+    # Subtle tier bands
+    canvas.create_rectangle(x54, 0, x59, ch, fill=palette[2]["band"], outline="")
+    canvas.create_rectangle(x59, 0, x66, ch, fill=palette[3]["band"], outline="")
+    canvas.create_rectangle(x66, 0, x74, ch, fill=palette[4]["band"], outline="")
+    canvas.create_rectangle(x74, 0, cw, ch, fill=palette[5]["band"], outline="")
+    canvas.create_line(x0, ch - 1, cw, ch - 1, fill=gutter_fg)
+
+    # Active coupled-tier capacity bar (highlights 66d on 4L, 75+d on 5L+, or active horiz tier)
+    eff_active = max(1, min(5, int(active_tier or 1)))
+    if eff_active >= 2 or int(active_vert_tier or 1) >= 3:
+        cap_x = {2: x59, 3: x66, 4: x74, 5: cw}.get(eff_active, x54)
+        canvas.create_rectangle(x0, ch - 3, cap_x, ch - 1, fill=palette[eff_active]["tick"], outline="")
+
+    occupied_spans: List[Tuple[int, int]] = []
+
+    def _try_label(x: float, text: str, anchor: str, fill: str, bold: bool = False) -> None:
+        item = canvas.create_text(
+            x,
+            2,
+            text=text,
+            anchor=anchor,
+            fill=fill,
+            font=("Segoe UI", 7, "bold" if bold else "normal"),
+        )
+        bb = canvas.bbox(item)
+        if bb is not None:
+            left, right = bb[0], bb[2]
+            if any(not (right + 2 <= s_left or left >= s_right + 2) for s_left, s_right in occupied_spans):
+                canvas.delete(item)
+            else:
+                occupied_spans.append((left, right))
+
+    # Tier boundary vertical lines & priority labels FIRST so decade ticks never suppress them.
+    tier_specs = (
+        (54, x54, f"{host.DIALOGUE_MAX_DIGITS}d", marker_fg, 1),
+        (59, x59, "59", palette[2]["tick"], 2),
+        (66, x66, "66", palette[3]["tick"], 3),
+        (74, x74, "74", palette[4]["tick"], 4),
+    )
+    for _digits, bx, b_label, b_color, t_num in tier_specs:
+        is_emphasized = (eff_active == t_num and eff_active >= 2) or (
+            t_num == 3 and int(active_vert_tier or 1) == 3
+        )
+        lw = 3 if is_emphasized else (2 if t_num == 1 else 1)
+        canvas.create_line(bx, 0, bx, ch, fill=b_color, width=lw)
+        _try_label(bx - 2, b_label, "ne", b_color, bold=True)
+
+    _try_label(x74 + 4, "75+", "nw", palette[5]["tick"], bold=True)
+
+    # Standard ticks (skip numeric labels near 50/60/70 or any span overlapping tier labels)
+    col = 0
+    while True:
+        tx = x0 + int(round(col * digit_w))
+        if tx > cw - 8:
+            break
+        if col not in (54, 59, 66, 74):
+            is_major = col % 10 == 0
+            tick_h = 8 if is_major else 4
+            if col < 54:
+                t_col = gutter_fg
+            elif col < 59:
+                t_col = palette[2]["tick"]
+            elif col < 66:
+                t_col = palette[3]["tick"]
+            elif col < 74:
+                t_col = palette[4]["tick"]
+            else:
+                t_col = palette[5]["tick"]
+            canvas.create_line(tx, ch - tick_h - 1, tx, ch - 1, fill=t_col, width=1)
+            if is_major and col not in (50, 60, 70):
+                _try_label(tx + 2, str(col), "nw", t_col, bold=False)
+        col += 5
+
+    if keep_item is not None and canvas is getattr(self, "ruler_clean", None):
+        try:
+            canvas.tag_raise(keep_item)
+        except Exception:
+            pass
+
+
+def _schedule_pixel_ruler_redraw(self) -> None:
+    """Coalesce and defer pixel ruler redraw until after Tk geometry layout settles."""
+    if getattr(self, "_is_closing", False):
+        return
+    try:
+        if not self.winfo_exists():
+            return
+    except Exception:
+        return
+    prev = getattr(self, "_pixel_ruler_redraw_job", None)
+    if prev is not None:
+        try:
+            self.after_cancel(prev)
+        except Exception:
+            pass
+        self._pixel_ruler_redraw_job = None
+
+    def _run() -> None:
+        self._pixel_ruler_redraw_job = None
+        if getattr(self, "_is_closing", False):
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        self._redraw_pixel_rulers()
+
+    try:
+        self._pixel_ruler_redraw_job = self.after_idle(_run)
+    except Exception:
+        self._pixel_ruler_redraw_job = None
+
+
+def _redraw_pixel_rulers(self) -> None:
+    """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""
+    if hasattr(self, "ruler_clean") and self.ruler_clean.winfo_exists():
+        x0_clean = (self.gutter_clean.winfo_reqwidth() + 2 if getattr(self, "show_line_numbers", True) and hasattr(self, "gutter_clean") else 0) + 11
+        try:
+            if self.txt_dialogue.winfo_ismapped() and self.ruler_clean.winfo_ismapped():
+                x0_clean = (self.txt_dialogue.winfo_rootx() - self.ruler_clean.winfo_rootx()) + int(self.txt_dialogue.cget("bd") or 1) + int(self.txt_dialogue.cget("padx") or 10)
+        except Exception:
+            pass
+        active_tier, active_vert = (
+            (1, 1)
+            if getattr(self, "is_box0_active", False)
+            else getattr(self, "_last_ruler_tier_state", (1, 1))
+        )
+        self._draw_single_pixel_ruler(
+            self.ruler_clean,
+            max(0, x0_clean),
+            active_tier=active_tier,
+            active_vert_tier=active_vert,
+        )
+
+    if hasattr(self, "ruler_cont") and self.ruler_cont.winfo_exists():
+        x0_cont = 33
+        try:
+            vis_cards = getattr(self, "_as_visible_cards", {})
+            first_txt = next(
+                (c.txt_body for _, c in sorted(vis_cards.items()) if c and c.winfo_exists() and getattr(c, "bound_box_idx", None) is not None and c.txt_body.winfo_exists() and c.txt_body.winfo_width() > 1 and c.txt_body.winfo_ismapped() and c.txt_body.winfo_rootx() >= self.ruler_cont.winfo_rootx()),
+                None,
+            )
+            if first_txt is not None and self.ruler_cont.winfo_ismapped():
+                x0_cont = (
+                    (first_txt.winfo_rootx() - self.ruler_cont.winfo_rootx())
+                    + int(first_txt.cget("bd") or 0)
+                    + int(first_txt.cget("highlightthickness") or 0)
+                    + int(first_txt.cget("padx") or 8)
+                )
+        except Exception:
+            pass
+        self._draw_single_pixel_ruler(self.ruler_cont, max(0, x0_cont))
+
+
+def on_revert_box(self) -> None:
+    if self.current_file_path:
+        self.open_file(self.current_file_path, reload_from_disk=True)
+
+
+def on_insert_playername(self) -> None:
+    self.apply_ngui_wrapper("{playername}", "")

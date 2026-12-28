@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+S11b (v1.4.11) Verification Suite — Strict XUAT English Text Scanner & Canonical Metrics (Q-01),
+Ctrl+S Save Project Remap & _current_project_path Lifecycle (Q-02), and Dialogue Preview
+Red-Block Removal (Q-23).
+
+Failing-first Defect/Behavior Probes (3):
+  - Probe 1 (Q-01): Strict Translation\\en\\Text root resolver (5 categories / 6 path forms +
+                    valid direct .txt, 5 forbidden rejections), 5 new endswith rule exclusions +
+                    legacy exclusions, deduplication, simulated read/decode failure tracking
+                    (files_scanned == len(files_indexed) + len(skipped_files)) + UI distinction,
+                    canonical _norm_stripped_map metrics, and empty-normalized-key __bool__() /
+                    MTLEngine.translate() exact-tier parity.
+  - Probe 2 (Q-02): Ctrl+S -> on_save_project(), Ctrl+Shift+S -> on_inject(), Ctrl+Alt+S -> on_save()
+                    "break" dispatch, accurate multi-format menu/toolbar/right-clicked-tab labels,
+                    README.md alignment, and full _current_project_path lifecycle (a)-(g) +
+                    data-safety safeguards (never clears dirty/mark_saved, honest toast).
+  - Probe 3 (Q-23): Dialogue Preview has zero line_overflow ranges (even if
+                    _apply_overflow_highlights(txt_dialogue_preview) is invoked directly),
+                    preserving wrap="none", pink nameplate, gold border, pink ▼, 54d x 3,
+                    while Dialogue Editor (Preview OFF) retains red overflow markers.
+
+Regression Guards (2):
+  - Guard 1: core.xuat_index remains free of tkinter & misora imports.
+  - Guard 2: Dialogue Preview read-only/non-save & Box 0 exemption remain intact.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+_REPO = Path(__file__).resolve().parent.parent
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+import misora  # noqa: E402
+from core.mtl_engine import MTLConfig, MTLEngine  # noqa: E402
+from core.story_ast import Record, StoryDocument  # noqa: E402
+from core.xuat_index import (  # noqa: E402
+    XuatEntry,
+    XuatIndex,
+    build_xuat_index,
+    resolve_xuat_text_roots,
+)
+
+
+class S11bTestBase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="misora_v15_s11b_"))
+        self.config_path = self.tmp_dir / "misora_config.json"
+        self.config_path.write_text("{}", encoding="utf-8")
+
+        self.patches = [
+            patch.object(misora, "CONFIG_PATH", self.config_path),
+            patch.object(misora.messagebox, "showinfo", return_value=None),
+            patch.object(misora.messagebox, "showwarning", return_value=None),
+            patch.object(misora.messagebox, "showerror", return_value=None),
+            patch.object(misora.messagebox, "askyesno", return_value=True),
+        ]
+        for p in self.patches:
+            p.start()
+
+        self.app = misora.MisoraApp(restore_session=False, show_splash=False)
+        self.app._test_bypass_dialogs = True
+        self.app.withdraw()
+        self.app.backup_folder = str(self.tmp_dir / "backups")
+
+    def tearDown(self) -> None:
+        try:
+            if hasattr(self.app, "logger") and self.app.logger:
+                self.app.logger.close()
+        except Exception:
+            pass
+        try:
+            if self.app is not None:
+                self.app.destroy()
+        except Exception:
+            pass
+        self.app = None
+        for p in reversed(self.patches):
+            try:
+                p.stop()
+            except Exception:
+                pass
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def _open_story(self, doc: StoryDocument, name: str = "s11b_story.v2.txt") -> Path:
+        p = self.tmp_dir / name
+        p.write_text(doc.to_v2_text(), encoding="utf-8")
+        self.app.open_file(p, reload_from_disk=True)
+        self.app.update_idletasks()
+        return p
+
+
+class TestV15S11bScannerSavePreview(S11bTestBase):
+    """Failing-first probes (3) and regression guards (2) for S11b (v1.4.11)."""
+
+    # -------------------------------------------------------------------------
+    # Probe 1 (Q-01): Strict XUAT English Text Scanner & Canonical Metrics
+    # -------------------------------------------------------------------------
+    def test_probe_1_xuat_strict_en_text_roots_exclusions_and_canonical_metrics(self) -> None:
+        """[Probe 1 — Q-01] Strict Translation\\en\\Text resolver, 5 endswith rule exclusions,
+        files_scanned failure accounting + UI distinction, canonical _norm_stripped_map metrics,
+        and empty-normalized-key __bool__() / MTLEngine exact-tier lookup parity.
+        """
+        # 1. All 5 user entry-point categories (6 concrete path forms) + direct .txt inside canonical tree
+        src_game_root = self.tmp_dir / "PriconneRe-TL"
+        src_text = src_game_root / "src" / "BepInEx" / "Translation" / "en" / "Text"
+        src_text.mkdir(parents=True, exist_ok=True)
+        direct_src_txt = src_text / "DirectValid.txt"
+        direct_src_txt.write_text("おはよう=Good morning\n", encoding="utf-8")
+
+        std_game_root = self.tmp_dir / "StandardGame"
+        std_bep = std_game_root / "BepInEx"
+        std_trans = std_bep / "Translation"
+        std_en = std_trans / "en"
+        std_text = std_en / "Text"
+        std_text.mkdir(parents=True, exist_ok=True)
+
+        self.assertEqual(resolve_xuat_text_roots([src_game_root]), [src_text])
+        self.assertEqual(resolve_xuat_text_roots([std_game_root]), [std_text])
+        self.assertEqual(resolve_xuat_text_roots([std_bep]), [std_text])
+        self.assertEqual(resolve_xuat_text_roots([std_trans]), [std_text])
+        self.assertEqual(resolve_xuat_text_roots([std_en]), [std_text])
+        self.assertEqual(resolve_xuat_text_roots([std_text]), [std_text])
+        self.assertEqual(resolve_xuat_text_roots([direct_src_txt]), [direct_src_txt])
+
+        # 2. All 5 forbidden locations MUST be rejected
+        ja_text = std_trans / "ja" / "Text"
+        ja_text.mkdir(parents=True, exist_ok=True)
+        (ja_text / "JaOnly.txt").write_text("JA_KEY=JA_VAL\n", encoding="utf-8")
+
+        arbitrary_text = self.tmp_dir / "Random" / "Text"
+        arbitrary_text.mkdir(parents=True, exist_ok=True)
+        (arbitrary_text / "Arb.txt").write_text("ARB_KEY=ARB_VAL\n", encoding="utf-8")
+
+        standalone_txt = self.tmp_dir / "StandaloneOutside.txt"
+        standalone_txt.write_text("OUT_KEY=OUT_VAL\n", encoding="utf-8")
+
+        other_dir = std_en / "Other"
+        other_dir.mkdir(parents=True, exist_ok=True)
+        (other_dir / "Other.txt").write_text("OTHER_KEY=OTHER_VAL\n", encoding="utf-8")
+
+        redir_dir = std_en / "RedirectedResources"
+        redir_dir.mkdir(parents=True, exist_ok=True)
+        (redir_dir / "Redir.txt").write_text("REDIR_KEY=REDIR_VAL\n", encoding="utf-8")
+
+        for bad in (ja_text, std_trans / "ja", arbitrary_text, standalone_txt, other_dir, redir_dir):
+            self.assertEqual(
+                resolve_xuat_text_roots([bad]),
+                [],
+                f"Forbidden path must be rejected by resolve_xuat_text_roots(): {bad}",
+            )
+
+        # 3. 5 new official XUAT rule exclusions (case-insensitive endswith) + legacy exclusions
+        excluded_files = {
+            "custom.font.txt": "EX_FONT=ShouldNotIndex\n",
+            "ui.RESIZER.TXT": "EX_RESIZER=ShouldNotIndex\n",
+            "StoryPostprocessors.txt": "EX_POST=ShouldNotIndex\n",
+            "GlobalPreprocessors.TXT": "EX_PRE=ShouldNotIndex\n",
+            "TextSubstitutions.txt": "EX_SUB=ShouldNotIndex\n",
+            "Story.missing.txt": "EX_MISS=ShouldNotIndex\n",
+            "Story.report.txt": "EX_REP=ShouldNotIndex\n",
+            "_SUMMARY.txt": "EX_SUM=ShouldNotIndex\n",
+            "_warnings.txt": "EX_WARN=ShouldNotIndex\n",
+            "Main.bak_20261126.txt": "EX_BAK=ShouldNotIndex\n",
+        }
+        for fname, content in excluded_files.items():
+            (std_text / fname).write_text(content, encoding="utf-8")
+
+        # Valid file whose stem contains "substitutions" mid-name (NOT ending in substitutions.txt -> m-1 endswith)
+        valid_mid = std_text / "my_substitutions_notes.txt"
+        valid_mid.write_text(
+            "こんにちは=Hello\n"
+            "またね=See you\n"
+            "[FF0000][-]=TagOnlyVal\n",
+            encoding="utf-8",
+        )
+        valid_a = std_text / "A_Main.txt"
+        valid_a.write_text(
+            "こんにちは=Hello Main\n"
+            "ありがとう=Thank you\n",
+            encoding="utf-8",
+        )
+        valid_b = std_text / "B_Dup.txt"
+        valid_b.write_text(
+            "こんにちは=Hello Third\n"
+            "ありがとう=Thanks Dup\n",
+            encoding="utf-8",
+        )
+        # Simulated decode failure file (invalid UTF-8/CP932 bytes -> m-2 skipped_files + files_scanned)
+        corrupt_file = std_text / "Z_Corrupt.txt"
+        corrupt_file.write_bytes(b"\x81\x00\xff\xfe\x80\x81")
+
+        # Pass overlapping roots to verify deduplication too
+        idx = build_xuat_index([std_game_root, std_text, valid_a])
+
+        for ex_k in (
+            "EX_FONT", "EX_RESIZER", "EX_POST", "EX_PRE", "EX_SUB",
+            "EX_MISS", "EX_REP", "EX_SUM", "EX_WARN", "EX_BAK",
+        ):
+            self.assertIsNone(idx.lookup_translation(ex_k), f"Excluded key leaked: {ex_k}")
+
+        # m-1: mid-stem file WAS indexed
+        self.assertIsNotNone(idx.lookup_translation("またね"))
+
+        # m-2: files_scanned == len(files_indexed) + len(skipped_files) across successes, dups, exclusions, failures
+        self.assertEqual(len(idx.files_indexed), 3)  # my_substitutions_notes, A_Main, B_Dup
+        self.assertEqual(len(idx.skipped_files), 1)
+        self.assertEqual(idx.skipped_files[0][0], corrupt_file)
+        self.assertEqual(idx.files_scanned, 4)
+        self.assertEqual(idx.files_scanned, len(idx.files_indexed) + len(idx.skipped_files))
+
+        # Canonical metric math backed by _norm_stripped_map:
+        # Valid non-empty normalized entries:
+        #   my_substitutions_notes: こんにちは, またね (2; [FF0000][-] has empty norm key -> NOT counted)
+        #   A_Main: こんにちは, ありがとう (2)
+        #   B_Dup: こんにちは, ありがとう (2)
+        # Total entries_read == entry_count == 6; unique_keys == 3 (こんにちは, またね, ありがとう);
+        # duplicate_keys == 2 (こんにちは [3x], ありがとう [2x]); duplicate_entries == 6 - 3 == 3.
+        self.assertEqual(idx.entry_count, 6)
+        self.assertEqual(idx.entries_read, 6)
+        self.assertEqual(len(idx), 6)
+        self.assertEqual(idx.unique_keys, len(idx._norm_stripped_map))
+        self.assertEqual(idx.unique_keys, 3)
+        self.assertEqual(idx.duplicate_keys, 2)
+        self.assertEqual(idx.duplicate_entries, 3)
+        self.assertEqual(idx.entries_read, idx.unique_keys + idx.duplicate_entries)
+
+        # Empty normalized key did NOT enter _norm_stripped_map, yet DID enter entries/_exact_map/_value_map
+        self.assertNotIn("", idx._norm_stripped_map)
+        self.assertEqual(idx.lookup_translation("[FF0000][-]"), "TagOnlyVal")
+        self.assertEqual(len(idx.lookup_by_value("TagOnlyVal")), 1)
+
+        # BLOCKER FIX regression test: XuatIndex with ONLY an empty-normalized-key entry
+        idx_empty_only = XuatIndex()
+        idx_empty_only.add_entry(
+            XuatEntry(
+                file_path=valid_mid,
+                rel_path="my_substitutions_notes.txt",
+                line_number=3,
+                raw_key="[FF0000][-]",
+                raw_value="TagOnlyVal",
+                value="TagOnlyVal",
+            )
+        )
+        self.assertTrue(bool(idx_empty_only), "XuatIndex with stored exact entry must be truthy for MTLEngine")
+        self.assertEqual(len(idx_empty_only), 0)
+        self.assertEqual(idx_empty_only.entry_count, 0)
+        self.assertEqual(idx_empty_only.entries_read, 0)
+        self.assertEqual(len(idx_empty_only._norm_stripped_map), 0)
+        mtl_engine = MTLEngine(MTLConfig(active_engine="XUAT Cache", use_xuat_cache=True))
+        self.assertEqual(
+            mtl_engine.translate("[FF0000][-]", xuat_cache=idx_empty_only),
+            "TagOnlyVal",
+        )
+
+        # m-2: UI / status distinction between Scanned vs Indexed (and Skipped)
+        doc = StoryDocument([Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "こんにちは"])])
+        self._open_story(doc, "probe1_ui.v2.txt")
+        self.app._set_project_folder(src_game_root)
+        self.assertEqual(self.app.xuat_search_roots, [src_text])
+
+        dlg = self.app.on_import_from_xuat(xuat_index=idx)
+        self.assertIsNotNone(dlg)
+        try:
+            summary_txt = dlg.lbl_summary.cget("text")
+            self.assertIn("Scanned: 4", summary_txt)
+            self.assertIn("Indexed: 3", summary_txt)
+            self.assertIn("Skipped: 1", summary_txt)
+        finally:
+            if dlg.winfo_exists():
+                dlg._on_close()
+
+        # Async reload queue status string distinguishes Scanned vs Indexed
+        self.app._xuat_index_seq = 99
+        self.app._xuat_index_queue.put(("xuat_index_ready", 99, idx))
+        self.app._progress_mgr.start("reload_xuat", 99, "Reloading...")
+        self.app._poll_xuat_index_queue()
+        self.app.update_idletasks()
+        status_txt = self.app.lbl_status.cget("text")
+        self.assertIn("Scanned: 4", status_txt)
+        self.assertIn("Indexed: 3", status_txt)
+        self.assertIn("Skipped: 1", status_txt)
+
+    # -------------------------------------------------------------------------
+    # Probe 2 (Q-02): Ctrl+S -> Save Project, Ctrl+Shift+S -> Inject, Ctrl+Alt+S -> In-Place
+    # -------------------------------------------------------------------------

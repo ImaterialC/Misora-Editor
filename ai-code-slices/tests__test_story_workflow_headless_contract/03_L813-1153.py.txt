@@ -1,0 +1,341 @@
+    def test_web_partial_collect_installs_and_quarantines_wire_echo(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cdn, tl, work, cfg, _db, _ = self._setup_workspace(tmp)
+            remote = tmp / "remote.git"
+            remote.mkdir()
+            _git(remote, "init", "--bare", "-b", "main")
+            web_repo = tmp / "web_repo"
+            _git(tmp, "clone", str(remote), str(web_repo))
+            _git(web_repo, "config", "user.email", "test@example.invalid")
+            _git(web_repo, "config", "user.name", "Test User")
+            (web_repo / "README.md").write_text("seed\n", encoding="utf-8")
+            _git(web_repo, "add", "README.md")
+            _git(web_repo, "commit", "-m", "seed")
+            _git(web_repo, "push", "-u", "origin", "main")
+            github_url = "https://github.com/example/story-web.git"
+            _git(web_repo, "remote", "set-url", "origin", str(remote))
+            _git(web_repo, "remote", "set-url", "--push", "origin", str(remote))
+            docs = {"1000001": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "おはよう"])]),
+                    "1000002": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "こんにちは"])])}
+            installed = []
+
+            def install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
+                        *, run_id=None, report_movie=None):
+                installed.append(sid)
+                output.mkdir(parents=True, exist_ok=True)
+                target = output / f"storydata_{sid}.unity3d"
+                target.write_bytes(f"installed-{sid}".encode())
+                story_worker.save(journal, {"sha": _sha256(target.read_bytes()), "file": target.name,
+                                             "state": "installed", "sid": sid,
+                                             "source_sha": binding["sha"], "run": run_id})
+
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl), "--work-dir", str(work),
+                    "--config", str(cfg), "--web-repo-dir", str(web_repo), "--web-repo", "example/story-web",
+                    "--no-open", "--no-db"]
+            def local_github_git(repo, *args, **kwargs):
+                if args[:2] == ("remote", "get-url"):
+                    return github_url + "\n"
+                return _git(Path(repo), *args)
+
+            with (mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)),
+                  mock.patch("core.story_apply.install", side_effect=install),
+                  mock.patch("core.story_workflow._git", side_effect=local_github_git)):
+                self.assertEqual(story_workflow.main(["new", "--ids", "1000001,1000002", "--via", "web", *base]), 0)
+                (run,) = _run_ids(work)
+                record = story_worker.read(work / ".local" / f"{run}.json")
+                packets = {}
+                for sid, binding in record["bindings"].items():
+                    packet = story_worker.read(work / "jobs" / run / f"{sid}.packet")
+                    packets[sid] = packet
+                    reply = self._valid_reply(packet)
+                    if sid == "1000002":
+                        reply["lines"][next(iter(reply["lines"]))] = "@batch deadbeef"
+                    result = web_repo / record["exchange"] / "results" / f"{binding['file']}.json"
+                    result.parent.mkdir(parents=True, exist_ok=True)
+                    result.write_bytes(story_worker.encode(reply))
+                _git(web_repo, "add", record["exchange"])
+                _git(web_repo, "commit", "-m", "return partial story results")
+                _git(web_repo, "push", "origin", "main")
+                self.assertEqual(story_workflow.main(["collect", "--run", run, *base]), 2)
+                self.assertEqual(installed, ["1000001"])
+                ledger = story_worker.read(work / ".local" / "isolation.json")
+                case = ledger["adv:1000002"]
+                self.assertEqual(case["state"], "open")
+                self.assertTrue(case["preserved_lines"])
+
+    def test_hybrid_midrun_collect_preserves_in_progress_batch_and_completes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cdn, tl, work, cfg, _db, _bundles = self._setup_workspace(tmp)
+            remote = tmp / "remote.git"
+            remote.mkdir()
+            _git(remote, "init", "--bare", "-b", "main")
+            web_repo = tmp / "web_repo"
+            _git(tmp, "clone", str(remote), str(web_repo))
+            _git(web_repo, "config", "user.email", "test@example.invalid")
+            _git(web_repo, "config", "user.name", "Test User")
+            (web_repo / "README.md").write_text("seed\n", encoding="utf-8")
+            _git(web_repo, "add", "README.md")
+            _git(web_repo, "commit", "-m", "seed")
+            _git(web_repo, "push", "-u", "origin", "main")
+            github_url = "https://github.com/example/story-web.git"
+            docs = {
+                "1000001": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "おはよう"])]),
+                "1000002": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "こんにちは"])]),
+            }
+            installed = []
+
+            def install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
+                        *, run_id=None, report_movie=None):
+                installed.append(sid)
+                output.mkdir(parents=True, exist_ok=True)
+                target = output / f"storydata_{sid}.unity3d"
+                payload = f"installed-{sid}".encode()
+                target.write_bytes(payload)
+                story_worker.save(journal, {"sha": _sha256(payload), "file": target.name,
+                                             "state": "installed", "sid": sid,
+                                             "source_sha": binding["sha"], "run": run_id})
+
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl), "--work-dir", str(work),
+                    "--config", str(cfg), "--web-repo-dir", str(web_repo), "--web-repo", "example/story-web",
+                    "--no-open", "--no-db"]
+            def local_github_git(repo, *args, **kwargs):
+                if args[:2] == ("remote", "get-url"):
+                    return github_url + "\n"
+                return _git(Path(repo), *args)
+
+            with (mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)),
+                  mock.patch("core.story_apply.install", side_effect=install),
+                  mock.patch("core.story_workflow._git", side_effect=local_github_git)):
+                self.assertEqual(story_workflow.main([
+                    "new", "--ids", "1000001,1000002", "--via", "hybrid", "--batch-size", "1",
+                    "--web-publish", *base,
+                ]), 0)
+                self.assertEqual(_git(remote, "rev-list", "--count", "main").strip(), "2")
+                (run,) = _run_ids(work)
+                record = story_worker.read(work / ".local" / f"{run}.json")
+                self.assertEqual(set(record["batches"]), {"b01", "b02"})
+                for bid in record["batches"]:
+                    folder = work / "exchange" / run / bid
+                    self.assertTrue((folder / "ASSIGNMENT.json").is_file())
+                    self.assertTrue((work / "zips" / run / f"{bid}.zip").is_file())
+                first = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b01")
+                pending = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b02")
+                first_packet = story_worker.read(work / "jobs" / run / f"{first}.packet")
+                story_worker.save(work / "exchange" / run / "b01" / "results" / f"{record['bindings'][first]['file']}.json",
+                                  self._valid_reply(first_packet))
+                pending_folder = work / "exchange" / run / "b02"
+                out_file = pending_folder / "_out.txt"
+                out_file.write_bytes(b"unfinished output\r\n")
+                pending_meta = record["bindings"][pending]
+                checkpoint = pending_folder / "results" / f".ckpt_{pending_meta['file']}.json"
+                checkpoint.write_bytes(story_worker.encode({
+                    "job": record["batches"]["b02"]["agent_hash"], "t": {}, "hold": {},
+                }))
+                before_out, before_checkpoint = out_file.read_bytes(), checkpoint.read_bytes()
+                dashboard = work / "dashboards" / run / "story_dashboard.html"
+                self.assertEqual(story_workflow.main(["apply", "--run", run, *base]), 2)
+                partial = story_worker.read(work / ".local" / f"{run}.json")
+                self.assertTrue(partial["active"])
+                self.assertEqual(installed, [first])
+                self.assertEqual(out_file.read_bytes(), before_out)
+                self.assertEqual(checkpoint.read_bytes(), before_checkpoint)
+                self.assertTrue(dashboard.is_file())
+                self.assertIn(b'"Installed"', dashboard.read_bytes())
+                second_packet = story_worker.read(work / "jobs" / run / f"{pending}.packet")
+                story_worker.save(pending_folder / "results" / f"{pending_meta['file']}.json",
+                                  self._valid_reply(second_packet))
+                self.assertEqual(story_workflow.main(["collect", "--run", run, *base]), 0)
+                complete = story_worker.read(work / ".local" / f"{run}.json")
+                self.assertFalse(complete["active"])
+                self.assertEqual(complete["phase"], "completed")
+                self.assertEqual(set(installed), {first, pending})
+
+    def test_cancel_and_clear_remove_returns_from_all_hybrid_batches(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cdn, tl, work, cfg, _db, _bundles = self._setup_workspace(tmp)
+            docs = {
+                "1000001": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "おはよう"])]),
+                "1000002": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "こんにちは"])]),
+            }
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl), "--work-dir", str(work),
+                    "--config", str(cfg), "--no-open", "--no-db"]
+            with mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)):
+                self.assertEqual(story_workflow.main([
+                    "new", "--ids", "1000001,1000002", "--via", "hybrid", "--batch-size", "1", *base,
+                ]), 0)
+                (run,) = _run_ids(work)
+                record = story_worker.read(work / ".local" / f"{run}.json")
+                first = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b01")
+                pending = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b02")
+                first_result = work / "exchange" / run / "b01" / "results" / f"{record['bindings'][first]['file']}.json"
+                checkpoint = work / "exchange" / run / "b02" / "results" / f".ckpt_{record['bindings'][pending]['file']}.json"
+                first_result.write_bytes(b"partial return")
+                checkpoint.write_bytes(b"unfinished checkpoint")
+                self.assertEqual(story_workflow.main(["cancel", "--run", run, "--yes", *base]), 0)
+                self.assertFalse(story_worker.read(work / ".local" / f"{run}.json")["active"])
+                self.assertTrue(first_result.is_file())
+                self.assertTrue(checkpoint.is_file())
+                self.assertEqual(story_workflow.main(["clear", "--run", run, "--yes", *base]), 0)
+                self.assertFalse(first_result.exists())
+                self.assertFalse(checkpoint.exists())
+
+    def test_zip_batch_size_creates_separate_archives(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cdn, tl, work, cfg, _db, _bundles = self._setup_workspace(tmp)
+            docs = {
+                "1000001": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "おはよう"])]),
+                "1000002": _make_doc([(0, ["Title"]), (6, ["ヒヨリ", "こんにちは"])]),
+            }
+            base = ["--cdn-root", str(cdn), "--translation-root", str(tl), "--work-dir", str(work),
+                    "--config", str(cfg), "--no-open", "--no-db"]
+            with mock.patch("core.story_workflow.opened", self._fake_opened_ctx(docs)):
+                self.assertEqual(story_workflow.main([
+                    "new", "--ids", "1000001,1000002", "--via", "zip", "--batch-size", "1", *base,
+                ]), 0)
+            (run,) = _run_ids(work)
+            record = story_worker.read(work / ".local" / f"{run}.json")
+            self.assertEqual(set(record["batches"]), {"b01", "b02"})
+            self.assertEqual(sorted(p.name for p in (work / "zips" / run).glob("*.zip")),
+                             ["b01.zip", "b02.zip"])
+
+
+class StoryKyoukaContractTests(unittest.TestCase):
+    _BUNDLES = (
+        ("adv", "storydata2_assetmanifest", "storydata_1000001.unity3d",
+         "a/storydata/assetbundle/storydata_1000001.unity3d", "a/storydata_1000001.unity3d"),
+        ("movie", "storydata2_assetmanifest", "storydata_movie_900672401.unity3d",
+         "a/storydata/assetbundle/storydata_movie_900672401.unity3d",
+         "a/storydata_movie_900672401.unity3d"),
+        ("lipsync", "lipsyncothers2_assetmanifest", "lipsyncothers_lipsync_love_1812.unity3d",
+         "a/lipsyncothers/assetbundle/lipsyncothers_lipsync_love_1812.unity3d",
+         "a/lipsyncothers_lipsync_love_1812.unity3d"),
+    )
+
+    def _workspace(self, root: Path):
+        cdn, tl, work, kyouka = root / "cdn", root / "tl", root / "work", root / "kyouka"
+        cdn.mkdir()
+        (tl / "src" / "BepInEx" / "Translation" / "en" / "RedirectedResources").mkdir(parents=True)
+        _write_minimal_v4_glossary(tl)
+        (work / ".local").mkdir(parents=True)
+        kyouka.mkdir()
+        (kyouka / "kyouka_asset_explorer.py").write_text("# disposable mocked entrypoint\n", encoding="utf-8")
+        paths = story_workflow.WorkflowPaths(
+            cdn_root=cdn, translation_root=tl, work_dir=work, kyouka_root=kyouka,
+        )
+        return cdn, tl, work, kyouka, story_workflow.Library(paths, False)
+
+    def _catalogue(self, truth_version: str, *, app_version: str = "1.0.148"):
+        entries, data_by_name = [], {}
+        for family, manifest, name, bundle_path, raw_path in self._BUNDLES:
+            payload = f"{truth_version}:{name}".encode()
+            data_by_name[name] = (payload, bundle_path)
+            entries.append({
+                "name": name, "raw_path": raw_path, "manifest": manifest, "kind": "assetbundle",
+                "size_bytes": len(payload), "content_md5": hashlib.md5(payload).hexdigest(),
+            })
+        return ({
+            "schema_version": 1, "application_version": app_version, "command": "list_bundles",
+            "status": "ok", "truth_version": truth_version,
+            "manifest_filter": story_kyouka.STORY_MANIFEST_PATTERN,
+            "manifests_matched": ["storydata2_assetmanifest", "lipsyncothers2_assetmanifest"],
+            "complete": True, "count": len(entries), "entries": entries, "warnings": [], "error": None,
+        }, data_by_name)
+
+    def _runner(self, truth, calls):
+        def run(args, **kwargs):
+            args = list(args)
+            calls.append((args, kwargs))
+            if "--update-master-db" in args:
+                report = {
+                    "schema_version": 1, "application_version": "1.0.148", "status": "updated",
+                    "truth_version": truth["version"], "db_path": "master_cdb_derived.db",
+                    "updated": True, "warnings": [], "error": None,
+                }
+            elif "--list-bundles" in args:
+                report, _ = self._catalogue(truth["version"])
+            else:
+                catalogue, data_by_name = self._catalogue(truth["version"])
+                names_path = Path(args[args.index("--bundle-list") + 1])
+                names = names_path.read_text(encoding="utf-8").splitlines()
+                output = Path(args[args.index("--output") + 1])
+                rows = []
+                for name in names:
+                    item = next(row for row in catalogue["entries"] if row["name"] == name)
+                    payload, bundle_path = data_by_name[name]
+                    target = output / Path(bundle_path)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(payload)
+                    rows.append({
+                        **item, "bundle_path": bundle_path, "download_status": "downloaded",
+                        "integrity_checks": {"size_checked": True, "md5_checked": True, "passed": True},
+                        "conversion_status": "disabled", "output_paths": [], "error": None,
+                    })
+                report = {
+                    "schema_version": 1, "application_version": "1.0.148", "command": "sync_bundles",
+                    "status": "ok", "truth_version": truth["version"],
+                    "manifest_filter": args[args.index("--manifest") + 1],
+                    "manifests_matched": [args[args.index("--manifest") + 1].strip("^$")],
+                    "output_dir": str(output),
+                    "effective_settings": {"enable_convert": False, "delete_raw_after_convert": False},
+                    "match_count": len(rows), "complete": True,
+                    "summary": {"matched": len(rows), "downloaded": len(rows), "reused": 0,
+                                "skipped": 0, "failed_downloads": 0, "converted": 0,
+                                "failed_conversions": 0},
+                    "results": rows, "warnings": [], "error": None,
+                }
+            return SimpleNamespace(
+                returncode=0, stdout=json.dumps(report, ensure_ascii=False).encode("utf-8"), stderr=b"",
+            )
+        return run
+
+    @staticmethod
+    def _file_snapshot(*roots: Path):
+        return {
+            str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+            for root in roots for path in root.rglob("*") if path.is_file()
+        }
+
+    def test_kyouka_reports_strict_json_and_upgrade_gate(self):
+        for raw in (
+            b'{"x":1,"x":2}', b'{"x":NaN}', b'{"x":Infinity}', b'{"x":-Infinity}',
+            b'{"x":"\\ud800"}', b'{"x":"\\udfff"}',
+        ):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                story_kyouka._decode_strict_json(raw)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "kyouka_asset_explorer.py").write_text("# entry\n", encoding="utf-8")
+            truth = {"version": "123"}
+            calls = []
+            with mock.patch("core.story_kyouka.subprocess.run", side_effect=self._runner(truth, calls)):
+                report = story_kyouka.list_story_bundles(root, version="123")
+            args, kwargs = calls[-1]
+            self.assertEqual(report.truth_version, "123")
+            self.assertEqual(len(report.entries), 3)
+            self.assertEqual(
+                {item.manifest for item in report.entries},
+                {"storydata2_assetmanifest", "lipsyncothers2_assetmanifest"},
+            )
+            self.assertEqual(args[args.index("--manifest") + 1], story_kyouka.STORY_MANIFEST_PATTERN)
+            self.assertIn("--version", args)
+            self.assertEqual(args[args.index("--version") + 1], "123")
+            self.assertEqual(args[-1], "--json")
+            self.assertIs(kwargs["shell"], False)
+            self.assertEqual(kwargs["env"]["PYTHONUTF8"], "1")
+            self.assertEqual(kwargs["env"]["PYTHONDONTWRITEBYTECODE"], "1")
+
+            old, _ = self._catalogue("123", app_version="1.0.147")
+            with mock.patch("core.story_kyouka.subprocess.run", return_value=SimpleNamespace(
+                    returncode=0, stdout=json.dumps(old).encode(), stderr=b"")), \
+                    self.assertRaisesRegex(ValueError, "Upgrade Kyouka"):
+                story_kyouka.list_story_bundles(root)
+            with mock.patch("core.story_kyouka.subprocess.run", return_value=SimpleNamespace(
+                    returncode=2, stdout=b"", stderr=b"unrecognized --list-bundles")), \
+                    self.assertRaisesRegex(ValueError, "Upgrade Kyouka"):
+                story_kyouka.list_story_bundles(root)
+

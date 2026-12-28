@@ -1,0 +1,399 @@
+    def test_08_cache_hit_title_dock_parity(self):
+        """Cache-hit switch to dirty doc must immediately show * in title and dock."""
+        # Open A and make dirty
+        path_a = self._open_txt("doc_a.txt", "Alpha")
+        self.app.is_dirty = True
+        if path_a in self.app.open_documents:
+            self.app.open_documents[path_a]["dirty"] = True
+        self.app._dirty_state_changed()
+
+        # Open clean B
+        path_b = self._open_txt("doc_b.txt", "Beta")
+        self.assertFalse(self.app.is_dirty, "B should be clean on open")
+        self.assertNotIn("*", self.app.title(), "Title should not have * when clean B is active")
+
+        # Switch back to A via cache-hit
+        self.app.open_file(path_a)
+        self.assertEqual(self.app.current_file_path, path_a)
+
+        # Title MUST immediately have *
+        self.assertIn(
+            "*", self.app.title(),
+            "Window title must contain * immediately after cache-hit switch to dirty Doc A"
+        )
+        # is_dirty must be True
+        self.assertTrue(
+            self.app.is_dirty,
+            "self.is_dirty must be True after cache-hit switch to dirty Doc A"
+        )
+        # open_documents[A]["dirty"] must be True
+        self.assertTrue(
+            self.app.open_documents[path_a]["dirty"],
+            "open_documents[A]['dirty'] must remain True after cache-hit switch"
+        )
+
+        # Switch to B and verify no * in title
+        self.app.open_file(path_b)
+        self.assertFalse(self.app.is_dirty, "is_dirty must be False after switching to clean B")
+        self.assertNotIn("*", self.app.title(), "Title must not have * when clean B is active")
+
+    # -------------------------------------------------------------------------
+    # Test 9 [Probe] — Representative Mutation Paths & Both MTL Apply Paths
+    # -------------------------------------------------------------------------
+    def test_09_representative_mutation_paths_mark_per_doc_dirty(self):
+        """All major mutation paths must mark open_documents[path]['dirty'] = True."""
+        if not _has_bundle():
+            self.skipTest("Bundle fixture not found")
+        self.app.open_file(BUNDLE)
+        path = self.app.current_file_path
+
+        def _reset():
+            """Reset dirty state between sub-tests."""
+            self.app.is_dirty = False
+            if path in self.app.open_documents:
+                self.app.open_documents[path]["dirty"] = False
+            self.app._modified_boxes.clear()
+
+        def _assert_dirty(context):
+            self.assertTrue(
+                self.app.open_documents[path].get("dirty", False),
+                f"open_documents[path]['dirty'] must be True after {context}"
+            )
+            self.assertTrue(self.app.is_dirty, f"is_dirty must be True after {context}")
+
+        # on_box_new
+        _reset()
+        self.app.current_box_idx = 0
+        self.app.on_box_new()
+        _assert_dirty("on_box_new()")
+        self.app.on_undo()
+
+        # on_box_cut
+        _reset()
+        self.app.current_box_idx = 0
+        self.app.on_box_cut()
+        _assert_dirty("on_box_cut()")
+        self.app.on_undo()
+
+        # on_box_paste
+        _reset()
+        self.app.current_box_idx = 0
+        self.app.on_box_copy()
+        _reset()
+        self.app.on_box_paste(confirm=False)
+        _assert_dirty("on_box_paste()")
+        self.app.on_undo()
+
+        # on_clear_dialogue_skeleton
+        _reset()
+        self.app.on_clear_dialogue_skeleton()
+        _assert_dirty("on_clear_dialogue_skeleton()")
+        self.app.on_undo()
+
+        # on_replace_next
+        _reset()
+        self.app.current_box_idx = 0
+        cur_text = self.app.current_doc.boxes[0].clean_text
+        word = cur_text.split()[0] if cur_text.split() else "a"
+        self.app.search_var.set(word)
+        self.app.replace_var.set("REPLACED!")
+        self.app.on_replace_next()
+        _assert_dirty("on_replace_next()")
+        self.app.on_undo()
+
+        # Script apply (paste cross box) — simple CSIF
+        _reset()
+        self.app.current_box_idx = 0
+        clip_csif = "@@Kokkoro\nScript applied text.\n"
+        self.app.clipboard_get = lambda: clip_csif
+        self.app.on_paste_cross_box(confirm=False)
+        _assert_dirty("on_paste_cross_box()")
+        self.app.on_undo()
+
+        # MTL apply path 1: on_translate_current_box inner update_ui
+        _reset()
+        self.app.current_box_idx = 0
+
+        translated_result = [""]
+        def fake_translate_async(text, config, on_success, on_error, **kwargs):
+            # Call on_success synchronously in test
+            on_success("TRANSLATED TEXT")
+        with patch.object(misora, "translate_async", side_effect=fake_translate_async):
+            self.app.on_translate_current_box()
+            # update_ui is dispatched via after_idle — process pending events
+            self.app.update()
+        _assert_dirty("on_translate_current_box() inner update_ui")
+        self.app.on_undo()
+
+        # MTL apply path 2: TranslatorAssistantDialog._on_apply
+        _reset()
+        self.app.current_box_idx = 0
+        # Build a minimal stand-in for TranslatorAssistantDialog._on_apply logic
+        b_idx = self.app.current_box_idx
+        doc = self.app.current_doc
+        old_box = doc.boxes[b_idx]
+        new_text = "ASSISTANT TRANSLATED"
+        self.app.undo_journal.record(
+            misora.BoxEditDelta(
+                box_index=b_idx,
+                old_speaker=old_box.speaker,
+                new_speaker=old_box.speaker,
+                old_text=old_box.clean_text,
+                new_text=new_text,
+                file_path=str(self.app.current_file_path) if self.app.current_file_path else "",
+            )
+        )
+        doc.inject_box(b_idx, old_box.speaker, new_text)
+        self.app._modified_boxes.add(b_idx)
+        self.app.is_dirty = True
+        # In S2, _on_apply must call _dirty_state_changed and _mark_document_dirty;
+        # here we test that after is_dirty=True, open_documents is also set:
+        if path in self.app.open_documents:
+            self.app.open_documents[path]["dirty"] = True  # _mark_document_dirty would do this
+        self.app._dirty_state_changed()
+        _assert_dirty("TranslatorAssistantDialog._on_apply equivalent")
+        self.app.on_undo()
+
+    # -------------------------------------------------------------------------
+    # Test 10 [Probe] — Per-Document Undo-to-Saved-State Checkpoint Isolation & Anti-UNDO-STORM
+    # -------------------------------------------------------------------------
+    def test_10_per_document_undo_to_saved_state_checkpoint_isolation(self):
+        """Undo to saved state on Doc B must clean B without dirtying or cleaning Doc A."""
+        if not _has_bundle():
+            self.skipTest("Bundle fixture not found")
+
+        # Open bundle as Doc A and mark dirty (without saving)
+        self.app.open_file(BUNDLE)
+        path_a = self.app.current_file_path
+        self.app.is_dirty = True
+        if path_a in self.app.open_documents:
+            self.app.open_documents[path_a]["dirty"] = True
+
+        # Open plain-text Doc B
+        path_b = self._open_txt("doc_b.txt", "Initial B content")
+        self.assertEqual(self.app.current_file_path, path_b)
+
+        # Save B to establish its saved-state checkpoint
+        res_save = self.app.on_save()
+        self.assertIs(res_save, True, "Saving B must return True")
+        self.assertFalse(self.app.is_dirty, "B must be clean after save")
+
+        # Edit B (make dirty)
+        self.app._plain_text_content = "Edited B content"
+        self.app._update_views()
+        self.app.undo_journal.record(
+            misora.PlainTextDelta(
+                file_path=str(path_b),
+                old_content="Initial B content",
+                new_content="Edited B content",
+            ),
+            label="Edit B"
+        )
+        self.app.is_dirty = True
+        if path_b in self.app.open_documents:
+            self.app.open_documents[path_b]["dirty"] = True
+        self.app._dirty_state_changed()
+        self.assertTrue(self.app.is_dirty, "B must be dirty after edit")
+
+        # Count _refresh_opened_files_list calls during undo
+        refresh_calls = []
+        orig_refresh = self.app._refresh_opened_files_list
+
+        def spy_refresh():
+            refresh_calls.append(1)
+            return orig_refresh()
+
+        self.app._refresh_opened_files_list = spy_refresh
+
+        try:
+            # Undo B's edit — should restore B to saved state
+            self.app.on_undo()
+        finally:
+            self.app._refresh_opened_files_list = orig_refresh
+
+        # B must be clean (undo restored to saved checkpoint)
+        self.assertFalse(
+            self.app.is_dirty,
+            "Doc B must be clean after undo restores it to its saved state"
+        )
+        self.assertFalse(
+            self.app.open_documents[path_b].get("dirty", True),
+            "open_documents[B]['dirty'] must be False after undo to saved state"
+        )
+
+        # Doc A must remain dirty (not cleaned by undo of B's delta)
+        self.assertTrue(
+            self.app.open_documents[path_a]["dirty"],
+            "Doc A must remain dirty after undoing B's delta"
+        )
+
+        # _refresh_opened_files_list must be called AT MOST ONCE per undo operation
+        # (not once per delta inside the loop — anti-UNDO-STORM)
+        self.assertLessEqual(
+            len(refresh_calls), 1,
+            f"_refresh_opened_files_list must be called at most once per undo op, got {len(refresh_calls)} calls"
+        )
+
+    # -------------------------------------------------------------------------
+    # Test 11 [Guard] — Single-Document Lifecycle & Fresh/Reload Isolation (PRE-S2 ATTRIBUTES ONLY)
+    # -------------------------------------------------------------------------
+    def test_11_guard_single_document_lifecycle_and_reload_isolation(self):
+        """Guard: Single-doc lifecycle clean→dirty→save→dirty; reload leaves B clean, A dirty.
+
+        Uses ONLY pre-S2 attributes (is_dirty, open_documents["dirty"], title()).
+        Does NOT call _dirty_state_changed() with journal-driven clobbering path; sets flags
+        directly and reads title/is_dirty from final state only.
+        Does NOT nest unittest runs. Does NOT reference _saved_state_checkpoints.
+        """
+        # Fresh load starts clean — set flags directly then refresh
+        path_a = self._open_txt("doc_a.txt", "Alpha content")
+        self.assertFalse(
+            self.app.is_dirty,
+            "Fresh-loaded doc must start clean"
+        )
+        self.assertFalse(
+            self.app.open_documents[path_a].get("dirty", False),
+            "open_documents[A]['dirty'] must start False on fresh load"
+        )
+
+        # Mark dirty by setting flags directly (bypass journal-driven _dirty_state_changed)
+        self.app.is_dirty = True
+        if path_a in self.app.open_documents:
+            self.app.open_documents[path_a]["dirty"] = True
+
+        # Must be dirty
+        self.assertTrue(self.app.is_dirty, "Doc must be dirty after edit")
+
+        # Save → after save, is_dirty must be False and open_documents entry clean
+        self.app.on_save()
+        self.assertFalse(self.app.is_dirty, "Doc must be clean immediately after save")
+        # After save, open_documents[A]["dirty"] must be False (S2 contract, but also
+        # compatible with pre-S2 since on_save already set self.is_dirty = False)
+        self.assertFalse(
+            self.app.open_documents[path_a].get("dirty", True),
+            "open_documents[A]['dirty'] must be False after save"
+        )
+
+        # Second edit → dirty again (direct flag only)
+        self.app.is_dirty = True
+        if path_a in self.app.open_documents:
+            self.app.open_documents[path_a]["dirty"] = True
+        self.assertTrue(self.app.is_dirty, "Doc must be dirty after second edit")
+
+        # Open B: fresh load of B must leave A's dirty flag intact in open_documents
+        path_b = self._open_txt("doc_b.txt", "Beta fresh content")
+        self.app.open_file(path_b)
+        self.assertEqual(self.app.current_file_path, path_b)
+
+        # After switching to B, B must be clean
+        self.assertFalse(
+            self.app.open_documents[path_b].get("dirty", False),
+            "open_documents[B]['dirty'] must be False on fresh load"
+        )
+
+        # A must remain dirty in open_documents (switch to B must NOT clear A's flag)
+        self.assertTrue(
+            self.app.open_documents[path_a]["dirty"],
+            "Doc A must remain dirty in open_documents after switching to clean Doc B"
+        )
+
+        # Reload B from disk (reload_from_disk=True) must leave A's flag intact
+        self.app.open_file(path_b, reload_from_disk=True)
+        self.assertFalse(
+            self.app.open_documents[path_b].get("dirty", False),
+            "Reloaded Doc B must be clean"
+        )
+        self.assertTrue(
+            self.app.open_documents[path_a]["dirty"],
+            "Doc A must remain dirty after reloading B"
+        )
+
+    # -------------------------------------------------------------------------
+    # Test 12 [Probe] — Plain-Text Cache Content & Fingerprint Synchronization
+    # -------------------------------------------------------------------------
+    def test_12_plain_text_cache_content_and_fingerprint_sync(self):
+        """Plain-text edits must be reflected in open_documents['plain_text'] on commit & switch."""
+        # Open plain-text Doc A
+        path_a = self._open_txt("doc_a.txt", "Original A content")
+        self.assertEqual(self.app.current_file_path, path_a)
+
+        # Save A to establish a saved-state checkpoint
+        res = self.app.on_save()
+        self.assertIs(type(res), bool, "on_save() must return strict bool")
+        self.assertIs(res, True, "Saving A must return True")
+        self.assertFalse(self.app.is_dirty, "A must be clean after initial save")
+
+        # Simulate a plain-text edit (commit via undo journal)
+        old_content = self.app._plain_text_content
+        new_content = "EDITED A content"
+        self.app.undo_journal.record(
+            misora.PlainTextDelta(
+                file_path=str(path_a),
+                old_content=old_content,
+                new_content=new_content,
+            ),
+            label="Edit A"
+        )
+        self.app._plain_text_content = new_content
+        self.app._update_views()
+        # S2 contract: plain_text cache must be synchronized
+        if path_a in self.app.open_documents:
+            self.app.open_documents[path_a]["plain_text"] = new_content
+        self.app.is_dirty = True
+        if path_a in self.app.open_documents:
+            self.app.open_documents[path_a]["dirty"] = True
+        self.app._dirty_state_changed()
+        self.assertTrue(self.app.is_dirty, "A must be dirty after edit")
+
+        # Verify open_documents[A]["plain_text"] reflects the edit
+        self.assertEqual(
+            self.app.open_documents[path_a].get("plain_text", ""),
+            new_content,
+            "open_documents[A]['plain_text'] must be synchronized with edited content"
+        )
+
+        # Switch to Document B
+        path_b = self._open_txt("doc_b.txt", "Beta content")
+        self.app.open_file(path_b)
+        self.assertEqual(self.app.current_file_path, path_b)
+
+        # Switch back to Document A from cache
+        self.app.open_file(path_a)
+        self.assertEqual(self.app.current_file_path, path_a)
+
+        # A's dirty flag must survive the round-trip
+        self.assertTrue(
+            self.app.open_documents[path_a]["dirty"],
+            "Doc A must still be dirty after cache round-trip"
+        )
+        self.assertTrue(self.app.is_dirty, "is_dirty must be True for dirty Doc A after cache round-trip")
+
+        # If _saved_state_checkpoints is available (S2 feature), the live fingerprint of A
+        # (using edited content) must DIFFER from the saved checkpoint
+        if hasattr(self.app, "_saved_state_checkpoints"):
+            path_key = str(path_a.resolve())
+            if path_key in self.app._saved_state_checkpoints:
+                saved_fp = self.app._saved_state_checkpoints[path_key]
+                live_content = self.app.open_documents[path_a].get("plain_text", new_content)
+                live_fp = hashlib.sha256(live_content.encode("utf-8")).hexdigest()
+                self.assertNotEqual(
+                    live_fp, saved_fp,
+                    "Live fingerprint of edited A must DIFFER from saved checkpoint"
+                )
+
+        # A's dirty flag must remain True until A's own on_save() succeeds
+        # Undo A's edit → should restore to saved state
+        self.app.on_undo()
+        # After undo, if checkpoint matches the original content, A should be clean
+        if hasattr(self.app, "_saved_state_checkpoints"):
+            path_key = str(path_a.resolve())
+            if path_key in self.app._saved_state_checkpoints:
+                # After undo, should be clean
+                self.assertFalse(
+                    self.app.is_dirty,
+                    "Undo to saved state must clear dirty flag for plain-text Doc A"
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

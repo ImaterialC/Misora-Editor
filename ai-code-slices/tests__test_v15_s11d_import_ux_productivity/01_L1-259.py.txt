@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+S11d (v1.4.14) Verification Suite — Import from XUAT UX & Editor Productivity:
+  - Q-06: MouseWheel label / checkbox / scope_cmb / empty-state propagation in ImportFromXUATDialog
+          without clobbering focus-gated tk.Text inner scroll
+  - Q-07: Per-group tri-state Select All headers (single-visual ttk.Button, O(1) guard,
+          Missing/Locked exclusion, filter-agnostic toggle, tooltip, rebuild hygiene)
+  - Q-08: Multi-line Box 0 Synopsis import (empty-with-no-key skip, non-empty import/Undo/Pass 3,
+          cleared-in-editor import via _original_metadata_by_path, unconditional has_v inner scroll,
+          U-18 Box 0 immunity, Document Identity Guard coverage)
+  - Q-09: Archiving header cleanup (zero "Import Complete —") & Pass 1/3..3/3 progress labels
+  - Q-10: Select All / Deselect All Box controls in gd_header across Dialogue & All Script views + Box 0
+  - Q-11: Safe MTL Globe (🌐) button (Google/DeepL URLs only, clipboard copy on dialogue, Box 0 safe)
+  - Q-12: Window title episode metadata (sanitized/<=65 char truncation, edit/Undo/cache-hit tab switch/close)
+
+Regression Guards (2):
+  - Guard 1: S11 Document Identity Guard & U-11 pre-pass actor exclusion remain intact
+  - Guard 2: S11c unified txt_quick_edit & S11b strict Translation\\en\\Text scanner remain intact
+"""
+from __future__ import annotations
+
+import shutil
+import sys
+import tempfile
+import tkinter as tk
+from tkinter import ttk
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+_REPO = Path(__file__).resolve().parent.parent
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+import misora  # noqa: E402
+from core.story_ast import Record, StoryDocument  # noqa: E402
+from core.xuat_cleanup import AppliedXuatRecord, classify_cleanup_candidates  # noqa: E402
+from core.xuat_index import build_xuat_index, resolve_xuat_text_roots  # noqa: E402
+
+
+def _collect_descendants(widget: tk.Misc) -> list[tk.Misc]:
+    out: list[tk.Misc] = []
+    for child in widget.winfo_children():
+        out.append(child)
+        out.extend(_collect_descendants(child))
+    return out
+
+
+class _DummyWheelEvent:
+    def __init__(self, delta: int = -120) -> None:
+        self.delta = delta
+
+
+class S11dTestBase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="misora_v15_s11d_"))
+        self.config_path = self.tmp_dir / "misora_config.json"
+        self.config_path.write_text("{}", encoding="utf-8")
+
+        self.patches = [
+            patch.object(misora, "CONFIG_PATH", self.config_path),
+            patch.object(misora.messagebox, "showinfo", return_value=None),
+            patch.object(misora.messagebox, "showwarning", return_value=None),
+            patch.object(misora.messagebox, "showerror", return_value=None),
+            patch.object(misora.messagebox, "askyesno", return_value=True),
+            patch.object(misora.messagebox, "askyesnocancel", return_value=False),
+        ]
+        for p in self.patches:
+            p.start()
+
+        self.app = misora.MisoraApp(restore_session=False, show_splash=False)
+        self.app._test_bypass_dialogs = True
+        self.app.withdraw()
+        self.app.backup_folder = str(self.tmp_dir / "backups")
+        self.app.xuat_archive_dir = self.tmp_dir / "backups" / "xuat_archive"
+
+    def tearDown(self) -> None:
+        try:
+            dlg = getattr(self.app, "_import_xuat_dialog", None)
+            if dlg is not None and dlg.winfo_exists():
+                dlg._on_close()
+        except Exception:
+            pass
+        try:
+            cdlg = getattr(self.app, "_xuat_cleanup_dialog", None)
+            if cdlg is not None and cdlg.winfo_exists():
+                cdlg._on_close()
+        except Exception:
+            pass
+        try:
+            if hasattr(self.app, "logger") and self.app.logger:
+                self.app.logger.close()
+        except Exception:
+            pass
+        try:
+            if self.app is not None:
+                self.app.destroy()
+        except Exception:
+            pass
+        self.app = None
+        for p in reversed(self.patches):
+            try:
+                p.stop()
+            except Exception:
+                pass
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def _make_xuat_tree(self) -> tuple[Path, Path]:
+        proj_dir = self.tmp_dir / "proj"
+        text_dir = proj_dir / "BepInEx" / "Translation" / "en" / "Text"
+        text_dir.mkdir(parents=True, exist_ok=True)
+        return proj_dir, text_dir
+
+    def _open_story(self, doc: StoryDocument, name: str = "s11d_story.v2.txt") -> Path:
+        p = self.tmp_dir / name
+        p.write_text(doc.to_v2_text(), encoding="utf-8")
+        self.app.open_file(p)
+        return p
+
+
+class TestV15S11dImportUxProductivity(S11dTestBase):
+    """4 failing-first Probes + 2 Regression Guards for S11d (v1.4.14)."""
+
+    def test_probe_1_import_mousewheel_over_labels_and_tristate_group_select_all(self) -> None:
+        """[Probe 1] Q-06 recursive MouseWheel (preserving Text inner scroll, covering scope_cmb & empty labels) + Q-07 tri-state group headers."""
+        proj_dir, text_dir = self._make_xuat_tree()
+        (text_dir / "Main.txt").write_text(
+            "第一章=Chapter 1\n"
+            "プロローグ=Prologue\n"
+            "ペコリーヌ=Pecorine\n"
+            "重複セリフ=Dup A\n"
+            "ロックセリフ=Locked EN\n"
+            "一致セリフ=Matched EN\n",
+            encoding="utf-8",
+        )
+        (text_dir / "Alt.txt").write_text(
+            "重複セリフ=Dup B\n",
+            encoding="utf-8",
+        )
+        self.app._set_project_folder(proj_dir)
+
+        doc = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["第一章"]),
+            Record(cmd_id=32, cmd_name="cmd_32", args=["プロローグ"]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "重複セリフ"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "ロックセリフ"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "未翻訳なし"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["ペコリーヌ", "一致セリフ"]),
+        ])
+        self._open_story(doc, "probe1.v2.txt")
+        self.app.current_box_idx = 1
+        self.app.on_toggle_lock_current_box()
+
+        idx = build_xuat_index([proj_dir])
+        dlg = self.app.on_import_from_xuat(xuat_index=idx)
+        self.assertIsNotNone(dlg)
+        dlg.update_idletasks()
+
+        # Q-06: Verify recursive MouseWheel bound on child labels, checkboxes, section headers, scope_cmb
+        row_dup = dlg._rows[0]
+        card = row_dup["frame"]
+        labels = [w for w in _collect_descendants(card) if isinstance(w, tk.Label)]
+        self.assertTrue(labels, "Expected card tk.Label descendants")
+        for lbl in labels:
+            self.assertTrue(
+                bool(lbl.bind("<MouseWheel>")),
+                f"Expected <MouseWheel> bound on child label {lbl.cget('text')!r}",
+            )
+        self.assertTrue(bool(row_dup["cb_skip"].bind("<MouseWheel>")))
+
+        # Section header child labels also have <MouseWheel>
+        sec_labels = [
+            w for w in _collect_descendants(dlg.rows_frame)
+            if isinstance(w, tk.Label) and "Dialogue Boxes" in str(w.cget("text"))
+        ]
+        self.assertTrue(sec_labels)
+        self.assertTrue(bool(sec_labels[0].bind("<MouseWheel>")))
+
+        # scope_cmb explicitly bound to _on_outer_mousewheel to block accidental dropdown changes
+        combos = [w for w in _collect_descendants(card) if isinstance(w, ttk.Combobox)]
+        self.assertEqual(len(combos), 1)
+        scope_cmb = combos[0]
+        self.assertTrue(bool(scope_cmb.bind("<MouseWheel>")))
+        with patch.object(dlg.list_canvas, "yview_scroll") as mock_yscroll:
+            before_scope = row_dup["var_scope"].get()
+            func_name = scope_cmb.bind("<MouseWheel>")
+            # Invoke via _on_outer_mousewheel contract directly via Tcl cmd check & call
+            res = dlg._on_outer_mousewheel(_DummyWheelEvent(-120))
+            self.assertEqual(res, "break")
+            mock_yscroll.assert_called()
+            self.assertEqual(row_dup["var_scope"].get(), before_scope)
+            self.assertIn("_on_outer_mousewheel", func_name)
+
+        # tk.Text widgets retain focus-gated inner scroll (NOT overwritten by recursive _on_outer_mousewheel)
+        txt_r = row_dup["txt_right"]
+        self.assertNotIn("_on_outer_mousewheel", txt_r.bind("<MouseWheel>"))
+
+        # Empty-state placeholder label gets explicit <MouseWheel> binding when no boxes match
+        orig_boxes = list(doc.boxes)
+        try:
+            doc.boxes = []
+            dlg._populate_rows()
+            empty_labels = [w for w in _collect_descendants(dlg.rows_frame) if isinstance(w, tk.Label)]
+            self.assertTrue(empty_labels, "Expected empty-state placeholder label inside rows_frame")
+            self.assertTrue(bool(empty_labels[0].bind("<MouseWheel>")))
+        finally:
+            doc.boxes = orig_boxes
+            dlg._populate_rows()
+            dlg.update_idletasks()
+
+        # Q-07: Tri-state group Select All buttons & inspectable state map (with Q-15 3-icon selection trio)
+        self.assertTrue(hasattr(dlg, "_group_select_states"))
+        self.assertTrue(hasattr(dlg, "_group_select_buttons"))
+        for gk in ("metadata", "actors", "dialogue"):
+            self.assertIn(gk, dlg._group_select_buttons)
+            btn = dlg._group_select_buttons[gk]
+            self.assertIsInstance(btn, ttk.Button)
+            self.assertEqual(dlg._group_select_states[gk], "all")
+            self.assertEqual(btn.cget("text"), "Deselect All")
+            self.assertTrue(str(btn.cget("image")))
+            self.assertTrue(hasattr(btn, "_tooltip"))
+            self.assertIn("all filters", btn._tooltip.text.lower())
+
+        # O(1) re-entrancy guard + Missing & Locked exclusions + filter-agnostic toggling
+        dlg._set_filter("duplicates")  # only row 0 visible
+        with patch.object(dlg, "_update_group_header_state", wraps=dlg._update_group_header_state) as spy_upd:
+            dlg._on_group_select_all("dialogue")
+            self.assertEqual(spy_upd.call_count, 1, "Bulk toggle must call _update_group_header_state once")
+
+        self.assertEqual(dlg._group_select_states["dialogue"], "none")
+        self.assertEqual(dlg._group_select_buttons["dialogue"].cget("text"), "Select All")
+        # Both visible duplicate (idx 0) and filtered-out matched row (idx 3) were deselected (var_skip=True)
+        self.assertTrue(dlg._rows[0]["var_skip"].get())
+        self.assertTrue(dlg._rows[3]["var_skip"].get())
+        # Missing row (idx 2, 0 candidates) stays ineligible / untouched
+        self.assertFalse(dlg._rows[2]["var_skip"].get())
+        # Locked row (idx 1) stays locked/skipped
+        self.assertTrue(dlg._rows[1]["var_skip"].get())
+
+        # Partial state when 1 eligible row is toggled back ON ("Some selected" — NEVER "One selected")
+        dlg._rows[0]["var_skip"].set(False)
+        self.assertEqual(dlg._group_select_states["dialogue"], "partial")
+        self.assertEqual(dlg._group_select_buttons["dialogue"].cget("text"), "Some selected")
+        self.assertNotIn("one selected", str(dlg._group_select_buttons["dialogue"].cget("text")).lower())
+
+        # Clicking header on partial deselects all eligible -> none
+        dlg._on_group_select_all("dialogue")
+        self.assertEqual(dlg._group_select_states["dialogue"], "none")
+        self.assertEqual(dlg._group_select_buttons["dialogue"].cget("text"), "Select All")
+        self.assertTrue(dlg._rows[0]["var_skip"].get())
+
+        # Reload rebuilds state cleanly with zero stale button references
+        dlg._populate_rows()
+        self.assertEqual(dlg._group_select_states["dialogue"], "all")
+

@@ -1,0 +1,99 @@
+### Fixed
+- **Snapped Half-Screen Narrow Reachability (`T-08b-1`, `MAP-043`):**
+  - Lowered `MisoraApp.minsize` in `misora.py` from `(980, 620)` to `(720, 620)` (honoring `h_paned` `602px` floor while allowing `946x720` @ 100% DPI and `768x720` @ 125% DPI snap-half widths cleanly).
+  - Reordered `MisoraApp._build_status_bar()` to pack critical right-side actions first (`btn_save`, then `btn_revert`, then `cb_sync_xuat`, all `side="right"`), followed by `lbl_status` (`side="left", fill="x", expand=True`, `width=1, anchor="w"`) so long status strings truncate gracefully without pushing `Save`/`Revert` off-screen even with `status_progress_bar` active (`after=lbl_status`), while preserving `gd_header` Row 1 (`test_v15_s04` X-order) and `T-08` Feature Freeze.
+- **Residual `winfo_ismapped()` Audit (`MAP-045`):**
+  - Switched `MisoraApp._update_dialogue_select_box_ui()` (`cb_dialogue_select`, guarding `after=self.lbl_gd_title`) and `TranslatorAssistantDialog._on_fetch_all()` (`comp_frame`, guarding `before=self.lbl_status`) to `winfo_manager() != "pack"`, eliminating redundant re-pack under withdrawn roots while keeping all 3 `_redraw_pixel_rulers()` lines (4 `winfo_ismapped()` calls) unchanged for realized canvas alignment.
+- **Explicit Coverage Disposition (`MAP-046`):**
+  - Recorded `T-06b` as `DEFERRED` under Feature Freeze, `Q-04.1.2/3` as `MANUAL-PENDING`, and the sub-`720px` work-area vs `sanitize_window_geometry` `400x300` watch note in `docs/project/OPEN_ISSUES.md`.
+- **Regression Coverage (`tests/test_stab_w2_03_t08b1_narrow_reachability.py`):**
+  - Added 7 mapped shared-root (`1280x820+40+40`) tests verifying `minsize(720, 620)`, `946x720` & `768x720` status/progress reachability with 200-char text, dock-collapsed `view_group` (`All Script` / `Preview`) + `test_v15_s04` X-order, `1280x820` bottom-bar order, `MAP-045` withdrawn single-pack + AST 3-line ruler check, and `STAB-W2-02` `sanitize_window_geometry` snap-half interoperability.
+
+### Verification
+- BOM-safe `compile()` (`encoding="utf-8-sig"`, `-W error::SyntaxWarning`) clean across `__init__.py`, `misora.py`, and `tests/test_stab_w2_03_t08b1_narrow_reachability.py`; `countTestCases() == 638` (`+7`).
+- Targeted 12-suite gate: `88 PASS + 0 SKIP + 0 FAIL + 0 ERROR`.
+- Monolithic `unittest discover -s tests -v`: `592 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; only known missing `storydata_1001005.unity3d` fixture items in `test_s8b2_memory_guards`; hit Windows GDI `Fail to allocate bitmap` in trailing `test_v15_s11e_polish_splash_menu_tooltips`; standalone `test_v15_s11e` passed `9/9 OK` in `45.092s`). `T-08b` remains `ACTIVE / MANUAL-PENDING` until Windows snap-half QA sign-off `M-1..M-5`.
+
+## [1.4.15.16] — 2026-12-02 (STAB-W2-02 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`Wave 2 Slice 2`: `T-08a` open sub-item / `MAP-042`, `MAP-044`), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Fixed
+- **Main-Window Geometry Clamping & Minimized/Degenerate Prefs Guard (`T-08a` Open Sub-Item, `MAP-042`):**
+  - Added `_parse_tk_geometry()` in `misora.py` to parse signed `+-N` and legacy `-N` Tk geometry offsets safely (returning `None` on empty/malformed/zero-dim inputs), and updated `sanitize_window_geometry()` with backward-compatible `work_area` / `work_area_fn` center-point `(x + w // 2, y + h // 2)` monitor selection, small-work-area dimension clamping, full-containment `(x, y)` bounds with `wa_top`/`wa_left` enforced last, and strict `f"{w}x{h}+{x}+{y}"` Tk formatting.
+  - Updated `MisoraApp.__init__` saved geometry restoration to pass `work_area_fn=self._get_monitor_work_area`, guard empty strings, and log `tk.TclError`/unexpected restore failures cleanly.
+  - Added `MisoraApp._clamp_window_to_work_area()` invoked at the end of `_deferred_restore()` `finally:` after splash dismissal and reveal (strictly guarded on `winfo_exists()`, `not _destroyed`, `not _caller_withdrew`, `state() == "normal"`, and non-degenerate live `geometry()`), keeping caller overrides intact.
+  - Added `_resolve_persistable_window_geometry()` used by `MisoraApp._save_user_prefs()` so `iconic` (`-32000,-32000`), `withdrawn`, or degenerate (`< 200x150`) states preserve `self._saved_geometry` rather than overwriting config.
+- **Win32 x64 `HMONITOR` Prototype Safety (`MAP-044`):**
+  - Updated `MisoraApp._get_monitor_work_area()` to delegate to `_get_work_area(int(x), int(y), fallback_widget=self)` (removing untyped `ctypes.windll.user32` calls) while preserving its never-raise fallback contract and leaving `_get_work_area()`'s `ArgumentError` propagation unchanged.
+- **Regression Coverage (`tests/test_stab_w2_02_t08a_geometry_win64.py`):**
+  - Added 8 isolated low-GDI tests (`0` `MisoraApp` instantiations) covering signed `+-N`/`-N` parsing, full-containment & small-work-area clamping, multi-monitor center selection & disconnected recovery, legacy 3-arg `S9c` compatibility, 64-bit `HMONITOR > 2**32` round-trip, `_clamp_window_to_work_area()` guards, bare withdrawn `tk.Tk()` round-trip, and `_save_user_prefs()` geometry preservation.
+
+### Verification
+- BOM-safe `compile()` (`encoding="utf-8-sig"`, `-W error::SyntaxWarning`) clean across `__init__.py`, `misora.py`, and `tests/test_stab_w2_02_t08a_geometry_win64.py`; `countTestCases() == 631` (`+8`).
+- Targeted 8-suite gate: `73 PASS + 0 SKIP + 0 FAIL + 0 ERROR` (`8/8` in `0.503s` + `65/65` in `103.108s`).
+- Monolithic `unittest discover -s tests -v`: `571 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; only known missing `storydata_1001005.unity3d` fixture items in `test_s8b2_memory_guards`; hit Windows GDI `Fail to allocate bitmap` in trailing `test_v15_s11e_polish_splash_menu_tooltips.test_probe_2...`; standalone `test_v15_s11e_polish_splash_menu_tooltips` passed `9/9 OK` in `28.994s`). `T-08a` remains `ACTIVE / MANUAL-PENDING` until Windows dual-monitor/DPI manual QA sign-off (`M-1..M-6`).
+
+## [1.4.15.15] — 2026-12-02 (STAB-W2-01 — Internal Stabilization Patch, NOT a Public Release)
+
+> **Release authority note:** Project-specific 4-part internal stabilization increment (`Wave 2 Start`: `T-03` / `MAP-040`, `MAP-041`), NOT SemVer 2.0.0. Public release remains `1.4.15`; `v1.5.0` remains `CANCELLED / NOT RELEASED`.
+
+### Fixed
+- **All Script Single-Active-Card Highlight & Pool-Card Reuse (`T-03`, `MAP-040`, `MAP-041`):**
+  - Added `MisoraApp._as_highlighted_idx` visual state tracker in `misora.py` alongside `MisoraApp._sync_as_active_highlight(force_box0=False)` to enforce the single-active-card visual invariant across all visible pooled dialogue cards (`_as_visible_cards`) regardless of whether callers pre-mutate `current_box_idx` / `is_box0_active`, while refreshing `_as_box0_card` only on Box 0 transitions (`force_box0`, `is_box0`, or `_as_highlighted_idx in (None, -1)`).
+  - Updated `MisoraApp._set_as_active_card()` to delegate to `_sync_as_active_highlight(force_box0=(old_idx == -1 or new_idx == -1))`.
+  - Updated `MisoraApp._layout_as_visible_cards()` to clear `_as_highlighted_idx` on empty docs, sync `_as_box0_card` before overwriting `_as_highlighted_idx` when Box 0 active status changes (or on initial `None` / `force_rebind`), re-sync visual active state in the `else:` pool-card reuse branch (`force_rebind=False`), and keep `_as_highlighted_idx` synchronized after visible slot layout.
+  - Updated `MisoraApp.on_toggle_lock_current_box()` to call `_sync_as_active_highlight()` after patching card headers in All Script mode, and reset `_as_highlighted_idx = None` across all 6 lifecycle transitions (`_on_toggle_continuous_view`, `open_file`, `_clear_card_registry`, `_render_continuous_view`, `_reset_editor_to_empty_state`, and `close_file`).
+- **Regression Coverage (`tests/test_stab_w2_01_t03_all_script_highlight.py`):**
+  - Added 7 real-`MisoraApp` regression tests covering Pin ON/OFF navigation, `_jump_to_speaker`, index-`0` transitions, direct card clicks interleaved with navigation/Pin, Box 0 entry/exit, real canvas scroll pool-card reuse (`force_rebind=False`), lock-card clicks + structural inserts + view/open/close resets, `S15` multi-select preservation, reserved lock-slot x-position parity, and zero `_render_continuous_view()` rebuilds during navigation.
+
+### Verification
+- BOM-safe `compile()` (`encoding="utf-8-sig"`, `-W error::SyntaxWarning`) clean across `__init__.py`, `misora.py`, and `tests/test_stab_w2_01_t03_all_script_highlight.py`.
+- `countTestCases() == 623` (`+7`). Targeted suites: `test_stab_w2_01_t03_all_script_highlight` (`7/7 OK`, `11.955s`) + 6 All Script / UI / Quick Edit regression suites (`44/44 OK`, `92.762s`; `51/51 OK` total).
+- Monolithic `unittest discover -s tests -v`: `564 PASS + 35 SKIP + 3 FAIL + 2 ERROR` (`TCL_ASYNC_DELETE=0`; only known missing `storydata_1001005.unity3d` items in `test_s8b2_memory_guards`; hit Windows GDI `Fail to allocate bitmap` in trailing `test_v15_s11e_polish_splash_menu_tooltips.test_probe_2...`; standalone `test_v15_s11e_polish_splash_menu_tooltips` passed `9/9 OK` in `43.433s`). `T-03` remains `ACTIVE` / `MANUAL-PENDING` until Windows manual QA sign-off (`M-1..M-6`).
+
+## [1.4.15.14] — 2026-12-02 (STAB-W1-11 — Internal Stabilization Patch, NOT a Public Release)
+- **Load-Time External Bundle Fingerprint & Authoritative Save Verification (`MAP-020`, `DEC-18` Option B1, `DEC-21` — `core/bundle_io.py`, `core/__init__.py`, `misora.py`):**
+  - Added `FileFingerprint(size, mtime_ns, sha256)`, `ExternalBundleModifiedError(BundleIOError)`, single-FD 64 KiB streaming `compute_file_fingerprint()` with `fstat` stability retry, and zero-TOCTOU `load_bundle_story_with_fingerprint()` while preserving thin 4-tuple `load_bundle_story()` stamping `doc._source_fingerprint` and `BUG-04` env disposal.
+  - Added optional `expected_source_sha256: Optional[str] = None` to `save_bundle_story()` checking disk existence + live SHA-256 (wrapping `FileNotFoundError` into `ExternalBundleModifiedError`) before `mkdir`/`d.save()`/backup/repack and reusing the verified `(mtime_ns, size)` baseline for Gate 7 intra-save verification.
+  - Stored single-source-of-truth `entry["source_fingerprint"]` across all 6 bundle write/reload paths (`open_file`, `on_save`, `_save_document_entry`, `reload_from_disk`/`_reload_diverged_entry_from_disk`, `on_replace_all`, and `_sync_open_bundle_after_disk_restore`), preserving `DEC-21` `stale_disk_diverged` precedence via local non-sticky `bypass_dec18`.
+  - Added Layer 1 preflight (`_check_external_bundle_conflict_before_save` / `_prompt_external_bundle_conflict`) before `inject_box()`/`.bak`/repack (fast-path skipping unchanged `(size, mtime_ns)`, silent refresh on identical-SHA `mtime_ns`-only changes, missing-bundle recovery keeping edits + `dirty=True` + `stale_disk_diverged=True`), Layer 2 `ExternalBundleModifiedError` catch with single guarded retry and zero duplicate `.bak` or spurious `showerror`, and `_on_app_exit()` `_exit_in_progress` re-entrancy guard.
+- **Test-Fixture Reconciliation & Regression Suite (`tests/test_s2_dirty_contract.py`, `tests/test_stab_w1_11_bundle_external_fingerprint.py`):**
+  - Reconciled `tests/test_s2_dirty_contract.py::test_07` (`E.3`: populated synthetic English `_original_jp_by_uid` + `sync_manager.register_jp_key()` and asserted `mock_batch_sync.assert_called_once()`).
+  - Added `tests/test_stab_w1_11_bundle_external_fingerprint.py` (`8` zero-GDI tests, `0` Tk roots).
+- **Governance (`__init__.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Updated `__init__.__version__` (`1.4.15.14`), `AGENTS.md` §8, `PROJECT_STATE.md` (Wave 1 COMPLETE; next planned work -> `Wave 2 / STAB-W2-01` pending Project Lead charter), and `docs/project/OPEN_ISSUES.md` (closed `MAP-020` and `E.3`).
+- **Verification:** `countTestCases() == 616`; targeted 14-suite gate `108 PASS + 10 SKIP + 0 FAIL + 0 ERROR` (`17/17` `skipped=3` in `28.848s` + `42/42` `skipped=7` in `70.685s` + `49/49` in `43.677s`; `test_s2_dirty_contract::test_07` PASS); monolithic `unittest discover -s tests -v`: `PASS=557 SKIP=35 FAIL=3 ERROR=2 TCL_ASYNC_DELETE=0` (`test_s8b2_memory_guards` `3 FAIL + 2 ERROR` only; hit Windows GDI `Fail to create pixmap with Tk_GetPixmap` in trailing `test_v15_s11e`; standalone `test_v15_s11e` passed `9/9 OK` in `27.892s`).
+
+## [1.4.15.13] — 2026-12-02 (STAB-W1-10 — Internal Stabilization Patch, NOT a Public Release)
+- **`BatchTranslateDialog` Document-Identity Guard, Partial-Apply Safety & Teardown (`MAP-017` — `misora.py`):**
+  - Snapshotted `(target_doc, doc_obj_id, target_file_path, target_norm_path)` and per-item `(b_idx, box_uid, spk, clean_text, pre_src_hash)` in `BatchTranslateDialog._start_batch()`, passing `file_path` to `undo_journal.begin_batch()`.
+  - Added `_is_target_doc_active()` and enforced 4-factor verification in `_poll_worker_queue()`: discards queued results on active-document mismatch, sets `_cancelled` + `_aborted_doc_mismatch`, logs via `logger.warning`, and closes `_batch_open` strictly once (`BUG-14`).
+  - Re-resolves targets by `_get_box_uid()` before and after `inject_box()`, re-checks `is_box_locked()` and `_hash_mtl_source()`, reads live `speaker` and `clean_text` (`live_spk`, `live_old_tx`), records `old_seg_texts`/`new_seg_texts` on `BoxEditDelta`, rolls back AST if `undo_journal.record()` raises, marks target dirty and syncs `open_documents[open_k]["modified_box_uids"]` per applied box, and gates `_update_views()` on `_is_target_doc_active()` (preserving `Doc A -> B -> A` view refreshes while never marking switched-to Doc B dirty or clean docs dirty when `_applied_count == 0`).
+  - Hardened `BatchTranslateDialog.destroy()` to set `_cancelled = True` / `_is_running = False`, call `_end_undo_batch()`, call `safe_grab_release(self)`, and clear `_target_doc`.
+- **Fail-Closed Bundle Non-Target Raw-Byte Verification (`MAP-021` — `core/bundle_io.py`):**
+  - Eliminated the vacuous `b""` fallback in `_get_raw_bytes()`; `get_raw_data()` exceptions, non-bytes returns (`None`, `int`, `str`, `MagicMock`), and missing raw-byte accessors now raise `BundleIOError` immediately without falling back to stale `raw_data`, while accepting `bytes`/`bytearray`/`memoryview` and preserving genuine `b""` assets (`test_p3_s03_binary_v2` compatible; residual manual Windows smoke-save QA on a real `.unity3d` bundle noted).
+- **Production Test-Mock Removal & `Box.__deepcopy__` Isolation Guard (`MAP-027`, `MAP-035` — `core/text_encoding.py`, `tests/test_s2_dirty_contract.py`):**
+  - Removed `hasattr(Path.write_text, "_mock_name")` from `write_atomic_encoded()` and migrated `test_s2_dirty_contract.py::test_04` to `patch.object(Path, "write_bytes", side_effect=OSError("Disk full"))` (pre-existing `STAB-W1-09` fixture drift in `test_07` left untouched and tracked for `STAB-W1-11`).
+  - Kept `core/story_ast.py` untouched (`Box.__deepcopy__` preserved per `AGENTS.md §3`) and closed `MAP-035` via permanent `Box.__deepcopy__` / `BoxSnapshot` / `clone_boxes` isolation guard test.
+- **Regression Tests & Governance (`tests/test_stab_w1_10_batch_rawbytes_mock_deepcopy.py`, `__init__.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Added `tests/test_stab_w1_10_batch_rawbytes_mock_deepcopy.py` (`5` zero-GDI tests, `0` Tk roots).
+  - Updated `__init__.__version__` (`1.4.15.13`), `AGENTS.md` §8, `PROJECT_STATE.md` (next planned work -> `STAB-W1-11` `MAP-020` + `test_s2_dirty_contract::test_07`), and `docs/project/OPEN_ISSUES.md` (closed `MAP-017`, `MAP-021`, `MAP-027`, `MAP-035`).
+- **Verification:** `countTestCases() == 608`; targeted 13-suite gate `121 PASS + 7 SKIP + 1 pre-existing FAIL` (`5/5` in `0.078s` + `77/77` `skipped=2` in `74.467s` + `39/40` non-skipped `skipped=5` in `100.621s`, only pre-existing `test_s2_dirty_contract::test_07`); monolithic `unittest discover -s tests -v`: `PASS=545 SKIP=35 FAIL=4 ERROR=2 TCL_ASYNC_DELETE=0` (`test_s8b2_memory_guards` `3 FAIL + 2 ERROR`, `test_s2_dirty_contract::test_07` `1 FAIL`; hit Windows GDI `0x80000003` in trailing `test_v15_s11e`; standalone `test_v15_s11e` passed `9/9 OK` in `25.982s`).
+
+## [1.4.15.12] — 2026-12-02 (STAB-W1-09 — Internal Stabilization Patch, NOT a Public Release)
+- **JP-Key Provenance & Anti-Poisoning (`MAP-025`, `MAP-029`, `MAP-030`, `MAP-031` — `core/undo_journal.py`, `misora.py`):**
+  - Added optional backward-compatible `jp_keys: Optional[List[Optional[str]]] = None` on `BoxStructuralDelta` (`core/undo_journal.py`) and initialized `self._box_clipboard_jp_keys: Optional[List[Optional[str]]] = None` in `MisoraApp.__init__()` alongside `_box_clipboard` (without modifying `BoxSnapshot`).
+  - Propagated JP keys on internal Copy/Cut -> Paste-Insert and non-destructively across multi-cycle Cut/Undo/Redo in `_apply_delta(BoxStructuralDelta)`; external system clipboard pastes, `on_box_new()`, and `_on_card_paste_caret()` overflow boxes never register English text as JP keys.
+  - Added `_sync_modified_uids_from_indices()` before structural AST mutations and synced `_modified_box_uids` + `open_documents[open_k]` before `_resync_box_indices_from_uids()` across `on_box_new()`, `on_box_cut()`, `on_box_paste()`, and `_on_card_paste_caret()`.
+  - Stopped `open_file()` cache-hit (`staged["kind"] == "cache"`) backfill from `b.clean_text`, gated `on_save()` fallback strictly on `_original_jp_by_uid is None`, and updated `on_box_paste(mode="replace")` to unregister all `replaced_old_uids`, discard `old_uid` from `_modified_box_uids`, sync `open_documents`, and roll back `_modified_box_uids` + `sync_manager` atomically on failure.
+- **Raw v2 Structural-Signature Remap & Unregister Hygiene (`MAP-026`, `MAP-028` — `misora.py`):**
+  - Updated `_remap_locks_and_jp_keys()` and `on_apply_raw_commands()` to use two-pass `_box_structural_signature` matching (Pass 1 across positions with `voice_cue` tie-breaker only on duplicates; Pass 2 in-place structural-shell text edit with swapped `voice_cue` guard; direct lock & `_modified_box_uids` remap via `verified_old_to_new`; never fabricating `b.clean_text`).
+  - Enforced `sync_manager.unregister_jp_keys()` across `close_file()` (active-tab union), `open_file(reload_from_disk=True)` (via `_find_open_doc_key()` before new registration), `on_apply_raw_commands()`, `_apply_delta(DocumentRecordsDelta)`, `on_box_cut()`, `_apply_delta(BoxStructuralDelta)` delete branch, and `on_box_paste(mode="replace")`.
+- **`MAP-060` (`DEC-19` Option C1) Deduped Ineligible/Orphan UX Visibility (`misora.py`):**
+  - Preserved `_clearable_xuat_sets()`, added unified token-deduplicated `meta["ineligible_box_count"]` in `_build_xuat_batch_targets()`, emitted structured `INFO` log in `_sync_modified_boxes_to_xuat()` even when `targets == []`, added headless-safe `on_save()` status suffix, logged cleared `orphan_uids` in `_save_document_entry()` without mutating active status, and guarded Box 0 / empty-doc fallback in `on_save()`.
+- **Regression Tests & Governance (`tests/test_stab_w1_09_jpkey_provenance_xuat_clear.py`, `__init__.py`, `AGENTS.md`, `PROJECT_STATE.md`, `docs/project/OPEN_ISSUES.md`):**
+  - Added `tests/test_stab_w1_09_jpkey_provenance_xuat_clear.py` (`7` zero-GDI tests, `0` Tk roots).
+  - Updated `__init__.__version__` (`1.4.15.12`), `AGENTS.md` §8, `PROJECT_STATE.md` (next planned work -> `STAB-W1-10`), and `docs/project/OPEN_ISSUES.md` (closed `MAP-025`, `MAP-026`, `MAP-028..031`, `MAP-060`).
+- **Verification:** `countTestCases() == 603`; targeted 11-suite gate 83/83 OK (`7/7` in `0.040s` + `48/48` in `103.835s` + `28/28` `skipped=5` in `71.357s`); monolithic `unittest discover -s tests` Cleared to trailing `test_v15_s11e` (`Fail to create pixmap with Tk_GetPixmap`, `9/9 OK` in `32.987s` standalone).
+
