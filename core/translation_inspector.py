@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
@@ -70,11 +71,12 @@ def classify(item, view, original=None, proven=(), reason=""):
             if slot.key in proven or (jp and jp.blank):
                 legit += 1
             elif jp:
-                findings.append(Finding("MISSING_EMPTY", slot, jp.text[:160]))
+                findings.append(Finding("MISSING_EMPTY", slot, jp.text))
             else:
                 findings.append(Finding("UNVERIFIED_EMPTY_NO_CDN", slot))
         elif japanese(slot.text):
-            findings.append(Finding("UNTRANSLATED_JP", slot))
+            jp = source.get(slot.key)
+            findings.append(Finding("UNTRANSLATED_JP", slot, jp.text if jp else ""))
     kinds = {f.status for f in findings}
     status = "MIXED_INCOMPLETE" if len(kinds) > 1 else next(iter(kinds), "CLEAN")
     return Inspection(item, status, view.sha, tuple(findings), legit, labels, reason,
@@ -143,9 +145,21 @@ class Ledger:
             for key in list(table)[:max(1, len(table) // 8)]:
                 del table[key]
 
-    def clear(self):
+    def invalidate(self, *relative_paths):
+        """Called under the recovery lock, before publishing changed bytes."""
+        if config.checked(self.path).exists():
+            data = self.load()
+            removed = [data["verified_bundles"].pop(p.as_posix(), None) for p in relative_paths]
+            if any(removed):
+                self.save(data)
+
+    def clear(self, *, include_pristine=True):
+        if self.audit.read_only:
+            raise ValueError("Select an installed folder to manage the cache")
         with config.lock(ensure_safe_directory(self.audit.state)):
-            self.save(_empty())
+            data = _empty() if include_pristine else self.load()
+            data["verified_bundles"].clear()
+            self.save(data)
 
 
 def _content_signature(path):
@@ -154,7 +168,7 @@ def _content_signature(path):
     return read(path)[1]
 
 
-def _inspect(audit, item, data, registry, deep):
+def _inspect(audit, item, data, registry, deep, include_original=False):
     if item.duplicate or item.misnamed:
         return Inspection(item, "NEEDS_INTEGRITY_CHECK",
                           reason="DUPLICATE_CONFLICT" if item.duplicate else "MISNAMED"), None, None
@@ -183,7 +197,8 @@ def _inspect(audit, item, data, registry, deep):
     proven = set(proof["empty_slots"]) if proof else set()
     original = None
     reason = ""
-    if blanks - proven:
+    if blanks - proven or (include_original and any(
+            s.role != "label" and japanese(s.text) for s in view.slots)):
         try:
             original = audit.pristine(item)
         except Exception as exc:  # UnityPy can surface backend-specific decode errors.
@@ -192,7 +207,7 @@ def _inspect(audit, item, data, registry, deep):
             proof = dict(binding=proof_binding, cdn_sha256=original.sha,
                          empty_slots=[s.key for s in original.slots if s.blank and s.role != "label"])
     result = classify(item, view, original, proven if not original else (), reason)
-    if proof and not original:
+    if proof and not original and not reason:
         result = replace(result, cdn_sha=proof["cdn_sha256"])
     clean = None
     if stamp(item.path) != before or (src and stamp(src.path) != src.stat):
@@ -205,24 +220,28 @@ def _inspect(audit, item, data, registry, deep):
     return result, clean, proof
 
 
-def inspect_translations(audit: Audit, *, deep=False, clear_cache=False, **selection):
+def inspect_translations(audit: Audit, *, deep=False, clear_cache=False, include_original=False,
+                         **selection):
     items = audit.candidates(**selection)
     ledger = Ledger(audit)
     results = []
     # A clear, deep rescan and an incremental scan must never publish stale
     # snapshots over one another. Sync has already released this lock.
-    with config.lock(ensure_safe_directory(audit.state)):
-        data = _empty() if clear_cache else ledger.load()
-        registry = _content_signature(audit.registry)
+    lock = nullcontext() if audit.read_only else config.lock(ensure_safe_directory(audit.state))
+    with lock:
+        data = _empty() if clear_cache or audit.read_only else ledger.load()
+        registry = None if audit.read_only else _content_signature(audit.registry)
 
         def inspect(item):
             try:
-                return _inspect(audit, item, data, registry, deep)
+                return _inspect(audit, item, data, registry, deep, include_original)
             except Exception as exc:
                 return Inspection(item, "NEEDS_INTEGRITY_CHECK", reason=f"PARSE_ERROR: {exc}"), None, None
 
         for result, clean, proof in audit.parallel(items, inspect, summary=lambda row: row[0]):
             results.append(result)
+            if audit.read_only:
+                continue
             item = result.item
             rel = item.relative.as_posix()
             if clean:
@@ -233,6 +252,6 @@ def inspect_translations(audit: Audit, *, deep=False, clear_cache=False, **selec
                 data["pristine_empty_slots"][item.sid] = proof
             elif deep:
                 data["pristine_empty_slots"].pop(item.sid, None)
-        if not audit.cancelled and registry == _content_signature(audit.registry):
+        if not audit.read_only and not audit.cancelled and registry == _content_signature(audit.registry):
             ledger.save(data)
     return results

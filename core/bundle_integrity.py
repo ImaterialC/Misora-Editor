@@ -16,7 +16,7 @@ from .installed_bundles import Audit, Candidate, describe, inspect_file, opened,
 from .story_ast import game_to_xuat, xuat_to_game
 from .story_family import ADV, MOVIE, installed_identity
 from .story_files import ensure_safe_directory, publish_file_atomic, write_bytes_atomic
-from .translation_inspector import Inspection, classify, japanese
+from .translation_inspector import Inspection, Ledger, classify, japanese
 
 
 @dataclass(frozen=True)
@@ -46,18 +46,23 @@ class Health:
 
 def _backup_index(audit):
     """Only actual bundles qualify. A receipt or JSON worker reply is never a bundle."""
+    if audit.read_only:
+        return {}
     roots = [audit.backups, config._REPO_ROOT / "backups"]
     if audit.paths.work_dir:
         roots.append(audit.paths.work_dir / "jobs")
     result = defaultdict(list)
     for root in set(roots):
-        if not config.checked(root).is_dir():
-            continue
-        for path, _, stat in config.iter_resource_bundles(root, audit.cancel_event):
-            stem = path.stem.split(".bak_", 1)[0]
-            identity = installed_identity(stem + ".unity3d")
-            if identity and stat.st_size:
-                result[identity[1]].append((stat.st_mtime_ns, path, stat.st_size))
+        try:
+            if not config.checked(root).is_dir():
+                continue
+            for path, _, stat in config.iter_resource_bundles(root, audit.cancel_event):
+                stem = path.stem.split(".bak_", 1)[0]
+                identity = installed_identity(stem + ".unity3d")
+                if identity and stat.st_size:
+                    result[identity[1]].append((stat.st_mtime_ns, path, stat.st_size))
+        except (OSError, ValueError, config.StoryError) as exc:
+            audit.progress(f"Backup search incomplete for {root}: {exc}")
     return result
 
 
@@ -86,6 +91,28 @@ def verified_backups(audit, result):
         return result.backups
     original = audit.pristine(result.item)
     return tuple(_verified(audit, result.item, _backup_index(audit), original, result.sha, result))
+
+
+def inspection_backups(audit, results):
+    """Index backup roots once per desktop scan, never for a clean-only result."""
+    eligible = [r for r in results if r.confirmed and r.cdn_sha]
+    if not eligible or audit.read_only or audit.cancelled:
+        return
+    audit.progress("Verifying backup candidates…")
+    index = _backup_index(audit)
+    for row in eligible:
+        if audit.cancelled:
+            break
+        if row.item.sid in index:
+            try:
+                original = audit.pristine(row.item)
+            except Exception as exc:
+                audit.progress(f"Backup comparison unavailable for {row.item.relative}: {exc}")
+                continue
+            if original.sha != row.cdn_sha:
+                audit.progress(f"Backup comparison unavailable for {row.item.relative}: CDN changed. Scan again.")
+                continue
+            yield row.item.path, tuple(_verified(audit, row.item, index, original, row.sha, row))
 
 
 def check_integrity(audit: Audit, **selection):
@@ -130,6 +157,8 @@ def check_integrity(audit: Audit, **selection):
 
 def _guard(audit, result, original=None):
     item = result.item
+    if audit.read_only:
+        raise ValueError("Recovery requires an installed bundle")
     if audit.cancelled or not result.sha:
         raise ValueError("Cancelled or no stable installed fingerprint")
     current = audit.candidates(ids={item.sid}, families=(item.family,))
@@ -215,6 +244,7 @@ def auto_rename(audit, result):
         if view.hazards:
             raise ValueError("Unsafe installed content")
         _backup(audit, result, data)
+        Ledger(audit).invalidate(item.relative, item.relative.with_name(item.canonical.name))
         _guard(audit, result)
         publish_file_atomic(item.path, item.canonical)
     return item.canonical
@@ -239,6 +269,7 @@ def quarantine(audit, result, *, original=None):
             read(dest, result.sha)
             parked = ensure_safe_directory(audit.resources / "_backup" / group / tag) / path.name
         claim = _owned_receipt(audit, result, dest)
+        Ledger(audit).invalidate(result.item.relative)
         _guard(audit, result, original)
         publish_file_atomic(path, parked)
         read(parked, result.sha)
@@ -305,7 +336,15 @@ def _save(loaded, doc, family, scratch, sha):
         save(loaded.env, loaded.mb_obj, doc, scratch, expected_source_sha256=sha)
 
 
-def _rebuild(audit, result, original, scratch, fill):
+def preview_fill(audit, result):
+    """Bind confirmation to both the pristine source and the exact proposed edits."""
+    original = audit.pristine(result.item)
+    _guard(audit, result, original)
+    edits = _translations(audit, original, result.affected)
+    return original.sha, tuple(sorted(edits.items()))
+
+
+def _rebuild(audit, result, original, scratch, fill, preview=None):
     item = result.item
     family = item.family
     with ExitStack() as stack:
@@ -328,6 +367,8 @@ def _rebuild(audit, result, original, scratch, fill):
         if fill:
             keys = result.affected if isinstance(result, Inspection) else {s.key for s in original.slots}
             edits = _translations(audit, original, keys)
+            if preview is not None and preview != (original.sha, tuple(sorted(edits.items()))):
+                raise ValueError("Auto-Fill matches changed. Preview again.")
         expected = {}
         for slot in view.slots:
             text = edits.get(slot.key, slot.text)
@@ -355,7 +396,7 @@ def _rebuild(audit, result, original, scratch, fill):
     return staged, continuation_doc
 
 
-def recover(audit, result, *, backup=None, fill=False):
+def recover(audit, result, *, backup=None, fill=False, preview=None):
     """Publish one verified replacement. Returns a rollback path and remaining findings."""
     item = result.item
     if item.duplicate or item.misnamed or result.status in ("NEEDS_INTEGRITY_CHECK", "OK",
@@ -380,7 +421,7 @@ def recover(audit, result, *, backup=None, fill=False):
                 staged = inspect_file(item, scratch, audit.registry, expected=backup.sha)
             else:
                 write_bytes_atomic(scratch, read(item.source.path, original.sha)[0], overwrite=False)
-                staged, continuation_doc = _rebuild(audit, result, original, scratch, fill)
+                staged, continuation_doc = _rebuild(audit, result, original, scratch, fill, preview)
             if staged.hazards or (original and staged.differences(original)):
                 raise ValueError("Replacement failed final integrity checks")
             inspected = classify(item, staged, original)
@@ -389,6 +430,7 @@ def recover(audit, result, *, backup=None, fill=False):
             rollback = _backup(audit, result, raw)
             claim = _owned_receipt(audit, result, rollback)
             read(scratch, staged.sha)
+            Ledger(audit).invalidate(item.relative)
             _guard(audit, result, original)
             if continuation_doc is not None:
                 continuation_box.save_artificial_box_registry_entry(

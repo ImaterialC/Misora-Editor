@@ -271,6 +271,9 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
     """Open and display a .unity3d bundle or plain-text script file."""
     tier2_input = legacy.Path(file_path).absolute()
     file_path = legacy.Path(file_path).resolve()
+    if legacy.canonical_path_key(file_path) in vars(self).get("_bundle_mutating", ()):
+        self.set_status("Bundle recovery in progress. Try again when it finishes.", is_error=True)
+        return False
     if not file_path.is_file():
         self.logger.error("File I/O", f"Cannot find file: {file_path}")
         legacy.messagebox.showerror("File Error", f"Cannot find file: {file_path}")
@@ -1557,6 +1560,8 @@ def _inject_document_entry(
     """Execute a single planned inject target (in-place delegation or separate destination)."""
     cur_p = legacy.Path(path).resolve()
     target_dest = legacy.Path(legacy.os.path.abspath(str(dest_path)))
+    if legacy.canonical_path_key(target_dest.resolve()) in vars(self).get("_bundle_mutating", ()):
+        return False, f"{target_dest.name}: Bundle recovery in progress."
 
     # Branch A: In-place save preserves 100% of DEC-18, DEC-21, .bak, XU003, registry, and XUAT sync.
     if legacy.canonical_path_key(target_dest) == legacy.canonical_path_key(cur_p):

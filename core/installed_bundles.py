@@ -260,11 +260,12 @@ class Audit:
     """One scan session. Only the coordinator calls progress or publishes changes."""
 
     def __init__(self, paths, *, config_path=None, backup_dir=None, progress=print,
-                 cancel_event=None, workers=4):
+                 cancel_event=None, workers=4, resources=None):
         self.paths = paths
-        if not paths.translation_root:
+        if not paths.translation_root and not resources:
             raise ValueError("Configure the translation root first")
-        self.resources = config.checked(paths.translation_root / config._RESOURCES)
+        self.resources = config.checked(resources or paths.translation_root / config._RESOURCES)
+        self.read_only = self.resources.name.casefold() != "redirectedresources"
         app = config_path.parent if config_path else config._REPO_ROOT
         self.registry = app / "misora_artificial_boxes.json"
         self.backups = config.checked(Path(backup_dir or config._REPO_ROOT / "backups").absolute())
@@ -272,11 +273,14 @@ class Audit:
         self.progress = progress or (lambda message: None)
         self.cancel_event = cancel_event
         self.workers = min(8, max(1, workers))
-        for root in (paths.translation_root, paths.cdn_root):
+        if self.read_only:
+            return  # Arbitrary inspection folders never publish files or ledger entries.
+        for root in (paths.translation_root, self.resources, paths.cdn_root):
             if root and any(config._paths_overlap_resolved(p, root)
                             for p in (self.backups, self.state)):
                 raise ValueError("Backups and workflow state must be separate from TL and CDN")
-        if paths.cdn_root and config._paths_overlap_resolved(paths.cdn_root, paths.translation_root):
+        if paths.cdn_root and any(config._paths_overlap_resolved(paths.cdn_root, root)
+                                  for root in (paths.translation_root, self.resources) if root):
             raise ValueError("CDN and translation roots overlap")
 
     @property
@@ -322,7 +326,9 @@ class Audit:
             raise ValueError("Unsafe CDN content: " + ", ".join(original.hazards))
         return original
 
-    def candidates(self, *, families=None, ids=None, sync_cdn=False):
+    def candidates(self, *, families=None, ids=None, sync_cdn=False, scope=None):
+        if sync_cdn and self.read_only:
+            raise ValueError("Sync requires an installed resource folder")
         families = tuple(families or FAMILIES.values())
         rows = []
         for path, rel, _ in config.iter_resource_bundles(self.resources, self.cancel_event):
@@ -335,6 +341,9 @@ class Audit:
         for path, rel, family, sid in sorted(rows):
             if self.cancelled:
                 break
+            # Narrow only after counting aliases across the entire installation.
+            if scope is not None and not path.is_relative_to(scope):
+                continue
             try:
                 if family not in inventories:
                     inventories[family] = self._inventory(family)
@@ -358,7 +367,7 @@ class Audit:
                             self.progress("Kyouka sync incomplete. Checking available files.")
                 except (OSError, ValueError, RuntimeError, config.StoryError, KeyError) as exc:
                     self.progress(f"Kyouka unavailable: {exc}")
-                return self.candidates(families=families, ids=ids)
+                return self.candidates(families=families, ids=ids, scope=scope)
         return result
 
     def parallel(self, items, inspect, *, summary=lambda row: row):

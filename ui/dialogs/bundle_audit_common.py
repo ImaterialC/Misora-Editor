@@ -1,0 +1,570 @@
+"""Shared non-modal installed bundle browser and UI-thread worker coordinator."""
+from __future__ import annotations
+
+import queue
+import re
+import threading
+import tkinter as tk
+from contextlib import suppress
+from datetime import datetime
+from tkinter import filedialog, messagebox, ttk
+
+from assets.icon import apply_window_icon
+from core import bundle_integrity as integrity
+from core import story_config as config
+from core import translation_inspector as translations
+from core.story_family import FAMILIES
+from ui.geometry import _get_work_area, sanitize_window_geometry
+from ui.kernels import bundle_tools_kernel as host
+from ui.theme_utils import _ensure_wcag_fg
+
+FAMILIES_UI = ("All", "ADV", "LipSync", "Movie")
+CLEAN = {"OK", "CLEAN", "CLEAN_CACHED"}
+PAGE = 200
+ACTIONS = {"rename": "Auto-Rename", "repair": "Repair vs CDN", "restore": "Restore Backup",
+           "fill": "Auto-Fill from XUAT / Backup", "quarantine": "Quarantine & Re-translate"}
+
+
+def _execute(job, selection, row, option, cancel, progress):
+    audit = selection.audit(cancel, progress)
+    if job == "clear":
+        return translations.Ledger(audit).clear(include_pristine=option)
+    if job == "scan":
+        inspector, family, sync, deep = option
+        args = dict(scope=selection.scope, sync_cdn=sync,
+                    families=None if family == "All" else (FAMILIES[family.lower()],))
+        if inspector:
+            rows = translations.inspect_translations(audit, deep=deep, include_original=True, **args)
+            return tuple(rows), tuple(integrity.inspection_backups(audit, rows))
+        return tuple(integrity.check_integrity(audit, **args)), ()
+    if job == "preview":
+        return integrity.preview_fill(audit, row)
+    if job == "rename":
+        return integrity.auto_rename(audit, row)
+    if job == "quarantine":
+        original = audit.pristine(row.item) if row.cdn_sha else None
+        parked = integrity.quarantine(audit, row, original=original)
+        return parked, row.item.source.path if original else None
+    if job in ("fill", "restore", "repair"):
+        return integrity.recover(audit, row, backup=option if job == "restore" else None,
+                                 fill=job == "fill", preview=option if job == "fill" else None)
+    raise ValueError("Unknown recovery action")
+
+
+def _worker(events, generation, cancel, job, selection, row, option):
+    """No bound callbacks, widgets, host references or exception tracebacks cross threads."""
+    warnings = []
+
+    def progress(message):
+        if cancel.is_set():
+            return
+        if any(s in message for s in ("unavailable", "incomplete", "Invalid inspection ledger")):
+            if len(warnings) < 5:
+                warnings.append(message)
+        if events.qsize() < 32:
+            events.put((generation, "progress", message))
+
+    try:
+        result = _execute(job, selection, row, option, cancel, progress)
+        events.put((generation, "done", (result, tuple(warnings))))
+    except Exception as exc:
+        events.put((generation, "error", str(exc) or type(exc).__name__))
+
+
+def _backup_label(i, backup):
+    try:
+        stamp = datetime.fromtimestamp(backup.mtime_ns / 1e9).strftime("%Y-%m-%d %H:%M")
+    except (ValueError, OverflowError, OSError):
+        stamp = "Unknown date"
+    return f"#{i}  {stamp}"
+
+
+class BundleAuditDialog:
+    def __init__(self, app):
+        self.app = app
+        self.window = win = tk.Toplevel(app)
+        win.withdraw()
+        win.title(self.title)
+        apply_window_icon(win)
+        win.protocol("WM_DELETE_WINDOW", self.close)
+        win.bind("<Destroy>", self._destroyed, add="+")
+        self.closed = False
+        self.job = self.timer = self.reservation = self.cancel = None
+        self._scan_gen = 0
+        self.events = queue.Queue()
+        self.folder = self.linked_file = None
+        self.selection = None
+        self.rows = self.filtered = ()
+        self.backup_map = {}
+        self.page = 0
+        self.sync = tk.BooleanVar(master=win)
+        self.deep = tk.BooleanVar(master=win)
+        self.buttons = {}
+        self._build()
+        self.apply_theme()
+        x = app.winfo_rootx() + app.winfo_width() // 2
+        y = app.winfo_rooty() + app.winfo_height() // 2
+        l, t, r, b = _get_work_area(x, y, fallback_widget=app)
+        w, h = min(980, r - l - 20), min(640, b - t - 56)
+        win.minsize(min(740, w), min(480, h))
+        win.geometry(sanitize_window_geometry(f"{w}x{h}+{x-w//2}+{y-h//2}",
+                     win.winfo_screenwidth(), win.winfo_screenheight(), (l+8, t+8, r-8, b-44)))
+
+    def _build(self):
+        def bar(side="top"):
+            frame = ttk.Frame(self.window)
+            frame.pack(side=side, fill="x", padx=10, pady=2)
+            return frame
+
+        def combo(frame, values, width, callback):
+            widget = ttk.Combobox(frame, values=values, width=width, state="readonly")
+            widget.current(0)
+            widget.bind("<<ComboboxSelected>>", lambda _: callback())
+            widget.pack(side="left", padx=(0, 6))
+            return widget
+
+        def button(frame, key, label, command, side="left"):
+            btn = ttk.Button(frame, text=label, command=command, style="Small.TButton", width=-1)
+            btn.pack(side=side, padx=3)
+            self.buttons[key] = btn
+
+        scope = bar()
+        self.mode = combo(scope, host.SCOPES, 15, self._scope_changed)
+        button(scope, "browse", "Browse Folder…", self._browse)
+        ttk.Label(scope, text="Family").pack(side="left", padx=5)
+        self.family = combo(scope, FAMILIES_UI, 8, self._scope_changed)
+        button(scope, "scan", "Scan", self._scan_or_cancel, "right")
+        self.buttons["scan"].configure(style="Pink.TButton")
+        self.location = ttk.Label(bar(), width=1, anchor="w")
+        self.location.pack(fill="x")
+        options = bar()
+        self.sync_button = ttk.Checkbutton(options, variable=self.sync, text="Sync missing CDN via Kyouka")
+        self.sync_button.pack(side="left")
+        if self.inspector:
+            self.deep_button = ttk.Checkbutton(options, variable=self.deep, text="Force full re-scan (--deep)")
+            self.deep_button.pack(side="left", padx=6)
+            button(options, "clear", "Clear Proven Cache…", self._clear, "right")
+        summary = bar()
+        self.filters = ("All", "Problems only", "Clean") + (("Cached",) if self.inspector else ())
+        self.filter = combo(summary, self.filters, 18, self._filter)
+        self.summary = ttk.Label(summary, width=1)
+        self.summary.pack(side="left", fill="x", expand=True)
+        button(summary, "next", "›", lambda: self._page(1), "right")
+        self.page_label = ttk.Label(summary)
+        self.page_label.pack(side="right")
+        button(summary, "prev", "‹", lambda: self._page(-1), "right")
+        progress = bar()
+        self.progress = ttk.Progressbar(progress, length=110, style="Audit.Horizontal.TProgressbar")
+        self.progress.pack(side="right", padx=4)
+        self.status = ttk.Label(progress, width=1)
+        self.status.pack(side="left", expand=True, fill="x")
+
+        # Reserve both action rows before allocating the expandable panes.
+        bottom = bar("bottom")
+        button(bottom, "close", "Close", self.close, "right")
+        button(bottom, "cross", self.cross_label, self._cross, "right")
+        button(bottom, "open", self.open_label, self._open)
+        for key in self.actions:
+            button(bottom, key, ACTIONS[key], lambda k=key: self._request(k))
+        recover = bar("bottom")
+        self.backups = ttk.Combobox(recover, state="disabled", width=23)
+        self.backups.pack(side="left", padx=3)
+        button(recover, "restore", ACTIONS["restore"], lambda: self._request("restore"))
+        button(recover, "quarantine", ACTIONS["quarantine"], lambda: self._request("quarantine"), "right")
+
+        panes = ttk.Panedwindow(self.window, orient="vertical")
+        panes.pack(fill="both", expand=True, padx=10, pady=4)
+        top, below = ttk.Frame(panes), ttk.Frame(panes)
+        panes.add(top, weight=2)
+        panes.add(below, weight=1)
+        self.tree = tree = ttk.Treeview(top, show="headings", selectmode="browse", height=3,
+                                        columns=tuple(k for k, _ in self.columns))
+        for key, size in self.columns:
+            tree.heading(key, text=key, anchor="w")
+            tree.column(key, minwidth=size, width=size, stretch=key == "Bundle", anchor="w")
+        tree.bind("<<TreeviewSelect>>", lambda _: self._selected())
+        tree.bind("<Double-1>", lambda e: self._open() if tree.identify_row(e.y) else None)
+        tree.bind("<Return>", lambda _: self._open())
+        scroll = ttk.Scrollbar(top, command=tree.yview)
+        scroll.pack(side="right", fill="y")
+        horizontal = ttk.Scrollbar(top, orient="horizontal", command=tree.xview)
+        horizontal.pack(side="bottom", fill="x")
+        tree.configure(yscrollcommand=scroll.set, xscrollcommand=horizontal.set)
+        tree.pack(fill="both", expand=True)
+        self.detail = tk.Text(below, height=2, wrap="word", state="disabled", borderwidth=0,
+                              padx=8, pady=5, font="TkDefaultFont", highlightthickness=0)
+        scroll = ttk.Scrollbar(below, command=self.detail.yview)
+        scroll.pack(side="right", fill="y")
+        self.detail.configure(yscrollcommand=scroll.set)
+        self.detail.pack(fill="both", expand=True)
+
+    def apply_theme(self):
+        t = self.app.theme
+        self.app._apply_windows_title_bar_theme(self.window)
+        self.window.configure(bg=t["bg_dark"])
+        bg = t["bg_editor"]
+        self.detail.configure(bg=bg, fg=_ensure_wcag_fg(t["fg_text"], bg, min_ratio=4.5),
+                              selectbackground=t["misora_pink"],
+                              selectforeground=_ensure_wcag_fg(t["fg_text"], t["misora_pink"], min_ratio=4.5))
+        ttk.Style(self.window).configure("Audit.Horizontal.TProgressbar", background=t["misora_pink"],
+                                         troughcolor=bg, bordercolor=t["border"],
+                                         darkcolor=t["misora_pink"], lightcolor=t["misora_pink"])
+        colors = (("#14532D", "#475569", "#92400E", "#991B1B") if self.app._is_light_theme()
+                  else ("#86EFAC", "#A6A0B8", "#FCD34D", "#FCA5A5"))
+        for tag, color in zip(("ok", "cached", "warn", "err"), colors):
+            self.tree.tag_configure(tag, foreground=_ensure_wcag_fg(color, bg, min_ratio=4.5))
+
+    def show(self, scope=None):
+        self.window.deiconify()
+        self.window.lift()
+        self.window.focus_set()
+        if self.job:
+            if scope:
+                messagebox.showinfo(self.title, "Wait for this job to finish before switching scopes.",
+                                    parent=self.window)
+            return
+        if scope:
+            mode, self.folder, family, self.linked_file = scope
+            self.mode.configure(values=host.SCOPES + ((host.LINKED_FILE,) if self.linked_file else ()))
+            self.mode.set(mode)
+            self.family.set(family)
+            self._scope_changed()
+        elif not self.rows:
+            self._scope_changed()
+
+    def _browse(self):
+        folder = filedialog.askdirectory(parent=self.window, mustexist=True)
+        if folder:
+            self.folder = folder
+            self.mode.set(host.SCOPES[2])
+            self._scope_changed()
+
+    def _scope_changed(self):
+        self.invalidate("Scan reads saved files on disk. Unsaved edits are excluded.")
+        self._resolve()
+
+    def _resolve(self):
+        try:
+            self.selection = host.selection(self.app, self.mode.get(), self.folder, self.linked_file)
+        except (OSError, ValueError, RuntimeError, config.StoryError) as exc:
+            self.selection = None
+            self.location.configure(text=str(exc))
+        else:
+            s = self.selection
+            note = ("Read-only folder · cache off" if not s.installed else
+                    "Offline · no CDN configured" if not s.paths.cdn_root else
+                    "Local CDN · Kyouka unset" if not s.paths.kyouka_root else "CDN configured")
+            self.location.configure(text=f"{note}   ·   {s.scope}")
+        if not self.selection or not self.selection.sync_available:
+            self.sync.set(False)
+        self._controls()
+        return self.selection
+
+    def _cross(self):
+        mode, linked = self.mode.get(), None
+        if mode in (host.SCOPES[1], host.LINKED_FILE) and self.selection:
+            mode, linked = host.LINKED_FILE, self.selection.scope
+        elif mode == host.LINKED_FILE:
+            mode = host.SCOPES[1]
+        host.open_dialog(self.app, inspect=not self.inspector,
+                         scope=(mode, self.folder, self.family.get(), linked))
+
+    def invalidate(self, message, *, rename=None):
+        self.rows = ()
+        self.backup_map.clear()
+        self.filter.configure(values=self.filters)
+        self.filter.set("All")
+        self._filter()
+        self.status.configure(text=message)
+        if rename and self.linked_file == rename[0]:
+            self.linked_file = rename[-1]
+            self._resolve()
+
+    def _filter(self):
+        option = self.filter.get()
+        self.filtered = tuple(r for r in self.rows if
+                              option == "All" or (option == "Problems only" and r.status not in CLEAN)
+                              or (option == "Clean" and r.status in CLEAN)
+                              or (option == "Cached" and r.status == "CLEAN_CACHED")
+                              or r.status == option)
+        summary = self.counts(self.rows)
+        self.summary.configure(text=summary if self.rows else "No results")
+        self.page = 0
+        self._page(0)
+
+    def _page(self, delta):
+        pages = max(1, (len(self.filtered) + PAGE - 1) // PAGE)
+        self.page = max(0, min(self.page + delta, pages - 1))
+        self.page_label.configure(text=f"{self.page+1}/{pages}")
+        self.tree.delete(*self.tree.get_children())
+        start = self.page * PAGE
+        for i, row in enumerate(self.filtered[start:start + PAGE], start):
+            tag = ("cached" if row.status == "CLEAN_CACHED" else "ok" if row.status in CLEAN
+                   else "err" if row.status in self.errors else "warn")
+            self.tree.insert("", "end", iid=str(i), values=self.values(row), tags=(tag,))
+        if self.filtered:
+            self.tree.selection_set(str(start))
+            self.tree.focus(str(start))
+            self.tree.see(str(start))
+        self._selected()
+
+    def _row(self):
+        keys = self.tree.selection()
+        return self.filtered[int(keys[0])] if keys else None
+
+    def _selected(self):
+        row = self._row()
+        lines = []
+        labels = []
+        if row:
+            item = row.item
+            lines = [str(item.path), f"{item.family.name.upper()}   ·   {item.sid}   ·   {row.status}",
+                     row.reason, f"Installed SHA-256   {row.sha or 'Unavailable'}"]
+            if item.source:
+                lines.append(f"CDN   {item.source.path}   ·   TruthVersion {item.source.version or 'unknown'}")
+            if row.cdn_sha:
+                lines.append(f"Pristine SHA-256   {row.cdn_sha}")
+            lines.extend(self.details(row))
+            for i, backup in enumerate(self._backups(row), 1):
+                label = _backup_label(i, backup)
+                labels.append(label)
+                remaining = "" if backup.remaining is None else f" · {backup.remaining} issues remaining"
+                lines.append(f"Verified backup {label} · {backup.size:,} bytes{remaining}\n{backup.path}")
+        self.backups.configure(values=labels)
+        self.backups.set(labels[0] if labels else "No verified backup")
+        self.detail.configure(state="normal")
+        self.detail.delete("1.0", "end")
+        self.detail.insert("1.0", "\n".join(s for s in lines if s))
+        self.detail.configure(state="disabled")
+        self.detail.yview_moveto(0)
+        self._controls()
+
+    def _backups(self, row):
+        return self.backup_map.get(row.item.path, ()) if self.inspector else row.backups
+
+    def _controls(self):
+        busy = bool(self.job)
+        s = self.selection
+        row = self._row()
+        allowed = self.allowed(row) if row and s else set()
+        if not s or not s.installed or not row or not row.sha or row.item.duplicate:
+            allowed.difference_update(ACTIONS)
+        if row and s and s.installed and row.sha and not row.item.duplicate and not row.item.misnamed:
+            if self._backups(row):
+                allowed.add("restore")
+        for k in ("close", "browse", "cross"):
+            allowed.add(k)
+        if s and s.installed:
+            allowed.add("clear")
+        if self.page:
+            allowed.add("prev")
+        if (self.page + 1) * PAGE < len(self.filtered):
+            allowed.add("next")
+        if busy:
+            allowed = {"close"}
+        if self.job in (None, "scan", "preview"):
+            allowed.add("scan")
+        for key, button in self.buttons.items():
+            button.configure(state="normal" if key in allowed else "disabled")
+        self.buttons["scan"].configure(text="Cancel" if self.job in ("scan", "preview") else
+                                       "Re-scan" if self.rows else "Scan")
+        for combo in (self.mode, self.family, self.filter):
+            combo.configure(state="disabled" if busy else "readonly")
+        self.backups.configure(state="readonly" if "restore" in allowed else "disabled")
+        self.sync_button.configure(state="normal" if not busy and s and s.sync_available else "disabled")
+        if self.inspector:
+            self.deep_button.configure(state="disabled" if busy else "normal")
+
+    def _open(self):
+        row = self._row()
+        if row and not self.job and "open" in self.allowed(row):
+            findings = getattr(row, "findings", ())
+            host.open_bundle_and_jump(self.app, row.item.path, target=findings[0] if findings else None,
+                                      sha=row.sha)
+
+    def _scan_or_cancel(self):
+        if self.job:
+            self.cancel.set()
+            self.status.configure(text="Cancelling after the current operation…")
+            return
+        if any(d.job for d in host.dialogs(self.app)):
+            self.status.configure(text="Another bundle tool is busy. Wait for it to finish.")
+            return
+        self.invalidate("Choose an installed location or browse a folder.")
+        if self._resolve():
+            self._start("scan", option=(self.inspector, self.family.get(), self.sync.get(), self.deep.get()))
+
+    def _clear(self):
+        if not self.selection or not self.selection.installed:
+            return
+        answer = messagebox.askyesnocancel("Clear proven cache",
+            f"Clear verified bundles for {self.selection.paths.work_dir}?\n\n"
+            "Yes — Also clear pristine empty-slot proofs.\n"
+            "No — Keep pristine proofs.\nCancel — Keep both caches.", parent=self.window)
+        if answer is not None:
+            self._start("clear", option=answer)
+
+    def _request(self, action):
+        row = self._row()
+        if self.job or not row or self.buttons[action].instate(["disabled"]):
+            return
+        if action == "fill":
+            self._start("preview", row)
+            return
+        option = None
+        if action == "restore":
+            i = self.backups.current()
+            if i < 0:
+                return
+            option = self._backups(row)[i]
+        self._confirm(row, action, option)
+
+    def _confirm(self, row, action, option):
+        note = {"rename": f"Rename to {row.item.canonical.name}",
+                "quarantine": "Move this installed file into quarantine. A copy will be preserved.",
+                "repair": "Rebuild the container from CDN and preserve the aligned script."}.get(action)
+        if action == "restore":
+            note = f"Replace with verified backup\n{option.path}"
+        if action == "fill":
+            note = f"Fill {len(option[1])} of {len(row.affected)} affected slots from verified literals."
+        if not messagebox.askyesno(ACTIONS[action],
+                f"{row.item.path}\n\n{note}\n\nA clean open tab will close. Unsaved edits block recovery."
+                "\nContinue?", parent=self.window, default="no"):
+            return
+        self._start(action, row, option)
+
+    def _start(self, job, row=None, option=None):
+        if self.closed or self.job:
+            return
+        if any(d.job for d in host.dialogs(self.app)):
+            self.status.configure(text="Another bundle tool is busy. Wait for it to finish.")
+            return
+        if job != "scan":
+            if not self.selection or (row is not None and not any(r is row for r in self.rows)):
+                self.status.configure(text="Results changed. Scan again.")
+                return
+            try:
+                # Keep the scanned file pinned even if the user has switched editor tabs.
+                mode = self.mode.get()
+                if mode == host.SCOPES[1]:
+                    mode = host.LINKED_FILE
+                current = host.selection(self.app, mode, self.folder, self.selection.scope)
+                if current != self.selection or not current.installed:
+                    raise ValueError("Workflow paths changed. Scan again before continuing.")
+            except (OSError, ValueError, RuntimeError, config.StoryError) as exc:
+                self.invalidate(str(exc))
+                return
+        if job in ACTIONS:
+            try:
+                self.reservation = host.reserve(self.app, row, job)
+            except Exception as exc:
+                messagebox.showwarning(ACTIONS[job], str(exc), parent=self.window)
+                return
+        self.job = job
+        self.pending = row
+        self.cancel = threading.Event()
+        self._scan_gen += 1
+        self._controls()
+        self.status.configure(text={"scan": "Scanning…", "clear": "Clearing cache…",
+                                    "preview": "Matching XUAT and backup literals…"}.get(job, "Recovering…"))
+        self.progress.configure(mode="indeterminate")
+        self.progress.start()
+        thread = threading.Thread(target=_worker, name="Misora installed bundles", daemon=job not in ACTIONS,
+                                  args=(self.events, self._scan_gen, self.cancel, job, self.selection, row, option))
+        try:
+            thread.start()
+        except RuntimeError as exc:
+            self._complete(None, str(exc))
+            return
+        self.timer = self.window.after(40, self._poll)
+
+    def _poll(self):
+        self.timer = None
+        last = None
+        while True:
+            try:
+                gen, kind, payload = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if gen != self._scan_gen:
+                continue
+            if kind != "progress":
+                self._complete(payload if kind == "done" else None, payload if kind == "error" else "")
+                return
+            last = payload
+        if last and not self.cancel.is_set():
+            self.status.configure(text=last)
+            match = re.match(r"(\d+)/(\d+) ", last)
+            if match:
+                self.progress.stop()
+                self.progress.configure(mode="determinate", maximum=int(match[2]), value=int(match[1]))
+        self.timer = self.window.after(40, self._poll)
+
+    def _complete(self, payload, error):
+        job, row = self.job, self.pending
+        self.job = self.pending = None
+        self.progress.stop()
+        self.progress.configure(value=0, maximum=100)
+        if self.reservation:
+            reservation, self.reservation = self.reservation, None
+            host.finish(self.app, reservation, job, not error)
+            if self.closed:
+                return
+        self._controls()
+        if self.cancel.is_set() and job in ("scan", "preview"):
+            self.status.configure(text="Cancelled. Partial results were discarded.")
+            return
+        if error:
+            self.status.configure(text=error)
+            messagebox.showerror(ACTIONS.get(job, self.title), error, parent=self.window)
+            return
+        result, warnings = payload
+        if job == "scan":
+            self.rows, backups = result
+            self.backup_map = dict(backups)
+            problems = sorted({r.status for r in self.rows} - CLEAN)
+            self.filter.configure(values=(*self.filters, *problems))
+            self._filter()
+            message = "No matching bundles found." if not self.rows else "Select a bundle to review details."
+            self.status.configure(text=" · ".join(warnings) or message)
+        elif job == "clear":
+            self.invalidate("Cache cleared. Scan again to rebuild it.")
+        elif job == "preview":
+            self.status.configure(text=f"{len(result[1])} verified matches.")
+            self._confirm(row, "fill", result)
+        elif job == "quarantine":
+            host.handoff_retranslate(self.app, self.window, row.item, *result)
+        else:
+            if job == "rename":
+                note = f"Renamed to {result}"
+            else:
+                rollback, remaining = result
+                note = f"{remaining.status} · {len(remaining.findings)} findings left\nRollback file\n{rollback}"
+            messagebox.showinfo(ACTIONS[job], note, parent=self.window)
+
+    def _destroyed(self, event):
+        if event.widget is self.window:
+            self.close(shutdown=True, destroyed=True)
+
+    def close(self, *, shutdown=False, destroyed=False):
+        if self.closed:
+            return
+        if (self.reservation or self.job == "clear") and not shutdown:
+            self.status.configure(text="Wait for the current write to finish before closing.")
+            return
+        self.closed = True
+        self._scan_gen += 1
+        if self.cancel:
+            self.cancel.set()
+        if self.timer:
+            with suppress(tk.TclError):
+                self.window.after_cancel(self.timer)
+            self.timer = None
+        if self.reservation:
+            self.app._bundle_mutating = ()
+        setattr(self.app, host.DIALOGS[self.inspector], None)
+        if not destroyed:
+            with suppress(tk.TclError):
+                self.progress.stop()
+            with suppress(tk.TclError):
+                self.window.destroy()

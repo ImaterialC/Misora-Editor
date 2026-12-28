@@ -538,6 +538,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
     self._update_char_overflow_indicator()
     if vars(self).get("_subtitle_workspace"):
         self._subtitle_workspace.apply_theme()
+    from ui.kernels.bundle_tools_kernel import dialogs
+    for dialog in dialogs(self):
+        dialog.apply_theme()
     legacy.sync_pa01_nav_capsule(self)
 
     if not self.current_doc and not vars(self).get("subtitle_session") and self.var_preview_compiled.get():
