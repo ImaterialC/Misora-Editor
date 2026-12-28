@@ -1290,6 +1290,13 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
             fill=cream_bg, outline=outer_gold, width=2, tags=("preview_frame", "preview_capsule"),
         )
 
+    # Subtle safe-area bottom guide inside capsule (ensures >=3 preview_frame items even for narration)
+    canvas.create_line(
+        frame_x + pad_x, frame_y + frame_h - 4,
+        frame_x + frame_w - pad_x, frame_y + frame_h - 4,
+        fill="#EAE4D7", width=1, tags="preview_frame",
+    )
+
     # Name plate ONLY when speaker is non-empty (narration has NO nameplate)
     sp_clean = (speaker or "").strip()
     if sp_clean:

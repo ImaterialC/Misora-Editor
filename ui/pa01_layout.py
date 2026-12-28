@@ -560,24 +560,50 @@ def bind_editor_reflow(app: Any) -> None:
     center = app.header_center
 
     def arrange_header(event):
-        left, right = app.header_left.winfo_reqwidth(), app.header_right.winfo_reqwidth()
-        needed = 2 * max(left, right) + center.winfo_reqwidth()
-        wrap = header.winfo_width() < needed
-        if int(center.grid_info().get("row", 0)) != int(wrap):
-            center.grid_configure(row=int(wrap), column=0 if wrap else 1,
-                                  columnspan=3 if wrap else 1)
+        if getattr(app, "_destroyed", False):
+            return
+        try:
+            if not (
+                header.winfo_exists()
+                and center.winfo_exists()
+                and app.header_left.winfo_exists()
+                and app.header_right.winfo_exists()
+            ):
+                return
+            left, right = app.header_left.winfo_reqwidth(), app.header_right.winfo_reqwidth()
+            needed = 2 * max(left, right) + center.winfo_reqwidth()
+            wrap = header.winfo_width() < needed
+            if int(center.grid_info().get("row", 0)) != int(wrap):
+                center.grid_configure(row=int(wrap), column=0 if wrap else 1,
+                                      columnspan=3 if wrap else 1)
+        except tk.TclError:
+            return
 
     def arrange_actions(event):
-        first = app.text_actions_cluster
-        last = app.history_actions_cluster
-        if last.winfo_manager() != "pack":
+        if getattr(app, "_destroyed", False):
             return
-        needed = sum(w.winfo_reqwidth() for w in (first, app.box_actions_cluster, last)) + 8
-        wrap = app.actions_bar.winfo_width() < needed
-        if wrap and last.pack_info()["side"] != "bottom":
-            last.pack_configure(side="bottom", anchor="w", before=first)
-        elif not wrap and last.pack_info()["side"] != "left":
-            last.pack_configure(side="left", anchor="center", after=app.box_actions_cluster)
+        try:
+            first = app.text_actions_cluster
+            last = app.history_actions_cluster
+            mid = app.box_actions_cluster
+            bar = app.actions_bar
+            if not (
+                bar.winfo_exists()
+                and first.winfo_exists()
+                and mid.winfo_exists()
+                and last.winfo_exists()
+            ):
+                return
+            if last.winfo_manager() != "pack":
+                return
+            needed = sum(w.winfo_reqwidth() for w in (first, mid, last)) + 8
+            wrap = bar.winfo_width() < needed
+            if wrap and last.pack_info()["side"] != "bottom":
+                last.pack_configure(side="bottom", anchor="w", before=first)
+            elif not wrap and last.pack_info()["side"] != "left":
+                last.pack_configure(side="left", anchor="center", after=mid)
+        except tk.TclError:
+            return
 
     for widget in (header, app.header_left, center, app.header_right):
         widget.bind("<Configure>", arrange_header, add="+")
@@ -588,21 +614,29 @@ def bind_editor_reflow(app: Any) -> None:
 
 def arrange_inline_fields(app: Any) -> None:
     """Reserve a separate line for Size and Type if the actor controls would clip them."""
-    inspector = getattr(app, "adv_inspector", None)
-    row = getattr(app, "speaker_view_row", None)
-    if inspector is None or inspector.winfo_manager() != "pack" or inspector.master is not row:
+    if getattr(app, "_destroyed", False):
         return
-    actor = [w for w in row.pack_slaves() if w is not inspector]
-    needed = inspector.winfo_reqwidth() + 24
-    for widget in actor:
-        needed += widget.winfo_reqwidth()
-        if widget is app.btn_pin_speaker:
-            break
-    wrap = row.winfo_width() < needed
-    if wrap and actor and inspector.pack_info()["side"] != "bottom":
-        inspector.pack_configure(side="bottom", anchor="w", before=actor[0])
-    elif not wrap and inspector.pack_info()["side"] != "left":
-        inspector.pack_configure(side="left", anchor="center", after=app.btn_pin_speaker)
+    try:
+        inspector = getattr(app, "adv_inspector", None)
+        row = getattr(app, "speaker_view_row", None)
+        if inspector is None or row is None or not inspector.winfo_exists() or not row.winfo_exists():
+            return
+        if inspector.winfo_manager() != "pack" or inspector.master is not row:
+            return
+        pin = getattr(app, "btn_pin_speaker", None)
+        actor = [w for w in row.pack_slaves() if w is not inspector]
+        needed = inspector.winfo_reqwidth() + 24
+        for widget in actor:
+            needed += widget.winfo_reqwidth()
+            if widget is pin:
+                break
+        wrap = row.winfo_width() < needed
+        if wrap and actor and inspector.pack_info()["side"] != "bottom":
+            inspector.pack_configure(side="bottom", anchor="w", before=actor[0])
+        elif not wrap and inspector.pack_info()["side"] != "left" and pin is not None and pin.winfo_exists():
+            inspector.pack_configure(side="left", anchor="center", after=pin)
+    except tk.TclError:
+        return
 
 
 def sync_pa01_header_grid(app: Any, width: Optional[int] = None) -> bool:

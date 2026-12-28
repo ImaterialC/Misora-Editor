@@ -7,6 +7,34 @@ def _active(app):
             and app.current_doc and 0 <= app.current_box_idx < len(app.current_doc.boxes))
 
 
+def _cancel_timer(app):
+    pending = vars(app).pop("_live_preview_timer", None)
+    if pending:
+        try:
+            app.after_cancel(pending)
+        except Exception:
+            pass
+
+
+def render_now(app):
+    """Render the active Dialogue Preview synchronously and cancel any pending timer."""
+    _cancel_timer(app)
+    if vars(app).get("_destroyed") or not vars(app).get("preview_split") or not _active(app):
+        return
+    canvas = getattr(app, "dialogue_preview_canvas", None)
+    if canvas is None:
+        return
+    try:
+        if not canvas.winfo_exists() or not canvas.winfo_manager():
+            return
+    except Exception:
+        return
+    box = app.current_doc.boxes[app.current_box_idx]
+    text = (app.txt_dialogue.get("1.0", "end-1c")
+            if app._widget_owner_matches("dialogue") else box.clean_text)
+    app._render_dialogue_preview_frame(box.speaker, text)
+
+
 def sync_split(app):
     pane = getattr(app, "preview_split", None)
     if pane is None:
@@ -15,26 +43,23 @@ def sync_split(app):
     if _active(app):
         if not canvas.winfo_manager():
             pane.add(canvas, stretch="always", minsize=130)
-    elif canvas.winfo_manager():
-        pane.forget(canvas)
-    schedule(app)
+        render_now(app)
+    else:
+        if canvas.winfo_manager():
+            pane.forget(canvas)
+        _cancel_timer(app)
 
 
 def schedule(app):
     """Coalesce edits. Resolve the document and target only when the timer fires."""
-    pending = vars(app).pop("_live_preview_timer", None)
-    if pending:
-        app.after_cancel(pending)
-    if not vars(app).get("preview_split") or not _active(app):
+    _cancel_timer(app)
+    if vars(app).get("_destroyed") or not vars(app).get("preview_split") or not _active(app):
         return
 
     def render():
         vars(app).pop("_live_preview_timer", None)
-        if _active(app) and app.dialogue_preview_canvas.winfo_manager():
-            box = app.current_doc.boxes[app.current_box_idx]
-            text = (app.txt_dialogue.get("1.0", "end-1c")
-                    if app._widget_owner_matches("dialogue") else box.clean_text)
-            app._render_dialogue_preview_frame(box.speaker, text)
+        if not vars(app).get("_destroyed"):
+            render_now(app)
 
     app._live_preview_timer = app.after(40, render)
 
