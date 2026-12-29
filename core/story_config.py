@@ -249,13 +249,7 @@ def discover_workflow_paths(repo_root, raw_config=None, *, cdn_root=None, family
         path = path.absolute()
         return _is_cdn_root(path, family, work_dir=work_dir if str(path) == cached_root else None)
 
-    found = {}
-    for name, values, valid in (
-        ("translation_root", hints + recent, _is_translation_root),
-        ("cdn_root", recent, cdn_candidate),
-    ):
-        if name == "cdn_root" and cdn_root:
-            continue
+    def first_hint(values, valid):
         for raw in values:
             if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
                 continue
@@ -264,9 +258,19 @@ def discover_workflow_paths(repo_root, raw_config=None, *, cdn_root=None, family
                 continue
             match = next((p for p in (path, *path.parents) if valid(p)), None)
             if match:
-                found[name] = str(match)
-                break
-        if name not in found:
+                return match
+        return None
+
+    found = {}
+    for name, values, valid in (
+        ("translation_root", hints + recent, _is_translation_root),
+        ("cdn_root", recent, cdn_candidate),
+    ):
+        if name == "cdn_root" and cdn_root:
+            continue
+        if match := first_hint(values, valid):
+            found[name] = str(match)
+        else:
             matches = {p.resolve(): p for p in siblings if valid(p)}
             if len(matches) == 1:
                 found[name] = str(next(iter(matches.values())))
@@ -281,6 +285,8 @@ def discover_workflow_paths(repo_root, raw_config=None, *, cdn_root=None, family
     db = master_db or found.get("master_db")
     if db and story_kyouka.is_kyouka_root(Path(db).parent):
         found["kyouka_root"] = str(Path(db).parent)
+    elif match := first_hint([cfg.get("datamine_exe")], story_kyouka.is_kyouka_root):
+        found["kyouka_root"] = str(match)
     else:
         matches = [p for p in siblings if story_kyouka.is_kyouka_root(p)]
         if len(matches) == 1:

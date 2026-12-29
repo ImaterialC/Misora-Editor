@@ -1402,6 +1402,28 @@ class StoryKyoukaContractTests(unittest.TestCase):
             self.assertTrue(result.updated)
             self.assertIsNone(result.truth_version)
 
+    def test_gui_datamine_launcher_auto_resolves_kyouka_before_sibling(self):
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "Misora-Editor"
+            repo.mkdir()
+            sibling = repo.parent / "other-kyouka"
+            sibling.mkdir()
+            (sibling / "kyouka_asset_explorer.py").touch()
+            kyouka = repo.parent / "tools" / "Kyouka"
+            launcher = kyouka / "scripts" / "run_gui.bat"
+            launcher.parent.mkdir(parents=True)
+            launcher.touch()
+            (kyouka / "kyouka_asset_explorer.py").touch()
+            config = repo / "misora_config.json"
+            config.write_text(json.dumps({"datamine_exe": str(launcher)}), encoding="utf-8")
+
+            raw = story_workflow.load_misora_config(config)
+            paths, sources = story_workflow.resolve_workflow_paths(
+                raw.get("story_workflow"), env={}, raw_config=raw, repo_root=repo)
+
+            self.assertEqual(paths.kyouka_root, kyouka)
+            self.assertEqual(sources["kyouka_root"], "auto")
+
     def test_kyouka_root_guard_interpreter_path_and_bundle_traversal(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
