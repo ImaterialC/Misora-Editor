@@ -26,10 +26,20 @@ from .story_dispatch import (
 )
 
 
+def _option(key, title, description):
+    print(f"  {key!s:>2}  {title}")
+    for line in description.splitlines():
+        print("      " + line)
+
+
 def choose(message, options):
-    for i, label in enumerate(options, 1):
-        print(i, label)
-    choice = input(message + " (0 to cancel) > ").strip()
+    print(f"\n{message}")
+    print(_RULE)
+    for i, entry in enumerate(options, 1):
+        _option(i, *entry)
+    _option(0, "Back", "Leave this selection without taking action.")
+    print(_RULE)
+    choice = input("Choice > ").strip()
     if not choice or choice == "0":
         return None
     if not choice.isdigit() or not 1 <= int(choice) <= len(options):
@@ -91,11 +101,18 @@ def _settings(cfg, paths, sources, family, wrap):
         value = ("on" if wrap else "off") if key == "word_wrap" else getattr(paths, key)
         print(f"{key} [{source}]  {value or '-'}")
     choose = _workflow_module().choose
-    action = choose("Settings", {"CDN": "cdn_root", "Translation project": "translation_root",
-                                 "Master DB": "master_db", "Disable DB": "off", "Auto-detect DB": "auto",
-                                 "Work folder": "work_dir", "Web checkout": "web_repo_dir",
-                                 "Turn word wrap " + ("off" if wrap else "on"): "wrap",
-                                 "Kyouka folder": "kyouka_root", "Token budgets": "tokens"})
+    action = choose("Settings / Paths", {
+        ("CDN", "Choose the local source folder for all three story types."): "cdn_root",
+        ("Translation project", "Locate installed files and the project glossary under src and docs."): "translation_root",
+        ("Master DB", "Choose a derived database for additional story context."): "master_db",
+        ("Disable DB", "Prepare jobs without database context. Keep the database file."): "off",
+        ("Auto-detect DB", "Clear the saved override and search for a database automatically."): "auto",
+        ("Work folder", "Choose where to store jobs and receipts. Existing jobs stay put."): "work_dir",
+        ("Web checkout", "Choose the Git checkout used to exchange Web batches."): "web_repo_dir",
+        ("Turn word wrap " + ("off" if wrap else "on"), "Change automatic line wrapping for future ADV jobs only."): "wrap",
+        ("Kyouka folder", "Locate Kyouka Asset Explorer for CDN downloads."): "kyouka_root",
+        ("Token budgets", "Set batch sizes for Hybrid, ZIP and Web. Agent has no limit."): "tokens",
+    })
     if action in ("off", "auto"):
         if sources["master_db"] in ("cli", "env"):
             raise ValueError("Clear the master_db override first.")
@@ -138,8 +155,11 @@ def _collect_now(lib, run):
     if len(candidates) == 1:
         archive = candidates[0]
     else:
-        options = {p.name: p for p in candidates}
-        archive = _workflow_module().choose("Returned ZIP", options | {"Browse...": "browse"}) if options else "browse"
+        options = {(p.name, f"Use this returned archive for {run}."): p for p in candidates}
+        archive = "browse"
+        if options:
+            options[("Browse...", "Pick another returned ZIP file.")] = "browse"
+            archive = _workflow_module().choose("Returned ZIP", options)
         if archive == "browse":
             archive = _pick_path("Select returned results ZIP", file=True)
     if not archive:
@@ -156,9 +176,12 @@ def _collect_now(lib, run):
 
 def _choose_dispatch(lib):
     choose = _workflow_module().choose
-    via = choose("Worker", {"Agent (single unbounded queue)": "agent",
-                            "Hybrid (parallel Agent + ZIP batches)": "hybrid",
-                            "ZIP": "zip", "Web": "web"})
+    via = choose("Dispatch Mode", {
+        ("Agent", "Give a local agent one queue per type, with no batch limit.\nNo ZIP files or Web publishing."): "agent",
+        ("Hybrid", "Split work into batches for local agents and ZIP sharing.\nOptionally publish to Web if a checkout is configured."): "hybrid",
+        ("ZIP", "Export batches as archives to share manually. Collect returned\nZIP files later. No Web checkout needed."): "zip",
+        ("Web", "Publish batches to worker branches in the configured Git repo.\nCollect replies from Git without exchanging ZIP files."): "web",
+    })
     if not via:
         return None
     options = {"via": via}
@@ -207,98 +230,80 @@ def _active(lib):
     return [r for r in lib.runs.values() if r.get("version") == 4 and r["active"]]
 
 
-def _all_libraries(lib):
-    # All families share this launcher's paths and the caller's state lock.
-    for family in _TYPES:
-        if family == lib.family.name:
-            yield lib
-            continue
+def _scan_libraries(base, *, snapshot=False, inspect=True):
+    """Scan under the shared state lock, even when one family lacks a manifest."""
+    libraries = []
+    for key in _TYPES:
+        family = FAMILIES[key]
         try:
-            other = _workflow_module().Library(lib.paths, lib.wrap, FAMILIES[family],
-                                               launch=lib.launch, interactive=True)
-            other.scan()
+            lib = base if family == base.family else _workflow_module().Library(
+                base.paths, base.wrap, family, launch=base.launch, interactive=True)
+            lib.scan(inspect_ids=None if inspect else ())
+            if snapshot:
+                lib.snapshot()
         except _ERRORS as exc:
-            print(f"  {_TYPES[family]} unavailable, skipped: {exc}")
+            print(f"  {_TYPES[family.name]} unavailable, excluded from totals: {exc}")
             continue
-        yield other
+        libraries.append(lib)
+    if not libraries:
+        raise ValueError("No story inventories available. Check paths or sync the CDN.")
+    return libraries
 
 
-def _overview(lib):
-    print("Checking all types, including LipSync bundle contents...")
-    libraries = list(_all_libraries(lib))
-    print(f"\n{_ALL_TYPES}  |  All = new + changed + backlog")
-    print("-" * 72)
-    print("  Type      Manifest   Installed  Backlog  Changed    New      All  Runs")
-    plans = []
-    for item in libraries:
-        groups = _targets(item)
-        new = groups["new"]
-        all_ids = new + groups["changed"] + groups["backlog"]
-        plans.append((item, new, all_ids))
-        print(f"  {_TYPES[item.family.name]:<9} {item.manifest_version:<10} "
-              f"{len(item.installed):>9,} {len(groups['backlog']):>8,} "
-              f"{len(groups['changed']):>8,} {len(new):>6,} "
-              f"{len(all_ids):>8,} {len(_active(item)):>5,}")
-        _show_skipped(item)
-    print("-" * 72)
-    return plans
+def _counts(groups):
+    return Counter({key: sum(len(group[key]) for group in groups)
+                    for key in ("new", "changed", "backlog")})
 
 
-def _show_skipped(lib):
-    if lib.skipped:
-        counts = Counter(lib.skipped.values())
-        print("  Excluded:", ", ".join(f"{key.removeprefix('skip/')} {n:,}" for key, n in counts.items()))
-
-
-def _target_menu(lib, groups, active):
-    name = _TYPES[lib.family.name]
-    total = sum(map(len, groups.values()))
-    print(f"\nSTART / RESUME  |  {name}")
-    _show_skipped(lib)
+def _target_menu(counts):
+    print("\nStart / Resume Translation")
+    print(_ALL_TYPES)
     print(_RULE)
-    print(f"  1  New episodes only                        {_episodes(len(groups['new']))}")
-    print(f"  2  All untranslated in {name:<19}  {_episodes(total)}")
-    print("     Includes new, changed and backlog")
-    print(f"  3  {_ALL_TYPES}")
-    print("  4  Specific arc, category, IDs or range")
+    _option(1, f"New only ({_episodes(counts['new'])})",
+            "Queue newly added episodes across all types. Automatically skip\n"
+            "Installed/Global files, changed episodes and older backlog.")
+    _option(2, f"All untranslated ({_episodes(counts.total())})",
+            "Queue New + Changed + Backlog across all types. Automatically skip\n"
+            "Installed/Global files. Confirm before queuing more than 12 episodes.")
+    _option(3, "Specific target (Arc / IDs / Range / Single Type)",
+            "Choose ADV, LipSync or Movie, then filter or queue that type only.\n"
+            "Installed/Global files are skipped. You can also resume an active run.")
+    _option(0, "Back to Main Menu", "Return without creating or changing a run.")
+    print(_RULE)
+
+
+def _select_runs(libraries, groups, choice, no_db):
+    if choice in ("1", "2"):
+        return [(lib, group["new"] if choice == "1" else
+                 group["new"] + group["changed"] + group["backlog"])
+                for lib, group in zip(libraries, groups)]
+    if choice != "3":
+        raise ValueError("Choose a listed target number.")
+    examples = {
+        "adv": "Arc 1419, IDs 5222000,5222007 or range 5222000-5222007.",
+        "lipsync": "Category love or IDs love_1812,shiori_1001.",
+        "movie": "Prefix 900, ID movie_900672401 or range 900672401-900672405.",
+    }
+    choices = {(_TYPES[item.family.name], examples[item.family.name]): item for item in libraries}
+    active = _run_choices(libraries)
     if active:
-        print(f"  5  Resume an active run ({len(active)})")
-    print("  0  Back / Cancel")
-    print(_RULE)
+        choices[("Resume an active run", "Open an existing job without queuing new episodes.")] = "resume"
+    lib = _workflow_module().choose("Specific target", choices)
+    if not lib:
+        return []
+    if lib == "resume":
+        _resume(no_db, active)
+        return []
+    print(examples[lib.family.name])
+    print("Enter a selector, 'all' for all untranslated or 'new' for new only.")
+    query = input("Selection (blank to cancel) > ").strip()
+    if not query:
+        return []
+    ids = select_targets(query, lib.manifest, lib.family, lib.new)
+    return [(lib, lib.eligible(ids))]
 
 
-def _select_runs(lib, groups, choice):
-    if choice == "3":
-        plans = _overview(lib)
-        new_count = sum(len(new) for _, new, _ in plans)
-        total = sum(len(ids) for _, _, ids in plans)
-        mode = _workflow_module().choose("Across available types", {
-            f"New only ({_episodes(new_count)})": "new",
-            f"All untranslated ({_episodes(total)})": "all",
-        })
-        if not mode:
-            return []
-        return [(item, new if mode == "new" else ids) for item, new, ids in plans]
-    if choice == "4":
-        examples = {
-            "adv": "Arc 1419 | IDs 5222000,5222007 | Range 5222000-5222007",
-            "lipsync": "Category love | IDs love_1812,shiori_1001",
-            "movie": "Prefix 900 | ID movie_900672401 | Range 900672401-900672405",
-        }
-        print(examples[lib.family.name])
-        query = input("Selection (blank to cancel) > ").strip()
-        if not query:
-            return []
-        ids = select_targets(query, lib.manifest, lib.family, lib.new)
-        return [(lib, lib.eligible(ids))]
-    if choice == "1":
-        return [(lib, groups["new"])]
-    if choice == "2":
-        return [(lib, groups["new"] + groups["changed"] + groups["backlog"])]
-    raise ValueError("Choose a listed target number.")
-
-
-def _start(lib, no_db, run=None):
+def _start(lib, no_db, run=None, *, libraries=None):
     if run:
         _check_db(lib, no_db, run)
         options = _choose_dispatch(lib)
@@ -306,16 +311,13 @@ def _start(lib, no_db, run=None):
             lib.send(run, no_db=no_db, **options)
         return
 
-    active = _run_choices(lib)
-    groups = _targets(lib)
-    _target_menu(lib, groups, active)
+    libraries = libraries or [lib]
+    groups = [_targets(item) for item in libraries]
+    _target_menu(_counts(groups))
     choice = input("Target > ").strip()
     if choice in ("", "0"):
         return
-    if choice == "5" and active:
-        _resume(lib, no_db, active)
-        return
-    plans = _select_runs(lib, groups, choice)
+    plans = _select_runs(libraries, groups, choice, no_db)
     if not plans:
         return
     total = sum(len(ids) for _, ids in plans)
@@ -349,7 +351,7 @@ def _start(lib, no_db, run=None):
             results.append(f"{name}  {run_id or 'Creation'} failed: {exc}")
     print("\nRun summary", *results, sep="\n  ")
     if len(results) > 1:
-        print("Switch type with 4 to resume or collect each run.")
+        print("Use 9 to resume or 2 to collect a run from any type.")
 
 
 def _check_db(lib, no_db, run=None):
@@ -359,24 +361,26 @@ def _check_db(lib, no_db, run=None):
         raise ValueError("Configured DB unavailable. Fix or clear it in 5. Settings / Paths.")
 
 
-def _undo_latest(lib):
+def _undo_latest(libraries):
     latest = {}
-    for run, record in lib.runs.items():
-        installed = []
-        for sid in record.get("bindings", {}):
-            if not isinstance(sid, str) or not re.fullmatch(lib.family.pattern, sid):
-                print("Skipping invalid receipt ID:", sid)
-                continue
-            path = lib.receipt(run, sid)
-            if path.exists() and worker.read(path)["state"] in ("installed", "pending", "undo_pending"):
-                installed.append((path.stat().st_mtime_ns, lib.family.filename(sid)))
-        if installed:
-            latest[run] = installed
+    for lib in libraries:
+        for run, record in lib.runs.items():
+            installed = []
+            for sid in record.get("bindings", {}):
+                if not isinstance(sid, str) or not re.fullmatch(lib.family.pattern, sid):
+                    print("Skipping invalid receipt ID:", sid)
+                    continue
+                path = lib.receipt(run, sid)
+                if path.exists() and worker.read(path)["state"] in ("installed", "pending", "undo_pending"):
+                    installed.append((path.stat().st_mtime_ns, lib.family.filename(sid)))
+            if installed:
+                latest[run] = (lib, installed)
     if not latest:
-        print("No installed receipts for this type.")
+        print("No installed receipts found.")
         return
-    run = max(latest, key=lambda r: max(latest[r]))
-    print("Undo", run, *[name for _, name in latest[run]], sep="\n")
+    run = max(latest, key=lambda r: max(latest[r][1]))
+    lib, installed = latest[run]
+    print("Undo", run, *[name for _, name in installed], sep="\n")
     lib.remove(run, "undo", False)
 
 
@@ -390,48 +394,81 @@ def _browse(lib):
         print(sid, lib.status(sid), entry.rel_path if entry else "")
 
 
-def _run_choices(lib):
-    records = sorted(_active(lib), key=lambda r: r.get("created", 0), reverse=True)
-    return {f"{r['run']}  [{r.get('via', 'queued')}]  {_episodes(len(r['bindings']))}": r["run"]
-            for r in records}
+def _run_choices(libraries):
+    records = [(lib, r) for lib in libraries for r in _active(lib)]
+    records.sort(key=lambda pair: pair[1].get("created", 0), reverse=True)
+    return {(f"{_TYPES[lib.family.name]} - {r['run']}",
+             f"{r.get('via', 'queued')} - {_episodes(len(r['bindings']))}. Select this run only."):
+            (lib, r["run"]) for lib, r in records}
 
 
-def _show_runs(lib):
-    active = _run_choices(lib)
-    groups = _targets(lib)
-    print(f"\nMISORA STORY  |  {_TYPES[lib.family.name]}  |  Manifest {lib.manifest_version}"
-          f"  |  Wrap {'ON' if lib.wrap else 'OFF'}")
+_MAIN = {
+    "1": ("Start / Resume Translation",
+          "Queue new or all untranslated episodes, filter a target or resume a run.\n"
+          "New queues automatically skip Installed/Global files."),
+    "2": ("Collect & Apply",
+          "Check returned work for one active run and install verified results.\n"
+          "Unfinished work stays open."),
+    "3": ("Undo Last Apply",
+          "Review the most recent installation across all types. Confirm to undo\n"
+          "that run using its saved receipts."),
+    "4": ("Browse Episodes",
+          "View IDs, status and installed paths by type. No jobs are created."),
+    "5": ("Settings / Paths",
+          "Set folders, database, word wrap and batch budgets for future work."),
+    "6": ("Retry Isolated",
+          "Retry open translation failures across all types. Skip busy, stale\n"
+          "and installed episodes. Web retries start from scratch."),
+    "7": ("Check Installed Integrity",
+          "Check bundle names, structure and alignment against CDN originals.\n"
+          "Review repairs without checking for untranslated lines."),
+    "8": ("Inspect Installed Translations",
+          "Find Japanese text and missing lines in installed scripts.\n"
+          "Review findings before making any repairs."),
+    "9": ("Resume Active Run",
+          "Open a job from any type to view instructions, collect, resend or cancel.\n"
+          "No new queue is created."),
+    "10": ("Sync CDN via Kyouka (S)",
+           "Download story sources for all types or one selected type.\n"
+           "This does not install translations."),
+    "0": ("Exit", "Close the wizard. Saved runs remain available next time."),
+}
+
+
+def _show_runs(libraries):
+    counts = _counts([_targets(lib) for lib in libraries])
+    print("\nMISORA STORY - Main Menu")
+    print(_ALL_TYPES)
     print(_RULE)
-    print(f"  Installed {len(lib.installed):,}    Backlog {len(groups['backlog']):,}"
-          f"    Changed {len(groups['changed']):,}    New {len(groups['new']):,}")
-    print(f"  Active runs {len(active)}    Busy {len(lib.busy):,}    Isolated {len(lib.isolations):,}")
-    if lib.family.name == "lipsync":
-        print("  LipSync estimates are checked before target selection.")
-    legacy = len(lib.old) + sum(r.get("version") != 4 for r in lib.runs.values())
+    if len(libraries) != len(_TYPES):
+        print("  Available only:", ", ".join(_TYPES[lib.family.name] for lib in libraries))
+    print(f"  Installed    {sum(len(lib.installed) for lib in libraries):,}")
+    print(f"  New          {counts['new']:,}")
+    print(f"  Changed      {counts['changed']:,}")
+    print(f"  Backlog      {counts['backlog']:,}")
+    print(f"  Active runs  {sum(len(_active(lib)) for lib in libraries):,}")
+    print(f"  Isolated     {sum(len(lib.isolations) for lib in libraries):,}")
+    print(f"  ADV wrap     {'ON' if libraries[0].wrap else 'OFF'}")
+    legacy = sum(len(lib.old) + sum(r.get("version") != 4 for r in lib.runs.values()) for lib in libraries)
     if legacy:
-        print(f"  (Legacy jobs retained: {legacy})")
+        print(f"  Legacy jobs  {legacy:,} retained")
+    for lib in libraries:
+        for reason, n in Counter(lib.skipped.values()).items():
+            print(f"  {_TYPES[lib.family.name]} excluded ({reason.removeprefix('skip/')}): {n:,}")
     print(_RULE)
-    print("  TRANSLATION / RUNS")
-    print("   1  Start / Resume              2  Collect & Apply to Game")
-    print("   3  Undo Last Apply             6  Retry Isolated Episodes")
-    print("\n  INTEGRITY & INSPECTION")
-    print("   7  Check Installed Integrity   8  Inspect Translations")
-    print("   9  All Types Overview")
-    print("\n  SYNC & SETTINGS")
-    print("   4  Switch Type / Browse        5  Settings / Paths")
-    print("  10  Sync CDN via Kyouka (S)")
+    for key, entry in _MAIN.items():
+        _option(key, *entry)
     print(_RULE)
-    print("   0  Exit")
-    return active
 
 
-def _resume(lib, no_db, active, *, collect=False):
+def _resume(no_db, active, *, collect=False):
     if not active:
-        print("No active run for this type.")
+        print("No active runs.")
         return
-    run = next(iter(active.values())) if len(active) == 1 else _workflow_module().choose("Active run", active)
-    if not run:
+    selected = next(iter(active.values())) if len(active) == 1 else _workflow_module().choose("Active run", active)
+    if not selected:
         return
+    lib, run = selected
     record = lib.current(run)
     if not record["active"]:
         raise ValueError("Run closed while waiting. Refresh the menu.")
@@ -442,10 +479,13 @@ def _resume(lib, no_db, active, *, collect=False):
         lib.handoff(run)
     except (OSError, ValueError, StoryError) as exc:
         print("Cannot present this job:", exc)
-    actions = {"Collect & Apply": "collect", "Resend unfinished from scratch": "resend",
-               "Cancel run": "cancel"}
+    actions = {
+        ("Collect & Apply", "Validate returned work and install verified results."): "collect",
+        ("Resend unfinished from scratch", "Choose a dispatch mode for unfinished episodes only."): "resend",
+        ("Cancel run", "Close this run after confirmation. Leave installed files in place."): "cancel",
+    }
     if record.get("via") == "hybrid" and record.get("batches") and not record.get("exchange"):
-        actions["Publish batches to Web"] = "publish"
+        actions[("Publish batches to Web", "Share the existing Hybrid batches through Git.")] = "publish"
     action = _workflow_module().choose(f"Run {run}", actions)
     if action == "publish":
         lib.publish_web(run)
@@ -457,22 +497,32 @@ def _resume(lib, no_db, active, *, collect=False):
         lib.remove(run, "cancel", False)
 
 
-def _menu(lib, no_db, active, command):
+def _menu(lib, no_db, active, command, *, libraries=None):
+    libraries = libraries or [lib]
     if command == "1":
-        _start(lib, no_db)
-    elif command == "2":
-        _resume(lib, no_db, active, collect=True)
-    elif command == "9":
-        _overview(lib)
+        _start(lib, no_db, libraries=libraries)
+    elif command in ("2", "9"):
+        _resume(no_db, active, collect=command == "2")
     elif command == "3":
-        _undo_latest(lib)
+        _undo_latest(libraries)
+    elif command == "4":
+        item = _workflow_module().choose("Browse Episodes", {
+            (_TYPES[item.family.name], f"Browse {len(item.manifest):,} listed episodes and installed files."): item
+            for item in libraries})
+        if item:
+            _browse(item)
     elif command == "6":
-        if not lib.isolations:
-            print("No open isolations for this type.")
+        pending = [item for item in libraries if item.isolations]
+        if not pending:
+            print("No open isolations.")
             return
         options = _choose_dispatch(lib)
         if options:
-            lib.retry_isolated(no_db=no_db, **options)
+            for item in pending:
+                try:
+                    item.retry_isolated(no_db=no_db, **options)
+                except _ERRORS as exc:
+                    print(f"{_TYPES[item.family.name]} retry failed: {exc}")
 
 
 _ERRORS = (OSError, sqlite3.Error, ValueError, KeyError, StoryError, zipfile.BadZipFile, BundleIOError)
@@ -490,6 +540,13 @@ def _resolve(args, cfg, overrides, family):
     return paths, sources, wrap, no_db
 
 
+def _scope(title, verb):
+    choices = {(_ALL_TYPES, f"{verb} ADV, LipSync and Movie in one pass."): tuple(FAMILIES.values())}
+    choices.update({(FAMILY_LABEL[key], f"{verb} {name} only. Skip the other two types."): (FAMILIES[key],)
+                    for key, name in _TYPES.items()})
+    return _workflow_module().choose(title, choices)
+
+
 def _launcher(args, cfg, overrides, family):
     guided = True
     while True:
@@ -505,24 +562,21 @@ def _launcher(args, cfg, overrides, family):
                 if not path or not valid(path):
                     if guided and sources[key] not in ("cli", "env") and _configure(cfg, key, family, sources):
                         break
-                    raise ValueError("Configure " + key + " or switch type.")
+                    raise ValueError("Configure " + key + " in Settings.")
             else:
                 guided = False
                 lib = _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
                 ensure_safe_directory(lib.state)
                 with lock(lib.state):
-                    lib.scan(inspect_ids=())
-                    lib.snapshot()
-                    _show_runs(lib)
+                    libraries = _scan_libraries(lib, snapshot=True)
+                    _show_runs(libraries)
                 # Waiting at the main prompt must not block a scripted apply.
                 command = input("Story > ").strip()
-                if command in ("1", "2", "3", "6", "9"):
+                if command in ("1", "2", "3", "4", "6", "9"):
                     try:
                         with lock(lib.state):
-                            if family.name == "lipsync" and command in ("1", "9"):
-                                print("Checking LipSync bundle contents...")
-                            lib.scan(inspect_ids=None if command in ("1", "9") else ())
-                            _menu(lib, no_db, _run_choices(lib), command)
+                            libraries = _scan_libraries(lib, inspect=command == "1")
+                            _menu(libraries[0], no_db, _run_choices(libraries), command, libraries=libraries)
                     except _ERRORS as exc:
                         print("Story:", exc)
                     continue
@@ -531,8 +585,10 @@ def _launcher(args, cfg, overrides, family):
         except _ERRORS as exc:
             print("Story:", exc)
             guided = False
-            print("7 Check Installed Integrity     8 Inspect Installed Translations")
-            command = input("Enter Retry | S. Sync CDN via Kyouka | 4 Switch Type | 5 Settings | 0 Exit > ").strip()
+            _option("Enter", "Retry", "Scan again after correcting paths or downloading sources.")
+            for key in ("5", "7", "8", "10", "0"):
+                _option(key, *_MAIN[key])
+            command = input("Story > ").strip()
             lib = None
         try:
             if command == "0":
@@ -543,10 +599,7 @@ def _launcher(args, cfg, overrides, family):
             elif command.lower() in ("s", "10"):
                 if not paths.cdn_root or not paths.translation_root or not _is_translation_root(paths.translation_root):
                     raise ValueError("Configure CDN and translation project in Settings first.")
-                scope = _workflow_module().choose("Sync CDN", {
-                    f"Current type ({_TYPES[family.name]})": (family,),
-                    _ALL_TYPES: tuple(FAMILIES.values()),
-                })
+                scope = _scope("Sync CDN via Kyouka", "Download sources for")
                 if not scope:
                     continue
                 lib = lib or _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
@@ -556,15 +609,6 @@ def _launcher(args, cfg, overrides, family):
                         print("Some Kyouka downloads failed.")
             elif command == "5":
                 _settings(cfg, paths, sources, family, wrap)
-            elif command == "4":
-                options = {FAMILY_LABEL[k]: value for k, value in FAMILIES.items()}
-                if lib:
-                    options["Browse current type"] = "browse"
-                choice = _workflow_module().choose("Type", options)
-                if choice == "browse":
-                    _browse(lib)
-                elif choice:
-                    family = choice
             elif command:
                 print("Invalid command. Enter 1-10, S, or 0.")
         except _ERRORS as exc:
@@ -583,7 +627,7 @@ def _report_installed(rows):
         if row.status in ("OK", "CLEAN", "CLEAN_CACHED"):
             continue
         label = f"{row.item.relative}  {row.status}"
-        affected[label] = row
+        affected[(label, "Review this file and its available recovery options.")] = row
         print(label, row.reason)
         if hasattr(row, "size"):
             print(" ", row.size, "bytes", row.sha, "verified backups", len(row.backups))
@@ -639,27 +683,27 @@ def _installed_action(audit, row, wrap, no_db, launch):
     if row.status == "DUPLICATE_CONFLICT":
         print("Duplicate installed ID. Compare both paths and hashes before resolving manually.")
         return
+    sync = ("Sync missing CDN for this ID and retry", "Fetch this original via Kyouka and repeat the check.")
+    check = ("Check Installed Integrity", "Compare this bundle with the original before editing its text.")
     if not integrity and not row.confirmed:
-        return choose("Blank slots need pristine evidence", {
-            "Sync missing CDN for this ID and retry": "sync",
-            "Check Installed Integrity": "check-integrity",
-        })
+        return choose("Blank slots need pristine evidence", {sync: "sync", check: "check-integrity"})
     if row.status == "MISNAMED":
-        actions[f"Auto-Rename to {row.item.canonical.name}"] = "rename"
+        actions[(f"Auto-Rename to {row.item.canonical.name}", "Correct the installed filename without editing text.")] = "rename"
     elif not row.item.misnamed:
         if row.status == "REPAIRABLE":
-            actions["Repair vs CDN (preserve the aligned script)"] = "repair"
-        if not integrity or (row.status == "CORRUPT" and row.cdn_sha):
-            label = "Rebuild from pristine + XUAT (replaces the entire script)" if integrity else "Fill affected slots from XUAT"
-            actions[label + " / BackUp Translation"] = "fill"
+            actions[("Repair vs CDN", "Rebuild from the original while keeping the aligned script.")] = "repair"
+        if integrity and row.status == "CORRUPT" and row.cdn_sha:
+            actions[("Rebuild from pristine + XUAT", "Replace the whole script using the original and cached translations.")] = "fill"
+        elif not integrity:
+            actions[("Fill affected slots from XUAT", "Use cached translations for flagged slots only.")] = "fill"
         if not integrity or row.backups:
-            actions["Restore Verified Backup"] = "restore"
+            actions[("Restore Verified Backup", "Choose a verified copy to replace this installed translation.")] = "restore"
     if row.item.source and row.item.source.stat and row.item.source.version:
-        actions["Quarantine & Re-translate"] = "queue"
-    actions["Quarantine only"] = "park"
-    actions["Sync missing CDN for this ID and retry"] = "sync"
+        actions[("Quarantine & Re-translate", "Move the installed copy aside and start a new translation job.")] = "queue"
+    actions[("Quarantine only", "Move the installed copy aside without creating a job.")] = "park"
+    actions[sync] = "sync"
     if not integrity:
-        actions["Check Installed Integrity"] = "check-integrity"
+        actions[check] = "check-integrity"
     action = choose(str(row.item.relative), actions)
     if not action or action in ("check-integrity", "sync"):
         return action
@@ -673,7 +717,7 @@ def _installed_action(audit, row, wrap, no_db, launch):
         for b in backups:
             suffix = "" if b.remaining is None else f" · {b.remaining} issues remaining"
             date = datetime.fromtimestamp(b.mtime_ns / 1e9).isoformat(timespec="seconds")
-            choices[f"{date} · {b.size} bytes · {b.path}{suffix}"] = b
+            choices[(f"{date} · {b.size} bytes · {b.path}{suffix}", "Select this backup for review before restoring.")] = b
         backup = choose("Verified backup", choices)
         if not backup:
             return
@@ -706,15 +750,20 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
     audit = Audit(paths, config_path=cfg.absolute(), backup_dir=load_misora_config(cfg).get("backup_folder"))
     sync, deep, clear, fix = args.sync_cdn, args.deep, args.clear_cache, args.fix_names
     if launcher:
-        choices = {_ALL_TYPES: tuple(FAMILIES.values())}
-        choices.update({FAMILY_LABEL[f.name]: (f,) for f in FAMILIES.values()})
-        families = choose("Scope", choices)
+        title = "Check Installed Integrity" if action == "check-integrity" else "Inspect Installed Translations"
+        families = _scope(title, "Scan installed files for")
         if not families:
             return 0
         sync = input("Sync missing CDN originals via Kyouka [y/N] > ").strip().lower() == "y"
         if action == "inspect-translations":
-            mode = input("Enter Incremental | D Deep | C Clear cache and rescan > ").strip().lower()
-            deep, clear = mode == "d", mode == "c"
+            mode = choose("Inspection Mode", {
+                ("Incremental", "Reuse unchanged clean results and inspect the remaining files."): "incremental",
+                ("Deep", "Recheck every selected file without trusting cached results."): "deep",
+                ("Clear cache and rescan", "Reset the inspection ledger and rescan the selected files."): "clear",
+            })
+            if not mode:
+                return 0
+            deep, clear = mode == "deep", mode == "clear"
     while True:
         selection = dict(families=families, ids=ids, sync_cdn=sync)
         if action == "check-integrity":
