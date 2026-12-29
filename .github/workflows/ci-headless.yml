@@ -6,12 +6,14 @@ name: Pure-Python Headless CI
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-headless-${{ github.workflow }}-${{ github.ref }}
+  # Every push to main needs its own CI result, even during rapid merges.
+  group: ci-headless-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

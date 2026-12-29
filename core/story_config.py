@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import story_kyouka
+from .boot_guard import application_directory
 from . import story_progress as _progress
 from . import story_resilience as _resilience
 from . import story_worker as worker
@@ -24,7 +25,7 @@ from .story_files import (
     is_reparse_or_symlink, validate_safe_relative_path, write_bytes_atomic,
 )
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
+_REPO_ROOT = application_directory()
 _RESOURCES = "src/BepInEx/Translation/en/RedirectedResources"
 _WEB_REPO_SLUG = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 DEFAULT_CONFIG_FILENAME = "misora_config.json"

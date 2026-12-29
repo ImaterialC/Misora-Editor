@@ -14,6 +14,14 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 
+def application_directory() -> Path:
+    """Keep writable state across single-file EXE extractions and upgrades."""
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+        return Path(base) / "Misora"
+    return Path(__file__).resolve().parents[1]
+
+
 def console_requested(argv: Optional[Iterable[str]] = None) -> bool:
     """Whether the caller explicitly requested console-attached diagnostics."""
     values = list(sys.argv[1:] if argv is None else argv)
@@ -162,4 +170,5 @@ def install_boot_guard(script_dir: Optional[Path] = None,
     return console_requested(argv)
 
 
-__all__ = ["console_requested", "guard_null_streams", "write_early_crash", "install_boot_guard"]
+__all__ = ["application_directory", "console_requested", "guard_null_streams",
+           "write_early_crash", "install_boot_guard"]

@@ -1,0 +1,78 @@
+{
+  "serifu": {
+    "gatling": {"jp": "どるるるる～んっ♪", "en": "Dorururururu~♪"},
+    "water": {"jp": "どるるるる～んっ★", "en": "Dorurururuun★"},
+    "guess": {"jp": "だ～～れだっ？", "en": "Guess whooo?"},
+    "kishi": {"jp": "騎士さーん★", "en": "Kishi-saaan★"},
+    "laugh": {"jp": "うふふ★", "en": "Ufufu★"},
+    "aha": {"jp": "あはっ★", "en": "Aha★"},
+    "clap": {"jp": "ぱーちぱちぱちー★", "en": "Clap, clap, claaap★"},
+    "teleport": {"jp": "テレポーテーショ～ン★", "en": "Teleportatiooon★"},
+    "kyun": {"jp": "キュン★", "en": "Kyun★"},
+    "joke": {"jp": "冗談ですよー★", "en": "Just kidding★"},
+    "club": {"jp": "イイコトクラブ", "en": "Good Deeds Club"},
+    "sky": {"jp": "聖夜騎姫★チャーミングスカイ", "en": "Charming Sky★"}
+  },
+  "contexts": {
+    "Critical": [
+      "Kishi-san, please read the important changes below before you start. I mean it this time, okay? {laugh}"
+    ],
+    "Major": [
+      "{gatling} That's a lot of changes, Kishi-san. Want me to show you around? It'll be just like our first date★",
+      "{clap} Quest cleared! Now, Kishi-san, about my reward…♪"
+    ],
+    "AutoStory": [
+      "{teleport} Your next story's right here, Kishi-san. You didn't think I'd let you read it without me, did you?",
+      "Kishi-san, shall we skip straight to the ending? {joke} Let's read it together♪"
+    ],
+    "MTL": [
+      "Kishi-san, can your translator tell you what I'm thinking? {aha} I'd like to see it try♪",
+      "{laugh} Try translating what I just whispered, Kishi-san. Oh? You need me a little closer?"
+    ],
+    "UI": [
+      "Notice anything different, Kishi-san? {kyun} I meant the editor, but I'll take the compliment♪",
+      "{guess} It's Misora! Now, can you spot what changed on your screen, Kishi-san?"
+    ],
+    "Bugfix": [
+      "{gatling} Hold still, Kishi-san! I was aiming at that little bug behind you★",
+      "{clap} One less thing to get between us and our story, Kishi-san♪"
+    ],
+    "Maintenance": [
+      "A little delivery from the {club}, Kishi-san♪ You can thank me with a date★",
+      "{kishi} I did a good deed while you weren't looking. You can still praise me, you know♪"
+    ],
+    "Default": [
+      "{guess} That's right, Kishi-san. It's Misora, with a little surprise for you★",
+      "{teleport} Right into your hands, Kishi-san! The update, I mean♪",
+      "{aha} Did you miss me, Kishi-san? Penpokorin and I brought you something♪"
+    ]
+  },
+  "birthdays": [
+    ["07-02", 6, "My birthday's coming up, Kishi-san. You have July 2 free, riiight?★", "It's my birthday! You remembered, Kishi-san? Then let's spend today together♪", "My birthday's over, but I wouldn't turn down one more date★"],
+    ["04-05", 1, "Tomorrow's Yui-san's birthday. You haven't forgotten, have you?", "Happy birthday, Yui-san! I'll let you have his attention for today… maybe★", ""],
+    ["06-13", 1, "Shh, Nea-san's birthday is tomorrow. Let's surprise her♪", "Happy birthday, Nea-san! Come on, let's do a good deed together★", ""],
+    ["12-28", 1, "Tomorrow's Ranpha-san's birthday. Help me pick out a present?", "Happy birthday, Ranpha-san! How about a nice, quiet trip to the hot springs?♪", ""]
+  ],
+  "calendar": {
+    "01-01": "Happy New Year! How about our first good deed of the year?♪",
+    "01-11": "It's the second season's anniversary. Shall we watch an episode together?",
+    "02-14": "Valentine's chocolate for you! Go on, open it. What could possibly happen?★",
+    "02-15": "Happy anniversary, Princess Connect! Re:Dive♪",
+    "03-14": "It's White Day. A date would make a lovely return gift, you know★",
+    "03-25": "The cherry blossoms are waiting. I'll pick the picnic spot♪",
+    "04-01": "April Fools! The update's real, I promise★",
+    "05-03": "Golden Week already? Pick a destination and hold on tight♪",
+    "07-07": "What did you write on your Tanabata wish slip? Just a peek?",
+    "08-15": "It's Obon. Shall we go see the lanterns together?",
+    "09-15": "Moon viewing tonight? I'll bring the dumplings♪",
+    "10-31": "Trick or treat! You know which one I'm hoping for★",
+    "12-24": "A Christmas Eve delivery from {sky} Don't peek until tomorrow♪",
+    "12-25": "Merry Christmas! {sky} has one more present for you♪"
+  },
+  "seasons": [
+    "It's cold out. Mind if I scoot a little closer?",
+    "A spring stroll after this? I'll even let you choose the route♪",
+    "Fancy a water fight afterwards? I'll give you a head start★",
+    "It's a lovely autumn evening for a little detour, don't you think?"
+  ]
+}

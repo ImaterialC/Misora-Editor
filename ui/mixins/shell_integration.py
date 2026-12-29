@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -704,7 +705,10 @@ class ShellIntegrationMixin:
         try:
             cwd = str(exe_path.parent)
             if exe_path.suffix.lower() == ".py":
-                cmd = [sys.executable, str(exe_path)]
+                interpreter = shutil.which("python.exe") if getattr(sys, "frozen", False) else sys.executable
+                if not interpreter:
+                    raise FileNotFoundError("Install Python to launch an external .py script.")
+                cmd = [interpreter, str(exe_path)]
             else:
                 cmd = [str(exe_path)]
             subprocess.Popen(cmd, cwd=cwd, shell=False)
@@ -1046,7 +1050,7 @@ class ShellIntegrationMixin:
             )
             return
         _legacy_script_dir = resolve_legacy_symbol("SCRIPT_DIR", _DEFAULT_SCRIPT_DIR)
-        bat_path = _legacy_script_dir / "misora.bat"
+        bat_path = Path(sys.executable) if getattr(sys, "frozen", False) else _legacy_script_dir / "misora.bat"
         if not bat_path.exists():
             messagebox.showerror("Association Error", f"Cannot find {bat_path}")
             return
