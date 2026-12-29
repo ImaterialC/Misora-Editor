@@ -363,6 +363,7 @@ from ui.kernels import (
     adv_host_kernel,
     box_clipboard_raw_kernel,
     box_edit_kernel,
+    bundle_tools_kernel,
     document_io_kernel,
     glossary_host_kernel,
     lifecycle_prefs_kernel,
@@ -2621,6 +2622,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
 
     def _sync_active_doc_from_widgets(self) -> None:
         return persistence_kernel._sync_active_doc_from_widgets(self)
+
+    def on_open_bundle_integrity_checker(self):
+        return bundle_tools_kernel.open_dialog(self, inspect=False)
+
+    def on_open_translation_inspector(self):
+        return bundle_tools_kernel.open_dialog(self, inspect=True)
 
     def _resolve_inject_destination_info(self) -> InjectDestinationInfo:
         return document_io_kernel._resolve_inject_destination_info(self)

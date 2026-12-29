@@ -7,6 +7,24 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.6.2] — 2026-12-29 (Bundle Integrity Checker, Translation Completeness Inspector & Kyouka Auto-Rename)
+
+### Added
+- **Batch 1 — Core Diagnostics, Persistent Ledger & Kyouka Auto-Rename (`17c539cd`):**
+  - Canonical Kyouka auto-rename in `core/story_family.py` (`canonical_install_filename`, `installed_identity`, `matches_asset`) and `core/inject_workflow.py::build_inject_plan()` (post-rename collision guard; `in_place` unchanged) plus `InjectDialog` auto-rename notice.
+  - Shared read-only inventory/view layer in `core/installed_bundles.py`.
+  - **Tool 1 (`core/bundle_integrity.py`):** `OK`, `MISNAMED`, `REPAIRABLE`, `CORRUPT`, `DUPLICATE_CONFLICT`, PA-04 continuation recognition, CDN `TruthVersion` drift blocking unsafe repair, verified backup restore, quarantine with owned-receipt retirement guard, and missing-CDN Kyouka sync.
+  - **Tool 2 (`core/translation_inspector.py`):** `UNTRANSLATED_JP`, conservative JP punctuation/kaomoji non-false-positive filter, `MISSING_EMPTY` vs `LEGIT_JP_EMPTY` (compared against pristine JP CDN), advisory-only `UNVERIFIED_EMPTY_NO_CDN`, persistent `translation_inspection_ledger.json` (`pristine_empty_slots` & `verified_bundles`, auto-invalidation on file/CDN/registry change, `--deep` override), and XUAT autofill preview/revalidation.
+  - `story.bat` CLI (`core/story_workflow.py`, `core/story_launcher.py`): `check-integrity` (`--sync-cdn`, `--fix-names`, `--interactive`) and `inspect-translations` (`--sync-cdn`, `--deep`, `--clear-cache`, `--interactive`).
+- **Batch 2 — Desktop GUI Dialogs & Host Kernel (`ad383467`):**
+  - `BundleIntegrityDialog` (`ui/dialogs/bundle_integrity_dialog.py`), `TranslationInspectorDialog` (`ui/dialogs/translation_inspector_dialog.py`), shared async coordinator (`ui/dialogs/bundle_audit_common.py`), and host kernel (`ui/kernels/bundle_tools_kernel.py`) with open-doc dirty refusal, clean close+reopen, search/dialog cache invalidation, live theme sync, and clean shutdown teardown.
+  - `Tools` menu entries wired in `ui/mixins/chrome.py` (16/16 `ChromeMixin` callable lock preserved).
+
+### Verification
+- Registered **48 headless CI suites** (`tests.test_v162_integrity_and_translation_inspection` added as suite #48; governance pins updated `47 -> 48` in `test_pa04_headless_contract.py`, `test_pa05b_headless_contract.py`, and `test_mecab_ruby_headless_contract.py`).
+- Added live Windows Tk smoke suite `tests/test_v162_dialogs_live_tk.py` covering `Tools` menu launch, singleton lift, `Light -> Dark -> Light` live theme switch, weakref/timer teardown, and `InjectDialog` auto-rename notice.
+- Full 48-suite headless run passed (`644` tests, `0` fail, `0` error, `6` skipped); all 6 isolated live Windows Tk suites passed (`36/36`).
+
 ## [1.6.1] — 2026-12-29 (v1.6.1 Full Marathon: Batches 1–6)
 
 ### Added

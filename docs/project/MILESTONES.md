@@ -1,7 +1,15 @@
 # Completed Milestones
 
-**Current baseline:** `v1.6.1` Final Consolidated Gate (`release/v161-marathon`) · public release `1.5.0` · 2026-12-29.
+**Current baseline:** `v1.6.2` Final Consolidated Gate (`release/v162-integrity-and-inspection`) · public release `1.5.0` · 2026-12-29.
 **Purpose:** compact record of completed engineering outcomes. Open bugs, feature proposals and pending QA live in separate files.
+
+## v1.6.2 — bundle integrity checker, translation inspector & Kyouka auto-rename
+
+**Complete on `release/v162-integrity-and-inspection`.** Two sequential implementation batches:
+- **Batch 1 (`17c539cd`):** canonical Kyouka auto-rename (`core/story_family.py`, `core/inject_workflow.py`, `ui/dialogs/inject_dialog.py`), shared read-only inventory (`core/installed_bundles.py`), Tool 1 (`core/bundle_integrity.py`), Tool 2 (`core/translation_inspector.py` with persistent `translation_inspection_ledger.json`), and `story.bat` CLI `check-integrity` / `inspect-translations`.
+- **Batch 2 (`ad383467`):** desktop GUI dialogs (`ui/dialogs/bundle_audit_common.py`, `ui/dialogs/bundle_integrity_dialog.py`, `ui/dialogs/translation_inspector_dialog.py`), host kernel (`ui/kernels/bundle_tools_kernel.py`), and `Tools` menu wiring in `ui/mixins/chrome.py` (16/16 lock preserved).
+
+Windows / Python 3.12 verification: **48 headless suites** registered in `.github/workflows/ci-headless.yml` Step D (`644` tests, `6` skipped, `0` fail, `0` error); isolated live Windows Tk suites passed (`test_v162_dialogs_live_tk` 2/2, `test_v161_theme_live_tk` 1/1, `test_v154_adv_live_tk` 8/8, `test_pa02b_live_tk` 7/7, `test_v15_s04_layout_drawer_controls` 8/8, `test_v15_s03_all_script_preview_paste` 10/10). `COMPILE PASS` (289 tracked `.py` files). Native 125% OS DPI checks remain open in [MANUAL_QA.md](MANUAL_QA.md).
 
 ## v1.6.1 — full marathon (Batches 1–6)
 
