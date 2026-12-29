@@ -1,6 +1,6 @@
 name: Create new release
 
-on:
+"on":
   workflow_run:
     workflows: ["Pure-Python Headless CI"]
     types: [completed]
@@ -76,7 +76,8 @@ jobs:
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Install Windows build dependencies
         if: steps.version.outputs.tag
-        run: python -B -m pip install --only-binary=:all: -r tools/release/requirements.txt
+        run: |
+          python -B -m pip install --only-binary=:all: -r tools/release/requirements.txt
       - name: Build the EXE and release notes
         if: steps.version.outputs.tag
         shell: bash
