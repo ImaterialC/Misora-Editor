@@ -1,7 +1,7 @@
 # Misora — Current Project State
 
-**Snapshot:** 2026-12-29 · `v1.6.2` Final Consolidated Gate candidate (branch `release/v162-integrity-and-inspection`).
-**Version authority:** root `__init__.py` (`1.6.2`). Latest public release remains **`1.5.0`** (`DEC-30`); code merges advance compact `+1` (`DEC-31`).
+**Snapshot:** 2026-12-30 · v1.6.4 Windows release automation.
+**Version authority:** root `__init__.py` (1.6.4). Code merges advance compact +1 (DEC-31). See [release operations](docs/release.md) and [published versions](https://github.com/ImaterialC/Misora-Editor/releases).
 
 ## Current architecture
 

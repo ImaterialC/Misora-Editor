@@ -9,13 +9,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from core.boot_guard import application_directory
 from core.story_ast import Box
 from core.xuat_index import XuatIndex, XuatLookupResult
 
 from ui.legacy_seam import resolve_legacy_symbol
 
 
-SCRIPT_DIR = Path(__file__).resolve().parents[2]
+SCRIPT_DIR = application_directory()
 
 
 def _resolve_legacy_symbol(name: str, fallback: Any) -> Any:

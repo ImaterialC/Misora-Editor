@@ -128,11 +128,14 @@ def resolve_kyouka_python(kyouka_root: Path, configured_python: str | Path | Non
         candidates = (path,)
     else:
         venv = Path(kyouka_root) / ".venv"
-        candidates = (venv / "Scripts/python.exe", venv / "bin/python", Path(sys.executable))
+        candidates = (venv / "Scripts/python.exe", venv / "bin/python")
+        interpreter = shutil.which("python.exe") if getattr(sys, "frozen", False) else sys.executable
+        if interpreter:
+            candidates += (Path(interpreter),)
     for path in candidates:
         if path.is_file():
             return str(path.absolute())
-    raise ValueError(f"Kyouka Python interpreter unavailable: {configured_python or sys.executable}")
+    raise ValueError(f"Kyouka Python interpreter unavailable: {configured_python or 'install Python or configure a venv'}")
 
 
 def _parse_version_tuple(raw: str) -> tuple[int, ...] | None:

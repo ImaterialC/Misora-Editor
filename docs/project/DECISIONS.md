@@ -53,3 +53,7 @@ A deferred/cancelled/rejected item may be reconsidered only with an explicit Pro
 ### DEC-27 Desktop successor — GLOSS-V4
 
 DEC-27 is superseded by native Glossary v4 Desktop integration. Desktop selects a read-only manifest directory and defaults off. Legacy file preferences disarm the feature. Sparse CSIF sessions are held in memory and bound to document identity. Speaker labels do not establish identity. Changed boxes are staged using DEC-17. XU003 guards block affected writes while armed. The ADV CLI retains its separate workflow.
+
+### DEC-33 Windows EXE release (2026-12-30)
+
+The owner reopened T-14 for a single Windows desktop EXE per new version on main after successful CI, with Discord announcements. ZIP packaging stays deferred. See [operations](../release.md).

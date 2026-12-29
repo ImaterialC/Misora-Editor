@@ -18,7 +18,7 @@ if _boot_guard_spec is None or _boot_guard_spec.loader is None:
     raise RuntimeError("Misora early-boot guard could not be loaded")
 _boot_guard_module = _boot_importlib_util.module_from_spec(_boot_guard_spec)
 _boot_guard_spec.loader.exec_module(_boot_guard_module)
-BOOT_GUARD_CONSOLE = _boot_guard_module.install_boot_guard(_BootPath(__file__).resolve().parent, _boot_sys.argv)
+BOOT_GUARD_CONSOLE = _boot_guard_module.install_boot_guard(_boot_guard_module.application_directory(), _boot_sys.argv)
 
 import collections
 import colorsys
@@ -60,12 +60,13 @@ if sys.platform == "win32":
     import winreg
     from ctypes import wintypes
 
-# Ensure both Misora root and toolkit parent are in sys.path
-SCRIPT_DIR = Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
-if str(SCRIPT_DIR.parent) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR.parent))
+# The frozen app loads code only from the bundle, never from writable state.
+SCRIPT_DIR = _boot_guard_module.application_directory()
+if not getattr(sys, "frozen", False):
+    if str(SCRIPT_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRIPT_DIR))
+    if str(SCRIPT_DIR.parent) not in sys.path:
+        sys.path.insert(0, str(SCRIPT_DIR.parent))
 
 # MOD-01 compatibility facade: preserve the historical module-level symbols.
 from ui.geometry import (
@@ -436,7 +437,7 @@ def _get_app_version() -> str:
     except Exception:
         pass
     try:
-        init_file = SCRIPT_DIR / "__init__.py"
+        init_file = Path(__file__).resolve().with_name("__init__.py")
         if init_file.is_file():
             for line in init_file.read_text(encoding="utf-8").splitlines():
                 if line.strip().startswith("__version__"):

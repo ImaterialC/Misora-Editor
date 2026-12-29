@@ -6,12 +6,14 @@ name: Pure-Python Headless CI
   push:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-headless-${{ github.workflow }}-${{ github.ref }}
+  # Every push to main needs its own CI result, even during rapid merges.
+  group: ci-headless-${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -169,7 +171,8 @@ jobs:
             tests.test_lipsync_others_io \
             tests.test_lipsync_editor_integration \
             tests.test_v161_headless_contract \
-            tests.test_v162_integrity_and_translation_inspection
+            tests.test_v162_integrity_and_translation_inspection \
+            tests.test_release
 
       - name: Step E — post-run zero-bytecode assertion
         shell: bash

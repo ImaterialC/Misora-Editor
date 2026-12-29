@@ -1,0 +1,177 @@
+name: Create new release
+
+on:
+  workflow_run:
+    workflows: ["Pure-Python Headless CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      test_mode:
+        description: Preview the EXE, notes and Discord message without publishing
+        type: boolean
+        default: true
+      misora_message:
+        description: Optional custom Misora greeting
+        type: string
+      small_note:
+        description: Optional note above the changelog (up to 500 characters)
+        type: string
+      notify_discord:
+        description: Announce the new release in Discord
+        type: boolean
+        default: true
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUTF8: "1"
+
+jobs:
+  manual_ci:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci-headless.yml
+
+  build:
+    needs: manual_ci
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'workflow_dispatch' && needs.manual_ci.result == 'success') ||
+        (github.event_name == 'workflow_run' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.head_repository.full_name == github.repository &&
+         github.event.workflow_run.conclusion == 'success'))
+    runs-on: windows-2022
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      revision: ${{ steps.version.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Skip an already tagged version
+        id: version
+        shell: bash
+        env:
+          PREVIEW: ${{ inputs.test_mode || false }}
+        run: |
+          set -euo pipefail
+          tag=$(python -B -c 'from tools.release import read_repo_version; print("v" + read_repo_version())')
+          if [[ "$PREVIEW" != true ]] && git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "Tag $tag exists. Skipping build, publication and Discord."
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Install Windows build dependencies
+        if: steps.version.outputs.tag
+        run: python -B -m pip install --only-binary=:all: -r tools/release/requirements.txt
+      - name: Build the EXE and release notes
+        if: steps.version.outputs.tag
+        shell: bash
+        env:
+          SMALL_NOTE: ${{ inputs.small_note }}
+        run: |
+          set -euo pipefail
+          python -B -m tools.release.build_exe
+          python -B -m tools.release.release_notes
+      - name: Render offline Discord preview
+        if: steps.version.outputs.tag && inputs.test_mode
+        env:
+          MISORA_MESSAGE: ${{ inputs.misora_message }}
+          MISORA_DISCORD_ROLE_ID: ${{ vars.MISORA_DISCORD_ROLE_ID }}
+        run: python -B -m tools.release.misora_announce --dry-run
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.tag
+        with:
+          name: Misora-${{ steps.version.outputs.tag }}-${{ github.run_id }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: build
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      needs.build.outputs.tag != '' && !inputs.test_mode
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: misora-publish-${{ needs.build.outputs.tag }}
+      cancel-in-progress: false
+    outputs:
+      published: ${{ steps.create.outputs.published }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Misora-${{ needs.build.outputs.tag }}-${{ github.run_id }}
+          path: dist
+      - name: Publish only the verified EXE against the tested SHA
+        id: create
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+          REVISION: ${{ needs.build.outputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
+          if jq -e --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' <<<"$refs" >/dev/null ||
+              gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Tag or release $TAG already exists. Leaving it untouched."
+            exit 0
+          fi
+          exe="dist/Misora-Editor_$TAG.exe"
+          digest=$(jq -er '.sha256' dist/RELEASE_META.json)
+          echo "$digest  $exe" | sha256sum --check -
+          gh release create "$TAG" "$exe" --target "$REVISION" \
+            --title "Misora: Story Editor $TAG" --notes-file dist/RELEASE_NOTE
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  # GITHUB_TOKEN publications do not emit another Actions run. Operator-created
+  # releases use the published event and only execute code from main.
+  announce:
+    needs: [build, publish]
+    if: >-
+      !cancelled() && (github.event_name == 'release' ||
+        (needs.publish.result == 'success' && needs.publish.outputs.published == 'true' &&
+         (github.event_name == 'workflow_run' || inputs.notify_discord)))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'release' && 'refs/heads/main' || needs.build.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        if: github.event_name != 'release'
+        with:
+          name: Misora-${{ needs.build.outputs.tag }}-${{ github.run_id }}
+          path: dist
+      - name: Announce as Misora
+        env:
+          MISORA_DISCORD_WEBHOOK: ${{ secrets.MISORA_DISCORD_WEBHOOK || secrets.DISCORD_WEBHOOK }}
+          MISORA_DISCORD_ROLE_ID: ${{ vars.MISORA_DISCORD_ROLE_ID }}
+          MISORA_DISCORD_AVATAR_URL: ${{ vars.MISORA_DISCORD_AVATAR_URL }}
+          MISORA_MESSAGE: ${{ inputs.misora_message }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            python -B -m tools.release.misora_announce --send --event "$GITHUB_EVENT_PATH"
+          else
+            python -B -m tools.release.misora_announce --send
+          fi
