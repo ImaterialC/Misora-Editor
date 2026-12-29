@@ -36,6 +36,13 @@ def render(snapshot):
     return page.replace("@SNAPSHOT@", data.replace("<", r"\u003c").replace(">", r"\u003e"))
 
 
+def render_multi(views):
+    """Render one unified offline HTML overview for multi-family dispatches without spawning N tabs."""
+    data = json.dumps({"runs": list(views)}, ensure_ascii=True, allow_nan=False)
+    page = _MULTI_PAGE.replace("@NONCE@", secrets.token_urlsafe(18))
+    return page.replace("@SNAPSHOT@", data.replace("<", r"\u003c").replace(">", r"\u003e"))
+
+
 _PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'nonce-@NONCE@'; script-src 'nonce-@NONCE@'">
@@ -58,6 +65,7 @@ article{border:1px solid #dce3f1;border-radius:12px;padding:16px;min-width:0}
 span{display:inline-block;padding:3px 10px;border-radius:16px;font-size:13px;font-weight:600;
 background:#ffffff21;margin:3px 5px 3px 0;white-space:nowrap}
 .Installed{background:#dff7ed;color:#0b5946}.Ready{background:#dcecff;color:#174d92}
+.Translating{background:#e7e9ff;color:#2e3a99}
 .Pending{background:#edf0fa;color:#404f72}.Isolated,aside{background:#ffe5ed;color:#8a1237}
 .Held{background:#ffedce;color:#823d08}aside{border-color:#e6b6c7}
 button,input{border:1px solid #dce3f1;border-radius:9px;padding:9px 12px;font:inherit;color:#253361}
@@ -93,7 +101,7 @@ or choose Option 6 in story.bat to retry them.</aside>
 <script nonce="@NONCE@">
 const byId=id=>document.getElementById(id), data=JSON.parse(byId("snapshot").textContent);
 const episodes=data.episodes||[], batches=data.batches||[];
-const statuses=["Installed","Ready","Pending","Isolated","Held"];
+const statuses=["Installed","Ready","Translating","Pending","Isolated","Held"];
 function add(parent,tag,text=""){
   const node=document.createElement(tag);
   node.textContent=text;
@@ -249,5 +257,68 @@ for(const s of ["All",...statuses]){
 byId("search").oninput=filter;
 filter();
 byId("hint").textContent=data.complete?"Complete. Option 3 in story.bat can undo this installation.":
-  "Choose Option 2 in story.bat to collect and apply ready episodes. Reload this page to see the latest snapshot.";
+  "Choose Option 2 in story.bat to collect and apply ready episodes (or run story.bat watch for live updates).";
+</script></body></html>"""
+
+
+_MULTI_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'nonce-@NONCE@'; script-src 'nonce-@NONCE@'">
+<title>Misora Story | Dispatched Runs</title>
+<style nonce="@NONCE@">
+*{box-sizing:border-box}
+body{background:#f2f5fb;color:#172644;margin:0;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1180px,94%);margin:4vh auto}
+header,article{border:1px solid #dce3f1;border-radius:16px;padding:22px;margin-bottom:16px;background:white;box-shadow:0 6px 22px #23345f08}
+header{color:#f8faff;background:linear-gradient(110deg,#172644,#354885)}
+h1{margin:.2em 0;font-size:clamp(21px,4vw,30px)}h2{margin:0 0 8px;font-size:19px}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+.pills{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+.pill{padding:3px 10px;border-radius:16px;font-size:13px;font-weight:600;background:#edf0fa;color:#404f72}
+.controls{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+button{border:1px solid #dce3f1;border-radius:9px;padding:8px 12px;font:inherit;font-size:14px;font-weight:600;cursor:pointer;background:#f1f4fc;color:#253361}
+button.primary{color:white;background:#414dca;border-color:#414dca}
+output{display:block;font-size:13px;color:#0b5946;margin-top:6px}
+code,pre{overflow-wrap:anywhere;font-family:monospace;font-size:13px}
+pre{white-space:pre-wrap;background:#f5f7fc;padding:10px;border-radius:8px}
+</style></head><body><main>
+<header><small>MISORA / STORY TRANSLATION</small><h1>Multi-Type Dispatch Summary</h1>
+<div id="subtitle"></div></header>
+<div id="runs" class="grid"></div>
+</main>
+<script id="snapshot" type="application/json">@SNAPSHOT@</script>
+<script nonce="@NONCE@">
+const data=JSON.parse(document.getElementById("snapshot").textContent), runs=data.runs||[];
+document.getElementById("subtitle").textContent=runs.length+" active runs ready. Copy each prompt below or open its full dashboard.";
+const container=document.getElementById("runs");
+for(const r of runs){
+  const card=document.createElement("article");
+  const h=document.createElement("h2"); h.textContent=r.family+" · "+r.run; card.appendChild(h);
+  const pills=document.createElement("div"); pills.className="pills";
+  for(const text of [r.mode, (r.episodes||[]).length+" episodes", r.batches && r.batches.length ? r.batches.length+" batches" : "Single batch"]){
+    const s=document.createElement("span"); s.className="pill"; s.textContent=text; pills.appendChild(s);
+  }
+  card.appendChild(pills);
+  if(r.path){const c=document.createElement("code"); c.textContent=r.path; card.appendChild(c);}
+  const controls=document.createElement("div"); controls.className="controls";
+  const fb=document.createElement("output");
+  function addBtn(label,text,primary=false){
+    if(!text)return;
+    const b=document.createElement("button"); b.textContent=label; if(primary)b.className="primary";
+    b.onclick=async()=>{try{await navigator.clipboard.writeText(text); fb.textContent="Copied "+label;}catch{fb.textContent="Copy manually from details below.";}};
+    controls.appendChild(b);
+  }
+  if(r.prompt) addBtn("Copy Prompt", r.prompt, true);
+  if(r.batches && r.batches.length){
+    r.batches.forEach(b=>addBtn("Copy "+b.id+" Prompt", b.agent_prompt||b.zip_prompt||b.web_prompt, b.id==="b01"));
+  }
+  if(r.path) addBtn("Copy Path", r.path);
+  if(r.dashboard_path) addBtn("Copy Full Dashboard Path", r.dashboard_path);
+  card.appendChild(controls); card.appendChild(fb);
+  if(r.prompt){
+    const d=document.createElement("details"), s=document.createElement("summary"), p=document.createElement("pre");
+    s.textContent="View prompt"; p.textContent=r.prompt; d.appendChild(s); d.appendChild(p); card.appendChild(d);
+  }
+  container.appendChild(card);
+}
 </script></body></html>"""

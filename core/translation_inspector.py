@@ -238,7 +238,12 @@ def inspect_translations(audit: Audit, *, deep=False, clear_cache=False, include
             except Exception as exc:
                 return Inspection(item, "NEEDS_INTEGRITY_CHECK", reason=f"PARSE_ERROR: {exc}"), None, None
 
-        for result, clean, proof in audit.parallel(items, inspect, summary=lambda row: row[0]):
+        def on_timeout(item, exc):
+            return Inspection(item, "NEEDS_INTEGRITY_CHECK", reason=str(exc)), None, None
+
+        for result, clean, proof in audit.parallel(
+            items, inspect, summary=lambda row: row[0], timeout_factory=on_timeout
+        ):
             results.append(result)
             if audit.read_only:
                 continue

@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import story_progress as _progress
 from . import story_worker as worker
 from .story_files import assert_no_reparse_in_path
 from .story_config import _WEB_REPO_SLUG, _paths_overlap_resolved, checked, _workflow_module
@@ -35,6 +36,7 @@ def _git_process(web_dir: Path, *git_args: str, timeout: int = 30, allowed=(0,),
         proc = subprocess.run(
             ["git", "-C", str(web_dir), *git_args],
             check=False,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=timeout,
             env=env,
@@ -112,8 +114,9 @@ def _validate_web_repo(
 
 def _sync_web_repo(web_dir: Path) -> None:
     _git = _workflow_module()._git
-    _git(web_dir, "fetch", "origin", "main", timeout=60)
-    _git(web_dir, "pull", "--ff-only", "origin", "main", timeout=60)
+    with _progress.Spinner("Git syncing Web exchange repo", timeout=60, auto_tick=True, cancel_hint=True):
+        _git(web_dir, "fetch", "origin", "main", timeout=60)
+        _git(web_dir, "pull", "--ff-only", "origin", "main", timeout=60)
 
 
 def _publish_web(repo, stage, prefix, expected, run):
@@ -135,7 +138,8 @@ def _publish_web(repo, stage, prefix, expected, run):
             or _git(repo, "rev-parse", "HEAD").strip() != base
             or _git(repo, "status", "--porcelain").strip()):
         raise ValueError("Web checkout changed while preparing publication")
-    _git(repo, "push", "origin", f"{commit}:refs/heads/main", timeout=60)
+    with _progress.Spinner(f"Git pushing Web batch ({run})", timeout=60, auto_tick=True, cancel_hint=True):
+        _git(repo, "push", "origin", f"{commit}:refs/heads/main", timeout=60)
     # The remote dispatch is live even if the checkout changed during the push.
     try:
         if (_git(repo, "symbolic-ref", "--short", "HEAD").strip() == "main"
@@ -155,9 +159,10 @@ def _fetch_web_refs(repo, run):
     workers = f"refs/remotes/origin/misora/{run}/"
     # Include main in the same fetch so an empty wildcard is a successful fetch.
     # Explicit refspecs and pruning prevent reusing deleted worker branches.
-    _git(repo, "fetch", "--atomic", "--no-write-fetch-head", "--no-recurse-submodules",
-         "--no-tags", "--no-prune-tags", "--prune", "--refmap=", "origin",
-         f"+refs/heads/main:{main}", f"+refs/heads/misora/{run}/*:{workers}*", timeout=60)
+    with _progress.Spinner(f"Git fetching Web results ({run})", timeout=60, auto_tick=True, cancel_hint=True):
+        _git(repo, "fetch", "--atomic", "--no-write-fetch-head", "--no-recurse-submodules",
+             "--no-tags", "--no-prune-tags", "--prune", "--refmap=", "origin",
+             f"+refs/heads/main:{main}", f"+refs/heads/misora/{run}/*:{workers}*", timeout=60)
     refs = {}
     listing = _git(repo, "for-each-ref", "--format=%(refname) %(objectname)", main, workers.rstrip("/"))
     for row in listing.splitlines():
@@ -313,37 +318,40 @@ def _web_results(lib, run, names, *, blocked=None):
         raise ValueError("web repository changed since dispatch")
     main, workers, refs = _fetch_web_refs(repo, run)
     legacy = _web_entries(repo, refs[main], prefix, allowed)
-    for bid, (folder, _) in folders.items():
-        branch = workers + (bid or "b01")
-        remote = {}
-        if branch in refs:
-            remote = _web_entries(repo, refs[branch], folder + "/results", allowed)
-        preferred = None
-        for name in by_batch[bid]:
-            if name not in legacy and name not in remote:
-                continue
-            failures = []
-            try:
-                new = _web_blob(repo, remote.get(name, ()))
-            except (OSError, ValueError) as exc:
-                new = None
-                failures.append(str(exc))
-            try:
-                old = _web_blob(repo, legacy.get(name, ()))
-            except (OSError, ValueError) as exc:
-                old = None
-                failures.append(str(exc))
-            try:
-                if new is None and old is None:
-                    raise ValueError(" | ".join(failures) or "missing web result")
-                source = branch if new is not None else main
-                if old is not None and new is not None and not _same_reply(old, new):
-                    if preferred is None:
-                        preferred = _web_preference(repo, refs[main], refs[branch])
-                    source = branch if preferred == refs[branch] else main
-            except (OSError, ValueError) as exc:
-                print(name, "web hold", exc)
-                if blocked is not None:
-                    blocked[names[name]] = str(exc)
-                continue
-            yield name, new if source == branch else old, source
+    total_candidates = sum(len(v) for v in by_batch.values())
+    with _progress.ProgressBar(total_candidates, f"Reading Web results ({run})") as bar:
+        for bid, (folder, _) in folders.items():
+            branch = workers + (bid or "b01")
+            remote = {}
+            if branch in refs:
+                remote = _web_entries(repo, refs[branch], folder + "/results", allowed)
+            preferred = None
+            for name in by_batch[bid]:
+                bar.advance(1, detail=name)
+                if name not in legacy and name not in remote:
+                    continue
+                failures = []
+                try:
+                    new = _web_blob(repo, remote.get(name, ()))
+                except (OSError, ValueError) as exc:
+                    new = None
+                    failures.append(str(exc))
+                try:
+                    old = _web_blob(repo, legacy.get(name, ()))
+                except (OSError, ValueError) as exc:
+                    old = None
+                    failures.append(str(exc))
+                try:
+                    if new is None and old is None:
+                        raise ValueError(" | ".join(failures) or "missing web result")
+                    source = branch if new is not None else main
+                    if old is not None and new is not None and not _same_reply(old, new):
+                        if preferred is None:
+                            preferred = _web_preference(repo, refs[main], refs[branch])
+                        source = branch if preferred == refs[branch] else main
+                except (OSError, ValueError) as exc:
+                    print(name, "web hold", exc)
+                    if blocked is not None:
+                        blocked[names[name]] = str(exc)
+                    continue
+                yield name, new if source == branch else old, source

@@ -15,11 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from . import story_kyouka
+from . import story_progress as _progress
+from . import story_resilience as _resilience
 from . import story_worker as worker
 from .story_family import ADV, FAMILIES, LIPSYNC, MOVIE
 from .story_files import (
-    StoryError, assert_no_reparse_in_path, ensure_safe_directory, is_reparse_or_symlink,
-    validate_safe_relative_path, write_bytes_atomic,
+    StoryError, StoryIOError, assert_no_reparse_in_path, ensure_safe_directory,
+    is_reparse_or_symlink, validate_safe_relative_path, write_bytes_atomic,
 )
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -182,6 +184,8 @@ def save_workflow_config(
 
 def _is_translation_root(candidate: Path) -> bool:
     try:
+        if not _resilience.is_drive_mounted(candidate):
+            return False
         return (candidate / _RESOURCES).is_dir()
     except OSError:
         return False
@@ -189,6 +193,8 @@ def _is_translation_root(candidate: Path) -> bool:
 
 def _is_cdn_root(candidate: Path, family=ADV, *, work_dir=None) -> bool:
     try:
+        if not _resilience.is_drive_mounted(candidate):
+            return False
         if not checked(candidate).is_dir():
             return False
         if (candidate / "manifests").is_dir() and (candidate / "a" / family.group / "assetbundle").is_dir():
@@ -200,7 +206,7 @@ def _is_cdn_root(candidate: Path, family=ADV, *, work_dir=None) -> bool:
 
 def _safe_child_dirs(parent: Path) -> list[Path]:
     try:
-        if not parent.is_dir():
+        if not _resilience.is_drive_mounted(parent) or not parent.is_dir():
             return []
         return sorted(p for p in parent.iterdir() if p.is_dir())
     except OSError:
@@ -209,7 +215,8 @@ def _safe_child_dirs(parent: Path) -> list[Path]:
 
 def _regular_db(path):
     try:
-        return path is not None and path.is_file() and checked(path).is_file()
+        return (path is not None and _resilience.is_drive_mounted(path)
+                and path.is_file() and checked(path).is_file())
     except (OSError, ValueError, StoryError):
         return False
 
@@ -252,6 +259,8 @@ def discover_workflow_paths(repo_root, raw_config=None, *, cdn_root=None, family
             if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
                 continue
             path = Path(raw.strip())
+            if not _resilience.is_drive_mounted(path):
+                continue
             match = next((p for p in (path, *path.parents) if valid(p)), None)
             if match:
                 found[name] = str(match)
@@ -361,30 +370,35 @@ class InstalledBundle:
     duplicates: tuple[str, ...] = ()
 
 def _latest_manifest(cdn: Path, family=ADV) -> Path:
+    if not _resilience.is_drive_mounted(cdn):
+        raise ValueError(f"CDN drive offline: {cdn}")
     root = cdn / "manifests"
-    if not root.is_dir():
-        raise ValueError(f"Manifest directory not found: {root}")
-    versions = sorted(
-        (p for p in root.iterdir() if p.name.isascii() and p.name.isdigit() and p.is_dir()),
-        key=lambda p: int(p.name),
-        reverse=True,
-    )
+    try:
+        if not root.is_dir():
+            raise ValueError(f"Manifest directory not found: {root}")
+        versions = sorted(
+            (p for p in root.iterdir() if p.name.isascii() and p.name.isdigit() and p.is_dir()),
+            key=lambda p: int(p.name),
+            reverse=True,
+        )
+    except OSError as exc:
+        raise ValueError(f"Cannot read manifest directory {root}: {exc}") from exc
     for version in versions:
         candidate = version / family.manifest
-        if candidate.is_file():
-            try:
+        try:
+            if candidate.is_file():
                 manifest_rows(candidate, family)
-            except (ValueError, OSError) as exc:
-                print("Invalid manifest:", exc)
-                continue
-            return candidate
+                return candidate
+        except (ValueError, OSError, StoryError, MemoryError) as exc:
+            print("Invalid manifest:", exc)
+            continue
     raise ValueError(f"No numeric version with {family.manifest} under {root}")
 
 
 def _has_disk_manifest(cdn, family):
     try:
         _latest_manifest(cdn, family)
-    except ValueError:
+    except (ValueError, OSError, StoryError):
         return False
     return True
 
@@ -393,6 +407,11 @@ def _read(path: Path) -> str:
     if path.resolve().suffix.lower() == ".unity3d" or path.suffix.lower() == ".unity3d":
         raise ValueError(f"Expected a text file, got a Unity bundle: {path}")
     try:
+        st = os.lstat(path)
+        if st.st_size > _resilience.MAX_MANIFEST_BYTES:
+            raise ValueError(
+                f"Text file exceeds {_resilience.MAX_MANIFEST_BYTES // (1024 * 1024)} MiB safety limit: {path}"
+            )
         return path.read_text(encoding="utf-8-sig")
     except UnicodeError as exc:
         raise ValueError(f"Invalid UTF-8 in {path}: {exc}") from exc
@@ -439,8 +458,10 @@ def _raise_scan_error(exc):
     raise exc
 
 
-def iter_resource_bundles(resources: Path, cancel_event=None):
+def iter_resource_bundles(resources: Path, cancel_event=None, *, on_item=None):
     """Include zero-byte and misnamed candidates without treating them as installed translations."""
+    if not _resilience.is_drive_mounted(resources):
+        raise StoryIOError(f"Drive offline for RedirectedResources: {resources}")
     root_abs = assert_no_reparse_in_path(os.path.abspath(resources), must_exist=True)
     if not root_abs.is_dir():
         raise ValueError(f"RedirectedResources path is not a directory: {root_abs}")
@@ -453,7 +474,10 @@ def iter_resource_bundles(resources: Path, cancel_event=None):
         for dname in dirnames:
             if dname.startswith(".") or dname.casefold() in IGNORED_RESOURCE_DIRS:
                 continue
-            dst = os.lstat(cur_dir / dname)
+            try:
+                dst = os.lstat(cur_dir / dname)
+            except FileNotFoundError:
+                continue
             if is_reparse_or_symlink(dst) or not stat.S_ISDIR(dst.st_mode):
                 continue
             kept_dirs.append(dname)
@@ -465,10 +489,75 @@ def iter_resource_bundles(resources: Path, cancel_event=None):
             if not fname.lower().endswith(".unity3d"):
                 continue
             full_path = cur_dir / fname
-            fst = os.lstat(full_path)
+            try:
+                fst = os.lstat(full_path)
+            except FileNotFoundError:
+                continue
             if is_reparse_or_symlink(fst) or not stat.S_ISREG(fst.st_mode):
                 continue
-            yield full_path, full_path.relative_to(root_abs), fst
+            rel = full_path.relative_to(root_abs)
+            if on_item is not None:
+                on_item(rel)
+            yield full_path, rel, fst
+
+
+def _scan_redirected_resources_all(
+    resources: Path,
+    *,
+    output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
+    families=None,
+    on_item=None,
+) -> dict[str, tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]]:
+    """Single-pass walk of RedirectedResources classifying all requested families at once."""
+    out_parts = tuple(validate_output_subdir(output_subdir).split("/"))
+    target_families = tuple(families or FAMILIES.values())
+    candidates: dict[str, dict[str, list[tuple[tuple[int, int, str], InstalledBundle]]]] = {
+        f.name: {} for f in target_families
+    }
+    zero_byte_lists: dict[str, dict[str, list[str]]] = {f.name: {} for f in target_families}
+    for full_path, relative, fst in iter_resource_bundles(resources, on_item=on_item):
+        lower = full_path.name.lower()
+        for family in target_families:
+            sid = family.key(lower)
+            if not sid:
+                continue
+            rel_posix = relative.as_posix()
+            if fst.st_size == 0:
+                zero_byte_lists[family.name].setdefault(sid, []).append(rel_posix)
+            else:
+                dir_parts = relative.parent.parts
+                rank, origin = _classify_resource_path(dir_parts, out_parts)
+                depth = len(dir_parts)
+                entry = InstalledBundle(sid, origin, rel_posix, full_path, rank, depth)
+                candidates[family.name].setdefault(sid, []).append(((rank, depth, rel_posix.casefold()), entry))
+            break
+
+    result: dict[str, tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]] = {}
+    for family in target_families:
+        installed: dict[str, InstalledBundle] = {}
+        for sid, items in candidates[family.name].items():
+            items.sort(key=lambda pair: pair[0])
+            winner = items[0][1]
+            dups = tuple(item[1].rel_path for item in items[1:])
+            installed[sid] = (
+                InstalledBundle(
+                    story_id=winner.story_id,
+                    origin=winner.origin,
+                    rel_path=winner.rel_path,
+                    abs_path=winner.abs_path,
+                    priority_rank=winner.priority_rank,
+                    depth=winner.depth,
+                    duplicates=dups,
+                )
+                if dups
+                else winner
+            )
+        zero_byte = {
+            sid: tuple(sorted(paths, key=str.casefold))
+            for sid, paths in zero_byte_lists[family.name].items()
+        }
+        result[family.name] = (installed, zero_byte)
+    return result
 
 
 def _scan_redirected_resources(
@@ -476,45 +565,12 @@ def _scan_redirected_resources(
     *,
     output_subdir: str = DEFAULT_OUTPUT_SUBDIR,
     family=ADV,
+    on_item=None,
 ) -> tuple[dict[str, InstalledBundle], dict[str, tuple[str, ...]]]:
     """Only canonical, nonempty files participate in Auto Story ownership."""
-    out_parts = tuple(validate_output_subdir(output_subdir).split("/"))
-    candidates: dict[str, list[tuple[tuple[int, int, str], InstalledBundle]]] = {}
-    zero_byte_lists: dict[str, list[str]] = {}
-    for full_path, relative, fst in iter_resource_bundles(resources):
-        sid = family.key(full_path.name.lower())
-        if not sid:
-            continue
-        rel_posix = relative.as_posix()
-        if fst.st_size == 0:
-            zero_byte_lists.setdefault(sid, []).append(rel_posix)
-            continue
-        dir_parts = relative.parent.parts
-        rank, origin = _classify_resource_path(dir_parts, out_parts)
-        depth = len(dir_parts)
-        entry = InstalledBundle(sid, origin, rel_posix, full_path, rank, depth)
-        candidates.setdefault(sid, []).append(((rank, depth, rel_posix.casefold()), entry))
-
-    installed: dict[str, InstalledBundle] = {}
-    for sid, items in candidates.items():
-        items.sort(key=lambda pair: pair[0])
-        winner = items[0][1]
-        dups = tuple(item[1].rel_path for item in items[1:])
-        installed[sid] = (
-            InstalledBundle(
-                story_id=winner.story_id,
-                origin=winner.origin,
-                rel_path=winner.rel_path,
-                abs_path=winner.abs_path,
-                priority_rank=winner.priority_rank,
-                depth=winner.depth,
-                duplicates=dups,
-            )
-            if dups
-            else winner
-        )
-    zero_byte = {sid: tuple(sorted(paths, key=str.casefold)) for sid, paths in zero_byte_lists.items()}
-    return installed, zero_byte
+    return _scan_redirected_resources_all(
+        resources, output_subdir=output_subdir, families=(family,), on_item=on_item
+    )[family.name]
 
 
 def _paths_overlap_resolved(path_a: Path, path_b: Path) -> bool:
@@ -585,17 +641,112 @@ def manifest_rows(path, family=ADV):
     return rows
 
 
+def _read_lock_owner(info_path: Path) -> str:
+    try:
+        if info_path.is_file() and info_path.stat().st_size <= 4096:
+            data = json.loads(info_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                parts = []
+                if data.get("pid"):
+                    parts.append(f"PID {data['pid']}")
+                if data.get("started_at"):
+                    parts.append(f"since {data['started_at']}")
+                if data.get("action"):
+                    parts.append(str(data["action"]))
+                if parts:
+                    return " · ".join(parts)
+    except (OSError, ValueError):
+        pass
+    return ""
+
+
+def _win32_lock_fd(fd: int, *, unlock: bool = False) -> None:
+    import ctypes
+    import msvcrt
+
+    class _OVERLAPPED(ctypes.Structure):
+        _fields_ = [
+            ("Internal", ctypes.c_void_p),
+            ("InternalHigh", ctypes.c_void_p),
+            ("Offset", ctypes.c_uint32),
+            ("OffsetHigh", ctypes.c_uint32),
+            ("hEvent", ctypes.c_void_p),
+        ]
+
+    handle = ctypes.c_void_p(msvcrt.get_osfhandle(fd))
+    overlapped = _OVERLAPPED()
+    k32 = ctypes.windll.kernel32
+    if unlock:
+        k32.UnlockFileEx.argtypes = [
+            ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(_OVERLAPPED)
+        ]
+        k32.UnlockFileEx.restype = ctypes.c_int
+        k32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(overlapped))
+        return
+    # LOCKFILE_FAIL_IMMEDIATELY (0x1) | LOCKFILE_EXCLUSIVE_LOCK (0x2) — zero 10s C-runtime sleep!
+    k32.LockFileEx.argtypes = [
+        ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32,
+        ctypes.POINTER(_OVERLAPPED),
+    ]
+    k32.LockFileEx.restype = ctypes.c_int
+    ok = k32.LockFileEx(handle, 0x00000003, 0, 1, 0, ctypes.byref(overlapped))
+    if not ok:
+        err = ctypes.get_last_error() or k32.GetLastError()
+        raise PermissionError(err, f"LockFileEx failed (WinError {err})")
+
+
 @contextmanager
-def lock(root):
-    with (assert_no_reparse_in_path(root / ".lock")).open("a+b") as stream:
+def lock(root, *, action: str = ""):
+    if not _resilience.is_drive_mounted(root):
+        raise StoryIOError(f"Work folder drive is offline: {root}")
+    lock_path = assert_no_reparse_in_path(Path(root) / ".lock")
+    info_path = Path(root) / ".lock.info"
+    with lock_path.open("a+b") as stream:
         stream.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
+        locked = False
+        try:
+            if os.name == "nt":
+                _win32_lock_fd(stream.fileno(), unlock=False)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locked = True
+        except OSError as exc:
+            owner = _read_lock_owner(info_path)
+            detail = f" ({owner})" if owner else ""
+            raise PermissionError(
+                getattr(exc, "errno", 13),
+                f"Work folder is locked by another Misora Story process{detail}. "
+                "Close the other window or retry.",
+            ) from exc
+        try:
+            try:
+                import time as _time
+                payload = json.dumps(
+                    {"pid": os.getpid(), "started_at": _time.strftime("%H:%M:%S"), "action": action},
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                write_bytes_atomic(info_path, payload, overwrite=True)
+            except (OSError, StoryError):
+                pass
+            yield
+        finally:
+            try:
+                info_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if locked:
+                if os.name == "nt":
+                    try:
+                        _win32_lock_fd(stream.fileno(), unlock=True)
+                    except OSError:
+                        pass
+                else:
+                    import fcntl
+                    try:
+                        fcntl.flock(stream, fcntl.LOCK_UN)
+                    except OSError:
+                        pass
 
 
 def checked(path):
@@ -736,11 +887,13 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
         raise ValueError("Expected a CDN directory")
     options = {"python_exe": lib.paths.kyouka_python, "timeout": lib.paths.kyouka_timeout_seconds}
     if update_master_db:
-        db = story_kyouka.update_master_db(root, **options)
+        with _progress.Spinner("Kyouka updating Master DB", timeout=options["timeout"], cancel_hint=True) as sp:
+            db = story_kyouka.update_master_db(root, progress=sp.tick, **options)
         print("Kyouka Master DB", db.status, db.db_path)
         for warning in db.warnings:
             print("Kyouka:", warning)
-    report = story_kyouka.list_story_bundles(root, version=version, **options)
+    with _progress.Spinner("Kyouka fetching Story bundle inventory", timeout=options["timeout"], cancel_hint=True) as sp:
+        report = story_kyouka.list_story_bundles(root, version=version, progress=sp.tick, **options)
     print("Kyouka", report.application_version, "TruthVersion", report.truth_version)
     for warning in report.warnings:
         print("Kyouka:", warning)
@@ -750,14 +903,21 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
         entries[item.family][item.sid] = item
     selected = set(ids) if missing_only else _sync_ids(ids, families, entries)
     paths, groups = {}, {}
-    previous = _read_kyouka_inventory(lib.state)
+    try:
+        previous = _read_kyouka_inventory(lib.state)
+    except (ValueError, StoryError, OSError):
+        previous = {}
     baselines = {}
+    installed_all = _scan_redirected_resources_all(lib.resources, families=families)
     for family in FAMILIES.values():
         if family.manifest not in report.manifests_matched:
             if family in families:
                 raise ValueError(f"Missing Kyouka manifest: {family.manifest}")
             continue
-        old_version, old_hashes, cached = _load_kyouka_inventory(lib.state, cdn, family, data=previous)
+        try:
+            old_version, old_hashes, cached = _load_kyouka_inventory(lib.state, cdn, family, data=previous)
+        except (ValueError, StoryError, KeyError, OSError):
+            old_version, old_hashes, cached = None, {}, {}
         if missing_only and old_version and int(old_version) > int(report.truth_version):
             raise ValueError("Refusing to downgrade the cached Kyouka TruthVersion")
         if old_version and int(old_version) < int(report.truth_version):
@@ -768,41 +928,46 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
                 paths[family.name, sid] = rel
         if family not in families:
             continue
-        installed, _ = _scan_redirected_resources(lib.resources, family=family)
+        installed, _ = installed_all[family.name]
         counts = Counter()
-        for sid, item in rows.items():
-            if selected is not None and sid not in selected:
-                continue
-            if sid in installed:
-                counts["already_installed"] += 1
-                if selected is None:
-                    continue
-            path = _source_path(cdn, family, sid, cached)
-            status = _local_status(path, item)
-            if sid not in installed:
-                counts[status] += 1
-            if status == "up_to_date":
-                paths[family.name, sid] = path.relative_to(cdn).as_posix()
-            elif not missing_only or status == "missing_local":
-                paths.pop((family.name, sid), None)
-                groups.setdefault(item.manifest, {})[item.name] = item
+        check_rows = [(sid, item) for sid, item in rows.items() if selected is None or sid in selected]
+        with _progress.ProgressBar(len(check_rows), f"Checking local {family.name} CDN files") as bar:
+            for sid, item in check_rows:
+                if cancel_event and cancel_event.is_set():
+                    return 1
+                bar.advance(1, detail=sid)
+                if sid in installed:
+                    counts["already_installed"] += 1
+                    if selected is None:
+                        continue
+                path = _source_path(cdn, family, sid, cached)
+                status = _local_status(path, item)
+                if sid not in installed:
+                    counts[status] += 1
+                if status == "up_to_date":
+                    paths[family.name, sid] = path.relative_to(cdn).as_posix()
+                elif not missing_only or status == "missing_local":
+                    paths.pop((family.name, sid), None)
+                    groups.setdefault(item.manifest, {})[item.name] = item
         print(family.name, *(f"{key}={counts[key]}" for key in
                              ("already_installed", "up_to_date", "missing_local", "outdated_local")))
     if check_only:
         return 0
     ensure_safe_directory(cdn)
     failed = False
-    chunks = ((manifest, group, names) for manifest, group in groups.items()
-              for names in (story_kyouka._bundle_chunks(group) if missing_only else (group.keys(),)))
-    for manifest, requested, names in chunks:
+    chunk_list = [(manifest, group, names) for manifest, group in groups.items()
+                  for names in (story_kyouka._bundle_chunks(group) if missing_only else (list(group.keys()),))]
+    for idx, (manifest, requested, names) in enumerate(chunk_list, 1):
         if cancel_event and cancel_event.is_set():
             return 1
+        label = f"Kyouka sync [{idx}/{len(chunk_list)}] {manifest} ({len(names)} bundles, TV {report.truth_version})"
         if progress:
             progress(f"Kyouka {manifest} · {len(names)} bundles · TruthVersion {report.truth_version}")
-        result = story_kyouka.sync_story_bundles(
-            root, cdn, truth_version=report.truth_version, manifest_name=manifest,
-            bundle_names=names, **options,
-        )
+        with _progress.Spinner(label, timeout=options["timeout"], cancel_hint=True) as sp:
+            result = story_kyouka.sync_story_bundles(
+                root, cdn, truth_version=report.truth_version, manifest_name=manifest,
+                bundle_names=names, progress=sp.tick, **options,
+            )
         for warning in result.warnings:
             print("Kyouka:", warning)
         if not result.complete or result.status != "ok":

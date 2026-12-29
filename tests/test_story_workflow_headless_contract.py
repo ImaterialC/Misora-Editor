@@ -224,7 +224,9 @@ class StoryPacketAndWorkerV4Tests(unittest.TestCase):
             self.assertEqual(roles.count("location"), 1)
             self.assertNotIn("3", story_packet.sources(addresses).values())
             self.assertEqual(binding["sha"], _sha256(b"bundle-bytes"))
-            self.assertEqual(set(packet), {"lines", "terms", "tokens", "speakers", "meta"})
+            # Pure-masked speaker label 'ヒヨリ' is auto-resolved host-side, so tokens stays omitted
+            # when no dialogue tokens remain.
+            self.assertEqual(set(packet), {"lines", "terms", "speakers", "meta"})
             self.assertEqual(packet["meta"]["title"], "エピソード")
             dialogue = next(line for line in packet["lines"].values() if line.get("role") == "dialogue")
             self.assertEqual(dialogue["who"], "ヒヨリ")
@@ -784,8 +786,13 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 self.assertEqual(story_workflow.main(["apply", "--run", zip_run, *base]), 1)
                 self.assertEqual(edited.read_bytes(), b"tampered")
 
-                # Changed glossary rejected on apply
+                # Changed glossary uses bound snapshot transparently; removing snapshot fails closed
                 _write_minimal_v4_glossary(tl, extra_term=("魔物", "Monster"))
+                self.assertEqual(story_workflow.main(["apply", "--run", zip_run, *base]), 1)
+                snap_dir = work / ".local" / "glossary_snapshots"
+                self.assertTrue(snap_dir.is_dir())
+                for snap in snap_dir.glob("*.json"):
+                    snap.unlink()
                 with self.assertRaisesRegex(ValueError, "glossary changed"):
                     story_workflow.main(["apply", "--run", zip_run, *base])
 
@@ -2107,9 +2114,19 @@ class StoryPhase2WorkerProtocolTests(unittest.TestCase):
             state = story_worker.read(root / "results" / ".ckpt_1000001.json")
             self.assertEqual(state["t"], {"1": "Hello there"})
             self.assertEqual(state["hold"], {"3": "Need the character name"})
-            self.assertEqual(state["isolated"]["2"]["reason"], "dummy/note")
+            # 1-pass inline self-heal: first failure queues slot 2 for immediate retry with hint.
+            self.assertEqual(state["hints"]["2"], "dummy/note")
+            self.assertIn("2", state["retried"])
             self.assertIn("#2: dummy/note", stderr.getvalue())
             self.assertFalse((root / "results" / "1000001.json").exists())
+            out = StringIO()
+            with redirect_stdout(out):
+                story_worker.run_worker(root)
+            retry_batch = json.loads(out.getvalue().splitlines()[0])
+            with redirect_stdout(StringIO()), mock.patch("sys.stderr", StringIO()):
+                story_worker.run_worker(root, {"batch": retry_batch[1], "t": {"2": "TODO"}})
+            state = story_worker.read(root / "results" / ".ckpt_1000001.json")
+            self.assertEqual(state["isolated"]["2"]["reason"], "dummy/note")
             out = StringIO()
             with redirect_stdout(out):
                 story_worker.run_worker(root)
@@ -2183,7 +2200,12 @@ class StoryPhase2WorkerProtocolTests(unittest.TestCase):
                 self.assertEqual(story_worker.check_line("日本語", junk), "dummy/note")
         lines = {str(i): {"text": f"日本語 source line number {i}", "role": "dialogue"}
                  for i in range(1, 4)}
-        self.assertEqual(story_worker._collapse(lines, {k: "Same English" for k in lines}), set(lines))
+        # Short natural English (< 18 chars) allows up to 4 distinct sources before collapse
+        self.assertEqual(story_worker._collapse(lines, {k: "Same English" for k in lines}), set())
+        self.assertEqual(
+            story_worker._collapse(lines, {k: "Repeated longer sentence here" for k in lines}),
+            set(lines),
+        )
 
         with tempfile.TemporaryDirectory() as td:
             glossary = load_v4_glossary(_write_minimal_v4_glossary(Path(td)))
@@ -2269,7 +2291,8 @@ class StoryPhase2WorkflowTests(unittest.TestCase):
                 ledger = story_worker.read(work / ".local" / "isolation.json")
                 case = ledger["adv:1000002"]
                 self.assertEqual(case["state"], "open")
-                self.assertEqual(len(case["preserved_lines"]), 4)
+                # Pure-masked label slot is auto-resolved host-side, so preserved count is len(lines) - 1.
+                self.assertEqual(len(case["preserved_lines"]), len(lines) - 1)
                 self.assertEqual(len(case["isolated_slots"]), 1)
 
                 self.assertEqual(story_workflow.main([
@@ -2283,7 +2306,7 @@ class StoryPhase2WorkflowTests(unittest.TestCase):
                 self.assertEqual(set(retry_record["batches"]), {"b01"})
                 exchange = work / "exchange" / retry / "b01"
                 state = story_worker.read(exchange / "results" / f".ckpt_{binding['file']}.json")
-                self.assertEqual(len(state["t"]), 4)
+                self.assertEqual(len(state["t"]), len(case["preserved_lines"]))
                 self.assertEqual(len(state["hints"]), 1)
                 out = StringIO()
                 with redirect_stdout(out):

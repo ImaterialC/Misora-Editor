@@ -105,38 +105,10 @@ def _reject_reparse_ancestors(path: Path) -> Path:
     return raw
 
 
-def _load(root: Path) -> Snapshot:
-    root = _reject_reparse_ancestors(root)
-    digest = sha256()
-
-    def read_json(path):
-        if os.path.islink(path) or not stat.S_ISREG(_checked_lstat(path).st_mode):
-            raise ValueError(f"Expected regular domain file: {path.name}")
-        limit = 4 * 1024 * 1024
-        with path.open("rb") as stream:
-            raw = stream.read(limit + 1)
-        if len(raw) > limit:
-            raise ValueError(f"Oversized domain file: {path.name}")
-        digest.update(len(raw).to_bytes(8, "big"))
-        digest.update(raw)
-        return decode(raw.decode("utf-8"))
-
-    if (root / "glossary.json").exists():
-        raise ValueError("Expected a single native v4 glossary")
-    manifest = read_json(root / "manifest.json")
-    if (not isinstance(manifest, dict) or set(manifest) != {"schema_version", "files"} or
-            type(manifest["schema_version"]) is not int or manifest["schema_version"] != 4):
-        raise ValueError("Expected a v4 manifest")
-    paths = manifest["files"]
-    if not isinstance(paths, dict) or set(paths) != set(FILES) or len({str(v).lower() for v in paths.values()}) != len(FILES):
-        raise ValueError("Missing or duplicate glossary domains")
-    for name in paths.values():
-        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*\.json", name) or name == "manifest.json":
-            raise ValueError(f"Invalid domain path: {name}")
-    result = {}
+def _finalize_snapshot(digest_hex: str, manifest: dict, result: dict) -> Snapshot:
     seen = set()
     for key in FILES:
-        value = read_json(root / paths[key])
+        value = result[key]
         if key in DOMAINS:
             if not isinstance(value, list) or not value:
                 raise ValueError(f"Expected nonempty {key} array")
@@ -156,14 +128,120 @@ def _load(root: Path) -> Snapshot:
                     if (key != "characters" or "entity_id" in row or "members" in row
                             or "key" not in voice or {"entity_id", "voice_id", "exclude_unit_ids"} & voice.keys()):
                         raise ValueError(f"Invalid voice ownership: {row['id']}")
-        result[key] = value
     unit_links(result["units"], result["characters"])
     validate(result)
     frozen = _freeze(result)
     domains = MappingProxyType({name: frozen[name] for name in DOMAINS})
     index = MappingProxyType({row["id"]: row for rows in domains.values() for row in rows})
-    return Snapshot(digest.hexdigest(), _freeze(manifest), domains, index,
+    return Snapshot(digest_hex, _freeze(manifest), domains, index,
                     frozen["units"], frozen["rules"], frozen["honorifics"])
+
+
+def _read_raw_domain_files(root: Path) -> tuple[str, dict[str, bytes]]:
+    root = _reject_reparse_ancestors(root)
+    digest = sha256()
+    raw_files: dict[str, bytes] = {}
+
+    def read_raw(rel_name: str):
+        path = root / rel_name
+        if os.path.islink(path) or not stat.S_ISREG(_checked_lstat(path).st_mode):
+            raise ValueError(f"Expected regular domain file: {path.name}")
+        limit = 4 * 1024 * 1024
+        with path.open("rb") as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError(f"Oversized domain file: {path.name}")
+        digest.update(len(raw).to_bytes(8, "big"))
+        digest.update(raw)
+        raw_files[rel_name] = raw
+        return decode(raw.decode("utf-8"))
+
+    if (root / "glossary.json").exists():
+        raise ValueError("Expected a single native v4 glossary")
+    manifest = read_raw("manifest.json")
+    if (not isinstance(manifest, dict) or set(manifest) != {"schema_version", "files"} or
+            type(manifest["schema_version"]) is not int or manifest["schema_version"] != 4):
+        raise ValueError("Expected a v4 manifest")
+    paths = manifest["files"]
+    if not isinstance(paths, dict) or set(paths) != set(FILES) or len({str(v).lower() for v in paths.values()}) != len(FILES):
+        raise ValueError("Missing or duplicate glossary domains")
+    for name in paths.values():
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]*\.json", name) or name == "manifest.json":
+            raise ValueError(f"Invalid domain path: {name}")
+    for key in FILES:
+        read_raw(paths[key])
+    return digest.hexdigest(), raw_files
+
+
+def _load(root: Path) -> Snapshot:
+    digest_hex, raw_files = _read_raw_domain_files(root)
+    manifest = decode(raw_files["manifest.json"].decode("utf-8"))
+    paths = manifest["files"]
+    result = {key: decode(raw_files[paths[key]].decode("utf-8")) for key in FILES}
+    return _finalize_snapshot(digest_hex, manifest, result)
+
+
+def export_snapshot_bundle(root: str | Path) -> tuple[str, bytes]:
+    """Serialize a validated v4 glossary directory into a single content-addressed snapshot."""
+    digest_hex, raw_files = _read_raw_domain_files(Path(root))
+    # Validate before exporting.
+    manifest = decode(raw_files["manifest.json"].decode("utf-8"))
+    paths = manifest["files"]
+    result = {key: decode(raw_files[paths[key]].decode("utf-8")) for key in FILES}
+    _finalize_snapshot(digest_hex, manifest, result)
+    bundle = {
+        "schema_version": 4,
+        "digest": digest_hex,
+        "files": {name: raw.decode("utf-8") for name, raw in raw_files.items()},
+    }
+    return digest_hex, json.dumps(bundle, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def load_snapshot_bundle(path: str | Path, *, expected_digest: str | None = None) -> Snapshot:
+    """Load and cryptographically verify a saved v4 glossary snapshot bundle."""
+    target = _reject_reparse_ancestors(Path(path))
+    if not stat.S_ISREG(_checked_lstat(target).st_mode):
+        raise ValueError(f"Invalid glossary snapshot: {target}")
+    limit = 32 * 1024 * 1024
+    with target.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Oversized glossary snapshot bundle")
+    bundle = decode(raw.decode("utf-8"))
+    if (not isinstance(bundle, dict) or bundle.get("schema_version") != 4
+            or not isinstance(bundle.get("files"), dict) or "manifest.json" not in bundle["files"]):
+        raise ValueError("Malformed glossary snapshot bundle")
+    files_map = bundle["files"]
+    manifest_text = files_map["manifest.json"]
+    if not isinstance(manifest_text, str):
+        raise ValueError("Malformed glossary snapshot manifest")
+    manifest_bytes = manifest_text.encode("utf-8")
+    manifest = decode(manifest_text)
+    if (not isinstance(manifest, dict) or set(manifest) != {"schema_version", "files"}
+            or manifest.get("schema_version") != 4 or not isinstance(manifest.get("files"), dict)):
+        raise ValueError("Invalid snapshot manifest")
+    paths = manifest["files"]
+    if set(paths) != set(FILES):
+        raise ValueError("Incomplete snapshot glossary domains")
+    digest = sha256()
+    digest.update(len(manifest_bytes).to_bytes(8, "big"))
+    digest.update(manifest_bytes)
+    result = {}
+    for key in FILES:
+        fname = paths[key]
+        text = files_map.get(fname)
+        if not isinstance(text, str):
+            raise ValueError(f"Missing snapshot domain file: {fname}")
+        data_bytes = text.encode("utf-8")
+        digest.update(len(data_bytes).to_bytes(8, "big"))
+        digest.update(data_bytes)
+        result[key] = decode(text)
+    actual_digest = digest.hexdigest()
+    if bundle.get("digest") != actual_digest:
+        raise ValueError("Glossary snapshot digest mismatch")
+    if expected_digest is not None and actual_digest != expected_digest:
+        raise ValueError("Glossary snapshot does not match expected run digest")
+    return _finalize_snapshot(actual_digest, manifest, result)
 
 
 def unit_links(units, characters):

@@ -52,11 +52,16 @@ def _backup_index(audit):
     if audit.paths.work_dir:
         roots.append(audit.paths.work_dir / "jobs")
     result = defaultdict(list)
+    seen = 0
     for root in set(roots):
         try:
             if not config.checked(root).is_dir():
                 continue
+            audit.progress(f"Indexing backup bundles in {root}...")
             for path, _, stat in config.iter_resource_bundles(root, audit.cancel_event):
+                seen += 1
+                if seen % 250 == 0:
+                    audit.progress(f"Indexing backup bundles... ({seen:,} files)")
                 stem = path.stem.split(".bak_", 1)[0]
                 identity = installed_identity(stem + ".unity3d")
                 if identity and stat.st_size:
@@ -152,7 +157,10 @@ def check_integrity(audit: Audit, **selection):
         return Health(item, status, sha, size, reason, original.sha if original else None,
                       warning, backups)
 
-    return list(audit.parallel(items, inspect))
+    def on_timeout(item, exc):
+        return Health(item, "CORRUPT", "", 0, str(exc), None, "", ())
+
+    return list(audit.parallel(items, inspect, timeout_factory=on_timeout))
 
 
 def _guard(audit, result, original=None):

@@ -1,10 +1,11 @@
 """Host-owned assignment. Only payload() crosses the worker boundary."""
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Iterable
 from copy import deepcopy
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import threading
 
 from .catalog import Snapshot, decode
 from .masking import GlossaryPlaceholderEngine, MAX_TRANSLATION, PROTECTED_SPAN_RE, _PROTECTED_SPAN_RE_V1
@@ -14,6 +15,25 @@ ADAPTER_V1 = "misora-v4-01/b3b12ded/1"
 ADAPTER = "misora-v4-01/b3b12ded/2"
 _ADAPTER_SPAN_RE = {ADAPTER_V1: _PROTECTED_SPAN_RE_V1, ADAPTER: PROTECTED_SPAN_RE}
 MAX_STATE = 32 * 1024 * 1024
+_ENGINE_CACHE: "OrderedDict[tuple[str, str], GlossaryPlaceholderEngine]" = OrderedDict()
+_ENGINE_CACHE_LOCK = threading.Lock()
+_ENGINE_CACHE_MAX = 4
+
+
+def _cached_engine(root: Snapshot, adapter: str) -> GlossaryPlaceholderEngine:
+    key = (root.digest, adapter)
+    with _ENGINE_CACHE_LOCK:
+        engine = _ENGINE_CACHE.get(key)
+        if engine is not None:
+            _ENGINE_CACHE.move_to_end(key)
+            return engine
+    engine = GlossaryPlaceholderEngine(root, protected_span_re=_ADAPTER_SPAN_RE[adapter])
+    with _ENGINE_CACHE_LOCK:
+        _ENGINE_CACHE[key] = engine
+        _ENGINE_CACHE.move_to_end(key)
+        while len(_ENGINE_CACHE) > _ENGINE_CACHE_MAX:
+            _ENGINE_CACHE.popitem(last=False)
+    return engine
 
 
 def state_digest(text: str) -> str:
@@ -32,7 +52,7 @@ class Assignment:
         if not isinstance(adapter, str) or adapter not in _ADAPTER_SPAN_RE:
             raise ValueError("Unknown assignment adapter")
         self._adapter = adapter
-        self.engine = GlossaryPlaceholderEngine(root, protected_span_re=_ADAPTER_SPAN_RE[adapter])
+        self.engine = _cached_engine(root, adapter)
         self._people = {r["id"]: r for r in self.engine.active_entries
                        if r["category"] == "character" and "entity_id" not in r}
         self._voices = {eid: r["voice"] for eid, r in self._people.items() if "voice" in r}
@@ -158,7 +178,7 @@ class Assignment:
             elif context == "dialogue":
                 profile = {"en": person["en"]}
                 if not person.get("members"):
-                    if speaker not in self._voices:
+                    if speaker not in self._voices and person.get("subtype") != "npc_name":
                         gaps[("character", speaker)] = "missing guidance"
                     for key in ("pronoun", "self_ref_style"):
                         if person.get(key):
@@ -167,6 +187,9 @@ class Assignment:
                     for key in ("tone", "calls_yuuki", "tl_guidance"):
                         if voice.get(key):
                             profile[key] = voice[key]
+                # Avoid emitting hollow speaker entries for minor NPCs with no voice/pronoun guidance.
+                if person.get("subtype") == "npc_name" and len(profile) <= 1:
+                    profile = None
         addresses = self._addresses.get(speaker) if context == "dialogue" else None
         mentions = set(mentions)
         # BondStory_1124 links Uzuki's comparison and the Mio pairing to Rin Shibuya.

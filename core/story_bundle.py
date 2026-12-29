@@ -10,7 +10,7 @@ from pathlib import Path
 import stat
 from typing import Any, List, Optional, Tuple, Union
 
-from . import bundle_io
+from . import bundle_io, story_resilience as _resilience
 from .story_ast import StoryDocument
 from .story_files import (
     StoryError, StoryIOError, StoryValidationError,
@@ -56,6 +56,10 @@ def _read_bundle_bytes_with_fingerprint(path: Path) -> Tuple[bytes, bundle_io.Fi
                 st_before = os.fstat(fh.fileno())
                 if not stat.S_ISREG(st_before.st_mode):
                     raise StoryValidationError(f"Bundle path '{target}' is not a regular file.")
+                if st_before.st_size > _resilience.MAX_BUNDLE_BYTES:
+                    raise StoryValidationError(
+                        f"Bundle '{target.name}' exceeds {_resilience.MAX_BUNDLE_BYTES // (1024 * 1024)} MiB safety limit."
+                    )
                 buf = fh.read()
                 st_after = os.fstat(fh.fileno())
         except StoryError:

@@ -467,6 +467,13 @@ class GlossaryPlaceholderEngine:
         for surface, entry in self.unmasked_surfaces:
             if not self._context_allows(entry, context):
                 continue
+            # Short prompt_only real_world_given_name aliases (e.g. より, 望, 光, 純)
+            # collide with common Japanese particles/words; only emit when their
+            # canonical character is explicitly active in context.
+            if entry.get("subtype") == "real_world_given_name" and entry.get("mode", "prompt_only") == "prompt_only":
+                entity_id = int(entry.get("entity_id", entry["id"]))
+                if entity_id not in (active_entity_ids or ()) and int(entry["id"]) not in (active_entry_ids or ()):
+                    continue
             eid = int(entry["id"])
             if eid in seen_unmasked or surface not in jp_text:
                 continue

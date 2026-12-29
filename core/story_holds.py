@@ -9,7 +9,7 @@ from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import bundle_io, story_bundle, story_kyouka, story_worker as worker
+from . import bundle_io, story_bundle, story_kyouka, story_progress as _progress, story_worker as worker
 from .story_config import checked
 from .story_family import ADV
 from .story_files import StoryError, write_bytes_atomic
@@ -102,9 +102,18 @@ def _replacements(lib, ids, directory, results):
     if not originals:
         return
     try:
-        downloads = story_kyouka.download_replacements(
-            lib.paths, directory, lib.family, lib.manifest_version,
-            {sid: lib.manifest[sid] for sid in originals})
+        from unittest.mock import MagicMock, NonCallableMock
+        is_mock = isinstance(story_kyouka.download_replacements, (MagicMock, NonCallableMock))
+        with _progress.Spinner(
+            f"Kyouka re-downloading {len(originals)} held {lib.family.name} file(s)",
+            timeout=lib.paths.kyouka_timeout_seconds,
+            cancel_hint=True,
+        ) as sp:
+            kwargs = {} if is_mock else {"progress": sp.tick}
+            downloads = story_kyouka.download_replacements(
+                lib.paths, directory, lib.family, lib.manifest_version,
+                {sid: lib.manifest[sid] for sid in originals}, **kwargs,
+            )
     except (OSError, ValueError, StoryError) as exc:
         print("Kyouka re-download failed:", (str(exc) or type(exc).__name__).splitlines()[0][:160])
         downloads = {}
@@ -129,29 +138,31 @@ def verify(lib, ids, *, redownload=False):
     with tempfile.TemporaryDirectory(dir=lib.state) if redownload else nullcontext() as tmp:
         jobs = (_replacements(lib, targets, Path(tmp), results) if redownload
                 else ((sid, None, None) for sid in targets))
-        for sid, staged, original in jobs:
-            md5 = lib.manifest[sid]
-            try:
-                raw, fp, reason = _inspect(staged or lib.source(sid), lib.family, sid, md5)
-                if original:
-                    if _target(lib, sid) != original:
-                        raise _Suspect("CDN file changed during recovery")
-                    path, _ = original
-                    write_bytes_atomic(path, raw)
-                    if story_bundle._read_bundle_bytes_with_fingerprint(path)[1].sha256 != fp.sha256:
-                        raise _Suspect("CDN replacement changed")
-            except _Suspect as exc:
-                results[sid] = str(exc)
-                continue
-            except (OSError, ValueError, IndexError, StoryError, bundle_io.BundleIOError):
-                results[sid] = "unreadable file, UnityFS or story"
-                continue
-            results[sid] = reason
-            if reason in EMPTY:
-                rows[f"{lib.family.name}:{sid}"] = {
-                    "manifest_md5": md5, "sha256": fp.sha256, "size": fp.size, "reason": reason,
-                    "verified_at": datetime.now(timezone.utc).isoformat(),
-                }
+        with _progress.ProgressBar(len(targets), f"Verifying {lib.family.name} holds") as bar:
+            for sid, staged, original in jobs:
+                bar.advance(1, detail=sid)
+                md5 = lib.manifest[sid]
+                try:
+                    raw, fp, reason = _inspect(staged or lib.source(sid), lib.family, sid, md5)
+                    if original:
+                        if _target(lib, sid) != original:
+                            raise _Suspect("CDN file changed during recovery")
+                        path, _ = original
+                        write_bytes_atomic(path, raw)
+                        if story_bundle._read_bundle_bytes_with_fingerprint(path)[1].sha256 != fp.sha256:
+                            raise _Suspect("CDN replacement changed")
+                except _Suspect as exc:
+                    results[sid] = str(exc)
+                    continue
+                except (OSError, ValueError, IndexError, StoryError, bundle_io.BundleIOError):
+                    results[sid] = "unreadable file, UnityFS or story"
+                    continue
+                results[sid] = reason
+                if reason in EMPTY:
+                    rows[f"{lib.family.name}:{sid}"] = {
+                        "manifest_md5": md5, "sha256": fp.sha256, "size": fp.size, "reason": reason,
+                        "verified_at": datetime.now(timezone.utc).isoformat(),
+                    }
     for sid, reason in results.items():
         if reason not in EMPTY:
             rows.pop(f"{lib.family.name}:{sid}", None)

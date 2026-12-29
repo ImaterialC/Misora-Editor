@@ -3,16 +3,17 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 import unicodedata
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 
 from . import bundle_io, continuation_box, lipsync_others, story_config as config
-from . import story_packet, story_worker as worker, subtitle_io
+from . import story_packet, story_resilience as _resilience, story_worker as worker, subtitle_io
 from .monobehaviour_io import validate_finite_typetree
 from .story_bundle import _read_bundle_bytes_with_fingerprint
 from .story_family import ADV, LIPSYNC, MOVIE, FAMILIES, Family, installed_identity, matches_asset
@@ -260,7 +261,8 @@ class Audit:
     """One scan session. Only the coordinator calls progress or publishes changes."""
 
     def __init__(self, paths, *, config_path=None, backup_dir=None, progress=print,
-                 cancel_event=None, workers=4, resources=None):
+                 cancel_event=None, workers=4, resources=None,
+                 item_timeout=_resilience.DEFAULT_AUDIT_ITEM_TIMEOUT):
         self.paths = paths
         if not paths.translation_root and not resources:
             raise ValueError("Configure the translation root first")
@@ -273,6 +275,7 @@ class Audit:
         self.progress = progress or (lambda message: None)
         self.cancel_event = cancel_event
         self.workers = min(8, max(1, workers))
+        self.item_timeout = max(0.05, float(item_timeout))
         if self.read_only:
             return  # Arbitrary inspection folders never publish files or ledger entries.
         for root in (paths.translation_root, self.resources, paths.cdn_root):
@@ -331,16 +334,26 @@ class Audit:
             raise ValueError("Sync requires an installed resource folder")
         families = tuple(families or FAMILIES.values())
         rows = []
+        self.progress("Scanning installed bundles...")
+        seen_files = 0
         for path, rel, _ in config.iter_resource_bundles(self.resources, self.cancel_event):
+            seen_files += 1
+            if seen_files % 250 == 0:
+                self.progress(f"Scanning installed bundles... ({seen_files:,} files)")
             identity = installed_identity(path)
             if identity and identity[0] in families and (ids is None or identity[1] in ids):
                 rows.append((path, rel, *identity))
         counts = Counter(row[3] for row in rows)
         inventories = {}
         result = []
-        for path, rel, family, sid in sorted(rows):
+        sorted_rows = sorted(rows)
+        if sorted_rows:
+            self.progress(f"Resolving CDN metadata for {len(sorted_rows):,} installed bundles...")
+        for idx, (path, rel, family, sid) in enumerate(sorted_rows, 1):
             if self.cancelled:
                 break
+            if idx % 250 == 0:
+                self.progress(f"Resolving CDN metadata... ({idx:,}/{len(sorted_rows):,})")
             # Narrow only after counting aliases across the entire installation.
             if scope is not None and not path.is_relative_to(scope):
                 continue
@@ -370,15 +383,67 @@ class Audit:
                 return self.candidates(families=families, ids=ids, scope=scope)
         return result
 
-    def parallel(self, items, inspect, *, summary=lambda row: row):
-        with ThreadPoolExecutor(max_workers=self.workers) as pool:
-            for start in range(0, len(items), self.workers):
+    def parallel(self, items, inspect, *, summary=lambda row: row, timeout_factory=None):
+        """Run inspect over items with per-item watchdog timeout and non-deadlocking shutdown."""
+        if not items:
+            return
+        total = len(items)
+        pool = ThreadPoolExecutor(max_workers=self.workers)
+        aborted = False
+        timed_out_any = False
+        completed_count = 0
+        next_idx = 0
+        ready: dict[int, object] = {}
+        emit_idx = 0
+        in_flight: dict[object, tuple[int, object, float]] = {}
+
+        def _submit_more() -> None:
+            nonlocal next_idx
+            while next_idx < total and len(in_flight) < self.workers and not self.cancelled:
+                item = items[next_idx]
+                fut = pool.submit(inspect, item)
+                in_flight[fut] = (next_idx, item, time.monotonic())
+                next_idx += 1
+
+        try:
+            _submit_more()
+            while in_flight:
                 if self.cancelled:
-                    break
-                batch = tuple(pool.map(inspect, items[start:start + self.workers]))
-                for offset, row in enumerate(batch):
+                    aborted = True
+                    return
+                done, _ = wait(in_flight.keys(), timeout=0.05, return_when=FIRST_COMPLETED)
+                now = time.monotonic()
+                for fut in done:
+                    idx, item, _started = in_flight.pop(fut)
+                    ready[idx] = fut.result()
+                expired = [
+                    (fut, meta) for fut, meta in list(in_flight.items())
+                    if (now - meta[2]) >= self.item_timeout
+                ]
+                for fut, (idx, item, _started) in expired:
+                    in_flight.pop(fut, None)
+                    fut.cancel()
+                    timed_out_any = True
+                    err = TimeoutError(
+                        f"PARSE_TIMEOUT: exceeded {self.item_timeout:.0f}s "
+                        "(possible corrupt bundle or disk I/O stall)"
+                    )
+                    if timeout_factory is None:
+                        raise err
+                    ready[idx] = timeout_factory(item, err)
+                while emit_idx in ready:
                     if self.cancelled:
+                        aborted = True
                         return
+                    row = ready.pop(emit_idx)
+                    emit_idx += 1
+                    completed_count += 1
                     result = summary(row)
-                    self.progress(f"{start + offset + 1}/{len(items)} {result.item.relative} {result.status}")
+                    self.progress(f"{completed_count}/{total} {result.item.relative} {result.status}")
                     yield row
+                _submit_more()
+        except KeyboardInterrupt:
+            aborted = True
+            raise
+        finally:
+            pool.shutdown(wait=not (aborted or timed_out_any or self.cancelled), cancel_futures=True)

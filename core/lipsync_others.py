@@ -611,7 +611,12 @@ def load_bundle_lipsync(
 
 def inspect_lipsync_bundle(path: Union[str, Path], *, require_japanese: bool = True) -> LipSyncInspection:
     """Non-raising read-only classifier for inventory scans. Always disposes its env."""
+    from .story_resilience import validate_unity_bundle_preflight
+
     p = Path(path)
+    ok, reason = validate_unity_bundle_preflight(p)
+    if not ok:
+        return LipSyncInspection(p, INSPECT_ERROR, None, None, reason)
     env = None
     try:
         env, fp = load_unity_env_with_fingerprint(p)

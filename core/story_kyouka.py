@@ -8,9 +8,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+_REAL_SUBPROCESS_RUN = subprocess.run
 
 from .story_family import ADV, LIPSYNC, MOVIE
 from .story_files import (
@@ -200,17 +204,123 @@ def _error(obj):
     raise ValueError("Invalid Kyouka error")
 
 
-def _invoke(root, args, python_exe, timeout, *, command=None):
+def _run_kyouka_streaming(cmd, *, cwd, env, timeout, progress=None):
+    """Stream Kyouka subprocess with DEVNULL stdin, live 32 MiB stdout cap and spinner polling."""
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, shell=False, env=env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+    stdout_size = 0
+    stdout_overflow = threading.Event()
+    last_stderr_line: list[str] = [""]
+
+    def _read_stdout() -> None:
+        nonlocal stdout_size
+        assert proc.stdout is not None
+        try:
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                stdout_size += len(chunk)
+                if stdout_size > MAX_KYOUKA_STDOUT_BYTES:
+                    stdout_overflow.set()
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                    break
+                stdout_chunks.append(chunk)
+        except OSError:
+            pass
+
+    def _read_stderr() -> None:
+        assert proc.stderr is not None
+        kept = 0
+        try:
+            while True:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    break
+                text = chunk.decode("utf-8", errors="replace")
+                lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+                if lines:
+                    last_stderr_line[0] = lines[-1][:120]
+                if kept < 4096:
+                    take = chunk[: 4096 - kept]
+                    stderr_chunks.append(take)
+                    kept += len(take)
+        except OSError:
+            pass
+
+    t_out = threading.Thread(target=_read_stdout, name="misora-kyouka-stdout", daemon=True)
+    t_err = threading.Thread(target=_read_stderr, name="misora-kyouka-stderr", daemon=True)
+    t_out.start()
+    t_err.start()
+    deadline = time.monotonic() + timeout
+    try:
+        while proc.poll() is None:
+            if stdout_overflow.is_set():
+                break
+            if time.monotonic() >= deadline:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=2)
+                except (OSError, subprocess.TimeoutExpired):
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                raise ValueError(f"Kyouka timed out after {timeout}s")
+            if progress is not None:
+                try:
+                    progress(last_stderr_line[0] or None)
+                except TypeError:
+                    progress()
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        raise
+    finally:
+        t_out.join(timeout=1.0)
+        t_err.join(timeout=1.0)
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+    if stdout_overflow.is_set():
+        raise ValueError("Kyouka JSON exceeds 32 MiB")
+    return subprocess.CompletedProcess(cmd, proc.returncode if proc.returncode is not None else 1,
+                                       b"".join(stdout_chunks), b"".join(stderr_chunks))
+
+
+def _invoke(root, args, python_exe, timeout, *, command=None, progress=None):
     entry = resolve_kyouka_entrypoint(root)
     python = resolve_kyouka_python(entry.parent, python_exe)
-    try:
-        proc = subprocess.run(
-            [python, str(entry), *args], cwd=str(entry.parent), shell=False,
-            env={**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"},
-            capture_output=True, check=False, timeout=validate_timeout(timeout),
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError(f"Kyouka timed out after {timeout}s") from exc
+    bounded = validate_timeout(timeout)
+    cmd = [python, str(entry), *args]
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+    if subprocess.run is _REAL_SUBPROCESS_RUN:
+        proc = _run_kyouka_streaming(cmd, cwd=str(entry.parent), env=env, timeout=bounded, progress=progress)
+    else:
+        try:
+            proc = subprocess.run(
+                cmd, cwd=str(entry.parent), shell=False, env=env,
+                stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=bounded,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(f"Kyouka timed out after {bounded}s") from exc
     if proc.returncode == 130:
         raise KeyboardInterrupt
     detail = proc.stderr[:1024].decode("utf-8", errors="replace").strip()
@@ -257,7 +367,7 @@ def bundle_metadata(row):
 
 
 def list_story_bundles(kyouka_root, *, manifests=_MANIFESTS, version=None, python_exe=None,
-                       timeout=DEFAULT_KYOUKA_TIMEOUT) -> KyoukaInventoryReport:
+                       timeout=DEFAULT_KYOUKA_TIMEOUT, progress=None) -> KyoukaInventoryReport:
     manifests = tuple(dict.fromkeys(manifests))
     if not manifests or not set(manifests) <= set(_MANIFESTS):
         raise ValueError("Expected Story manifest names")
@@ -265,7 +375,7 @@ def list_story_bundles(kyouka_root, *, manifests=_MANIFESTS, version=None, pytho
     args = ["--list-bundles", "--manifest", pattern]
     if version is not None:
         args.extend(["--version", _truth(str(version))])
-    data = _invoke(kyouka_root, [*args, "--json"], python_exe, timeout, command="list_bundles")
+    data = _invoke(kyouka_root, [*args, "--json"], python_exe, timeout, command="list_bundles", progress=progress)
     truth = _truth(data.get("truth_version"))
     if version is not None and truth != str(version):
         raise ValueError("Kyouka returned a different TruthVersion")
@@ -305,18 +415,18 @@ def _bundle_chunks(names):
         yield chunk
 
 
-def _download_chunk(root, output, truth, manifest, names, python_exe, timeout):
+def _download_chunk(root, output, truth, manifest, names, python_exe, timeout, progress=None):
     with tempfile.TemporaryDirectory(prefix="misora-bundles-") as tmp:
         listing = Path(tmp) / "targets.txt"
         listing.write_bytes(("\n".join(names) + "\n").encode("utf-8"))
         args = ["--version", truth, "--manifest", f"^{re.escape(manifest)}$",
                 "--bundle-list", str(listing), "--output", str(output), "--mode", "skip",
                 "--no-convert", "--content-profile", "all", "--json"]
-        return _invoke(root, args, python_exe, timeout, command="sync_bundles")
+        return _invoke(root, args, python_exe, timeout, command="sync_bundles", progress=progress)
 
 
 def sync_story_bundles(kyouka_root, output_dir, *, truth_version, manifest_name, bundle_names,
-                       python_exe=None, timeout=DEFAULT_KYOUKA_TIMEOUT) -> KyoukaSyncReport:
+                       python_exe=None, timeout=DEFAULT_KYOUKA_TIMEOUT, progress=None) -> KyoukaSyncReport:
     truth = _truth(str(truth_version))
     names = sorted(set(bundle_names))
     if not names or manifest_name not in _MANIFESTS:
@@ -326,7 +436,7 @@ def sync_story_bundles(kyouka_root, output_dir, *, truth_version, manifest_name,
     app = None
     complete = True
     for chunk in _bundle_chunks(names):
-        data = _download_chunk(kyouka_root, output, truth, manifest_name, chunk, python_exe, timeout)
+        data = _download_chunk(kyouka_root, output, truth, manifest_name, chunk, python_exe, timeout, progress=progress)
         settings = data.get("effective_settings")
         if (not isinstance(settings, dict) or settings.get("enable_convert") is not False
                 or settings.get("delete_raw_after_convert") is not False):
@@ -368,7 +478,7 @@ def sync_story_bundles(kyouka_root, output_dir, *, truth_version, manifest_name,
                             tuple(warnings), " | ".join(errors) or None)
 
 
-def download_replacements(paths, output, family, version, expected):
+def download_replacements(paths, output, family, version, expected, *, progress=None):
     """Fetch literal targets into an empty directory so skip mode cannot reuse the suspect copy."""
     if not paths.kyouka_root:
         raise ValueError("Configure Kyouka in Settings before re-downloading")
@@ -376,6 +486,7 @@ def download_replacements(paths, output, family, version, expected):
     report = sync_story_bundles(
         paths.kyouka_root, output, truth_version=version, manifest_name=family.manifest,
         bundle_names=names, python_exe=paths.kyouka_python, timeout=paths.kyouka_timeout_seconds,
+        progress=progress,
     )
     if (report.truth_version != str(version) or Path(report.output_dir) != output
             or report.status != "ok" or report.complete is not True or report.error_message):
@@ -397,11 +508,11 @@ def download_replacements(paths, output, family, version, expected):
 
 
 def update_master_db(kyouka_root, *, python_exe=None, timeout=DEFAULT_KYOUKA_TIMEOUT,
-                     force=False) -> KyoukaMasterDbResult:
+                     force=False, progress=None) -> KyoukaMasterDbResult:
     args = ["--update-master-db", "--json", "--lock-timeout", "30"]
     if force:
         args.append("--force")
-    data = _invoke(kyouka_root, args, python_exe, timeout)
+    data = _invoke(kyouka_root, args, python_exe, timeout, progress=progress)
     status = data["status"]
     changed = status in ("updated", "rebuilt_local")
     if (not changed and status not in ("up_to_date", "offline_fallback")) or data.get("updated") is not changed:

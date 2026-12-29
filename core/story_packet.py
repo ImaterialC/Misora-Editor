@@ -15,6 +15,8 @@ from .story_ast import BREAK_RE
 from .story_bundle import open_bundle_story
 from .story_family import ADV, LIPSYNC, MOVIE
 from .story_worker import (
+    JP,
+    MASK,
     check_ruby,
     decode,
     digest,
@@ -27,6 +29,61 @@ from .subtitle_io import open_bundle_subtitle
 
 BREAK = re.compile(r"(\\n|" + BREAK_RE.pattern + ")")
 META = {0: "title", 32: "subtitle", 1: "summary"}
+_PURE_PUNCT_RE = re.compile(r"^[…・ー―─\-!?！？。、♪☆♡★～〜\s()（）「」『』.,:;]+$")
+_PUNCT_MAP = str.maketrans({
+    "！": "!",
+    "？": "?",
+    "（": "(",
+    "）": ")",
+    "「": '"',
+    "」": '"',
+    "『": '"',
+    "』": '"',
+    "、": ",",
+    "。": ".",
+    "～": "~",
+    "〜": "~",
+})
+
+
+def _auto_resolve_punctuation(text: str) -> str | None:
+    """Deterministically translate pure punctuation/symbol lines containing zero kana/kanji/alnum."""
+    stripped = text.strip()
+    if not stripped or JP.search(stripped) or re.search(r"[A-Za-z0-9\[\]{}<>%=]", stripped):
+        return None
+    if not _PURE_PUNCT_RE.fullmatch(stripped):
+        return None
+    out = stripped.translate(_PUNCT_MAP)
+    out = re.sub(r"…+", "...", out)
+    out = re.sub(r"[―─]{2,}", "—", out)
+    out = re.sub(r"[―─]", "-", out)
+    out = re.sub(r"・+", "...", out)
+    out = re.sub(r" {2,}", " ", out).strip()
+    if not out or "=" in out or "\n" in out or "\r" in out or JP.search(out):
+        return None
+    return out
+
+
+def _auto_resolve_masked_label(engine, text: str) -> str | None:
+    """Resolve 100%-masked canonical speaker nameplates host-side without spending worker tokens."""
+    protected = protect_equals(text)
+    sub = engine.substitute(protected, context="ui")
+    if not sub.ledger:
+        return None
+    remainder = MASK.sub("", sub.masked_jp).strip()
+    if remainder and (JP.search(remainder) or re.search(r"[A-Za-z0-9]", remainder)):
+        return None
+    token_map = {item.token: item.en + (item.slot_en or "") for item in sub.ledger}
+    restored = expose_equals(MASK.sub(lambda m: token_map[m[0]], sub.masked_jp)).strip()
+    if not restored or "=" in protect_equals(restored) or "\n" in restored or "\r" in restored:
+        return None
+    if JP.search(restored):
+        return None
+    try:
+        check_ruby(restored)
+    except ValueError:
+        return None
+    return restored
 
 
 @contextmanager
@@ -89,36 +146,63 @@ def fields(doc):
                 yield [i], 0, None, 0, "location"
 
 
-def _nameplates(entries):
+def _homonym_npc_labels(entries, protected_contexts=()):
+    """Extract normalized JP surfaces for NPCs explicitly flagged as homonyms in rules.json."""
+    homonym_notes = [c for c in (protected_contexts or ()) if isinstance(c, str) and "homonym" in c.lower()]
+    if not homonym_notes:
+        return set()
+    joined = "\n".join(homonym_notes)
+    flagged = set()
+    for row in entries:
+        if row.get("category") != "character" or row.get("subtype") != "npc_name":
+            continue
+        for raw in (row["jp"], *row.get("aliases_jp", ())):
+            if raw and raw in joined:
+                flagged.add(normalize_jp_key(raw))
+    return flagged
+
+
+def _nameplates(entries, protected_contexts=()):
     """Count even ineligible aliases as competitors, never as positive evidence."""
     people = {r["id"] for r in entries if r["category"] == "character"
               and "entity_id" not in r and not r.get("members")}
+    homonyms = _homonym_npc_labels(entries, protected_contexts)
     owners, candidates = defaultdict(set), {}
     for row in entries:
         category = row["category"]
         if category not in ("character", "nickname"):
             continue
         eid = row.get("entity_id", row["id"])
-        allowed = (category == "character" and row.get("subtype") != "npc_role"
-                   or category == "nickname" and row.get("subtype") == "nickname"
-                   and row.get("mode") == "auto")
+        is_prompt_only_rw = (
+            row.get("subtype") == "real_world_given_name"
+            and row.get("mode", "prompt_only") == "prompt_only"
+        )
+        allowed = (
+            category == "character"
+            and row.get("subtype") != "npc_role"
+            and not is_prompt_only_rw
+            or category == "nickname" and row.get("subtype") == "nickname"
+            and row.get("mode") == "auto"
+        )
         for raw in (row["jp"], *row.get("aliases_jp", ())):
             label = normalize_jp_key(raw)
             owners[label].add(eid)
             # A qualified crossover identity also makes the bare name unsafe.
             if category == "character":
                 owners[re.split(r"[（(]", label, maxsplit=1)[0].strip()].add(eid)
-            if allowed and eid in people and not row.get("speaker_hint"):
+            if allowed and eid in people and not row.get("speaker_hint") and label not in homonyms:
                 candidates[label] = eid
     return owners, candidates
 
 
-def resolve_adv_speaker(label, index):
+def resolve_adv_speaker(label, index, *, homonyms=()):
     name = normalize_jp_key(label)
     if (name.casefold() in ("", "ナレーション", "narration")
             or re.search(r"[?？・･&()（）{}]", name)):
         return {}
     owners, candidates = index
+    if name in homonyms:
+        return {"review_reason": f"Homonym NPC (verify story identity): {label}"}
     if len(owners.get(name, ())) > 1:
         return {"review_reason": f"Ambiguous speaker: {label}"}
     return {"speaker": candidates[name]} if name in candidates else {}
@@ -203,7 +287,8 @@ def narrative_packet(assignment, addresses, state):
     return packet
 
 
-def build(loaded, glossary, resolution, evidence=None):
+def build(loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=True,
+          dedup_labels=True, auto_resolve_punct=True):
     assignment = Assignment(glossary, resolution)
     binding = identity(loaded)
     proofs = {}
@@ -213,16 +298,40 @@ def build(loaded, glossary, resolution, evidence=None):
             raise ValueError("line evidence needs matching bundle sha and lines")
         proofs = evidence["lines"].copy()
     addresses = []
-    index = (_nameplates(assignment.engine.active_entries)
+    protected_contexts = glossary.rules.get("guardrails", {}).get("protected_contexts", ())
+    homonyms = (_homonym_npc_labels(assignment.engine.active_entries, protected_contexts)
+                if not isinstance(loaded.doc, (LipSyncOthersDocument, SubtitleDocument)) else set())
+    index = (_nameplates(assignment.engine.active_entries, protected_contexts)
              if not isinstance(loaded.doc, (LipSyncOthersDocument, SubtitleDocument)) else None)
+    raw_fields = list(source_fields(loaded.doc))
+    # Pre-check whether the episode has at least one real non-punctuation worker line
+    # so pure-punctuation auto-resolution never leaves an episode with 0 worker lines.
+    has_non_punct_dialogue = False
+    for _rows, _arg, _box, _seg, _role, _raw in raw_fields:
+        if _role in ("dialogue", "narration", "lipsync", "movie", "choice", "location", *META.values()):
+            for _part in BREAK.split(_raw)[::2]:
+                if _part.strip() and _auto_resolve_punctuation(_part) is None:
+                    has_non_punct_dialogue = True
+                    break
+        if has_non_punct_dialogue:
+            break
+    effective_auto_punct = auto_resolve_punct and has_non_punct_dialogue
+
     serial = 0
-    for rows, arg, box, segment, role, raw in source_fields(loaded.doc):
+    auto_resolved_count = 0
+    dedup_label_count = 0
+    seen_labels: dict[tuple[int | None, str], dict] = {}
+    for rows, arg, box, segment, role, raw in raw_fields:
         who = loaded.doc.records[rows[0]].args[0] if role == "dialogue" else None
+        if role == "label" and dedup_labels and (arg, raw) in seen_labels:
+            seen_labels[(arg, raw)]["rows"].extend(rows)
+            dedup_label_count += 1
+            continue
         parts = BREAK.split(raw)
         if [m[0] for m in PROTECTED_SPAN_RE.finditer(raw)] != [
                 m[0] for part in parts for m in PROTECTED_SPAN_RE.finditer(part)]:
             raise ValueError("break inside protected content")
-        ids, decisions = {}, {}
+        ids, auto, decisions = {}, {}, {}
         for offset in range(0, len(parts), 2):
             text = parts[offset]
             if not text.strip():
@@ -230,6 +339,20 @@ def build(loaded, glossary, resolution, evidence=None):
             if text.startswith(("r:", "sr:")) or "[[g_" in text.lower():
                 raise ValueError("unrepresentable source")
             check_ruby(text)
+            if role == "label" and auto_resolve_labels:
+                resolved = _auto_resolve_masked_label(assignment.engine, text)
+                if resolved is not None:
+                    auto[str(offset)] = resolved
+                    auto_resolved_count += 1
+                    continue
+            if role in ("dialogue", "narration", "lipsync", "movie") and effective_auto_punct:
+                address = f"{rows[0]}.{offset // 2}"
+                if address not in proofs:
+                    punct = _auto_resolve_punctuation(text)
+                    if punct is not None:
+                        auto[str(offset)] = punct
+                        auto_resolved_count += 1
+                        continue
             serial += 1
             line = str(serial)
             ids[str(offset)] = line
@@ -243,22 +366,32 @@ def build(loaded, glossary, resolution, evidence=None):
                     options = attribution(proof, glossary, resolution)
                 else:
                     proof = None
-                    options = (resolve_adv_speaker(who, index) if who is not None
+                    options = (resolve_adv_speaker(who, index, homonyms=homonyms) if who is not None
                                else attribution(None, glossary, resolution))
                 decisions[line] = {"proof": proof, "decision": options}
             context = "dialogue" if role in ("dialogue", "narration", "lipsync", "movie") else "ui"
             assignment.add(line, protect_equals(text), context=context, **options)
-        if ids:
-            addresses.append({"rows": rows, "arg": arg, "box": box, "segment": segment,
-                                  "role": role, "who": who, "parts": parts, "ids": ids, "decisions": decisions})
+        if ids or auto:
+            entry = {"rows": list(rows), "arg": arg, "box": box, "segment": segment,
+                     "role": role, "who": who, "parts": parts, "ids": ids, "decisions": decisions}
+            if auto:
+                entry["auto"] = auto
+            addresses.append(entry)
+            if role == "label" and dedup_labels:
+                seen_labels[(arg, raw)] = entry
     if proofs:
         raise ValueError("unused attribution")
-    if not addresses:
+    if not addresses or serial == 0:
+        if auto_resolve_labels or dedup_labels or auto_resolve_punct:
+            return build(loaded, glossary, resolution, evidence,
+                         auto_resolve_labels=False, dedup_labels=False, auto_resolve_punct=False)
         raise ValueError("no translatable lines")
     state = assignment.dump_state()
     packet = narrative_packet(assignment, addresses, state)
     binding.update(state=state_digest(state), packet=digest(encode(packet)),
                    addresses=digest(encode(addresses)))
+    if auto_resolved_count or dedup_label_count:
+        binding["saved_slots"] = auto_resolved_count + dedup_label_count
     return binding, addresses, state, packet
 
 

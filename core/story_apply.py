@@ -52,6 +52,8 @@ def inject(doc, addresses, restored, wrap):
     """Edit only bound arguments and retain even mixed native break sequences."""
     for field in addresses:
         parts = field["parts"].copy()
+        for offset, value in field.get("auto", {}).items():
+            parts[int(offset)] = value
         for offset, key in field["ids"].items():
             value = restored[key]
             if field["role"] in ("dialogue", "narration"):
@@ -72,6 +74,8 @@ def patch_rows(loaded, family, addresses, restored):
         if field["role"] != family.name or type(index) is not int or index < 0:
             raise ValueError("invalid narrative address")
         parts = field["parts"].copy()
+        for offset, value in field.get("auto", {}).items():
+            parts[int(offset)] = value
         for offset, key in field["ids"].items():
             parts[int(offset)] = restored[key]
         original, text = "".join(field["parts"]), "".join(parts)

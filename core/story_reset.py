@@ -7,20 +7,21 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import story_apply
+from . import story_apply, story_progress as _progress
 from .story_config import (
     DEFAULT_CONFIG_FILENAME, DEFAULT_OUTPUT_SUBDIR, IGNORED_RESOURCE_DIRS, WorkflowPaths,
     _REPO_ROOT, _RESOURCES, checked, lock,
 )
 from .story_dispatch import RUN, read_record
 from .story_family import FAMILIES, family_for
-from .story_files import assert_no_reparse_in_path, ensure_safe_directory, validate_safe_relative_path
+from .story_files import StoryError, assert_no_reparse_in_path, ensure_safe_directory, validate_safe_relative_path
 from .story_holds import LEDGER
 
 SCOPES = ("active", "work", "installed", "all")
 _RUN_FOLDERS = ("exchange", "zips", "jobs", "dashboards")
 _CACHES = {"inventory.json", "inventory-lipsync.json", "inventory-movie.json",
-           "kyouka_inventory.json", "isolation.json", LEDGER, "translation_inspection_ledger.json"}
+           "kyouka_inventory.json", "isolation.json", LEDGER, "translation_inspection_ledger.json",
+           "lipsync_inspect_cache.json"}
 _SINGLE_ZIP = re.compile(rf"({RUN.pattern})-[0-9a-f]{{6}}\.zip", re.ASCII)
 
 
@@ -151,7 +152,11 @@ def active_runs(paths: WorkflowPaths) -> tuple[str, ...]:
     runs = []
     for path in _children(work / ".local"):
         if path.suffix == ".json" and RUN.fullmatch(path.stem):
-            record = read_record(work, path.stem, paths.translation_root / _RESOURCES)
+            try:
+                record = read_record(work, path.stem, paths.translation_root / _RESOURCES)
+            except (ValueError, OSError, StoryError, KeyError, TypeError) as exc:
+                print(f"Warning: Skipping unreadable run record {path.name}: {exc}")
+                continue
             if record.get("version") == 4 and record.get("active") is True:
                 runs.append(path.stem)
     return tuple(runs)
@@ -169,7 +174,7 @@ def _work_entries(work, runs):
             elif any(re.fullmatch(f.pattern, path.name) for f in FAMILIES.values()) and checked(path).is_dir():
                 yield from _tree(path, directory=True)
         for path in _children(state):
-            if RUN.fullmatch(path.name):
+            if RUN.fullmatch(path.name) or path.name == "glossary_snapshots":
                 yield from _tree(path, directory=True)
             elif path.name in _CACHES or (path.suffix == ".json" and RUN.fullmatch(path.stem)):
                 yield from _tree(path, directory=False)
@@ -239,7 +244,7 @@ def _install_plan(work, output):
 
 
 def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
-                  config_path: Path | None = None) -> ResetPreview:
+                  config_path: Path | None = None, show_progress: bool = False) -> ResetPreview:
     """Plan without creating directories, taking a write lock or repairing receipts."""
     if scope not in SCOPES or run is not None and (scope != "active" or not RUN.fullmatch(run)):
         raise ValueError("Select a reset scope. --run requires active and a valid run ID")
@@ -251,36 +256,52 @@ def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
             if run not in runs:
                 raise ValueError(f"Not an active run: {run}")
             runs = (run,)
-    receipts, remaining, warnings = _install_plan(work, output) if output else ((), (), ())
-    entries = () if scope == "installed" else tuple(_work_entries(work, runs if scope == "active" else None))
+    if show_progress:
+        with _progress.Spinner(f"Scanning reset targets ({scope})", auto_tick=True, cancel_hint=True):
+            receipts, remaining, warnings = _install_plan(work, output) if output else ((), (), ())
+            entries = () if scope == "installed" else tuple(_work_entries(work, runs if scope == "active" else None))
+    else:
+        receipts, remaining, warnings = _install_plan(work, output) if output else ((), (), ())
+        entries = () if scope == "installed" else tuple(_work_entries(work, runs if scope == "active" else None))
     return ResetPreview(scope, run, runs, entries, receipts, remaining, warnings)
 
 
 def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
-                  config_path: Path | None = None) -> None:
+                  config_path: Path | None = None, show_progress: bool = False) -> None:
     """Rebuild the confirmed plan under the workflow lock before the first deletion."""
     work, output = _roots(paths, preview.scope in ("installed", "all"), config_path)
     if preview.scope == "all" and preview.warnings:
         raise ValueError("Reset All stopped to preserve disputed files and their receipts")
-    with lock(ensure_safe_directory(work / ".local")):
+    with lock(ensure_safe_directory(work / ".local"), action=f"reset:{preview.scope}"):
         plan = preview_reset(paths, preview.scope, preview.selected_run, config_path=config_path)
         if plan != preview:
             raise ValueError("Reset targets changed. Preview again before deleting.")
         updated = {}
-        for receipt in plan.receipts:
-            journal = receipt.journal.path
-            dest = checked(output / family_for(journal.stem).filename(journal.stem))
-            current = _entry(dest) if dest.exists() else None
-            if _entry(journal) != receipt.journal or current != receipt.destination:
-                raise ValueError(f"Receipt or bundle changed: {journal}")
-            story_apply.undo(journal.stem, output, journal, expected_run=journal.parent.name,
-                             expected_source_sha=receipt.source_sha)
-            # Undo replaces its own journal atomically before a full work wipe.
-            updated[journal] = _entry(journal)
-        for item in (*plan.remaining, *plan.work):
-            if _entry(item.path) != updated.get(item.path, item):
-                raise ValueError(f"Reset target changed: {item.path}")
-            if item.directory:
-                item.path.rmdir()
-            else:
-                item.path.unlink()
+        total_ops = len(plan.receipts) + len(plan.remaining) + len(plan.work)
+        bar_ctx = _progress.ProgressBar(total_ops, f"Executing reset ({preview.scope})") if show_progress else None
+        bar = bar_ctx.__enter__() if bar_ctx else None
+        try:
+            for receipt in plan.receipts:
+                journal = receipt.journal.path
+                if bar:
+                    bar.advance(1, detail=f"undo {journal.stem}")
+                dest = checked(output / family_for(journal.stem).filename(journal.stem))
+                current = _entry(dest) if dest.exists() else None
+                if _entry(journal) != receipt.journal or current != receipt.destination:
+                    raise ValueError(f"Receipt or bundle changed: {journal}")
+                story_apply.undo(journal.stem, output, journal, expected_run=journal.parent.name,
+                                 expected_source_sha=receipt.source_sha)
+                # Undo replaces its own journal atomically before a full work wipe.
+                updated[journal] = _entry(journal)
+            for item in (*plan.remaining, *plan.work):
+                if bar:
+                    bar.advance(1, detail=item.path.name)
+                if _entry(item.path) != updated.get(item.path, item):
+                    raise ValueError(f"Reset target changed: {item.path}")
+                if item.directory:
+                    item.path.rmdir()
+                else:
+                    item.path.unlink()
+        finally:
+            if bar_ctx:
+                bar_ctx.__exit__(None, None, None)
