@@ -4,8 +4,8 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `72cf7c3e0b90618b7854419d2476111a2a907b84`
-- Indexed Python files: 132
+- Indexed Source Revision: `234fa5552297e133fe80cfcaa856de5a3f44552e`
+- Indexed Python files: 133
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
 ## Source fingerprints
@@ -50,11 +50,12 @@
 | `core/story_files.py` | `d3d9ff392f071e69b7c5032a4dd1bf7167b9e598aa2eb9ac6b66956c0b78107f` | 13 |
 | `core/story_holds.py` | `ca2e57b2f0b8b6e45a15020113ae6c5f88b3a9469bd933465d49e6ba3cfd4274` | 8 |
 | `core/story_kyouka.py` | `988e64a5737830107984050bdb42fcd45e4c0d3a966b7508290c58e24f3b4d08` | 26 |
-| `core/story_launcher.py` | `f167ba2478c0708bcd54cfb237055a6767bbd782ba3928d354f2986a281a3afe` | 32 |
+| `core/story_launcher.py` | `1734020dd6fca46c5daf5f91450eb8985909c7817adb802d149ba4552992370d` | 36 |
 | `core/story_packet.py` | `6e5eccb81aa73e7d072d2c719a7599cf71766543d090efc3f0bb99d9ec9bbbb2` | 10 |
+| `core/story_reset.py` | `aa4654a298ecabd5e1d8d59b99956317020932743141fab986a58e18c318bbde` | 17 |
 | `core/story_web.py` | `f12274fdf99c44b37f94a1b36d1f45a90ab241c94faaec4cff46e1acf80bdcfd` | 14 |
 | `core/story_worker.py` | `3eb959afa172782d1ab55886571dac9d68e40578f47d8c3a5cbe2ed7bf7ad26c` | 41 |
-| `core/story_workflow.py` | `2b862a0ca84b1c68e0c2900a0264a873612bcc67154a3caa7d698424850e83ef` | 43 |
+| `core/story_workflow.py` | `29192de9c476d72df9d419f35767196a1edddf39f97dd01088a6f3cca7a9077f` | 43 |
 | `core/subtitle_codec.py` | `3abce28f670500fc6c460293488e790278f785cc6bc5e3a23146f3fd5fb4b13a` | 9 |
 | `core/subtitle_doc.py` | `e0968c07adf08ec64093c3bd665921d8df4aa189c3465145920d28c8de729c15` | 37 |
 | `core/subtitle_io.py` | `39610739a19919c89b5aa4aa477d4c4f6971c811a0d3f539993064a376a44153` | 9 |
@@ -810,19 +811,23 @@
 | Undo / document lifecycle | `core/story_launcher.py` | 365 | function | `_undo_latest` | `libraries` |
 | Other / unclassified | `core/story_launcher.py` | 388 | function | `_browse` | `lib` |
 | Other / unclassified | `core/story_launcher.py` | 398 | function | `_run_choices` | `libraries` |
-| Other / unclassified | `core/story_launcher.py` | 439 | function | `hold_options` | `categories, *, interactive` |
-| Other / unclassified | `core/story_launcher.py` | 455 | function | `_show_runs` | `libraries` |
-| Other / unclassified | `core/story_launcher.py` | 482 | function | `_resume` | `no_db, active, *, collect=False` |
-| Other / unclassified | `core/story_launcher.py` | 522 | function | `_menu` | `lib, no_db, active, command, *, libraries=None` |
-| Other / unclassified | `core/story_launcher.py` | 553 | function | `_resolve` | `args, cfg, overrides, family` |
-| Other / unclassified | `core/story_launcher.py` | 565 | function | `_scope` | `title, verb` |
-| Other / unclassified | `core/story_launcher.py` | 572 | function | `_launcher` | `args, cfg, overrides, family` |
-| Other / unclassified | `core/story_launcher.py` | 640 | function | `_report_installed` | `rows` |
-| MTL / network | `core/story_launcher.py` | 663 | function | `_retranslate` | `audit, row, wrap, no_db, launch` |
-| Other / unclassified | `core/story_launcher.py` | 697 | function | `_installed_action` | `audit, row, wrap, no_db, launch` |
-| Other / unclassified | `core/story_launcher.py` | 761 | function | `installed_tools` | `args, cfg, paths, wrap, no_db, action, *, launcher=False` |
-| Other / unclassified | `core/story_launcher.py` | 821 | function | `episodes` | `lib, run` |
-| Other / unclassified | `core/story_launcher.py` | 866 | function | `handoff` | `lib, run, *, present=True` |
+| Other / unclassified | `core/story_launcher.py` | 442 | function | `_show_reset_menu` | `` |
+| UI / Tk | `core/story_launcher.py` | 461 | function | `_show_reset_preview` | `plan, *, compact=False` |
+| Other / unclassified | `core/story_launcher.py` | 491 | function | `reset_action` | `paths, cfg, scope, run=None, *, interactive=False, yes=False, dry_run=False` |
+| Other / unclassified | `core/story_launcher.py` | 516 | function | `_reset_menu` | `paths, cfg` |
+| Other / unclassified | `core/story_launcher.py` | 542 | function | `hold_options` | `categories, *, interactive` |
+| Other / unclassified | `core/story_launcher.py` | 558 | function | `_show_runs` | `libraries` |
+| Other / unclassified | `core/story_launcher.py` | 585 | function | `_resume` | `no_db, active, *, collect=False` |
+| Other / unclassified | `core/story_launcher.py` | 625 | function | `_menu` | `lib, no_db, active, command, *, libraries=None` |
+| Other / unclassified | `core/story_launcher.py` | 656 | function | `_resolve` | `args, cfg, overrides, family` |
+| Other / unclassified | `core/story_launcher.py` | 668 | function | `_scope` | `title, verb` |
+| Other / unclassified | `core/story_launcher.py` | 675 | function | `_launcher` | `args, cfg, overrides, family` |
+| Other / unclassified | `core/story_launcher.py` | 748 | function | `_report_installed` | `rows` |
+| MTL / network | `core/story_launcher.py` | 771 | function | `_retranslate` | `audit, row, wrap, no_db, launch` |
+| Other / unclassified | `core/story_launcher.py` | 805 | function | `_installed_action` | `audit, row, wrap, no_db, launch` |
+| Other / unclassified | `core/story_launcher.py` | 869 | function | `installed_tools` | `args, cfg, paths, wrap, no_db, action, *, launcher=False` |
+| Other / unclassified | `core/story_launcher.py` | 929 | function | `episodes` | `lib, run` |
+| Other / unclassified | `core/story_launcher.py` | 974 | function | `handoff` | `lib, run, *, present=True` |
 | Other / unclassified | `core/story_packet.py` | 33 | function | `opened` | `path, family=ADV, sid=None, *, asset_name=None` |
 | Other / unclassified | `core/story_packet.py` | 54 | function | `identity` | `loaded` |
 | Other / unclassified | `core/story_packet.py` | 59 | function | `fields` | `doc` |
@@ -833,6 +838,23 @@
 | Other / unclassified | `core/story_packet.py` | 166 | function | `narrative_packet` | `assignment, addresses, state` |
 | Other / unclassified | `core/story_packet.py` | 206 | function | `build` | `loaded, glossary, resolution, evidence=None` |
 | Other / unclassified | `core/story_packet.py` | 265 | function | `sources` | `addresses` |
+| Other / unclassified | `core/story_reset.py` | 28 | class | `_Entry` | `` |
+| Undo / document lifecycle | `core/story_reset.py` | 35 | class | `_Undo` | `` |
+| UI / Tk | `core/story_reset.py` | 42 | class | `ResetPreview` | `` |
+| Bundle / persistence | `core/story_reset.py` | 52 | method | `ResetPreview.bundles` | `self` |
+| UI / Tk | `core/story_reset.py` | 57 | method | `ResetPreview.paths` | `self` |
+| UI / Tk | `core/story_reset.py` | 62 | method | `ResetPreview.directory_count` | `self` |
+| UI / Tk | `core/story_reset.py` | 66 | method | `ResetPreview.file_count` | `self` |
+| Other / unclassified | `core/story_reset.py` | 70 | function | `_root` | `path: Path \| None, label: str` |
+| Other / unclassified | `core/story_reset.py` | 80 | function | `_roots` | `paths, installed, config_path` |
+| Other / unclassified | `core/story_reset.py` | 111 | function | `_entry` | `path: Path` |
+| Other / unclassified | `core/story_reset.py` | 124 | function | `_children` | `path` |
+| Other / unclassified | `core/story_reset.py` | 128 | function | `_tree` | `path, *, bundles=False, directory=None` |
+| Other / unclassified | `core/story_reset.py` | 147 | function | `active_runs` | `paths: WorkflowPaths` |
+| Other / unclassified | `core/story_reset.py` | 160 | function | `_work_entries` | `work, runs` |
+| Other / unclassified | `core/story_reset.py` | 193 | function | `_install_plan` | `work, output` |
+| UI / Tk | `core/story_reset.py` | 241 | function | `preview_reset` | `paths: WorkflowPaths, scope: str, run: str \| None=None, *, config_path: Path \| None=None` |
+| Other / unclassified | `core/story_reset.py` | 259 | function | `execute_reset` | `paths: WorkflowPaths, preview: ResetPreview, *, config_path: Path \| None=None` |
 | Other / unclassified | `core/story_web.py` | 29 | function | `_git_process` | `web_dir: Path, *git_args: str, timeout: int=30, allowed=(0,), index=None` |
 | Other / unclassified | `core/story_web.py` | 53 | function | `_git_bytes` | `web_dir: Path, *git_args: str, timeout: int=30` |
 | Other / unclassified | `core/story_web.py` | 57 | function | `_git` | `web_dir: Path, *git_args: str, timeout: int=30` |
