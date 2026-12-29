@@ -3,6 +3,9 @@
     "gatling": {"jp": "どるるるる～んっ♪", "en": "Dorururururu~♪"},
     "water": {"jp": "どるるるる～んっ★", "en": "Dorurururuun★"},
     "guess": {"jp": "だ～～れだっ？", "en": "Guess whooo?"},
+    "ta_da": {"jp": "じゃーん♪", "en": "Ta-daa♪"},
+    "penpokorin": {"jp": "ぺんぽこりん、ごーごー★", "en": "Go, go, Penpokorin★"},
+    "love": {"jp": "ラブ＆テレポーテーション", "en": "Love & Teleportation"},
     "kishi": {"jp": "騎士さーん★", "en": "Kishi-saaan★"},
     "laugh": {"jp": "うふふ★", "en": "Ufufu★"},
     "aha": {"jp": "あはっ★", "en": "Aha★"},
@@ -15,36 +18,66 @@
   },
   "contexts": {
     "Critical": [
-      "Kishi-san, please read the important changes below before you start. I mean it this time, okay? {laugh}"
+      "Kishi-san, could you stop for a second?\nPlease read this one before you open the editor. I’ll wait right here.",
+      "Wait, Kishi-san! One thing before you click.\nThere’s an important change below. Let’s read it together, okay?",
+      "Kishi-san, I know I tease you a lot, but I’m serious this time.\nPlease check the release notes before you start."
+    ],
+    "Discord": [
+      "{guess} …You saw my name above the message?\nAww, Kishi-san! You could’ve played along for a second★",
+      "Testing, testing… Kishi-saaan? Can you hear me?\nOh, right. You’re reading this. {laugh}",
+      "{penpokorin} Take this straight to Kishi-san!\n…Hm? You’re already here? Well, there goes his big entrance♪",
+      "I was going to whisper the news in your ear, Kishi-san.\nThen I remembered how many people are in here. Hi, everyone★",
+      "Kishi-san, I’ve been practicing my very official announcement voice.\n“Ahem. It is my great pleas—” …Pfft. {ta_da} It’s ready!",
+      "Special delivery for Kishi-san, courtesy of {love}★\nOh? You’d rather I came along with it? Just say the word♪"
     ],
     "Major": [
       "{gatling} That's a lot of changes, Kishi-san. Want me to show you around? It'll be just like our first date★",
-      "{clap} Quest cleared! Now, Kishi-san, about my reward…♪"
+      "{clap} Quest cleared! Now, Kishi-san, about my reward…♪",
+      "Remember our first date, Kishi-san? We went straight from the street to a ship.\nThis time you get to pick the first stop. Where shall we start?★",
+      "I tried counting everything that changed on my fingers.\nKishi-san, lend me both hands? …There. Now you can’t run off♪",
+      "{ta_da} I brought the whole thing at once!\nYou’re making the same face you made when I took you fishing, Kishi-san★"
     ],
     "AutoStory": [
       "{teleport} Your next story's right here, Kishi-san. You didn't think I'd let you read it without me, did you?",
-      "Kishi-san, shall we skip straight to the ending? {joke} Let's read it together♪"
+      "Kishi-san, shall we skip straight to the ending? {joke} Let's read it together♪",
+      "You read the part of the knight, Kishi-san. I’ll play the mysterious girl.\nWhat do you mean, you already know who she is?★",
+      "I marked the spot where we stopped yesterday, Kishi-san.\n…Okay, I read a little ahead. Only to the end of the chapter♪",
+      "Kishi-san, wait! Go back one line.\nThe way you read that just now made my heart go {kyun} Do it again?"
     ],
     "MTL": [
       "Kishi-san, can your translator tell you what I'm thinking? {aha} I'd like to see it try♪",
-      "{laugh} Try translating what I just whispered, Kishi-san. Oh? You need me a little closer?"
+      "{laugh} Try translating what I just whispered, Kishi-san. Oh? You need me a little closer?",
+      "Quick question, Kishi-san. How would you translate “{gatling}”?\nWould it help if I demonstrated? …Why are you backing away?★",
+      "Hmm… “like” or “love”? One little word changes the whole scene.\nWhich one would you pick, Kishi-san? I’m listening♪",
+      "Kishi-san, you left the little star off my line!\nSee? “Just kidding.” “Just kidding★” Completely different, right?"
     ],
     "UI": [
       "Notice anything different, Kishi-san? {kyun} I meant the editor, but I'll take the compliment♪",
-      "{guess} It's Misora! Now, can you spot what changed on your screen, Kishi-san?"
+      "{guess} It's Misora! Now, can you spot what changed on your screen, Kishi-san?",
+      "Let’s play spot the difference, Kishi-san. Ready?\nOne, two— Hey! Reading the answers down there is cheating★",
+      "Kishi-san, close your eyes for a second. No peeking…\n{ta_da} Well? I wanted to see your face when you opened them♪",
+      "You’re leaning awfully close to the screen, Kishi-san.\nShould I move over so we can both see? …There. Much better♪"
     ],
     "Bugfix": [
       "{gatling} Hold still, Kishi-san! I was aiming at that little bug behind you★",
-      "{clap} One less thing to get between us and our story, Kishi-san♪"
+      "{clap} One less thing to get between us and our story, Kishi-san♪",
+      "Kishi-san, guess how many shots it took to get that bug.\nZero! …You look a little too relieved★",
+      "There you are! I’ve been looking everywhere for you!\nOh, I meant the bug. I knew where you were the whole time, Kishi-san♪",
+      "{penpokorin} …Oh, it’s fixed already?\nWell, go on and clap anyway, Kishi-san. He practiced that entrance all day★"
     ],
     "Maintenance": [
       "A little delivery from the {club}, Kishi-san♪ You can thank me with a date★",
-      "{kishi} I did a good deed while you weren't looking. You can still praise me, you know♪"
+      "{kishi} I did a good deed while you weren't looking. You can still praise me, you know♪",
+      "I put everything back where I found it, Kishi-san.\nEven the things I had to teleport back from the other side of town★",
+      "Kishi-san, do good deeds count if nobody sees you do them?\n…They do? Oh. I still wanted you to see mine♪",
+      "Today’s {club} assignment is all done!\nNow, who was in charge of taking me out for a snack? Wasn’t it you, Kishi-san?★"
     ],
     "Default": [
       "{guess} That's right, Kishi-san. It's Misora, with a little surprise for you★",
       "{teleport} Right into your hands, Kishi-san! The update, I mean♪",
-      "{aha} Did you miss me, Kishi-san? Penpokorin and I brought you something♪"
+      "{aha} Did you miss me, Kishi-san? Penpokorin and I brought you something♪",
+      "I could’ve teleported this straight to you, Kishi-san.\nBut then I’d have missed the walk back with you. So… shall we?♪",
+      "Hold out your hands, Kishi-san. Both of them.\n{ta_da} One update, and one hand left over for me★"
     ]
   },
   "birthdays": [
@@ -67,7 +100,8 @@
     "09-15": "Moon viewing tonight? I'll bring the dumplings♪",
     "10-31": "Trick or treat! You know which one I'm hoping for★",
     "12-24": "A Christmas Eve delivery from {sky} Don't peek until tomorrow♪",
-    "12-25": "Merry Christmas! {sky} has one more present for you♪"
+    "12-25": "Merry Christmas! {sky} has one more present for you♪",
+    "12-31": "If I teleport us at midnight, does that count as time travel? 🎆"
   },
   "seasons": [
     "It's cold out. Mind if I scoot a little closer?",

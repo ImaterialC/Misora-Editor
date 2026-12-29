@@ -34,6 +34,7 @@ def highlights(body: str) -> list[str]:
 def context(body: str) -> str:
     for name, pattern in (
         ("Critical", r"\b(critical|security|breaking change|data loss)\b"),
+        ("Discord", r"\b(discord|webhooks?)\b"),
         ("Major", r"\b(major|overhaul)\b"),
         ("AutoStory", r"\b(auto.?story|story cli|story workflow)\b"),
         ("MTL", r"\b(mtl|translator|atlas|sugoi)\b"),

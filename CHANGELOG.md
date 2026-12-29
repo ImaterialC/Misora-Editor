@@ -7,6 +7,11 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.6.5] — 2026-12-30
+
+- Discord release announcements now group the release, download, and compare links on one line, with a separate greeting and a short list of highlights.
+- Misora has 44 greetings across nine release contexts, including new Discord dialogue inspired by her Bond Story and Home Screen lines.
+
 ## [1.6.4] — 2026-12-30
 
 - Download and run the Windows x64 desktop editor as a single EXE. Settings and backups persist under `%LOCALAPPDATA%\Misora`.

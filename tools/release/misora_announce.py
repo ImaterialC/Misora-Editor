@@ -20,8 +20,12 @@ AVATAR = "https://raw.githubusercontent.com/ImaterialC/Misora-Editor/main/assets
 
 def greeting(meta: dict, today: date) -> str:
     data = json.loads(Path(__file__).with_name("misora_greetings.json").read_text(encoding="utf-8"))
-    key = f"{meta['tag']}:{meta['previous']}".encode()
-    seed = int.from_bytes(hashlib.sha256(key).digest(), "big")
+    # Rotate consecutive patch releases without storing history on the runner.
+    version = re.fullmatch(r"v?(\d+\.\d+)\.(\d+)", meta["tag"])
+    series = version[1] if version else meta["tag"]
+    seed = int.from_bytes(hashlib.sha256(series.encode()).digest(), "big")
+    if version:
+        seed += int(version[2])
     lines = data["contexts"][meta["context"]]
     intro = os.getenv("MISORA_MESSAGE", "").strip()
     if not intro or intro == "auto":
@@ -40,7 +44,7 @@ def greeting(meta: dict, today: date) -> str:
         events.append(event.format(sky=data["serifu"]["sky"]["en"]))
     elif not events and meta["context"] != "Critical" and seed % 3 == 0:
         events.append(data["seasons"][today.month % 12 // 3])
-    return " ".join([intro, *events])
+    return "\n".join([intro, *events])
 
 
 def units(text: str) -> int:
@@ -58,24 +62,24 @@ def payload(meta: dict, today: date) -> dict:
     role = os.getenv("MISORA_DISCORD_ROLE_ID", "").strip()
     if role and not re.fullmatch(r"[0-9]{15,20}", role):
         raise ValueError("Invalid MISORA_DISCORD_ROLE_ID")
-    lead = (f"<@&{role}> " if role else "") + clip(greeting(meta, today), 480)
-    heading = f"**Misora: Story Editor {meta['tag']}**"
+    lead = (f"📌 <@&{role}>\n" if role else "") + clip(greeting(meta, today), 480)
+    heading = f"## Misora: Story Editor — {meta['tag']}"
     if meta["context"] == "Critical":
-        heading += " · **Important update**"
+        heading += "\n⚠️ **Important update**"
     if meta["note"]:
         heading += "\n" + clip(meta["note"], 500)
-    footer = [f"Release · <{meta['release']}>"]
+    footer = [f"📣 [Release](<{meta['release']}>)"]
     if meta["download"]:
-        footer.append(f"Windows x64 EXE · <{meta['download']}>")
+        footer.append(f"📥 [Download EXE](<{meta['download']}>)")
     if meta["compare"]:
-        footer.append(f"Compare · <{meta['compare']}>")
+        footer.append(f"↔️ [Compare](<{meta['compare']}>)")
     prefix = f"{lead}\n\n{heading}\n"
-    suffix = "\n\n" + "\n".join(footer)
+    suffix = "\n\n### " + " | ".join(footer)
     budget = 2000 - units(prefix + suffix)
     if budget < 80:
         raise ValueError("Shorten the optional note or release URLs.")
     items = meta["highlights"] or ["See the release notes for details."]
-    summary = "\n".join("• " + clip(" ".join(item.split()), 260) for item in items[:4])
+    summary = "\n".join("- " + clip(" ".join(item.split()), 260) for item in items[:4])
     content = prefix + clip(summary, budget) + suffix
     return {
         "username": "Misora", "content": content,
