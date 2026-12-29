@@ -323,7 +323,7 @@ class TestV15S10AllScriptQuickEdit(unittest.TestCase):
         self.app.var_preview_compiled.set(True)
         self.app._on_toggle_preview_compiled()
         self.app.update_idletasks()
-        self.assertEqual(self.app.lbl_gd_title.cget("text"), "Dialogue Preview")
+        self.assertIn(self.app.lbl_gd_title.cget("text"), ("Dialogue + Preview (Split)", "Dialogue Preview (Full)"))
 
         # Enter All Script -> Preview disabled & unchecked, title is "All Script"
         self.app.var_continuous_view.set(True)
@@ -363,7 +363,7 @@ class TestV15S10AllScriptQuickEdit(unittest.TestCase):
         self.app.var_preview_compiled.set(True)
         self.app._on_toggle_preview_compiled()
         self.app.update_idletasks()
-        self.assertEqual(self.app.lbl_gd_title.cget("text"), "Dialogue Preview")
+        self.assertIn(self.app.lbl_gd_title.cget("text"), ("Dialogue + Preview (Split)", "Dialogue Preview (Full)"))
         self.assertGreaterEqual(len(self.app.dialogue_preview_canvas.find_withtag("preview_nameplate")), 1)
         self.assertEqual(len(self.app.dialogue_preview_canvas.find_withtag("preview_arrow")), 1)
 

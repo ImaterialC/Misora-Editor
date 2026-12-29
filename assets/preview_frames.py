@@ -125,19 +125,35 @@ def get_dialogue_frame_image(width, height, window_type=1, master=None):
         draw.polygon(path, fill="white")
         draw.line(path + path[:1], fill=gold, width=6, joint="curve")
     else:
-        radius = min(84, h)
-        for pad, outline, stroke in ((0, gold, 8), (8, "white", 6), (14, "#E1CCA4", 3)):
-            draw.rounded_rectangle((pad, pad, right - pad, bottom - pad), radius - pad,
-                                   fill="#F8F6F0", outline=outline, width=stroke)
-        for x, sx in ((0, 1), (right, -1)):
-            for y, sy in ((0, 1), (bottom, -1)):
-                def corner(a, b):
-                    return x + sx * a, y + sy * b
-                draw.polygon([corner(29, 41), corner(41, 29), corner(53, 41), corner(41, 53)], fill=gold)
-                for a, b in ((68, 25), (25, 68)):
-                    cx, cy = corner(a, b)
-                    draw.arc((cx - 14, cy - 14, cx + 14, cy + 14),
-                             90 if sx < 0 else 270, 390 if sx < 0 else 570, fill=gold, width=4)
+        # Clean-room Princess Connect! Re:Dive Normal dialogue frame:
+        # sleek pearl-white vertical fill (#F9F7F8 -> #F2F0F3) with bronze-gold double rim.
+        radius = max(16, min(72, round(image.height * 0.14)))
+        grad = Image.new("RGBA", (image.width, image.height), (0, 0, 0, 0))
+        gdraw = ImageDraw.Draw(grad)
+        top_rgb = (249, 247, 248)
+        bot_rgb = (242, 240, 243)
+        denom = max(1, image.height - 1)
+        for y_px in range(image.height):
+            ratio = y_px / denom
+            r = round(top_rgb[0] + (bot_rgb[0] - top_rgb[0]) * ratio)
+            g = round(top_rgb[1] + (bot_rgb[1] - top_rgb[1]) * ratio)
+            b = round(top_rgb[2] + (bot_rgb[2] - top_rgb[2]) * ratio)
+            gdraw.line([(0, y_px), (right, y_px)], fill=(r, g, b, 255))
+        mask = Image.new("L", (image.width, image.height), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((12, 12, right - 12, bottom - 12), max(4, radius - 12), fill=255)
+        image.paste(grad, (0, 0), mask)
+        for pad, outline, stroke in (
+            (0, "#8A7153", 6),
+            (5, "#DFBA85", 9),
+            (13, "#9E855D", 4),
+            (17, "#FFFFFF", 4),
+        ):
+            draw.rounded_rectangle(
+                (pad, pad, right - pad, bottom - pad),
+                max(4, radius - pad),
+                outline=outline,
+                width=stroke,
+            )
     return _cache_put(key, image.resize((w, h), Image.Resampling.LANCZOS), root)
 
 
@@ -193,12 +209,12 @@ def get_dialogue_capsule_image(
 def get_dialogue_nameplate_image(
     width: int,
     height: int,
-    fill_hex: str = "#C24270",
-    border_hex: str = "#C8A86B",
-    radius: int = 10,
+    fill_hex: str = "#E787AE",
+    border_hex: str = "#8A7153",
+    radius: int = 12,
     master: Optional[tk.Widget] = None,
 ) -> Optional[tk.PhotoImage]:
-    """Generate a rounded pill nameplate for spoken Dialogue Preview lines."""
+    """Generate a game-accurate sakura-pink gradient nameplate with bronze-gold rim."""
     w = max(40, int(width))
     h = max(18, int(height))
     r = max(4, min(int(radius), min(w, h) // 2 - 1))
@@ -214,15 +230,66 @@ def get_dialogue_nameplate_image(
         scale = 4
         sw, sh, sr = w * scale, h * scale, r * scale
         im = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(im)
+        mid_r, mid_g, mid_b, _ = _hex_to_rgba(fill_hex)
+        top_rgb = (min(255, mid_r + 11), min(255, mid_g + 40), min(255, mid_b + 26))
+        bot_rgb = (max(0, mid_r - 11), max(0, mid_g - 21), max(0, mid_b - 17))
+        grad = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        gdraw = ImageDraw.Draw(grad)
+        denom = max(1, sh - 1)
+        for y_px in range(sh):
+            ratio = y_px / denom
+            if ratio <= 0.52:
+                u = ratio / 0.52
+                cr = round(top_rgb[0] + (mid_r - top_rgb[0]) * u)
+                cg = round(top_rgb[1] + (mid_g - top_rgb[1]) * u)
+                cb = round(top_rgb[2] + (mid_b - top_rgb[2]) * u)
+            else:
+                u = (ratio - 0.52) / 0.48
+                cr = round(mid_r + (bot_rgb[0] - mid_r) * u)
+                cg = round(mid_g + (bot_rgb[1] - mid_g) * u)
+                cb = round(mid_b + (bot_rgb[2] - mid_b) * u)
+            gdraw.line([(0, y_px), (sw - 1, y_px)], fill=(cr, cg, cb, 255))
+
         pad = scale // 2
+        mask = Image.new("L", (sw, sh), 0)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            [pad + 4, pad + 4, sw - pad - 5, sh - pad - 5],
+            radius=max(2, sr - 4),
+            fill=255,
+        )
+        im.paste(grad, (0, 0), mask)
+        draw = ImageDraw.Draw(im)
+
+        # Double bronze-gold border matching Priconne nameplate chrome
         draw.rounded_rectangle(
             [pad, pad, sw - pad - 1, sh - pad - 1],
             radius=sr,
-            fill=_hex_to_rgba(fill_hex),
             outline=_hex_to_rgba(border_hex),
-            width=max(2, int(1.25 * scale)),
+            width=max(2, int(1.3 * scale)),
         )
+        inner_pad = pad + scale
+        draw.rounded_rectangle(
+            [inner_pad, inner_pad, sw - inner_pad - 1, sh - inner_pad - 1],
+            radius=max(2, sr - scale),
+            outline=_hex_to_rgba("#DFBA85"),
+            width=max(2, int(1.35 * scale)),
+        )
+        # Subtle symmetrical gold curl flourishes at left & right inner ends
+        if w >= 120:
+            curl_rgba = _hex_to_rgba("#F3D4A0", 230)
+            cy = sh // 2
+            arc_r = max(8, sh // 5)
+            for cx, start_deg, end_deg in (
+                (inner_pad + arc_r + 12, 110, 340),
+                (sw - inner_pad - arc_r - 12, 200, 430),
+            ):
+                draw.arc(
+                    [cx - arc_r, cy - arc_r, cx + arc_r, cy + arc_r],
+                    start=start_deg,
+                    end=end_deg,
+                    fill=curl_rgba,
+                    width=max(2, scale),
+                )
         out = im.resize((w, h), Image.Resampling.LANCZOS)
         return _cache_put(key, out, root)
     except Exception:
@@ -231,7 +298,7 @@ def get_dialogue_nameplate_image(
 
 def get_dialogue_triangle_image(
     size: int = 16,
-    fill_hex: str = "#FF6B9E",
+    fill_hex: str = "#EF9CB9",
     outline_hex: str = "#FFFFFF",
     master: Optional[tk.Widget] = None,
 ) -> Optional[tk.PhotoImage]:

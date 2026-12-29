@@ -1456,6 +1456,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if not self.current_doc and self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
             self._update_views()
+        else:
+            from ui.live_preview import is_legacy_mode, set_preview_mode
+            if is_legacy_mode(self):
+                set_preview_mode(self, "off", render=False)
+                self._auto_resize_dialogue_box()
+                self._update_top_header_title()
         if self.var_continuous_view.get() and self.current_doc:
             self.var_continuous_view.set(False)
             self._on_toggle_continuous_view()
@@ -1477,8 +1483,10 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         return theme_style_kernel._render_dialogue_preview_frame(self, speaker, raw_text)
 
     def _on_toggle_preview_compiled(self) -> None:
-        """Toggle a live story split or a read-only plain text preview."""
+        """Cycle story Dialogue Preview (Off -> Split Bottom-Anchored -> Legacy Full -> Off) or toggle plain-text preview."""
         if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+            from ui.live_preview import set_preview_mode
+            set_preview_mode(self, "off", render=False)
             if getattr(self, "var_preview_compiled", None):
                 self.var_preview_compiled.set(False)
             self._sync_preview_toggle_availability()
@@ -1486,6 +1494,8 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             self.lbl_status.config(text="All Script presents one clean read-only view (Preview is for Dialogue mode).")
             return
         if getattr(self, "is_box0_active", False):
+            from ui.live_preview import set_preview_mode
+            set_preview_mode(self, "off", render=False)
             if getattr(self, "var_preview_compiled", None):
                 self.var_preview_compiled.set(False)
             self._sync_preview_toggle_availability()
@@ -1494,12 +1504,22 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             return
         self._flush_quick_edit_session()
         if self.current_doc and self.current_doc.boxes:
-            from ui.live_preview import sync_split
-            sync_split(self)
+            from ui.live_preview import cycle_preview_mode
+            eff_mode, reason = cycle_preview_mode(self)
             self._auto_resize_dialogue_box()
             self._update_top_header_title()
-            self.lbl_status.config(text="Live preview on" if self.var_preview_compiled.get()
-                                   else "Live preview off")
+            if eff_mode == "split":
+                msg = "Preview: Split (Bottom-Anchored) — click Preview again for Full Legacy Preview."
+            elif eff_mode == "legacy":
+                if reason == "editor_full":
+                    msg = "Preview: Legacy Full (Auto — editor workspace full) — click Preview to turn off."
+                elif reason == "viewport_small":
+                    msg = "Preview: Legacy Full (Auto — window too small for split) — click Preview to turn off."
+                else:
+                    msg = "Preview: Legacy Full (Read-Only) — click Preview again to turn off."
+            else:
+                msg = "Dialogue Preview OFF."
+            self.lbl_status.config(text=msg)
             return
         if self.var_preview_compiled.get():
             if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
@@ -1639,6 +1659,12 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
         if not self.current_doc and self.var_preview_compiled.get():
             self.var_preview_compiled.set(False)
             self._update_views()
+        else:
+            from ui.live_preview import is_legacy_mode, set_preview_mode
+            if is_legacy_mode(self):
+                set_preview_mode(self, "off", render=False)
+                self._auto_resize_dialogue_box()
+                self._update_top_header_title()
         if self.var_continuous_view.get() and self.current_doc:
             self.var_continuous_view.set(False)
             self._on_toggle_continuous_view()

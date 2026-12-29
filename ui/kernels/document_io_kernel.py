@@ -654,7 +654,14 @@ def _update_views(self) -> None:
         if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
             self.panel_box0_metadata.pack_forget()
         self._clear_hidden_box0_widgets()
-        self._hide_dialogue_preview_and_restore_editor()
+        from ui.live_preview import hide_story_preview
+        hide_story_preview(self)
+        if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
+            if self.show_column_ruler and hasattr(self, "ruler_clean"):
+                if self._is_widget_packed(self.ruler_clean):
+                    self.ruler_clean.pack_forget()
+                self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
+            self.clean_editor_row.pack(fill="both", expand=True)
         self._clear_card_registry()  # S4: prune stale card refs on plain-text / empty state
         self.speaker_var.set("")
         legacy.sync_pa01_nav_capsule(self, 0, 0, False)
@@ -702,7 +709,14 @@ def _update_views(self) -> None:
         if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
             self.panel_box0_metadata.pack_forget()
         self._clear_hidden_box0_widgets()
-        self._hide_dialogue_preview_and_restore_editor()
+        from ui.live_preview import hide_story_preview
+        hide_story_preview(self)
+        if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
+            if self.show_column_ruler and hasattr(self, "ruler_clean"):
+                if self._is_widget_packed(self.ruler_clean):
+                    self.ruler_clean.pack_forget()
+                self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
+            self.clean_editor_row.pack(fill="both", expand=True)
         self.speaker_var.set("")
         legacy.update_voice_cue_badge(self, "", 0)
         self.txt_dialogue.config(state="normal")
@@ -758,8 +772,8 @@ def _update_views(self) -> None:
                 self._focus_continuous_box(-1, move_cursor=True)
             else:
                 self._clear_widget_owners("dialogue", "speaker", "quick_edit")
-                from ui.live_preview import sync_split
-                sync_split(self)
+                from ui.live_preview import set_preview_mode
+                set_preview_mode(self, "off", render=False)
                 if hasattr(self, "clean_editor_row") and self._is_widget_packed(self.clean_editor_row):
                     self.clean_editor_row.pack_forget()
                 if hasattr(self, "ruler_clean") and self._is_widget_packed(self.ruler_clean):
@@ -794,7 +808,12 @@ def _update_views(self) -> None:
     if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
         self.panel_box0_metadata.pack_forget()
     self._clear_hidden_box0_widgets()
-    self._hide_dialogue_preview_and_restore_editor()
+    if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
+        if self.show_column_ruler and hasattr(self, "ruler_clean"):
+            if self._is_widget_packed(self.ruler_clean):
+                self.ruler_clean.pack_forget()
+            self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
+        self.clean_editor_row.pack(fill="both", expand=True)
 
     total_boxes = len(self.current_doc.boxes)
     self.current_box_idx = max(0, min(self.current_box_idx, total_boxes - 1))
@@ -858,6 +877,8 @@ def _update_views(self) -> None:
         dual = getattr(self, "_dual_view_controller", None)
         if dual is not None:
             dual.refresh_source()
+        from ui.live_preview import sync_split
+        sync_split(self, render=True)
 
     self._update_raw_view()
     self._update_char_overflow_indicator()
