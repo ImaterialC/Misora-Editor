@@ -80,7 +80,8 @@ from .story_launcher import (
 
 
 class Library:
-    def __init__(self, paths, word_wrap, family=ADV, *, launch=False):
+    def __init__(self, paths, word_wrap, family=ADV, *, launch=False, interactive=False):
+        self.interactive = interactive
         self.launch = launch
         self.paths = paths
         self.wrap = word_wrap
@@ -172,7 +173,8 @@ class Library:
                 continue
             self.runs[f.stem] = record
             if record.get("version") != 4:
-                print(f.stem, LEGACY)
+                if not self.interactive:
+                    print(f.stem, LEGACY)
                 continue
             for sid in record["bindings"]:
                 if not re.fullmatch(self.family.pattern, sid):
@@ -228,11 +230,11 @@ class Library:
                 inspection = inspect_lipsync_bundle(self.source(sid), require_japanese=True)
                 if inspection.status != INSPECT_TRANSLATABLE:
                     self.skipped[sid] = "skip/" + inspection.status
-                    if inspection.message:
+                    if inspection.message and not self.interactive:
                         print(sid, inspection.message)
         self.old = {p.name for p in self.root.glob("*")
                     if re.fullmatch(self.family.pattern, p.name) and p.is_dir()}
-        if self.old:
+        if self.old and not self.interactive:
             print("Legacy jobs retained:", len(self.old))
 
     def snapshot(self):
