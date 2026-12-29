@@ -476,10 +476,11 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
 
     def _fake_opened_ctx(self, docs_by_sid: dict[str, StoryDocument]):
         @contextmanager
-        def _cm(path):
+        def _cm(path, family=ADV, sid=None):
             p = Path(path)
             raw = p.read_bytes()
-            sid = next(k for k in docs_by_sid if k in p.name)
+            self.assertIs(family, ADV)
+            self.assertEqual(sid, next(k for k in docs_by_sid if k in p.name))
             yield _fake_loaded(docs_by_sid[sid], raw=raw, name=f"storydata_{sid}", path_id="1")
         return _cm
 
@@ -1013,6 +1014,226 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
             self.assertEqual(set(record["batches"]), {"b01", "b02"})
             self.assertEqual(sorted(p.name for p in (work / "zips" / run).glob("*.zip")),
                              ["b01.zip", "b02.zip"])
+
+
+def _unity_bytes(*pairs):
+    return b"UnityFS\0" + json.dumps([(name, raw.hex()) for name, raw in pairs]).encode()
+
+
+def _unity_load(raw):
+    if not raw.startswith(b"UnityFS\0"):
+        raise bundle_io.BundleIOError("not UnityFS")
+    objects = []
+    for pid, (name, script) in enumerate(json.loads(raw[8:]), 1):
+        data = SimpleNamespace(m_Name=name, m_Script=bytes.fromhex(script), save=lambda: None)
+        objects.append(SimpleNamespace(type=SimpleNamespace(name="TextAsset"), path_id=pid,
+                                       read=lambda obj=data: obj, raw_data=data.m_Script))
+
+    def save(*, packer):
+        return _unity_bytes(*[(obj.read().m_Name, obj.read().m_Script) for obj in objects])
+
+    container = SimpleNamespace(signature="UnityFS", files={}, save=save)
+    return SimpleNamespace(file=container, objects=objects)
+
+
+class StoryHoldRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.helper = StoryKyoukaContractTests()
+        self.cdn, self.tl, self.work, _, self.lib = self.helper._workspace(self.root)
+        self.lib.sources.mkdir(parents=True)
+        self.manifest = self.cdn / "manifests" / "123" / ADV.manifest
+        self.manifest.parent.mkdir(parents=True)
+        self.ledger = self.lib.state / "cdn_non_translatable.json"
+        self.sid = "1000001"
+        self.story = _make_doc([(0, ["Title"])]).to_binary()
+        self.empty = _make_doc([(10, [])]).to_binary()
+        self.enterContext(mock.patch.object(bundle_io, "get_unitypy", return_value=SimpleNamespace(load=_unity_load)))
+
+    def _populate(self, entries):
+        lines = []
+        for sid, (local, official) in entries.items():
+            name = ADV.filename(sid)
+            (self.lib.sources / name).write_bytes(local)
+            lines.append(f"a/{name},{hashlib.md5(official).hexdigest()}")
+        self.manifest.write_text("\n".join(lines), encoding="utf-8")
+        self.lib.scan()
+
+    def _cli(self, *args):
+        return story_workflow.main(["verify-holds", "--cdn-root", str(self.cdn),
+                                    "--translation-root", str(self.tl), "--work-dir", str(self.work),
+                                    "--config", str(self.root / "config.json"), "--no-open", *args])
+
+    def test_exact_multi_asset_roundtrip_and_ambiguous_rejection(self):
+        source, scratch = self.root / "storydata_5209000.unity3d", self.root / "scratch.unity3d"
+        sibling = ("storydata_5206000", self.empty)
+        target = ("storydata_5209000", self.story)
+        source.write_bytes(_unity_bytes(sibling, target))
+        with story_packet.opened(source, ADV, "5209000") as loaded:
+            binding = story_packet.identity(loaded)
+            self.assertEqual((binding["asset"], binding["path_id"]), (target[0], "2"))
+        field = dict(parts=["Title"], ids={"0": "1"}, role="title", rows=[0], arg=0)
+        story_apply.rebuild(source, scratch, binding, [field], {"1": "Changed"}, str)
+        with story_packet.opened(scratch, ADV, "5209000") as loaded:
+            self.assertEqual(loaded.doc.records[0].args, ["Changed"])
+            self.assertEqual(loaded.env.objects[0].read().m_Script, self.empty)
+        for pair in (target, (target[0].upper(), self.story)):
+            source.write_bytes(_unity_bytes(target if pair == target else sibling, pair))
+            with self.assertRaises(story_files.StoryValidationError):
+                with story_packet.opened(source, ADV, "5209000"):
+                    self.fail("ambiguous selection")
+
+    def test_verify_holds_rejects_suspects_and_invalidates_on_manifest_change(self):
+        empty = _unity_bytes(("storydata_1000001", self.empty))
+        none = _unity_bytes()
+        bad = [b"", b"<html>403</html>", b"302 Location: /blocked", b"UnityFS\0broken",
+               _unity_bytes(("bad", b"\x00"))]
+        entries = {self.sid: (empty, empty), "1000002": (none, none), "1000003": (none, empty)}
+        entries.update({str(1000004 + i): (data, data) for i, data in enumerate(bad)})
+        self._populate(entries)
+        with redirect_stdout(StringIO()) as output, mock.patch.object(story_kyouka, "sync_story_bundles") as sync:
+            self.assertEqual(self._cli("--ids", ",".join(entries)), 1)
+            sync.assert_not_called()
+        self.assertIn("MD5 mismatch", output.getvalue())
+        self.assertIn("1000003", output.getvalue())
+        rows = story_worker.read(self.ledger)
+        self.assertEqual(set(rows), {"adv:1000001", "adv:1000002"})
+        self.assertEqual(rows["adv:1000002"]["reason"], "no_text_asset")
+        row = rows["adv:1000001"]
+        self.assertEqual(row["reason"], "no_translatable_lines")
+        self.assertEqual(row["sha256"], _sha256(empty))
+        self.assertEqual(row["size"], len(empty))
+        self.assertTrue(row["verified_at"])
+        self.lib.scan()
+        self.assertEqual(self.lib.eligible([self.sid, "1000002"]), [])
+        self.assertNotIn(self.sid, story_workflow._interactive._targets(self.lib)["backlog"])
+        with redirect_stdout(StringIO()) as menu:
+            story_workflow._show_runs([self.lib])
+        self.assertIn("Proven non-translatable: 2 skipped", menu.getvalue())
+        self._populate({self.sid: (empty, b"new version")})
+        self.assertEqual(self.lib.eligible([self.sid]), [self.sid])
+
+    def _download(self, payload, *, passed=True, reported_md5=None):
+        catalogue, files = self.helper._catalogue("123")
+        entry = catalogue["entries"][0]
+        entry.update(content_md5=reported_md5 or hashlib.md5(payload).hexdigest(), size_bytes=len(payload))
+        files[entry["name"]] = payload, files[entry["name"]][1]
+        self.enterContext(mock.patch.object(self.helper, "_catalogue", return_value=(catalogue, files)))
+        runner = self.helper._runner({"version": "123"}, [])
+
+        def invoke(*args, **kwargs):
+            proc = runner(*args, **kwargs)
+            data = json.loads(proc.stdout)
+            data["results"][0]["integrity_checks"]["passed"] = passed
+            proc.stdout = json.dumps(data).encode()
+            return proc
+        return self.enterContext(mock.patch.object(story_kyouka.subprocess, "run", side_effect=invoke))
+
+    def test_redownload_replaces_only_held_file_and_retries_current_dispatch(self):
+        payload = _unity_bytes(("storydata_1000002", self.empty), ("storydata_1000001", self.story))
+        self._populate({self.sid: (b"403", payload)})
+        other = self.lib.sources / "research.unity3d"
+        other.write_bytes(b"keep")
+        self.lib.interactive = True
+        run = self.lib.create([self.sid], no_db=True)
+        call = self._download(payload)
+        with mock.patch("builtins.input", return_value="1"), redirect_stdout(StringIO()) as output:
+            self.assertEqual(self.lib.send(run, "agent", no_db=True), 0)
+        self.assertIn("container or story parse failure: 1", output.getvalue())
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(self.lib.source(self.sid).read_bytes(), payload)
+        self.assertEqual(other.read_bytes(), b"keep")
+        self.assertEqual(self.lib.current(run)["bindings"][self.sid]["asset"], "storydata_1000001")
+        self.assertFalse(self.ledger.exists())
+
+    def test_interactive_local_verification_preserves_packets_and_releases_repaired_hold(self):
+        empty = _unity_bytes(("storydata_1000001", self.empty))
+        none = _unity_bytes()
+        valid = _unity_bytes(("storydata_1000003", self.story))
+        repaired = _unity_bytes(("storydata_1000004", self.story))
+        self._populate({self.sid: (empty, empty), "1000002": (none, none),
+                        "1000003": (valid, valid), "1000004": (b"403", repaired)})
+        self.lib.interactive = True
+        run = self.lib.create(list(self.lib.manifest), no_db=True)
+        with (mock.patch("builtins.input", return_value="2"), redirect_stdout(StringIO()) as output,
+              mock.patch.object(story_kyouka, "sync_story_bundles") as sync):
+            self.lib.send(run, "agent", no_db=True)
+            sync.assert_not_called()
+        self.assertIn("no translatable lines: 1", output.getvalue())
+        self.assertIn("no TextAsset: 1", output.getvalue())
+        self.assertIn("MD5 mismatch", output.getvalue())
+        self.assertEqual(self.lib.proven, {self.sid, "1000002"})
+        self.lib.scan()
+        self.assertEqual(self.lib.busy["1000004"], "held")
+        packet = self.lib.jobs / run / "1000003.packet"
+        before = packet.read_bytes()
+        self.lib.source("1000004").write_bytes(repaired)
+        self.assertEqual(self._cli("--run", run), 0)
+        self.lib.scan()
+        self.lib.prepare(run)
+        self.assertEqual(packet.read_bytes(), before)
+        self.assertEqual(set(self.lib.current(run)["bindings"]), {"1000003"})
+        self.assertEqual(self.lib.eligible(["1000004"]), ["1000004"])
+
+    def test_redownload_requires_positive_integrity_matching_report_and_bytes(self):
+        payload = _unity_bytes(("storydata_1000001", self.empty))
+        self._populate({self.sid: (b"404", payload)})
+        run = self.lib.create([self.sid], no_db=True)
+        self.assertEqual(self.lib.send(run, "agent", no_db=True), 2)
+        self.lib.scan()
+        for passed, md5, raw in [(False, None, payload), (None, None, payload),
+                                 (True, "b" * 32, payload), (True, hashlib.md5(payload).hexdigest(), b"403")]:
+            with self.subTest(passed=passed, md5=md5):
+                self._download(raw, passed=passed, reported_md5=md5)
+                self.assertEqual(self.lib.verify_holds(run=run, redownload=True), 1)
+                self.assertFalse(self.ledger.exists())
+                self.assertEqual(self.lib.source(self.sid).read_bytes(), b"404")
+                self.assertEqual(self.lib.busy[self.sid], "held")
+        self._download(payload)
+        self.assertEqual(self._cli("--run", run, "--redownload", "--kyouka-root", str(self.root / "kyouka")), 0)
+        self.lib.scan()
+        self.assertEqual(self.lib.source(self.sid).read_bytes(), payload)
+        self.assertEqual(self.lib.proven, {self.sid})
+        self.assertFalse(self.lib.current(run)["active"])
+        self.assertNotIn(self.sid, self.lib.busy)
+
+    def test_unsafe_target_and_unheld_id_never_replaced(self):
+        self._populate({self.sid: (b"bad", _unity_bytes())})
+        with self.assertRaises(ValueError):
+            self.lib.verify_holds(ids=[self.sid], redownload=True)
+        run = self.lib.create([self.sid], no_db=True)
+        self.lib.send(run, "agent", no_db=True)
+        self.lib.scan()
+        outside = self.cdn / ADV.filename(self.sid)
+        outside.write_bytes(b"research")
+        self.lib.bundle_paths[self.sid] = outside.name
+        with mock.patch.object(story_kyouka, "sync_story_bundles") as sync:
+            self.assertEqual(self.lib.verify_holds(run=run, redownload=True), 1)
+            sync.assert_not_called()
+        self.assertEqual(outside.read_bytes(), b"research")
+        self.assertFalse(self.ledger.exists())
+
+    def test_redownload_does_not_clobber_a_file_changed_during_download(self):
+        data = _unity_bytes()
+        self._populate({self.sid: (b"bad", data)})
+        run = self.lib.create([self.sid], no_db=True)
+        self.lib.send(run, "agent", no_db=True)
+        self.lib.scan()
+        target = self.lib.source(self.sid)
+        download = story_kyouka.download_replacements
+        self._download(data)
+
+        def changed(*args):
+            files = download(*args)
+            target.write_bytes(b"concurrent update")
+            return files
+
+        with mock.patch.object(story_kyouka, "download_replacements", side_effect=changed):
+            self.assertEqual(self.lib.verify_holds(run=run, redownload=True), 1)
+        self.assertEqual(target.read_bytes(), b"concurrent update")
+        self.assertFalse(self.ledger.exists())
 
 
 class StoryKyoukaContractTests(unittest.TestCase):

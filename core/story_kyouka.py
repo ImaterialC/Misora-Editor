@@ -359,13 +359,41 @@ def sync_story_bundles(kyouka_root, output_dir, *, truth_version, manifest_name,
             ))
         if remaining or data.get("complete") is not True:
             complete = False
-        if remaining or data["status"] != "ok" or data.get("complete") is not True:
+        if remaining or data["status"] != "ok" or data.get("complete") is not True or _error(data):
             errors.append(_error(data) or f"Incomplete Kyouka sync ({len(remaining)} missing results)")
     status = "ok"
     if errors:
         status = "partial" if any(r.bundle_path for r in results) else "error"
     return KyoukaSyncReport(app, truth, status, complete, str(output), tuple(results),
                             tuple(warnings), " | ".join(errors) or None)
+
+
+def download_replacements(paths, output, family, version, expected):
+    """Fetch literal targets into an empty directory so skip mode cannot reuse the suspect copy."""
+    if not paths.kyouka_root:
+        raise ValueError("Configure Kyouka in Settings before re-downloading")
+    names = {family.filename(sid): sid for sid in expected}
+    report = sync_story_bundles(
+        paths.kyouka_root, output, truth_version=version, manifest_name=family.manifest,
+        bundle_names=names, python_exe=paths.kyouka_python, timeout=paths.kyouka_timeout_seconds,
+    )
+    if (report.truth_version != str(version) or Path(report.output_dir) != output
+            or report.status != "ok" or report.complete is not True or report.error_message):
+        raise ValueError(report.error_message or "Incomplete Kyouka re-download")
+    verified = {}
+    for row in report.results:
+        sid = names.pop(row.name, None)
+        if (not sid or row.manifest != family.manifest or row.raw_path != "a/" + row.name
+                or row.download_status != "downloaded" or row.conversion_status != "disabled"
+                or row.error_message or row.integrity_passed is not True
+                or row.content_md5 != expected[sid] or not row.bundle_path):
+            continue
+        path = output / _validate_bundle_relpath(output, row.bundle_path)
+        if (path.parent == output / "a" / family.group / "assetbundle"
+                and path.name in family.source_names(sid) and path.is_file()
+                and (row.size_bytes is None or path.stat().st_size == row.size_bytes)):
+            verified[sid] = path
+    return verified
 
 
 def update_master_db(kyouka_root, *, python_exe=None, timeout=DEFAULT_KYOUKA_TIMEOUT,

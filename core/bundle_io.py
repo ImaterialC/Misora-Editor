@@ -9,8 +9,10 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import sys
 import threading
 import time
+import warnings
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +38,11 @@ def get_unitypy() -> Any:
                 try:
                     import UnityPy  # type: ignore
                     UnityPy.config.FALLBACK_UNITY_VERSION = DEFAULT_FALLBACK_UNITY_VERSION
+                    main = getattr(sys.modules.get("__main__"), "__spec__", None)
+                    if getattr(main, "name", None) == "core.story_workflow":
+                        category = getattr(UnityPy.config, "UnityVersionFallbackWarning", None)
+                        if category is not None:
+                            warnings.filterwarnings("ignore", category=category)
                     _unitypy = UnityPy
                 except ImportError as e:
                     raise BundleIOError(

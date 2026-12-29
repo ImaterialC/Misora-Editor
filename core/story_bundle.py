@@ -1,8 +1,10 @@
 """Strict ADV TextAsset selection and round-trip validation."""
 from __future__ import annotations
 
+from contextlib import nullcontext, redirect_stdout
 from dataclasses import dataclass
 import hashlib
+import io
 import os
 from pathlib import Path
 import stat
@@ -14,6 +16,10 @@ from .story_files import (
     StoryError, StoryIOError, StoryValidationError,
     assert_no_reparse_in_path, normalize_cli_absolute_path,
 )
+
+
+class NoTextAssetError(StoryValidationError):
+    """An enumerated ADV inventory contains no TextAssets."""
 
 
 @dataclass(frozen=True)
@@ -33,6 +39,8 @@ class LoadedBundleStory:
 def _read_bundle_bytes_with_fingerprint(path: Path) -> Tuple[bytes, bundle_io.FileFingerprint]:
     """Single-FD zero-TOCTOU read of a non-reparse regular bundle file."""
     target = assert_no_reparse_in_path(path, must_exist=True)
+    if not stat.S_ISREG(target.lstat().st_mode):
+        raise StoryValidationError(f"Bundle path '{target}' is not a regular file.")
     open_flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     if nofollow:
@@ -80,6 +88,7 @@ def _format_text_asset_inventory(items: List[Tuple[Optional[str], str, bool, Any
 def open_bundle_story(
     path: Union[str, Path],
     *,
+    sid: Optional[str] = None,
     asset_name: Optional[str] = None,
     verify_roundtrip: bool = True,
 ) -> LoadedBundleStory:
@@ -88,31 +97,53 @@ def open_bundle_story(
     Caller MUST call `core.bundle_io.dispose_unity_env(loaded.env)` in a `finally:` block.
 
     Guarantees:
-    - Zero edits to `core/bundle_io.py`; routes UnityPy loading through `bundle_io.get_unitypy()`.
+    - Routes UnityPy loading through `bundle_io.get_unitypy()`.
     - Counts ALL `TextAsset` objects in `env.objects`, including unreadable ones.
     - Requires unique non-bool integral `path_id` across all `TextAsset` objects; serializes as
       canonical signed decimal string.
-    - When `asset_name is None`: accepts ONLY a single readable parseable `TextAsset`.
+    - Without an explicit binding, use the SID only to disambiguate multiple assets.
     - When `asset_name` is given: requires an exact unique readable `m_Name == asset_name` match
       (rejecting duplicate `m_Name`s and unreadable `TextAsset`s).
     - Verifies `extract_raw_story_bytes(selected) == doc.to_binary()` when `verify_roundtrip=True`.
     """
     bundle_path = normalize_cli_absolute_path(path, allow_relative=True, must_exist=True, field_name="bundle_path")
     raw_bundle_bytes, fp = _read_bundle_bytes_with_fingerprint(bundle_path)
+    return load_story_bytes(bundle_path, raw_bundle_bytes, fp, sid=sid, asset_name=asset_name,
+                            verify_roundtrip=verify_roundtrip)
 
+
+def load_story_bytes(bundle_path, raw_bundle_bytes, fp, *, sid=None, asset_name=None,
+                     verify_roundtrip=True, require_unityfs=False) -> LoadedBundleStory:
+    """Parse the same immutable bytes used for hashing, including on an empty inventory."""
     try:
-        env = bundle_io.get_unitypy().load(raw_bundle_bytes)
+        unity = bundle_io.get_unitypy()
+        # UnityPy prints the same parse error it raises. Keep the exception on the
+        # episode hold without echoing it once per bundle during batch extraction.
+        with redirect_stdout(io.StringIO()) if sid is not None else nullcontext():
+            env = unity.load(raw_bundle_bytes)
     except bundle_io.BundleIOError as exc:
         raise StoryIOError(str(exc)) from exc
     except Exception as exc:
         raise StoryIOError(f"Failed to open Unity3D bundle '{bundle_path.name}': {exc}") from exc
 
     try:
+        if require_unityfs:
+            container = getattr(env, "file", None)
+            if getattr(container, "signature", None) != "UnityFS":
+                raise StoryValidationError("UnityPy did not open a UnityFS container")
+            # UnityPy may expose an unrecognized serialized CAB as an opaque reader.
+            for name, member in container.files.items():
+                if getattr(member, "is_dependency", False):
+                    raise StoryValidationError("Incomplete UnityFS object inventory")
+                if not hasattr(member, "objects") and not name.endswith((".resS", ".resource")):
+                    raise StoryValidationError("Unreadable UnityFS member")
         text_assets: List[Tuple[Optional[str], str, bool, Any]] = []
         seen_path_ids: set[int] = set()
 
         for obj in env.objects:
             obj_type = getattr(obj, "type", None)
+            if require_unityfs and not getattr(obj_type, "name", None):
+                raise StoryValidationError("Unreadable UnityFS object type")
             if getattr(obj_type, "name", None) != "TextAsset":
                 continue
 
@@ -137,7 +168,7 @@ def open_bundle_story(
                 text_assets.append((None, pid_str, False, obj))
 
         if not text_assets:
-            raise StoryValidationError(f"No TextAsset found inside bundle '{bundle_path.name}'.")
+            raise NoTextAssetError(f"No TextAsset found inside bundle '{bundle_path.name}'.")
 
         unreadable = [item for item in text_assets if not item[2]]
         if unreadable:
@@ -147,6 +178,8 @@ def open_bundle_story(
                 f"inventory: [{inv}]."
             )
 
+        if asset_name is None and len(text_assets) > 1 and sid is not None:
+            asset_name = f"storydata_{sid}"
         if asset_name is None:
             if len(text_assets) != 1:
                 inv = _format_text_asset_inventory(text_assets)
@@ -203,6 +236,9 @@ def open_bundle_story(
             raw_script_sha256=hashlib.sha256(raw_script_bytes).hexdigest(),
             fingerprint=fp,
         )
-    except Exception:
+    except (StoryError, ValueError):
         bundle_io.dispose_unity_env(env)
         raise
+    except Exception as exc:
+        bundle_io.dispose_unity_env(env)
+        raise StoryIOError(f"Failed to inspect bundle '{bundle_path.name}': {exc}") from exc

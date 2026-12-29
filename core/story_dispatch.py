@@ -486,6 +486,9 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
          web_publish=False, no_web_publish=False):
     _dispatch_options(via, batch_size, batch_tokens, web_publish, no_web_publish)
     glossary = lib.prepare(run, dispatch=True, no_db=no_db)
+    if not lib.current(run)["bindings"]:
+        print("No remaining episodes to send.")
+        return 0
     record = lib.current(run)
     packets, seeds, ready, token_map = {}, {}, {}, {}
     for sid, binding in record["bindings"].items():

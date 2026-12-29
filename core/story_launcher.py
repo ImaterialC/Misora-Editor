@@ -345,8 +345,9 @@ def _start(lib, no_db, run=None, *, libraries=None):
                 results.append(f"{name}  No eligible episodes")
                 continue
             code = item.send(run_id, no_db=no_db, **options)
-            sent = not code and item.current(run_id)["phase"] == "sent"
-            results.append(f"{name}  {run_id}  " + ("Dispatched" if sent else "Needs review"))
+            state = item.current(run_id)["phase"]
+            label = "Needs review" if code else "Completed" if state == "completed" else "Dispatched"
+            results.append(f"{name}  {run_id}  {label}")
         except _ERRORS as exc:
             results.append(f"{name}  {run_id or 'Creation'} failed: {exc}")
     print("\nRun summary", *results, sep="\n  ")
@@ -435,6 +436,22 @@ _MAIN = {
 }
 
 
+def hold_options(categories, *, interactive):
+    if not categories:
+        return "0"
+    print("Extraction holds:", len(categories))
+    for reason, count in Counter(categories.values()).items():
+        print(f"  {reason}: {count}")
+    if not interactive or set(categories.values()) == {"packet validation"}:
+        return "0"
+    _option(1, "Delete suspect CDN copies, re-download via Kyouka & re-verify",
+            "Replace only the affected CDN files after a verified download succeeds.")
+    _option(2, "Verify existing CDN files against official manifest MD5",
+            "Keep local files unchanged. No download.")
+    _option(0, "Keep as Held and continue", "")
+    return input("Choice [0]: ").strip() or "0"
+
+
 def _show_runs(libraries):
     counts = _counts([_targets(lib) for lib in libraries])
     print("\nMISORA STORY - Main Menu")
@@ -446,6 +463,7 @@ def _show_runs(libraries):
     print(f"  New          {counts['new']:,}")
     print(f"  Changed      {counts['changed']:,}")
     print(f"  Backlog      {counts['backlog']:,}")
+    print(f"  Proven non-translatable: {sum(len(lib.proven) for lib in libraries):,} skipped")
     print(f"  Active runs  {sum(len(_active(lib)) for lib in libraries):,}")
     print(f"  Isolated     {sum(len(lib.isolations) for lib in libraries):,}")
     print(f"  ADV wrap     {'ON' if libraries[0].wrap else 'OFF'}")
@@ -484,10 +502,14 @@ def _resume(no_db, active, *, collect=False):
         ("Resend unfinished from scratch", "Choose a dispatch mode for unfinished episodes only."): "resend",
         ("Cancel run", "Close this run after confirmation. Leave installed files in place."): "cancel",
     }
+    if any(b and "hold" in b for b in record["bindings"].values()):
+        actions[("Verify extraction holds", "Check local files or re-download suspect CDN copies.")] = "verify"
     if record.get("via") == "hybrid" and record.get("batches") and not record.get("exchange"):
         actions[("Publish batches to Web", "Share the existing Hybrid batches through Git.")] = "publish"
     action = _workflow_module().choose(f"Run {run}", actions)
-    if action == "publish":
+    if action == "verify":
+        lib.verify_holds(run=run, prompt=True)
+    elif action == "publish":
         lib.publish_web(run)
     elif action == "collect":
         _collect_now(lib, run)

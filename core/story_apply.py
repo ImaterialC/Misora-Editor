@@ -96,7 +96,7 @@ def patch_rows(loaded, family, addresses, restored):
 def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None):
     shutil.copyfile(source, scratch)
     family = family_for(sid) if sid is not None else ADV
-    with opened(scratch, family, sid) as loaded:
+    with opened(scratch, family, sid, asset_name=binding["asset"]) as loaded:
         if any(binding[k] != v for k, v in identity(loaded).items()):
             raise ValueError("source or asset changed")
         doc = loaded.doc
@@ -110,7 +110,7 @@ def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None):
         binary = doc.to_binary()
         save_bundle_story(loaded.env, loaded.text_asset_obj, doc, scratch, backup_dir=None,
                           expected_source_sha256=binding["sha"])
-    with opened(scratch) as check:
+    with opened(scratch, family, sid, asset_name=binding["asset"]) as check:
         if (check.asset_path_id != binding["path_id"] or check.asset_name != binding["asset"]
                 or check.raw_script_bytes != binary or check.doc.to_binary() != binary
                 or [(b.kind, len(b.segs)) for b in check.doc.boxes] != layout):

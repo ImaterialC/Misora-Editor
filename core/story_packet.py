@@ -30,7 +30,7 @@ META = {0: "title", 32: "subtitle", 1: "summary"}
 
 
 @contextmanager
-def opened(path, family=ADV, sid=None):
+def opened(path, family=ADV, sid=None, *, asset_name=None):
     if family is MOVIE:
         loaded = open_bundle_subtitle(path)
     elif family is LIPSYNC:
@@ -38,7 +38,7 @@ def opened(path, family=ADV, sid=None):
         loaded = SimpleNamespace(doc=doc, env=env, mb_obj=obj, asset_name=name,
                                  asset_path_id=doc.meta.path_id, fingerprint=fp)
     else:
-        loaded = open_bundle_story(path)
+        loaded = open_bundle_story(path, sid=sid, asset_name=asset_name)
     try:
         if family is not ADV:
             meta = loaded.doc.meta
@@ -251,8 +251,10 @@ def build(loaded, glossary, resolution, evidence=None):
         if ids:
             addresses.append({"rows": rows, "arg": arg, "box": box, "segment": segment,
                                   "role": role, "who": who, "parts": parts, "ids": ids, "decisions": decisions})
-    if proofs or not addresses:
-        raise ValueError("unused attribution or no translatable lines")
+    if proofs:
+        raise ValueError("unused attribution")
+    if not addresses:
+        raise ValueError("no translatable lines")
     state = assignment.dump_state()
     packet = narrative_packet(assignment, addresses, state)
     binding.update(state=state_digest(state), packet=digest(encode(packet)),

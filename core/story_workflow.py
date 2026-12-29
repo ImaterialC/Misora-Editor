@@ -24,7 +24,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from . import story_apply, story_kyouka
+from . import story_apply, story_holds, story_kyouka
 from . import story_dashboard as dashboard
 from . import story_worker as worker
 from .bundle_io import BundleIOError
@@ -101,6 +101,7 @@ class Library:
         self.jobs = checked(self.root / "jobs")
         self.inventory = _snapshot_path(self.state, family)
         self.skipped = {}
+        self.proven = set()
         self.bundle_paths = {}
         self.isolations = {}
 
@@ -139,6 +140,7 @@ class Library:
         self.bundle_paths = {sid: rel for sid, rel in paths.items()
                              if sid in self.manifest and self.manifest[sid] == hashes[sid]}
         self.skipped.clear()
+        self.proven = story_holds.proven_ids(self)
         self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
         snapshot = self.inventory
         if snapshot.exists():
@@ -196,6 +198,8 @@ class Library:
                     # Release just this run's reservation. An active retry still owns its SID.
                     continue
                 if binding and "hold" in binding:
+                    if sid in self.proven or record["manifest"][sid] != self.manifest.get(sid):
+                        continue
                     status = "held"
                 elif result and result.exists():
                     try:
@@ -219,8 +223,14 @@ class Library:
                 self.busy.setdefault(sid, status)
         self.new.intersection_update(self.manifest)
         self.changed.intersection_update(self.manifest)
-        self.new -= self.installed.keys() | self.busy.keys()
-        self.available = {sid for sid in self.manifest if self.source(sid).is_file()}
+        self.new -= self.installed.keys() | self.busy.keys() | self.proven
+        self.available = set()
+        for sid in self.manifest.keys() - self.proven:
+            try:
+                if self.source(sid).is_file():
+                    self.available.add(sid)
+            except (StoryError, OSError):
+                self.skipped[sid] = "unsafe CDN path"
         self.inspect(inspect_ids)
 
     def inspect(self, inspect_ids):
@@ -249,6 +259,8 @@ class Library:
             return "Installed/" + entry.origin + (" conflict" if entry.duplicates else "")
         if sid in self.empty:
             return "zero-byte conflict"
+        if sid in self.proven:
+            return "proven non-translatable"
         if sid in self.busy:
             return self.busy[sid]
         if sid not in self.manifest:
@@ -321,7 +333,7 @@ class Library:
             status = self.status(sid)
             if status == "new" or (ids and status in ("backlog", "changed")) or (retry and status == "Isolated"):
                 chosen.append(sid)
-            else:
+            elif sid not in self.proven:
                 print(sid, "busy/" + status if sid in self.busy else status)
         return chosen
 
@@ -377,18 +389,19 @@ class Library:
         with tempfile.TemporaryDirectory(dir=ensure_safe_directory(self.jobs)) as temp:
             stage = Path(temp) / run
             stage.mkdir()
-            for sid in record["bindings"]:
+
+            def stage_episode(sid):
                 if self.manifest.get(sid) != record["manifest"][sid]:
                     raise ValueError(f"{sid}: manifest changed before dispatch")
+                category = "container or story parse failure"
                 try:
                     source = self.source(sid)
-                    handle = opened(source) if self.family is ADV else opened(source, self.family, sid)
-                    with handle as loaded:
+                    with opened(source, self.family, sid) as loaded:
+                        category = "packet validation"
                         binding, fields, state, packet = build(loaded, glossary, resolution, evidence.get(sid))
-                except (ValueError, StoryError, OSError, BundleIOError) as exc:
-                    print(sid, "extraction hold", exc)
-                    bindings[sid] = {"hold": str(exc)}
-                    continue
+                except (ValueError, IndexError, StoryError, OSError, BundleIOError) as exc:
+                    bindings[sid] = {"hold": str(exc), "category": story_holds.category(str(exc), category)}
+                    return
                 binding["file"] = sid
                 binding["lines"] = len(packet["lines"])
                 binding["voices"] = len(packet.get("speakers", {}))
@@ -397,6 +410,23 @@ class Library:
                 worker.save(stage / f"{sid}.json", {"fields": fields})
                 write_bytes_atomic(stage / f"{sid}.state", state.encode(), overwrite=False)
                 worker.save(stage / f"{sid}.packet", packet)
+
+            for sid in record["bindings"]:
+                if sid not in self.proven:
+                    stage_episode(sid)
+            holds = {sid: b["category"] for sid, b in bindings.items() if "hold" in b}
+            choice = _interactive.hold_options(holds, interactive=self.interactive)
+            if choice in ("1", "2"):
+                ids = [sid for sid, kind in holds.items() if kind != "packet validation"]
+                results = story_holds.verify(self, ids, redownload=choice == "1")
+                for sid, reason in results.items():
+                    if reason in story_holds.EMPTY:
+                        del bindings[sid]
+                    elif reason == story_holds.RECOVERED:
+                        stage_episode(sid)
+                remaining = sum("hold" in item for item in bindings.values())
+                if remaining:
+                    print("Still held:", remaining)
             arcs = {}
             if self.family is ADV:
                 for sid, item in bindings.items():
@@ -413,7 +443,9 @@ class Library:
                 worker.save(path, packet)
                 item["packet"] = worker.digest(worker.encode(packet))
             stage.rename(job)
-        self.persist(record | {"phase": "sent", "glossary": glossary.digest,
+        self.persist(record | {"phase": "sent" if bindings else "completed", "active": bool(bindings),
+                               "manifest": {sid: record["manifest"][sid] for sid in bindings},
+                               "glossary": glossary.digest,
                                "mode": "no-db" if no_db else "db", "bindings": bindings})
 
     def replay(self, run, sid, glossary):
@@ -579,7 +611,6 @@ class Library:
                 counts["failed"] += 1
                 continue
             if "hold" in binding:
-                print(sid, "extraction hold", binding["hold"])
                 counts["held"] += 1
                 continue
             path = self._reply(run, sid)
@@ -718,8 +749,54 @@ class Library:
     def _retry_seed(self, run, sid, glossary):
         return _dispatch._retry_seed(self, run, sid, glossary)
 
+    def verify_holds(self, *, run=None, ids=None, redownload=False, prompt=False):
+        records = [self.current(run)] if run else list(self.runs.values())
+        holds = {}
+        for record in records:
+            if record.get("version") != 4 or not record["active"]:
+                continue
+            for sid, binding in record["bindings"].items():
+                if (binding and "hold" in binding and self.busy.get(sid) == "held"
+                        and self.manifest.get(sid) == record["manifest"][sid]):
+                    holds[sid] = binding.get("category") or story_holds.category(binding["hold"])
+        if prompt:
+            choice = _interactive.hold_options(holds, interactive=self.interactive)
+            if choice not in ("1", "2"):
+                return 0
+            redownload = choice == "1"
+        candidates = {sid for sid, kind in holds.items() if kind != "packet validation"}
+        selected = set(ids) if ids is not None else candidates
+        if (redownload or run) and not selected <= candidates:
+            raise ValueError("Select only current extraction holds for this operation")
+        if not selected:
+            print("No current extraction holds.")
+            return 0
+        results = story_holds.verify(self, selected, redownload=redownload)
+        resolved = {sid for sid, reason in results.items()
+                    if reason in story_holds.EMPTY or reason == story_holds.RECOVERED}
+        # Sent packets are immutable. Release only resolved holds for the next queue.
+        for record in records:
+            if record.get("version") != 4 or not record["active"]:
+                continue
+            remove = {sid for sid in resolved & record["bindings"].keys()
+                      if "hold" in (record["bindings"][sid] or {})
+                      and self.manifest.get(sid) == record["manifest"][sid]}
+            if remove:
+                updated = dict(record)
+                for key in ("bindings", "manifest"):
+                    updated[key] = {k: v for k, v in record[key].items() if k not in remove}
+                if not updated["bindings"]:
+                    updated.update(active=False, phase="completed")
+                self.persist(updated)
+        if resolved - self.proven:
+            print("Queue recovered episodes with All untranslated or new --ids.")
+        self.scan(inspect_ids=())
+        return int(resolved != selected)
+
     def send(self, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
              web_publish=False, no_web_publish=False):
+        if self.current(run)["phase"] == "sent":
+            self.verify_holds(run=run, prompt=True)
         return _dispatch.send(self, run, via, no_db=no_db, batch_size=batch_size,
                               batch_tokens=batch_tokens, web_publish=web_publish,
                               no_web_publish=no_web_publish)
@@ -785,9 +862,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Misora Story CLI v4")
     parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
                                                        "collect", "cancel", "clear", "config", "sync",
-                                                       "retry-isolated", "publish-web",
+                                                       "retry-isolated", "publish-web", "verify-holds",
                                                        "check-integrity", "inspect-translations"])
     parser.add_argument("--sync-cdn", action="store_true", help="fetch missing pristine originals only")
+    parser.add_argument("--redownload", action="store_true", help="replace suspect held CDN files via Kyouka")
     parser.add_argument("--fix-names", action="store_true", help="rename verified bare installed bundles")
     parser.add_argument("--deep", action="store_true", help="bypass both inspection caches")
     parser.add_argument("--clear-cache", action="store_true", help="reset the inspection ledger before scanning")
@@ -817,6 +895,10 @@ def main(argv=None):
     for name in _WORKFLOW_PATH_KEYS:
         parser.add_argument("--" + name.replace("_", "-"))
     args = parser.parse_args(argv)
+    if args.redownload and args.action != "verify-holds":
+        raise ValueError("--redownload requires verify-holds")
+    if args.action == "verify-holds" and args.arc is not None:
+        raise ValueError("Use --ids to select extraction holds")
     if args.via is not None and args.action not in ("new", "resume", "retry-isolated"):
         raise ValueError("--via requires new, resume or retry-isolated")
     if args.zip is not None and args.action not in ("collect", "apply"):
@@ -917,13 +999,18 @@ def main(argv=None):
             if lib.sync_cdn(ids=selector):
                 return 1
         lib.scan(inspect_ids=())
+        if args.action == "verify-holds":
+            if run and run not in lib.runs:
+                raise ValueError("select an existing --run")
+            ids = [sid.strip() for sid in args.ids.split(",")] if args.ids is not None else None
+            return lib.verify_holds(run=run, ids=ids, redownload=args.redownload)
         if args.action == "retry-isolated":
             return lib.retry_isolated(args.ids, via=args.via or "agent", no_db=no_db, **dispatch)
         if args.action == "new":
             ids = select_targets(selector, lib.manifest, family, lib.new) if selector is not None else None
             if args.auto_download and ready:
                 missing = (set(ids if ids is not None else lib.new) - lib.available
-                           - lib.installed.keys() - lib.empty.keys() - lib.busy.keys())
+                           - lib.installed.keys() - lib.empty.keys() - lib.busy.keys() - lib.proven)
                 if missing:
                     if lib.sync_cdn(ids=sorted(missing)):
                         return 1
