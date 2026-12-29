@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+misora.core.lipsync_others - Elements.LipSyncOthersData document model and bundle I/O.
+
+Zero Tk, zero ``misora`` imports, lazy UnityPy. Shared by the Misora desktop editor (future
+LIPSYNC-02) and headless CLI automation (future Glossary v4 track).
+
+Scope:
+- Translatable categories: ``love``, ``shiori`` (mandatory) and ``gacha`` (mixed; JP rows only).
+- All other ``lipsync_<category>_<id>`` categories are lip-sync dummy data and are rejected
+  (``DummyLipSyncBundleError``) or classified as ``dummy_category`` by ``inspect_lipsync_bundle``.
+- Placeholder rows (``lines`` / ``Lines`` / ``lipsync`` / blank) and disabled rows are never
+  exposed as editable boxes; they are preserved verbatim at their original indices.
+
+Round-trip contract: the verbatim original TypeTree is retained and only
+``recordList[i]["lines"]`` of edited translatable rows is patched on save. Untouched rows keep
+their original string bit-for-bit (literal ``\\n``, raw LF, raw CRLF, or mixed). Edited rows
+serialize line breaks in the row's homogeneous native style (CRLF / LF), otherwise literal
+``\\n`` (the dominant game convention). The ADV ``DEF-01`` single-space sentinel never applies.
+"""
+from __future__ import annotations
+
+import copy
+import itertools
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+
+from .bundle_io import BundleIOError, FileFingerprint, dispose_unity_env
+from .monobehaviour_io import (
+    MonoBehaviourNotFoundError,
+    find_unique_monobehaviour,
+    load_unity_env_with_fingerprint,
+    save_monobehaviour_typetree,
+)
+from .story_ast import BoxSnapshot
+
+# -----------------------------------------------------------------------------
+# Constants
+# -----------------------------------------------------------------------------
+LIPSYNC_NAMESPACE = "Elements"
+LIPSYNC_CLASS_NAME = "LipSyncOthersData"
+LIPSYNC_SCRIPT = (LIPSYNC_NAMESPACE, LIPSYNC_CLASS_NAME)
+
+LIPSYNC_MANDATORY_CATEGORIES = frozenset({"love", "shiori"})
+LIPSYNC_MIXED_CATEGORIES = frozenset({"gacha"})
+TRANSLATABLE_LIPSYNC_CATEGORIES = LIPSYNC_MANDATORY_CATEGORIES | LIPSYNC_MIXED_CATEGORIES
+LIPSYNC_PLACEHOLDER_LITERALS = frozenset({"lines", "lipsync"})
+
+LIPSYNC_MNAME_RE = re.compile(r"^lipsync_([a-z0-9]+)_([0-9]+)$")
+LIPSYNC_FILENAME_RE = re.compile(r"^lipsyncothers_lipsync_([a-z0-9]+)_([0-9]+)\.unity3d$", re.IGNORECASE)
+JAPANESE_CHAR_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f]")
+
+_LITERAL_BS_N = chr(92) + "n"
+
+SKIP_NONE = ""
+SKIP_PLACEHOLDER = "placeholder"
+SKIP_DISABLED = "disabled"
+SKIP_NON_JAPANESE = "non_japanese"
+SKIP_DUMMY_CATEGORY = "dummy_category"
+
+INSPECT_TRANSLATABLE = "translatable"
+INSPECT_DUMMY_CATEGORY = "dummy_category"
+INSPECT_ZERO_ROWS = "zero_translatable_rows"
+INSPECT_NOT_LIPSYNC = "not_lipsync"
+INSPECT_ERROR = "error"
+
+_next_lipsync_uid = itertools.count(1)
+
+
+# -----------------------------------------------------------------------------
+# Exceptions
+# -----------------------------------------------------------------------------
+class UnsupportedLipSyncBundleError(BundleIOError):
+    """Base class for LipSyncOthers bundles that cannot be opened for editing."""
+
+
+class DummyLipSyncBundleError(UnsupportedLipSyncBundleError):
+    """Raised for lip-sync dummy categories outside love / shiori / gacha."""
+
+
+class EmptyLipSyncBundleError(UnsupportedLipSyncBundleError):
+    """Raised when a translatable-category bundle exposes zero editable rows."""
+
+
+# -----------------------------------------------------------------------------
+# Pure helpers
+# -----------------------------------------------------------------------------
+def parse_lipsync_identity(m_name: str, filename: str = "") -> Tuple[str, str]:
+    """Return ``(category, asset_id)`` from ``m_Name`` (preferred) or the bundle filename."""
+    m = LIPSYNC_MNAME_RE.match(str(m_name or ""))
+    if m:
+        return m.group(1), m.group(2)
+    m = LIPSYNC_FILENAME_RE.match(Path(str(filename or "")).name)
+    if m:
+        return m.group(1).lower(), m.group(2)
+    raise UnsupportedLipSyncBundleError(
+        f"Cannot determine LipSyncOthers category/id from m_Name={m_name!r} filename={filename!r}."
+    )
+
+
+def is_placeholder_lines(text: str) -> bool:
+    """True for blank rows and the lip-sync dummy literals ``lines`` / ``lipsync`` (any case)."""
+    stripped = str(text or "").strip()
+    return not stripped or stripped.casefold() in LIPSYNC_PLACEHOLDER_LITERALS
+
+
+def contains_japanese(text: str) -> bool:
+    return bool(JAPANESE_CHAR_RE.search(str(text or "")))
+
+
+def detect_newline_style(raw: str) -> str:
+    """Classify a row's line-break convention: ``crlf``, ``lf``, ``literal_bs_n``, ``mixed`` or ``none``."""
+    s = str(raw or "")
+    has_lit = _LITERAL_BS_N in s
+    has_crlf = "\r\n" in s
+    rest = s.replace("\r\n", "")
+    has_lf = ("\n" in rest) or ("\r" in rest)
+    kinds = [k for k, present in (("literal_bs_n", has_lit), ("crlf", has_crlf), ("lf", has_lf)) if present]
+    if not kinds:
+        return "none"
+    if len(kinds) == 1:
+        return kinds[0]
+    return "mixed"
+
+
+def lipsync_raw_to_display(raw: str) -> str:
+    """Normalize CRLF / CR / literal ``\\n`` to ``\\n`` for display and editing."""
+    s = str(raw or "")
+    return s.replace("\r\n", "\n").replace("\r", "\n").replace(_LITERAL_BS_N, "\n")
+
+
+def display_to_lipsync_raw(display_text: str, *, original_raw: str, newline_style: str) -> str:
+    """Serialize display text back to the row's native line-break convention.
+
+    Returns ``original_raw`` verbatim when the normalized text is unchanged.
+    """
+    norm = lipsync_raw_to_display(display_text)
+    if norm == lipsync_raw_to_display(original_raw):
+        return original_raw
+    if newline_style == "crlf":
+        return norm.replace("\n", "\r\n")
+    if newline_style == "lf":
+        return norm
+    return norm.replace("\n", _LITERAL_BS_N)
+
+
+def _is_disabled(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value is False
+    if isinstance(value, int):
+        return value == 0
+    return False
+
+
+# -----------------------------------------------------------------------------
+# Data model
+# -----------------------------------------------------------------------------
+@dataclass(frozen=True)
+class LipSyncFaceCue:
+    time: Optional[float]
+    skin: str
+
+
+@dataclass(frozen=True)
+class LipSyncBundleMeta:
+    category: str
+    asset_id: str
+    asset_name: str
+    filename: str
+    path_id: int
+    serialized_file: str
+    common_param: Any
+    params_count: int
+    total_record_count: int
+    translatable_count: int
+    japanese_count: int
+    skipped_placeholder_count: int
+    disabled_count: int
+
+    @property
+    def is_translatable_category(self) -> bool:
+        return self.category in TRANSLATABLE_LIPSYNC_CATEGORIES
+
+
+@dataclass(frozen=True)
+class LipSyncInspection:
+    path: Path
+    status: str
+    meta: Optional[LipSyncBundleMeta] = None
+    fingerprint: Optional[FileFingerprint] = None
+    message: str = ""
+
+
+@dataclass
+class LipSyncRecord:
+    """One ``recordList`` row. ``uid`` is runtime-only and never serialized."""
+
+    record_index: int
+    voice_id: str
+    original_lines: str
+    lines: str
+    time_spec: str
+    is_enable: Any
+    faces: Tuple[LipSyncFaceCue, ...]
+    is_translatable: bool
+    has_japanese: bool
+    skip_reason: str
+    newline_style: str
+    uid: int = field(default_factory=lambda: next(_next_lipsync_uid))
+
+    @property
+    def args(self) -> List[str]:
+        """Read-only duck-typing shim for generic scanners (e.g. XU003)."""
+        return [self.lines]
+
+    @property
+    def is_modified(self) -> bool:
+        return self.lines != self.original_lines
+
+
+class LipSyncSeg:
+    """Single-segment projection; text/raw always reflect the live record."""
+
+    __slots__ = ("record",)
+
+    def __init__(self, record: LipSyncRecord) -> None:
+        self.record = record
+
+    @property
+    def text(self) -> str:
+        return self.record.lines
+
+    @property
+    def raw(self) -> str:
+        return self.record.lines
+
+
+class LipSyncBox:
+    """Read/edit projection of one translatable row, duck-typing Misora's ``Box`` contract."""
+
+    kind = "lipsync"
+    speaker = ""
+    voice_record = None
+
+    def __init__(self, record: LipSyncRecord) -> None:
+        self.record = record
+        self.segs: List[LipSyncSeg] = [LipSyncSeg(record)]
+
+    @property
+    def uid(self) -> int:
+        return self.record.uid
+
+    @property
+    def record_index(self) -> int:
+        return self.record.record_index
+
+    @property
+    def voice_cue(self) -> str:
+        return self.record.voice_id
+
+    @property
+    def text(self) -> str:
+        return self.record.lines
+
+    @property
+    def raw(self) -> str:
+        return self.record.lines
+
+    @property
+    def clean_text(self) -> str:
+        return lipsync_raw_to_display(self.record.lines)
+
+    @property
+    def face_summary(self) -> str:
+        parts = []
+        for cue in self.record.faces:
+            t = "?" if cue.time is None else f"{cue.time:g}s"
+            parts.append(f"{cue.skin}@{t}")
+        return ", ".join(parts)
+
+    def snapshot(self) -> BoxSnapshot:
+        return BoxSnapshot(
+            speaker="",
+            voice_cue=self.record.voice_id,
+            kind=self.kind,
+            seg_texts=[self.record.lines],
+            raw_breaks=[self.record.lines],
+            extra_args=[[]],
+        )
+
+    def __deepcopy__(self, memo: Any) -> Any:
+        raise TypeError("Direct deepcopy of LipSyncBox is forbidden. Use LipSyncBox.snapshot() instead.")
+
+
+def _parse_faces(raw_face: Any) -> Tuple[LipSyncFaceCue, ...]:
+    if not isinstance(raw_face, (list, tuple)):
+        return ()
+    cues = []
+    for item in raw_face:
+        if not isinstance(item, Mapping):
+            continue
+        t = item.get("Time")
+        t_val = float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else None
+        cues.append(LipSyncFaceCue(time=t_val, skin=str(item.get("Skin") or "")))
+    return tuple(cues)
+
+

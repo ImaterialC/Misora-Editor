@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+tests/test_stab_w1_01_multifile_replace_safety.py
+===================================================
+STAB-W1-01 regression suite covering MAP-010, MAP-011, and DEC-21:
+  1. Clean open .unity3d bundle (Box 0 locked, Box 1 unlocked): Box 0 preserved verbatim,
+     Box 1 updated, Box 0 lock + JP-key cache survive post-replace reload (including active tab).
+  2. 2-box swap ([Dialog B, Dialog A] on disk vs [Dialog A (locked), Dialog B] in memory,
+     same box count 2): aborts safely without migrating Lock A onto Dialog B.
+  3. Duplicate-content ambiguity on a reordered/changed file aborts safely; legitimate repeated
+     interjections ("……") in an unchanged sequence tie-break cleanly and preserve locks.
+  4. Multi-segment box replaced via Multi-File Replace All preserves 2 segments (including \n
+     and {0} placeholders without double conversion) and cross-segment match is skipped.
+  5. Dirty open .unity3d bundle respects BUG-24 guard; confirmed BUG-24 overwrite on a dirty
+     unlocked bundle with differing box count succeeds without false stale_disk_diverged.
+  6. Corrupt/unreadable file during scan is logged AND reported in both "No matches" and summary.
+  7. Failed post-replace cache refresh marks stale_disk_diverged = True and triggers DEC-21
+     prompt on on_save() / _save_document_entry() (Cancel, Reload success/failure for both
+     bundle and .txt, and Overwrite success/failure).
+"""
+
+import gc
+import shutil
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+_REPO = Path(__file__).resolve().parent.parent
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+import misora  # noqa: E402
+from core.story_ast import Record, StoryDocument  # noqa: E402
+
+
+def _make_two_box_doc(text0: str, text1: str, speaker0: str = "Hero", speaker1: str = "Hero") -> StoryDocument:
+    return StoryDocument([
+        Record(cmd_id=6, cmd_name="print", args=[speaker0, text0]),
+        Record(cmd_id=10, cmd_name="touch", args=[]),
+        Record(cmd_id=6, cmd_name="print", args=[speaker1, text1]),
+    ])
+
+
+def _make_three_box_doc(text0: str, text1: str, text2: str, speaker: str = "Hero") -> StoryDocument:
+    return StoryDocument([
+        Record(cmd_id=6, cmd_name="print", args=[speaker, text0]),
+        Record(cmd_id=10, cmd_name="touch", args=[]),
+        Record(cmd_id=6, cmd_name="print", args=[speaker, text1]),
+        Record(cmd_id=10, cmd_name="touch", args=[]),
+        Record(cmd_id=6, cmd_name="print", args=[speaker, text2]),
+    ])
+
+
+class TestStabW101MultifileReplaceSafety(unittest.TestCase):
+    """Regression suite for STAB-W1-01 (MAP-010, MAP-011, DEC-21)."""
+
+    def setUp(self) -> None:
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="misora_stab_w1_01_"))
+        self.orig_config_path = misora.CONFIG_PATH
+        self.tmp_config = self.tmp_dir / "misora_config.json"
+        self.tmp_config.write_text("{}", encoding="utf-8")
+        misora.CONFIG_PATH = self.tmp_config
+        self.app = None
+
+    def tearDown(self) -> None:
+        if self.app is not None:
+            try:
+                self.app.destroy()
+            finally:
+                self.app = None
+        misora.CONFIG_PATH = self.orig_config_path
+        if self.tmp_dir.exists():
+            shutil.rmtree(self.tmp_dir, ignore_errors=True)
+        gc.collect()
+
+    def _create_app(self) -> misora.MisoraApp:
+        app = misora.MisoraApp(show_splash=False)
+        app.withdraw()
+        app.backup_folder = str(self.tmp_dir / "backups")
+        app.var_sync_xuat.set(False)
+        app.var_inc_bundles.set(True)
+        app.var_inc_text.set(False)
+        app.scope_var.set("folder")
+        app.folder_path_var.set(str(self.tmp_dir))
+        self.app = app
+        return app
+
+    def test_01_clean_active_bundle_lock_and_jp_key_survive_reload(self) -> None:
+        """Scenario 1: Clean active .unity3d preserves locked Box 0, updates Box 1, remaps lock & JP key."""
+        bundle_path = (self.tmp_dir / "active_story.unity3d").resolve()
+        bundle_path.write_bytes(b"INITIAL_BUNDLE")
+
+        mem_doc = _make_two_box_doc("Target line 0", "Target line 1")
+        box0_uid = mem_doc.boxes[0].uid
+        box1_uid = mem_doc.boxes[1].uid
+
+        disk_scan_doc = _make_two_box_doc("Target line 0", "Target line 1")
+        disk_replace_doc = _make_two_box_doc("Target line 0", "Target line 1")
+        reloaded_doc = _make_two_box_doc("Target line 0", "Updated line 1")
+
+        old_env = MagicMock(name="old_env")
+        old_obj = MagicMock(name="old_obj")
+        new_env = MagicMock(name="new_env")
+        new_obj = MagicMock(name="new_obj")
+
+        app = self._create_app()
+        try:
+            app.open_documents[bundle_path] = {
+                "doc": mem_doc,
+                "env": old_env,
+                "obj": old_obj,
+                "is_bundle": True,
+                "dirty": False,
+                "plain_text": "",
+                "boxes_count": 2,
+                "current_box_idx": 0,
+                "is_box0_active": False,
+                "locked_box_uids": {box0_uid},
+                "modified_box_uids": set(),
+                "original_jp_by_uid": {box0_uid: "元のセリフ0", box1_uid: "元のセリフ1"},
+            }
+            app.current_file_path = bundle_path
+            app.current_doc = mem_doc
+            app.current_unity_env = old_env
+            app.current_text_obj = old_obj
+            app.is_bundle_file = True
+            app.is_dirty = False
+            app._locked_box_uids = {box0_uid}
+            app._original_jp_by_uid = {box0_uid: "元のセリフ0", box1_uid: "元のセリフ1"}
+            app._resync_box_indices_from_uids()
+            app.sync_manager.register_jp_keys(app._original_jp_by_uid)
+
+            app.search_var.set("Target")
+            app.replace_var.set("Updated")
+
+            with patch(
+                "misora.load_bundle_story",
+                side_effect=[
+                    (disk_scan_doc, MagicMock(), MagicMock(), "story"),
+                    (disk_replace_doc, MagicMock(), MagicMock(), "story"),
+                    (reloaded_doc, new_env, new_obj, "story"),
+                ],
+            ), patch("misora.save_bundle_story") as mock_save, patch("misora.dispose_unity_env") as mock_dispose, patch(
+                "misora.messagebox.askyesno", return_value=True
+            ), patch("misora.messagebox.showinfo"):
+                app.on_replace_all()
+
+            mock_save.assert_called_once()
+            mock_dispose.assert_any_call(old_env)
+
+            self.assertEqual(disk_replace_doc.boxes[0].clean_text, "Target line 0")
+            self.assertEqual(disk_replace_doc.boxes[1].clean_text, "Updated line 1")
+
+            new_b0_uid = reloaded_doc.boxes[0].uid
+            new_b1_uid = reloaded_doc.boxes[1].uid
+            entry = app.open_documents[bundle_path]
+            self.assertIs(app.current_doc, reloaded_doc)
+            self.assertIs(app.current_unity_env, new_env)
+            self.assertEqual(entry["locked_box_uids"], {new_b0_uid})
+            self.assertEqual(app._locked_box_uids, {new_b0_uid})
+            self.assertEqual(app._locked_boxes, {0})
+            self.assertEqual(entry["original_jp_by_uid"][new_b0_uid], "元のセリフ0")
+            self.assertEqual(entry["original_jp_by_uid"][new_b1_uid], "元のセリフ1")
+            self.assertFalse(app.sync_manager.has_jp_key(box0_uid))
+            self.assertFalse(app.sync_manager.has_jp_key(box1_uid))
+            self.assertEqual(app.sync_manager.get_jp_key(new_b0_uid), "元のセリフ0")
+            self.assertEqual(app.sync_manager.get_jp_key(new_b1_uid), "元のセリフ1")
+        finally:
+            app.destroy()
+            self.app = None
+            gc.collect()
+
+    def test_02_two_box_swap_aborts_without_migrating_lock(self) -> None:
+        """Scenario 2: Swapped [Dialog B, Dialog A] on disk vs [Dialog A (locked), Dialog B] aborts safely."""
+        bundle_path = (self.tmp_dir / "swapped.unity3d").resolve()
+        bundle_path.write_bytes(b"SWAPPED_BUNDLE")
+
+        mem_doc = _make_two_box_doc("Dialog A Target", "Dialog B Target")
+        box_a_uid = mem_doc.boxes[0].uid
+        disk_swapped_doc = _make_two_box_doc("Dialog B Target", "Dialog A Target")
+
+        app = self._create_app()
+        try:
+            app.open_documents[bundle_path] = {
+                "doc": mem_doc,
+                "env": MagicMock(),
+                "obj": MagicMock(),
+                "is_bundle": True,
+                "dirty": False,
+                "locked_box_uids": {box_a_uid},
+                "original_jp_by_uid": {box_a_uid: "Dialog A Target"},
+            }
+            app.current_file_path = bundle_path
+            app.current_doc = mem_doc
+            app.is_bundle_file = True
+            app._locked_box_uids = {box_a_uid}
+            app._resync_box_indices_from_uids()
+
+            app.search_var.set("Target")
+            app.replace_var.set("Changed")
+
+            with patch(
+                "misora.load_bundle_story",
+                return_value=(disk_swapped_doc, MagicMock(), MagicMock(), "story"),
+            ), patch("misora.save_bundle_story") as mock_save, patch(
+                "misora.messagebox.askyesno", return_value=True
+            ), patch("misora.messagebox.showinfo") as mock_info:
+                app.on_replace_all()
+
+            mock_save.assert_not_called()
+            self.assertEqual(app._locked_box_uids, {box_a_uid})
+            self.assertEqual(mem_doc.boxes[0].clean_text, "Dialog A Target")
+            self.assertEqual(disk_swapped_doc.boxes[0].clean_text, "Dialog B Target")
+            mock_info.assert_called_once()
+            self.assertIn("swapped.unity3d", mock_info.call_args[0][1])
+        finally:
+            app.destroy()
+            self.app = None
+            gc.collect()
+
+    def test_03a_duplicate_content_reordered_or_ambiguous_aborts(self) -> None:
+        """Scenario 3a: Duplicate locked content under reordered or changed layout aborts safely."""
+        bundle_path = (self.tmp_dir / "dup_reordered.unity3d").resolve()
+        bundle_path.write_bytes(b"DUP_REORDERED")
+
+        mem_doc = _make_three_box_doc("……", "Keyword line", "……")
+        box0_uid = mem_doc.boxes[0].uid
+        disk_reordered_doc = _make_three_box_doc("……", "……", "Keyword line")
+
+        app = self._create_app()
+        try:
+            app.open_documents[bundle_path] = {
+                "doc": mem_doc,
+                "env": MagicMock(),
+                "obj": MagicMock(),
+                "is_bundle": True,
+                "dirty": False,
+                "locked_box_uids": {box0_uid},
+                "original_jp_by_uid": {box0_uid: "……"},
+            }
+            app.search_var.set("Keyword")
+            app.replace_var.set("Edited")
+
+            with patch(
+                "misora.load_bundle_story",
+                return_value=(disk_reordered_doc, MagicMock(), MagicMock(), "story"),
+            ), patch("misora.save_bundle_story") as mock_save, patch(
+                "misora.messagebox.askyesno", return_value=True
+            ), patch("misora.messagebox.showinfo") as mock_info:
+                app.on_replace_all()
+
+            mock_save.assert_not_called()
+            self.assertEqual(app.open_documents[bundle_path]["locked_box_uids"], {box0_uid})
+            self.assertIn("dup_reordered.unity3d", mock_info.call_args[0][1])
+
+            # Ambiguous duplicate locked box under non-reordered changed layout
+            disk_changed_doc = _make_three_box_doc("……", "Changed line", "……")
+            ok, _, _, _, reason = app._snapshot_and_remap_doc_metadata(
+                mem_doc, app.open_documents[bundle_path], disk_changed_doc
+            )
+            self.assertFalse(ok)
+            self.assertEqual(reason, "ambiguous duplicate locked box under changed layout")
+        finally:
+            app.destroy()
+            self.app = None
+            gc.collect()
+
+    def test_03b_duplicate_content_unchanged_sequence_tiebreaks_cleanly(self) -> None:
+        """Scenario 3b: Repeated interjections ('……') in unchanged sequence tie-break cleanly."""
+        bundle_path = (self.tmp_dir / "dup_unchanged.unity3d").resolve()
+        bundle_path.write_bytes(b"DUP_UNCHANGED")
+
+        mem_doc = _make_three_box_doc("……", "Target line", "……")
+        box0_uid = mem_doc.boxes[0].uid
+        disk_scan_doc = _make_three_box_doc("……", "Target line", "……")
+        disk_replace_doc = _make_three_box_doc("……", "Target line", "……")
+        reloaded_doc = _make_three_box_doc("……", "Replaced line", "……")
+
+        app = self._create_app()
+        try:
+            app.open_documents[bundle_path] = {
+                "doc": mem_doc,
+                "env": MagicMock(),
+                "obj": MagicMock(),
+                "is_bundle": True,
+                "dirty": False,
+                "locked_box_uids": {box0_uid},
+                "original_jp_by_uid": {box0_uid: "……"},
+            }
+            app.search_var.set("Target")
+            app.replace_var.set("Replaced")
+
+            with patch(
+                "misora.load_bundle_story",
+                side_effect=[
+                    (disk_scan_doc, MagicMock(), MagicMock(), "story"),
+                    (disk_replace_doc, MagicMock(), MagicMock(), "story"),
+                    (reloaded_doc, MagicMock(), MagicMock(), "story"),
+                ],
+            ), patch("misora.save_bundle_story") as mock_save, patch("misora.dispose_unity_env"), patch(
+                "misora.messagebox.askyesno", return_value=True
+            ), patch("misora.messagebox.showinfo"):
+                app.on_replace_all()
+
+            mock_save.assert_called_once()
+            self.assertEqual(disk_replace_doc.boxes[1].clean_text, "Replaced line")
+            self.assertEqual(app.open_documents[bundle_path]["locked_box_uids"], {reloaded_doc.boxes[0].uid})
+            self.assertNotIn(reloaded_doc.boxes[2].uid, app.open_documents[bundle_path]["locked_box_uids"])
+        finally:
+            app.destroy()
+            self.app = None
+            gc.collect()
+

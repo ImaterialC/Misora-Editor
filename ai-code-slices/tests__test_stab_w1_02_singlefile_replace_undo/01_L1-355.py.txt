@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+tests/test_stab_w1_02_singlefile_replace_undo.py
+===================================================
+STAB-W1-02 regression suite covering STAB-EXTRA-01 (single-file Replace All
+hardening) and two micro-polish fixes from STAB-W1-01:
+  1. Mid-loop inject_box() error closes batch and syncs partial UI.
+  2. Journal record() error rolls back multi-segment box and closes batch.
+  3. Multi-segment Replace -> Undo -> Redo with \\n, \\\\n, \\r\\n, and {0} preservation.
+  4. Cross-segment skip, locked box, combined feedback, and no-op guard (1-seg & 2-seg).
+  5. _snapshot_and_remap_doc_metadata catches expected_doc mismatch on dirty unlocked diff-count.
+  6. Failed _reload_diverged_entry_from_disk preserves existing caches and disposes leaked env.
+  7. Plain-text single-file Replace All parity.
+
+Windows GDI Budget: 1 shared MisoraApp root (setUpClass/tearDownClass).
+"""
+
+import gc
+import shutil
+import sys
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Optional
+from unittest.mock import MagicMock, patch
+
+_REPO = Path(__file__).resolve().parent.parent
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+import misora  # noqa: E402
+from core.story_ast import Record, StoryDocument, game_to_xuat  # noqa: E402
+
+
+def _get_box_uid(box):
+    """Mirror misora._get_box_uid for test assertions."""
+    if box and hasattr(box, "segs") and box.segs and hasattr(box.segs[0], "record"):
+        return box.segs[0].record.uid
+    return None
+
+
+def _make_doc(*texts, speaker="Hero", kind="print"):
+    """Build a StoryDocument from text strings, one box per text."""
+    records = []
+    for i, tx in enumerate(texts):
+        if kind == "print":
+            records.append(Record(cmd_id=6, cmd_name="print", args=[speaker, tx]))
+        else:
+            records.append(Record(cmd_id=35, cmd_name="tag", args=[tx]))
+        if i < len(texts) - 1:
+            records.append(Record(cmd_id=10, cmd_name="touch", args=[]))
+    return StoryDocument(records)
+
+
+def _make_multiseg_doc(seg0_text: str, seg1_text: str, speaker: str = "Hero"):
+    """Build a 1-box, 2-segment StoryDocument."""
+    return StoryDocument([
+        Record(cmd_id=6, cmd_name="print", args=[speaker, seg0_text]),
+        Record(cmd_id=6, cmd_name="print", args=[speaker, seg1_text]),
+    ])
+
+
+class TestStabW102SinglefileReplaceUndo(unittest.TestCase):
+    """STAB-W1-02 regression suite: single-file Replace All + micro-polish."""
+
+    app: Optional[misora.MisoraApp] = None
+    _orig_config_path = None
+    _tmp_dir: Optional[Path] = None
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp_dir = Path(tempfile.mkdtemp(prefix="misora_stab_w1_02_"))
+        cls._orig_config_path = misora.CONFIG_PATH
+        tmp_config = cls._tmp_dir / "misora_config.json"
+        tmp_config.write_text("{}", encoding="utf-8")
+        misora.CONFIG_PATH = tmp_config
+        try:
+            cls.app = misora.MisoraApp(restore_session=False, show_splash=False)
+            cls.app.withdraw()
+            cls.app.backup_folder = str(cls._tmp_dir / "backups")
+        except Exception:
+            if cls.app is not None:
+                try:
+                    cls.app.destroy()
+                except Exception:
+                    pass
+                cls.app = None
+            raise
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        try:
+            app_ref = cls.app
+            cls.app = None
+            if app_ref is not None:
+                try:
+                    app_ref.destroy()
+                except Exception:
+                    pass
+            if getattr(tk, "_default_root", None) is app_ref:
+                tk._default_root = None
+        finally:
+            misora.CONFIG_PATH = cls._orig_config_path
+            if cls._tmp_dir is not None and cls._tmp_dir.exists():
+                shutil.rmtree(cls._tmp_dir, ignore_errors=True)
+            gc.collect()
+
+    @staticmethod
+    def _reset_app_state(app: misora.MisoraApp) -> None:
+        app.current_doc = None
+        app.current_file_path = None
+        app.open_documents.clear()
+        app.is_dirty = False
+        app.is_bundle_file = False
+        app.current_box_idx = 0
+        app.is_box0_active = False
+        app.current_unity_env = None
+        app.current_text_obj = None
+        app._plain_text_content = ""
+        app._qe_session = None
+        app._locked_boxes.clear()
+        app._locked_box_uids.clear()
+        app._modified_boxes.clear()
+        app._modified_box_uids.clear()
+        app._original_jp_by_uid.clear()
+        app._original_box_texts.clear()
+        app._selected_boxes.clear()
+        app._original_metadata_by_path.clear()
+        app._saved_state_checkpoints.clear()
+        app.undo_journal.clear()
+        app.sync_manager.clear_jp_keys()
+        app.var_case.set(False)
+        app.var_regex.set(False)
+        app.var_ignore_ws.set(False)
+        app.var_preview_compiled.set(False)
+        app.var_continuous_view.set(False)
+        app.scope_var.set("current")
+        app.search_var.set("")
+        app.replace_var.set("")
+        if getattr(app, "speaker_var", None) is not None:
+            app.speaker_var.set("")
+        if getattr(app, "txt_dialogue", None) is not None and app.txt_dialogue.winfo_exists():
+            app.txt_dialogue.config(state="normal")
+            app.txt_dialogue.delete("1.0", tk.END)
+        if hasattr(app, "_dismiss_toast"):
+            app._dismiss_toast()
+
+    def setUp(self) -> None:
+        app = self.__class__.app
+        assert app is not None, "MisoraApp not initialized"
+        self._reset_app_state(app)
+        self.assertEqual(app.undo_journal._batch_depth, 0)
+        self.assertIsNone(app.undo_journal._batch)
+
+    def tearDown(self) -> None:
+        app = self.__class__.app
+        if app is not None:
+            try:
+                self.assertEqual(app.undo_journal._batch_depth, 0)
+                self.assertIsNone(app.undo_journal._batch)
+            finally:
+                self._reset_app_state(app)
+
+    # ------------------------------------------------------------------
+    # Test 01: Mid-loop inject_box() error
+    # ------------------------------------------------------------------
+    def test_01_mid_loop_inject_box_error_closes_batch_and_syncs_partial_ui(self) -> None:
+        """Box 0 succeeds, Box 1 raises inside inject_box() -> error surfaced, batch closed, partial undo."""
+        app = self.__class__.app
+        doc = _make_doc("Target alpha", "Target beta", "No match")
+        fp = Path("C:/fake/story.unity3d").resolve()
+        app.current_doc = doc
+        app.current_file_path = fp
+        app.undo_journal.set_active_file(fp)
+        app.search_var.set("Target")
+        app.replace_var.set("Fixed")
+
+        call_count = [0]
+        orig_inject = doc.inject_box
+
+        def inject_side_effect(idx, *a, **kw):
+            call_count[0] += 1
+            if call_count[0] == 2:
+                raise RuntimeError("Simulated inject failure")
+            return orig_inject(idx, *a, **kw)
+
+        with patch.object(doc, "inject_box", side_effect=inject_side_effect), \
+             patch("misora.messagebox.showerror") as mock_err, \
+             patch("misora.messagebox.showinfo"):
+            app.on_replace_all()
+
+        self.assertEqual(app.undo_journal._batch_depth, 0)
+        self.assertIsNone(app.undo_journal._batch)
+        mock_err.assert_called_once()
+        self.assertIn("Replace All", mock_err.call_args[0][0])
+        self.assertEqual(doc.boxes[0].clean_text, "Fixed alpha")
+        self.assertEqual(doc.boxes[1].clean_text, "Target beta")
+        self.assertTrue(app.undo_journal.can_undo(fp))
+        with app.undo_journal._lock:
+            state = app.undo_journal._get_state(fp)
+            self.assertEqual(len(state.undo_stack), 1)
+            self.assertEqual(len(state.undo_stack[0].deltas), 1)
+            self.assertEqual(state.undo_stack[0].deltas[0].box_index, 0)
+        self.assertTrue(app.is_dirty)
+
+    # ------------------------------------------------------------------
+    # Test 02: Journal record() error rolls back multi-segment box
+    # ------------------------------------------------------------------
+    def test_02_journal_record_error_rolls_back_box_and_closes_batch(self) -> None:
+        """record() raises on 2-segment Box 1 -> Box 1 rolled back losslessly, error surfaced, batch closed."""
+        app = self.__class__.app
+        doc = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Hero", "Target line 0"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["Hero", "Target seg0 "]),
+            Record(cmd_id=6, cmd_name="print", args=["Hero", "Target seg1"]),
+        ])
+        fp = Path("C:/fake/story2.unity3d").resolve()
+        app.current_doc = doc
+        app.current_file_path = fp
+        app.undo_journal.set_active_file(fp)
+        app.search_var.set("Target")
+        app.replace_var.set("Updated")
+
+        orig_b1_text = doc.boxes[1].clean_text
+        orig_b1_segs = [s.text for s in doc.boxes[1].segs]
+        orig_b1_kind = doc.boxes[1].kind
+        self.assertEqual(len(orig_b1_segs), 2)
+
+        record_call_count = [0]
+        orig_record = app.undo_journal.record
+
+        def record_side_effect(delta, **kw):
+            record_call_count[0] += 1
+            if record_call_count[0] == 2:
+                raise RuntimeError("Simulated journal failure")
+            return orig_record(delta, **kw)
+
+        with patch.object(app.undo_journal, "record", side_effect=record_side_effect), \
+             patch("misora.messagebox.showerror") as mock_err, \
+             patch("misora.messagebox.showinfo"):
+            app.on_replace_all()
+
+        self.assertEqual(app.undo_journal._batch_depth, 0)
+        self.assertIsNone(app.undo_journal._batch)
+        mock_err.assert_called_once()
+        rolled_back_box = doc.boxes[1]
+        self.assertEqual(rolled_back_box.clean_text, orig_b1_text)
+        self.assertEqual(len(rolled_back_box.segs), 2)
+        self.assertEqual([s.text for s in rolled_back_box.segs], orig_b1_segs)
+        self.assertEqual(rolled_back_box.kind, orig_b1_kind)
+
+    # ------------------------------------------------------------------
+    # Test 03: Multi-segment replace -> undo -> redo
+    # ------------------------------------------------------------------
+    def test_03_multi_segment_replace_undo_redo_and_modified_uids(self) -> None:
+        """2-segment box with \\n, \\\\n, \\r\\n, and {0}: replace preserves segments, undo/redo restores them."""
+        app = self.__class__.app
+
+        # Case 1: default break_char == "\n"
+        doc = _make_multiseg_doc("Hello {0}\nworld seg0", "Target seg1")
+        fp = Path("C:/fake/multiseg.unity3d").resolve()
+        app.current_doc = doc
+        app.current_file_path = fp
+        app.undo_journal.set_active_file(fp)
+
+        self.assertEqual(len(doc.boxes), 1)
+        self.assertEqual(len(doc.boxes[0].segs), 2)
+
+        orig_seg0 = doc.boxes[0].segs[0].text
+        orig_seg1 = doc.boxes[0].segs[1].text
+        box_uid = _get_box_uid(doc.boxes[0])
+
+        app.search_var.set("Target")
+        app.replace_var.set("Updated")
+
+        with patch("misora.messagebox.showinfo"):
+            app.on_replace_all()
+
+        self.assertEqual(len(doc.boxes), 1)
+        self.assertEqual(len(doc.boxes[0].segs), 2)
+        self.assertEqual(doc.boxes[0].segs[0].text, "Hello {0}\nworld seg0")
+        self.assertEqual(doc.boxes[0].segs[1].text, "Updated seg1")
+        self.assertIn(box_uid, app._modified_box_uids)
+
+        with patch("misora.messagebox.askyesno", return_value=True):
+            app.on_undo()
+        self.assertEqual(len(doc.boxes[0].segs), 2)
+        self.assertEqual(doc.boxes[0].segs[0].text, "Hello {0}\nworld seg0")
+        self.assertEqual(doc.boxes[0].segs[1].text, orig_seg1)
+
+        with patch("misora.messagebox.askyesno", return_value=True):
+            app.on_redo()
+        self.assertEqual(len(doc.boxes[0].segs), 2)
+        self.assertEqual(doc.boxes[0].segs[0].text, "Hello {0}\nworld seg0")
+        self.assertEqual(doc.boxes[0].segs[1].text, "Updated seg1")
+
+        # Case 2: literal "\\n" with break_char == "\\n"
+        doc2 = _make_multiseg_doc("Alpha {0}\\nseg0", "Target seg1")
+        doc2.break_char = "\\n"
+        app.current_doc = doc2
+        app.undo_journal.clear()
+        app.undo_journal.set_active_file(fp)
+        app._modified_box_uids.clear()
+        app._modified_boxes.clear()
+
+        with patch("misora.messagebox.showinfo"):
+            app.on_replace_all()
+
+        self.assertEqual(len(doc2.boxes), 1)
+        self.assertEqual(len(doc2.boxes[0].segs), 2)
+        self.assertEqual(game_to_xuat(doc2.boxes[0].segs[0].text), game_to_xuat("Alpha {0}\\nseg0"))
+        self.assertIn("{0}", doc2.boxes[0].segs[0].text)
+        self.assertEqual(game_to_xuat(doc2.boxes[0].segs[1].text), "Updated seg1")
+
+        with patch("misora.messagebox.askyesno", return_value=True):
+            app.on_undo()
+        self.assertEqual(len(doc2.boxes[0].segs), 2)
+        self.assertEqual(game_to_xuat(doc2.boxes[0].segs[0].text), game_to_xuat("Alpha {0}\\nseg0"))
+        self.assertEqual(game_to_xuat(doc2.boxes[0].segs[1].text), game_to_xuat("Target seg1"))
+        self.assertIn("{0}", doc2.boxes[0].segs[0].text)
+
+        with patch("misora.messagebox.askyesno", return_value=True):
+            app.on_redo()
+        self.assertEqual(len(doc2.boxes[0].segs), 2)
+        self.assertEqual(game_to_xuat(doc2.boxes[0].segs[0].text), game_to_xuat("Alpha {0}\\nseg0"))
+        self.assertEqual(game_to_xuat(doc2.boxes[0].segs[1].text), "Updated seg1")
+        self.assertIn("{0}", doc2.boxes[0].segs[0].text)
+
+        # Case 3: real "\r\n" preserved by BREAK_RE across Replace -> Undo -> Redo
+        doc3 = _make_multiseg_doc("Alpha {0}\r\nseg0", "Target seg1")
+        app.current_doc = doc3
+        app.undo_journal.clear()
+        app.undo_journal.set_active_file(fp)
+        app._modified_box_uids.clear()
+        app._modified_boxes.clear()
+
+        with patch("misora.messagebox.showinfo"):
+            app.on_replace_all()
+        self.assertEqual(doc3.boxes[0].segs[0].text, "Alpha {0}\r\nseg0")
+        self.assertEqual(doc3.boxes[0].segs[1].text, "Updated seg1")
+
+        with patch("misora.messagebox.askyesno", return_value=True):
+            app.on_undo()
+        self.assertEqual(doc3.boxes[0].segs[0].text, "Alpha {0}\r\nseg0")
+        self.assertEqual(doc3.boxes[0].segs[1].text, "Target seg1")
+
+        with patch("misora.messagebox.askyesno", return_value=True):
+            app.on_redo()
+        self.assertEqual(doc3.boxes[0].segs[0].text, "Alpha {0}\r\nseg0")
+        self.assertEqual(doc3.boxes[0].segs[1].text, "Updated seg1")
+

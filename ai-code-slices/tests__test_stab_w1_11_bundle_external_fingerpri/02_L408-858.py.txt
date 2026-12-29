@@ -1,0 +1,451 @@
+    def test_04_ui_conflict_resolution_matrix_active_and_inactive(self) -> None:
+        """Conflict resolution matrix (Cancel/Reload/Overwrite + Deleted) on active & inactive save."""
+        for mode in ("active", "inactive"):
+            with self.subTest(mode=mode):
+                bundle_p = (self.tmp_dir / f"{mode}_bundle.unity3d").resolve()
+                other_p = (self.tmp_dir / f"{mode}_other.txt").resolve()
+                other_p.write_text("Other tab", encoding="utf-8")
+
+                bundle_p.write_bytes(b"INIT_BYTES")
+                orig_fp = compute_file_fingerprint(bundle_p)
+                mem_doc = _make_doc("Unsaved memory edit")
+                mem_doc.inject_box = MagicMock(wraps=mem_doc.inject_box)
+
+                app = self._make_app()
+                app.backup_dir_path = self.tmp_dir / f"backups_{mode}"
+                app.open_documents[bundle_p] = {
+                    "doc": mem_doc,
+                    "env": MagicMock(name="old_env"),
+                    "obj": MagicMock(name="old_obj"),
+                    "is_bundle": True,
+                    "dirty": True,
+                    "plain_text": "",
+                    "boxes_count": 1,
+                    "current_box_idx": 0,
+                    "is_box0_active": False,
+                    "locked_box_uids": set(),
+                    "modified_box_uids": set(),
+                    "original_jp_by_uid": {},
+                    "source_fingerprint": orig_fp,
+                }
+                if mode == "active":
+                    app.current_file_path = bundle_p
+                    app.current_doc = mem_doc
+                    app.current_unity_env = app.open_documents[bundle_p]["env"]
+                    app.current_text_obj = app.open_documents[bundle_p]["obj"]
+                    app.is_bundle_file = True
+                    app.is_dirty = True
+                    app.txt_dialogue._text = "Unsaved memory edit"
+                    app.speaker_var.set("Hero")
+                else:
+                    other_doc = _make_doc("Other active")
+                    app.current_file_path = other_p
+                    app.current_doc = other_doc
+                    app.is_bundle_file = False
+                    app.is_dirty = False
+                    app.open_documents[other_p] = {
+                        "doc": other_doc, "env": None, "obj": None,
+                        "is_bundle": False, "dirty": False, "plain_text": "",
+                    }
+
+                save_fn = app.on_save if mode == "active" else (lambda: app._save_document_entry(bundle_p))
+
+                # 1) Modified externally -> Cancel: False, zero .bak, zero inject_box, zero save_bundle_story
+                bundle_p.write_bytes(b"EXT_MODIFIED")
+                with patch("misora.messagebox.askyesnocancel", return_value=None) as mock_ask, \
+                     patch("misora.save_bundle_story") as mock_save:
+                    self.assertFalse(save_fn())
+                    mock_ask.assert_called_once()
+                    mock_save.assert_not_called()
+                if mode == "active":
+                    mem_doc.inject_box.assert_not_called()
+                self.assertFalse(app.backup_dir_path.exists() and any(app.backup_dir_path.iterdir()))
+                self.assertTrue(app.open_documents[bundle_p]["dirty"])
+
+                # 2) Modified externally -> Reload: False, refreshes fp, inactive does not steal active tab
+                reloaded_doc = _make_doc("Reloaded from disk")
+                ext_fp = compute_file_fingerprint(bundle_p)
+                reloaded_doc._source_fingerprint = ext_fp
+                app._update_views.reset_mock()
+                with patch("misora.messagebox.askyesnocancel", return_value=True), \
+                     patch("misora.load_bundle_story", return_value=(reloaded_doc, MagicMock(), MagicMock(), "story")), \
+                     patch("misora.dispose_unity_env"), \
+                     patch("misora.save_bundle_story") as mock_save:
+                    self.assertFalse(save_fn())
+                    mock_save.assert_not_called()
+                self.assertFalse(app.open_documents[bundle_p]["dirty"])
+                self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], ext_fp)
+                if mode == "inactive":
+                    self.assertEqual(app.current_file_path, other_p)
+                    app._update_views.assert_not_called()
+
+                # 3) Modified externally -> Overwrite Anyway: True, expected_source_sha256=None, refreshes fp
+                app.open_documents[bundle_p]["dirty"] = True
+                app.open_documents[bundle_p]["source_fingerprint"] = orig_fp
+                if mode == "active":
+                    app.is_dirty = True
+
+                def _fake_write(_env, _obj, _doc, out_p, **_kw):
+                    Path(out_p).write_bytes(b"OVERWRITTEN_BY_MISORA")
+                    return 21
+
+                with patch("misora.messagebox.askyesnocancel", return_value=False), \
+                     patch("misora.save_bundle_story", side_effect=_fake_write) as mock_save:
+                    self.assertTrue(save_fn())
+                    self.assertIsNone(mock_save.call_args.kwargs["expected_source_sha256"])
+                self.assertFalse(app.open_documents[bundle_p]["dirty"])
+                self.assertEqual(
+                    app.open_documents[bundle_p]["source_fingerprint"],
+                    compute_file_fingerprint(bundle_p),
+                )
+
+                # 4) Externally deleted on disk: Cancel / Reload (keeps edits + stale_disk_diverged) / Overwrite
+                stale_fp = app.open_documents[bundle_p]["source_fingerprint"]
+                bundle_p.unlink()
+                app.open_documents[bundle_p]["dirty"] = True
+                if mode == "active":
+                    app.is_dirty = True
+
+                baks_before = len(list(app.backup_dir_path.glob("*"))) if app.backup_dir_path.exists() else 0
+                with patch("misora.messagebox.askyesnocancel", return_value=None), \
+                     patch("misora.save_bundle_story") as mock_save:
+                    self.assertFalse(save_fn())
+                    mock_save.assert_not_called()
+                self.assertFalse(bundle_p.exists())
+                self.assertEqual(len(list(app.backup_dir_path.glob("*"))), baks_before)
+
+                with patch("misora.messagebox.askyesnocancel", return_value=True), \
+                     patch("misora.messagebox.showerror") as mock_err:
+                    self.assertFalse(save_fn())
+                    mock_err.assert_called_once()
+                self.assertTrue(app.open_documents[bundle_p]["dirty"])
+                self.assertTrue(app.open_documents[bundle_p].get("stale_disk_diverged"))
+                app.open_documents[bundle_p]["stale_disk_diverged"] = False
+                app.open_documents[bundle_p]["source_fingerprint"] = stale_fp
+
+                with patch("misora.messagebox.askyesnocancel", return_value=False), \
+                     patch("misora.save_bundle_story", side_effect=_fake_write) as mock_save:
+                    self.assertTrue(save_fn())
+                    self.assertIsNone(mock_save.call_args.kwargs["expected_source_sha256"])
+                self.assertTrue(bundle_p.is_file())
+                self.assertFalse(app.open_documents[bundle_p]["dirty"])
+
+    def test_05_layer2_toctou_catch_single_retry_no_dup_bak_no_showerror(self) -> None:
+        """Layer 2 ExternalBundleModifiedError catch prompts without showerror and retries once with 1 .bak."""
+        for mode in ("active", "inactive"):
+            with self.subTest(mode=mode):
+                bundle_p = (self.tmp_dir / f"toctou_{mode}.unity3d").resolve()
+                bundle_p.write_bytes(b"LAYER1_MATCH")
+                fp_init = compute_file_fingerprint(bundle_p)
+                doc = _make_doc("TOCTOU edit")
+
+                app = self._make_app()
+                app.backup_dir_path = self.tmp_dir / f"baks_toctou_{mode}"
+                app.open_documents[bundle_p] = {
+                    "doc": doc,
+                    "env": MagicMock(),
+                    "obj": MagicMock(),
+                    "is_bundle": True,
+                    "dirty": True,
+                    "plain_text": "",
+                    "boxes_count": 1,
+                    "current_box_idx": 0,
+                    "is_box0_active": False,
+                    "locked_box_uids": set(),
+                    "modified_box_uids": set(),
+                    "original_jp_by_uid": {},
+                    "source_fingerprint": fp_init,
+                }
+                if mode == "active":
+                    app.current_file_path = bundle_p
+                    app.current_doc = doc
+                    app.current_unity_env = app.open_documents[bundle_p]["env"]
+                    app.current_text_obj = app.open_documents[bundle_p]["obj"]
+                    app.is_bundle_file = True
+                    app.is_dirty = True
+                    app.txt_dialogue._text = "TOCTOU edit"
+                    app.speaker_var.set("Hero")
+                else:
+                    app.current_file_path = (self.tmp_dir / f"other_{mode}.txt").resolve()
+
+                save_fn = app.on_save if mode == "active" else (lambda: app._save_document_entry(bundle_p))
+
+                # (a) Cancel on Layer 2 conflict -> returns False, ZERO showerror("Save Failed", ...)
+                with patch("misora.save_bundle_story", side_effect=ExternalBundleModifiedError("race", path=bundle_p)), \
+                     patch("misora.messagebox.askyesnocancel", return_value=None), \
+                     patch("misora.messagebox.showerror") as mock_err:
+                    self.assertFalse(save_fn())
+                    mock_err.assert_not_called()
+
+                # (b) Overwrite Anyway on Layer 2 conflict -> ONE retry with expected_source_sha256=None & 1 .bak total
+                shutil.rmtree(app.backup_dir_path, ignore_errors=True)
+                calls = []
+
+                def _race_then_succeed(_env, _obj, _doc, out_p, **kwargs):
+                    calls.append(kwargs.get("expected_source_sha256"))
+                    if len(calls) == 1:
+                        raise ExternalBundleModifiedError("race", path=out_p)
+                    Path(out_p).write_bytes(b"RETRY_SAVED")
+                    return 11
+
+                with patch("misora.save_bundle_story", side_effect=_race_then_succeed), \
+                     patch("misora.messagebox.askyesnocancel", return_value=False), \
+                     patch("misora.messagebox.showerror") as mock_err:
+                    self.assertTrue(save_fn())
+                    mock_err.assert_not_called()
+
+                self.assertEqual(calls, [fp_init.sha256, None])
+                baks = list(app.backup_dir_path.glob("*"))
+                self.assertEqual(len(baks), 1, f"Expected exactly 1 .bak file, got {baks}")
+                self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], compute_file_fingerprint(bundle_p))
+
+    def test_06_dec21_precedence_over_dec18_and_non_sticky_bypass(self) -> None:
+        """DEC-21 evaluates before DEC-18; Overwrite skips DEC-18 once; failed Overwrite does not stick."""
+        bundle_p = (self.tmp_dir / "diverged.unity3d").resolve()
+        bundle_p.write_bytes(b"DISK_NEWER")
+        old_fp = FileFingerprint(size=5, mtime_ns=12345, sha256="0" * 64)
+        doc = _make_doc("Stale mem")
+
+        app = self._make_app()
+        app.open_documents[bundle_p] = {
+            "doc": doc,
+            "env": MagicMock(),
+            "obj": MagicMock(),
+            "is_bundle": True,
+            "dirty": True,
+            "stale_disk_diverged": True,
+            "plain_text": "",
+            "boxes_count": 1,
+            "current_box_idx": 0,
+            "is_box0_active": False,
+            "locked_box_uids": set(),
+            "modified_box_uids": set(),
+            "original_jp_by_uid": {},
+            "source_fingerprint": old_fp,
+        }
+        app.current_file_path = bundle_p
+        app.current_doc = doc
+        app.current_unity_env = app.open_documents[bundle_p]["env"]
+        app.current_text_obj = app.open_documents[bundle_p]["obj"]
+        app.is_bundle_file = True
+        app.is_dirty = True
+        app.txt_dialogue._text = "Stale mem"
+        app.speaker_var.set("Hero")
+
+        # (a) Failed DEC-21 Overwrite restores stale_disk_diverged=True and does NOT stick bypass_dec18
+        with patch("misora.messagebox.askyesnocancel", return_value=False) as mock_ask, \
+             patch("misora.save_bundle_story", side_effect=OSError("disk error")), \
+             patch("misora.messagebox.showerror"):
+            self.assertFalse(app.on_save())
+            self.assertEqual(mock_ask.call_count, 1)
+            self.assertIn("Disk Copy Diverged", mock_ask.call_args[0][0])
+        self.assertTrue(app.open_documents[bundle_p]["stale_disk_diverged"])
+
+        # Next Save still prompts DEC-21 first; Cancel aborts cleanly
+        with patch("misora.messagebox.askyesnocancel", return_value=None) as mock_ask, \
+             patch("misora.save_bundle_story") as mock_save:
+            self.assertFalse(app.on_save())
+            self.assertEqual(mock_ask.call_count, 1)
+            self.assertIn("Disk Copy Diverged", mock_ask.call_args[0][0])
+            mock_save.assert_not_called()
+
+        # (b) Confirmed DEC-21 Overwrite fires ONLY 1 prompt, passes expected_source_sha256=None, refreshes fp
+        def _write_ok(_env, _obj, _doc, out_p, **_kw):
+            Path(out_p).write_bytes(b"DEC21_OVERWRITE_OK")
+            return 18
+
+        with patch("misora.messagebox.askyesnocancel", return_value=False) as mock_ask, \
+             patch("misora.save_bundle_story", side_effect=_write_ok) as mock_save:
+            self.assertTrue(app.on_save())
+            self.assertEqual(mock_ask.call_count, 1)
+            self.assertIsNone(mock_save.call_args.kwargs["expected_source_sha256"])
+        self.assertFalse(app.open_documents[bundle_p]["stale_disk_diverged"])
+        self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], compute_file_fingerprint(bundle_p))
+
+    def test_07_all_six_refresh_paths_update_fingerprint(self) -> None:
+        """All 6 .unity3d write/reload paths refresh entry['source_fingerprint']."""
+        bundle_dir = self.tmp_dir / "bundles"
+        bundle_dir.mkdir(parents=True, exist_ok=True)
+        bundle_p = (bundle_dir / "six_paths.unity3d").resolve()
+        app = self._make_app()
+        app.folder_path_var.set(str(bundle_dir))
+
+        # Path 1: open_file()
+        bundle_p.write_bytes(b"V1")
+        doc1 = _make_doc("Target V1")
+        doc1._source_fingerprint = compute_file_fingerprint(bundle_p)
+        with patch("misora.load_bundle_story", return_value=(doc1, MagicMock(), MagicMock(), "story")):
+            self.assertTrue(app.open_file(bundle_p))
+        self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], doc1._source_fingerprint)
+
+        # Path 2: on_save()
+        app.txt_dialogue._text = "Target V1"
+        app.speaker_var.set("Hero")
+
+        def _write_v2(_env, _obj, _doc, out_p, **_kw):
+            Path(out_p).write_bytes(b"V2_ONSAVE")
+            return 9
+
+        with patch("misora.save_bundle_story", side_effect=_write_v2):
+            self.assertTrue(app.on_save())
+        self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], compute_file_fingerprint(bundle_p))
+
+        # Path 3: _save_document_entry() (inactive)
+        other_p = (self.tmp_dir / "other_active.txt").resolve()
+        other_p.write_text("Other", encoding="utf-8")
+        self.assertTrue(app.open_file(other_p))
+
+        def _write_v3(_env, _obj, _doc, out_p, **_kw):
+            Path(out_p).write_bytes(b"V3_ENTRY_SAVE")
+            return 13
+
+        with patch("misora.save_bundle_story", side_effect=_write_v3):
+            self.assertTrue(app._save_document_entry(bundle_p))
+        self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], compute_file_fingerprint(bundle_p))
+
+        # Path 4a & 4b: reload_from_disk=True and _reload_diverged_entry_from_disk()
+        bundle_p.write_bytes(b"V4A_RELOAD")
+        doc4a = _make_doc("Target V4A")
+        doc4a._source_fingerprint = compute_file_fingerprint(bundle_p)
+        with patch("misora.load_bundle_story", return_value=(doc4a, MagicMock(), MagicMock(), "story")), \
+             patch("misora.dispose_unity_env"):
+            self.assertTrue(app.open_file(bundle_p, reload_from_disk=True))
+        self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], doc4a._source_fingerprint)
+
+        # Switch to other_p so bundle_p is genuinely inactive when _reload_diverged_entry_from_disk runs
+        self.assertTrue(app.open_file(other_p))
+        bundle_p.write_bytes(b"V4B_DIVERGED_RELOAD")
+        doc4b = _make_doc("Target V4B")
+        doc4b._source_fingerprint = compute_file_fingerprint(bundle_p)
+        with patch("misora.load_bundle_story", return_value=(doc4b, MagicMock(), MagicMock(), "story")), \
+             patch("misora.dispose_unity_env"):
+            self.assertTrue(app._reload_diverged_entry_from_disk(bundle_p, app.open_documents[bundle_p]))
+        self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], doc4b._source_fingerprint)
+
+        # Path 5: on_replace_all() (passes rep_fp.sha256 to save_bundle_story & refreshes on post-write reload)
+        app.search_var.set("Target")
+        app.replace_var.set("Replaced")
+        doc5_scan = _make_doc("Target V4B")
+        doc5_rep = _make_doc("Target V4B")
+        doc5_rep._source_fingerprint = doc4b._source_fingerprint
+        doc5_rel = _make_doc("Replaced V4B")
+
+        def _write_v5(_env, _obj, _doc, out_p, **_kw):
+            Path(out_p).write_bytes(b"V5_REPLACE_ALL")
+            return 14
+
+        with patch("misora.load_bundle_story", side_effect=[
+            (doc5_scan, MagicMock(), MagicMock(), "story"),
+            (doc5_rep, MagicMock(), MagicMock(), "story"),
+            (doc5_rel, MagicMock(), MagicMock(), "story"),
+        ]), patch("misora.save_bundle_story", side_effect=_write_v5) as mock_save, \
+             patch("misora.dispose_unity_env"), \
+             patch("misora.messagebox.askyesno", return_value=True), \
+             patch("misora.messagebox.showinfo"):
+            app.on_replace_all()
+        self.assertEqual(mock_save.call_args.kwargs["expected_source_sha256"], doc4b._source_fingerprint.sha256)
+        self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], compute_file_fingerprint(bundle_p))
+
+        # Path 6: _sync_open_bundle_after_disk_restore() (BulkFileDelta Undo/Redo, single load call)
+        orig_bak = self.tmp_dir / "orig_v6.unity3d"
+        mod_bak = self.tmp_dir / "mod_v6.unity3d"
+        orig_bak.write_bytes(b"V6_RESTORED")
+        mod_bak.write_bytes(b"V5_REPLACE_ALL")
+        app._restore_bundle_atomic = lambda src, dst: Path(dst).write_bytes(Path(src).read_bytes())
+        doc6 = _make_doc("Restored V6")
+        delta = BulkFileDelta("Bulk restore", [(str(bundle_p), str(orig_bak), str(mod_bak), True)])
+        with patch("misora.load_bundle_story", return_value=(doc6, MagicMock(), MagicMock(), "story")) as mock_load, \
+             patch("misora.dispose_unity_env"):
+            self.assertTrue(app._apply_delta(delta, reverse=True, refresh_ui=False))
+        self.assertEqual(mock_load.call_count, 1)
+        self.assertEqual(app.open_documents[bundle_p]["source_fingerprint"], compute_file_fingerprint(bundle_p))
+
+    def test_08_multi_doc_exit_reentrancy_and_close_file_conflict_safety(self) -> None:
+        """Multi-doc _on_app_exit() conflict abort + re-entrancy guard + close_file() conflict abort."""
+        b_a = (self.tmp_dir / "doc_a.unity3d").resolve()
+        b_b = (self.tmp_dir / "doc_b.unity3d").resolve()
+        b_a.write_bytes(b"DOC_A_INIT")
+        b_b.write_bytes(b"DOC_B_INIT")
+        fp_a = compute_file_fingerprint(b_a)
+        fp_b = compute_file_fingerprint(b_b)
+
+        doc_a = _make_doc("A text")
+        doc_b = _make_doc("B text")
+
+        app = self._make_app()
+        app.open_documents[b_a] = {
+            "doc": doc_a, "env": MagicMock(), "obj": MagicMock(),
+            "is_bundle": True, "dirty": True, "plain_text": "",
+            "boxes_count": 1, "current_box_idx": 0, "is_box0_active": False,
+            "locked_box_uids": set(), "modified_box_uids": set(), "original_jp_by_uid": {},
+            "source_fingerprint": fp_a,
+        }
+        app.open_documents[b_b] = {
+            "doc": doc_b, "env": MagicMock(), "obj": MagicMock(),
+            "is_bundle": True, "dirty": True, "plain_text": "",
+            "boxes_count": 1, "current_box_idx": 0, "is_box0_active": False,
+            "locked_box_uids": set(), "modified_box_uids": set(), "original_jp_by_uid": {},
+            "source_fingerprint": fp_b,
+        }
+        app.current_file_path = b_b
+        app.current_doc = doc_b
+        app.current_unity_env = app.open_documents[b_b]["env"]
+        app.current_text_obj = app.open_documents[b_b]["obj"]
+        app.is_bundle_file = True
+        app.is_dirty = True
+        app.txt_dialogue._text = "B text"
+        app.speaker_var.set("Hero")
+
+        # External edit on Doc B only
+        b_b.write_bytes(b"DOC_B_EXTERNAL_CHANGE")
+
+        def _save_a(_env, _obj, _doc, out_p, **_kw):
+            Path(out_p).write_bytes(b"DOC_A_SAVED")
+            return 11
+
+        # (a) _on_app_exit(): Doc A saves cleanly; Doc B conflict -> Cancel aborts exit, resets _exit_in_progress,
+        #     and re-entrancy call during prompt is blocked.
+        reentrant_attempted = []
+
+        def _prompt_with_reentrancy(title, *_args, **_kw):
+            if len(reentrant_attempted) == 0:
+                reentrant_attempted.append(True)
+                app._on_app_exit()  # must be blocked by _exit_in_progress!
+            if "External Bundle Modified" in title:
+                return None  # Cancel on Doc B conflict
+            return True  # Save on exit prompt
+
+        with patch("misora.messagebox.askyesnocancel", side_effect=_prompt_with_reentrancy) as mock_ask, \
+             patch("misora.save_bundle_story", side_effect=_save_a):
+            app._on_app_exit()
+
+        app.destroy.assert_not_called()
+        self.assertFalse(app._exit_in_progress)
+        self.assertFalse(app.open_documents[b_a]["dirty"])
+        self.assertEqual(app.open_documents[b_a]["source_fingerprint"], compute_file_fingerprint(b_a))
+        self.assertTrue(app.open_documents[b_b]["dirty"])
+        self.assertEqual(mock_ask.call_count, 3)  # Save A? -> Save B? -> Conflict B (re-entrant call added 0)
+
+        # (b) _on_app_exit() with Reload on Doc B conflict also aborts exit cleanly
+        reloaded_b = _make_doc("B reloaded")
+        reloaded_b._source_fingerprint = compute_file_fingerprint(b_b)
+        with patch("misora.messagebox.askyesnocancel", side_effect=[True, True]), \
+             patch("misora.load_bundle_story", return_value=(reloaded_b, MagicMock(), MagicMock(), "story")), \
+             patch("misora.dispose_unity_env"):
+            app._on_app_exit()
+        app.destroy.assert_not_called()
+        self.assertFalse(app._exit_in_progress)
+        self.assertIs(app.current_doc, reloaded_b)
+        self.assertFalse(app.is_dirty)
+
+        # (c) close_file() on dirty conflicting bundle with Save -> Cancel keeps tab open
+        app.is_dirty = True
+        app.open_documents[b_b]["dirty"] = True
+        b_b.write_bytes(b"DOC_B_EXTERNAL_CHANGE_2")
+        with patch("misora.messagebox.askyesnocancel", side_effect=[True, None]):
+            self.assertFalse(app.close_file(b_b))
+        self.assertIn(b_b, app.open_documents)
+
+
+if __name__ == "__main__":
+    unittest.main()

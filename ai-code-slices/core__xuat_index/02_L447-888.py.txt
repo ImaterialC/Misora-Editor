@@ -1,0 +1,442 @@
+ACTIVE = "Active Game"
+BACKUP = "BackUp Translation"
+ARCHIVE = "XUAT Cleanup Archive"
+_ARCHIVE_HEADER = re.compile(
+    r"# \[[^\]]+\] op=.+? \| source=(.+?) \| encoding=.+? \| "
+    r"bom=(?:true|false) \| newline=.+? \| story=.*? \| reason=.*"
+)
+
+
+def _parse_rows(path: Path, relative: str, text: str, category: str):
+    """Read both combined and per-source blocks. Header labels are never paths to open."""
+    label = ""
+    for number, (line, _) in enumerate(split_lines_preserve_eol(text), 1):
+        if line.startswith("# ["):
+            header = _ARCHIVE_HEADER.fullmatch(line)
+            if category != ARCHIVE and header:
+                raise _UnsafePath("Cleanup archive disguised as dictionary")
+            label = header[1] if header and category == ARCHIVE else ""
+            continue
+        if category == ARCHIVE and not label:
+            continue
+        pair = split_xuat_line(line)
+        if pair and pair[0].strip():
+            key, value = pair
+            yield XuatEntry(path, relative, number, key, value, unescape_xuat_value(value), category, label)
+
+
+class _UnsafePath(ValueError):
+    """A policy exclusion during discovery. A later substitution is a scan error."""
+
+
+def _identity(path):
+    # Only ordinary drive/UNC paths may carry the extended Windows spelling.
+    return os.path.normcase(os.path.abspath(_strip_long_path_prefix(Path(path))))
+
+
+def _canonical(path, category):
+    # Reject all reparse ancestors, 8.3 redirects, device namespaces and
+    # multi-link files. Case and ordinary extended drive/UNC spellings coalesce.
+    path = _strip_long_path_prefix(path).absolute()
+    if ".." in path.parts or (os.name == "nt" and (
+            not path.drive or path.drive.startswith(("\\\\.\\", "\\\\?\\"))
+            or any(":" in part or part.endswith((" ", ".")) for part in path.parts[1:]))):
+        raise _UnsafePath("Ambiguous path")
+    for part in (*reversed(path.parents), path):
+        info = _to_long_path(part).lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise _UnsafePath("Links and junctions are excluded")
+    real = _strip_long_path_prefix(_to_long_path(path).resolve(strict=True))
+    in_game = _is_inside_canonical_en_text(real)
+    if (_identity(real) != _identity(path) or in_game != (category == ACTIVE)
+            or (in_game and any(p.casefold() == BACKUP.casefold() for p in real.parts))):
+        raise _UnsafePath("Outside the allowed category")
+    if not stat.S_ISDIR(info.st_mode) and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
+        raise _UnsafePath("Special file or hard link")
+    return real
+
+
+def _verify_open(stream, path, category, roots):
+    """Check the opened object itself before consuming bytes, including parent swaps."""
+    current = _canonical(path, category)
+    if not any(current == root or current.is_relative_to(root) for root in roots):
+        raise ValueError("Source outside indexed roots")
+    info = os.fstat(stream.fileno())
+    if not stat.S_ISREG(info.st_mode) or not os.path.samestat(info, _to_long_path(current).stat()):
+        raise ValueError("Source replaced during open")
+    change = info.st_ctime_ns
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        handle = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+        buf = ctypes.create_unicode_buffer(32768)
+        size = ctypes.windll.kernel32.GetFinalPathNameByHandleW(handle, buf, len(buf), 0)
+        if not 0 < size < len(buf) or _identity(buf.value) != _identity(current):
+            raise ValueError("Opened handle points outside the indexed path")
+        # Windows st_ctime is creation time. FILE_BASIC_INFO.ChangeTime
+        # also catches in-place edits that restore the previous write time.
+        basic = (ctypes.c_int64 * 5)()
+        if not ctypes.windll.kernel32.GetFileInformationByHandleEx(handle, 0, basic, ctypes.sizeof(basic)):
+            raise ctypes.WinError()
+        change = (basic[3] - 116444736000000000) * 100  # FILETIME to Unix ns
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size, change
+
+
+def _read_source(path, category, roots, previous_stamp=None):
+    _canonical(path, category)
+    with _to_long_path(path).open("rb") as stream:
+        stamp = _verify_open(stream, path, category, roots)
+        if stamp == previous_stamp:
+            return stamp, None
+        raw = stream.read()
+        if _verify_open(stream, path, category, roots) != stamp:
+            raise ValueError("File changed while reading")
+        return stamp, raw
+
+
+def read_indexed_source(index, row):
+    path = row.file_path
+    _, raw = _read_source(path, row.category, index.roots)
+    if hashlib.sha256(raw).hexdigest() != index.file_fingerprints.get(path):
+        raise ValueError("Source changed")
+    return detect_encoding_and_decode(raw).text
+
+
+def _files(idx, category, cancel_event):
+    suffix = ".xuat.old" if category == ARCHIVE else ".txt"
+    seen = set()
+
+    def walk(path, root):
+        try:
+            real = _canonical(path, category)
+            key = _identity(real)
+            if key in seen:
+                return
+            seen.add(key)
+            if stat.S_ISDIR(_to_long_path(real).stat().st_mode):
+                with os.scandir(_to_long_path(real)) as it:
+                    entries = sorted(it, key=lambda e: e.name.casefold())
+                # Process files before subdirectories to preserve active index precedence.
+                directories = []
+                for entry in entries:
+                    if cancel_event and cancel_event.is_set():
+                        return
+                    child = real / entry.name
+                    if entry.is_symlink() or entry.is_dir(follow_symlinks=False):
+                        directories.append(child)
+                    elif entry.name.lower().endswith(suffix) and not _is_excluded_xuat_file(child):
+                        yield from walk(child, root)
+                for child in directories:
+                    if cancel_event and cancel_event.is_set():
+                        return
+                    yield from walk(child, root)
+            elif real.name.lower().endswith(suffix) and not _is_excluded_xuat_file(real):
+                yield real, str(real.relative_to(root)) if real != root else real.name
+            else:
+                raise ValueError("Expected a source directory")
+        except _UnsafePath:
+            idx.excluded_paths.append(path)
+            if idx.health == ScanHealth.OK:
+                idx.health = ScanHealth.EXCLUDED
+        except (OSError, RuntimeError, ValueError) as exc:
+            idx.health = ScanHealth.ERROR
+            _record_skip(idx, path, str(exc), blocking=True)
+
+    for root in idx.roots:
+        if cancel_event and cancel_event.is_set():
+            return
+        if category != ACTIVE:
+            # Only an absent optional root is benign. Losing it after discovery
+            # or failing to enumerate an existing directory is incomplete.
+            try:
+                _to_long_path(root).lstat()
+            except FileNotFoundError:
+                if idx.health == ScanHealth.OK:
+                    idx.health = ScanHealth.MISSING
+                continue
+            except OSError as exc:
+                idx.health = ScanHealth.ERROR
+                _record_skip(idx, root, str(exc), blocking=True)
+                continue
+        yield from walk(root, root)
+
+
+def _format_decode_error(raw: bytes, exc: UnicodeDecodeError) -> str:
+    """Compute BOM-aware 1-based logical line number (CR/LF/CRLF) and absolute byte offset."""
+    if raw.startswith(b"\xef\xbb\xbf"):
+        bom_len, unit, cr, lf = 3, 1, b"\r", b"\n"
+    elif raw.startswith(b"\xff\xfe"):
+        bom_len, unit, cr, lf = 2, 2, b"\r\x00", b"\n\x00"
+    elif raw.startswith(b"\xfe\xff"):
+        bom_len, unit, cr, lf = 2, 2, b"\x00\r", b"\x00\n"
+    else:
+        bom_len, unit, cr, lf = 0, 1, b"\r", b"\n"
+    rel_start = max(0, int(getattr(exc, "start", 0) or 0))
+    abs_offset = min(len(raw), bom_len + rel_start)
+    span = raw[bom_len:abs_offset]
+    line_no = 1
+    if unit == 2:
+        limit = len(span) - (len(span) % 2)
+        i = 0
+        while i < limit:
+            cu = span[i:i + 2]
+            if cu == cr:
+                line_no += 1
+                if i + 2 < limit and span[i + 2:i + 4] == lf:
+                    i += 4
+                    continue
+            elif cu == lf:
+                line_no += 1
+            i += 2
+    else:
+        n = len(span)
+        i = 0
+        while i < n:
+            b = span[i:i + 1]
+            if b == cr:
+                line_no += 1
+                if i + 1 < n and span[i + 1:i + 2] == lf:
+                    i += 2
+                    continue
+            elif b == lf:
+                line_no += 1
+            i += 1
+    encoding = getattr(exc, "encoding", "") or "text"
+    reason = getattr(exc, "reason", "") or str(exc)
+    return f"line {line_no}, byte {abs_offset}: {encoding} decode error ({reason})"
+
+
+PARALLEL_XUAT_THRESHOLD = 4
+MAX_XUAT_WORKERS = 8
+
+
+def _xuat_worker_count(file_count: int) -> int:
+    """Return bounded worker count for parallel XUAT file scanning."""
+    return min(MAX_XUAT_WORKERS, max(2, os.cpu_count() or 2), max(1, file_count))
+
+
+@dataclass(frozen=True)
+class _FileScanOutcome:
+    """Immutable per-file scan outcome keyed by original discovery order."""
+    order_idx: int
+    path: Path
+    status: str  # "ok", "decode_skip", "unsafe", "error", "cancelled"
+    rows: Optional[Tuple[XuatEntry, ...]] = None
+    stamp: Optional[Tuple[int, ...]] = None
+    digest: Optional[str] = None
+    recent_raw: Optional[bytes] = None
+    error_reason: str = ""
+
+
+def _scan_single_file(
+    order_idx: int,
+    path: Path,
+    rel: str,
+    category: str,
+    roots: Tuple[Path, ...],
+    prev_digest: Optional[str],
+    prev_rows: Optional[Tuple[XuatEntry, ...]],
+    prev_recent: Optional[bytes],
+    prev_stamp: Optional[Tuple[int, ...]],
+    cancel_event: Optional[threading.Event],
+) -> _FileScanOutcome:
+    """Read, hash, decode, and parse a single discovered XUAT file without mutating shared index state."""
+    if cancel_event and cancel_event.is_set():
+        return _FileScanOutcome(order_idx=order_idx, path=path, status="cancelled")
+    try:
+        digest = prev_digest
+        rows = prev_rows
+        # Two writes can share one filesystem clock tick. Compare bytes
+        # for recent files through the next scan, without rehashing identical data.
+        cached_stamp = prev_stamp if prev_recent is None else None
+        stamp, raw = _read_source(path, category, roots, cached_stamp)
+        if cancel_event and cancel_event.is_set():
+            return _FileScanOutcome(order_idx=order_idx, path=path, status="cancelled")
+        recent_raw = (
+            raw if (raw is not None and stamp[-1] >= time.time_ns() - 2_000_000_000) else None
+        )
+        if raw is not None and (raw != prev_recent or stamp != prev_stamp):
+            digest = hashlib.sha256(raw).hexdigest()
+            if rows is None or digest != prev_digest:
+                if cancel_event and cancel_event.is_set():
+                    return _FileScanOutcome(order_idx=order_idx, path=path, status="cancelled")
+                try:
+                    decoded = detect_encoding_and_decode(raw)
+                except UnicodeDecodeError as dec_exc:
+                    return _FileScanOutcome(
+                        order_idx=order_idx,
+                        path=path,
+                        status="decode_skip",
+                        error_reason=_format_decode_error(raw, dec_exc),
+                    )
+                if cancel_event and cancel_event.is_set():
+                    return _FileScanOutcome(order_idx=order_idx, path=path, status="cancelled")
+                try:
+                    rows = tuple(_parse_rows(path, rel, decoded.text, category))
+                except _UnsafePath:
+                    return _FileScanOutcome(order_idx=order_idx, path=path, status="unsafe")
+        return _FileScanOutcome(
+            order_idx=order_idx,
+            path=path,
+            status="ok",
+            rows=rows,
+            stamp=stamp,
+            digest=digest,
+            recent_raw=recent_raw,
+        )
+    except Exception as exc:
+        return _FileScanOutcome(
+            order_idx=order_idx,
+            path=path,
+            status="error",
+            error_reason=str(exc),
+        )
+
+
+def _merge_scan_outcome(idx: XuatIndex, outcome: _FileScanOutcome) -> bool:
+    """Merge one per-file outcome into idx in deterministic discovery order. Returns False if cancelled."""
+    if outcome.status == "cancelled":
+        return False
+    if outcome.status == "ok":
+        if outcome.recent_raw is not None:
+            idx.recent_bytes[outcome.path] = outcome.recent_raw
+        idx.file_rows[outcome.path] = outcome.rows
+        idx.files_indexed.append(outcome.path)
+        idx.file_stats[outcome.path] = outcome.stamp
+        idx.file_fingerprints[outcome.path] = outcome.digest
+    elif outcome.status == "decode_skip":
+        _record_skip(idx, outcome.path, outcome.error_reason, blocking=False)
+        if idx.health in (ScanHealth.OK, ScanHealth.EXCLUDED, ScanHealth.MISSING):
+            idx.health = ScanHealth.PARTIAL
+    elif outcome.status == "unsafe":
+        idx.excluded_paths.append(outcome.path)
+        if idx.health == ScanHealth.OK:
+            idx.health = ScanHealth.EXCLUDED
+    else:
+        idx.health = ScanHealth.ERROR
+        _record_skip(idx, outcome.path, outcome.error_reason, blocking=True)
+    return True
+
+
+def _scan(roots, category, previous, cancel_event, progress_cb=None):
+    """Open even reused files to catch sharing violations. Only hash changed stamps."""
+    idx = XuatIndex(list(dict.fromkeys(_strip_long_path_prefix(p).absolute() for p in roots)))
+    if previous is None or previous.roots != idx.roots:
+        previous = XuatIndex()
+
+    discovered = list(_files(idx, category, cancel_event))
+    if cancel_event and cancel_event.is_set():
+        idx.health = ScanHealth.CANCELLED
+        return idx
+
+    roots_tuple = tuple(idx.roots)
+    if len(discovered) < PARALLEL_XUAT_THRESHOLD:
+        for order_idx, (path, rel) in enumerate(discovered):
+            if cancel_event and cancel_event.is_set():
+                idx.health = ScanHealth.CANCELLED
+                return idx
+            idx.files_scanned += 1
+            if progress_cb:
+                try:
+                    progress_cb(idx.files_scanned, path.name)
+                except Exception:
+                    pass
+            outcome = _scan_single_file(
+                order_idx,
+                path,
+                rel,
+                category,
+                roots_tuple,
+                previous.file_fingerprints.get(path),
+                previous.file_rows.get(path),
+                previous.recent_bytes.get(path),
+                previous.file_stats.get(path),
+                cancel_event,
+            )
+            if not _merge_scan_outcome(idx, outcome):
+                idx.health = ScanHealth.CANCELLED
+                return idx
+    else:
+        outcomes: List[Optional[_FileScanOutcome]] = [None] * len(discovered)
+        cancelled = False
+        pool = ThreadPoolExecutor(
+            max_workers=_xuat_worker_count(len(discovered)),
+            thread_name_prefix="misora-xuat",
+        )
+        try:
+            future_to_meta: Dict[Any, Tuple[int, Path]] = {}
+            for order_idx, (path, rel) in enumerate(discovered):
+                if cancel_event and cancel_event.is_set():
+                    cancelled = True
+                    break
+                fut = pool.submit(
+                    _scan_single_file,
+                    order_idx,
+                    path,
+                    rel,
+                    category,
+                    roots_tuple,
+                    previous.file_fingerprints.get(path),
+                    previous.file_rows.get(path),
+                    previous.recent_bytes.get(path),
+                    previous.file_stats.get(path),
+                    cancel_event,
+                )
+                future_to_meta[fut] = (order_idx, path)
+            if not cancelled:
+                for fut in as_completed(future_to_meta):
+                    order_idx, path = future_to_meta[fut]
+                    if cancel_event and cancel_event.is_set():
+                        cancelled = True
+                        break
+                    outcome = fut.result()
+                    outcomes[order_idx] = outcome
+                    if outcome.status == "cancelled":
+                        cancelled = True
+                        break
+                    idx.files_scanned += 1
+                    if progress_cb:
+                        try:
+                            progress_cb(idx.files_scanned, path.name)
+                        except Exception:
+                            pass
+                    if cancel_event and cancel_event.is_set():
+                        cancelled = True
+                        break
+        except Exception:
+            cancelled = True
+            raise
+        finally:
+            if cancelled:
+                pool.shutdown(wait=False, cancel_futures=True)
+            else:
+                pool.shutdown(wait=True)
+
+        if cancelled or (cancel_event and cancel_event.is_set()):
+            idx.health = ScanHealth.CANCELLED
+            return idx
+
+        for outcome in outcomes:
+            if outcome is None or not _merge_scan_outcome(idx, outcome):
+                idx.health = ScanHealth.CANCELLED
+                return idx
+
+    if cancel_event and cancel_event.is_set():
+        idx.health = ScanHealth.CANCELLED
+        return idx
+    if (previous.roots == idx.roots and previous.files_indexed == idx.files_indexed
+            and previous.health == idx.health and previous.excluded_paths == idx.excluded_paths
+            and previous.file_fingerprints == idx.file_fingerprints
+            and previous.file_stats == idx.file_stats and previous.skipped_files == idx.skipped_files
+            and previous.blocking_skipped_files == idx.blocking_skipped_files
+            and previous.decode_skipped_files == idx.decode_skipped_files):
+        return previous
+    for rows in idx.file_rows.values():
+        for row in rows:
+            if cancel_event and cancel_event.is_set():
+                idx.health = ScanHealth.CANCELLED
+                return idx
+            idx.add_entry(row)
+    return idx
+
+

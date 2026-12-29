@@ -1,0 +1,526 @@
+"""Segment-preserving replacement and the Replace All workflow."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
+
+from core.workspace import SEARCH_SCOPES, normalize_search_scope
+from ui import replace_prescan_dialog as prescan
+from ui.kernels.document_io_kernel import _box_structural_signature, search_scope_path
+from ui.kernels.persistence_kernel import _invalidate_search_cache_path
+from ui.legacy_seam import legacy_host as host
+
+
+def _replace_box_preserving_segments(
+    self,
+    doc: Any,
+    box_index: int,
+    matcher: Callable[[str], List[Any]],
+    replace_text: str,
+    is_regex: bool = False,
+    ignore_ws: bool = False,
+    regex_pattern: Optional[host.re.Pattern] = None,
+    count: int = 0,
+) -> Tuple[bool, int, bool]:
+    """Replace matches in a box while preserving multi-segment pause boundaries (MAP-011 / STAB-W1-02).
+
+    When len(box.segs) > 1, applies replacement independently per segment and passes
+    uniform clean/XUAT seg_texts to doc.inject_box(). If matcher hits box.clean_text
+    across a segment boundary with 0 per-segment hits, skips that boundary-spanning
+    match so pause boundaries are never flattened.
+    Returns (modified, replacements_applied, skipped_cross_segment).
+    """
+    box = doc.boxes[box_index]
+    flat_matches = matcher(box.clean_text)
+    if not flat_matches:
+        return False, 0, False
+
+    segs = getattr(box, "segs", None) or []
+    if len(segs) <= 1:
+        new_tx, hits = self._apply_compiled_replacement(
+            box.clean_text,
+            matcher,
+            replace_text,
+            is_regex=is_regex,
+            ignore_ws=ignore_ws,
+            count=count,
+            regex_pattern=regex_pattern,
+        )
+        if hits <= 0 or new_tx == box.clean_text:
+            return False, 0, False
+        doc.inject_box(box_index, None, new_tx)
+        return True, hits, False
+
+    new_seg_texts: List[str] = []
+    orig_seg_cleans: List[str] = []
+    total_seg_hits = 0
+    for seg in segs:
+        seg_clean = host.game_to_xuat(seg.text)
+        orig_seg_cleans.append(seg_clean)
+        remaining = max(0, count - total_seg_hits) if count > 0 else 0
+        if count > 0 and remaining == 0:
+            new_seg_texts.append(seg_clean)
+            continue
+        new_seg_tx, seg_hits = self._apply_compiled_replacement(
+            seg_clean,
+            matcher,
+            replace_text,
+            is_regex=is_regex,
+            ignore_ws=ignore_ws,
+            count=remaining,
+            regex_pattern=regex_pattern,
+        )
+        if seg_hits > 0:
+            new_seg_texts.append(new_seg_tx)
+            total_seg_hits += seg_hits
+        else:
+            new_seg_texts.append(seg_clean)
+
+    if total_seg_hits <= 0:
+        return False, 0, True
+
+    if new_seg_texts == orig_seg_cleans:
+        return False, 0, False
+
+    new_flat_text = "".join(new_seg_texts)
+    doc.inject_box(box_index, None, new_flat_text, seg_texts=new_seg_texts)
+    return True, total_seg_hits, False
+
+
+def on_replace_next(self) -> None:
+    """Find and replace the next occurrence in the active file."""
+    find_text = self.search_var.get()
+    replace_text = self.replace_var.get()
+    if not find_text:
+        return
+
+    if not self.current_file_path:
+        host.messagebox.showinfo("Replace", "No active file open to replace in.")
+        return
+
+    match_case = bool(getattr(self, "var_case", None) and self.var_case.get())
+    use_regex = bool(getattr(self, "var_regex", None) and self.var_regex.get())
+    ignore_ws = bool(getattr(self, "var_ignore_ws", None) and self.var_ignore_ws.get()) if getattr(self, "var_ignore_ws", None) is not None else False
+
+    try:
+        opts = host.SearchOptions(
+            query=find_text,
+            match_case=match_case,
+            use_regex=use_regex,
+            ignore_whitespace=ignore_ws,
+        )
+        search_engine = getattr(self, "search_engine", None)
+        compile_fn = search_engine._compile_matcher if search_engine else host.ProjectSearchEngine._compile_matcher
+        matcher = compile_fn(opts)
+    except Exception as e:
+        self.set_status(f"Invalid search pattern: {e}", is_error=True)
+        host.messagebox.showerror("Search Error", f"Invalid search pattern:\n{e}")
+        return
+
+    if vars(self).get("subtitle_session"):
+        return self._subtitle_workspace.replace(matcher, replace_text, use_regex, ignore_ws, all_rows=False)
+    if self.current_doc and self.current_doc.boxes:
+        if getattr(self, "is_box0_active", False):
+            notice = "Replace Next is not available on Box 0 metadata."
+            self.show_toast(notice)
+            self.set_status(notice)
+            return
+        self._flush_quick_edit_session()
+        if not 0 <= self.current_box_idx < len(self.current_doc.boxes):
+            return
+        box = self.current_doc.boxes[self.current_box_idx]
+        matches = matcher(box.clean_text)
+        if matches:
+            if self.is_box_locked(self.current_box_idx):
+                self.show_toast(f"🔒 Box {self.current_box_idx + 1} is locked against edits.")
+            else:
+                old_sp = box.speaker
+                old_tx = box.clean_text
+                box_uid = host._get_box_uid(box)
+                old_seg_texts = [host.game_to_xuat(seg.text) for seg in box.segs] if len(box.segs) > 1 else None
+                try:
+                    box_mod, num_replaced, skipped_cross_seg = self._replace_box_preserving_segments(
+                        self.current_doc,
+                        self.current_box_idx,
+                        matcher,
+                        replace_text,
+                        is_regex=use_regex,
+                        ignore_ws=ignore_ws,
+                        count=1,
+                    )
+                except Exception as e:
+                    self.logger.exception(f"Failed to replace in box {self.current_box_idx}:", e)
+                    self.set_status(f"Error replacing in box #{self.current_box_idx + 1}: {e}", is_error=True)
+                    return
+
+                if skipped_cross_seg and num_replaced == 0:
+                    notice = "Replace Next skipped: match spans a segment boundary; pause boundaries were preserved."
+                    self.show_toast(notice)
+                    self.set_status(notice)
+                    return
+                if not box_mod or num_replaced <= 0:
+                    return
+
+                updated_idx = host._resolve_edited_box_index(self.current_doc.boxes, box_uid, self.current_box_idx)
+                if updated_idx is None:
+                    self.set_status("Box disappeared during replacement.", is_error=True)
+                    return
+                refreshed_box = self.current_doc.boxes[updated_idx]
+                new_tx = refreshed_box.clean_text
+                new_seg_texts = (
+                    [host.game_to_xuat(seg.text) for seg in refreshed_box.segs]
+                    if old_seg_texts is not None else None
+                )
+                self.undo_journal.record(
+                    host.BoxEditDelta(
+                        box_index=updated_idx,
+                        old_speaker=old_sp,
+                        new_speaker=old_sp,
+                        old_text=old_tx,
+                        new_text=new_tx,
+                        file_path=str(self.current_file_path),
+                        box_uid=box_uid,
+                        source="replace",
+                        old_seg_texts=old_seg_texts,
+                        new_seg_texts=new_seg_texts,
+                    ),
+                    label=f"Replace in box #{updated_idx + 1}"
+                )
+                self.current_box_idx = updated_idx
+                self._modified_boxes.add(self.current_box_idx)
+                self._track_modified_box_uid(self.current_box_idx)
+                self._mark_document_dirty(self.current_file_path)
+                self._dirty_state_changed()
+                self._update_views()
+                self.lbl_status.config(text=f"Replaced 1 occurrence in Box #{self.current_box_idx + 1}")
+                return
+
+        total = len(self.current_doc.boxes)
+        for i in range(1, total):
+            next_idx = (self.current_box_idx + i) % total
+            if self.is_box_locked(next_idx):
+                continue
+            if matcher(self.current_doc.boxes[next_idx].clean_text):
+                self.current_box_idx = next_idx
+                self._update_views()
+                self.lbl_status.config(text=f"Found match in Box #{next_idx + 1}. Press Replace again to replace.")
+                return
+        host.messagebox.showinfo("Replace", f"No more occurrences of '{find_text}' found.")
+    elif not self.current_doc and self.current_file_path:
+        cur_tx = self._plain_text_content
+        matches = matcher(cur_tx)
+        if matches:
+            new_tx, _ = self._apply_compiled_replacement(
+                cur_tx, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=1
+            )
+            self.undo_journal.record(
+                host.PlainTextDelta(
+                    file_path=str(self.current_file_path),
+                    old_content=cur_tx,
+                    new_content=new_tx,
+                ),
+                label=f"Replace in {self.current_file_path.name}"
+            )
+            self._plain_text_content = new_tx
+            matched_k = self._find_open_doc_key(self.current_file_path)
+            if matched_k and matched_k in self.open_documents:
+                self.open_documents[matched_k]["plain_text"] = new_tx
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
+            self.lbl_status.config(text=f"Replaced 1 occurrence in {self.current_file_path.name}")
+        else:
+            host.messagebox.showinfo("Replace", f"'{find_text}' not found in current file.")
+
+
+def on_replace_all(self) -> None:
+    """Use editor undo locally and a confirmed disk transaction for broad scopes."""
+    find_text = self.search_var.get()
+    replace_text = self.replace_var.get()
+    if not find_text:
+        return
+
+    match_case = bool(getattr(self, "var_case", None) and self.var_case.get())
+    use_regex = bool(getattr(self, "var_regex", None) and self.var_regex.get())
+    ignore_ws = bool(getattr(self, "var_ignore_ws", None) and self.var_ignore_ws.get()) if getattr(self, "var_ignore_ws", None) is not None else False
+
+    try:
+        opts = host.SearchOptions(
+            query=find_text,
+            match_case=match_case,
+            use_regex=use_regex,
+            ignore_whitespace=ignore_ws,
+        )
+        search_engine = getattr(self, "search_engine", None)
+        compile_fn = search_engine._compile_matcher if search_engine else host.ProjectSearchEngine._compile_matcher
+        matcher = compile_fn(opts)
+    except Exception as e:
+        self.set_status(f"Invalid search pattern: {e}", is_error=True)
+        host.messagebox.showerror("Search Error", f"Invalid search pattern:\n{e}")
+        return
+
+    self._flush_quick_edit_session()
+    scope = normalize_search_scope(self.scope_var.get())
+    if scope == "current" or (scope == "opened" and len(self.open_documents) <= 1):
+        return _replace_current(self, find_text, replace_text, matcher, use_regex, ignore_ws)
+
+    if vars(self).get("_replace_preview_active"):
+        return
+    self._replace_preview_active = True
+    try:
+        if not self._flush_active_widget():
+            return
+        self._save_active_document_state()
+        try:
+            files, errors, roots = _enumerate_candidates(self, scope)
+            label = SEARCH_SCOPES[scope]
+            if scope != "opened":
+                label += "\n" + "\n".join(map(str, roots))
+            dirty = sum(_dirty(self, path) for path in files)
+            choice = prescan.ask_prescan(self, label, len(files), dirty, find_text, replace_text)
+            if choice == "current":
+                self.scope_var.set("current")
+                self._sync_scope_widgets()
+                return _replace_current(self, find_text, replace_text, matcher, use_regex, ignore_ws)
+            if choice != "scan":
+                return
+            snapshots = MappingProxyType({path: _snapshot(self, path) for path in files
+                                          if path in self.open_documents})
+            active = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
+            plan = prescan.run_scan(self, _scan_replace_all, files, matcher, snapshots, active,
+                                    label, tuple(errors))
+        except Exception as exc:
+            host.messagebox.showerror("Replace All", f"Preview failed: {exc}")
+            return
+        if plan is None:
+            self.set_status("Replace All cancelled. No files changed.")
+            return
+        # Only the UI thread can invalidate a cache, and only the entry we scanned.
+        for path in plan.conflicts:
+            entry = self.open_documents.get(path)
+            if entry is not None and _snapshot(self, path) == snapshots[path]:
+                entry["stale_disk_diverged"] = True
+        for path, reason in plan.scan_errors:
+            self.logger.warning("Search", f"Skipped '{path}' during Replace All: {reason}")
+        if not _confirm_replace_all(self, plan, find_text, replace_text):
+            return
+        current = self._find_open_doc_key(self.current_file_path) if self.current_file_path else None
+        if current != active or not self._flush_active_widget():
+            self.set_status("Editor changed during preview. Run Replace All again.")
+            return
+        self._save_active_document_state()
+        result = _write_replace_all(self, plan, matcher, replace_text, use_regex, ignore_ws)
+        _refresh_replaced_files(self, plan, result, find_text, replace_text)
+        _summarize_replace_all(self, plan, result, find_text, replace_text)
+    finally:
+        self._replace_preview_active = False
+
+
+def _replace_current(self, find_text, replace_text, matcher, use_regex, ignore_ws):
+    if not self.current_file_path:
+        host.messagebox.showinfo("Replace All", "No active file open.")
+        return
+    if vars(self).get("subtitle_session"):
+        return self._subtitle_workspace.replace(matcher, replace_text, use_regex, ignore_ws, all_rows=True)
+    if self.current_doc and self.current_doc.boxes:
+        count = 0
+        skipped_locked = 0
+        cross_segment_skipped_count = 0
+        unchanged_matches = 0
+        replace_exc: Optional[Exception] = None
+        self.undo_journal.begin_batch(
+            f"Replace All '{find_text}' in {self.current_file_path.name}",
+            file_path=self.current_file_path,
+        )
+        try:
+            for idx in range(len(self.current_doc.boxes)):
+                if idx >= len(self.current_doc.boxes):
+                    break
+                box = self.current_doc.boxes[idx]
+                flat_matches = matcher(box.clean_text)
+                if not flat_matches:
+                    continue
+                if self.is_box_locked(idx):
+                    skipped_locked += 1
+                    continue
+                old_sp = box.speaker
+                old_tx = box.clean_text
+                box_uid = host._get_box_uid(box)
+                old_seg_texts = [host.game_to_xuat(s.text) for s in box.segs] if len(box.segs) > 1 else None
+                box_mod, _, skipped_cross = self._replace_box_preserving_segments(
+                    self.current_doc,
+                    idx,
+                    matcher,
+                    replace_text,
+                    is_regex=use_regex,
+                    ignore_ws=ignore_ws,
+                )
+                if skipped_cross:
+                    cross_segment_skipped_count += 1
+                    continue
+                if not box_mod:
+                    unchanged_matches += 1
+                    continue
+                updated_idx = host._resolve_edited_box_index(self.current_doc.boxes, box_uid, idx)
+                if updated_idx is None:
+                    raise ValueError(f"Box #{idx + 1} disappeared during replacement.")
+                updated_box = self.current_doc.boxes[updated_idx]
+                new_tx = updated_box.clean_text
+                new_seg_texts = [host.game_to_xuat(s.text) for s in updated_box.segs] if len(updated_box.segs) > 1 else None
+                if new_tx == old_tx and new_seg_texts == old_seg_texts:
+                    unchanged_matches += 1
+                    continue
+                try:
+                    self.undo_journal.record(
+                        host.BoxEditDelta(
+                            box_index=updated_idx,
+                            old_speaker=old_sp,
+                            new_speaker=old_sp,
+                            old_text=old_tx,
+                            new_text=new_tx,
+                            file_path=str(self.current_file_path),
+                            box_uid=box_uid,
+                            source="replace",
+                            old_seg_texts=old_seg_texts,
+                            new_seg_texts=new_seg_texts,
+                        )
+                    )
+                except Exception:
+                    try:
+                        self.current_doc.inject_box(updated_idx, None, old_tx, seg_texts=old_seg_texts)
+                    except Exception as rb_exc:
+                        if getattr(self, "logger", None):
+                            self.logger.exception(f"Rollback failed for box {idx}:", rb_exc)
+                    raise
+                count += 1
+                self._modified_boxes.add(updated_idx)
+                self._track_modified_box_uid(updated_idx)
+                if box_uid is not None and box_uid != 0:
+                    if not hasattr(self, "_modified_box_uids"):
+                        self._modified_box_uids = set()
+                    self._modified_box_uids.add(box_uid)
+        except Exception as exc:
+            replace_exc = exc
+        finally:
+            self.undo_journal.end_batch()
+        if count > 0:
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
+        if replace_exc is not None:
+            err_msg = f"Replace All error after {count} replacement(s): {replace_exc}"
+            if getattr(self, "logger", None):
+                self.logger.exception("Replace All error:", replace_exc)
+            self.set_status(err_msg, is_error=True)
+            host.messagebox.showerror("Replace All Error", err_msg)
+            return
+        if count > 0:
+            msg = f"Replaced in {count} box(es) in {self.current_file_path.name}"
+            if skipped_locked > 0:
+                msg += f" ({skipped_locked} locked box(es) preserved)"
+            if cross_segment_skipped_count > 0:
+                msg += f" ({cross_segment_skipped_count} cross-segment match(es) skipped)"
+            self.set_status(msg)
+            self.show_toast(f"✓ {msg}")
+            if getattr(self, "logger", None):
+                self.logger.info("Search", f"Replaced all '{find_text}' -> '{replace_text}' in {count} boxes of {self.current_file_path.name}")
+        elif skipped_locked > 0 and cross_segment_skipped_count > 0:
+            self.set_status(f"All matching boxes: {skipped_locked} locked, {cross_segment_skipped_count} cross-segment skipped.")
+            host.messagebox.showinfo(
+                "Replace All",
+                f"Matches were found, but {skipped_locked} box(es) are locked and {cross_segment_skipped_count} match(es) span across segment boundaries.",
+            )
+        elif skipped_locked > 0:
+            self.set_status(f"All matching boxes ({skipped_locked}) are locked.")
+            host.messagebox.showinfo("Replace All", f"Matches were found in {skipped_locked} box(es), but they are all protected by Translation Lock.")
+        elif cross_segment_skipped_count > 0:
+            self.set_status(f"{cross_segment_skipped_count} cross-segment match(es) skipped to preserve pause boundaries.")
+            host.messagebox.showinfo(
+                "Replace All",
+                f"{cross_segment_skipped_count} match(es) span across segment boundaries and were skipped to preserve pause boundaries.",
+            )
+        elif unchanged_matches > 0:
+            self.set_status(f"No changes needed — {unchanged_matches} match(es) already equal replacement.")
+            host.messagebox.showinfo(
+                "Replace All",
+                f"'{find_text}' found in {unchanged_matches} box(es), but no changes needed (text already matches replacement).",
+            )
+        else:
+            host.messagebox.showinfo("Replace All", f"'{find_text}' not found in current file.")
+    elif not self.current_doc and self.current_file_path:
+        cur_tx = self._plain_text_content
+        matches = matcher(cur_tx)
+        if matches:
+            occurrences = len(matches)
+            new_tx, _ = self._apply_compiled_replacement(
+                cur_tx, matcher, replace_text, is_regex=use_regex, ignore_ws=ignore_ws, count=0
+            )
+            self.undo_journal.record(
+                host.PlainTextDelta(
+                    file_path=str(self.current_file_path),
+                    old_content=cur_tx,
+                    new_content=new_tx,
+                ),
+                label=f"Replace All in {self.current_file_path.name}"
+            )
+            self._plain_text_content = new_tx
+            matched_k = self._find_open_doc_key(self.current_file_path)
+            if matched_k and matched_k in self.open_documents:
+                self.open_documents[matched_k]["plain_text"] = new_tx
+            self._mark_document_dirty(self.current_file_path)
+            self._dirty_state_changed()
+            self._update_views()
+            self.lbl_status.config(text=f"Replaced {occurrences} occurrence(s) in {self.current_file_path.name}")
+        else:
+            host.messagebox.showinfo("Replace All", f"'{find_text}' not found in current file.")
+
+
+class _DiskConflict(ValueError):
+    """Disk no longer agrees with the open document's saved state."""
+
+
+class _OpenSnapshot(NamedTuple):
+    dirty: bool
+    stale: bool
+    sha256: Optional[str]
+    saved_text: Optional[str]
+    plain_text: Optional[str]
+    encoding: Optional[str]
+    has_bom: Optional[bool]
+    signatures: tuple
+    segments: tuple
+    records: tuple
+    locked: frozenset
+    identity: int
+
+
+class _ReplacePlan(NamedTuple):
+    scope: str
+    candidates: int
+    locked_hits: int
+    cross_hits: int
+    fingerprints: dict
+    snapshots: MappingProxyType
+    active_k: Optional[host.Path]
+    matching_files: Dict[host.Path, int]
+    total_matches: int
+    scan_errors: List[Tuple[str, str]]
+    conflicts: tuple
+    skipped_unsupported_lipsync: int
+    skipped_movies: int
+    bundle_note: str
+    dirty_open: List[host.Path]
+
+
+class _ReplaceResult(NamedTuple):
+    replaced_files_count: int
+    per_file_deltas: List[Any]
+    replace_errors: List[Tuple[str, str]]
+    refresh_errors: List[Tuple[str, str]]
+    cross_segment_skipped_count: int
+    pre_replace_snapshots: Dict[host.Path, Dict[str, Any]]
+
+

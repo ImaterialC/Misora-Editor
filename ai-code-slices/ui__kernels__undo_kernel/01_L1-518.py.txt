@@ -1,0 +1,518 @@
+"""Saved checkpoints, undo and redo navigation, and delta replay."""
+
+from __future__ import annotations
+
+from typing import Any, List, Optional, Tuple, Union
+
+from ui.kernels import adv_host_kernel
+from ui.legacy_seam import legacy_host as host
+
+
+def _record_saved_checkpoint(self, file_path: Optional[Union[str, host.Path]],
+                              doc: Optional[Any], plain_text: str = "") -> None:
+    """Record saved-state fingerprint for a document (S2 / Rule 13).
+
+    Story docs: SHA-256 of doc.to_v2_text(). Plain-text: SHA-256 of plain_text.
+    Called at: open_file() fresh load, open_file() reload_from_disk=True, on_save() primary success.
+    Never mutates dirty flags; purely stores a comparison baseline.
+    """
+    if not file_path:
+        return
+    key = str(host.Path(file_path).resolve())
+    try:
+        content = self._doc_checkpoint_content(doc, plain_text)
+        self._saved_state_checkpoints[key] = host.hashlib.sha256(
+            content.encode("utf-8", errors="replace")
+        ).hexdigest()
+    except Exception as exc:
+        self._saved_state_checkpoints.pop(key, None)
+        if getattr(self, "logger", None):
+            self.logger.warning("Checkpoint", f"Failed recording saved checkpoint for '{key}': {exc}")
+
+    adv_host_kernel.record_saved_baseline(self, key, doc)
+
+
+def _evaluate_checkpoints_for_op(self, op: Any) -> None:
+    """After undo/redo delta loop: compare live fingerprints to saved checkpoints (S2).
+
+    For each path touched by the op:
+    - If a checkpoint exists and the live fingerprint matches → mark clean.
+    - If no checkpoint exists → leave dirty as set by _mark_document_dirty (never clear speculatively).
+    """
+    touched: set = set()
+    for delta in op.deltas:
+        fp = getattr(delta, "file_path", None)
+        if fp:
+            try:
+                touched.add(host.Path(fp).resolve())
+            except Exception:
+                pass
+        elif hasattr(delta, "per_file"):
+            for item in delta.per_file:
+                try:
+                    fpath_str = item[0]
+                    touched.add(host.Path(fpath_str).resolve())
+                except Exception:
+                    pass
+    if self.current_file_path:
+        try:
+            touched.add(host.Path(self.current_file_path).resolve())
+        except Exception:
+            pass
+
+    for p in touched:
+        key = str(p)
+        entry = self.open_documents.get(p)
+        if entry is None and hasattr(self, "_find_open_doc_key"):
+            open_k = self._find_open_doc_key(p)
+            if open_k is not None:
+                entry = self.open_documents.get(open_k)
+                key = str(open_k)
+        if entry is not None:
+            if entry.get("stale_disk_diverged", False):
+                entry["dirty"] = True
+                if self.current_file_path:
+                    try:
+                        if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                            self.is_dirty = True
+                    except Exception:
+                        pass
+                continue
+            saved_fp = self._saved_state_checkpoints.get(key)
+            if not isinstance(saved_fp, str) or not saved_fp:
+                # Baseline absent or invalidated (e.g. failed checkpoint snapshot):
+                # consult undo_journal revision when file has recorded journal history.
+                journal = getattr(self, "undo_journal", None)
+                if journal is not None and hasattr(journal, "_lock"):
+                    try:
+                        with journal._lock:
+                            j_state = journal._get_state(p)
+                            has_history = bool(j_state.undo_stack or j_state.redo_stack or j_state.saved_revision != 0)
+                            is_clean = (j_state.revision == j_state.saved_revision)
+                        if has_history:
+                            entry["dirty"] = not is_clean
+                            if self.current_file_path:
+                                try:
+                                    if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                                        self.is_dirty = not is_clean
+                                except Exception:
+                                    pass
+                    except Exception as exc:
+                        if getattr(self, "logger", None):
+                            self.logger.warning("Checkpoint", f"Fallback dirty evaluation failed for '{key}': {exc}")
+                continue
+            try:
+                doc = entry["subtitle"].doc if entry.get("subtitle") else entry.get("doc")
+                live_content = self._doc_checkpoint_content(doc, entry.get("plain_text", ""))
+                live_fp = host.hashlib.sha256(live_content.encode("utf-8", errors="replace")).hexdigest()
+            except Exception as exc:
+                if getattr(self, "logger", None):
+                    self.logger.warning("Checkpoint", f"Failed computing live checkpoint for '{key}': {exc}")
+                if any(getattr(d, "native_adv_override", None) is not None for d in op.deltas):
+                    raise
+                continue
+
+            is_clean = (live_fp == saved_fp)
+            entry["dirty"] = not is_clean
+            if self.current_file_path:
+                try:
+                    if self._norm_meta_path_key(self.current_file_path) == self._norm_meta_path_key(p):
+                        self.is_dirty = not is_clean
+                except Exception:
+                    pass
+        elif self.current_file_path:
+            try:
+                if host.Path(self.current_file_path).resolve() == p and hasattr(self, "undo_journal"):
+                    is_clean = self.undo_journal.is_clean(p)
+                    self.is_dirty = not is_clean
+            except Exception:
+                pass
+
+
+def _confirm_closed_files_for_op(self, op: Any, is_undo: bool = True) -> bool:
+    """Prompt before modifying closed files on disk during Undo/Redo (BUG-24 / AGENTS.md §16)."""
+    if not op or not hasattr(op, "deltas"):
+        return True
+
+    closed_paths: List[host.Path] = []
+    all_paths: List[host.Path] = []
+    for delta in op.deltas:
+        if isinstance(delta, host.BulkFileDelta):
+            for item in delta.per_file:
+                fp = host.Path(item[0]).resolve()
+                all_paths.append(fp)
+                if self._find_open_doc_key(fp) is None:
+                    closed_paths.append(fp)
+
+    if not closed_paths:
+        return True
+
+    action = "Undo" if is_undo else "Redo"
+    file_lines = []
+    for p in all_paths:
+        status = " (closed - will touch disk)" if p in closed_paths else " (open tab)"
+        file_lines.append(f"  • {p.name}{status}")
+
+    msg = (
+        f"{action} across multiple files:\n\n"
+        f"Operation: {getattr(op, 'label', 'Bulk Operation')}\n\n"
+        f"The following {len(all_paths)} file(s) will be modified on disk,\n"
+        f"including {len(closed_paths)} file(s) not currently open:\n\n"
+        + "\n".join(file_lines)
+        + f"\n\nProceed with {action} across these files?"
+    )
+    ans = host.messagebox.askyesno(
+        f"Confirm Multi-File {action}",
+        msg,
+        default=host.messagebox.NO,
+        icon=host.messagebox.WARNING,
+    )
+    return bool(ans)
+
+
+def _restore_failed_undo_op(self, cur_fp: Optional[str], op: Any, was_undo: bool) -> None:
+    """Restore undo_journal stack & revision if applying an operation fails or aborts (MAP-013/032)."""
+    journal = getattr(self, "undo_journal", None)
+    if journal is None or not hasattr(journal, "_lock"):
+        return
+    with journal._lock:
+        state = journal._get_state(cur_fp)
+        if was_undo:
+            if state.redo_stack and state.redo_stack[-1] is op:
+                state.redo_stack.pop()
+                state.undo_stack.append(op)
+                state.revision += 1
+        else:
+            if state.undo_stack and state.undo_stack[-1] is op:
+                state.undo_stack.pop()
+                state.redo_stack.append(op)
+                state.revision -= 1
+
+
+def _should_sync_clean_view_after_history(self) -> bool:
+    """Page View remains editable alongside a story preview."""
+    if getattr(self, "is_box0_active", False):
+        return False
+    var_cont = getattr(self, "var_continuous_view", None)
+    if var_cont is not None and var_cont.get():
+        return False
+    var_prev = getattr(self, "var_preview_compiled", None)
+    if not self.current_doc and var_prev is not None and var_prev.get():
+        return False
+    return True
+
+
+def _after_undo_redo_jump(self, prev_target: int) -> str:
+    """Sync open-doc state, scroll/focus jumped editor, and return destination suffix when target changed."""
+    new_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
+    cur_p = getattr(self, "current_file_path", None)
+    open_docs = getattr(self, "open_documents", None)
+    if cur_p and isinstance(open_docs, dict) and open_docs:
+        open_k = self._find_open_doc_key(cur_p) if hasattr(self, "_find_open_doc_key") else host.Path(cur_p).resolve()
+        if open_k and open_k in open_docs:
+            open_docs[open_k]["current_box_idx"] = max(0, int(getattr(self, "current_box_idx", 0)))
+            open_docs[open_k]["is_box0_active"] = bool(getattr(self, "is_box0_active", False))
+
+    if new_target != prev_target:
+        var_cont = getattr(self, "var_continuous_view", None)
+        var_prev = getattr(self, "var_preview_compiled", None)
+        if not (var_cont is not None and var_cont.get()):
+            grab_fn = getattr(self, "grab_current", None)
+            try:
+                cur_grab = grab_fn() if callable(grab_fn) else None
+            except Exception:
+                cur_grab = None
+            if cur_grab is None or cur_grab == self:
+                target_w = None
+                if getattr(self, "is_box0_active", False):
+                    target_w = getattr(self, "txt_box0_summary", None)
+                elif self.current_doc or not (var_prev is not None and var_prev.get()):
+                    target_w = getattr(self, "txt_dialogue", None)
+                if target_w is not None:
+                    try:
+                        if target_w.winfo_exists():
+                            target_w.see("1.0")
+                            if str(target_w.cget("state")) != "disabled":
+                                target_w.focus_set()
+                    except Exception:
+                        pass
+        return " (Meta)" if new_target < 0 else f" (Box #{new_target + 1})"
+    return ""
+
+
+def on_undo(self) -> None:
+    """Undo the most recent operation, restoring atomicity on partial batch failure."""
+    if vars(self).get("_raw_edit_mode"):
+        with self.undo_journal._lock:
+            stack = self.undo_journal._get_state(self.current_file_path).undo_stack
+            if stack and any(getattr(d, "is_native_adv", False) for d in stack[-1].deltas):
+                self.lbl_status.config(text="Finish Raw editing before replaying a native command.")
+                return
+    if vars(self).get("subtitle_session"):
+        if not self._flush_active_widget():
+            return
+    else:
+        self._flush_quick_edit_session()
+        self._commit_widget_edit()
+    cur_fp = str(self.current_file_path) if self.current_file_path else None
+    prev_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
+
+    with self.undo_journal._lock:
+        state = self.undo_journal._get_state(cur_fp)
+        next_op = state.undo_stack[-1] if state.undo_stack else None
+
+    if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=True):
+        self.lbl_status.config(text="Undo cancelled.")
+        return
+
+    op = self.undo_journal.pop_undo(cur_fp)
+    if not op:
+        self.lbl_status.config(text="Nothing to undo.")
+        return
+
+    applied_deltas: List[Any] = []
+    failure_reason: Optional[str] = None
+    failure_exc: Optional[Exception] = None
+    for delta in reversed(op.deltas):
+        try:
+            if self._apply_delta(delta, reverse=True, refresh_ui=False) is False:
+                failure_reason = "a delta could not be applied"
+                break
+        except Exception as exc:
+            failure_reason = "a delta raised an exception"
+            failure_exc = exc
+            break
+        applied_deltas.append(delta)
+
+    if failure_reason is not None:
+        rollback_ok = True
+        rollback_error: Optional[Exception] = None
+        if not applied_deltas:
+            self._restore_failed_undo_op(cur_fp, op, was_undo=True)
+        else:
+            for applied_delta in reversed(applied_deltas):
+                try:
+                    if self._apply_delta(applied_delta, reverse=False, refresh_ui=False) is False:
+                        rollback_ok = False
+                        break
+                except Exception as exc:
+                    rollback_ok = False
+                    rollback_error = exc
+                    break
+            if rollback_ok:
+                self._restore_failed_undo_op(cur_fp, op, was_undo=True)
+
+        self._update_views()
+        if self._should_sync_clean_view_after_history():
+            self._sync_clean_view_to_current_box()
+        self._dirty_state_changed()
+        self._sync_edit_menu_states()
+        if rollback_ok:
+            detail = f"Undo aborted; the batch was rolled back and restored: {failure_reason}."
+            if failure_exc is not None:
+                detail += f" {failure_exc}"
+        else:
+            detail = "Undo aborted; rollback failed. The operation was not restored to the Undo stack; reload or verify the document before retrying history operations."
+            if rollback_error is not None:
+                detail += f" {rollback_error}"
+        msg = f"{detail} ({op.label})"
+        if hasattr(self, "set_status"):
+            self.set_status(msg, is_error=True)
+        elif getattr(self, "lbl_status", None) is not None:
+            self.lbl_status.config(text=msg)
+        if getattr(self, "logger", None):
+            self.logger.warning("Edit", msg)
+        return
+
+    if len(op.deltas) == 1 and getattr(op.deltas[0], "is_native_adv", False):
+        if op.deltas[0].native_adv_override is None:
+            self._evaluate_checkpoints_for_op(op)
+        self._refresh_native_adv()
+        dest_suffix = ""
+    else:
+        self._update_views()
+        if self._should_sync_clean_view_after_history():
+            self._sync_clean_view_to_current_box()
+        dest_suffix = self._after_undo_redo_jump(prev_target)
+        self._evaluate_checkpoints_for_op(op)
+        self._dirty_state_changed()
+        if vars(self).get("adv_inspector"):
+            self.adv_inspector.cancel_edit()
+            self._update_char_overflow_indicator()
+    self._sync_edit_menu_states()
+    self.lbl_status.config(text=f"Undid: {op.label}{dest_suffix}")
+    self.logger.info("Edit", f"Undid operation: {op.label}{dest_suffix}")
+
+
+def on_redo(self) -> None:
+    """Redo the most recent operation, restoring atomicity on partial batch failure."""
+    if vars(self).get("_raw_edit_mode"):
+        with self.undo_journal._lock:
+            stack = self.undo_journal._get_state(self.current_file_path).redo_stack
+            if stack and any(getattr(d, "is_native_adv", False) for d in stack[-1].deltas):
+                self.lbl_status.config(text="Finish Raw editing before replaying a native command.")
+                return
+    if vars(self).get("subtitle_session"):
+        if not self._flush_active_widget():
+            return
+    else:
+        self._flush_quick_edit_session()
+        self._commit_widget_edit()
+    cur_fp = str(self.current_file_path) if self.current_file_path else None
+    prev_target = -1 if getattr(self, "is_box0_active", False) else int(getattr(self, "current_box_idx", 0))
+
+    with self.undo_journal._lock:
+        state = self.undo_journal._get_state(cur_fp)
+        next_op = state.redo_stack[-1] if state.redo_stack else None
+
+    if next_op and not self._confirm_closed_files_for_op(next_op, is_undo=False):
+        self.lbl_status.config(text="Redo cancelled.")
+        return
+
+    op = self.undo_journal.pop_redo(cur_fp)
+    if not op:
+        self.lbl_status.config(text="Nothing to redo.")
+        return
+
+    applied_deltas: List[Any] = []
+    failure_reason: Optional[str] = None
+    failure_exc: Optional[Exception] = None
+    for delta in op.deltas:
+        try:
+            if self._apply_delta(delta, reverse=False, refresh_ui=False) is False:
+                failure_reason = "a delta could not be applied"
+                break
+        except Exception as exc:
+            failure_reason = "a delta raised an exception"
+            failure_exc = exc
+            break
+        applied_deltas.append(delta)
+
+    if failure_reason is not None:
+        rollback_ok = True
+        rollback_error: Optional[Exception] = None
+        if not applied_deltas:
+            self._restore_failed_undo_op(cur_fp, op, was_undo=False)
+        else:
+            for applied_delta in reversed(applied_deltas):
+                try:
+                    if self._apply_delta(applied_delta, reverse=True, refresh_ui=False) is False:
+                        rollback_ok = False
+                        break
+                except Exception as exc:
+                    rollback_ok = False
+                    rollback_error = exc
+                    break
+            if rollback_ok:
+                self._restore_failed_undo_op(cur_fp, op, was_undo=False)
+
+        self._update_views()
+        if self._should_sync_clean_view_after_history():
+            self._sync_clean_view_to_current_box()
+        self._dirty_state_changed()
+        self._sync_edit_menu_states()
+        if rollback_ok:
+            detail = f"Redo aborted; the batch was rolled back and restored: {failure_reason}."
+            if failure_exc is not None:
+                detail += f" {failure_exc}"
+        else:
+            detail = "Redo aborted; rollback failed. The operation was not restored to the Redo stack; reload or verify the document before retrying history operations."
+            if rollback_error is not None:
+                detail += f" {rollback_error}"
+        msg = f"{detail} ({op.label})"
+        if hasattr(self, "set_status"):
+            self.set_status(msg, is_error=True)
+        elif getattr(self, "lbl_status", None) is not None:
+            self.lbl_status.config(text=msg)
+        if getattr(self, "logger", None):
+            self.logger.warning("Edit", msg)
+        return
+
+    if len(op.deltas) == 1 and getattr(op.deltas[0], "is_native_adv", False):
+        if op.deltas[0].native_adv_override is None:
+            self._evaluate_checkpoints_for_op(op)
+        self._refresh_native_adv()
+        dest_suffix = ""
+    else:
+        self._update_views()
+        if self._should_sync_clean_view_after_history():
+            self._sync_clean_view_to_current_box()
+        dest_suffix = self._after_undo_redo_jump(prev_target)
+        self._evaluate_checkpoints_for_op(op)
+        self._dirty_state_changed()
+        if vars(self).get("adv_inspector"):
+            self.adv_inspector.cancel_edit()
+            self._update_char_overflow_indicator()
+    self._sync_edit_menu_states()
+    self.lbl_status.config(text=f"Redid: {op.label}{dest_suffix}")
+    self.logger.info("Edit", f"Redid operation: {op.label}{dest_suffix}")
+
+
+def _ensure_delta_target_active(self, target_file: Optional[host.Path]) -> bool:
+    """Ensure target_file is canonically active before applying a delta (MAP-014/032)."""
+    if not target_file:
+        return True
+    target_norm = self._norm_meta_path_key(target_file)
+    cur_path = getattr(self, "current_file_path", None)
+    cur_norm = self._norm_meta_path_key(cur_path) if cur_path else ""
+    if target_norm == cur_norm:
+        return True
+    opened = self.open_file(target_file)
+    new_cur = getattr(self, "current_file_path", None)
+    new_norm = self._norm_meta_path_key(new_cur) if new_cur else ""
+    if opened is False or new_norm != target_norm:
+        msg = f"Undo/Redo aborted: could not activate '{target_file.name}'"
+        if getattr(self, "logger", None):
+            self.logger.warning("Undo", f"{msg} (opened={opened!r}, active={new_cur!r})")
+        if hasattr(self, "set_status"):
+            self.set_status(msg, is_error=True)
+        return False
+    return True
+
+
+def _apply_delta(self, delta: Any, reverse: bool = False, refresh_ui: bool = True) -> bool:
+    """Apply a recorded delta forwards or backwards, preserving cursor position."""
+    if isinstance(delta, host.DocumentRecordsDelta) and delta.is_native_adv:
+        return _apply_native_adv_delta(self, delta, reverse, refresh_ui)
+    if isinstance(delta, (host.SubtitleEditDelta, host.SubtitleRowsDelta)):
+        return _apply_subtitle_delta(self, delta, reverse, refresh_ui)
+    prev_caret = None
+    try:
+        target_w = self._get_active_text_widget()
+        if target_w and target_w.winfo_exists():
+            prev_caret = target_w.index(host.tk.INSERT)
+    except Exception:
+        pass
+
+    if isinstance(delta, host.BoxEditDelta):
+        if not _apply_box_edit_delta(self, delta, reverse, refresh_ui):
+            return False
+    elif isinstance(delta, host.MetadataDelta):
+        if not _apply_metadata_delta(self, delta, reverse, refresh_ui):
+            return False
+    elif isinstance(delta, host.DocumentRecordsDelta):
+        if not _apply_document_records_delta(self, delta, reverse, refresh_ui):
+            return False
+    elif isinstance(delta, host.BoxSnapshotReplaceDelta):
+        if not _apply_box_snapshot_replace_delta(self, delta, reverse, refresh_ui):
+            return False
+    elif isinstance(delta, host.BoxStructuralDelta):
+        if not _apply_box_structural_delta(self, delta, reverse, refresh_ui):
+            return False
+    elif isinstance(delta, host.PlainTextDelta):
+        if not _apply_plain_text_delta(self, delta, reverse, refresh_ui):
+            return False
+    elif isinstance(delta, host.BulkFileDelta):
+        if not _apply_bulk_file_delta(self, delta, reverse, refresh_ui):
+            return False
+
+    if prev_caret:
+        try:
+            target_w = self._get_active_text_widget()
+            if target_w and target_w.winfo_exists():
+                target_w.mark_set(host.tk.INSERT, prev_caret)
+        except Exception:
+            pass
+    return True
+
+

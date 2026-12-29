@@ -1,0 +1,433 @@
+def _has_pending_reload_edits(self) -> bool:
+    """Read live editors without committing, closing sessions or touching undo on Cancel."""
+    state = vars(self)
+    doc = state.get("current_doc")
+    if doc is not None and state.get("_raw_edit_mode"):
+        if self.txt_raw.get("1.0", "end-1c") != doc.to_v2_text():
+            return True
+    quick = state.get("_qe_session")
+    if quick and quick.get("doc") is doc and quick.get("dirty"):
+        return True
+    if not state.get("_widget_owners"):
+        return False
+
+    session = state.get("subtitle_session")
+    if session:
+        workspace = state.get("_subtitle_workspace")
+        if not workspace or workspace.session is not session or not self._widget_owner_matches("subtitle"):
+            return False
+        row = workspace.row
+        if not row:
+            return False
+        if workspace.text.get("1.0", "end-1c") != row.text:
+            return True
+        if session.timing_unlocked:
+            from ui.subtitle_editor import _time
+            return (workspace.start.get(), workspace.end.get()) != (_time(row.start_time), _time(row.end_time))
+        return False
+
+    if self._widget_owner_matches("box0"):
+        meta = doc.get_metadata()
+        return (self.var_box0_title.get() != meta.get("title", "")
+                or self.var_box0_subtitle.get() != meta.get("subtitle", "")
+                or self.txt_box0_summary.get("1.0", "end-1c") != meta.get("summary", ""))
+    if doc is None:
+        if not self._widget_owner_matches("dialogue") or self.var_preview_compiled.get():
+            return False
+        widget = self.txt_continuous if self.var_continuous_view.get() else self.txt_dialogue
+        return widget.get("1.0", "end-1c") != self._plain_text_content
+    if not 0 <= self.current_box_idx < len(doc.boxes):
+        return False
+    box = doc.boxes[self.current_box_idx]
+    if (getattr(doc, "supports_speaker_edit", True) and self._widget_owner_matches("speaker")
+            and self.speaker_var.get() != box.speaker):
+        return True
+    if (not state.get("_qe_stale") and self._widget_owner_matches("quick_edit")
+            and self.txt_quick_edit.get("1.0", "end-1c") != box.clean_text):
+        return True
+    return (self._widget_owner_matches("dialogue")
+            and not self.var_continuous_view.get()
+            and self.txt_dialogue.get("1.0", "end-1c") != box.clean_text)
+
+
+def on_reload(self) -> None:
+    path = self.current_file_path
+    if not path:
+        return
+    state = vars(self)
+    docs = state.get("open_documents", {})
+    key = self._find_open_doc_key(path) if docs else None
+    entry = docs.get(key) or docs.get(str(key)) or docs.get(path) or {}
+    dirty = bool(state.get("is_dirty", False)) or bool(entry.get("dirty", False))
+    try:
+        dirty = dirty or self._has_pending_reload_edits()
+    except legacy.tk.TclError:
+        dirty = True  # An inaccessible editor cannot be assumed clean.
+    if dirty and not legacy.messagebox.askyesno(
+        "Reload from Disk", "You have unsaved changes. Discard unsaved changes and reload from disk?",
+        parent=self,
+    ):
+        return
+    self.open_file(path, reload_from_disk=True)
+
+
+def _restore_bundle_atomic(src_bak_path: Union[str, legacy.Path], dst_path: legacy.Path) -> None:
+    """Atomically restore a binary bundle file from a backup snapshot (S9b)."""
+    src_p = legacy.Path(src_bak_path)
+    if not src_p.is_file():
+        raise FileNotFoundError(f"Bundle backup file not found: {src_p}")
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dst_path.with_name(f"{dst_path.name}.{legacy.os.getpid()}_{legacy.time.time_ns()}.tmp")
+    legacy.shutil.copy2(src_p, tmp_path)
+    retries = 5
+    for attempt in range(retries):
+        try:
+            legacy.os.replace(tmp_path, dst_path)
+            break
+        except PermissionError:
+            if attempt == retries - 1:
+                if tmp_path.exists():
+                    try:
+                        tmp_path.unlink()
+                    except Exception:
+                        pass
+                raise
+            legacy.time.sleep(0.05 * (attempt + 1))
+        except Exception:
+            if tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except Exception:
+                    pass
+            raise
+
+
+def _sync_open_bundle_after_disk_restore(
+    self, open_k: legacy.Path, fp: legacy.Path, active_k: Optional[legacy.Path]
+) -> Tuple[bool, bool]:
+    """Reload open bundle entry after disk restore; set stale_disk_diverged on failure (MAP-012/013, DEC-21)."""
+    entry = self.open_documents[open_k]
+    try:
+        b_doc, b_env, b_obj, _, _bkind = self._load_supported_bundle(fp)
+        new_fp = self._extract_or_compute_bundle_fingerprint(b_doc, fp)
+        old_doc = entry.get("doc")
+        old_env = entry.get("env")
+        old_jp_map = entry.get("original_jp_by_uid", {})
+        old_jp_uids = old_jp_map.keys() if isinstance(old_jp_map, dict) else ()
+        old_locked = set(entry.get("locked_box_uids", set()) or ())
+        if old_doc is not None and hasattr(self, "_snapshot_and_remap_doc_metadata"):
+            old_boxes = getattr(old_doc, "boxes", None) or []
+            new_boxes = getattr(b_doc, "boxes", None) or []
+            allow_mismatch = (not old_locked) and (len(old_boxes) != len(new_boxes))
+            remap_ok, new_locked_uids, new_jp_by_uid, _, remap_err = self._snapshot_and_remap_doc_metadata(
+                old_doc,
+                entry,
+                b_doc,
+                expected_doc=b_doc,
+                allow_unlocked_mismatch=allow_mismatch,
+            )
+            if not remap_ok:
+                raise RuntimeError(f"Metadata remap verification failed: {remap_err}")
+        else:
+            new_locked_uids = set(old_locked)
+            new_jp_by_uid = (
+                {legacy._get_box_uid(b): b.clean_text for b in b_doc.boxes if legacy._get_box_uid(b) is not None}
+                if b_doc and b_doc.boxes
+                else {}
+            )
+        if hasattr(self, "_prune_document_caches"):
+            self._prune_document_caches(open_k, old_doc, extra_uids=old_jp_uids)
+        if old_env is not None and old_env is not b_env:
+            legacy.dispose_unity_env(old_env)
+        if hasattr(self, "sync_manager") and self.sync_manager is not None:
+            for b_uid, jp_txt in new_jp_by_uid.items():
+                self.sync_manager.register_jp_key(b_uid, jp_txt)
+        entry["doc"] = b_doc
+        entry["env"] = b_env
+        entry["obj"] = b_obj
+        entry["dirty"] = False
+        entry["stale_disk_diverged"] = False
+        self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
+        entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
+        entry["source_fingerprint"] = new_fp
+        from ui.kernels import tier2_kernel
+        tier2_kernel.attach(self, open_k, entry)
+        entry["boxes_count"] = len(b_doc.boxes)
+        entry["locked_box_uids"] = set(new_locked_uids)
+        entry["original_jp_by_uid"] = dict(new_jp_by_uid)
+        entry["modified_box_uids"] = set()
+        if b_doc.boxes:
+            entry["current_box_idx"] = max(0, min(int(entry.get("current_box_idx", 0)), len(b_doc.boxes) - 1))
+        else:
+            entry["current_box_idx"] = 0
+            entry["is_box0_active"] = False
+        self._record_saved_checkpoint(open_k, b_doc)
+        is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
+        if is_active:
+            self._active_doc_lifetime_id = str(entry.get("glossary_lifetime_id") or "")
+            self.current_doc = b_doc
+            self.current_unity_env = b_env
+            self.current_text_obj = b_obj
+            self.is_bundle_file = True
+            self._plain_text_content = ""
+            self.is_dirty = False
+            self._locked_box_uids = set(new_locked_uids)
+            self._original_jp_by_uid = dict(new_jp_by_uid)
+            self._modified_box_uids = set()
+            self._modified_boxes = set()
+            self.current_box_idx = entry["current_box_idx"]
+            self.is_box0_active = bool(entry.get("is_box0_active", False) and b_doc.has_metadata())
+            if hasattr(self, "_resync_box_indices_from_uids"):
+                self._resync_box_indices_from_uids()
+            return True, True
+        return True, False
+    except Exception as ex_load:
+        entry["stale_disk_diverged"] = True
+        entry["dirty"] = True
+        is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
+        if is_active:
+            self.is_dirty = True
+        if getattr(self, "logger", None):
+            self.logger.error("File I/O", f"Failed reloading bundle cache for {fp}: {ex_load}")
+        return False, is_active
+
+
+def _sync_open_text_after_disk_restore(
+    self, open_k: legacy.Path, fp: legacy.Path, text_to_set: str, active_k: Optional[legacy.Path]
+) -> Tuple[bool, bool]:
+    """Reload open v2 or plain-text entry after disk restore; never fall back v2 to plain_text (MAP-012)."""
+    entry = self.open_documents[open_k]
+    is_active = active_k is not None and self._norm_meta_path_key(open_k) == self._norm_meta_path_key(active_k)
+    entry["saved_text"] = _saved_text(text_to_set, entry.get("newline"))
+    if text_to_set.startswith("#!priconne-story") and entry.get("doc") is not None:
+        try:
+            v2_doc = legacy.StoryDocument.from_v2_text(text_to_set)
+            old_doc = entry.get("doc")
+            old_jp_map = entry.get("original_jp_by_uid", {})
+            old_jp_uids = old_jp_map.keys() if isinstance(old_jp_map, dict) else ()
+            old_locked = set(entry.get("locked_box_uids", set()) or ())
+            if old_doc is not None and hasattr(self, "_snapshot_and_remap_doc_metadata"):
+                old_boxes = getattr(old_doc, "boxes", None) or []
+                new_boxes = getattr(v2_doc, "boxes", None) or []
+                allow_mismatch = (not old_locked) and (len(old_boxes) != len(new_boxes))
+                remap_ok, new_locked_uids, new_jp_by_uid, _, remap_err = self._snapshot_and_remap_doc_metadata(
+                    old_doc,
+                    entry,
+                    v2_doc,
+                    expected_doc=v2_doc,
+                    allow_unlocked_mismatch=allow_mismatch,
+                )
+                if not remap_ok:
+                    raise RuntimeError(f"v2 metadata remap verification failed: {remap_err}")
+            else:
+                new_locked_uids = set(old_locked)
+                new_jp_by_uid = {
+                    legacy._get_box_uid(b): b.clean_text
+                    for b in v2_doc.boxes
+                    if legacy._get_box_uid(b) is not None
+                }
+            if hasattr(self, "_prune_document_caches"):
+                self._prune_document_caches(open_k, old_doc, extra_uids=old_jp_uids)
+            if hasattr(self, "sync_manager") and self.sync_manager is not None:
+                for b_uid, jp_txt in new_jp_by_uid.items():
+                    self.sync_manager.register_jp_key(b_uid, jp_txt)
+            entry["doc"] = v2_doc
+            entry["plain_text"] = ""
+            entry["dirty"] = False
+            entry["stale_disk_diverged"] = False
+            self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
+            entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
+            entry["boxes_count"] = len(v2_doc.boxes)
+            entry["locked_box_uids"] = set(new_locked_uids)
+            entry["original_jp_by_uid"] = dict(new_jp_by_uid)
+            self._record_saved_checkpoint(open_k, v2_doc)
+            if is_active:
+                self._active_doc_lifetime_id = str(entry.get("glossary_lifetime_id") or "")
+                self.current_doc = v2_doc
+                self._plain_text_content = ""
+                self.is_dirty = False
+                self._locked_box_uids = set(new_locked_uids)
+                self._original_jp_by_uid = dict(new_jp_by_uid)
+                if hasattr(self, "_resync_box_indices_from_uids"):
+                    self._resync_box_indices_from_uids()
+                return True, True
+            return True, False
+        except Exception as ex_v2:
+            entry["stale_disk_diverged"] = True
+            entry["dirty"] = True
+            if is_active:
+                self.is_dirty = True
+            msg = f"Failed parsing v2 script cache for '{fp.name}': {ex_v2}"
+            if getattr(self, "logger", None):
+                self.logger.error("File I/O", msg)
+            if hasattr(self, "set_status"):
+                self.set_status(msg, is_error=True)
+            return False, is_active
+    entry["plain_text"] = text_to_set
+    entry["dirty"] = False
+    entry["stale_disk_diverged"] = False
+    self._invalidate_glossary_lifetime(entry.get("glossary_lifetime_id"))
+    entry["glossary_lifetime_id"] = self._new_doc_lifetime_id()
+    self._record_saved_checkpoint(open_k, None, plain_text=text_to_set)
+    if is_active:
+        self._active_doc_lifetime_id = str(entry.get("glossary_lifetime_id") or "")
+        self._plain_text_content = text_to_set
+        self.is_dirty = False
+        return True, True
+    return True, False
+
+
+def on_save_project(self, save_as: bool = False) -> bool:
+    """Save current workspace session to _current_project_path (Ctrl+S), or prompt (first save / Save As)."""
+    if not self.open_documents:
+        legacy.messagebox.showinfo("Save Project", "No files are currently open to save in a project.", parent=self)
+        return False
+    cur_ws = getattr(self, "_current_project_path", None)
+    if not save_as and cur_ws is not None:
+        return self.save_project(cur_ws)
+    last_proj = getattr(self, "last_project_dir", None)
+    last_open = getattr(self, "last_opened_dir", None)
+    if cur_ws is not None:
+        init_dir = str(cur_ws.parent)
+    elif last_proj and last_proj.exists():
+        init_dir = str(last_proj)
+    elif last_open and last_open.exists():
+        init_dir = str(last_open)
+    else:
+        init_dir = None
+    init_file = cur_ws.name if cur_ws is not None else ""
+    target = legacy.filedialog.asksaveasfilename(
+        initialdir=init_dir,
+        initialfile=init_file,
+        title="Save Misora Project",
+        defaultextension=legacy.MISORA_WORKSPACE_EXT,
+        filetypes=[("Misora Project", f"*{legacy.MISORA_WORKSPACE_EXT}"), ("All Files", "*.*")],
+    )
+    if target:
+        return self.save_project(legacy.Path(target))
+    return False
+
+
+def workspace_session(self, ws_path):
+    """Project identity is the persisted session, independent of unsaved story text."""
+    ws_dir = ws_path.parent
+
+    file_entries: List[legacy.WorkspaceFileEntry] = []
+    for raw_p, entry in self.open_documents.items():
+        p = legacy.Path(raw_p).resolve()
+        rel = legacy.safe_relpath(p, ws_dir)
+        doc = entry.get("doc") if isinstance(entry, dict) else None
+        locked_uids = set(entry.get("locked_box_uids", set())) if isinstance(entry, dict) else set()
+        orig_jp_by_uid = dict(entry.get("original_jp_by_uid", {})) if isinstance(entry, dict) else {}
+        if raw_p == self.current_file_path:
+            locked_uids = set(getattr(self, "_locked_box_uids", locked_uids))
+            orig_jp_by_uid = getattr(self, "_original_jp_by_uid", orig_jp_by_uid)
+        sub = entry.get("subtitle")
+        if sub:
+            stable_pairs = [legacy.compute_stable_lock_key(r.orig_index, r.text)
+                            for r in sub.saved.rows if r.uid in sub.locked]
+        else:
+            stable_pairs = legacy.get_document_stable_locks(doc, locked_uids, orig_jp_by_uid)
+        locked_keys = [legacy.LockedKeyEntry(box_ordinal=o, jp_sha256=h) for o, h in stable_pairs]
+        file_entries.append(legacy.WorkspaceFileEntry(rel_path=rel, abs_path=str(p), locked_keys=locked_keys))
+
+    active_file_str: Optional[str] = None
+    if self.current_file_path is not None:
+        cur_p = legacy.Path(self.current_file_path).resolve()
+        rel_active = legacy.safe_relpath(cur_p, ws_dir)
+        active_file_str = rel_active if rel_active else str(cur_p)
+
+    view_mode = "continuous" if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get() else "dialogue"
+    search_scope = self.scope_var.get() if hasattr(self, "scope_var") else "current"
+
+    return legacy.WorkspaceSession(
+        files=file_entries,
+        active_file=active_file_str,
+        active_box_idx=(self.subtitle_session.index if vars(self).get("subtitle_session")
+                        else int(getattr(self, "current_box_idx", 0))),
+        is_box0_active=bool(getattr(self, "is_box0_active", False)),
+        view_mode=view_mode,
+        search_scope=search_scope,
+    )
+
+
+def save_project(self, workspace_path: Union[str, legacy.Path]) -> bool:
+    """Save .misora v1 workspace session (strictly refs + state + stable locks ONLY)."""
+    if not self._flush_active_widget():
+        return False
+    self._save_active_document_state()
+    self._exit_raw_edit_mode(refresh=False)
+    if hasattr(self, "_cancel_mtl_box_requests"):
+        self._cancel_mtl_box_requests()
+    if hasattr(self, "_cancel_mtl_all_batch"):
+        self._cancel_mtl_all_batch()
+
+    ws_path = legacy.Path(workspace_path).resolve()
+    try:
+        session = workspace_session(self, ws_path)
+        legacy.save_workspace(ws_path, session)
+    except Exception as exc:
+        self.logger.exception(f"Failed to save project '{ws_path.name}':", exc)
+        legacy.messagebox.showerror("Save Project Error", f"Could not save project '{ws_path.name}':\n{exc}", parent=self)
+        return False
+
+    self._current_project_path = ws_path
+    self._workspace_baseline = session.to_dict()
+    self.last_project_dir = ws_path.parent
+    self.lbl_status.config(
+        text=(
+            f"Saved project '{ws_path.name}' ({len(session.files)} file(s)) — "
+            "story edits are not yet written to bundle/XUAT (Ctrl+Shift+S to inject)."
+        )
+    )
+    self.show_toast(
+        "Project (.misora) saved — story edits are not yet written to bundle/XUAT (use Ctrl+Shift+S to inject)."
+    )
+    return True
+
+
+def on_export_script(self, file_path: Optional[Union[str, legacy.Path]] = None) -> Optional[legacy.Path]:
+    """Export active story in CSIF format to a file (Ctrl+Shift+E)."""
+    if vars(self).get("subtitle_session"):
+        return self._subtitle_workspace.export_script(file_path)
+    if not self.current_doc or not self.current_doc.boxes:
+        legacy.messagebox.showwarning("No Story Open", "Open a story bundle or text file first.")
+        return None
+
+    if not file_path:
+        init_name = f"{self.current_file_path.stem}.csif.txt" if self.current_file_path else "story_export.csif.txt"
+        file_types = [
+            ("CSIF Text File (*.txt)", "*.txt"),
+            ("CSIF Script (*.csif)", "*.csif"),
+            ("All Files (*.*)", "*.*"),
+        ]
+        selected = legacy.filedialog.asksaveasfilename(
+            title="Export Script (CSIF)",
+            defaultextension=".txt",
+            initialfile=init_name,
+            filetypes=file_types,
+            parent=self,
+        )
+        if not selected:
+            return None
+        target_path = legacy.Path(selected)
+    else:
+        target_path = legacy.Path(file_path)
+
+    self._commit_widget_edit()
+    try:
+        csif_text = legacy.serialize(self.current_doc, scope="all", include_metadata="auto")
+        if not self._guard_save_plain_text_xu003(csif_text, target_path):
+            return None
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_atomic_encoded(target_path, csif_text, encoding="utf-8", newline="\n")
+        _invalidate_search_cache_path(self, target_path)
+    except Exception as exc:
+        self.logger.exception("Failed to export script:", exc)
+        legacy.messagebox.showerror("Export Failed", f"Could not write export file:\n{exc}", parent=self)
+        return None
+
+    box_count = len(self.current_doc.boxes)
+    self.show_toast(f"✓ Exported {box_count} boxes to {target_path.name}")
+    self.lbl_status.config(text=f"Exported script to {target_path}")
+    return target_path

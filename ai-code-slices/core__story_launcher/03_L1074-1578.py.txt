@@ -1,0 +1,505 @@
+def _menu(lib, no_db, active, command, *, libraries=None):
+    libraries = libraries or [lib]
+    if command == "1":
+        _start(lib, no_db, libraries=libraries)
+    elif command in ("2", "9"):
+        _resume(no_db, active, collect=command == "2", libraries=libraries)
+    elif command == "3":
+        _undo_latest(libraries)
+    elif command == "4":
+        item = _workflow_module().choose("Browse Episodes", {
+            (_TYPES[item.family.name], f"Browse {len(item.manifest):,} listed episodes and installed files."): item
+            for item in libraries})
+        if item:
+            _browse(item)
+    elif command == "6":
+        pending = [item for item in libraries if item.isolations]
+        if not pending:
+            print("No open isolations.")
+            return
+        options = _choose_dispatch(lib)
+        if options:
+            for item in pending:
+                try:
+                    item.retry_isolated(no_db=no_db, **options)
+                except _ERRORS as exc:
+                    print(f"{_TYPES[item.family.name]} retry failed: {exc}")
+
+
+_ERRORS = (
+    OSError, sqlite3.Error, ValueError, KeyError, TypeError, RuntimeError,
+    StoryError, zipfile.BadZipFile, zlib.error, BundleIOError,
+)
+_RECEIPT_ALERTS = {"recoverable_clear", "recoverable_promote", "recoverable_undo", "conflict_blocked"}
+
+
+def _resolve(args, cfg, overrides, family):
+    raw = load_misora_config(cfg)
+    saved = normalize_workflow_config(raw.get("story_workflow"))
+    paths, sources = resolve_workflow_paths(saved, cli=overrides, raw_config=raw,
+                                            repo_root=_REPO_ROOT, family=family)
+    wrap = args.word_wrap == "on" if args.word_wrap else saved.get("word_wrap", False)
+    if args.word_wrap is not None:
+        sources["word_wrap"] = "cli"
+    no_db = args.no_db or (not paths.master_db and saved.get("no_db") is True)
+    return paths, sources, wrap, no_db
+
+
+def _scope(title, verb):
+    choices = {(_ALL_TYPES, f"{verb} ADV, LipSync and Movie in one pass."): tuple(FAMILIES.values())}
+    choices.update({(FAMILY_LABEL[key], f"{verb} {name} only. Skip the other two types."): (FAMILIES[key],)
+                    for key, name in _TYPES.items()})
+    return _workflow_module().choose(title, choices)
+
+
+def _backup_corrupt_config(cfg: Path) -> Path | None:
+    try:
+        if cfg.exists():
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            backup = cfg.with_name(f"{cfg.stem}.corrupt-{stamp}{cfg.suffix}")
+            cfg.replace(backup)
+            return backup
+    except OSError as exc:
+        print(f"Could not back up {cfg}: {exc}")
+    return None
+
+
+def _launcher(args, cfg, overrides, family):
+    guided = True
+    snapshot = True
+    sha_cache = {}
+    while True:
+        paths = sources = wrap = no_db = None
+        health = {}
+        lib = None
+        config_corrupt = False
+        try:
+            paths, sources, wrap, no_db = _resolve(args, cfg, overrides, family)
+            no_db = no_db or not paths.master_db
+            health = _probe_workspace(paths, no_db, cfg)
+            for key, valid in (("cdn_root", lambda p: not checked(p).exists() or p.is_dir()),
+                               ("translation_root", _is_translation_root)):
+                path = getattr(paths, key)
+                h = health.get(key)
+                if h and h.status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
+                    raise ValueError(f"{key} unavailable: {h.status} ({h.detail})")
+                if not path or not valid(path):
+                    if guided and sources[key] not in ("cli", "env") and _configure(cfg, key, family, sources):
+                        break
+                    raise ValueError("Configure " + key + " in Settings.")
+            else:
+                guided = False
+                if health.get("work_dir") and health["work_dir"].status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
+                    raise ValueError(f"work_dir unavailable: {health['work_dir'].status} ({health['work_dir'].detail})")
+                lib = _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
+                ensure_safe_directory(lib.state)
+                with lock(lib.state, action="scan"):
+                    libraries = _scan_libraries(lib, snapshot=snapshot, sha_cache=sha_cache)
+                    snapshot = True
+                    _show_runs(libraries, paths=paths, sources=sources, no_db=no_db,
+                               config_path=cfg, health=health)
+                # Waiting at the main prompt must not block a scripted apply.
+                try:
+                    command = input("Story > ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    return 0
+                if command.lower() == "w":
+                    watch_active_runs(paths, wrap, no_db, auto_apply=False)
+                    continue
+                if command in ("1", "2", "3", "4", "6", "9"):
+                    try:
+                        with lock(lib.state, action=f"menu:{command}"):
+                            libraries = _scan_libraries(lib, inspect=command == "1", sha_cache=sha_cache)
+                            _menu(libraries[0], no_db, _run_choices(libraries), command, libraries=libraries)
+                    except KeyboardInterrupt:
+                        print("\nCancelled. Returning to Main Menu.")
+                    except _ERRORS as exc:
+                        print("Story:", exc)
+                    continue
+            if not lib:
+                continue  # Reload configuration after each successful pick.
+        except KeyboardInterrupt:
+            print("\nScan cancelled. Returning to recovery prompt.")
+            command = ""
+            lib = None
+        except _ERRORS as exc:
+            print("\nStory:", exc)
+            if paths is None:
+                config_corrupt = True
+                print(f"Config file: {cfg}")
+            guided = False
+            _option("Enter", "Retry", "Scan again after correcting paths or downloading sources.")
+            if config_corrupt:
+                _option("R", "Backup corrupt config & reset", "Move unreadable misora_config.json aside and start fresh.")
+            else:
+                for key in ("5", "7", "8", "10", "11"):
+                    _option(key, *_MAIN[key])
+            _option("0", *_MAIN["0"])
+            try:
+                command = input("Story > ").strip()
+            except (EOFError, KeyboardInterrupt):
+                return 0
+            lib = None
+        try:
+            if command == "0":
+                return 0
+            if config_corrupt and command.lower() == "r":
+                backed = _backup_corrupt_config(cfg)
+                if backed:
+                    print("Backed up corrupt config to:", backed)
+                continue
+            if paths is None:
+                continue
+            if command == "11":
+                # Do not immediately recreate inventory caches after a work reset.
+                snapshot = _reset_menu(paths, cfg) not in ("work", "all")
+            elif command in ("7", "8"):
+                action = "check-integrity" if command == "7" else "inspect-translations"
+                installed_tools(args, cfg, paths, wrap, no_db, action, launcher=True)
+            elif command.lower() in ("s", "10"):
+                if not paths.cdn_root or not paths.translation_root or not _is_translation_root(paths.translation_root):
+                    raise ValueError("Configure CDN and translation project in Settings first.")
+                scope = _scope("Sync CDN via Kyouka", "Download sources for")
+                if not scope:
+                    continue
+                lib = lib or _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
+                ensure_safe_directory(lib.state)
+                with lock(lib.state, action="sync"):
+                    if lib.sync_cdn(families=scope):
+                        print("Some Kyouka downloads failed.")
+            elif command == "5":
+                _settings(cfg, paths, sources, family, wrap)
+            elif command:
+                print("Invalid command. Enter 1-11, S, W, or 0.")
+        except KeyboardInterrupt:
+            print("\nCancelled. Returning to Main Menu.")
+        except _ERRORS as exc:
+            print("Story:", exc)
+
+
+def _report_installed(rows):
+    counts = Counter(r.status for r in rows)
+    print("Installed", len(rows), *(f"{key}={n}" for key, n in sorted(counts.items())))
+    affected = {}
+    for row in rows:
+        if getattr(row, "cdn_missing", False):
+            print(row.item.relative, "cdn_missing", row.cdn_warning)
+        if getattr(row, "jp_labels", 0):
+            print(row.item.relative, "JP nameplates (info)", row.jp_labels)
+        if row.status in ("OK", "CLEAN", "CLEAN_CACHED"):
+            continue
+        label = f"{row.item.relative}  {row.status}"
+        affected[(label, "Review this file and its available recovery options.")] = row
+        print(label, row.reason)
+        if hasattr(row, "size"):
+            print(" ", row.size, "bytes", row.sha, "verified backups", len(row.backups))
+        for finding in getattr(row, "findings", ()):
+            slot = finding.slot
+            print(" ", finding.status, slot.key, "box", slot.box, "segment", slot.segment,
+                  repr(finding.original or slot.text[:160]))
+    return affected
+
+
+def _retranslate(audit, row, wrap, no_db, launch):
+    from .bundle_integrity import quarantine
+
+    item = row.item
+    original = audit.pristine(item)
+    if not audit.paths.work_dir or not item.source.version:
+        raise ValueError("Configure Auto Story with a work directory and manifest before dispatch")
+    lib = _workflow_module().Library(audit.paths, wrap, item.family, launch=launch)
+    options = _choose_dispatch(lib)
+    if not options:
+        return
+    lib.dispatch_db(no_db)
+    with lock(ensure_safe_directory(lib.state)):
+        lib.scan(inspect_ids=[item.sid])
+        if (lib.manifest_version != item.source.version or item.sid not in lib.manifest
+                or lib.source(item.sid) != item.source.path):
+            raise ValueError("Auto Story selected a different CDN source. Refresh before dispatch.")
+        if item.sid in lib.busy or item.sid in lib.isolations or item.sid in lib.skipped:
+            raise ValueError(f"Resolve Auto Story status before dispatch: {lib.status(item.sid)}")
+    parked = quarantine(audit, row, original=original)
+    print("Quarantined", parked)
+    with lock(lib.state):
+        lib.scan(inspect_ids=[item.sid])
+        if (lib.manifest_version != item.source.version or item.sid not in lib.manifest
+                or audit.source(item.family, item.sid) != item.source
+                or lib.source(item.sid) != item.source.path or audit.pristine(item).sha != original.sha):
+            raise ValueError("CDN changed. Quarantine preserved, refresh before dispatch.")
+        run = lib.create([item.sid], no_db=no_db)
+        if run:
+            lib.send(run, no_db=no_db, **options)
+        else:
+            print("Quarantine preserved. Resolve the reservation or receipt before starting a new run.")
+
+
+def _installed_action(audit, row, wrap, no_db, launch):
+    from datetime import datetime
+    from . import bundle_integrity as health
+
+    integrity = isinstance(row, health.Health)
+    actions = {}
+    if row.status == "NEEDS_INTEGRITY_CHECK":
+        return "check-integrity"
+    if row.status == "DUPLICATE_CONFLICT":
+        print("Duplicate installed ID. Compare both paths and hashes before resolving manually.")
+        return
+    sync = ("Sync missing CDN for this ID and retry", "Fetch this original via Kyouka and repeat the check.")
+    check = ("Check Installed Integrity", "Compare this bundle with the original before editing its text.")
+    if not integrity and not row.confirmed:
+        return choose("Blank slots need pristine evidence", {sync: "sync", check: "check-integrity"})
+    if row.status == "MISNAMED":
+        actions[(f"Auto-Rename to {row.item.canonical.name}", "Correct the installed filename without editing text.")] = "rename"
+    elif not row.item.misnamed:
+        if row.status == "REPAIRABLE":
+            actions[("Repair vs CDN", "Rebuild from the original while keeping the aligned script.")] = "repair"
+        if integrity and row.status == "CORRUPT" and row.cdn_sha:
+            actions[("Rebuild from pristine + XUAT", "Replace the whole script using the original and cached translations.")] = "fill"
+        elif not integrity:
+            actions[("Fill affected slots from XUAT", "Use cached translations for flagged slots only.")] = "fill"
+        if not integrity or row.backups:
+            actions[("Restore Verified Backup", "Choose a verified copy to replace this installed translation.")] = "restore"
+    if row.item.source and row.item.source.stat and row.item.source.version:
+        actions[("Quarantine & Re-translate", "Move the installed copy aside and start a new translation job.")] = "queue"
+    actions[("Quarantine only", "Move the installed copy aside without creating a job.")] = "park"
+    actions[sync] = "sync"
+    if not integrity:
+        actions[check] = "check-integrity"
+    action = choose(str(row.item.relative), actions)
+    if not action or action in ("check-integrity", "sync"):
+        return action
+    backup = None
+    if action == "restore":
+        backups = health.verified_backups(audit, row)
+        if not backups:
+            print("No verified, eligible backup found.")
+            return
+        choices = {}
+        for b in backups:
+            suffix = "" if b.remaining is None else f" · {b.remaining} issues remaining"
+            date = datetime.fromtimestamp(b.mtime_ns / 1e9).isoformat(timespec="seconds")
+            choices[(f"{date} · {b.size} bytes · {b.path}{suffix}", "Select this backup for review before restoring.")] = b
+        backup = choose("Verified backup", choices)
+        if not backup:
+            return
+    if input(f"Confirm {action} for {row.item.relative} [y/N] > ").strip().lower() != "y":
+        return
+    if action == "queue":
+        _retranslate(audit, row, wrap, no_db, launch)
+    elif action == "park":
+        print("Quarantined", health.quarantine(audit, row))
+    elif action == "rename":
+        print("Renamed", health.auto_rename(audit, row))
+        return "check-integrity"
+    else:
+        rollback, inspection = health.recover(audit, row, backup=backup, fill=action == "fill")
+        print("Rollback", rollback, "·", inspection.status)
+        return "inspect-translations"
+
+
+def _make_audit_progress(action: str):
+    """Turn Audit progress strings ('12/2714 rel STATUS' or stage prose) into a live ProgressBar."""
+    bar = _progress.ProgressBar(0, action)
+    bar.__enter__()
+    pattern = re.compile(r"^(\d+)/(\d+)\s+(.*)$")
+
+    def callback(message: str) -> None:
+        m = pattern.match(str(message))
+        if m:
+            bar.update(int(m.group(1)), total=int(m.group(2)), detail=m.group(3))
+        else:
+            bar.update(bar.current, total=bar.total, detail=str(message))
+
+    return bar, callback
+
+
+def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
+    from .bundle_integrity import Audit, auto_rename, check_integrity
+    from .story_family import family_for
+    from .translation_inspector import inspect_translations
+
+    families = tuple(FAMILIES.values()) if args.type in (None, "all") else (FAMILIES[args.type],)
+    ids = None
+    if args.ids is not None:
+        ids = {sid.strip() for sid in args.ids.split(",")}
+        if any(family_for(sid) not in families for sid in ids):
+            raise ValueError("ID does not match --type")
+    backup_dir = load_misora_config(cfg).get("backup_folder")
+    sync, deep, clear, fix = args.sync_cdn, args.deep, args.clear_cache, args.fix_names
+    if launcher:
+        title = "Check Installed Integrity" if action == "check-integrity" else "Inspect Installed Translations"
+        families = _scope(title, "Scan installed files for")
+        if not families:
+            return 0
+        sync = input("Sync missing CDN originals via Kyouka [y/N] > ").strip().lower() == "y"
+        if action == "inspect-translations":
+            mode = choose("Inspection Mode", {
+                ("Incremental", "Reuse unchanged clean results and inspect the remaining files."): "incremental",
+                ("Deep", "Recheck every selected file without trusting cached results."): "deep",
+                ("Clear cache and rescan", "Reset the inspection ledger and rescan the selected files."): "clear",
+            })
+            if not mode:
+                return 0
+            deep, clear = mode == "deep", mode == "clear"
+    while True:
+        bar, prog_cb = _make_audit_progress(action)
+        audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=prog_cb)
+        selection = dict(families=families, ids=ids, sync_cdn=sync)
+        try:
+            if action == "check-integrity":
+                rows = check_integrity(audit, **selection)
+                if fix:
+                    for row in rows:
+                        if row.status == "MISNAMED":
+                            print("Renamed", auto_rename(audit, row))
+                    rows = check_integrity(audit, families=families, ids=ids)
+            else:
+                rows = inspect_translations(audit, deep=deep, clear_cache=clear, **selection)
+        finally:
+            bar.close(clear=True)
+        affected = _report_installed(rows)
+        sync = clear = fix = False
+        if not (launcher or args.interactive) or not affected:
+            return int(bool(affected) and not launcher)
+        row = choose("Recover or inspect one installed file", affected)
+        if not row:
+            return 0
+        try:
+            next_action = _installed_action(audit, row, wrap, no_db, not args.no_open)
+        except _ERRORS as exc:
+            print("Recovery stopped:", exc)
+            continue
+        if not next_action:
+            return 0
+        ids = {row.item.sid}
+        sync = next_action == "sync"
+        if not sync:
+            action = next_action
+        deep, clear, fix = True, False, False
+
+
+def episodes(lib, run):
+    record = lib.current(run)
+    rows = []
+    for sid, binding in record["bindings"].items():
+        item = binding or {}
+        reason = item.get("hold", "")
+        status = "Held" if reason else "Pending"
+        if sid in lib.installed or sid in lib.empty:
+            failure = record.get("errors", {}).get(sid)
+            if failure and failure.get("collision"):
+                status, reason = "Held", failure["reason"]
+            elif sid in lib.empty or lib.installed[sid].duplicates:
+                status, reason = "Held", "conflicting output files"
+            else:
+                status = "Installed"
+        elif "file" in item:
+            reply = lib._reply(run, sid)
+            ckpt_base = lib.result(run, sid)
+            checkpoint = checked(ckpt_base.with_name(".ckpt_" + ckpt_base.name))
+            try:
+                if reply.exists():
+                    answer = worker.decode_episode_reply(reply.read_bytes())
+                    if answer.get("version") != 4 or not isinstance(answer.get("lines"), dict):
+                        raise ValueError("invalid reply")
+                    status = "Ready"
+                elif checkpoint.exists() and _transport(record, item).get("agent_hash"):
+                    saved, held, isolated, finished = worker.checkpoint_details(
+                        checkpoint, _transport(record, item)["agent_hash"], item.get("lines"))
+                    if isolated and finished:
+                        status, reason = "Isolated", f"{len(isolated)} isolated, {len(held)} held"
+                    elif held:
+                        reason = ", ".join(f"{k}: {v}" for k, v in held.items())
+                        status = "Held" if finished else "Pending"
+                    elif saved and not finished:
+                        status = "Translating"
+                        reason = f"{len(saved)}/{item.get('lines', 0)} lines"
+            except (OSError, ValueError) as exc:
+                status, reason = "Held", str(exc)
+            failure = record.get("errors", {}).get(sid)
+            if (failure and not failure.get("collision")
+                    and (not reply.exists() or failure["mtime"] == reply.stat().st_mtime_ns)):
+                status = "Isolated" if failure.get("isolated") else "Held"
+                reason = failure["reason"]
+        rows.append({"id": sid, "batch": item.get("batch", ""), "title": item.get("title", ""),
+                     "lines": item.get("lines", 0), "voices": item.get("voices", 0),
+                     "status": status, "reason": reason, "flags": record.get("flags", {}).get(sid, 0)})
+    return rows
+
+
+def _build_dashboard_view(lib, run):
+    record = lib.current(run)
+    via = record.get("via", "agent")
+    prompt = record.get("prompt", "")
+    dest = record.get("destination", str(lib.exchange(run)))
+    rows = lib.episodes(run)
+    statuses = {row["id"]: row["status"] for row in rows}
+    batches = []
+    groups = record.get("batches", {})
+    if not groups and via in ("zip", "web") and record.get("outstanding"):
+        # Display a single card without changing legacy transport paths or bindings.
+        outstanding = set(record["outstanding"])
+        ids = sorted(sid for sid, b in record["bindings"].items() if b.get("file") in outstanding)
+        if ids:
+            meta = dict(record, ids=ids)
+            if via == "zip":
+                meta["zip"] = dest
+            else:
+                meta.update(web_url=dest, web_prefix=record.get("exchange"))
+            groups = {"b01": meta}
+            for row in rows:
+                if record["bindings"][row["id"]].get("file") in outstanding:
+                    row["batch"] = "b01"
+    for bid, meta in groups.items():
+        ids = meta["ids"]
+        counts = Counter(statuses[sid] for sid in ids)
+        slug = record.get("web_slug")
+        if not slug and meta.get("web_url"):
+            slug = meta["web_url"].removeprefix("https://github.com/").split("/blob/", 1)[0]
+        prompts = _batch_prompts(run, lib.family, folder=meta.get("folder"), zip_path=meta.get("zip"),
+                                 web_slug=slug, web_prefix=meta.get("web_prefix"),
+                                 web_branch=meta.get("web_branch", f"misora/{run}/{bid}"))
+        batches.append({"id": bid, "count": len(ids), "first_id": ids[0], "last_id": ids[-1],
+                        "est_tokens": meta.get("est_tokens"), "oversized": meta.get("oversized", False),
+                        "folder": meta.get("folder"), "zip": meta.get("zip"), "web_url": meta.get("web_url"),
+                        **{f"{lane}_prompt": text for lane, text in prompts.items()},
+                        "counts": {s: counts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")}})
+    path = checked(lib.root / "dashboards" / run / "story_dashboard.html")
+    view = {"run": run, "family": FAMILY_LABEL[lib.family.name], "mode": "ZIP" if via == "zip" else via.title(),
+            "db": record.get("mode", "queued"), "path": dest, "prompt": "" if batches else prompt, "episodes": rows,
+            "batches": batches, "open_isolations": len(lib.isolations), "complete": record["phase"] == "completed",
+            "dashboard_path": str(path)}
+    if lib.family is ADV:
+        view["wrap"] = "Wrap ON" if lib.wrap else "Wrap OFF"
+    return view
+
+
+def handoff(lib, run, *, present=True):
+    record = lib.current(run)
+    via = record.get("via", "agent")
+    prompt = record.get("prompt", "")
+    dest = record.get("destination", str(lib.exchange(run)))
+    view = _build_dashboard_view(lib, run)
+    rows = view["episodes"]
+    batches = view["batches"]
+    statuses = {row["id"]: row["status"] for row in rows}
+    path = checked(lib.root / "dashboards" / run / "story_dashboard.html")
+    write_bytes_atomic(path, dashboard.render(view).encode())
+    if present:
+        if via == "agent" and prompt and any(r["status"] in ("Pending", "Translating") for r in rows):
+            if record.get("agent_hash"):
+                worker.check_job_hygiene(lib.exchange(run), expected=record["agent_hash"])
+            if lib.launch and dashboard.copy_to_clipboard(prompt):
+                print("Prompt copied. Press Ctrl+V in your Agent.")
+            else:
+                print("Agent prompt:", lib.exchange(run) / "PROMPT.txt")
+        dashboard.open_dashboard(path, enabled=lib.launch)
+        print("Dashboard:", path)
+        if record.get("batches"):
+            print(len(batches), "batches |", len(rows), "episodes |", dict(Counter(statuses.values())))
+        else:
+            print({"agent": "Job directory:", "zip": "ZIP:", "web": "Web:"}[via], dest)
+        print("When ready, choose 2 in story.bat (or W to watch live) or run story.bat apply --run"
+              if via == "agent" else "Collect with Option 2 in story.bat for run", run)
+    return rows

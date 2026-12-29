@@ -1,0 +1,529 @@
+"""Local Story CLI v4 inventory and job lifecycle."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+import zlib
+from collections import Counter
+from collections.abc import Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass
+from itertools import groupby
+from pathlib import Path
+from typing import Any
+
+from . import story_apply, story_holds, story_kyouka, story_progress as _progress, story_reset
+from . import story_dashboard as dashboard
+from . import story_resilience as _resilience
+from . import story_worker as worker
+from .bundle_io import BundleIOError
+from .glossary_v4 import Assignment, load, units
+from .glossary_v4.catalog import export_snapshot_bundle, load_snapshot_bundle
+from .glossary_v4.worker import MAX_STATE
+from .lipsync_others import INSPECT_TRANSLATABLE, inspect_lipsync_bundle
+from .story_family import ADV, FAMILIES, LIPSYNC, MOVIE
+from .story_files import (
+    StoryError,
+    assert_no_reparse_in_path,
+    ensure_safe_directory,
+    is_reparse_or_symlink,
+    validate_safe_relative_path,
+    write_bytes_atomic,
+)
+from .story_packet import build, narrative_packet, opened, sources
+
+# Keep the original import surface, including private CLI helpers used by callers.
+from . import story_config as _config
+from .story_config import (
+    _REPO_ROOT, _RESOURCES, _WEB_REPO_SLUG, DEFAULT_CONFIG_FILENAME, DEFAULT_WORK_DIR_NAME,
+    DEFAULT_OUTPUT_SUBDIR, DEFAULT_HYBRID_BATCH_TOKENS, DEFAULT_ZIP_BATCH_TOKENS,
+    DEFAULT_WEB_BATCH_TOKENS, MIN_BATCH_TOKENS, MAX_BATCH_TOKENS, BATCH_OVERHEAD_TOKENS,
+    _TOKEN_BUDGET_KEYS, IGNORED_RESOURCE_DIRS, STORY_WORKFLOW_ENV_VARS, _WORKFLOW_PATH_KEYS,
+    _CONFIG_ENV_VAR, WorkflowPaths, validate_batch_tokens, validate_output_subdir,
+    normalize_workflow_config, load_misora_config, save_workflow_config, _is_translation_root,
+    _is_cdn_root, _safe_child_dirs, _regular_db, discover_workflow_paths, resolve_workflow_paths,
+    InstalledBundle, _latest_manifest, _has_disk_manifest, _read, _classify_resource_path,
+    _raise_scan_error, _scan_redirected_resources, _scan_redirected_resources_all,
+    _paths_overlap_resolved, _resolve_config_path,
+    select_targets, manifest_rows, lock, checked, _read_kyouka_inventory, _load_kyouka_inventory,
+    _save_kyouka_inventory, _snapshot_path, _source_path, _local_status, _sync_ids,
+)
+from . import story_dispatch as _dispatch
+from .story_dispatch import (
+    _MAX_ZIP_ENTRIES, RUN, LEGACY, _RECEIPT_ALERTS, PROMPT, AGENT, DIRECT, _web_prompt,
+    _batch_prompts, FAMILY_LABEL, render_agents_md, _check_batch_size, _group_key, partition_episodes,
+    estimate_episode_tokens, partition_episodes_by_tokens, _dispatch_options, _validate_dispatch,
+    _transport, read_record, _read_isolation_ledger, _save_isolation_ledger, record_isolation,
+    resolve_isolation, open_isolations, _job_files, _write_job, _write_zip, _prune_backups,
+    _publish_dispatch, _reply_name, _same_reply, _read_zip, _archive_return,
+)
+from . import story_web as _web
+from .story_web import (
+    _WEB_PREFIX, _GITHUB_HTTPS_REMOTE, _GITHUB_SSH_REMOTE, _git_process, _git_bytes, _git,
+    _infer_web_repo, _validate_web_repo, _sync_web_repo, _publish_web, _fetch_web_refs, _web_entries,
+    _web_blob, _web_preference,
+)
+from . import story_launcher as _interactive
+from .story_launcher import (
+    choose, _pick_path, _configure, _settings, _collect_now, _choose_dispatch, _start, _undo_latest,
+    _browse, _show_runs, _menu, _ERRORS, _resolve, _launcher,
+)
+
+
+_UNSET = object()
+_LIPSYNC_CACHE_FILE = "lipsync_inspect_cache.json"
+
+
+def _fast_inspect_receipt(sid, output, journal, *, expected_run=None, expected_source_sha=None,
+                          sha_cache=None):
+    """Read-only receipt inspection with optional in-session stat-keyed SHA cache for menu scans."""
+    if sha_cache is None:
+        return story_apply.inspect_receipt(
+            sid, output, journal, expected_run=expected_run, expected_source_sha=expected_source_sha,
+        )
+    try:
+        assert_no_reparse_in_path(journal)
+        try:
+            os.lstat(journal)
+        except FileNotFoundError:
+            return "missing", None, ""
+        receipt = worker.read(journal)
+        dest = story_apply._receipt_destination(
+            sid, output, receipt, expected_run, expected_source_sha,
+        )
+        if receipt["state"] == "installed":
+            try:
+                info = os.lstat(dest)
+            except FileNotFoundError:
+                return "conflict_blocked", dest, "ownership uncertain, missing or edited"
+            if stat.S_ISREG(info.st_mode) and info.st_size > 0:
+                key = (str(dest), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+                cached_sha = sha_cache.get(key)
+                if cached_sha is None:
+                    cached_sha = worker.digest(dest.read_bytes())
+                    sha_cache[key] = cached_sha
+                if cached_sha == receipt["sha"].lower():
+                    return "installed", dest, ""
+                return "conflict_blocked", dest, "ownership uncertain, missing or edited"
+    except (StoryError, OSError, ValueError):
+        pass
+    return story_apply.inspect_receipt(
+        sid, output, journal, expected_run=expected_run, expected_source_sha=expected_source_sha,
+    )
+
+
+class Library:
+    def __init__(self, paths, word_wrap, family=ADV, *, launch=False, interactive=False):
+        self.interactive = interactive
+        self.launch = launch
+        self.paths = paths
+        self.wrap = word_wrap
+        self.root = paths.work_dir.absolute()
+        self.family = family
+        self.sources = paths.cdn_root / "a" / family.group / "assetbundle"
+        self.resources = paths.translation_root / _RESOURCES
+        self.output = self.resources / DEFAULT_OUTPUT_SUBDIR
+        self.glossary_path = paths.translation_root / "docs/glossary"
+        self.protected = ((paths.cdn_root, "CDN"), (paths.translation_root, "TL"))
+        for directory, label in self.protected:
+            if _paths_overlap_resolved(self.root, directory):
+                raise ValueError("work_dir overlaps " + label)
+        if _REPO_ROOT.is_relative_to(self.root.resolve()):
+            raise ValueError("invalid work_dir")
+        self.state = checked(self.root / ".local")
+        self.jobs = checked(self.root / "jobs")
+        self.inventory = _snapshot_path(self.state, family)
+        self.skipped = {}
+        self.proven = set()
+        self.bundle_paths = {}
+        self.isolations = {}
+        self.manifest_source = None
+        self.manifest_updated_at = None
+        self.scan_warnings = []
+        self.corrupt_runs = {}
+
+    def source(self, sid):
+        return _source_path(self.paths.cdn_root, self.family, sid, self.bundle_paths)
+
+    def sync_cdn(self, *, families=None, ids=None, version=None, check_only=False, update_master_db=False):
+        """Inventory once. Callers hold the state lock for all mutating syncs."""
+        return _config.sync_cdn(self, families=families, ids=ids, version=version,
+                                check_only=check_only, update_master_db=update_master_db)
+
+    def read_run(self, run):
+        return read_record(self.root, run, self.resources)
+
+    def _warn(self, scope: str, code: str, message: str, path: Path | None = None) -> None:
+        self.scan_warnings.append(_resilience.ScanWarning(scope, code, message, path))
+
+    def _load_lipsync_cache(self) -> dict:
+        path = checked(self.state / _LIPSYNC_CACHE_FILE)
+        try:
+            if path.exists():
+                data = worker.read(path)
+                if (isinstance(data, dict) and data.get("schema_version") == 1
+                        and isinstance(data.get("entries"), dict)):
+                    return data["entries"]
+        except (ValueError, OSError, StoryError):
+            self._warn("lipsync_cache", "corrupt_cache", "Corrupt LipSync inspect cache rebuilt", path)
+        return {}
+
+    def _save_lipsync_cache(self, entries: dict) -> None:
+        try:
+            ensure_safe_directory(self.state)
+            payload = {"schema_version": 1, "entries": entries}
+            worker.save(checked(self.state / _LIPSYNC_CACHE_FILE), payload)
+        except (ValueError, OSError, StoryError):
+            pass
+
+    def _save_glossary_snapshot(self) -> None:
+        try:
+            digest_hex, data = export_snapshot_bundle(self.glossary_path)
+            folder = ensure_safe_directory(checked(self.state / "glossary_snapshots"))
+            target = checked(folder / f"{digest_hex}.json")
+            if not target.exists():
+                write_bytes_atomic(target, data, overwrite=False)
+        except (ValueError, OSError, StoryError):
+            pass
+
+    def _load_run_glossary(self, record, *, dispatch: bool = False):
+        live = load(self.glossary_path)
+        if dispatch and record["phase"] == "queued":
+            return live
+        wanted = record.get("glossary")
+        if wanted == live.digest:
+            return live
+        if isinstance(wanted, str) and re.fullmatch("[0-9a-f]{64}", wanted):
+            snap_path = checked(self.state / "glossary_snapshots" / f"{wanted}.json")
+            if snap_path.is_file():
+                bound = load_snapshot_bundle(snap_path, expected_digest=wanted)
+                old_date = bound.rules.get("meta", {}).get("updated_at", "older")
+                new_date = live.rules.get("meta", {}).get("updated_at", "newer")
+                print(f"Note: Run {record['run']} using bound glossary snapshot ({old_date}); "
+                      f"live glossary is {new_date}.")
+                return bound
+        raise ValueError(
+            f"{record['run']}: unsent job or glossary changed "
+            "(no bound snapshot found; cancel & re-queue on the updated glossary)"
+        )
+
+    def scan(self, *, inspect_ids=None, kyouka_data=_UNSET, pre_installed=None,
+             sha_cache=None, show_progress: bool = False):
+        self.scan_warnings = []
+        self.corrupt_runs = {}
+        cdn = self.paths.cdn_root
+        path = self.paths.manifest
+        try:
+            version, hashes, paths = _load_kyouka_inventory(
+                self.state, cdn, self.family,
+                data=None if kyouka_data is _UNSET else kyouka_data,
+            )
+        except (ValueError, KeyError, StoryError, OSError) as exc:
+            self._warn("kyouka_inventory", "corrupt_inventory", f"Invalid Kyouka inventory: {exc}")
+            if not self.interactive:
+                print("Invalid Kyouka inventory:", exc)
+            version, hashes, paths = None, {}, {}
+        if path is None:
+            try:
+                path = _latest_manifest(cdn, self.family)
+            except (ValueError, OSError, StoryError):
+                if version is None:
+                    raise
+        use_cache = (not self.paths.manifest and version is not None
+                     and (path is None or int(version) >= int(path.parent.name)))
+        if use_cache:
+            self.manifest_version, self.manifest = version, hashes
+            self.manifest_source = "kyouka_cache"
+            try:
+                inv_file = self.state / "kyouka_inventory.json"
+                self.manifest_updated_at = inv_file.stat().st_mtime if inv_file.is_file() else None
+            except OSError:
+                self.manifest_updated_at = None
+        else:
+            self.manifest_version = path.parent.name
+            self.manifest = manifest_rows(path, self.family)
+            self.manifest_source = "pinned_manifest" if self.paths.manifest else "disk_manifest"
+            try:
+                self.manifest_updated_at = path.stat().st_mtime if path.is_file() else None
+            except OSError:
+                self.manifest_updated_at = None
+        self.bundle_paths = {sid: rel for sid, rel in paths.items()
+                             if sid in self.manifest and self.manifest[sid] == hashes[sid]}
+        self.skipped.clear()
+        try:
+            self.proven = story_holds.proven_ids(self)
+        except (ValueError, OSError, StoryError, KeyError, TypeError) as exc:
+            self._warn("holds_ledger", "corrupt_holds", f"Unreadable holds ledger: {exc}")
+            self.proven = set()
+        if pre_installed is not None:
+            self.installed, self.empty = pre_installed
+        else:
+            self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
+        snapshot = self.inventory
+        old = None
+        if snapshot.exists():
+            try:
+                candidate = worker.read(snapshot)
+                if (not isinstance(candidate, dict) or not isinstance(candidate.get("cdn"), str)
+                        or not isinstance(candidate.get("entries"), dict)
+                        or not isinstance(candidate.get("new"), list)
+                        or not isinstance(candidate.get("changed"), list)):
+                    raise ValueError("corrupt inventory snapshot structure")
+                if candidate["cdn"] != str(self.sources.resolve()):
+                    raise ValueError("work_dir bound to different CDN")
+                old = candidate
+            except ValueError as exc:
+                if "work_dir bound to different CDN" in str(exc):
+                    raise
+                self._warn("snapshot", "corrupt_snapshot",
+                           f"Corrupt snapshot {snapshot.name} ignored: {exc}", snapshot)
+            except (OSError, StoryError, KeyError, TypeError) as exc:
+                self._warn("snapshot", "corrupt_snapshot",
+                           f"Unreadable snapshot {snapshot.name} ignored: {exc}", snapshot)
+        if old is None:
+            previous = self.manifest
+            if use_cache and path and int(version) > int(path.parent.name):
+                previous = manifest_rows(path, self.family)
+            elif path and path.parent.name.isdigit():
+                try:
+                    older = sorted((p for p in path.parent.parent.iterdir() if p.name.isdigit()
+                                    and int(p.name) < int(path.parent.name)), key=lambda p: int(p.name), reverse=True)
+                except OSError:
+                    older = []
+                for ver_dir in older:
+                    try:
+                        previous = manifest_rows(ver_dir / self.family.manifest, self.family)
+                        break
+                    except (ValueError, OSError):
+                        continue
+            old = {"entries": previous, "new": [], "changed": []}
+        prior = old["entries"]
+        self.new = set(old["new"]) | (self.manifest.keys() - prior.keys())
+        self.changed = set(old["changed"]) | {i for i in prior.keys() & self.manifest.keys()
+                                              if prior[i] != self.manifest[i]}
+        self.runs, self.busy = {}, {}
+        try:
+            self.isolations = open_isolations(self.state, self.family)
+        except (ValueError, OSError, StoryError, KeyError, TypeError) as exc:
+            self._warn("isolation_ledger", "corrupt_isolation", f"Unreadable isolation ledger: {exc}")
+            self.isolations = {}
+        run_files = sorted(f for f in self.state.glob("*.json") if RUN.fullmatch(f.stem))
+        valid_runs = []
+        for f in run_files:
+            try:
+                record = self.read_run(f.stem)
+                if not isinstance(record, dict) or not isinstance(record.get("bindings"), dict):
+                    raise ValueError("malformed run record")
+            except (ValueError, OSError, StoryError, KeyError, TypeError) as exc:
+                self.corrupt_runs[f.stem] = str(exc)
+                self._warn("run", "corrupt_run", f"Skipped unreadable run {f.name}: {exc}", f)
+                continue
+            if record.get("family", "adv") != self.family.name:
+                continue
+            self.runs[f.stem] = record
+            if record.get("version") != 4:
+                if not self.interactive:
+                    print(f.stem, LEGACY)
+                continue
+            valid_runs.append((f.stem, record))
+        total_bindings = sum(len(rec["bindings"]) for _, rec in valid_runs)
+        bar_ctx = (_progress.ProgressBar(total_bindings, f"Verifying {self.family.name} runs & receipts")
+                   if show_progress and total_bindings > 0 else None)
+        bar = bar_ctx.__enter__() if bar_ctx else None
+        try:
+            for run_id, record in valid_runs:
+                for sid in record["bindings"]:
+                    if bar:
+                        bar.advance(1, detail=sid)
+                    if not re.fullmatch(self.family.pattern, sid):
+                        self._warn("run", "invalid_run_id", f"Run {run_id} has invalid ID {sid!r}")
+                        continue
+                    binding = record["bindings"][sid]
+                    result = self._reply(run_id, sid) if binding and "hold" not in binding else None
+                    state, _, reason = _fast_inspect_receipt(
+                        sid, self.output, self.state / run_id / (sid + ".json"),
+                        expected_run=run_id, expected_source_sha=(binding or {}).get("sha"),
+                        sha_cache=sha_cache,
+                    )
+                    if state in _RECEIPT_ALERTS:
+                        if not self.interactive:
+                            print(run_id, sid, state, reason)
+                        self._warn("receipt", state, f"{run_id}/{sid}: {state} ({reason})")
+                        if self.busy.get(sid) != "conflict_blocked":
+                            self.busy[sid] = state
+                        continue
+                    if sid in self.installed or not record["active"]:
+                        continue
+                    if record.get("errors", {}).get(sid, {}).get("isolated"):
+                        # Release just this run's reservation. An active retry still owns its SID.
+                        continue
+                    if binding and "hold" in binding:
+                        if sid in self.proven or record["manifest"][sid] != self.manifest.get(sid):
+                            continue
+                        status = "held"
+                    elif result and result.exists():
+                        try:
+                            worker.decode_episode_reply(result.read_bytes())
+                            status = "received"
+                        except (ValueError, OSError):
+                            status = "invalid result"
+                    else:
+                        status = "queued"
+                        agent_hash = _transport(record, binding).get("agent_hash") if result else None
+                        if agent_hash:
+                            ckpt_base = self.result(run_id, sid)
+                            checkpoint = checked(ckpt_base.with_name(".ckpt_" + ckpt_base.name))
+                            try:
+                                _, _, isolated, finished = worker.checkpoint_details(
+                                    checkpoint, agent_hash, binding["lines"])
+                                if finished and isolated:
+                                    # Keep the reservation until apply durably records the case.
+                                    status = "Isolated"
+                            except (ValueError, OSError):
+                                status = "invalid result"
+                    self.busy.setdefault(sid, status)
+        finally:
+            if bar_ctx:
+                bar_ctx.__exit__(None, None, None)
+        self.new.intersection_update(self.manifest)
+        self.changed.intersection_update(self.manifest)
+        self.new -= self.installed.keys() | self.busy.keys() | self.proven
+        self.available = set()
+        candidates = sorted(self.manifest.keys() - self.proven)
+        avail_ctx = (_progress.ProgressBar(len(candidates), f"Checking {self.family.name} CDN sources")
+                     if show_progress and len(candidates) > 200 else None)
+        avail_bar = avail_ctx.__enter__() if avail_ctx else None
+        try:
+            for sid in candidates:
+                if avail_bar:
+                    avail_bar.advance(1, detail=sid)
+                try:
+                    if self.source(sid).is_file():
+                        self.available.add(sid)
+                except (StoryError, OSError):
+                    self.skipped[sid] = "unsafe CDN path"
+        finally:
+            if avail_ctx:
+                avail_ctx.__exit__(None, None, None)
+        self.inspect(inspect_ids, show_progress=show_progress)
+
+    def inspect(self, inspect_ids, *, show_progress: bool = False):
+        if self.family is LIPSYNC:
+            targets = self.available if inspect_ids is None else self.available.intersection(inspect_ids)
+            to_check = sorted(targets - self.installed.keys() - self.empty.keys() - self.busy.keys())
+            cache = self._load_lipsync_cache() if to_check else {}
+            dirty_cache = False
+            uncached = []
+            for sid in to_check:
+                src = self.source(sid)
+                try:
+                    st = os.lstat(src)
+                except OSError as exc:
+                    self.skipped[sid] = "skip/error"
+                    self._warn("lipsync", "stat_error", f"{sid}: {exc}", src)
+                    continue
+                md5 = self.manifest.get(sid, "")
+                hit = cache.get(sid)
+                if (isinstance(hit, dict) and hit.get("size") == st.st_size
+                        and hit.get("mtime_ns") == st.st_mtime_ns and hit.get("md5") == md5
+                        and isinstance(hit.get("status"), str)):
+                    if hit["status"] != INSPECT_TRANSLATABLE:
+                        self.skipped[sid] = "skip/" + hit["status"]
+                        if hit.get("message") and not self.interactive:
+                            print(sid, hit["message"])
+                    continue
+                uncached.append((sid, src, st.st_size, st.st_mtime_ns, md5))
+            if uncached:
+                bar_ctx = (_progress.ProgressBar(len(uncached), "Inspecting LipSync bundles")
+                           if show_progress or len(uncached) > 3 else None)
+                bar = bar_ctx.__enter__() if bar_ctx else None
+                try:
+                    for sid, src, size, mtime_ns, md5 in uncached:
+                        if bar:
+                            bar.advance(1, detail=sid)
+                        try:
+                            inspection = _resilience.run_bounded(
+                                lambda p=src: inspect_lipsync_bundle(p, require_japanese=True),
+                                timeout=_resilience.DEFAULT_LIPSYNC_INSPECT_TIMEOUT,
+                            )
+                        except TimeoutError:
+                            self.skipped[sid] = "skip/inspect_timeout"
+                            self._warn(
+                                "lipsync", "inspect_timeout",
+                                f"{sid}: LipSync inspect exceeded {_resilience.DEFAULT_LIPSYNC_INSPECT_TIMEOUT:.0f}s (possible corrupt bundle)",
+                                src,
+                            )
+                            continue
+                        except InterruptedError:
+                            raise KeyboardInterrupt
+                        cache[sid] = {
+                            "size": size, "mtime_ns": mtime_ns, "md5": md5,
+                            "status": inspection.status, "message": inspection.message or "",
+                        }
+                        dirty_cache = True
+                        if inspection.status != INSPECT_TRANSLATABLE:
+                            self.skipped[sid] = "skip/" + inspection.status
+                            if inspection.message and not self.interactive:
+                                print(sid, inspection.message)
+                finally:
+                    if bar_ctx:
+                        bar_ctx.__exit__(None, None, None)
+            if dirty_cache:
+                self._save_lipsync_cache(cache)
+        self.old = {p.name for p in self.root.glob("*")
+                    if re.fullmatch(self.family.pattern, p.name) and p.is_dir()}
+        if self.old and not self.interactive:
+            print("Legacy jobs retained:", len(self.old))
+
+    def snapshot(self):
+        worker.save(self.inventory, {"cdn": str(self.sources.resolve()),
+                    "entries": self.manifest, "new": sorted(self.new), "changed": sorted(self.changed)})
+
+    def status(self, sid):
+        if self.busy.get(sid) in _RECEIPT_ALERTS:
+            return self.busy[sid]
+        if sid in self.installed:
+            entry = self.installed[sid]
+            return "Installed/" + entry.origin + (" conflict" if entry.duplicates else "")
+        if sid in self.empty:
+            return "zero-byte conflict"
+        if sid in self.proven:
+            return "proven non-translatable"
+        if sid in self.busy:
+            return self.busy[sid]
+        if sid not in self.manifest:
+            return "not listed"
+        if sid in self.skipped:
+            return self.skipped[sid]
+        if sid not in self.available:
+            return "downloading"
+        if sid in self.isolations:
+            return "Isolated"
+        if sid in self.changed:
+            return "changed"
+        return "new" if sid in self.new else "backlog"
+
+    def show(self, arc=None):
+        groups = {}
+        for sid in sorted(self.manifest.keys() | self.installed.keys() | self.empty.keys() | self.busy.keys()):
+            if arc and not sid.removeprefix("movie_").startswith(arc) and not sid.startswith(arc):
+                continue
+            group = _group_key(sid, self.family)
+            groups.setdefault((group, self.status(sid)), []).append(sid)
+        print("  |  ".join(f"{name} {count}" for name, count in sum_counts(groups).items()))
+        if arc is not None:
+            for key, ids in groups.items():
+                print(*key, ", ".join(ids))
+

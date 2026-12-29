@@ -1,0 +1,477 @@
+    def exchange(self, run, batch_id=None):
+        root = self.root / "exchange" / run
+        if batch_id is not None:
+            if not isinstance(batch_id, str) or not re.fullmatch(r"b[0-9]{2,}", batch_id):
+                raise ValueError("invalid batch ID")
+            root /= batch_id
+        return checked(root)
+
+    def result(self, run, sid):
+        binding = self.current(run)["bindings"][sid]
+        name = binding["file"]
+        if not (re.fullmatch("[0-9a-f]{24}", name) or (name == sid and re.fullmatch(self.family.pattern, sid))):
+            raise ValueError("invalid response name")
+        return checked(self.exchange(run, binding.get("batch")) / "results" / (name + ".json"))
+
+    def _returned(self, run, sid):
+        # A Hybrid worker may still be producing its own final. Keep independent
+        # returns out of its results directory so worker replay remains valid.
+        path = self.result(run, sid)
+        record = self.current(run)
+        binding = record["bindings"][sid]
+        if record.get("via") == "hybrid" and binding.get("batch"):
+            dispatch = _transport(record, binding)["agent_hash"]
+            if not re.fullmatch("[0-9a-f]{64}", dispatch):
+                raise ValueError("invalid Hybrid assignment hash")
+            return checked(self.jobs / run / "returns" / dispatch / path.name)
+        return path
+
+    def _reply(self, run, sid):
+        returned = self._returned(run, sid)
+        if returned.exists():
+            return returned
+        local_json = self.result(run, sid)
+        if local_json.exists():
+            return local_json
+        local_txt = checked(local_json.with_suffix(".txt"))
+        if local_txt.exists():
+            return local_txt
+        return local_json
+
+    def receipt(self, run, sid):
+        return checked(self.state / run / (sid + ".json"))
+
+    def eligible(self, ids, *, retry=False):
+        chosen = []
+        for sid in sorted(set(ids) if ids is not None else self.new):
+            if not re.fullmatch(self.family.pattern, sid):
+                if self.family is LIPSYNC and re.fullmatch(r"[a-z0-9]+_[0-9]+", sid):
+                    print(sid, "skip/dummy_category")
+                    continue
+                raise ValueError(f"invalid {self.family.name} ID: {sid}")
+            status = self.status(sid)
+            if status == "new" or (ids and status in ("backlog", "changed")) or (retry and status == "Isolated"):
+                chosen.append(sid)
+            elif sid not in self.proven:
+                print(sid, "busy/" + status if sid in self.busy else status)
+        return chosen
+
+    def dispatch_db(self, no_db):
+        if no_db:
+            return None
+        db = self.paths.master_db or self.paths.cdn_root / "master_cdb_derived.db"
+        if not _regular_db(db):
+            raise ValueError("configure --master-db or explicitly select --no-db")
+        return db
+
+    def create(self, ids, *, no_db, retry_of=None):
+        chosen = self.eligible(ids, retry=bool(retry_of))
+        if not chosen:
+            print("No eligible episodes. Use new --ids for backlog.")
+            return
+        # A missing DB must not reserve IDs or consume the discovery snapshot.
+        self.dispatch_db(no_db)
+        run = time.strftime("%Y%m%d-") + secrets.token_hex(5)
+        ensure_safe_directory(self.state / run)
+        record = {"version": 4, "family": self.family.name, "run": run, "root": str(self.resources.resolve()),
+                  "created": time.time_ns(), "active": True, "phase": "queued", "bindings": dict.fromkeys(chosen),
+                  "manifest": {sid: self.manifest[sid] for sid in chosen}}
+        if retry_of:
+            record["retry_of"] = {sid: retry_of[sid] for sid in chosen}
+        self.persist(record)
+        self.new.difference_update(chosen)
+        self.changed.difference_update(chosen)
+        self.snapshot()
+        print("Run", run, len(chosen), "episodes")
+        return run
+
+    def persist(self, record):
+        run = record["run"]
+        worker.save(checked(self.state / (run + ".json")), record)
+        self.runs[run] = record
+
+    def current(self, run):
+        record = self.runs[run]
+        if record.get("version") != 4:
+            raise ValueError(LEGACY)
+        return record
+
+    def dispatch(self, record, glossary, no_db):
+        run = record["run"]
+        job = checked(self.jobs / run)
+        if job.exists() or any(v is not None for v in record["bindings"].values()):
+            raise ValueError(f"{run}: inconsistent queue, refusing to reconstruct")
+        with _progress.Spinner("Resolving Master DB & glossary units", auto_tick=True, cancel_hint=True):
+            resolution = units.resolve(self.dispatch_db(no_db), glossary, no_db=no_db)
+        evidence = worker.read(checked(self.paths.attribution)) if self.paths.attribution else {}
+        bindings = {}
+        # The run record is the commit point. Never expose a partly written job.
+        with tempfile.TemporaryDirectory(dir=ensure_safe_directory(self.jobs)) as temp:
+            stage = Path(temp) / run
+            stage.mkdir()
+
+            def stage_episode(sid):
+                if self.manifest.get(sid) != record["manifest"][sid]:
+                    raise ValueError(f"{sid}: manifest changed before dispatch")
+                category = "container or story parse failure"
+                try:
+                    source = self.source(sid)
+                    with opened(source, self.family, sid) as loaded:
+                        category = "packet validation"
+                        binding, fields, state, packet = build(loaded, glossary, resolution, evidence.get(sid))
+                except (ValueError, IndexError, StoryError, OSError, BundleIOError) as exc:
+                    bindings[sid] = {"hold": str(exc), "category": story_holds.category(str(exc), category)}
+                    return
+                binding["file"] = sid
+                binding["lines"] = len(packet["lines"])
+                binding["voices"] = len(packet.get("speakers", {}))
+                binding["title"] = packet.get("meta", {}).get("title", "")
+                bindings[sid] = binding
+                worker.save(stage / f"{sid}.json", {"fields": fields})
+                write_bytes_atomic(stage / f"{sid}.state", state.encode(), overwrite=False)
+                worker.save(stage / f"{sid}.packet", packet)
+
+            pending_sids = [sid for sid in record["bindings"] if sid not in self.proven]
+            with _progress.ProgressBar(len(pending_sids), f"Extracting {self.family.name} packets") as bar:
+                for sid in pending_sids:
+                    bar.advance(1, detail=sid)
+                    stage_episode(sid)
+            holds = {sid: b["category"] for sid, b in bindings.items() if "hold" in b}
+            choice = _interactive.hold_options(holds, interactive=self.interactive)
+            if choice in ("1", "2"):
+                ids = [sid for sid, kind in holds.items() if kind != "packet validation"]
+                results = story_holds.verify(self, ids, redownload=choice == "1")
+                for sid, reason in results.items():
+                    if reason in story_holds.EMPTY:
+                        del bindings[sid]
+                    elif reason == story_holds.RECOVERED:
+                        stage_episode(sid)
+                remaining = sum("hold" in item for item in bindings.values())
+                if remaining:
+                    print("Still held:", remaining)
+            arcs = {}
+            if self.family is ADV:
+                for sid, item in bindings.items():
+                    if "hold" not in item:
+                        arcs.setdefault(sid[:4], []).append({"id": sid, "title": item["title"]})
+            ready_items = [(sid, item) for sid, item in bindings.items() if "hold" not in item]
+            with _progress.ProgressBar(len(ready_items), f"Finalizing {self.family.name} packets") as bar:
+                for sid, item in ready_items:
+                    bar.advance(1, detail=sid)
+                    path = stage / f"{sid}.packet"
+                    packet = worker.read(path)
+                    packet.update(episode=sid, run=run)
+                    arc = arcs.get(sid[:4], ())
+                    if len(arc) > 1 and arc[0]["id"] == sid:
+                        packet["arc_overview"] = arc
+                    worker.save(path, packet)
+                    item["packet"] = worker.digest(worker.encode(packet))
+            stage.rename(job)
+        self._save_glossary_snapshot()
+        self.persist(record | {"phase": "sent" if bindings else "completed", "active": bool(bindings),
+                               "manifest": {sid: record["manifest"][sid] for sid in bindings},
+                               "glossary": glossary.digest,
+                               "mode": "no-db" if no_db else "db", "bindings": bindings})
+
+    def replay(self, run, sid, glossary):
+        binding = self.runs[run]["bindings"][sid]
+        job = self.jobs / run
+        try:
+            fields = worker.read(checked(job / f"{sid}.json"))["fields"]
+            packet = worker.read(checked(job / f"{sid}.packet"))
+            path = checked(job / f"{sid}.state")
+            if not path.is_file() or path.stat().st_size > MAX_STATE:
+                raise ValueError("invalid private state")
+            state = path.read_bytes().decode()
+            assignment = Assignment.from_state(glossary, state,
+                                               expected_digest=binding["state"])
+            agent = checked(self.exchange(run, binding.get("batch")) / "packets" / self.result(run, sid).name)
+            if agent.exists() and worker.encode(worker.read(agent)) != worker.encode(packet):
+                raise ValueError("agent packet changed")
+            if binding["file"] == sid:
+                projection = narrative_packet(assignment, fields, state)
+                projection.update(episode=sid, run=run)
+                if "arc_overview" in packet:
+                    projection["arc_overview"] = [
+                        {"id": k, "title": b["title"]} for k, b in self.runs[run]["bindings"].items()
+                        if k[:4] == sid[:4] and "hold" not in b]
+                expected = worker.encode(projection)
+            else:
+                expected = assignment.payload().encode()  # Earlier opaque v4 packets.
+            if (worker.digest(worker.encode(fields)) != binding["addresses"]
+                    or worker.digest(worker.encode(packet)) != binding["packet"]
+                    or expected != worker.encode(packet)
+                    or packet["lines"].keys() != sources(fields).keys()):
+                raise ValueError("packet or addresses changed")
+            return fields, packet, assignment
+        except (KeyError, TypeError, OSError, ValueError, StoryError) as exc:
+            raise ValueError(f"{run}/{sid}: cannot replay job: {exc}") from exc
+
+    def prepare(self, run, *, dispatch=False, no_db=False):
+        record = self.current(run)
+        if not record["active"] and record["phase"] != "completed":
+            raise ValueError("cancelled queue")
+        glossary = self._load_run_glossary(record, dispatch=dispatch)
+        if dispatch and record["phase"] == "queued":
+            self.dispatch(record, glossary, no_db)
+            record = self.runs[run]
+        if record["phase"] not in ("sent", "completed") or record["glossary"] != glossary.digest:
+            raise ValueError(f"{run}: unsent job or glossary changed")
+        if record.get("mode") not in ("db", "no-db") or record["bindings"].keys() != record["manifest"].keys():
+            raise ValueError(f"{run}: incomplete job")
+        names = set()
+        items = list(record["bindings"].items())
+        # Validate every private file before publishing or installing anything.
+        # Skip expensive Assignment.from_state() full replay for already-installed episodes.
+        with _progress.ProgressBar(len(items), f"Validating job ({run})") as bar:
+            for sid, binding in items:
+                bar.advance(1, detail=sid)
+                if not isinstance(binding, dict) or not binding:
+                    raise ValueError(f"{run}/{sid}: missing binding")
+                if "hold" not in binding:
+                    name = self.result(run, sid).name
+                    if name in names:
+                        raise ValueError(f"{run}: repeated packet name")
+                    names.add(name)
+                    if sid not in self.installed:
+                        self.replay(run, sid, glossary)
+        if record.get("batches"):
+            assigned = set()
+            for bid, meta in record["batches"].items():
+                folder = self.exchange(run, bid)
+                allowed = set()
+                for sid in meta["ids"]:
+                    if sid in assigned or record["bindings"][sid].get("batch") != bid:
+                        raise ValueError(f"{run}: inconsistent batch membership")
+                    assigned.add(sid)
+                    allowed.add(self.result(run, sid).name)
+                expected = meta.get("agent_hash")
+                if record["via"] == "hybrid" and (not expected or expected != meta["zip_hash"]):
+                    raise ValueError(f"{run}: inconsistent batch assignment")
+                if folder.exists() or expected:
+                    worker.check_job_hygiene(folder, allowed=allowed, expected=expected)
+            if assigned != {sid for sid, b in record["bindings"].items() if "batch" in b}:
+                raise ValueError(f"{run}: missing batch")
+        else:
+            exchange = self.exchange(run)
+            if exchange.exists() or record.get("agent_hash"):
+                worker.check_job_hygiene(exchange, allowed=names, expected=record.get("agent_hash"))
+        return glossary
+
+    def review(self, run, sid, glossary, answer):
+        fields, packet, assignment = self.replay(run, sid, glossary)
+        restored, flags = worker.audit(packet, answer, assignment, sources(fields))
+        return fields, restored, {"flags": flags, "gaps": list(assignment.gaps.items())}
+
+    def episodes(self, run):
+        return _interactive.episodes(self, run)
+
+    def handoff(self, run, *, present=True):
+        return _interactive.handoff(self, run, present=present)
+
+    def _resolve_case(self, sid, run, *, stale=False):
+        if sid in self.isolations:
+            resolve_isolation(self.state, self.family, sid, run=run, stale=stale)
+            del self.isolations[sid]
+
+    def _quarantine(self, run, sid, glossary, answer, reason, *, hints=None, fallback=None):
+        fields, packet, assignment = self.replay(run, sid, glossary)
+        binding = self.current(run)["bindings"][sid]
+        case = self.isolations.get(sid)
+        # A truncated retry must not erase earlier progress. Re-audit every
+        # reused value against this run, including cross-window collapse.
+        prior = {}
+        if case and case["source_sha"] == binding["sha"]:
+            prior.update(case["preserved_lines"])
+        if fallback:
+            prior.update(fallback)
+        saved, defects = worker.audit_partial(packet, answer, assignment, sources(fields), fallback=prior)
+        if hints:
+            for key in hints:
+                saved.pop(key, None)
+            defects.update(hints)
+        self.isolations[sid] = record_isolation(
+            self.state, self.family, sid, run=run, source_sha=binding["sha"],
+            preserved_lines=saved, isolated_slots=defects, episode_error=reason)
+        print(sid, "isolated", reason, "| preserved", len(saved))
+        path = self._reply(run, sid)
+        return {"isolated": True, "reason": reason, "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+
+    def apply(self, run, *, rejected=None):
+        if rejected is None and self.current(run).get("batches"):
+            return self.collect(run)
+        return self._apply_prepared(run, self.prepare(run), rejected or {})
+
+    def _apply_prepared(self, run, glossary, rejected, *, blocked=None):
+        record = self.runs[run]
+        wrap = story_apply.wrapper(self.wrap and self.family is ADV)
+        retrying = {sid for other in self.runs.values() if other.get("active")
+                    for sid, origin in other.get("retry_of", {}).items() if origin == run}
+        counts = Counter()
+        errors = {}
+        flags_by_id = record.setdefault("flags", {})
+        binding_items = list(record["bindings"].items())
+        with _progress.ProgressBar(len(binding_items), f"Applying {self.family.name} ({run})") as bar:
+            for sid, binding in binding_items:
+                bar.advance(1, detail=sid)
+                previous = record.get("errors", {}).get(sid, {})
+                if previous.get("isolated") and self.isolations.get(sid, {}).get("run") != run:
+                    # A newer retry owns this case, or has already resolved it.
+                    errors[sid] = previous
+                    counts["superseded"] += 1
+                    continue
+                if previous.get("isolated") and sid in retrying:
+                    # A late return must not consume an active retry's reservation or seed.
+                    errors[sid] = previous
+                    counts["isolated"] += 1
+                    continue
+                try:
+                    if sid in self.empty or (sid in self.installed and self.installed[sid].duplicates):
+                        raise ValueError("installed elsewhere, refusing collision")
+                    state, _ = story_apply.reconcile_pending_receipt(
+                        sid, self.output, self.receipt(run, sid),
+                        expected_run=run, expected_source_sha=binding.get("sha"),
+                    )
+                    if state in ("already_installed", "promoted"):
+                        self._resolve_case(sid, run)
+                        counts["already installed"] += 1
+                        continue
+                    if state == "conflict_blocked" or sid in self.installed:
+                        raise ValueError("ownership uncertain, missing or edited, refusing collision")
+                except (ValueError, OSError, StoryError) as exc:
+                    print(sid, exc)
+                    errors[sid] = {"reason": str(exc), "collision": True}
+                    counts["failed"] += 1
+                    continue
+                if "hold" in binding:
+                    counts["held"] += 1
+                    continue
+                path = self._reply(run, sid)
+                # Detect conflicting local .json + .txt replies in the same folder.
+                local_json = self.result(run, sid)
+                local_txt = checked(local_json.with_suffix(".txt"))
+                if path in (local_json, local_txt) and local_json.exists() and local_txt.exists():
+                    try:
+                        if not _same_reply(local_json.read_bytes(), local_txt.read_bytes()):
+                            raise ValueError("conflicting local .txt and .json replies")
+                    except (ValueError, OSError) as exc:
+                        print(sid, "failed", exc)
+                        errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns}
+                        counts["failed"] += 1
+                        continue
+                if blocked and sid in blocked and not path.exists():
+                    errors[sid] = {"reason": blocked[sid], "mtime": 0}
+                    counts["held"] += 1
+                    continue
+                try:
+                    saved = {}
+                    agent_hash = _transport(record, binding).get("agent_hash")
+                    checkpoint = checked(local_json.with_name(".ckpt_" + local_json.name))
+                    # A verified final from another lane wins over any partial worker state.
+                    if agent_hash and checkpoint.exists():
+                        packet = worker.read(checked(self.jobs / run / f"{sid}.packet"))
+                        try:
+                            saved, held, isolated, finished = worker.checkpoint_details(
+                                checkpoint, agent_hash, binding["lines"], lines=packet["lines"])
+                        except (ValueError, OSError):
+                            if not path.exists():
+                                raise
+                            held, isolated, finished = {}, {}, False
+                        incoming_holds = sid in rejected and "hold" in rejected[sid][0] and rejected[sid][2]
+                        if finished and isolated and not incoming_holds and not path.exists():
+                            hints = {k: v["reason"] for k, v in isolated.items()} | held
+                            reason = f"{len(isolated)} isolated, {len(held)} held"
+                            errors[sid] = self._quarantine(
+                                run, sid, glossary, {"version": 4, "lines": saved}, reason, hints=hints)
+                            counts["isolated"] += 1
+                            continue
+                        if finished and held and not incoming_holds and not path.exists():
+                            print(sid, "held slots", ", ".join(held))
+                            counts["held"] += 1
+                            continue
+                    if sid in rejected and not path.exists():
+                        answer, reason, hints = rejected[sid]
+                        errors[sid] = self._quarantine(run, sid, glossary, answer, reason, hints=hints, fallback=saved)
+                        counts["isolated"] += 1
+                        continue
+                    if not path.exists():
+                        case = self.isolations.get(sid)
+                        if case and case["run"] == run:
+                            errors[sid] = {"isolated": True, "reason": case["episode_error"], "mtime": 0}
+                            counts["isolated"] += 1
+                        else:
+                            counts["queued"] += 1
+                        continue
+                    answer = {}
+                    try:
+                        raw_reply = path.read_bytes()
+                        answer = worker.decode_episode_reply(raw_reply)
+                        if "hold" in answer and not raw_reply.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
+                            holds = answer["hold"]
+                            errors[sid] = self._quarantine(
+                                run, sid, glossary, answer, f"{len(holds)} held", hints=holds, fallback=saved
+                            )
+                            counts["isolated"] += 1
+                            continue
+                        fields, restored, report = self.review(run, sid, glossary, answer)
+                    except ValueError as exc:
+                        reason = blocked[sid] if blocked and sid in blocked else str(exc)
+                        errors[sid] = self._quarantine(run, sid, glossary, answer, reason, fallback=saved)
+                        counts["isolated"] += 1
+                        continue
+                except (ValueError, OSError, StoryError) as exc:
+                    print(sid, "failed", exc)
+                    errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                    counts["failed"] += 1
+                    continue
+                try:
+                    if self.manifest.get(sid) != record["manifest"][sid]:
+                        raise ValueError("CDN manifest changed")
+                    # Assignment.finish already includes line gaps in its flags.
+                    flags_by_id[sid] = (sum(map(len, report["flags"].values()))
+                                        + sum(key[0] != "line" for key, _reason in report["gaps"]))
+                    review_path = checked(self.jobs / run / f"{sid}.review.json")
+
+                    def report_movie(cues, *, sid=sid, review_path=review_path, report=report):
+                        worker.save(review_path, report | {"cues": cues})
+                        flags = Counter(flag for cue in cues for flag in cue["flags"])
+                        flags_by_id[sid] += sum(flags.values())
+                        print(sid, "subtitle review", sum(flags.values()), "flags", review_path)
+
+                    if self.family is not MOVIE:
+                        worker.save(review_path, report)
+
+                    def occupied(sid=sid):
+                        installed, empty = _scan_redirected_resources(self.resources, family=self.family)
+                        return sid in installed or sid in empty
+
+                    story_apply.install(sid, self.source(sid), self.output, binding, fields,
+                                        restored, wrap, self.receipt(run, sid), occupied,
+                                        run_id=run,
+                                        **({"report_movie": report_movie} if self.family is MOVIE else {}))
+                    self._resolve_case(sid, run)
+                    counts["installed"] += 1
+                except Exception as exc:  # noqa: BLE001 - Isolate third-party bundle failures per episode.
+                    counts["failed"] += 1
+                    errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                    print(sid, exc)
+        record["errors"] = errors
+        if counts["installed"] + counts["already installed"] + counts["superseded"] == len(record["bindings"]):
+            record.update(active=False, phase="completed")
+        else:
+            record.update(active=True, phase="sent")
+        self.persist(record)
+        self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
+        self.handoff(run, present=False)
+        summary = [f"{k} {counts[k]}" for k in
+                   ("installed", "already installed", "queued", "held", "isolated", "failed")]
+        if counts["superseded"]:
+            summary.append(f"superseded {counts['superseded']}")
+        summary.append(f"review flags {sum(flags_by_id.values())}")
+        if self.family is ADV:
+            summary.append("Wrap: ON" if self.wrap else "Wrap: OFF")
+        print(run, " | ".join(summary))
+        if counts["isolated"]:
+            print(f"Run 'story.bat retry-isolated --type {self.family.name}' or choose Option 6 to retry.")
+        return 1 if counts["failed"] else 2 if counts["held"] or counts["isolated"] or counts["queued"] else 0
+

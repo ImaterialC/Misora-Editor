@@ -1,0 +1,337 @@
+    def _on_test_connection(self):
+        gate_reason = self._test_gate_reason()
+        if gate_reason:
+            self.lbl_tst_result.config(text=gate_reason, fg=self.app.theme.get("accent_yellow", "#f57c00"))
+            self.btn_tst.config(state="disabled")
+            return
+
+        cfg = self._get_draft_config()
+        self.lbl_tst_result.config(text=f"Testing {cfg.active_engine}...", fg=self.app.theme["fg_text"])
+        self.btn_tst.config(state="disabled")
+
+        if self._test_cancel_event is not None:
+            try:
+                self._test_cancel_event.set()
+            except Exception:
+                pass
+        test_cancel = threading.Event()
+        self._test_cancel_event = test_cancel
+
+        self._test_seq += 1
+        seq = self._test_seq
+        q = self.worker_queue
+        loaded_cache = _safe_inst_get(self.app, "xuat_entries", None) if cfg.active_engine == xuat_cache.ENGINE else None
+        plugin_runtime = _safe_inst_get(self.app, "_mtl_plugin_runtime", None)
+
+        def worker():
+            try:
+                engine = _call_with_supported_kwargs(_resolve_mtl_engine(), cfg, plugin_runtime=plugin_runtime)
+                ok, msg = _call_with_supported_kwargs(
+                    engine.test_connection,
+                    cfg,
+                    xuat_cache=loaded_cache,
+                    cancel_event=test_cancel,
+                    plugin_runtime=plugin_runtime,
+                )
+                if not test_cancel.is_set():
+                    q.put(("test_result", seq, ok, msg))
+            except Exception as exc:
+                if not test_cancel.is_set():
+                    q.put(("test_result", seq, False, f"Error: {exc}"))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self._schedule_poll()
+
+    def _schedule_poll(self):
+        if self._poll_job:
+            try:
+                self.after_cancel(self._poll_job)
+            except Exception:
+                pass
+            self._poll_job = None
+        if self.winfo_exists():
+            self._poll_job = self.after(50, self._poll_worker_queue)
+
+    def _poll_worker_queue(self):
+        self._poll_job = None
+        if not self.winfo_exists() or getattr(self, "_closed", False):
+            return
+
+        try:
+            while True:
+                msg = self.worker_queue.get_nowait()
+                if msg[0] == "test_result":
+                    _, seq, ok, text = msg
+                    if seq == self._test_seq and self.winfo_exists():
+                        self._sync_test_button_state()
+                        if self._test_gate_reason() is None:
+                            col = self.app.theme.get("accent_green", "#2e7d32") if ok else self.app.theme.get("accent_yellow", "#f57c00")
+                            self.lbl_tst_result.config(text=text, fg=col)
+        except queue.Empty:
+            pass
+
+        if self.winfo_exists() and str(self.btn_tst.cget("state")) == "disabled" and self._test_gate_reason() is None:
+            self._schedule_poll()
+
+    def _on_close(self, interactive: bool = True):
+        self._cleanup_and_close()
+
+    def _commit_save(self, *, close_after: bool) -> bool:
+        app = _safe_inst_get(self, "app", None)
+        if app is None:
+            return False
+        if hasattr(self, "var_atlas_python32") and hasattr(self, "var_atlas_dll_dir"):
+            self._normalize_and_validate_atlas(apply_norm=True)
+        prev_cfg = app.mtl_config
+        draft = self._get_draft_config()
+
+        ok, _changed_engines = commit_mtl_config_transaction(
+            app,
+            prev_cfg,
+            draft,
+            on_persisted=getattr(self, "_cancel_in_flight_test", None),
+        )
+        if not ok:
+            lbl = _safe_inst_get(self, "lbl_tst_result", None)
+            if lbl is not None:
+                try:
+                    lbl.config(
+                        text="Save aborted: preferences could not be written.",
+                        fg=app.theme.get("accent_yellow", "#f57c00"),
+                    )
+                except Exception:
+                    pass
+            return False
+
+        self._saved_snapshot_cfg = MTLConfig.from_dict(draft.to_dict())
+
+        # Refresh preserved DPAPI state after in-place Apply so clearing a replaced secret never resurrects old blobs.
+        def _sync_dpapi_state(val: str) -> Tuple[str, bool]:
+            raw = val or ""
+            if raw.startswith("dpapi:"):
+                return raw, True
+            return "", False
+
+        self._preserved_deepl_dpapi, self._deepl_unresolved = _sync_dpapi_state(draft.deepl_api_key)
+        self._preserved_llm_dpapi, self._llm_unresolved = _sync_dpapi_state(draft.llm_api_key)
+        self._preserved_custom_dpapi, self._custom_unresolved = _sync_dpapi_state(
+            getattr(draft, "custom_offline_http_token", "")
+        )
+        self._custom_token_cleared = False
+        if not self._custom_unresolved:
+            for w in (
+                _safe_inst_get(self, "_btn_clear_custom_dpapi", None),
+                _safe_inst_get(self, "_lbl_custom_dpapi_warn", None),
+            ):
+                if w is not None:
+                    try:
+                        if w.winfo_exists():
+                            w.pack_forget()
+                    except Exception:
+                        pass
+
+        if close_after:
+            parent_app = app
+            self._cleanup_and_close()
+            messagebox.showinfo(
+                "Settings Saved",
+                f"Machine Translation settings ({draft.active_engine}) have been saved.",
+                parent=parent_app,
+            )
+        else:
+            self._sync_test_button_state()
+            if self._test_gate_reason() is None:
+                lbl = _safe_inst_get(self, "lbl_tst_result", None)
+                if lbl is not None:
+                    try:
+                        lbl.config(
+                            text=f"Applied settings ({draft.active_engine}). Click 'Test Connection' to verify.",
+                            fg=app.theme.get("accent_green", "#2e7d32"),
+                        )
+                    except Exception:
+                        pass
+        return True
+
+    def _on_apply(self):
+        self._commit_save(close_after=False)
+
+    def _on_save(self):
+        self._commit_save(close_after=True)
+
+
+
+
+class AIPromptSettingsDialog(tk.Toplevel):
+    """Configuration dialog for AI Prompt Header, Instructions, and Script Exporter."""
+    def __init__(
+        self,
+        parent: Any,
+        *,
+        draft_prompt: Optional[str] = None,
+        on_save_prompt: Optional[Callable[[str], None]] = None,
+    ):
+        super().__init__(parent)
+        self.app = parent
+        self._on_save_prompt = on_save_prompt
+        self._draft_only = on_save_prompt is not None
+        self._prev_grab = None
+        try:
+            self._prev_grab = parent.grab_current()
+        except Exception:
+            self._prev_grab = None
+        self.title("LLM System Prompt (Draft)" if self._draft_only else "AI / LLM Prompt & Script Settings")
+        self.geometry("680x560")
+        self.minsize(580, 480)
+        self.transient(parent)
+        self.grab_set()
+
+        owner = getattr(parent, "app", parent)
+        t = owner.theme if hasattr(owner, "theme") else parent.theme
+        self.configure(bg=t["bg_panel"])
+        apply_window_icon(self)
+
+        fg_panel = best_contrast_fg(t["bg_panel"])
+        fg_editor = best_contrast_fg(t["bg_editor"])
+
+        content = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
+        content.pack(fill="both", expand=True)
+
+        tk.Label(
+            content,
+            text="LLM System Prompt (Unsaved Draft)" if self._draft_only else "AI Translation Prompt Header & Rules",
+            font=("Segoe UI", 12, "bold"),
+            bg=t["bg_panel"],
+            fg=t["misora_pink"],
+        ).pack(anchor="w", pady=(0, 6))
+
+        tk.Label(
+            content,
+            text=(
+                "Edits apply to the current MTL Settings draft only. Click 'Save MTL Settings' in Options to persist."
+                if self._draft_only
+                else "Customize the system rules and context given to AI translation models (ChatGPT, Claude, Ollama, etc.).\n"
+                "The header will be prepended when you copy the entire script using 'Copy AI Translation Prompt'."
+            ),
+            font=("Segoe UI", 9),
+            bg=t["bg_panel"],
+            fg=t["fg_muted"],
+            justify="left",
+        ).pack(anchor="w", pady=(0, 8))
+
+        # Checkboxes (only in standalone live mode)
+        mtl_cfg = owner.mtl_config
+        self.var_include_hdr = tk.BooleanVar(master=self, value=mtl_cfg.ai_prompt_include_header)
+        self.var_include_spk = tk.BooleanVar(master=self, value=mtl_cfg.ai_prompt_include_speaker)
+        if not self._draft_only:
+            opts_frame = tk.Frame(content, bg=t["bg_panel"])
+            opts_frame.pack(fill="x", pady=4)
+            tk.Checkbutton(
+                opts_frame,
+                text="Include Prompt Header & Rules when copying script",
+                variable=self.var_include_hdr,
+                bg=t["bg_panel"],
+                fg=fg_panel,
+                selectcolor=t["bg_dark"],
+                font=("Segoe UI", 9, "bold"),
+            ).pack(anchor="w")
+            tk.Checkbutton(
+                opts_frame,
+                text="Include Speaker Names in CSIF headers (@@Speaker / @@_)",
+                variable=self.var_include_spk,
+                bg=t["bg_panel"],
+                fg=fg_panel,
+                selectcolor=t["bg_dark"],
+                font=("Segoe UI", 9),
+            ).pack(anchor="w")
+
+        # Multi-line text for header
+        txt_frame = tk.Frame(content, bg=t["bg_editor"], bd=1, relief="solid")
+        txt_frame.pack(fill="both", expand=True, pady=8)
+
+        self.txt_prompt = tk.Text(
+            txt_frame,
+            wrap="word",
+            font=("Segoe UI", 9),
+            bg=t["bg_editor"],
+            fg=fg_editor,
+            insertbackground=t["misora_pink"],
+            bd=0,
+            padx=8,
+            pady=8,
+        )
+        sb = ttk.Scrollbar(txt_frame, orient="vertical", command=self.txt_prompt.yview)
+        sb.pack(side="right", fill="y")
+        self.txt_prompt.pack(side="left", fill="both", expand=True)
+        self.txt_prompt.config(yscrollcommand=sb.set)
+
+        initial_text = draft_prompt if draft_prompt is not None else mtl_cfg.llm_system_prompt
+        self.txt_prompt.insert("1.0", initial_text)
+
+        # Bottom buttons
+        btn_bar = tk.Frame(self, bg=t["bg_panel"], padx=18, pady=12)
+        btn_bar.pack(fill="x", side="bottom")
+
+        self.protocol("WM_DELETE_WINDOW", self._on_cancel)
+        self.bind("<Escape>", lambda _e=None: self._on_cancel())
+
+        ttk.Button(btn_bar, text="Reset to Recommended Default", style="Small.TButton", command=self._reset_default).pack(side="left")
+        if not self._draft_only:
+            ttk.Button(btn_bar, text="📋 Copy Script with Prompt Now", style="Small.TButton", command=self._copy_prompt_now).pack(side="left", padx=8)
+
+        ttk.Button(btn_bar, text="Cancel", style="TButton", command=self._on_cancel).pack(side="right", padx=4)
+        ttk.Button(
+            btn_bar,
+            text="Apply to Draft" if self._draft_only else "Save & Close",
+            style="Pink.TButton",
+            command=self._save_and_close,
+        ).pack(side="right", padx=4)
+
+    def _restore_prev_grab(self) -> None:
+        safe_grab_release(self)
+        prev = getattr(self, "_prev_grab", None)
+        self._prev_grab = None
+        if prev is not None:
+            try:
+                if prev.winfo_exists():
+                    prev.grab_set()
+            except Exception:
+                pass
+
+    def _on_cancel(self) -> None:
+        self._restore_prev_grab()
+        self.destroy()
+
+    def _reset_default(self):
+        self.txt_prompt.delete("1.0", tk.END)
+        self.txt_prompt.insert("1.0", DEFAULT_LLM_PROMPT)
+
+    def _copy_prompt_now(self):
+        if self._draft_only:
+            return
+        self._apply_settings_to_app()
+        self.app.on_copy_ai_prompt()
+
+    def _apply_settings_to_app(self):
+        self.app.mtl_config.llm_system_prompt = self.txt_prompt.get("1.0", tk.END).strip()
+        self.app.mtl_config.ai_prompt_include_header = self.var_include_hdr.get()
+        self.app.mtl_config.ai_prompt_include_speaker = self.var_include_spk.get()
+        self.app._save_user_prefs(silent=True)
+
+    def _save_and_close(self):
+        if self._draft_only and callable(self._on_save_prompt):
+            edited = self.txt_prompt.get("1.0", tk.END).strip()
+            cb = self._on_save_prompt
+            self._on_save_prompt = None
+            self._restore_prev_grab()
+            self.destroy()
+            cb(edited)
+            return
+        self._apply_settings_to_app()
+        self.app.show_toast("✓ Saved AI prompt configuration")
+        self._restore_prev_grab()
+        self.destroy()
+        messagebox.showinfo(
+            "Settings Saved",
+            "AI translation prompt header & settings have been saved.",
+            parent=self.app,
+        )

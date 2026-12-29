@@ -1,0 +1,402 @@
+    def _load_disk_text_cached(self, file_path: Path) -> Tuple[str, ...]:
+        """Read and split a disk text file with (norm_path, mtime_ns, size) LRU caching."""
+        use_cache = read_text_file_strictly is _REAL_READ_TEXT_FILE_STRICTLY
+        norm_path: Optional[str] = None
+        stat_before: Optional[Tuple[int, int]] = None
+        if use_cache:
+            try:
+                st = file_path.stat()
+                stat_before = (st.st_mtime_ns, st.st_size)
+                norm_path = self._norm_cache_path(file_path)
+                cached = self._cache_get(norm_path, stat_before[0], stat_before[1])
+                if cached is not None and cached.kind == "text":
+                    return cached.text_lines
+            except OSError:
+                use_cache = False
+
+        decoded = read_text_file_strictly(file_path)
+        lines = tuple(line for line, _eol in split_lines_preserve_eol(decoded.text))
+
+        if use_cache and norm_path is not None and stat_before is not None:
+            try:
+                st_after = file_path.stat()
+                if (st_after.st_mtime_ns, st_after.st_size) == stat_before:
+                    self._cache_put(
+                        norm_path,
+                        stat_before[0],
+                        stat_before[1],
+                        _CachedSearchEntry(kind="text", text_lines=lines),
+                    )
+            except OSError:
+                pass
+        return lines
+
+    @staticmethod
+    def _make_cancel_checker(
+        should_cancel: Optional[Callable[[], bool]],
+        cancel_event: Optional[threading.Event],
+    ) -> Optional[Callable[[], bool]]:
+        if should_cancel is None and cancel_event is None:
+            return None
+        if cancel_event is None:
+            return should_cancel
+        if should_cancel is None:
+            return cancel_event.is_set
+        return lambda: cancel_event.is_set() or bool(should_cancel())
+
+    def _search_file_with_matcher(
+        self,
+        file_path: Union[str, Path],
+        options: SearchOptions,
+        matcher: Callable[[str], List[Tuple[int, int, str]]],
+        doc: Optional[Union[StoryDocument, SubtitleDocument, LipSyncOthersDocument, str]] = None,
+        on_error: Optional[Callable[[Path, str], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
+        on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
+    ) -> List[SearchResult]:
+        if should_cancel and should_cancel():
+            return []
+        file_path = Path(file_path)
+        if not file_path.is_file() and doc is None:
+            return []
+
+        results: List[SearchResult] = []
+        ext = file_path.suffix.lower()
+
+        # 0. In-memory open SubtitleDocument / LipSyncOthersDocument snapshot (never touches disk/cache).
+        if isinstance(doc, SubtitleDocument):
+            if options.include_bundles:
+                self._search_subtitle_document(doc, file_path, matcher, results, should_cancel)
+            return results
+        if isinstance(doc, LipSyncOthersDocument):
+            if options.include_bundles:
+                self._search_lipsync_document(doc, file_path, matcher, results, should_cancel)
+            return results
+
+        # 1. Search in Unity3D bundles and open v2 StoryDocument snapshots.
+        story_text_snapshot = (
+            isinstance(doc, StoryDocument) and ext == ".txt" and options.include_text
+        )
+        if (
+            ext in (".unity3d", ".asset")
+            or (doc is not None and isinstance(doc, StoryDocument))
+        ) and (options.include_bundles or story_text_snapshot):
+            if should_cancel and should_cancel():
+                return results
+            try:
+                if isinstance(doc, StoryDocument):
+                    entry = self._build_story_cache_entry(doc)
+                else:
+                    entry = self._load_disk_bundle_cached(file_path)
+
+                if entry.kind == "story":
+                    self._search_cached_story_entry(entry, file_path, matcher, results, should_cancel)
+                elif entry.kind == "subtitle":
+                    self._search_cached_subtitle_entry(entry, file_path, matcher, results, should_cancel)
+                elif entry.kind == "lipsync":
+                    self._search_cached_lipsync_entry(entry, file_path, matcher, results, should_cancel)
+                elif entry.kind == "skipped_lipsync":
+                    if on_skipped_lipsync:
+                        on_skipped_lipsync(file_path, entry.skipped_reason)
+                # "ignored_bundle" -> non-ADV/non-subtitle/non-LipSync MonoBehaviour; return [] cleanly.
+            except Exception as e:
+                if on_error:
+                    on_error(file_path, f"Bundle load error: {e}")
+
+        # 2. Search in plain text files
+        elif ext in (".txt", ".json", ".csv", ".tsv") and options.include_text:
+            try:
+                if isinstance(doc, str):
+                    lines: Sequence[str] = [line for line, _eol in split_lines_preserve_eol(doc)]
+                else:
+                    lines = self._load_disk_text_cached(file_path)
+                self._search_text_lines(lines, file_path, matcher, results, should_cancel)
+            except Exception as e:
+                if on_error:
+                    on_error(file_path, f"Text read error: {e}")
+
+        return results
+
+    def search_file(
+        self,
+        file_path: Union[str, Path],
+        options: SearchOptions,
+        doc: Optional[Union[StoryDocument, SubtitleDocument, LipSyncOthersDocument, str]] = None,
+        on_error: Optional[Callable[[Path, str], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
+        on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> List[SearchResult]:
+        """Search inside a single file (.unity3d bundle or plain text), optionally using in-memory StoryDocument, SubtitleDocument, LipSyncOthersDocument, or text."""
+        cancel_fn = self._make_cancel_checker(should_cancel, cancel_event)
+        if cancel_fn and cancel_fn():
+            return []
+        file_path = Path(file_path)
+        if not file_path.is_file() and doc is None:
+            return []
+        matcher = self._compile_matcher(options)
+        return self._search_file_with_matcher(
+            file_path,
+            options,
+            matcher,
+            doc=doc,
+            on_error=on_error,
+            should_cancel=cancel_fn,
+            on_skipped_lipsync=on_skipped_lipsync,
+        )
+
+    def search_files(
+        self,
+        files: Iterable[Union[str, Path]],
+        options: SearchOptions,
+        on_progress: Optional[Callable[[int, int, str], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
+        in_memory_docs: Optional[Dict[Path, Any]] = None,
+        on_error: Optional[Callable[[Path, str], None]] = None,
+        skip_paths: Optional[set] = None,
+        on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> List[SearchResult]:
+        """Search an explicit sequence of files with bounded parallelism and deterministic result ordering."""
+        cancel_fn = self._make_cancel_checker(should_cancel, cancel_event)
+        if cancel_fn and cancel_fn():
+            return []
+
+        raw_files = [Path(f) for f in files]
+        total_files = len(raw_files)
+        if total_files == 0:
+            return []
+
+        resolved_mem_docs: Dict[Path, Any] = {}
+        if in_memory_docs:
+            for k, v in in_memory_docs.items():
+                try:
+                    rk = Path(k).resolve()
+                except (OSError, RuntimeError):
+                    rk = Path(k)
+                resolved_mem_docs[rk] = v
+
+        candidates: List[Tuple[int, int, Path, Any]] = []
+        for idx, fp in enumerate(raw_files, 1):
+            if cancel_fn and cancel_fn():
+                return []
+            try:
+                resolved_fp = fp.resolve()
+            except (OSError, RuntimeError):
+                resolved_fp = fp
+            if skip_paths and (fp in skip_paths or resolved_fp in skip_paths):
+                continue
+            mem_doc = None
+            if in_memory_docs:
+                if fp in in_memory_docs:
+                    mem_doc = in_memory_docs[fp]
+                elif resolved_fp in in_memory_docs:
+                    mem_doc = in_memory_docs[resolved_fp]
+                elif resolved_fp in resolved_mem_docs:
+                    mem_doc = resolved_mem_docs[resolved_fp]
+            candidates.append((len(candidates), idx, fp, mem_doc))
+
+        if not candidates:
+            return []
+
+        matcher = self._compile_matcher(options)
+        use_fast_path = type(self).search_file is ProjectSearchEngine.search_file
+        all_results: List[SearchResult] = []
+
+        if len(candidates) < PARALLEL_SEARCH_THRESHOLD:
+            for _order_idx, orig_idx, fp, mem_doc in candidates:
+                if cancel_fn and cancel_fn():
+                    break
+                if on_progress:
+                    on_progress(orig_idx, total_files, fp.name)
+                if cancel_fn and cancel_fn():
+                    break
+                if use_fast_path:
+                    res = self._search_file_with_matcher(
+                        fp,
+                        options,
+                        matcher,
+                        doc=mem_doc,
+                        on_error=on_error,
+                        should_cancel=cancel_fn,
+                        on_skipped_lipsync=on_skipped_lipsync,
+                    )
+                else:
+                    res = self.search_file(
+                        fp,
+                        options,
+                        doc=mem_doc,
+                        on_error=on_error,
+                        should_cancel=cancel_fn,
+                        on_skipped_lipsync=on_skipped_lipsync,
+                    )
+                all_results.extend(res)
+            return all_results
+
+        local_cancel = threading.Event()
+
+        def _worker_is_cancelled() -> bool:
+            return local_cancel.is_set() or (cancel_fn is not None and bool(cancel_fn()))
+
+        def _scan_worker(order_idx: int, fp: Path, mem_doc: Any) -> _FileSearchOutcome:
+            if _worker_is_cancelled():
+                return _FileSearchOutcome(order_idx, fp, [], [], [])
+            local_errors: List[Tuple[Path, str]] = []
+            local_skipped: List[Tuple[Path, str]] = []
+
+            def _rec_err(err_fp: Path, reason: str) -> None:
+                local_errors.append((err_fp, reason))
+
+            def _rec_skip(sk_fp: Path, reason: str) -> None:
+                local_skipped.append((sk_fp, reason))
+
+            if use_fast_path:
+                res = self._search_file_with_matcher(
+                    fp,
+                    options,
+                    matcher,
+                    doc=mem_doc,
+                    on_error=_rec_err if on_error else None,
+                    should_cancel=_worker_is_cancelled,
+                    on_skipped_lipsync=_rec_skip if on_skipped_lipsync else None,
+                )
+            else:
+                res = self.search_file(
+                    fp,
+                    options,
+                    doc=mem_doc,
+                    on_error=_rec_err if on_error else None,
+                    should_cancel=_worker_is_cancelled,
+                    on_skipped_lipsync=_rec_skip if on_skipped_lipsync else None,
+                )
+            return _FileSearchOutcome(order_idx, fp, res, local_errors, local_skipped)
+
+        outcomes: List[Optional[_FileSearchOutcome]] = [None] * len(candidates)
+        cancelled = False
+        pool = ThreadPoolExecutor(
+            max_workers=_search_worker_count(len(candidates)),
+            thread_name_prefix="misora-search",
+        )
+        try:
+            future_to_order: Dict[Any, int] = {}
+            for order_idx, _orig_idx, fp, mem_doc in candidates:
+                if _worker_is_cancelled():
+                    local_cancel.set()
+                    cancelled = True
+                    break
+                fut = pool.submit(_scan_worker, order_idx, fp, mem_doc)
+                future_to_order[fut] = order_idx
+
+            if not cancelled:
+                completed = 0
+                for fut in as_completed(future_to_order):
+                    if _worker_is_cancelled():
+                        local_cancel.set()
+                        cancelled = True
+                        break
+                    outcome = fut.result()
+                    outcomes[outcome.order_idx] = outcome
+                    completed += 1
+                    if on_progress:
+                        on_progress(completed, total_files, outcome.file_path.name)
+                    if _worker_is_cancelled():
+                        local_cancel.set()
+                        cancelled = True
+                        break
+        except Exception:
+            local_cancel.set()
+            cancelled = True
+            raise
+        finally:
+            if cancelled:
+                pool.shutdown(wait=False, cancel_futures=True)
+            else:
+                pool.shutdown(wait=True)
+
+        # Merge strictly in canonical discovery order (file_order, box_idx, match_start).
+        for outcome in outcomes:
+            if outcome is None:
+                continue
+            if on_error:
+                for err_fp, err_msg in outcome.errors:
+                    on_error(err_fp, err_msg)
+            if on_skipped_lipsync:
+                for sk_fp, sk_msg in outcome.skipped_lipsync:
+                    on_skipped_lipsync(sk_fp, sk_msg)
+            all_results.extend(outcome.results)
+
+        return all_results
+
+    def search_directory(
+        self,
+        directory: Union[str, Path],
+        options: SearchOptions,
+        recursive: bool = True,
+        on_progress: Optional[Callable[[int, int, str], None]] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
+        in_memory_docs: Optional[Dict[Path, Any]] = None,
+        on_error: Optional[Callable[[Path, str], None]] = None,
+        skip_paths: Optional[set] = None,
+        on_skipped_lipsync: Optional[Callable[[Path, str], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> List[SearchResult]:
+        """
+        Search recursively through all candidate files in a directory.
+        Provides live progress callbacks, error reporting, and cancellation checks.
+        """
+        cancel_fn = self._make_cancel_checker(should_cancel, cancel_event)
+        if cancel_fn and cancel_fn():
+            return []
+        directory = Path(directory)
+        if not directory.is_dir():
+            return []
+
+        all_files: List[Path] = []
+        exts = []
+        if options.include_bundles:
+            exts.extend([".unity3d", ".asset"])
+        if options.include_text:
+            exts.extend([".txt", ".json", ".csv", ".tsv"])
+
+        def _on_walk_error(err: OSError):
+            if on_error:
+                on_error(Path(err.filename or directory), f"Filesystem walk error: {err}")
+
+        for root, dirs, files in os.walk(directory, onerror=_on_walk_error):
+            root_parts = [part.casefold() for part in Path(root).parts]
+            if any(
+                root_parts[index] == "bepinex"
+                and index + 1 < len(root_parts)
+                and root_parts[index + 1] in {"plugins", "config"}
+                for index in range(len(root_parts))
+            ):
+                dirs[:] = []
+                continue
+            if Path(root).name.casefold() == "bepinex":
+                dirs[:] = [name for name in dirs if name.casefold() not in {"plugins", "config"}]
+            dirs.sort(key=str.casefold)
+            if cancel_fn and cancel_fn():
+                dirs[:] = []
+                break
+            for f in sorted(files, key=str.casefold):
+                if cancel_fn and cancel_fn():
+                    break
+                ext = Path(f).suffix.lower()
+                if ext in exts:
+                    all_files.append(Path(root) / f)
+            if not recursive:
+                break
+
+        if cancel_fn and cancel_fn():
+            return []
+
+        return self.search_files(
+            all_files,
+            options,
+            on_progress=on_progress,
+            should_cancel=cancel_fn,
+            in_memory_docs=in_memory_docs,
+            on_error=on_error,
+            skip_paths=skip_paths,
+            on_skipped_lipsync=on_skipped_lipsync,
+        )
