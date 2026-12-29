@@ -206,15 +206,21 @@ class TestV15S11ePolishSplashMenuTooltips(S11eTestBase):
         self.assertFalse(self.app._is_widget_packed(self.app.clean_editor_row))
         self.assertFalse(self.app.clean_scroll_x.winfo_ismapped())
 
-        # Mutual exclusion: Dialogue Preview hides clean_editor_row atomically
+        # 2-mode Preview: 1st click = Split (clean_editor_row stays packed), 2nd click = Legacy Full (hidden), 3rd = Off
         self.app.is_box0_active = False
         self.app.var_preview_compiled.set(True)
         self.app._on_toggle_preview_compiled()
-        self.assertFalse(self.app._is_widget_packed(self.app.clean_editor_row))
+        from ui.live_preview import get_effective_mode
+        if get_effective_mode(self.app) == "split":
+            self.assertTrue(self.app._is_widget_packed(self.app.clean_editor_row))
+            self.app._on_toggle_preview_compiled()  # Split -> Legacy Full
+        self.assertEqual(get_effective_mode(self.app), "legacy")
+        self.assertFalse(self.app._is_widget_packed(self.app.gd_editor_viewport))
+        self.assertFalse(self.app.clean_editor_row.winfo_ismapped())
         self.assertFalse(self.app.clean_scroll_x.winfo_ismapped())
 
-        self.app.var_preview_compiled.set(False)
-        self.app._on_toggle_preview_compiled()
+        self.app._on_toggle_preview_compiled()  # Legacy Full -> Off
+        self.assertTrue(self.app._is_widget_packed(self.app.gd_editor_viewport))
         self.assertTrue(self.app._is_widget_packed(self.app.clean_editor_row))
 
         # Dialog tk.Text widgets retain wrap='word'

@@ -118,12 +118,12 @@ class TestP3S18GamePreview(unittest.TestCase):
         frame_items = self.app.dialogue_preview_canvas.find_withtag("preview_frame")
         self.assertGreaterEqual(len(frame_items), 3)
 
-        # 3. No auto-shrinking: base cstyle_* font size matches active dialogue_font_size
-        d_sz = int(self.app.prefs.get("dialogue_font_size", 11))
+        # 3. Fixed game-accurate frame: base cstyle_* font size matches calibrated _preview_px
+        preview_px = int(getattr(self.app.txt_dialogue_preview, "_preview_px", 0))
+        self.assertGreaterEqual(preview_px, 7)
         cstyle_tags = [t for t in self.app.txt_dialogue_preview.tag_names() if t.startswith("cstyle_")]
         self.assertTrue(len(cstyle_tags) > 0)
-        # Ensure normal text tag uses full d_sz (not shrunk)
-        self.assertTrue(any(t.endswith(f"_{d_sz}") for t in cstyle_tags))
+        self.assertTrue(any(t.endswith(f"_{preview_px}") for t in cstyle_tags))
 
         # 4. Visible bleed: embedded text widget is calibrated to 3-line safe height with wrap='none'
         self.assertGreaterEqual(int(self.app.txt_dialogue_preview.cget("height")), 3)
@@ -141,11 +141,15 @@ class TestP3S18GamePreview(unittest.TestCase):
         cstyle_after_switch = [t for t in self.app.txt_dialogue_preview.tag_names() if t.startswith("cstyle_")]
         self.assertFalse(any("#ff0000" in t for t in cstyle_after_switch))
 
-        # Switch back to Box 0 and toggle Preview OFF -> restores caret & selection safely
+        # Switch back to Box 0, set caret & selection, cycle Split -> Legacy Full -> Off -> restores caret & selection safely
         self.app.current_box_idx = 0
         self.app._update_views()
-        self.app.var_preview_compiled.set(False)
-        self.app._on_toggle_preview_compiled()
+        self.app.txt_dialogue.mark_set("insert", "2.3")
+        self.app.txt_dialogue.tag_remove("sel", "1.0", "end")
+        self.app.txt_dialogue.tag_add("sel", "2.1", "2.4")
+        self.app._on_toggle_preview_compiled()  # Split -> Legacy Full (saves caret/selection)
+        self.app.update_idletasks()
+        self.app._on_toggle_preview_compiled()  # Legacy Full -> Off (restores caret/selection)
         self.app.update_idletasks()
 
         self.assertEqual(self.app.txt_dialogue.index("insert"), "2.3")

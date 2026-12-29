@@ -202,9 +202,9 @@ class TestV15S03AllScriptPreviewPaste(unittest.TestCase):
         # S11b Q-23: Dialogue Preview must have zero red overflow blocks
         self.assertEqual(self.app.txt_dialogue_preview.tag_ranges("line_overflow"), ())
 
-        # Dialogue Editor (Preview OFF) must retain red overflow markers
-        self.app.var_preview_compiled.set(False)
-        self.app._on_toggle_preview_compiled()
+        # Dialogue Editor (Preview OFF via explicit reset) must retain red overflow markers
+        from ui.live_preview import set_preview_mode
+        set_preview_mode(self.app, "off", render=False)
         self.app.update_idletasks()
         self.assertTrue(len(self.app.txt_dialogue.tag_ranges("line_overflow")) >= 2)
         self.app.var_preview_compiled.set(True)
