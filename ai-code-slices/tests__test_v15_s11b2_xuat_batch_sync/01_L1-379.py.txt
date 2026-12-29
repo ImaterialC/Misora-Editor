@@ -1,0 +1,379 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+tests.test_v15_s11b2_xuat_batch_sync — TDD test suite for Session S11b2 (v1.4.12):
+Bounded Single-Pass Batched XUAT Sync & Strict Translation\\en\\Text Alignment (Q-02b).
+
+Defect Probes (MUST FAIL pre-patch, PASS post-patch):
+- test_probe_1_strict_en_text_boundary_and_case_insensitive_exclusions
+- test_probe_2_single_pass_batched_sync_structural_counts_and_20box_benchmark
+- test_probe_3_norm_search_parity_same_jp_conflict_freshness_and_partial_failure
+
+Regression Guards (MUST PASS pre-patch AND post-patch):
+- test_guard_1_pure_core_and_zero_circular_import_both_orders
+- test_guard_2_s10_immutable_jp_conflict_gate_and_s2_secondary_failure_tolerance
+"""
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+TESTS_DIR = Path(__file__).resolve().parent
+MISORA_DIR = TESTS_DIR.parent
+if str(MISORA_DIR) not in sys.path:
+    sys.path.insert(0, str(MISORA_DIR))
+
+import misora
+import core.xunity_sync as xunity_sync_mod
+from core.story_ast import Record, StoryDocument
+from core.xuat_index import _is_excluded_xuat_file
+from core.xunity_sync import XUnitySyncManager
+
+
+class TestV15S11b2XuatBatchSync(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir_obj = tempfile.TemporaryDirectory()
+        self.tmp_dir = Path(self.tmp_dir_obj.name).resolve()
+
+        self.orig_config_path = misora.CONFIG_PATH
+        self.test_config = self.tmp_dir / "misora_config.json"
+        misora.CONFIG_PATH = self.test_config
+
+        self.backup_dir = self.tmp_dir / "backups"
+        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        self.app = None
+
+    def tearDown(self):
+        if self.app is not None:
+            try:
+                self.app.destroy()
+            except Exception:
+                pass
+            self.app = None
+        misora.CONFIG_PATH = self.orig_config_path
+        self.tmp_dir_obj.cleanup()
+
+    def _init_app(self) -> misora.MisoraApp:
+        app = misora.MisoraApp(show_splash=False, restore_session=False)
+        app.withdraw()
+        app.backup_folder = str(self.backup_dir)
+        app.var_preview_compiled.set(False)
+        app.var_continuous_view.set(False)
+        app.var_sync_xuat.set(True)
+        self.app = app
+        return app
+
+    @staticmethod
+    def _norm(p: Path) -> str:
+        return os.path.normcase(os.path.normpath(str(p.resolve())))
+
+    @staticmethod
+    def _make_doc(jp_keys, speaker="Pecorine") -> StoryDocument:
+        recs = []
+        for i, jp in enumerate(jp_keys):
+            if i > 0:
+                recs.append(Record(cmd_id=10, cmd_name="touch", args=[]))
+            recs.append(Record(cmd_id=6, cmd_name="print", args=[speaker, jp]))
+        return StoryDocument(recs)
+
+    # =========================================================================
+    # Defect Probes (MUST FAIL pre-patch, PASS post-patch)
+    # =========================================================================
+
+    def test_probe_1_strict_en_text_boundary_and_case_insensitive_exclusions(self):
+        """
+        [Probe 1 — Q-01/Q-02b Alignment + Direct .txt Roots]
+        Enforces strict Translation\\en\\Text boundary inside batch_sync(),
+        single-source case-insensitive rule + legacy exclusions matching xuat_index,
+        and direct .txt file roots handled before os.walk().
+        """
+        app = self._init_app()
+        game_root = self.tmp_dir / "Game"
+        en_text = game_root / "BepInEx" / "Translation" / "en" / "Text"
+        en_text.mkdir(parents=True, exist_ok=True)
+
+        jp_main = "わたし、お腹が空きました！"
+        jp_direct = "直指定ファイル確認！"
+
+        main_file = en_text / "Main.txt"
+        main_file.write_bytes(f"\ufeff{jp_main}=Old Main\r\n".encode("utf-8"))
+
+        direct_file = en_text / "DirectRoot.txt"
+        direct_file.write_bytes(f"{jp_direct}=Old Direct\n".encode("utf-8"))
+
+        # Official rule + legacy excluded files inside Translation\en\Text
+        excluded_names = [
+            "Noto.font.txt",
+            "Dialog.resizer.txt",
+            "MyPostprocessors.txt",
+            "MyPreprocessors.txt",
+            "CustomSubstitutions.txt",
+            "_summary.txt",
+            "_SUMMARY.txt",
+            "foo.missing.txt",
+            "bar.report.txt",
+            "baz_warnings.txt",
+            "Main.bak_20260101_000000.txt",
+        ]
+        excluded_paths = []
+        excluded_orig_bytes = {}
+        for name in excluded_names:
+            p = en_text / name
+            raw = f"{jp_main}=ShouldNotTouch\r\n{jp_direct}=ShouldNotTouchDirect\r\n".encode("utf-8")
+            p.write_bytes(raw)
+            excluded_paths.append(p)
+            excluded_orig_bytes[p] = raw
+
+        # Verify our synthetic exclusion set agrees 100% with core.xuat_index._is_excluded_xuat_file
+        for p in excluded_paths:
+            self.assertTrue(_is_excluded_xuat_file(p), f"xuat_index should exclude {p.name}")
+        self.assertFalse(_is_excluded_xuat_file(main_file))
+        self.assertFalse(_is_excluded_xuat_file(direct_file))
+
+        # Forbidden directories + outside .txt
+        forbidden_files = []
+        for rel in [
+            Path("BepInEx") / "Translation" / "en" / "Other" / "Other.txt",
+            Path("BepInEx") / "Translation" / "en" / "RedirectedResources" / "assets" / "Redir.txt",
+            Path("BepInEx") / "Translation" / "ja" / "Text" / "Ja.txt",
+            Path("Outside.txt"),
+        ]:
+            fp = game_root / rel
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            raw = f"{jp_main}=ForbiddenOld\r\n{jp_direct}=ForbiddenDirect\r\n".encode("utf-8")
+            fp.write_bytes(raw)
+            forbidden_files.append((fp, raw))
+
+        story_file = self.tmp_dir / "probe1.v2.txt"
+        doc = self._make_doc([jp_main, jp_direct], speaker="Pecorine")
+        story_file.write_text(doc.to_v2_text(), encoding="utf-8")
+        app.open_file(story_file)
+        self.assertEqual(len(app.current_doc.boxes), 2)
+
+        # Pass BOTH game_root (unvalidated root) and direct_file (overlapping direct .txt root)
+        app.xuat_search_roots = [game_root, direct_file]
+
+        # Edit both boxes
+        for idx, new_en in [(0, "I am starving!"), (1, "Direct root synced!")]:
+            app.current_doc.inject_box(idx, "Pecorine", new_en)
+            app._modified_boxes.add(idx)
+            b_uid = misora._get_box_uid(app.current_doc.boxes[idx])
+            if b_uid is not None:
+                app._modified_box_uids.add(b_uid)
+        app.current_box_idx = 1
+        app.txt_dialogue.delete("1.0", "end")
+        app.txt_dialogue.insert("1.0", "Direct root synced!")
+
+        scan_read_counts = {}
+        backup_calls = []
+        in_backup = False
+        orig_read_bytes = Path.read_bytes
+        orig_copy2 = shutil.copy2
+
+        def _tracked_read_bytes(path_self: Path) -> bytes:
+            if not in_backup and path_self.suffix.lower() == ".txt":
+                k = self._norm(path_self)
+                scan_read_counts[k] = scan_read_counts.get(k, 0) + 1
+            return orig_read_bytes(path_self)
+
+        def _tracked_copy2(src, dst, *args, **kwargs):
+            nonlocal in_backup
+            backup_calls.append((Path(src), Path(dst)))
+            in_backup = True
+            try:
+                return orig_copy2(src, dst, *args, **kwargs)
+            finally:
+                in_backup = False
+
+        with patch.object(Path, "read_bytes", _tracked_read_bytes), \
+             patch.object(shutil, "copy2", side_effect=_tracked_copy2), \
+             patch.object(misora.messagebox, "askyesno", return_value=True):
+            self.assertTrue(app.on_save())
+
+        # Forbidden and excluded files: 0 scan reads, 0 writes
+        for p in excluded_paths:
+            self.assertEqual(scan_read_counts.get(self._norm(p), 0), 0, f"Excluded file was scan-read: {p.name}")
+            self.assertEqual(p.read_bytes(), excluded_orig_bytes[p], f"Excluded file was modified: {p.name}")
+        for fp, orig_raw in forbidden_files:
+            self.assertEqual(scan_read_counts.get(self._norm(fp), 0), 0, f"Forbidden file was scan-read: {fp}")
+            self.assertEqual(fp.read_bytes(), orig_raw, f"Forbidden file was modified: {fp}")
+
+        # Eligible files (including deduplicated direct_file): <= 1 scan read & updated
+        self.assertEqual(scan_read_counts.get(self._norm(main_file), 0), 1)
+        self.assertEqual(scan_read_counts.get(self._norm(direct_file), 0), 1)
+        self.assertIn(f"{jp_main}=I am starving!", main_file.read_bytes().decode("utf-8-sig"))
+        self.assertIn(f"{jp_direct}=Direct root synced!", direct_file.read_text(encoding="utf-8"))
+
+        # Standalone direct .txt root only (no directory root, ensuring `if root.is_file():` handles it without os.walk)
+        self.assertTrue(hasattr(app.sync_manager, "batch_sync"), "XUnitySyncManager.batch_sync missing")
+        app.xuat_search_roots = [direct_file]
+        app.current_box_idx = 1
+        app.txt_dialogue.delete("1.0", "end")
+        app.txt_dialogue.insert("1.0", "Direct file root only!")
+        app.current_doc.inject_box(1, "Pecorine", "Direct file root only!")
+        app._modified_boxes.add(1)
+        b_uid_1 = misora._get_box_uid(app.current_doc.boxes[1])
+        if b_uid_1 is not None:
+            app._modified_box_uids.add(b_uid_1)
+        with patch.object(misora.messagebox, "askyesno", return_value=True):
+            self.assertTrue(app.on_save())
+        self.assertIn(f"{jp_direct}=Direct file root only!", direct_file.read_text(encoding="utf-8"))
+
+    def test_probe_2_single_pass_batched_sync_structural_counts_and_20box_benchmark(self):
+        """
+        [Probe 2 — Single-Pass O(E + B + M) Structural Counts + 100-File Benchmark Telemetry]
+        20 modified boxes hitting 3 shared target files across 100 Translation\\en\\Text .txt files:
+        - os.walk <= 1 per save
+        - Each eligible file scan-decoded <= 1 time (separately instrumented from backup I/O)
+        - Exactly 3 backups & 3 write_atomic_encoded calls for .txt targets (97 untouched)
+        - Preserves BOM, CRLF/LF, single-line escaped \\n, exact raw key whitespace, EOF newline
+        - Logs [XUAT Sync] elapsed duration
+        """
+        app = self._init_app()
+        en_text = self.tmp_dir / "Translation" / "en" / "Text"
+        en_text.mkdir(parents=True, exist_ok=True)
+
+        jp_keys = [f"セリフキー_{i:02d}" for i in range(20)]
+        target_files = [
+            en_text / "Dict_003.txt",  # UTF-8 BOM + CRLF + trailing CRLF (keys 0..6)
+            en_text / "Dict_042.txt",  # UTF-8 no BOM + LF + NO trailing newline (keys 7..13)
+            en_text / "Dict_088.txt",  # UTF-8 no BOM + CRLF + extra raw key whitespace + multiline val (keys 14..19)
+        ]
+
+        # Build 100 .txt files (each ~40 filler lines)
+        for i in range(100):
+            fp = en_text / f"Dict_{i:03d}.txt"
+            filler = [f"ダミーキー_{i:03d}_{j:02d}=Dummy_{i}_{j}" for j in range(40)]
+            if i == 3:
+                lines = [f"{jp_keys[k]}=Old_{k}" for k in range(0, 7)] + filler
+                fp.write_bytes(("\ufeff" + "\r\n".join(lines) + "\r\n").encode("utf-8"))
+            elif i == 42:
+                lines = filler[:10] + [f"{jp_keys[k]}=Old_{k}" for k in range(7, 14)] + filler[10:]
+                fp.write_bytes("\n".join(lines).encode("utf-8"))  # NO trailing EOF newline
+            elif i == 88:
+                lines = [f"  {jp_keys[k]}   =Old_{k}" for k in range(14, 20)] + ["# Comment preserved"] + filler
+                fp.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
+            else:
+                fp.write_bytes(("\n".join(filler) + "\n").encode("utf-8"))
+
+        story_file = self.tmp_dir / "probe2_20box.v2.txt"
+        doc = self._make_doc(jp_keys, speaker="Pecorine")
+        story_file.write_text(doc.to_v2_text(), encoding="utf-8")
+        app.open_file(story_file)
+        self.assertEqual(len(app.current_doc.boxes), 20)
+        app.xuat_search_roots = [en_text]
+
+        # Modify all 20 boxes (box 17..19 have multiline English)
+        new_translations = []
+        for idx in range(20):
+            en_val = f"Translated line {idx}\nSecond line {idx}" if idx >= 17 else f"Translated box {idx}"
+            new_translations.append(en_val)
+            app.current_doc.inject_box(idx, "Pecorine", en_val)
+            app._modified_boxes.add(idx)
+            b_uid = misora._get_box_uid(app.current_doc.boxes[idx])
+            if b_uid is not None:
+                app._modified_box_uids.add(b_uid)
+        app.current_box_idx = 19
+        app.txt_dialogue.delete("1.0", "end")
+        app.txt_dialogue.insert("1.0", new_translations[19])
+
+        walk_calls = 0
+        scan_reads = {}
+        xuat_backups = []
+        xuat_atomic_writes = []
+        in_backup = False
+
+        orig_walk = os.walk
+        orig_read_bytes = Path.read_bytes
+        orig_copy2 = shutil.copy2
+        orig_write_atomic = xunity_sync_mod.write_atomic_encoded
+
+        def _counted_walk(*args, **kwargs):
+            nonlocal walk_calls
+            walk_calls += 1
+            return orig_walk(*args, **kwargs)
+
+        def _counted_read_bytes(path_self: Path) -> bytes:
+            if not in_backup and path_self.suffix.lower() == ".txt":
+                k = self._norm(path_self)
+                scan_reads[k] = scan_reads.get(k, 0) + 1
+            return orig_read_bytes(path_self)
+
+        def _counted_copy2(src, dst, *args, **kwargs):
+            nonlocal in_backup
+            src_p = Path(src)
+            if src_p.suffix.lower() == ".txt" and self._norm(src_p).startswith(self._norm(en_text)):
+                xuat_backups.append(src_p.name)
+            in_backup = True
+            try:
+                return orig_copy2(src, dst, *args, **kwargs)
+            finally:
+                in_backup = False
+
+        def _counted_write_atomic(path, content, *args, **kwargs):
+            p = Path(path)
+            if p.suffix.lower() == ".txt" and self._norm(p).startswith(self._norm(en_text)):
+                xuat_atomic_writes.append(p.name)
+            return orig_write_atomic(path, content, *args, **kwargs)
+
+        log_records = []
+        orig_info = app.logger.info
+
+        def _capture_info(cat, msg):
+            log_records.append((cat, msg))
+            return orig_info(cat, msg)
+
+        t0 = time.perf_counter()
+        with patch("os.walk", side_effect=_counted_walk), \
+             patch.object(Path, "read_bytes", _counted_read_bytes), \
+             patch.object(shutil, "copy2", side_effect=_counted_copy2), \
+             patch.object(xunity_sync_mod, "write_atomic_encoded", side_effect=_counted_write_atomic), \
+             patch.object(app.logger, "info", side_effect=_capture_info), \
+             patch.object(misora.messagebox, "askyesno", return_value=True):
+            save_ok = app.on_save()
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+        self.assertTrue(save_ok)
+        self.assertLessEqual(walk_calls, 1, f"Expected <= 1 os.walk, got {walk_calls}")
+        self.assertEqual(len(scan_reads), 100, f"Expected all 100 .txt files scanned once, got {len(scan_reads)}")
+        for k, cnt in scan_reads.items():
+            self.assertEqual(cnt, 1, f"File {k} scanned {cnt} times instead of 1")
+        self.assertEqual(len(xuat_backups), 3, f"Expected 3 XUAT backups, got {xuat_backups}")
+        self.assertEqual(len(xuat_atomic_writes), 3, f"Expected 3 XUAT writes, got {xuat_atomic_writes}")
+        self.assertEqual(set(xuat_atomic_writes), {"Dict_003.txt", "Dict_042.txt", "Dict_088.txt"})
+
+        # Check exact format preservation
+        raw_003 = target_files[0].read_bytes()
+        self.assertTrue(raw_003.startswith(b"\xef\xbb\xbf"), "Dict_003 must retain UTF-8 BOM")
+        self.assertNotIn(b"\r\r\n", raw_003, "No CR doubling")
+        self.assertTrue(raw_003.endswith(b"\r\n"))
+        dec_003 = raw_003.decode("utf-8-sig")
+        for k in range(0, 7):
+            self.assertIn(f"{jp_keys[k]}=Translated box {k}\r\n", dec_003)
+
+        raw_042 = target_files[1].read_bytes()
+        self.assertFalse(raw_042.startswith(b"\xef\xbb\xbf"))
+        self.assertNotIn(b"\r", raw_042, "Dict_042 must retain LF line endings")
+        self.assertFalse(raw_042.endswith(b"\n"), "Dict_042 must preserve absence of trailing EOF newline")
+        dec_042 = raw_042.decode("utf-8")
+        for k in range(7, 14):
+            self.assertIn(f"{jp_keys[k]}=Translated box {k}", dec_042)
+
+        raw_088 = target_files[2].read_bytes()
+        dec_088 = raw_088.decode("utf-8")
+        self.assertIn("# Comment preserved\r\n", dec_088)
+        for k in range(14, 17):
+            self.assertIn(f"  {jp_keys[k]}   =Translated box {k}\r\n", dec_088)
+        for k in range(17, 20):
+            self.assertIn(f"  {jp_keys[k]}   =Translated line {k}\\nSecond line {k}\r\n", dec_088)
+
+        sync_logs = [m for c, m in log_records if c == "XUAT Sync" and "s (" in m]
+        self.assertTrue(sync_logs, f"Expected [XUAT Sync] timing telemetry log, got {log_records}")
+        print(f"\n[Probe 2 100-file structural telemetry] {elapsed_ms:.2f} ms; logs={sync_logs}")
+

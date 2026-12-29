@@ -1,0 +1,281 @@
+    # ------------------------------------------------------------------
+    # Test 03: MAP-065 permanent post-patch probe
+    # ------------------------------------------------------------------
+    def test_03_map065_permanent_post_patch_probe(self) -> None:
+        """Permanent MAP-065 probe: caller passes orig_seg_texts, delta carries clean/XUAT seg_texts."""
+        app = self.__class__.app
+        doc = _make_multiseg_doc("Alpha {0}\\nseg0", "Beta {0}\\nseg1", speaker="Pecorine")
+        doc.break_char = "\\n"
+        fp = (self.__class__._tmp_dir / "map065_probe.unity3d").resolve()
+        app.current_doc = doc
+        app.current_file_path = fp
+        app.undo_journal.set_active_file(fp)
+        app.current_box_idx = 0
+        app._update_views()
+
+        orig_seg_texts = [game_to_xuat(s.text) for s in doc.boxes[0].segs]
+        observed_caller_seg_texts = []
+        orig_inject = doc.inject_box
+
+        def spy_inject(box_index, new_speaker, new_text, fill="", seg_texts=None):
+            observed_caller_seg_texts.append(seg_texts)
+            return orig_inject(box_index, new_speaker, new_text, fill=fill, seg_texts=seg_texts)
+
+        app.speaker_var.set("Kokkoro")
+        doc.inject_box = spy_inject
+        try:
+            committed = app._commit_speaker_edit(source="keyboard")
+        finally:
+            doc.inject_box = orig_inject
+
+        self.assertTrue(committed)
+        self.assertEqual(observed_caller_seg_texts, [orig_seg_texts])
+        self.assertEqual(len(doc.boxes[0].segs), 2)
+        self.assertEqual([game_to_xuat(s.text) for s in doc.boxes[0].segs], orig_seg_texts)
+
+        with app.undo_journal._lock:
+            state = app.undo_journal._get_state(fp)
+            self.assertEqual(len(state.undo_stack), 1)
+            delta = state.undo_stack[-1].deltas[0]
+        self.assertIsInstance(delta, BoxEditDelta)
+        self.assertEqual(delta.old_seg_texts, orig_seg_texts)
+        self.assertEqual(delta.new_seg_texts, orig_seg_texts)
+
+        app.on_undo()
+        self.assertEqual(doc.boxes[0].speaker, "Pecorine")
+        self.assertEqual([game_to_xuat(s.text) for s in doc.boxes[0].segs], orig_seg_texts)
+
+        app.on_redo()
+        self.assertEqual(doc.boxes[0].speaker, "Kokkoro")
+        self.assertEqual([game_to_xuat(s.text) for s in doc.boxes[0].segs], orig_seg_texts)
+
+    # ------------------------------------------------------------------
+    # Test 04: Pure @@_ narration paste & @@!title-only metadata paste
+    # ------------------------------------------------------------------
+    def test_04_pure_narration_paste_and_partial_metadata_only_paste(self) -> None:
+        """Pure @@_ narration converts speaker to '' (and dialog default); @@!title preserves subtitle/summary."""
+        app = self.__class__.app
+        doc = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["OrigTitle"]),
+            Record(cmd_id=1, cmd_name="log", args=["OrigSum"]),
+            Record(cmd_id=32, cmd_name="cmd_32", args=["OrigSub"]),
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "Spoken line"]),
+        ])
+        fp = (self.__class__._tmp_dir / "narr_meta.unity3d").resolve()
+        app.current_doc = doc
+        app.current_file_path = fp
+        app.undo_journal.set_active_file(fp)
+        app.current_box_idx = 0
+        app._update_views()
+
+        # ScriptPastePreviewDialog defaults: True for @@_ CSIF narration, False for plain text
+        dlg_csif = misora.ScriptPastePreviewDialog(app, parse("@@_\nNarrated line\n"), start_idx=0)
+        try:
+            self.assertTrue(dlg_csif.var_apply_speakers.get())
+            self.assertTrue(dlg_csif.apply_speakers)
+        finally:
+            misora.safe_grab_release(dlg_csif)
+            dlg_csif.destroy()
+
+        dlg_plain = misora.ScriptPastePreviewDialog(app, parse("Plain line"), start_idx=0)
+        try:
+            self.assertFalse(dlg_plain.var_apply_speakers.get())
+            self.assertFalse(dlg_plain.apply_speakers)
+        finally:
+            misora.safe_grab_release(dlg_plain)
+            dlg_plain.destroy()
+
+        # Pure @@_ narration paste (confirm=False)
+        self.assertTrue(app._show_paste_preview_and_apply("@@_\nNarrated line\n", confirm=False))
+        self.assertEqual(doc.boxes[0].speaker, "")
+        self.assertEqual(doc.boxes[0].kind, "tag")
+        self.assertEqual(doc.boxes[0].clean_text, "Narrated line")
+
+        app.on_undo()
+        self.assertEqual(doc.boxes[0].speaker, "Pecorine")
+        self.assertEqual(doc.boxes[0].kind, "print")
+        self.assertEqual(doc.boxes[0].clean_text, "Spoken line")
+
+        app.on_redo()
+        self.assertEqual(doc.boxes[0].speaker, "")
+        self.assertEqual(doc.boxes[0].kind, "tag")
+        self.assertEqual(doc.boxes[0].clean_text, "Narrated line")
+
+        # Partial @@!title-only metadata paste preserves untouched subtitle & summary across Undo/Redo
+        self.assertTrue(app._show_paste_preview_and_apply("@@!title\nNewTitle\n", confirm=False))
+        self.assertEqual(doc.get_metadata(), {"title": "NewTitle", "subtitle": "OrigSub", "summary": "OrigSum"})
+
+        app.on_undo()
+        self.assertEqual(doc.get_metadata(), {"title": "OrigTitle", "subtitle": "OrigSub", "summary": "OrigSum"})
+
+        app.on_redo()
+        self.assertEqual(doc.get_metadata(), {"title": "NewTitle", "subtitle": "OrigSub", "summary": "OrigSum"})
+
+    # ------------------------------------------------------------------
+    # Test 05: Partial multi-box apply failure & mid-batch journal rollback
+    # ------------------------------------------------------------------
+    def test_05_paste_partial_apply_and_mid_batch_journal_rollback(self) -> None:
+        """Both apply_to_document() failure and mid-batch record() failure roll back losslessly."""
+        app = self.__class__.app
+        doc = StoryDocument([
+            Record(cmd_id=0, cmd_name="fade", args=["SafeTitle"]),
+            Record(cmd_id=6, cmd_name="print", args=["S0", "Orig box 0"]),
+            Record(cmd_id=10, cmd_name="touch", args=[]),
+            Record(cmd_id=6, cmd_name="print", args=["S1", "Seg0 {0}"]),
+            Record(cmd_id=6, cmd_name="print", args=["S1", "Seg1"]),
+        ])
+        fp = (self.__class__._tmp_dir / "rollback.unity3d").resolve()
+        app.current_doc = doc
+        app.current_file_path = fp
+        app.undo_journal.set_active_file(fp)
+        app.current_box_idx = 0
+        app._update_views()
+
+        orig_rec_count = len(doc.records)
+        orig_b0 = (doc.boxes[0].speaker, doc.boxes[0].clean_text)
+        orig_b1_segs = [game_to_xuat(s.text) for s in doc.boxes[1].segs]
+        payload = "@@!title\nHacked\n@@New0\nChanged 0\n@@New1\nChanged 1\n"
+
+        # (a) Partial multi-box failure inside apply_to_document() (call 2 raises)
+        call_cnt = [0]
+        orig_inject = doc.inject_box
+
+        def fail_second_inject(idx, *a, **kw):
+            call_cnt[0] += 1
+            if call_cnt[0] == 2:
+                raise RuntimeError("Simulated partial apply error")
+            return orig_inject(idx, *a, **kw)
+
+        with (
+            patch.object(doc, "inject_box", side_effect=fail_second_inject),
+            patch("misora.messagebox.showerror") as mock_err,
+        ):
+            ok = app._show_paste_preview_and_apply(payload, confirm=False)
+
+        self.assertFalse(ok)
+        mock_err.assert_called_once()
+        self.assertEqual(app.undo_journal._batch_depth, 0)
+        self.assertFalse(app.undo_journal.can_undo(fp))
+        self.assertEqual(len(doc.records), orig_rec_count)
+        self.assertEqual(doc.get_metadata()["title"], "SafeTitle")
+        self.assertEqual((doc.boxes[0].speaker, doc.boxes[0].clean_text), orig_b0)
+        self.assertEqual([game_to_xuat(s.text) for s in doc.boxes[1].segs], orig_b1_segs)
+        self.assertEqual(len(app._modified_box_uids), 0)
+        self.assertFalse(app.is_dirty)
+
+        # (b) Mid-batch undo_journal.record() failure (delta 2 raises)
+        rec_cnt = [0]
+        orig_record = app.undo_journal.record
+
+        def fail_second_record(delta, **kw):
+            rec_cnt[0] += 1
+            if rec_cnt[0] == 2:
+                raise RuntimeError("Simulated journal error")
+            return orig_record(delta, **kw)
+
+        with (
+            patch.object(app.undo_journal, "record", side_effect=fail_second_record),
+            patch("misora.messagebox.showerror") as mock_err2,
+        ):
+            ok2 = app._show_paste_preview_and_apply(payload, confirm=False)
+
+        self.assertFalse(ok2)
+        mock_err2.assert_called_once()
+        self.assertEqual(app.undo_journal._batch_depth, 0)
+        self.assertFalse(app.undo_journal.can_undo(fp))
+        self.assertEqual(len(doc.records), orig_rec_count)
+        self.assertEqual(doc.get_metadata()["title"], "SafeTitle")
+        self.assertEqual((doc.boxes[0].speaker, doc.boxes[0].clean_text), orig_b0)
+        self.assertEqual([game_to_xuat(s.text) for s in doc.boxes[1].segs], orig_b1_segs)
+        self.assertEqual(len(app._modified_box_uids), 0)
+        self.assertFalse(app.is_dirty)
+
+    # ------------------------------------------------------------------
+    # Test 06: Multi-segment Paste-Script & adjacent same-speaker merge
+    # ------------------------------------------------------------------
+    def test_06_multiseg_paste_script_and_adjacent_same_speaker_merge(self) -> None:
+        """Multi-seg Paste-Script preserves N-seg delta parity; adjacent print->print merge uses DocumentRecordsDelta."""
+        app = self.__class__.app
+        doc = _make_multiseg_doc("Orig {0}\\nA", "Orig {0}\\nB", speaker="Pecorine")
+        doc.break_char = "\\n"
+        fp = (self.__class__._tmp_dir / "paste_multiseg.unity3d").resolve()
+        app.current_doc = doc
+        app.current_file_path = fp
+        app.undo_journal.set_active_file(fp)
+        app.current_box_idx = 0
+        app._update_views()
+
+        orig_seg_texts = [game_to_xuat(s.text) for s in doc.boxes[0].segs]
+        self.assertTrue(app._show_paste_preview_and_apply("@@Kokkoro\nPasted {0}\nLine\n", confirm=False))
+
+        self.assertEqual(doc.boxes[0].speaker, "Kokkoro")
+        self.assertEqual(len(doc.boxes[0].segs), 2)
+        with app.undo_journal._lock:
+            state = app.undo_journal._get_state(fp)
+            delta = state.undo_stack[-1].deltas[0]
+        self.assertIsInstance(delta, BoxEditDelta)
+        self.assertEqual(delta.old_seg_texts, orig_seg_texts)
+        self.assertEqual(len(delta.new_seg_texts), len(doc.boxes[0].segs))
+        self.assertEqual(delta.new_seg_texts, [game_to_xuat(s.text) for s in doc.boxes[0].segs])
+
+        app.on_undo()
+        self.assertEqual(doc.boxes[0].speaker, "Pecorine")
+        self.assertEqual(len(doc.boxes[0].segs), 2)
+        self.assertEqual([game_to_xuat(s.text) for s in doc.boxes[0].segs], orig_seg_texts)
+
+        app.on_redo()
+        self.assertEqual(doc.boxes[0].speaker, "Kokkoro")
+        self.assertEqual(delta.new_seg_texts, [game_to_xuat(s.text) for s in doc.boxes[0].segs])
+
+        # Adjacent print->print same-speaker merge (no touch#10 breaker) -> DocumentRecordsDelta
+        doc_merge = StoryDocument([
+            Record(cmd_id=6, cmd_name="print", args=["Pecorine", "First {0}"]),
+            Record(cmd_id=6, cmd_name="print", args=["Kokkoro", "Second {0}"]),
+        ])
+        fp2 = (self.__class__._tmp_dir / "merge.unity3d").resolve()
+        app.current_doc = doc_merge
+        app.current_file_path = fp2
+        app.undo_journal.clear()
+        app.undo_journal.set_active_file(fp2)
+        app.current_box_idx = 1
+        app._update_views()
+
+        # (a) Merge via _commit_speaker_edit()
+        app.speaker_var.set("Pecorine")
+        self.assertTrue(app._commit_speaker_edit(source="keyboard"))
+        self.assertEqual(len(doc_merge.boxes), 1)
+        self.assertIn(0, app._modified_boxes)
+        with app.undo_journal._lock:
+            m_delta = app.undo_journal._get_state(fp2).undo_stack[-1].deltas[0]
+        self.assertIsInstance(m_delta, DocumentRecordsDelta)
+
+        app.on_undo()
+        self.assertEqual(len(doc_merge.boxes), 2)
+        self.assertEqual(doc_merge.boxes[0].speaker, "Pecorine")
+        self.assertEqual(doc_merge.boxes[1].speaker, "Kokkoro")
+
+        app.on_redo()
+        self.assertEqual(len(doc_merge.boxes), 1)
+
+        # (b) Merge via _show_paste_preview_and_apply()
+        app.on_undo()
+        app.current_box_idx = 1
+        app._update_views()
+        self.assertTrue(app._show_paste_preview_and_apply("@@Pecorine\nMerged {0}\n", confirm=False))
+        self.assertEqual(len(doc_merge.boxes), 1)
+        self.assertIn(0, app._modified_boxes)
+        with app.undo_journal._lock:
+            p_delta = app.undo_journal._get_state(fp2).undo_stack[-1].deltas[0]
+        self.assertIsInstance(p_delta, DocumentRecordsDelta)
+
+        app.on_undo()
+        self.assertEqual(len(doc_merge.boxes), 2)
+        self.assertEqual(doc_merge.boxes[1].speaker, "Kokkoro")
+        self.assertEqual(doc_merge.boxes[1].clean_text, "Second {playername}")
+
+        app.on_redo()
+        self.assertEqual(len(doc_merge.boxes), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

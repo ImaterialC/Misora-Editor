@@ -1,0 +1,539 @@
+"""Interactive Story CLI launcher, settings and dashboard presentation."""
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import subprocess
+import sys
+import time
+import zipfile
+import zlib
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+
+from . import story_kyouka, story_progress as _progress, story_reset, story_resilience as _resilience
+from . import story_dashboard as dashboard
+from . import story_worker as worker
+from .bundle_io import BundleIOError
+from .story_family import ADV, FAMILIES
+from .story_files import StoryError, ensure_safe_directory, write_bytes_atomic
+from .story_config import (
+    _REPO_ROOT, _RESOURCES, _TOKEN_BUDGET_KEYS, DEFAULT_OUTPUT_SUBDIR,
+    validate_batch_tokens, normalize_workflow_config,
+    load_misora_config, save_workflow_config, _is_translation_root, _regular_db,
+    resolve_workflow_paths, select_targets, lock, checked, _workflow_module,
+    _read_kyouka_inventory, _scan_redirected_resources_all,
+)
+from .story_dispatch import (
+    _batch_prompts, FAMILY_LABEL, _check_batch_size, _transport, _archive_return,
+    estimate_episode_tokens,
+)
+
+
+def _option(key, title, description):
+    print(f"  {key!s:>2}  {title}")
+    for line in description.splitlines():
+        print("      " + line)
+
+
+def choose(message, options):
+    print(f"\n{message}")
+    print(_RULE)
+    for i, entry in enumerate(options, 1):
+        _option(i, *entry)
+    _option(0, "Back", "Leave this selection without taking action.")
+    print(_RULE)
+    choice = input("Choice > ").strip()
+    if not choice or choice == "0":
+        return None
+    if not choice.isdigit() or not 1 <= int(choice) <= len(options):
+        raise ValueError("invalid selection")
+    return list(options.values())[int(choice) - 1]
+
+
+def _pick_path(title, *, file=False):
+    """Use a native picker only on demand. Cancel never saves a default path."""
+    print(title)
+    if os.name == "nt" and sys.stdin.isatty():
+        dialog = "OpenFileDialog" if file else "FolderBrowserDialog"
+        field = "FileName" if file else "SelectedPath"
+        caption = "Title" if file else "Description"
+        script = (
+            "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Windows.Forms; "
+            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+            f"$d=New-Object System.Windows.Forms.{dialog}; $d.{caption}=$env:STORY_PICKER; "
+            f"if ($d.ShowDialog() -eq 'OK') {{ [Console]::Write($d.{field}) }}"
+        )
+        print("Opening native folder/file dialog (check taskbar if hidden)...")
+        try:
+            selected = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-STA", "-Command", script],
+                env=dict(os.environ, STORY_PICKER=title), stdin=subprocess.DEVNULL,
+                capture_output=True, encoding="utf-8-sig", check=True,
+            ).stdout
+            return Path(selected).absolute() if selected else None
+        except KeyboardInterrupt:
+            print("Picker cancelled.")
+            return None
+        except (OSError, UnicodeError, subprocess.SubprocessError):
+            print("Native picker unavailable.")
+    selected = input("Path (blank to cancel) > ").strip().strip('"')
+    return Path(selected).absolute() if selected else None
+
+
+def _configure(cfg, key, family, sources):
+    if sources[key] in ("cli", "env"):
+        raise ValueError(f"Change the {sources[key]} override for {key} first.")
+    title = {"translation_root": "Translation project containing src/BepInEx",
+             "cdn_root": "Local CDN folder (may be empty for Kyouka sync)",
+             "kyouka_root": "Kyouka folder containing kyouka_asset_explorer.py",
+             "master_db": "Optional derived master database",
+             "work_dir": "Local Story working folder", "web_repo_dir": "Web exchange checkout"}[key]
+    path = _pick_path(title, file=key == "master_db")
+    if not path:
+        return False
+    if key == "master_db":
+        if not _regular_db(path):
+            raise ValueError("Invalid database file")
+        save_workflow_config(cfg, {key: str(path), "no_db": False})
+    else:
+        if (not checked(path).is_dir() or (key == "kyouka_root" and not story_kyouka.is_kyouka_root(path))
+                or (key == "translation_root" and not _is_translation_root(path))):
+            raise ValueError("Invalid " + key)
+        save_workflow_config(cfg, {key: str(path)})
+    return True
+
+
+def _settings(cfg, paths, sources, family, wrap):
+    for key, source in sources.items():
+        value = ("on" if wrap else "off") if key == "word_wrap" else getattr(paths, key)
+        print(f"{key} [{source}]  {value or '-'}")
+    choose = _workflow_module().choose
+    action = choose("Settings / Paths", {
+        ("CDN", "Choose the local source folder for all three story types."): "cdn_root",
+        ("Translation project", "Locate installed files and the project glossary under src and docs."): "translation_root",
+        ("Master DB", "Choose a derived database for additional story context."): "master_db",
+        ("Disable DB", "Prepare jobs without database context. Keep the database file."): "off",
+        ("Auto-detect DB", "Clear the saved override and search for a database automatically."): "auto",
+        ("Work folder", "Choose where to store jobs and receipts. Existing jobs stay put."): "work_dir",
+        ("Web checkout", "Choose the Git checkout used to exchange Web batches."): "web_repo_dir",
+        ("Turn word wrap " + ("off" if wrap else "on"), "Change automatic line wrapping for future ADV jobs only."): "wrap",
+        ("Kyouka folder", "Locate Kyouka Asset Explorer for CDN downloads."): "kyouka_root",
+        ("Token budgets", "Set batch sizes for Hybrid, ZIP and Web. Agent has no limit."): "tokens",
+    })
+    if action in ("off", "auto"):
+        if sources["master_db"] in ("cli", "env"):
+            raise ValueError("Clear the master_db override first.")
+        save_workflow_config(cfg, {"master_db": None, "no_db": action == "off"})
+    elif action == "tokens":
+        updates = {}
+        for key in _TOKEN_BUDGET_KEYS:
+            label = key.split("_")[0].upper()
+            value = input(f"{label} tokens [{getattr(paths, key)}] (4000..500000, blank keeps current) > ").strip()
+            if value:
+                try:
+                    if sources[key] == "cli":
+                        raise ValueError(f"Clear the CLI override for {key} first.")
+                    updates[key] = validate_batch_tokens(int(value), field=key)
+                except ValueError as exc:
+                    print(f"Invalid {label}: {exc}")
+        if updates:
+            save_workflow_config(cfg, updates)
+    elif action == "wrap":
+        if sources.get("word_wrap") == "cli":
+            print("CLI --word-wrap overrides saved settings for this session; "
+                  "restart without --word-wrap to use the saved value.")
+            return
+        save_workflow_config(cfg, {"word_wrap": not wrap})
+    elif action:
+        _configure(cfg, action, family, sources)
+
+
+def _collect_now(lib, run):
+    record = lib.current(run)
+    via = record.get("via", "agent")
+    if record.get("batches"):
+        return lib.collect(run)
+    if via == "agent":
+        return lib.apply(run)
+    if via == "web":
+        return lib.collect(run, None)
+    inbox = ensure_safe_directory(checked(lib.root / "inbox"))
+    candidates = sorted(p for p in inbox.glob("*.zip") if checked(p).is_file())
+    if len(candidates) == 1:
+        archive = candidates[0]
+    else:
+        options = {(p.name, f"Use this returned archive for {run}."): p for p in candidates}
+        archive = "browse"
+        if options:
+            options[("Browse...", "Pick another returned ZIP file.")] = "browse"
+            archive = _workflow_module().choose("Returned ZIP", options)
+        if archive == "browse":
+            archive = _pick_path("Select returned results ZIP", file=True)
+    if not archive:
+        return
+    if archive.suffix.lower() != ".zip" or not checked(archive).is_file():
+        raise ValueError("Invalid ZIP path")
+    if run not in archive.name and input(f"Collect {archive.name} for {run}? [y/N] ").strip().lower() not in ("y", "yes"):
+        return
+    code = lib.collect(run, archive)
+    if lib.accepted_archive and archive.parent == inbox:
+        _archive_return(inbox, run, archive)
+    return code
+
+
+def _choose_dispatch(lib):
+    choose = _workflow_module().choose
+    via = choose("Dispatch Mode", {
+        ("Agent", "Give a local agent one queue per type, with no batch limit.\nNo ZIP files or Web publishing."): "agent",
+        ("Hybrid", "Split work into batches for local agents and ZIP sharing.\nOptionally publish to Web if a checkout is configured."): "hybrid",
+        ("ZIP", "Export batches as archives to share manually. Collect returned\nZIP files later. No Web checkout needed."): "zip",
+        ("Web", "Publish batches to worker branches in the configured Git repo.\nCollect replies from Git without exchanging ZIP files."): "web",
+    })
+    if not via:
+        return None
+    options = {"via": via}
+    if via != "agent":
+        default = getattr(lib.paths, f"{via}_batch_tokens")
+        value = input(f"Token budget [default {default}] or #N episodes > ").strip()
+        try:
+            if value.startswith("#"):
+                options["batch_size"] = int(value[1:])
+                _check_batch_size(options["batch_size"])
+            elif value:
+                options["batch_tokens"] = validate_batch_tokens(int(value))
+        except ValueError as exc:
+            raise ValueError("Enter a token budget (4000..500000) or #N episodes (1..500)") from exc
+    if via == "hybrid" and lib.paths.web_repo_dir:
+        answer = input("Also publish batches to Web? [Y/n] ").strip().lower()
+        if answer not in ("", "y", "yes", "n", "no"):
+            raise ValueError("Choose Y or N")
+        options["no_web_publish"] = answer in ("n", "no")
+    elif via == "hybrid":
+        print("Note: web_repo_dir is not configured — Hybrid batches will stay local (Agent + ZIP). "
+              "Configure Web checkout in 5. Settings to enable Web publishing.")
+    return options
+
+
+_TYPES = {"adv": "ADV", "lipsync": "LipSync", "movie": "Movie"}
+_ALL_TYPES = "All types (ADV + LipSync + Movie)"
+_RULE = "-" * 66
+
+
+def _targets(lib):
+    """Use the same disjoint statuses as Library.eligible, without printing exclusions."""
+    groups = {"new": [], "changed": [], "backlog": []}
+    for sid in sorted(lib.manifest):
+        status = lib.status(sid)
+        if status in groups:
+            groups[status].append(sid)
+    return groups
+
+
+def _episodes(count):
+    return f"{count:,} episode" + ("" if count == 1 else "s")
+
+
+def _active(lib):
+    return [r for r in lib.runs.values() if r.get("version") == 4 and r["active"]]
+
+
+def _app_version() -> str:
+    try:
+        from pathlib import Path as _P
+        init = (_REPO_ROOT / "__init__.py").read_text(encoding="utf-8")
+        m = re.search(r'__version__\s*=\s*["\']([^"\']+)["\']', init)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
+def _inspect_glossary_health(translation_root: Path | None) -> _resilience.PathHealth:
+    if translation_root is None:
+        return _resilience.PathHealth("UNSET")
+    glossary_dir = translation_root / "docs" / "glossary"
+    base = _resilience.probe_path_health(glossary_dir, expect="dir")
+    if not base.ok:
+        return base
+    try:
+        from .glossary_v4 import load as load_glossary
+        snap = load_glossary(glossary_dir)
+        updated = snap.rules.get("meta", {}).get("updated_at", "")
+        entries = len(snap._index)
+        voices = sum(1 for row in snap.domain("characters") if "voice" in row)
+        parts = ["v4"]
+        if updated:
+            parts.append(str(updated))
+        parts.append(f"{entries:,} entries")
+        parts.append(f"{voices:,} voices")
+        return _resilience.PathHealth(
+            "OK", drive_type=base.drive_type,
+            extra={"badge_detail": " · ".join(parts), "digest": snap.digest, "updated_at": str(updated)},
+        )
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return _resilience.PathHealth("CORRUPT", str(exc)[:80], drive_type=base.drive_type)
+
+
+def _probe_workspace(paths, no_db: bool, cfg: Path) -> dict[str, _resilience.PathHealth]:
+    """Non-blocking preflight health check for every configured directory/DB/glossary."""
+    health: dict[str, _resilience.PathHealth] = {}
+    with _progress.Spinner("Checking workspace paths & drives", auto_tick=True, cancel_hint=True) as sp:
+        sp.tick("CDN root")
+        health["cdn_root"] = _resilience.probe_path_health(
+            paths.cdn_root, expect="dir", allow_missing=True, on_tick=sp.tick,
+        )
+        sp.tick("TL project")
+        health["translation_root"] = _resilience.probe_path_health(
+            paths.translation_root, expect="dir", validator=_is_translation_root, on_tick=sp.tick,
+        )
+        sp.tick("Glossary v4")
+        health["glossary"] = _inspect_glossary_health(
+            paths.translation_root if health["translation_root"].ok else None
+        )
+        sp.tick("Work dir")
+        health["work_dir"] = _resilience.probe_path_health(
+            paths.work_dir, expect="dir", allow_missing=True, on_tick=sp.tick,
+        )
+        sp.tick("Master DB")
+        health["master_db"] = _resilience.inspect_master_db_health(
+            paths.master_db, disabled=no_db, on_tick=sp.tick,
+        )
+        sp.tick("Kyouka")
+        health["kyouka_root"] = _resilience.probe_path_health(
+            paths.kyouka_root, expect="dir", validator=story_kyouka.is_kyouka_root, on_tick=sp.tick,
+        )
+        sp.tick("Web repo")
+        health["web_repo_dir"] = _resilience.probe_path_health(
+            paths.web_repo_dir, expect="dir", on_tick=sp.tick,
+        )
+        sp.tick("Config")
+        health["config"] = _resilience.probe_path_health(
+            cfg, expect="file", allow_missing=True, on_tick=sp.tick,
+        )
+    return health
+
+
+def _scan_libraries(base, *, snapshot=False, inspect=True, sha_cache=None, show_progress=True):
+    """Single-pass shared scan under the workflow lock, tolerating missing/corrupt families."""
+    libraries = []
+    stage = _progress.StageProgress(4) if show_progress else None
+    kyouka_data = None
+    if stage:
+        with stage.spin("Loading Kyouka inventory cache", auto_tick=True, cancel_hint=True):
+            try:
+                kyouka_data = _read_kyouka_inventory(base.state)
+            except (ValueError, StoryError, OSError):
+                kyouka_data = None
+    else:
+        try:
+            kyouka_data = _read_kyouka_inventory(base.state)
+        except (ValueError, StoryError, OSError):
+            kyouka_data = None
+
+    installed_all = None
+    if stage:
+        with stage.bar("Scanning RedirectedResources", 0, unit="files") as bar:
+            try:
+                installed_all = _scan_redirected_resources_all(
+                    base.resources, families=tuple(FAMILIES[k] for k in _TYPES),
+                    on_item=lambda rel: bar.advance(1, detail=rel.name),
+                )
+            except _ERRORS as exc:
+                print(f"  RedirectedResources scan error: {exc}")
+                installed_all = None
+    else:
+        try:
+            installed_all = _scan_redirected_resources_all(
+                base.resources, families=tuple(FAMILIES[k] for k in _TYPES),
+            )
+        except _ERRORS:
+            installed_all = None
+
+    for key in _TYPES:
+        family = FAMILIES[key]
+        try:
+            lib = base if family == base.family else _workflow_module().Library(
+                base.paths, base.wrap, family, launch=base.launch, interactive=True)
+            pre = installed_all.get(family.name) if installed_all is not None else None
+            lib.scan(
+                inspect_ids=None if inspect else (),
+                kyouka_data=kyouka_data if kyouka_data is not None else {},
+                pre_installed=pre,
+                sha_cache=sha_cache,
+                show_progress=show_progress,
+            )
+            if snapshot:
+                lib.snapshot()
+        except _ERRORS as exc:
+            print(f"  {_TYPES[family.name]} unavailable, excluded from totals: {exc}")
+            continue
+        libraries.append(lib)
+    if not libraries:
+        raise ValueError("No story inventories available. Check paths or sync the CDN.")
+    return libraries
+
+
+def _counts(groups):
+    return Counter({key: sum(len(group[key]) for group in groups)
+                    for key in ("new", "changed", "backlog")})
+
+
+def _target_menu(counts):
+    print("\nStart / Resume Translation")
+    print(_ALL_TYPES)
+    print(_RULE)
+    _option(1, f"New only ({_episodes(counts['new'])})",
+            "Queue newly added episodes across all types. Automatically skip\n"
+            "Installed/Global files, changed episodes and older backlog.")
+    _option(2, f"All untranslated ({_episodes(counts.total())})",
+            "Queue New + Changed + Backlog across all types. Automatically skip\n"
+            "Installed/Global files. Confirm before queuing more than 12 episodes.")
+    _option(3, "Specific target (Arc / IDs / Range / Single Type)",
+            "Choose ADV, LipSync or Movie, then filter or queue that type only.\n"
+            "Installed/Global files are skipped. You can also resume an active run.")
+    _option(0, "Back to Main Menu", "Return without creating or changing a run.")
+    print(_RULE)
+
+
+def _select_runs(libraries, groups, choice, no_db):
+    if choice in ("1", "2"):
+        return [(lib, group["new"] if choice == "1" else
+                 group["new"] + group["changed"] + group["backlog"])
+                for lib, group in zip(libraries, groups)]
+    if choice != "3":
+        raise ValueError("Choose a listed target number.")
+    examples = {
+        "adv": "Arc 1419, IDs 5222000,5222007 or range 5222000-5222007.",
+        "lipsync": "Category love or IDs love_1812,shiori_1001.",
+        "movie": "Prefix 900, ID movie_900672401 or range 900672401-900672405.",
+    }
+    choices = {(_TYPES[item.family.name], examples[item.family.name]): item for item in libraries}
+    active = _run_choices(libraries)
+    if active:
+        choices[("Resume an active run", "Open an existing job without queuing new episodes.")] = "resume"
+    lib = _workflow_module().choose("Specific target", choices)
+    if not lib:
+        return []
+    if lib == "resume":
+        _resume(no_db, active)
+        return []
+    print(examples[lib.family.name])
+    print("Enter a selector, 'all' for all untranslated or 'new' for new only.")
+    query = input("Selection (blank to cancel) > ").strip()
+    if not query:
+        return []
+    ids = select_targets(query, lib.manifest, lib.family, lib.new)
+    return [(lib, lib.eligible(ids))]
+
+
+def _start(lib, no_db, run=None, *, libraries=None):
+    if run:
+        _check_db(lib, no_db, run)
+        options = _choose_dispatch(lib)
+        if options:
+            lib.send(run, no_db=no_db, **options)
+        return
+
+    libraries = libraries or [lib]
+    groups = [_targets(item) for item in libraries]
+    _target_menu(_counts(groups))
+    choice = input("Target > ").strip()
+    if choice in ("", "0"):
+        return
+    plans = _select_runs(libraries, groups, choice, no_db)
+    if not plans:
+        return
+    total = sum(len(ids) for _, ids in plans)
+    if not total:
+        print("No eligible episodes.")
+        return
+    _check_db(lib, no_db)
+    for item, ids in plans:
+        detail = ", ".join(ids[:3]) + (f" ... +{len(ids)-3:,}" if len(ids) > 3 else "")
+        print(f"  {_TYPES[item.family.name]}  {_episodes(len(ids))}  {detail or 'Skipped'}")
+    if total > 12 and input(f"Queue all {_episodes(total)}? [y/N] ").strip().lower() not in ("y", "yes"):
+        return
+    options = _choose_dispatch(lib)
+    if not options:
+        return
+    results = []
+    dispatched_views = []
+    multi_plan = sum(1 for _, ids in plans if ids) > 1
+    for item, ids in plans:
+        if not ids:
+            continue
+        name = _TYPES[item.family.name]
+        run_id = None
+        orig_launch = item.launch
+        try:
+            run_id = item.create(ids, no_db=no_db)
+            if not run_id:
+                results.append(f"{name}  No eligible episodes")
+                continue
+            if multi_plan:
+                # Suppress duplicate browser popups & triple clipboard overwrites during multi-type send.
+                item.launch = False
+            code = item.send(run_id, no_db=no_db, **options)
+            record = item.current(run_id)
+            state = record["phase"]
+            saved_slots = sum(int((b or {}).get("saved_slots", 0)) for b in record.get("bindings", {}).values())
+            total_slots = sum(int((b or {}).get("lines", 0)) for b in record.get("bindings", {}).values())
+            slot_note = f" ({total_slots:,} slots, {saved_slots:,} auto-saved)" if saved_slots else f" ({total_slots:,} slots)"
+            label = "Needs review" if code else "Completed" if state == "completed" else "Dispatched"
+            results.append(f"{name}  {run_id}  {label}{slot_note}")
+            if multi_plan:
+                dispatched_views.append(_build_dashboard_view(item, run_id))
+        except _ERRORS as exc:
+            results.append(f"{name}  {run_id or 'Creation'} failed: {exc}")
+        finally:
+            item.launch = orig_launch
+    if multi_plan and dispatched_views:
+        unified_path = checked(lib.root / "dashboards" / "latest_dashboard.html")
+        write_bytes_atomic(unified_path, dashboard.render_multi(dispatched_views).encode())
+        dashboard.open_dashboard(unified_path, enabled=lib.launch)
+        print("\nUnified multi-type dashboard:", unified_path)
+    print("\nRun summary", *results, sep="\n  ")
+    if len(results) > 1:
+        print("Use Option 2 (Collect ALL / Watch) or Option 9 to manage runs.")
+
+
+def _check_db(lib, no_db, run=None):
+    if not no_db and not _regular_db(lib.paths.master_db) and (
+        not run or lib.current(run)["phase"] == "queued"
+    ):
+        raise ValueError("Configured DB unavailable. Fix or clear it in 5. Settings / Paths.")
+
+
+def _undo_latest(libraries):
+    latest = {}
+    total_checks = sum(len(r.get("bindings", {})) for lib in libraries for r in lib.runs.values())
+    with _progress.ProgressBar(total_checks, "Scanning installation receipts") as bar:
+        for lib in libraries:
+            for run, record in lib.runs.items():
+                installed = []
+                for sid in record.get("bindings", {}):
+                    bar.advance(1, detail=sid)
+                    if not isinstance(sid, str) or not re.fullmatch(lib.family.pattern, sid):
+                        print("Skipping invalid receipt ID:", sid)
+                        continue
+                    path = lib.receipt(run, sid)
+                    try:
+                        if path.exists() and worker.read(path)["state"] in ("installed", "pending", "undo_pending"):
+                            installed.append((path.stat().st_mtime_ns, lib.family.filename(sid)))
+                    except (OSError, ValueError, KeyError):
+                        continue
+                if installed:
+                    latest[run] = (lib, installed)
+    if not latest:
+        print("No installed receipts found.")
+        return
+    run = max(latest, key=lambda r: max(latest[r][1]))
+    lib, installed = latest[run]
+    print("Undo", run, *[name for _, name in installed], sep="\n")
+    lib.remove(run, "undo", False)
+
+

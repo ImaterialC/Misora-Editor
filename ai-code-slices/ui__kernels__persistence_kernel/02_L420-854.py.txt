@@ -1,0 +1,435 @@
+def on_save(self) -> bool:
+    """Repack and save the active file in-place, with optional XUAT dictionary sync.
+
+    Returns True on successful primary save, False on failure or no active file (S2).
+    Secondary XUAT failure logs a warning, retains _modified_boxes, and returns True.
+    """
+    if not self.current_file_path:
+        legacy.messagebox.showinfo("Nothing to Save", "No active file is open.")
+        return False
+
+    if vars(self).get("subtitle_session"):
+        return self._save_document_entry(self.current_file_path)
+    self._flush_quick_edit_session()
+    cur_p = legacy.Path(self.current_file_path).resolve()
+    matched_k = self._find_open_doc_key(cur_p)
+    doc_key = matched_k if matched_k is not None else cur_p
+    active_entry = self.open_documents.get(doc_key)
+    return _persist_document_core(self, cur_p, doc_key, active_entry, active=True, from_widgets=True)
+
+
+def _save_active_document_state(self) -> None:
+    """Save mutable UI/view state for active document into open_documents cache (S06 / BUG-12)."""
+    if not self.current_file_path:
+        return
+    cur_p = legacy.Path(self.current_file_path).resolve()
+    if cur_p not in self.open_documents:
+        return
+
+    if not hasattr(self, "_modified_box_uids"):
+        self._modified_box_uids = set()
+    if not hasattr(self, "_locked_box_uids"):
+        self._locked_box_uids = set()
+
+    if self.current_doc and self.current_doc.boxes:
+        for idx in getattr(self, "_modified_boxes", set()):
+            if 0 <= idx < len(self.current_doc.boxes):
+                b_uid = legacy._get_box_uid(self.current_doc.boxes[idx])
+                if b_uid is not None:
+                    self._modified_box_uids.add(b_uid)
+        for idx in getattr(self, "_locked_boxes", set()):
+            if 0 <= idx < len(self.current_doc.boxes):
+                b_uid = legacy._get_box_uid(self.current_doc.boxes[idx])
+                if b_uid is not None:
+                    self._locked_box_uids.add(b_uid)
+
+    entry = self.open_documents[cur_p]
+    entry["current_box_idx"] = getattr(self, "current_box_idx", 0)
+    entry["is_box0_active"] = getattr(self, "is_box0_active", False)
+    entry["selected_boxes"] = set(getattr(self, "_selected_boxes", set()))
+    entry["locked_box_uids"] = set(getattr(self, "_locked_box_uids", set()))
+    entry["modified_box_uids"] = set(getattr(self, "_modified_box_uids", set()))
+    if hasattr(self, "_original_jp_by_uid"):
+        entry["original_jp_by_uid"] = dict(self._original_jp_by_uid)
+    meta_key = self._norm_meta_path_key(cur_p)
+    if meta_key and "original_metadata" not in entry and meta_key in getattr(self, "_original_metadata_by_path", {}):
+        entry["original_metadata"] = dict(self._original_metadata_by_path[meta_key])
+    if not self.current_doc:
+        entry["plain_text"] = getattr(self, "_plain_text_content", "")
+    entry["dirty"] = getattr(self, "is_dirty", False)
+
+
+def _save_document_entry(self, path: Union[str, legacy.Path]) -> bool:
+    """Save an open document entry to disk without switching active UI context (S06 / BUG-12)."""
+    cur_p = legacy.Path(path).resolve()
+    active = cur_p == (legacy.Path(self.current_file_path).resolve() if self.current_file_path else None)
+    if active:
+        if not vars(self).get("subtitle_session"):
+            return self.on_save()
+        if not self._flush_active_widget():
+            return False
+
+    matched_k = self._find_open_doc_key(cur_p)
+    if matched_k is None or matched_k not in self.open_documents:
+        self.logger.warning("File I/O", f"Cannot save non-open document: {cur_p}")
+        return False
+
+    entry = self.open_documents[matched_k]
+    return _persist_document_core(self, cur_p, matched_k, entry, active=active, from_widgets=False)
+
+
+def _persist_document_core(
+    self, cur_p: legacy.Path, doc_key, entry, *, active: bool, from_widgets: bool
+) -> bool:
+    """Save one document. Active subtitles use the cached entry after their widget flush."""
+    proceed, restore_stale = self._handle_stale_disk_diverged_before_save(
+        cur_p, entry, is_active=active
+    )
+    if not proceed:
+        return False
+
+    expected_sha = None
+    bundle = self.is_bundle_file if from_widgets else entry.get("is_bundle", False)
+    if bundle and not restore_stale:
+        proceed, expected_sha = self._check_external_bundle_conflict_before_save(
+            cur_p, entry, is_active=active
+        )
+        if not proceed:
+            return False
+
+    def refuse_save() -> bool:
+        if restore_stale and isinstance(entry, dict):
+            entry["stale_disk_diverged"] = True
+        return False
+
+    # Keep cached-entry setup outside the save exception handler as before.
+    if not from_widgets:
+        backup_dir = self._get_backup_dir()
+        pending_uids = set(entry.get("modified_box_uids", set()))
+
+    try:
+        # Cached bundles retain their own Unity objects across an overwrite prompt.
+        env = obj = sub = None
+        if from_widgets:
+            backup_dir = self._get_backup_dir()
+            plain = not self.is_bundle_file and not self.current_doc
+            if plain:
+                content = _active_plain_text(self)
+                bundle = False
+                doc = None
+            else:
+                self._sync_active_doc_from_widgets()
+                baseline = vars(self).get("_adv_baselines", {}).get(str(legacy.Path(cur_p).resolve()))
+                native_only = bool(baseline and isinstance(self.current_doc, legacy.StoryDocument)
+                                   and legacy.adv_edits.command_only(baseline, legacy.adv_edits.snapshot(self.current_doc)))
+                uncertain = not baseline and getattr(self.current_doc, "_adv_outstanding", False) is True
+                pending_uids = set(vars(self).get("_modified_box_uids", ()))
+                bundle = self.is_bundle_file
+                doc = self.current_doc
+        else:
+            bundle = entry.get("is_bundle", False)
+            if bundle:
+                env = entry.get("env")
+                obj = entry.get("obj")
+                sub = entry.get("subtitle")
+                doc = sub.doc if sub else entry.get("doc")
+                if not doc:
+                    return refuse_save()
+                plain = False
+            else:
+                doc = entry.get("doc")
+                plain = doc is None
+                if plain:
+                    content = entry.get("plain_text", "")
+
+        if plain:
+            if not self._guard_save_plain_text_xu003(content, cur_p):
+                return refuse_save()
+        elif bundle:
+            if not self._guard_save_story_xu003(doc, cur_p):
+                return refuse_save()
+        else:
+            content = doc.to_v2_text()
+            if not self._guard_save_story_xu003(doc, cur_p, serialized_v2_text=content):
+                return refuse_save()
+
+        target = self.current_file_path if from_widgets else cur_p
+        # All formats must clear XU003 before a backup or primary write.
+        if target.is_file() and backup_dir:
+            bak_path = legacy.make_collision_resistant_backup_path(target, backup_dir, tag="bak")
+            legacy.shutil.copy2(target, bak_path)
+
+        saved_fp = None
+        tier2_notice = ""
+        if bundle:
+            def write_bundle(expected):
+                # An overwrite prompt can re-enter Tk. Re-read the live objects for the retry.
+                return self._save_bundle_for_doc(
+                    self.current_unity_env if from_widgets else env,
+                    self.current_text_obj if from_widgets else obj,
+                    self.current_doc if from_widgets else doc,
+                    self.current_file_path if from_widgets else cur_p,
+                    backup_dir=None,
+                    expected_source_sha256=expected,
+                )
+
+            tracked = entry.get("tier2") if isinstance(entry, dict) else None
+            pending = None
+            if tracked:
+                try:
+                    from ui.kernels import tier2_kernel
+                    from core.tier2_backup import write_tier2_sidecar_atomic
+                    pending = tier2_kernel.capture(self, entry, cur_p, doc, expected_sha)
+                except Exception as exc:
+                    tier2_notice = str(exc) or type(exc).__name__
+            try:
+                written_size = write_bundle(expected_sha)
+            except legacy.ExternalBundleModifiedError:
+                if not self._prompt_external_bundle_conflict(
+                    cur_p, entry, is_active=active, is_missing=not cur_p.is_file()
+                ):
+                    return refuse_save()
+                if not self._guard_save_story_xu003(self.current_doc if from_widgets else doc, cur_p):
+                    return refuse_save()
+                pending = None
+                if tracked:
+                    tier2_notice = "External overwrite invalidated the backup association."
+                written_size = write_bundle(None)
+            saved_fp = self._refresh_entry_source_fingerprint(entry, cur_p)
+            _invalidate_search_cache_path(self, self.current_file_path if from_widgets else cur_p)
+            if pending:
+                try:
+                    dropped = tier2_kernel.finish(
+                        self, entry, doc, pending, saved_fp, write_tier2_sidecar_atomic)
+                    if dropped:
+                        tier2_notice = f"Skipped {dropped} ambiguous or incompatible groups."
+                except Exception as exc:
+                    tier2_notice = str(exc) or type(exc).__name__
+            if tier2_notice and entry.get("tier2") is tracked:
+                entry.pop("tier2", None)
+                entry["tier2_error"] = tier2_notice
+                if entry.get("doc") is doc and hasattr(doc, "_tier2_tracking"):
+                    doc._tier2_tracking = False
+        else:
+            metadata = self.open_documents.get(doc_key, {}) if from_widgets else entry
+            encoding = metadata.get("encoding", "utf-8")
+            has_bom = bool(metadata.get("has_bom", False))
+            newline = metadata.get("newline", None)
+            writer = legacy.write_atomic_utf8 if from_widgets and not plain else legacy.write_atomic_encoded
+            writer(
+                self.current_file_path if from_widgets else cur_p, content,
+                encoding=encoding, has_bom=has_bom, newline=newline,
+            )
+            _invalidate_search_cache_path(self, self.current_file_path if from_widgets else cur_p)
+            metadata["saved_text"] = _saved_text(content, newline)
+
+        if not plain:
+            _save_box_registry(
+                self, cur_p, entry, self.current_doc if from_widgets else doc, bool(bundle), saved_fp
+            )
+
+        # A live text save updates the current cache entry, which may have been replaced.
+        if not from_widgets or (bundle and isinstance(entry, dict)):
+            entry["dirty"] = False
+        elif doc_key in self.open_documents:
+            self.open_documents[doc_key]["dirty"] = False
+            if plain:
+                self.open_documents[doc_key]["plain_text"] = content
+        if from_widgets:
+            self.is_dirty = False
+            target = self.current_file_path
+            if not plain:
+                doc = self.current_doc
+        self._record_saved_checkpoint(target, doc, content if plain else "")
+        self.undo_journal.mark_saved(str(self.current_file_path if from_widgets else cur_p))
+
+        if from_widgets:
+            self._dirty_state_changed()
+            if bundle:
+                self.lbl_status.config(text=f"[SAVED & PATCHED] {self.current_file_path.name} ({written_size / 1024:.1f} KB) in-place successfully!")
+                self.logger.info("File I/O", f"Patched bundle '{self.current_file_path}' ({written_size} bytes)")
+            elif plain:
+                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
+                self.logger.info("File I/O", f"Saved plain text file '{self.current_file_path}' (backup in {backup_dir.name if backup_dir else 'none'})")
+                return True
+            else:
+                self.lbl_status.config(text=f"[SAVED] {self.current_file_path.name} saved successfully!")
+                self.logger.info("File I/O", f"Saved v2 script '{self.current_file_path}'")
+            _sync_active_xuat(self, doc_key, entry, backup_dir, pending_uids, native_only, uncertain)
+        else:
+            if bundle:
+                self.logger.info("File I/O", f"Saved bundle '{cur_p}' ({written_size} bytes)")
+                if sub:
+                    sub.mark_saved()
+                    self._dirty_state_changed()
+                    if active:
+                        self.set_status(f"Repacked {cur_p.name} · {len(doc.rows)} subtitle cues")
+                    return True
+            elif plain:
+                self.logger.info("File I/O", f"Saved inactive plain text file '{cur_p}'")
+            else:
+                self.logger.info("File I/O", f"Saved inactive v2 script '{cur_p}'")
+            _sync_entry_xuat(self, cur_p, entry, backup_dir, pending_uids)
+        if tier2_notice:
+            notice = f"Saved {cur_p.name}. Tier-2 backup warning — {tier2_notice}"
+            try:
+                self.logger.warning("Tier-2", notice)
+                self.show_toast(notice)
+            except Exception:
+                # A notification failure cannot invalidate a verified primary save.
+                pass
+        return True
+    except Exception as exc:
+        refuse_save()
+        if from_widgets:
+            self.logger.exception(f"Save/Patch failed for '{self.current_file_path}':", exc)
+            legacy.messagebox.showerror("Save Failed", f"Failed to repack or save:\n{exc}")
+        else:
+            self.logger.exception(f"Failed saving document entry '{cur_p}':", exc)
+            if active:
+                legacy.messagebox.showerror("Subtitle save failed", str(exc), parent=self)
+        return False
+
+
+def _active_plain_text(self) -> str:
+    if not getattr(self, "var_preview_compiled", None) or not self.var_preview_compiled.get():
+        content = self.txt_continuous.get("1.0", "end-1c") if self.var_continuous_view.get() else self.txt_dialogue.get("1.0", "end-1c")
+        self._plain_text_content = content
+    else:
+        content = self._plain_text_content
+    return content
+
+
+def _save_box_registry(self, cur_p, entry, doc, bundle, saved_fp) -> None:
+    if not isinstance(doc, legacy.StoryDocument):
+        return
+    if bundle:
+        saved_sha = getattr(saved_fp, "sha256", "") if saved_fp is not None else ""
+        if not saved_sha:
+            saved_sha = self._get_file_sha256_safe(cur_p, entry)
+    else:
+        saved_sha = self._get_file_sha256_safe(cur_p)
+    if saved_sha:
+        try:
+            legacy.save_artificial_box_registry_entry(
+                self._get_artificial_box_registry_path(), saved_sha, doc,
+                source_path=str(cur_p), is_bundle=bundle,
+            )
+        except Exception as reg_exc:
+            if getattr(self, "logger", None):
+                self.logger.warning(
+                    "PA-04",
+                    f"Reopen recovery unverified. Could not save artificial-box registry for '{cur_p.name}': {reg_exc}",
+                )
+
+
+def _sync_active_xuat(self, doc_key, active_entry, backup_dir, pending_uids, native_only, uncertain) -> None:
+    # The active UID set includes retained retries. Undo may have cleared cached entries.
+    if active_entry is not None:
+        active_entry["modified_box_uids"] = pending_uids.copy()
+    if ((native_only or uncertain) and not self._modified_boxes and not pending_uids
+            and self.var_sync_xuat.get() and self.xuat_search_roots):
+        if uncertain:
+            self.logger.warning("ADV", "Saved comparison unavailable. Withholding speculative XUAT sync.")
+    elif self.var_sync_xuat.get() and self.xuat_search_roots:
+        if uncertain:
+            self.logger.warning("ADV", "Saved comparison unavailable; syncing only explicitly modified boxes.")
+        try:
+            if self.current_doc and getattr(self.current_doc, "boxes", None) and getattr(self, "_original_jp_by_uid", None) is None:
+                self._original_jp_by_uid = {
+                    legacy._get_box_uid(b): b.clean_text
+                    for i, b in enumerate(self.current_doc.boxes)
+                    if legacy._get_box_uid(b) is not None and not legacy.is_artificial_box(self.current_doc, i)
+                }
+                for b_uid, jp in self._original_jp_by_uid.items():
+                    self.sync_manager.register_jp_key(b_uid, jp)
+
+            if self._modified_boxes or pending_uids:
+                by_uid = {}
+                for i, box in enumerate(self.current_doc.boxes):
+                    by_uid.setdefault(legacy._get_box_uid(box), []).append(i)
+                pending = set(self._modified_boxes)
+                for uid in pending_uids:
+                    indices = by_uid.get(uid, ())
+                    if len(indices) == 1:
+                        pending.add(indices[0])
+                    else:
+                        self.logger.warning("XUAT Sync", f"Retained unresolved retry UID {uid}")
+                boxes_to_sync = sorted(pending)
+            elif (
+                self.current_doc
+                and getattr(self.current_doc, "boxes", None)
+                and not getattr(self, "is_box0_active", False)
+                and 0 <= self.current_box_idx < len(self.current_doc.boxes)
+            ):
+                boxes_to_sync = [self.current_box_idx]
+            else:
+                boxes_to_sync = []
+            result, meta = self._sync_modified_boxes_to_xuat(
+                doc=self.current_doc,
+                boxes_or_indices=boxes_to_sync,
+                orig_jp_map=getattr(self, "_original_jp_by_uid", {}),
+                backup_dir=backup_dir,
+            )
+            if result.synced_files:
+                files_str = ", ".join(sorted(result.synced_files))
+                self.lbl_status.config(text=self.lbl_status.cget("text") + f" | Synced XUAT file(s): {files_str}")
+                self.logger.info("XUAT Sync", f"Synced XUAT file(s): {files_str}")
+
+            clearable_uids, clearable_indices, failed_tokens = self._clearable_xuat_sets(result, meta)
+            if failed_tokens:
+                self.lbl_status.config(text=self.lbl_status.cget("text") + f" | (XUAT retained {len(failed_tokens)} box(es))")
+            ineligible_count = int(meta.get("ineligible_box_count", 0) or 0)
+            lbl = getattr(self, "lbl_status", None)
+            if ineligible_count > 0 and lbl is not None and (not hasattr(lbl, "winfo_exists") or lbl.winfo_exists()):
+                lbl.config(
+                    text=lbl.cget("text") + f" | (XUAT skipped {ineligible_count} box(es) without JP key)"
+                )
+
+            self._modified_boxes -= clearable_indices
+            if hasattr(self, "_modified_box_uids"):
+                self._modified_box_uids -= clearable_uids
+            if doc_key in self.open_documents:
+                cached_uids = self.open_documents[doc_key].get("modified_box_uids", set())
+                self.open_documents[doc_key]["modified_box_uids"] = cached_uids - clearable_uids
+        except Exception as xuat_err:
+            self.logger.warning("XUAT Sync", f"Secondary XUAT sync failed (primary save succeeded): {xuat_err}")
+            self.lbl_status.config(text=self.lbl_status.cget("text") + f" | (XUAT sync failed: {xuat_err})")
+    else:
+        self._modified_boxes.clear()
+        if hasattr(self, "_modified_box_uids"):
+            self._modified_box_uids.clear()
+        if doc_key in self.open_documents:
+            self.open_documents[doc_key]["modified_box_uids"] = set()
+
+
+def _sync_entry_xuat(self, cur_p, entry, backup_dir, modified_uids) -> None:
+    if self.var_sync_xuat.get() and self.xuat_search_roots and entry.get("doc") and modified_uids:
+        doc = entry.get("doc")
+        orig_by_uid = entry.get("original_jp_by_uid", {})
+        try:
+            boxes_to_sync = [b for b in doc.boxes if legacy._get_box_uid(b) in modified_uids]
+            found_uids = {legacy._get_box_uid(b) for b in boxes_to_sync if legacy._get_box_uid(b) is not None}
+            orphan_uids = modified_uids - found_uids
+            result, meta = self._sync_modified_boxes_to_xuat(
+                doc=doc,
+                boxes_or_indices=boxes_to_sync,
+                orig_jp_map=orig_by_uid,
+                backup_dir=backup_dir,
+            )
+            if orphan_uids:
+                self.logger.info(
+                    "XUAT Sync",
+                    f"Cleared {len(orphan_uids)} orphan modified box UID(s) for '{cur_p.name}' without active status mutation.",
+                )
+            clearable_uids, _clear_idx, _failed = self._clearable_xuat_sets(result, meta, extra_uids=orphan_uids)
+            entry["modified_box_uids"] = modified_uids - clearable_uids
+        except Exception as e:
+            entry["modified_box_uids"] = modified_uids
+            self.logger.warning("XUAT Sync", f"Secondary XUAT sync failed for inactive doc: {e}")
+    else:
+        entry["modified_box_uids"] = set()
+
+    self._refresh_opened_files_list()
+
+

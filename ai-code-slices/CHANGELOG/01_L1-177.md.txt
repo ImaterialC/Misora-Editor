@@ -1,0 +1,177 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; documentation and symbol-index commits do not increment the version. Historical four-part stabilization entries remain provenance (`DEC-16`).
+
+> **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
+
+## [1.6.4] — 2026-12-30
+
+- Download and run the Windows x64 desktop editor as a single EXE. Settings and backups persist under `%LOCALAPPDATA%\Misora`.
+- Get release highlights and a direct download link from Misora on Discord.
+- Maintainers can preview releases in Actions. New versions publish automatically after main CI passes.
+
+## [1.6.2] — 2026-12-29 (Bundle Integrity Checker, Translation Completeness Inspector & Kyouka Auto-Rename)
+
+### Added
+- **Batch 1 — Core Diagnostics, Persistent Ledger & Kyouka Auto-Rename (`17c539cd`):**
+  - Canonical Kyouka auto-rename in `core/story_family.py` (`canonical_install_filename`, `installed_identity`, `matches_asset`) and `core/inject_workflow.py::build_inject_plan()` (post-rename collision guard; `in_place` unchanged) plus `InjectDialog` auto-rename notice.
+  - Shared read-only inventory/view layer in `core/installed_bundles.py`.
+  - **Tool 1 (`core/bundle_integrity.py`):** `OK`, `MISNAMED`, `REPAIRABLE`, `CORRUPT`, `DUPLICATE_CONFLICT`, PA-04 continuation recognition, CDN `TruthVersion` drift blocking unsafe repair, verified backup restore, quarantine with owned-receipt retirement guard, and missing-CDN Kyouka sync.
+  - **Tool 2 (`core/translation_inspector.py`):** `UNTRANSLATED_JP`, conservative JP punctuation/kaomoji non-false-positive filter, `MISSING_EMPTY` vs `LEGIT_JP_EMPTY` (compared against pristine JP CDN), advisory-only `UNVERIFIED_EMPTY_NO_CDN`, persistent `translation_inspection_ledger.json` (`pristine_empty_slots` & `verified_bundles`, auto-invalidation on file/CDN/registry change, `--deep` override), and XUAT autofill preview/revalidation.
+  - `story.bat` CLI (`core/story_workflow.py`, `core/story_launcher.py`): `check-integrity` (`--sync-cdn`, `--fix-names`, `--interactive`) and `inspect-translations` (`--sync-cdn`, `--deep`, `--clear-cache`, `--interactive`).
+- **Batch 2 — Desktop GUI Dialogs & Host Kernel (`ad383467`):**
+  - `BundleIntegrityDialog` (`ui/dialogs/bundle_integrity_dialog.py`), `TranslationInspectorDialog` (`ui/dialogs/translation_inspector_dialog.py`), shared async coordinator (`ui/dialogs/bundle_audit_common.py`), and host kernel (`ui/kernels/bundle_tools_kernel.py`) with open-doc dirty refusal, clean close+reopen, search/dialog cache invalidation, live theme sync, and clean shutdown teardown.
+  - `Tools` menu entries wired in `ui/mixins/chrome.py` (16/16 `ChromeMixin` callable lock preserved).
+
+### Verification
+- Registered **48 headless CI suites** (`tests.test_v162_integrity_and_translation_inspection` added as suite #48; governance pins updated `47 -> 48` in `test_pa04_headless_contract.py`, `test_pa05b_headless_contract.py`, and `test_mecab_ruby_headless_contract.py`).
+- Added live Windows Tk smoke suite `tests/test_v162_dialogs_live_tk.py` covering `Tools` menu launch, singleton lift, `Light -> Dark -> Light` live theme switch, weakref/timer teardown, and `InjectDialog` auto-rename notice.
+- Full 48-suite headless run passed (`644` tests, `0` fail, `0` error, `6` skipped); all 6 isolated live Windows Tk suites passed (`36/36`).
+
+## [1.6.1] — 2026-12-29 (v1.6.1 Full Marathon: Batches 1–6)
+
+### Added
+- **Batch 1 — Theme Polish, Inline ADV Controls & Preview (`b9e29779`):** custom dark menubar (`ui/dark_menubar.py`), full `ttk` dark theming (`TSpinbox`, `TNotebook.Tab`, `TEntry`, `TCombobox`), bidirectional `Dark -> Light` fix, relocated inline `AdvInspector` (`Size:`/`Type:` on `speaker_view_row` with `adv_default_edit_scope` modal and tooltip provenance), live split auto-resize Preview, ruler tooltips and `Ctrl+wheel` navigation.
+- **Batch 2 — MTL Workflow Polish (`e1055074`):** live auto-translate, engine pin/reorder, per-card gear config and separate renameable Sugoi/Local entries.
+- **Batch 3 — Ruby Expansion (`7cb4f9b0`):** `MECAB-02` independent Wakati/full-JP Romaji Ruby and `Q-18` Dialogue Preview Ruby.
+- **Batch 4 — Search & Ergonomics (`2f2b83fe`):** `PA-06` 4-scope Find & Replace (`T-17`–`T-19`) and `T-05`/`T-06b`/`T-07`/`T-08`/`T-22` ergonomics.
+- **Batch 5 — Tier-2 Backup & Custom CLI Plugin (`057cacb4`):** `PA-05c` Tier-2 backup/Original Data (`T-11`/`T-13`) and `PA-05b2` custom offline CLI plugin.
+- **Batch 6 — Incremental Cache & Parallel Scanning (`7553be68`):** `PERF-01`/`T-12` incremental cache and bounded parallel XUAT & search scanning. Measured `build_xuat_index` (60 files × 40 lines = 2,400 pairs): cold `125.85 ms`, warm `53.97 ms` (~2.33× speedup).
+
+### Fixed
+- Dual View alignment, `pa01_layout` teardown guard and live Preview canvas rendering (`515deba2`).
+
+### Verification
+- Registered **47 headless CI suites** (`tests.test_v161_headless_contract` added). Reconciled `tests/test_v154_adv_live_tk.py` and `tests/test_v15_s09_core_fixes_54d.py::test_probe_5`; added `tests/test_v161_theme_live_tk.py` bidirectional `Light -> Dark -> Light -> Dark` live-Tk check.
+- Pre-existing `test_probe_2` baseline debt remains honestly noted per `TEST_DEBT.md` #2. Native Windows 125% OS DPI and live game-client checks remain open in `docs/project/MANUAL_QA.md`.
+
+## [1.6.0] — 2026-12-28 (Audit Remediation & Monolith Decomposition)
+
+### Fixed
+- **20-report Dual-AI audit remediation (Batches A–D):** hardened Auto Story receipts, worker replies and Kyouka cache recovery; AST/media/CSIF and bundle persistence; backend security, XUAT cleanup, MTL/ATLAS concurrency, search and logging; and desktop editing, UI contrast, geometry, ruby and lifecycle behavior.
+- **Network boundary correction:** Quick Launch HTTP validation rejects `*.localhost` while retaining `localhost`, numeric `127.0.0.0/8`, and `::1` loopback handling where authorized.
+- **Release hygiene:** removed the superseded `Audit_2026-12-27/` tree and reconciled headless-suite registrations from 43 to 46.
+
+### Changed
+- **Four-wave monolith decomposition (E1–E4):** `misora.py` reduced from 18,630 to 3,140 lines; `story_workflow.py` from 3,181 to 944; `options_modal.py` from 3,641 to 797; `mtl.py` from 2,689 to 42; and `xuat.py` from 2,561 to 34. Story orchestration, Win32 process support, UI kernels, dialog implementations and Options tabs now live in owned modules while compatibility re-exports remain.
+- Added three pure-headless CI suites, bringing the registered matrix to **46 suites** on Ubuntu and Windows.
+
+### Verification
+- Final Checkpoint 3 local and Hosted CI evidence, exact commit and PR head SHAs, Windows Tk results, merge state and cleanup are recorded in the `ImaterialC/A` verification report.
+
+## [1.5.9] — 2026-12-27 (Auto Story Phase 4)
+
+### Added
+- **Token-budget batching:** Hybrid, ZIP and Web dispatch use configurable 4000–500000 token budgets, preserve complete arcs, and dedicate one batch to a single oversized episode.
+- **Zero-conflict Web worker branches:** each batch publishes and collects from `misora/<run>/<bid>` branches while legacy `main` replies remain collectable; collection remains read-only for dirty or unrelated-checkout Web repositories.
+- **Direct episode `.txt` replies:** Web and no-Python ZIP replies accept the standalone `@v4`/`@<id>`/`@hold`/`@end` block format alongside JSON v4 replies, with strict pair and hold handling.
+- **Deferred Web publication and dashboard controls:** Hybrid runs can be published later, while the full-queue dashboard exposes ready-to-paste Agent/ZIP/Web prompts, token/oversized badges, batch filters and persisted `Dispatched` state.
+
+### Verification
+- The Phase 4 local and Hosted CI evidence, exact SHAs and merge state are recorded in the `ImaterialC/A` verification report.
+
+## [1.5.8] — 2026-12-27 (Auto Story Phase 3)
+
+### Added
+- **Four-mode batch dispatch:** Agent, Hybrid, ZIP and Web dispatch, arc-preserving episode partitioning, paired per-batch Agent/ZIP handoffs, optional single-commit Hybrid Web publishing, and isolated retry dispatch.
+- **Live queue dashboard:** full episode and batch lists with status filters, search, progress KPIs, safe copy controls, wrap state, and isolation recovery callout.
+- **Partial collection:** completed local Agent, ZIP and Web results install during active runs while unfinished work remains intact; completed isolations are quarantined.
+
+### Verification
+- Phase 3 local and Hosted CI evidence is recorded in the Auto Story Phase 3 verification report in `ImaterialC/A`.
+
+## [1.5.7] — 2026-12-27 (Auto Story Phase 2)
+
+### Added
+- **Worker protocol isolation:** standalone worker block replies with `@batch`, `@<id>`, `@hold <id>` and `@end`, escaped leading `@@`, JSON reply compatibility, per-slot validation, sparse retry with preceding context and hints, and replayable checkpoints.
+- **Defect isolation and recovery:** healthy episodes can install while defective slots remain quarantined; durable `isolation.json` tracks open, stale and resolved cases, and `retry-isolated` is available through launcher Option 6.
+- **Worker hygiene:** generated `AGENTS.md` is hash-bound and checked before exchange; worker remains standard-library-only with Rule 22 import isolation.
+
+### Fixed
+- Corrected the v1.5.6 changelog label to ADV META rows.
+
+### Verification
+- See the Auto Story Phase 2 verification report in `ImaterialC/A` for exact local and Hosted CI results.
+
+## [1.5.6] — 2026-12-27 (Auto Story Phase 1)
+
+### Added
+- **Kyouka-backed Story sync:** Kyouka v1.0.148+ JSON inventory, pinned TruthVersion sync, grouped raw bundle downloads, explicit check-only/master-database modes, bounded timeout configuration, and manifest-free local inventory discovery.
+- **Story workflow hardening:** durable run/source-bound installation receipts, strict Kyouka JSON and bundle-path validation, and color-markup protection in Glossary v4 assignments.
+
+### Fixed
+- Preserved literal `\n` separators through forced ADV wrapping and binary serialization; skipped numeric/blank ADV META rows and kept nameplate matching warning-clean.
+
+### Verification
+- Local Windows / Python 3.12 precommit gate: Steps A, B, D and E passed; 43 suites reported 559 PASS / 2 SKIP / 0 FAIL / 0 ERROR, with 0 `.pyc` files before and after.
+
+## [1.5.5] — 2026-12-27 (CAT ADV Local 1-Box Overrides, Step 3)
+
+### Added
+- **Local 1-box ADV command overrides (`core/adv_edits.py`):** `LocalAdvTarget`, `assess_local_adv_override`, `plan_local_adv_override`, `assess_adv_scopes`, `prepare_local_override`, `saved_box_effective_values`, `valid_native_payload`, `replay_local_override_matches`, `local_override_records`, and `local_result_matches`. Proves lead/restore insertion gaps (`41(true)` / `10 TOUCH` / clean EOF / valid same-ID reset), shifted PA-04 `_ownership`, and exact `_shape` + per-segment semantics on a detached document.
+- **Atomic Undo/Redo & save classification (`core/undo_journal.py`, `misora.py`):** `DocumentRecordsDelta.native_adv_override` + `is_native_adv`; generalized `command_only` handles +1/+2 insertions and Undo removals without spurious XUAT sync; `_adv_saved_effective` tracks per-box effective values across open, save, inject, Undo, and Redo.
+- **Inspector scope UI (`ui/adv_inspector.py`):** `This box only (#N)` (default) vs `Shared (#first–#last)` radios on shared sources, disabled-scope reasons, excluded current values in picker choices, consent reset on scope/value change, and neighbor badges free of false `Unsaved` stars.
+- **`DEC-08` Step 3 amendment:** narrows Step 2's insertion prohibition solely to the proved local 1-box override splice; reopened saved pairs are never inferred or deleted.
+
+## [1.5.4] — 2026-12-27 (CAT ADV Command Editing, Step 2)
+
+### Added
+- **Gated native ADV command editing:** `core/adv_edits.py` pure planner (`assess_existing_adv_edit` / `plan_existing_adv_edit` / `snapshot` / `command_only` / `replay_matches`), `DocumentRecordsDelta.native_adv` + `record_native_adv` in `core/undo_journal.py`, host bindings in `misora.py` (default-off `adv_command_editing` preference, per-path saved argument baselines, shared-range consent, command-only XUAT fallback suppression, journal-before-checkpoint rollback), free-form Size entry (4–100) and Window picker in `ui/adv_inspector.py`, and the `Allow editing Size and Window in story dialogue` checkbox in `ui/dialogs/options_modal.py`.
+- **`DEC-08` Step 2 addition (domain amended 2026-12-27):** explicit persisted opt-in may replace argument zero on one existing qualified single-argument `36`/`85` source in clean story Dialogue view after a clean structural assessment — Size accepts the whole 4–100 range, Window accepts 1–3; the `QUALIFIED_TRANSITIONS` client-evidence gate is removed and live-game verification is out of scope for this step.
+
+## [1.5.3] — 2026-12-27 (CAT ADV Inspector + Calibrated Dialogue Ruler, Step 1)
+
+### Added
+- **Read-only native ADV command projection (`core/adv_commands.py`):** all 129 official ADV command labels (`-1..127`) transcribed from the 2026-12-26 Assembly-CSharp study; script-order projection of TRACKED setters (`36 TEXT_SIZE`, `85 CHANGE_WINDOW`, `41 WINDOW_VISIBLE`, color/offset/start/spacing commands) onto PRINT/tag boxes with per-segment source rows, box reach, and `Default (~23)` / `Default (~Normal)` / `· Script` / `· Inherited` / `Invalid` / `Mixed` / `Unknown` field semantics. Inspection never mutates records, undo, dirty state, export, XUAT or serialization.
+- **Locked ADV inspector (`ui/adv_inspector.py`):** Size/Window fields in clean Dialogue page view with single-pointer/keyboard activation (click, double-click, Enter/Space, `ADV locked ▾` menu), read-only Details with per-segment `[row] UID args` provenance, Escape/focus restore, and WCAG-contrasted theming. Native ADV command editing remains unavailable regardless of `adv_command_editing`.
+- **Calibrated Dialogue ruler (`core/ruler_tiers.py`, `ui/dialogue_ruler.py`):** `PROFILE_CALIBRATED_S23_NORMAL` fitted steps `57×3 / 60×3 / 67×4 / 72×4 / 96×5 / 115×5 / 144×6` with `evaluate_dialogue_resize()`; mapped-canvas-only drawing with tier bands, boundary ticks, extension highlight and independent line-4+ marker; fitted `~observed/limit d · lines/cap L` estimate; disjoint amber (>57d) / red (>60d) overflow bands. `Size` ribbon button gains `Inspect native size…` and `Inline size (Legacy)` cascade.
+
+### Changed
+- `DEC-08` narrowly amended: the calibrated profile and read-only inspector apply to clean story Dialogue page view only; legacy 54d wrap, 59d tolerance, tier boundaries, Preview, continuous/All Script, Box 0, Quick Edit and inline-size paths are unchanged.
+- Auto Word Wrap tolerance label reworded to `Allow wrap tolerance (55–59d, up to 3 lines)`.
+
+### Verification
+- Headless Step A/B/D/E gates, live Windows Tk probes and the pre-existing `test_v15_s09 probe_2` / `test_stab_w2_03 test_06` baseline failures are recorded in the v1.5.3 Step 1 verification report (`ImaterialC/A` → `Misora/Reports`).
+
+## [1.5.2] — 2026-12-26 (Audit Hardening Wave B)
+
+### Fixed
+- Hardened custom-theme WCAG contrast, All Script selection remapping and focus, setup wizard grab restoration, safe regex validation, workspace drop hit-testing, and teardown cancellation.
+
+### Verification
+- See the Wave B verification report in `ImaterialC/A` for exact local and Hosted CI results.
+
+## [1.5.1] — 2026-12-26 (Audit Hardening Wave A)
+
+### Fixed
+- Recorded the post-`v1.5.0` baseline at `add947e1`; Wave A audit fixes precede Wave B.
+
+## [1.5.0] — 2026-12-25
+
+> Public desktop release promoted from internal `1.4.15.38` under `DEC-30` (`ImaterialC/A@efd2e93a`). Latest prior public release was `1.4.15`. Automated ZIP/EXE packaging (`T-14`) remains deferred; this release covers the source tree / desktop editor baseline.
+
+### Added
+- **Package A UI/UX (`PA-01..PA-05b`) & MeCab Furigana (`Issue #46` / `DEC-26`):**
+  - Six-item menu, four-row adaptive editor and snap rails (`ui/pa01_layout.py`).
+  - Windowless `pyw -3.12` launch & `core/boot_guard.py`, four-tab Bottom Dock (`Raw Commands`, `Raw Text`, `Quick Edit`, `Log`), Debug Console, and immutable in-memory Tier-1 Raw Text snapshot (`core/raw_text_snapshot.py`).
+  - Adaptive Dual View (`ui/dual_view.py`), centralized five-category `OptionsSettingsModal` (`ui/dialogs/options_modal.py`), and `_widget_owners` stale-flush protection.
+  - Translation-focused Right Drawer (`MTL | AI Prompt | NGUI Glossary`), 6-slot `AI Prompt` preset store & fail-closed Quick Launch URL validator (`core/ai_prompt_presets.py`, `ui/ai_prompt_panel.py`), and additive `PA-03` icons (`assets/icons/pa03/`).
+  - Read-only 3-category `XUAT Cache` provenance & bounded conflict review (`core/xuat_index.py`, `ui/xuat_cache.py`), plus static built-in offline translator plugins (`core/mtl_plugins/`: `Local / Sugoi`, `Custom Offline HTTP`, supervised 32-bit `ATLAS V14` bridge) under `DEC-25`.
+  - Clean-room MIT render-only dual-backend MeCab furigana (`core/mecab/`, `ui/ruby_layout.py`, `ui/ruby_view.py`) with above-kanji ruby and inline parentheses modes under `DEC-26`.
+- **`LipSyncOthers` & Movie Subtitle Workspaces (`LIPSYNC-01/02`, `SUB-01/02`):**
+  - Shared verified MonoBehaviour TypeTree layer (`core/monobehaviour_io.py`) and `Elements.LipSyncOthersData` desktop editing, undo, save, and search fallback (`core/lipsync_others.py`).
+  - `Elements.SubtitleData` model, TypeTree I/O, codecs, dedicated cue workspace, SRT/ASS/SSA/WebVTT/JSON interchange, and guarded drag-and-drop import (`core/subtitle_*.py`, `ui/subtitle_editor.py`).
+- **Native Glossary v4 & Story CLI v4 (`GLOSS-V4-01`, `GLOSS-V4-ADV`, `GLOSS-V4-DESKTOP`, PRs #58–#72):**
+  - Pure-stdlib native v4 glossary core (`core/glossary_v4/`), default-off Desktop integration with read-only manifest directory selection, document-bound in-memory sparse CSIF sessions, and armed `XU003` persistence guards.
+  - Persistent Mimi-style `story.bat` launcher, native pickers, `Collect & Apply` / `Undo Last Apply`, offline escaped HTML dashboard (`core/story_dashboard.py`), standalone self-auditing worker (`core/story_worker.py`), and ADV / LipSync / Movie family support.
+- **`v1.5.0` Desktop Tracks 2–5 (`WISH-01..11`):**
+  - Graduated `PA-04` continuation boxes (`WISH-08`) after 2026-12-25 live *Princess Connect! Re:Dive* sign-off, with `Delete Inserted Box` (`Ctrl+Alt+Backspace`), fail-closed SHA-256 registry, empirical five-tier ruler (`core/ruler_tiers.py`, `WISH-01`, `DEC-08`), and Smart Auto Word Wrap (`WISH-07`).
+  - Safe Inject workflow (`core/inject_workflow.py`, `ui/dialogs/inject_dialog.py`, `WISH-02`/`WISH-03`, closing `T-06`, `T-20`, `T-21`) with validated `RedirectedResources` destination inject on `Ctrl+Shift+S`, destination backups, all-dirty review, and explicit in-place save on `Ctrl+Alt+S`.
+  - First-run Setup Wizard (`core/setup_wizard.py`, `ui/dialogs/setup_wizard.py`, `WISH-04`), `Paths & Folders` CDN unification, `Opened Files` keyboard navigation (`WISH-05`), and reviewed `.unity3d` cross-import (`core/bundle_import.py`, `WISH-06`).
+  - Excel-like All Script range selection (`Shift+Up/Down`, `Shift+Click`, `<Escape>`) with 4-state WCAG card palettes (`WISH-09` / `T-10`), Windows DWM dark title bars (`core/win_chrome.py`) and flat `clam` `ttk.Scrollbar` theming across UI modules (`WISH-10`), and right-aligned window title version (`WISH-11`).
+- **CI / Tooling (`TD-04`):**
+  - Cross-platform GitHub Actions headless CI (`.github/workflows/ci-headless.yml`, 43 suites, `ubuntu-latest` + `windows-latest`, Python 3.12) and deterministic N-4 AST symbol index (`tools/generate_symbol_index.py`).
+

@@ -1,0 +1,443 @@
+def validate_safe_regex_pattern(pattern: str, flags: int = 0) -> None:
+    """Validate a user-supplied regex against catastrophic backtracking (ReDoS).
+
+    Raises `re.error` on overly long, overly nested, or backtracking-prone patterns
+    while permitting normal translator regexes (character classes, NGUI tags,
+    disjoint alternations, fixed repeats).
+    """
+    if not isinstance(pattern, str):
+        raise re.error("Regex pattern must be a string.")
+    if len(pattern) > MAX_REGEX_PATTERN_LEN:
+        raise re.error(f"Regex pattern is too long (max {MAX_REGEX_PATTERN_LEN} characters).")
+    if not pattern:
+        return
+
+    if _re_parser is None:
+        # Minimal pure-stdlib fallback if re._parser/sre_parse is unavailable.
+        re.compile(pattern, flags)
+        return
+
+    parsed = _re_parser.parse(pattern, flags)
+    maxrepeat = getattr(_re_parser, "MAXREPEAT", 4294967295)
+    root_ic = bool((flags | getattr(parsed.state, "flags", 0)) & re.IGNORECASE)
+
+    def _check_seq(seq: Any, *, in_repeat: bool, depth: int, ignorecase: bool) -> None:
+        if depth > MAX_REGEX_GROUP_DEPTH:
+            raise re.error(
+                f"Unsafe regex pattern: nesting depth exceeds {MAX_REGEX_GROUP_DEPTH} levels."
+            )
+        unbounded_run: List[_CharSig] = []
+        for op, av in seq:
+            op_name = str(op).upper()
+            if op_name in ("MAX_REPEAT", "MIN_REPEAT"):
+                min_c, max_c, inner = av
+                if min_c > MAX_FINITE_REPEAT or (max_c != maxrepeat and max_c > MAX_FINITE_REPEAT):
+                    raise re.error(
+                        f"Unsafe regex pattern: repetition bound too large (max {MAX_FINITE_REPEAT})."
+                    )
+                is_variable = (max_c == maxrepeat) or (max_c > min_c)
+                if in_repeat and is_variable:
+                    raise re.error(
+                        "Unsafe regex pattern (potential catastrophic backtracking): "
+                        "nested variable quantifiers."
+                    )
+                if max_c == maxrepeat:
+                    cur_sig = _seq_first_sig(inner, ignorecase)
+                    if unbounded_run and all(_sig_overlaps(prev, cur_sig) for prev in unbounded_run):
+                        unbounded_run.append(cur_sig)
+                        if len(unbounded_run) >= 3:
+                            raise re.error(
+                                "Unsafe regex pattern (potential catastrophic backtracking): "
+                                "chained unbounded overlapping quantifiers."
+                            )
+                    else:
+                        unbounded_run = [cur_sig]
+                else:
+                    unbounded_run = []
+                child_in_repeat = in_repeat or (max_c == maxrepeat or max_c > 1)
+                _check_seq(inner, in_repeat=child_in_repeat, depth=depth + 1, ignorecase=ignorecase)
+            elif op_name == "POSSESSIVE_REPEAT":
+                min_c, max_c, inner = av
+                if min_c > MAX_FINITE_REPEAT or (max_c != maxrepeat and max_c > MAX_FINITE_REPEAT):
+                    raise re.error(
+                        f"Unsafe regex pattern: repetition bound too large (max {MAX_FINITE_REPEAT})."
+                    )
+                unbounded_run = []
+                _check_seq(inner, in_repeat=in_repeat, depth=depth + 1, ignorecase=ignorecase)
+            elif op_name == "ATOMIC_GROUP":
+                unbounded_run = []
+                _check_seq(av, in_repeat=False, depth=depth + 1, ignorecase=ignorecase)
+            elif op_name == "SUBPATTERN":
+                unbounded_run = []
+                _grp, add_f, del_f, inner = av
+                sub_ic = (ignorecase or bool(add_f & re.IGNORECASE)) and not bool(del_f & re.IGNORECASE)
+                _check_seq(inner, in_repeat=in_repeat, depth=depth + 1, ignorecase=sub_ic)
+            elif op_name == "BRANCH":
+                unbounded_run = []
+                branches = av[1]
+                if in_repeat and len(branches) >= 2:
+                    _check_branch_list_overlap(branches, ignorecase)
+                for b in branches:
+                    _check_seq(b, in_repeat=in_repeat, depth=depth + 1, ignorecase=ignorecase)
+            elif op_name == "GROUPREF":
+                unbounded_run = []
+                if in_repeat:
+                    raise re.error(
+                        "Unsafe regex pattern (potential catastrophic backtracking): "
+                        "quantified backreference."
+                    )
+            elif op_name in ("ASSERT", "ASSERT_NOT"):
+                _check_seq(av[1], in_repeat=False, depth=depth + 1, ignorecase=ignorecase)
+            else:
+                if not _is_zero_width_op(op_name):
+                    unbounded_run = []
+
+    _check_seq(parsed, in_repeat=False, depth=0, ignorecase=root_ic)
+    _check_raw_folded_alternations(pattern, flags, root_ic)
+
+
+@dataclass
+class SearchOptions:
+    query: str
+    match_case: bool = False
+    use_regex: bool = False
+    ignore_whitespace: bool = True
+    include_bundles: bool = True
+    include_text: bool = True
+
+
+@dataclass
+class SearchResult:
+    file_path: Path
+    file_type: str  # "bundle" (.unity3d) or "text" (.txt, .json)
+    line_number: int
+    box_index: Optional[int]
+    speaker: str
+    full_text: str
+    match_snippet: str
+    start_pos: int
+    end_pos: int
+    snippet_start: int = 0
+    snippet_end: int = 0
+    match_in_speaker: bool = False
+
+
+@dataclass(frozen=True)
+class _CachedSearchEntry:
+    """Immutable pure-Python parsed file snapshot for thread-safe LRU search caching."""
+    kind: str  # "story", "subtitle", "lipsync", "text", "skipped_lipsync", "ignored_bundle"
+    metadata: Tuple[Tuple[str, str], ...] = ()
+    story_boxes: Tuple[Tuple[str, str, str], ...] = ()
+    subtitle_rows: Tuple[Tuple[str, str], ...] = ()
+    lipsync_tag: str = ""
+    lipsync_boxes: Tuple[Tuple[str, str], ...] = ()
+    text_lines: Tuple[str, ...] = ()
+    skipped_reason: str = ""
+
+
+@dataclass(frozen=True)
+class _FileSearchOutcome:
+    """Immutable per-file worker outcome preserving deterministic merge order and thread-safe callbacks."""
+    order_idx: int
+    file_path: Path
+    results: List[SearchResult]
+    errors: List[Tuple[Path, str]]
+    skipped_lipsync: List[Tuple[Path, str]]
+
+
+def _search_worker_count(candidate_count: int) -> int:
+    """Return bounded worker count for parallel search scanning."""
+    return min(MAX_SEARCH_WORKERS, max(2, os.cpu_count() or 2), max(1, candidate_count))
+
+
+class ProjectSearchEngine:
+    """
+    Search engine supporting both binary Unity3D assets and standard text files.
+    """
+
+    def __init__(self, max_cache_entries: int = MAX_SEARCH_FILE_CACHE) -> None:
+        self._max_cache_entries = max(0, int(max_cache_entries))
+        self._cache_lock = threading.Lock()
+        self._file_cache: "OrderedDict[Tuple[str, int, int], _CachedSearchEntry]" = OrderedDict()
+        self._path_to_cache_key: Dict[str, Tuple[str, int, int]] = {}
+
+    def _ensure_cache_state(
+        self,
+    ) -> Tuple[
+        threading.Lock,
+        "OrderedDict[Tuple[str, int, int], _CachedSearchEntry]",
+        Dict[str, Tuple[str, int, int]],
+        int,
+    ]:
+        lock = getattr(self, "_cache_lock", None)
+        if lock is None:
+            lock = threading.Lock()
+            self._cache_lock = lock
+            self._file_cache = OrderedDict()
+            self._path_to_cache_key = {}
+            self._max_cache_entries = MAX_SEARCH_FILE_CACHE
+        return lock, self._file_cache, self._path_to_cache_key, self._max_cache_entries
+
+    @staticmethod
+    def _norm_cache_path(path: Union[str, Path]) -> str:
+        try:
+            resolved = Path(path).resolve()
+        except (OSError, RuntimeError, ValueError):
+            resolved = Path(os.path.abspath(os.fspath(path)))
+        return os.path.normcase(os.path.normpath(str(resolved)))
+
+    def _cache_get(
+        self, norm_path: str, mtime_ns: int, size: int
+    ) -> Optional[_CachedSearchEntry]:
+        lock, cache, path_index, _max_entries = self._ensure_cache_state()
+        key = (norm_path, mtime_ns, size)
+        with lock:
+            hit = cache.get(key)
+            if hit is not None:
+                cache.move_to_end(key)
+                return hit
+            old_key = path_index.get(norm_path)
+            if old_key is not None and old_key != key:
+                cache.pop(old_key, None)
+                path_index.pop(norm_path, None)
+            return None
+
+    def _cache_put(
+        self, norm_path: str, mtime_ns: int, size: int, entry: _CachedSearchEntry
+    ) -> None:
+        lock, cache, path_index, max_entries = self._ensure_cache_state()
+        if max_entries <= 0:
+            return
+        key = (norm_path, mtime_ns, size)
+        with lock:
+            old_key = path_index.get(norm_path)
+            if old_key is not None and old_key != key:
+                cache.pop(old_key, None)
+            cache[key] = entry
+            cache.move_to_end(key)
+            path_index[norm_path] = key
+            while len(cache) > max_entries:
+                evicted_key, _ = cache.popitem(last=False)
+                if path_index.get(evicted_key[0]) == evicted_key:
+                    path_index.pop(evicted_key[0], None)
+
+    def invalidate_path(self, path: Union[str, Path]) -> bool:
+        """Evict any cached parsed entry for `path` from the session LRU cache."""
+        lock, cache, path_index, _max_entries = self._ensure_cache_state()
+        norm_path = self._norm_cache_path(path)
+        with lock:
+            removed = False
+            old_key = path_index.pop(norm_path, None)
+            if old_key is not None and cache.pop(old_key, None) is not None:
+                removed = True
+            stale = [k for k in cache if k[0] == norm_path]
+            for k in stale:
+                cache.pop(k, None)
+                removed = True
+            return removed
+
+    def clear_cache(self) -> None:
+        """Clear all entries from the session parsed-file LRU cache."""
+        lock, cache, path_index, _max_entries = self._ensure_cache_state()
+        with lock:
+            cache.clear()
+            path_index.clear()
+
+    def cache_size(self) -> int:
+        """Return the current number of cached parsed-file entries."""
+        lock, cache, _path_index, _max_entries = self._ensure_cache_state()
+        with lock:
+            return len(cache)
+
+    @staticmethod
+    def _norm_search_with_spans(text: str, match_case: bool = False) -> Tuple[str, List[Tuple[int, int]]]:
+        """
+        Normalize text identically to story_ast.norm_search() while preserving
+        a 1-to-1 mapping from each normalized character back to its (start, end)
+        character span in the original `text`.
+        """
+        if not text:
+            return "", []
+
+        raw_chars: List[str] = []
+        raw_spans: List[Tuple[int, int]] = []
+
+        e_idx = 0
+        while e_idx < len(text):
+            m = _TOKEN_RE.match(text, e_idx)
+            tok = m.group(0)
+            s_idx, e_idx = m.span()
+
+            if PLAYER_PLACEHOLDER_RE.fullmatch(tok):
+                expanded = "{playername}"
+            elif tok == "\\n" or BREAK_RE.fullmatch(tok):
+                continue
+            else:
+                while e_idx < len(text):
+                    ch = text[e_idx]
+                    if ch not in "\uff9e\uff9f" and not unicodedata.category(ch).startswith("M"):
+                        break
+                    e_idx += 1
+                expanded = text[s_idx:e_idx]
+
+            norm_tok = unicodedata.normalize("NFKC", expanded).translate(DASH_MAP)
+            if not match_case:
+                norm_tok = norm_tok.casefold()
+            norm_tok = ALL_WS_RE.sub("", norm_tok)
+            for ch in norm_tok:
+                raw_chars.append(ch)
+                raw_spans.append((s_idx, e_idx))
+
+        # Collapse consecutive dashes ('--' -> '-') while merging their source spans
+        collapsed_chars: List[str] = []
+        collapsed_spans: List[Tuple[int, int]] = []
+        i = 0
+        n = len(raw_chars)
+        while i < n:
+            if raw_chars[i] == "-":
+                j = i + 1
+                while j < n and raw_chars[j] == "-":
+                    j += 1
+                collapsed_chars.append("-")
+                collapsed_spans.append((raw_spans[i][0], raw_spans[j - 1][1]))
+                i = j
+            else:
+                collapsed_chars.append(raw_chars[i])
+                collapsed_spans.append(raw_spans[i])
+                i += 1
+
+        return "".join(collapsed_chars), collapsed_spans
+
+    # Public aliases
+    norm_search_with_spans = _norm_search_with_spans
+    normalize_with_spans = _norm_search_with_spans
+
+    @staticmethod
+    def _build_highlighted_snippet(
+        source_text: str,
+        start: int,
+        end: int,
+        max_len: int = 84
+    ) -> Tuple[str, int, int]:
+        """
+        Flatten newlines into spaces and produce a preview snippet centered around
+        [start, end), returning (snippet, snippet_start, snippet_end).
+        """
+        flat_chars: List[str] = []
+        orig_to_flat: List[int] = [0] * (len(source_text) + 1)
+        idx = 0
+        src_len = len(source_text)
+
+        while idx < src_len:
+            orig_to_flat[idx] = len(flat_chars)
+            if source_text[idx] == "\r" and idx + 1 < src_len and source_text[idx + 1] == "\n":
+                orig_to_flat[idx + 1] = len(flat_chars)
+                flat_chars.append(" ")
+                idx += 2
+            elif source_text[idx] in ("\n", "\r"):
+                flat_chars.append(" ")
+                idx += 1
+            else:
+                flat_chars.append(source_text[idx])
+                idx += 1
+        orig_to_flat[src_len] = len(flat_chars)
+
+        flat_text = "".join(flat_chars)
+        s_clamped = max(0, min(src_len, start))
+        e_clamped = max(s_clamped, min(src_len, end))
+        flat_s = orig_to_flat[s_clamped]
+        flat_e = orig_to_flat[e_clamped]
+
+        if len(flat_text) <= max_len:
+            return flat_text, flat_s, flat_e
+
+        win_body = max_len - 6  # Reserve room for "..." on both sides
+        win_start = max(0, flat_s - 24)
+        win_end = min(len(flat_text), max(win_start + win_body, flat_e + 16))
+        if win_end - win_start > win_body:
+            win_end = win_start + win_body
+        if win_end == len(flat_text):
+            win_start = max(0, win_end - win_body)
+
+        prefix = "..." if win_start > 0 else ""
+        suffix = "..." if win_end < len(flat_text) else ""
+        snippet = prefix + flat_text[win_start:win_end] + suffix
+
+        hs = len(prefix) + max(0, min(win_end - win_start, flat_s - win_start))
+        he = len(prefix) + max(hs - len(prefix), min(win_end - win_start, flat_e - win_start))
+        return snippet, hs, he
+
+    @classmethod
+    def _compile_matcher(cls, options: SearchOptions) -> Callable[[str], List[Tuple[int, int, str]]]:
+        """Compile a matching function returning exact (start, end, matched_text) tuples."""
+        q = options.query
+        flags = 0 if options.match_case else re.IGNORECASE
+
+        if options.use_regex:
+            try:
+                validate_safe_regex_pattern(q, flags)
+                rx = re.compile(q, flags)
+            except re.error as e:
+                raise ValueError(f"Invalid regex '{q}': {e}")
+
+            def regex_matcher(text: str):
+                if len(text) > MAX_REGEX_LINE_LEN:
+                    return []
+                matches = []
+                for m in rx.finditer(text):
+                    if m.end() > m.start():
+                        matches.append((m.start(), m.end(), m.group()))
+                return matches
+
+            return regex_matcher
+
+        if options.ignore_whitespace:
+            norm_q = norm_search(q, match_case=options.match_case)
+            if not norm_q:
+                return lambda _text: []
+
+            def whitespace_matcher(text: str):
+                norm_t, spans = cls._norm_search_with_spans(text, match_case=options.match_case)
+                if not norm_t or norm_q not in norm_t:
+                    return []
+                matches: List[Tuple[int, int, str]] = []
+                pos = 0
+                q_len = len(norm_q)
+                while True:
+                    hit = norm_t.find(norm_q, pos)
+                    if hit == -1:
+                        break
+                    orig_start = spans[hit][0]
+                    orig_end = spans[hit + q_len - 1][1]
+                    matches.append((orig_start, orig_end, text[orig_start:orig_end]))
+                    pos = hit + max(1, q_len)
+                return matches
+
+            return whitespace_matcher
+
+        # Standard substring matching. Regex IGNORECASE keeps offsets in the original
+        # string even when lower() would expand a Unicode character (for example U+0130).
+        if not options.match_case:
+            case_insensitive_rx = re.compile(re.escape(q), re.IGNORECASE)
+
+            def case_insensitive_matcher(text: str):
+                return [
+                    (m.start(), m.end(), m.group())
+                    for m in case_insensitive_rx.finditer(text)
+                ]
+
+            return case_insensitive_matcher
+
+        def exact_matcher(text: str):
+            matches = []
+            start = 0
+            while True:
+                pos = text.find(q, start)
+                if pos == -1:
+                    break
+                matches.append((pos, pos + len(q), text[pos:pos + len(q)]))
+                start = pos + max(1, len(q))
+            return matches
+
+        return exact_matcher
+

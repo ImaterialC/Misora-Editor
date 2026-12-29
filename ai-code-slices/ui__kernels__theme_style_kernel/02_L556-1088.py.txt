@@ -1,0 +1,533 @@
+def _apply_theme_preset(self, preset_name: str) -> None:
+    """Apply a named theme preset (or current custom colors) live across the app."""
+    if preset_name == "Custom":
+        self._apply_theme_and_fonts_live(save=True)
+        self.lbl_status.config(text="Applied custom theme colors.")
+        self.logger.info("UI / Theme / Config", "Applied custom theme colors.")
+        return
+    preset = legacy.THEME_PRESETS.get(preset_name)
+    if not preset:
+        return
+    self.theme.update(preset)
+    self._apply_theme_and_fonts_live(save=True)
+    self.lbl_status.config(text=f"Applied theme preset: {preset_name}")
+    self.logger.info("UI / Theme / Config", f"Applied theme preset '{preset_name}'")
+
+
+def _sweep_cstyle_tags(self, widget: Optional[legacy.tk.Text]) -> None:
+    """Delete all cached compiled NGUI style tags (`cstyle_*`) from `widget` (GEM-E03)."""
+    if not widget or not widget.winfo_exists():
+        return
+    for tag_name in list(widget.tag_names()):
+        if tag_name.startswith("cstyle_"):
+            widget.tag_delete(tag_name)
+
+
+def _configure_editor_rich_tags(self, widget: legacy.tk.Text, d_fam: str, d_sz: int) -> None:
+    """Configure syntax highlight & compiled NGUI preview tags on a dialogue text widget."""
+    t = self.theme
+    hl_fg = legacy.best_contrast_fg(t["highlight_bg"], t["misora_pink"], "#ffffff")
+    widget.tag_configure(
+        "secret_whitespace",
+        background="",
+    )
+    widget.tag_configure(
+        "ngui_tag",
+        foreground=t["accent_yellow"],
+        font=("Consolas", max(8, d_sz - 1)),
+    )
+    widget.tag_configure(
+        "compiled_ruby",
+        foreground=hl_fg,
+        background=t["highlight_bg"],
+        font=(d_fam, max(7, d_sz - 3), "bold"),
+        offset=5,
+    )
+    widget.tag_configure(
+        "compiled_player",
+        foreground=legacy.best_contrast_fg(t["highlight_bg"], t["accent_blue"], "#ffffff"),
+        background=t["highlight_bg"],
+        font=(d_fam, d_sz, "bold"),
+    )
+    tier_pal = legacy.get_tier_palette(self._is_light_theme())
+    t2_pal = tier_pal[2]
+    t5_pal = tier_pal[5]
+    widget.tag_configure(
+        "line_overflow",
+        background=t5_pal["hl_bg"],
+        foreground=t5_pal["hl_fg"],
+        underline=True,
+    )
+    widget.tag_configure(
+        "line_overflow_tier2",
+        background=t2_pal["hl_bg"],
+        foreground=t2_pal["hl_fg"],
+        underline=True,
+    )
+    sh = legacy.get_search_hit_palette(t)
+    widget.tag_configure(
+        "search_hit",
+        background=sh["bg"],
+        foreground=sh["fg"],
+        underline=True,
+    )
+    self._sweep_cstyle_tags(widget)
+    if widget is getattr(self, "txt_dialogue", None):
+        widget.tag_configure("line_overflow", underline="")
+        widget.tag_configure("line_overflow_tier2", underline="")
+        widget.tag_configure("line_overflow_vertical", underline=True)
+        backgrounds = (t["bg_editor"], t2_pal["hl_bg"], t5_pal["hl_bg"])
+        candidates = (t["accent_yellow"], t2_pal["hl_fg"], "#000000", "#ffffff")
+        for color in candidates:
+            if all(legacy.wcag_contrast_ratio(bg, color) >= 4.5 for bg in backgrounds):
+                widget.tag_configure("ngui_tag", foreground=color)
+                break
+        self._raise_dialogue_tags(widget)
+        return
+    widget.tag_raise("line_overflow")
+    widget.tag_raise("line_overflow_tier2")
+    widget.tag_raise("ngui_tag")
+    widget.tag_raise("search_hit")
+    try:
+        widget.tag_raise("sel")
+    except legacy.tk.TclError:
+        pass
+
+
+def _apply_styles(self) -> None:
+    """Apply WCAG contrast-safe theme colors & UI font sizing to all ttk widgets."""
+    t = self.theme
+    u_sz = int(self.prefs["ui_font_size"])
+    dark_panel = self._is_dark_color(t["bg_panel"])
+
+    # Compute WCAG optimal foregrounds for every surface & interactive state
+    fg_on_dark = legacy.best_contrast_fg(t["bg_dark"], t["fg_text"], "#ffffff")
+    fg_on_panel = legacy.best_contrast_fg(t["bg_panel"], t["fg_text"], "#ffffff")
+    fg_on_editor = legacy.best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
+
+    from ui.theme_utils import action_colors
+    accent_bg, accent_hover, accent_press = action_colors(t)
+    fg_accent = legacy.best_contrast_fg(accent_bg)
+    fg_accent_hover = legacy.best_contrast_fg(accent_hover)
+    fg_accent_press = legacy.best_contrast_fg(accent_press)
+    if dark_panel:
+        fg_accent = fg_accent_hover = fg_accent_press = "#f3eef9"
+
+    btn_bg = self._shift_hex(t["bg_panel"], 10 if dark_panel else -8)
+    btn_hover = self._shift_hex(t["bg_panel"], 22 if dark_panel else -16)
+    btn_press = self._shift_hex(t["bg_panel"], -6 if dark_panel else -24)
+    fg_btn = legacy.best_contrast_fg(btn_bg, t["fg_text"], "#ffffff")
+    fg_btn_hover = legacy.best_contrast_fg(btn_hover, t["fg_text"], "#ffffff")
+    fg_btn_press = legacy.best_contrast_fg(btn_press, t["fg_text"], "#ffffff")
+
+    small_bg = t["bg_editor"]
+    fg_small = legacy.best_contrast_fg(small_bg, t["fg_text"], "#ffffff")
+
+    hl_bg = t["highlight_bg"]
+    fg_hl = legacy.best_contrast_fg(hl_bg, t["misora_pink"], "#ffffff")
+
+    style = legacy.ttk.Style(self)
+    try:
+        style.theme_use("clam")
+    except Exception:
+        pass
+
+    style.configure(".", background=t["bg_dark"], foreground=fg_on_dark, borderwidth=0)
+    style.configure("TFrame", background=t["bg_dark"])
+    style.configure("Panel.TFrame", background=t["bg_panel"])
+
+    style.configure("TLabel", background=t["bg_dark"], foreground=fg_on_dark, font=("Segoe UI", u_sz))
+    style.configure("Panel.TLabel", background=t["bg_panel"], foreground=fg_on_panel, font=("Segoe UI", u_sz))
+    style.configure("Header.TLabel", font=("Segoe UI", u_sz + 1, "bold"), foreground=t["misora_pink"])
+    style.configure("Muted.TLabel", foreground=t["fg_muted"], font=("Segoe UI", max(8, u_sz - 1)))
+
+    # WCAG-safe Checkbox & Radiobutton clarity across Light & Dark themes (U21)
+    ind_bg_unsel = t["bg_editor"]
+    ind_fg_unsel = legacy.best_contrast_fg(ind_bg_unsel, t["fg_text"], "#ffffff")
+    ind_bg_sel = accent_bg
+    ind_fg_sel = legacy.best_contrast_fg(ind_bg_sel)
+    ind_bg_dis = self._shift_hex(t["bg_panel"], 18 if dark_panel else -18)
+    ind_fg_dis = legacy._wcag_muted_fg(t["fg_muted"], ind_bg_dis, legacy.best_contrast_fg(ind_bg_dis, t["fg_text"], "#ffffff"))
+
+    def _configure_toggle_style(
+        style_name: str,
+        surface_bg: str,
+        fg_norm: str,
+        fg_act: str,
+        font_spec: Tuple[Any, ...],
+    ) -> None:
+        fg_dis = legacy._wcag_muted_fg(t["fg_muted"], surface_bg, fg_norm)
+        style.configure(
+            style_name,
+            background=surface_bg,
+            foreground=fg_norm,
+            font=font_spec,
+            focuscolor=t["misora_pink"],
+            indicatorsize=14,
+            indicatormargin=(2, 2, 6, 2),
+            indicatorrelief="flat",
+            indicatorbackground=ind_bg_unsel,
+            indicatorforeground=ind_fg_unsel,
+            upperbordercolor=t["border"],
+            lowerbordercolor=t["border"],
+        )
+        style.map(
+            style_name,
+            background=[("disabled", surface_bg), ("active", surface_bg), ("!active", surface_bg)],
+            foreground=[("disabled", fg_dis), ("active", fg_act), ("focus", fg_act), ("!active", fg_norm)],
+            indicatorbackground=[
+                ("disabled", ind_bg_dis),
+                ("selected", ind_bg_sel),
+                ("!selected", ind_bg_unsel),
+            ],
+            indicatorforeground=[
+                ("disabled", ind_fg_dis),
+                ("selected", ind_fg_sel),
+                ("!selected", ind_fg_unsel),
+            ],
+            upperbordercolor=[
+                ("selected", accent_press),
+                ("active", t["misora_pink"]),
+                ("!selected", t["border"]),
+            ],
+            lowerbordercolor=[
+                ("selected", accent_press),
+                ("active", t["misora_pink"]),
+                ("!selected", t["border"]),
+            ],
+        )
+
+    accent_panel_fg = _ensure_contrast_fg = legacy._ensure_wcag_fg(t["misora_pink"], t["bg_panel"], t["fg_text"], "#ffffff")
+    accent_panel_hover = legacy._ensure_wcag_fg(t["misora_pink_hover"], t["bg_panel"], t["fg_text"], "#ffffff")
+    panel_hover_fg = legacy._ensure_wcag_fg(t["misora_pink"], t["bg_panel"], t["fg_text"], "#ffffff")
+    dark_hover_fg = legacy._ensure_wcag_fg(t["misora_pink"], t["bg_dark"], t["fg_text"], "#ffffff")
+
+    _configure_toggle_style("TCheckbutton", t["bg_dark"], fg_on_dark, dark_hover_fg, ("Segoe UI", u_sz))
+    _configure_toggle_style("Panel.TCheckbutton", t["bg_panel"], fg_on_panel, panel_hover_fg, ("Segoe UI", u_sz))
+    _configure_toggle_style("Accent.TCheckbutton", t["bg_panel"], accent_panel_fg, accent_panel_hover, ("Segoe UI", max(8, u_sz - 1), "bold"))
+    _configure_toggle_style("TRadiobutton", t["bg_dark"], fg_on_dark, dark_hover_fg, ("Segoe UI", u_sz))
+    _configure_toggle_style("Panel.TRadiobutton", t["bg_panel"], fg_on_panel, panel_hover_fg, ("Segoe UI", u_sz))
+
+    # Primary Accent Action Button
+    style.configure(
+        "Pink.TButton",
+        background=accent_bg,
+        foreground=fg_accent,
+        bordercolor=accent_press,
+        darkcolor=accent_press,
+        lightcolor=accent_hover,
+        borderwidth=1,
+        relief="raised",
+        font=("Segoe UI", u_sz, "bold"),
+        padding=(10, 4),
+    )
+    style.map(
+        "Pink.TButton",
+        background=[
+            ("disabled", btn_bg),
+            ("pressed", accent_press),
+            ("active", accent_hover),
+        ],
+        foreground=[
+            ("disabled", t["fg_muted"]),
+            ("pressed", fg_accent_press),
+            ("active", fg_accent_hover),
+        ],
+    )
+
+    # Distinct Box Navigation Buttons (< Prev / Next >) (#4 / U13 compact)
+    style.configure(
+        "Nav.TButton",
+        background=btn_bg,
+        foreground=fg_btn,
+        bordercolor=t["border"],
+        darkcolor=t["border"],
+        lightcolor=t["border"],
+        borderwidth=1,
+        relief="raised",
+        font=("Segoe UI", max(8, u_sz - 1), "bold"),
+        padding=(5, 2),
+    )
+    style.map(
+        "Nav.TButton",
+        background=[
+            ("disabled", t["bg_editor"]),
+            ("pressed", accent_press),
+            ("active", accent_bg),
+        ],
+        foreground=[
+            ("disabled", t["fg_muted"]),
+            ("pressed", fg_accent_press),
+            ("active", fg_accent),
+        ],
+    )
+
+    # Standard Button
+    style.configure(
+        "TButton",
+        background=btn_bg,
+        foreground=fg_btn,
+        bordercolor=t["border"],
+        darkcolor=t["border"],
+        lightcolor=btn_hover,
+        borderwidth=1,
+        relief="raised",
+        font=("Segoe UI", u_sz),
+        padding=(7, 3),
+    )
+    style.map(
+        "TButton",
+        background=[
+            ("disabled", t["bg_editor"]),
+            ("pressed", btn_press),
+            ("active", btn_hover),
+        ],
+        foreground=[
+            ("disabled", t["fg_muted"]),
+            ("pressed", fg_btn_press),
+            ("active", fg_btn_hover),
+        ],
+    )
+
+    # Search Panel Action Buttons (BUG-38 parity: identical font & padding)
+    style.configure(
+        "Search.TButton",
+        background=btn_bg,
+        foreground=fg_btn,
+        bordercolor=t["border"],
+        darkcolor=t["border"],
+        lightcolor=btn_hover,
+        borderwidth=1,
+        relief="raised",
+        font=("Segoe UI", u_sz),
+        padding=(6, 2),
+    )
+    style.map(
+        "Search.TButton",
+        background=[
+            ("disabled", t["bg_editor"]),
+            ("pressed", btn_press),
+            ("active", btn_hover),
+        ],
+        foreground=[
+            ("disabled", t["fg_muted"]),
+            ("active", fg_btn),
+        ],
+    )
+    style.configure(
+        "SearchPink.TButton",
+        background=accent_bg,
+        foreground=fg_accent,
+        bordercolor=accent_press,
+        darkcolor=accent_press,
+        lightcolor=accent_hover,
+        borderwidth=1,
+        relief="raised",
+        font=("Segoe UI", u_sz),
+        padding=(6, 2),
+    )
+    style.map(
+        "SearchPink.TButton",
+        background=[
+            ("disabled", btn_bg),
+            ("pressed", accent_press),
+            ("active", accent_hover),
+        ],
+        foreground=[
+            ("disabled", t["fg_muted"]),
+            ("pressed", fg_accent_press),
+            ("active", fg_accent_hover),
+        ],
+    )
+
+    # Compact Utility Button
+    style.configure(
+        "Small.TButton",
+        background=small_bg,
+        foreground=fg_small,
+        bordercolor=t["border"],
+        borderwidth=1,
+        relief="raised",
+        font=("Segoe UI", max(8, u_sz - 1)),
+        padding=(6, 1),
+    )
+    style.map(
+        "Small.TButton",
+        background=[("active", btn_hover), ("pressed", btn_press)],
+        foreground=[("active", fg_btn_hover), ("pressed", fg_btn_press)],
+    )
+
+    # Compact drawer actions inherit the live Small / Pink palettes, including state maps.
+    for action in ("Card.Small.TButton", "Card.Pink.TButton"):
+        style.configure(action, padding=(2, 2), font=("Segoe UI", max(8, u_sz - 1)))
+
+    # NGUI Ribbon — Prominent Action Buttons (Color, Grad, Ruby) (#7)
+    style.configure(
+        "RibbonPrimary.TButton",
+        background=accent_bg,
+        foreground=fg_accent,
+        bordercolor=accent_press,
+        borderwidth=1,
+        relief="raised",
+        font=("Segoe UI", max(8, u_sz - 1), "bold"),
+        padding=(3, 1),
+    )
+    style.map(
+        "RibbonPrimary.TButton",
+        background=[("active", accent_hover), ("pressed", accent_press)],
+        foreground=[("active", fg_accent_hover), ("pressed", fg_accent_press)],
+    )
+
+    # NGUI Ribbon — Standard Secondary Button ([-], {player}) (#7)
+    style.configure(
+        "Ribbon.TButton",
+        background=btn_bg,
+        foreground=fg_btn,
+        bordercolor=t["border"],
+        borderwidth=1,
+        relief="raised",
+        font=("Segoe UI", max(8, u_sz - 1), "bold"),
+        padding=(2, 1),
+    )
+    style.map(
+        "Ribbon.TButton",
+        background=[("active", hl_bg), ("pressed", btn_press)],
+        foreground=[("active", fg_hl), ("pressed", fg_btn_press)],
+    )
+
+    # NGUI Ribbon — Tiny Mini-Buttons (B, I, U, S, Sub, Sup, Undo, Redo) (#7)
+    style.configure(
+        "RibbonMini.TButton",
+        background=btn_bg,
+        foreground=fg_btn,
+        bordercolor=t["border"],
+        borderwidth=1,
+        relief="raised",
+        font=("Segoe UI", max(7, u_sz - 2), "bold"),
+        padding=(1, 0),
+    )
+    style.map(
+        "RibbonMini.TButton",
+        background=[("active", hl_bg), ("pressed", btn_press)],
+        foreground=[("active", fg_hl), ("pressed", fg_btn_press)],
+    )
+
+    for field in ("TEntry", "TSpinbox", "TCombobox"):
+        style.configure(field, fieldbackground=t["bg_editor"], background=btn_bg,
+                        foreground=fg_on_editor, arrowcolor=fg_btn, insertcolor=t["misora_pink"],
+                        bordercolor=t["border"], lightcolor=t["border"], darkcolor=t["border"],
+                        selectbackground=accent_bg, selectforeground=fg_accent)
+        # Override clam's state maps as well as its defaults.
+        edge = [("focus", t["misora_pink"]), ("", t["border"])]
+        style.map(field, bordercolor=edge, lightcolor=edge, darkcolor=edge,
+                  background=[("disabled", t["bg_panel"]), ("active", btn_hover), ("", btn_bg)],
+                  arrowcolor=[("disabled", t["fg_muted"]), ("", fg_btn)],
+                  fieldbackground=[("disabled", t["bg_panel"]), ("", t["bg_editor"])],
+                  foreground=[("disabled", t["fg_muted"]), ("", fg_on_editor)],
+                  selectbackground=[("readonly", t["bg_editor"]), ("", accent_bg)],
+                  selectforeground=[("readonly", fg_on_editor), ("", fg_accent)])
+    for pattern, options in (
+        ("*TCombobox*Listbox.", dict(background=t["bg_editor"], foreground=fg_on_editor,
+                                   highlightBackground=t["border"], selectBackground=accent_bg,
+                                   selectForeground=fg_accent)),
+        ("*Spinbox.", dict(background=t["bg_editor"], foreground=fg_on_editor,
+                          buttonBackground=btn_bg, readonlyBackground=t["bg_editor"],
+                          disabledBackground=t["bg_panel"], disabledForeground=t["fg_muted"],
+                          insertBackground=fg_on_editor, highlightBackground=t["border"],
+                          selectBackground=accent_bg, selectForeground=fg_accent)),
+    ):
+        for name, color in options.items():
+            self.option_add(pattern + name, color)
+    for name in ("TNotebook", "TNotebook.Tab"):
+        style.configure(name, background=t["bg_panel"], foreground=fg_on_panel,
+                        bordercolor=t["border"], lightcolor=t["border"], darkcolor=t["border"])
+    style.configure("TNotebook.Tab", padding=(9, 4))
+    style.map("TNotebook.Tab",
+              background=[("selected", accent_bg), ("active", btn_hover), ("", btn_bg)],
+              foreground=[("selected", fg_accent), ("active", fg_btn_hover),
+                          ("", t["fg_muted"] if dark_panel else fg_btn)],
+              lightcolor=[("", t["border"])], darkcolor=[("", t["border"])],
+              bordercolor=[("", t["border"])])
+
+    # Treeview & Treeview.Heading Styling (BUG-31 / DEP-1 FIRST)
+    tree_bg = t["bg_editor"]
+    tree_fg = legacy.best_contrast_fg(tree_bg, t["fg_text"], "#ffffff")
+    sel_bg = accent_bg
+    sel_fg = legacy.best_contrast_fg(sel_bg)
+    heading_bg = btn_bg
+    heading_fg = legacy.best_contrast_fg(heading_bg, t["fg_text"], "#ffffff")
+    heading_hover = btn_hover
+    heading_fg_hover = legacy.best_contrast_fg(heading_hover, t["fg_text"], "#ffffff")
+
+    style.configure(
+        "Treeview",
+        background=tree_bg,
+        fieldbackground=tree_bg,
+        foreground=tree_fg,
+        font=("Segoe UI", u_sz),
+        rowheight=max(20, u_sz * 2),
+    )
+    style.map(
+        "Treeview",
+        background=[("selected", sel_bg)],
+        foreground=[("selected", sel_fg)],
+    )
+
+    style.configure(
+        "Treeview.Heading",
+        background=heading_bg,
+        foreground=heading_fg,
+        font=("Segoe UI", u_sz, "bold"),
+        relief="raised",
+        borderwidth=1,
+    )
+    style.map(
+        "Treeview.Heading",
+        background=[("active", heading_hover)],
+        foreground=[("active", heading_fg_hover)],
+    )
+
+    # Dark/Light Flat Scrollbar Styling for clam ttk.Scrollbar (WISH-10)
+    if dark_panel:
+        sb_trough = self._shift_hex(t["bg_editor"], -4)
+        sb_thumb = self._shift_hex(t["bg_panel"], 26)
+        sb_thumb_hover = self._shift_hex(t["bg_panel"], 44)
+        sb_dark = self._shift_hex(t["bg_panel"], 22)
+        sb_light = self._shift_hex(t["bg_panel"], 32)
+    else:
+        sb_trough = self._shift_hex(t["bg_dark"], 4)
+        sb_thumb = self._shift_hex(t["border"], -10)
+        sb_thumb_hover = self._shift_hex(t["border"], -32)
+        sb_dark = sb_thumb
+        sb_light = sb_thumb
+    sb_press = accent_press
+    sb_arrow_press = legacy.best_contrast_fg(sb_press)
+
+    for sb_style in ("TScrollbar", "Vertical.TScrollbar", "Horizontal.TScrollbar"):
+        style.configure(
+            sb_style,
+            troughcolor=sb_trough,
+            background=sb_thumb,
+            bordercolor=t["border"],
+            darkcolor=sb_dark,
+            lightcolor=sb_light,
+            arrowcolor=t["fg_muted"],
+            gripcount=0,
+            relief="flat",
+            borderwidth=1,
+        )
+        style.map(
+            sb_style,
+            background=[
+                ("disabled", sb_trough),
+                ("pressed", sb_press),
+                ("active", sb_thumb_hover),
+            ],
+            arrowcolor=[
+                ("disabled", t["border"]),
+                ("pressed", sb_arrow_press),
+                ("active", t["fg_text"]),
+            ],
+        )
+
+

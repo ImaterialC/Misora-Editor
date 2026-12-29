@@ -1,0 +1,342 @@
+def _archive_return(inbox, run, path):
+    folder = ensure_safe_directory(checked(inbox / "archive"))
+    archived = checked(folder / f"{run}-{secrets.token_hex(6)}.zip")
+    checked(path).rename(archived)
+    print("Archived", archived)
+
+
+def retry_isolated(lib, ids=None, *, via="agent", no_db=False, batch_size=None, batch_tokens=None,
+                   web_publish=False, no_web_publish=False):
+    """Reserve a fresh run under the same lock as scan and dispatch."""
+    _dispatch_options(via, batch_size, batch_tokens, web_publish, no_web_publish)
+    cases = lib.isolations
+    selected = select_targets(ids, cases, lib.family) if ids is not None else sorted(cases)
+    chosen = {}
+    with _progress.ProgressBar(len(selected), f"Checking {lib.family.name} isolations") as bar:
+        for sid in selected:
+            bar.advance(1, detail=sid)
+            case = cases.get(sid)
+            if not case:
+                print(sid, "no open isolation")
+                continue
+            original = lib.runs.get(case["run"], {}).get("manifest", {})
+            if lib.busy.get(sid) in _RECEIPT_ALERTS or sid in lib.empty:
+                print(sid, lib.status(sid))
+            elif sid in lib.installed:
+                if not lib.installed[sid].duplicates:
+                    lib._resolve_case(sid, case["run"])
+                print(sid, lib.status(sid))
+            elif sid in lib.busy:
+                print(sid, "busy/" + lib.busy[sid])
+            elif sid not in lib.available:
+                print(sid, "source unavailable")
+            elif ((sid in original and original[sid] != lib.manifest[sid])
+                  or worker.digest(lib.source(sid).read_bytes()) != case["source_sha"]):
+                lib._resolve_case(sid, case["run"], stale=True)
+                print(sid, "stale isolation, CDN source changed. Use new --ids.")
+            else:
+                chosen[sid] = case["run"]
+    if not chosen:
+        print("No eligible isolated episodes.")
+        return 0
+    if via == "web" and any(cases[sid].get("preserved_lines") for sid in chosen):
+        print("Warning: Web retry does not pre-seed preserved partial lines; "
+              "the Web worker will translate these episodes from scratch.")
+    lib.inspect(chosen)
+    run = lib.create(chosen, no_db=no_db, retry_of=chosen)
+    if not run:
+        return 0
+    return lib.send(run, via, no_db=no_db, batch_size=batch_size, batch_tokens=batch_tokens,
+                     web_publish=web_publish, no_web_publish=no_web_publish)
+
+
+def _retry_seed(lib, run, sid, glossary):
+    record = lib.current(run)
+    case = lib.isolations.get(sid)
+    if (not case or case["run"] not in (record["retry_of"][sid], run)
+            or case["source_sha"] != record["bindings"][sid]["sha"]):
+        raise ValueError(f"{sid}: isolation or source changed before retry")
+    fields, packet, assignment = lib.replay(run, sid, glossary)
+    saved, defects = worker.audit_partial(
+        packet, {"version": 4, "lines": case["preserved_lines"]}, assignment, sources(fields))
+    hints = {key: case["isolated_slots"].get(key, reason) for key, reason in defects.items()}
+    for key, value in list(saved.items()):
+        try:
+            saved[key] = worker._preview(packet, packet["lines"][key], value)
+        except ValueError as exc:
+            del saved[key]
+            hints[key] = str(exc)
+    for key in worker._collapse(packet["lines"], saved):
+        del saved[key]
+        hints[key] = worker.COLLAPSE_REASON
+    return saved, {key: reason[:240] for key, reason in hints.items()}
+
+
+def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
+         web_publish=False, no_web_publish=False):
+    _dispatch_options(via, batch_size, batch_tokens, web_publish, no_web_publish)
+    glossary = lib.prepare(run, dispatch=True, no_db=no_db)
+    if not lib.current(run)["bindings"]:
+        print("No remaining episodes to send.")
+        return 0
+    record = lib.current(run)
+    packets, seeds, ready, token_map = {}, {}, {}, {}
+    with _progress.ProgressBar(len(record["bindings"]), f"Preparing {lib.family.name} packets") as bar:
+        for sid, binding in record["bindings"].items():
+            bar.advance(1, detail=sid)
+            if "hold" in binding or sid in lib.installed:
+                continue
+            if record.get("errors", {}).get(sid, {}).get("isolated"):
+                # Isolated IDs have been released for retry and may now belong to another run.
+                continue
+            path = lib._reply(run, sid)
+            if path.exists():
+                try:
+                    answer = worker.decode_episode_reply(path.read_bytes())
+                    lib.review(run, sid, glossary, answer)
+                    ready[lib.result(run, sid).name] = worker.encode(answer)
+                    continue
+                except (ValueError, OSError) as exc:
+                    print(sid, "requesting replacement", exc)
+            if (lib.manifest.get(sid) != record["manifest"][sid]
+                    or worker.digest(lib.source(sid).read_bytes()) != binding["sha"]):
+                raise ValueError(f"{run}/{sid}: source changed")
+            packet = worker.read(checked(lib.jobs / run / f"{sid}.packet"))
+            if via != "agent":
+                token_map[sid] = estimate_episode_tokens(packet)
+            packets[sid] = worker.encode(packet)
+            if worker.digest(packets[sid]) != binding["packet"]:
+                raise ValueError(f"{run}/{sid}: packet changed")
+            if sid in record.get("retry_of", {}) and via != "web":
+                seeds[binding["file"]] = lib._retry_seed(run, sid, glossary)
+    if not packets:
+        print("No remaining packets to send. Collect ready results or review extraction holds or isolations.")
+        lib.handoff(run)
+        return 2 if any("hold" in b for b in record["bindings"].values()) or record.get("errors") else 0
+
+    if via == "agent":
+        groups = [(None, list(packets), None, False)]
+    elif batch_size is not None:
+        groups = [(bid, ids, BATCH_OVERHEAD_TOKENS + sum(token_map[sid] for sid in ids), False)
+                  for bid, ids in partition_episodes(packets, lib.family, batch_size=batch_size)]
+    else:
+        budget = batch_tokens or getattr(lib.paths, f"{via}_batch_tokens")
+        groups = partition_episodes_by_tokens(packets, lib.family, token_map, batch_tokens=budget)
+        if via != "hybrid" and len(groups) == 1:
+            # Keep the original unbatched file layout for small ZIP/Web jobs.
+            groups = [(None, *groups[0][1:])]
+    multi = groups[0][0] is not None
+    bindings = {sid: dict(b) for sid, b in record["bindings"].items()}
+    for binding in bindings.values():
+        binding.pop("batch", None)
+    updated = dict(record, bindings=bindings, via=via, active=True, phase="sent", prompt="",
+                   outstanding=[bindings[sid]["file"] for sid in packets],
+                   errors={k: v for k, v in record.get("errors", {}).items() if k not in packets})
+    for key in ("agent_hash", "zip_hash", "batches", "exchange", "web_slug", "web_prefix",
+                "web_branch", "web_url", "web_publish_state", "est_tokens", "oversized", "destination"):
+        updated.pop(key, None)
+    retained = [b["file"] for sid, b in bindings.items() if "file" in b and sid not in packets]
+    exchange = lib.exchange(run)
+    zip_dir = checked(lib.root / "zips" / run)
+    if via in ("zip", "hybrid"):
+        ensure_safe_directory(lib.root / "inbox")
+    if multi:
+        updated.update(batches={}, destination=str(exchange if via == "hybrid" else zip_dir))
+    with tempfile.TemporaryDirectory(dir=lib.root) as temp:
+        stage = Path(temp)
+        destinations = [(stage / "exchange", exchange)]
+        if multi or zip_dir.exists():
+            destinations.append((stage / "zips", zip_dir))
+        for name, data in ready.items():
+            write_bytes_atomic(stage / "exchange" / "results" / name, data, overwrite=False)
+        with _progress.ProgressBar(len(groups), f"Writing {via.upper()} batches ({run})") as bar:
+            for bid, ids, estimate, oversized in groups:
+                bar.advance(1, detail=bid or "b01")
+                if bid:
+                    meta = {"ids": ids}
+                    updated["batches"][bid] = meta
+                    for sid in ids:
+                        bindings[sid]["batch"] = bid
+                else:
+                    meta = updated
+                if estimate is not None:
+                    meta.update(est_tokens=estimate, oversized=oversized)
+                if via == "web":
+                    continue
+                batch = {bindings[sid]["file"]: packets[sid] for sid in ids}
+                files, job_hash = _job_files(run, lib.family, via, bid, batch, seeds, retained)
+                if via in ("agent", "hybrid"):
+                    folder = lib.exchange(run, bid)
+                    local = stage / "exchange" / (bid or "")
+                    ensure_safe_directory(local / "results")
+                    prompt = _batch_prompts(run, lib.family, folder=folder)["agent"]
+                    _write_job(local, files, prompt)
+                    meta["agent_hash"] = job_hash
+                    if bid:
+                        meta["folder"] = str(folder)
+                    else:
+                        meta.update(destination=str(folder), prompt=prompt)
+                if via in ("zip", "hybrid"):
+                    meta["zip_hash"] = job_hash
+                    if bid:
+                        dest = zip_dir / f"{bid}.zip"
+                        target = stage / "zips" / dest.name
+                        meta["zip"] = str(dest)
+                    else:
+                        target = stage / f"{run}-{secrets.token_hex(3)}.zip"
+                        dest = checked(lib.root / target.name)
+                        if dest.exists():
+                            raise ValueError("ZIP destination exists")
+                        destinations.append((target, dest))
+                    prompt = _batch_prompts(run, lib.family, zip_path=dest)["zip"]
+                    _write_zip(target, files, prompt)
+                    if not bid:
+                        meta.update(destination=str(dest), prompt=prompt)
+        if len(worker.encode(updated)) > worker.LIMIT:
+            raise ValueError("dispatch record exceeds worker size limit")
+        with _publish_dispatch(lib.jobs / run, destinations):
+            automatic = via == "hybrid" and lib.paths.web_repo_dir and not no_web_publish and not web_publish
+            if via == "web" or web_publish or automatic:
+                try:
+                    updated = lib._publish_packets(updated, packets)
+                except (OSError, ValueError, StoryError) as exc:
+                    if not automatic:
+                        # Roll back the run binding along with the local dispatch trees.
+                        if lib.runs[run] is not record:
+                            lib.persist(record)
+                        raise
+                    print(f"Warning: Web publish skipped ({exc}). Agent + ZIP remain available. "
+                          f"Retry with story.bat publish-web --run {run}")
+            if updated.get("web_publish_state") != "published":
+                lib.persist(updated)
+        # The remote is live. A failed final write must leave the staged
+        # local jobs in place to match the durable pending record.
+        if updated.get("web_publish_state") == "published":
+            lib.persist(updated)
+    lib.handoff(run)
+    return 0
+
+
+def _import_reply(lib, run, sid, glossary, data, checkpoint, rejected):
+    path = lib._reply(run, sid)
+    old = None
+    if path.exists():
+        try:
+            candidate = worker.decode_episode_reply(path.read_bytes())
+            lib.review(run, sid, glossary, candidate)
+            old = candidate
+        except (ValueError, OSError):
+            pass  # Only a defective reply may be replaced.
+    if checkpoint:
+        # A remote checkpoint is evidence of finished isolation, never an installable result.
+        record = lib.current(run)
+        expected = _transport(record, record["bindings"][sid]).get("zip_hash")
+        progress = worker.decode(data)
+        if old is not None or not expected or progress.get("job") != expected:
+            raise ValueError("conflicting or unbound ZIP checkpoint")
+        _, packet, _ = lib.replay(run, sid, glossary)
+        saved, held, isolated, finished = worker.checkpoint_progress(
+            progress, len(packet["lines"]), lines=packet["lines"])
+        if not finished or not isolated:
+            raise ValueError("expected finished ZIP checkpoint with isolated slots")
+        hints = {k: v["reason"] for k, v in isolated.items()} | held
+        rejected[sid] = ({"version": 4, "lines": saved},
+                         f"{len(isolated)} isolated, {len(held)} held", hints)
+        return
+    answer = {}
+    try:
+        answer = worker.decode_episode_reply(data)
+        if "hold" in answer and not data.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"{"):
+            holds = answer["hold"]
+            _, packet, _ = lib.replay(run, sid, glossary)
+            if not holds.keys() <= packet["lines"].keys():
+                raise ValueError("unknown held slot")
+            if old is not None:
+                raise ValueError("existing completed answer")
+            rejected[sid] = (answer, f"{len(holds)} held", holds)
+            return
+        lib.review(run, sid, glossary, answer)
+    except ValueError as exc:
+        if old is not None:
+            raise ValueError("existing completed answer") from exc
+        rejected.setdefault(sid, (answer, str(exc), {}))
+        return
+    if old is not None:
+        if old != answer:
+            raise ValueError("existing completed answer")
+    else:
+        target = lib._returned(run, sid)
+        ensure_safe_directory(target.parent)
+        worker.save(target, answer)
+    rejected.pop(sid, None)
+
+
+def collect(lib, run, archive=None):
+    glossary = lib.prepare(run)
+    record = lib.current(run)
+    outstanding = set(record.get("outstanding", ()))
+    names = {b["file"] + ".json": sid for sid, b in record["bindings"].items()
+             if "file" in b and (not outstanding or b["file"] in outstanding)}
+    rejected = {}
+    failed = False
+    accepted = []
+    lib.accepted_archive = False
+    inbox = checked(lib.root / "inbox")
+    automatic = (archive is None and bool(record.get("batches"))
+                 and record.get("via") in ("zip", "hybrid"))
+    if automatic:
+        archives = sorted(inbox.glob("*.zip"))
+    elif isinstance(archive, (str, os.PathLike)):
+        archives = [Path(archive)]
+    else:
+        archives = list(archive or ())
+    if archives:
+        with _progress.ProgressBar(len(archives), f"Scanning returned ZIPs ({run})") as bar:
+            for path in archives:
+                bar.advance(1, detail=path.name)
+                # Plain JSON returns have no run token. Require the complete member set to
+                # match this dispatch and never take an archive labelled for another run.
+                if automatic and any(token != run for token in RUN.findall(path.name)):
+                    continue
+                try:
+                    inputs = _read_zip(path, names)
+                except (OSError, ValueError, StoryError, zipfile.BadZipFile, NotImplementedError) as exc:
+                    if not automatic and len(archives) == 1 and not record.get("batches"):
+                        raise
+                    print("Skipped ZIP", path, exc)
+                    failed |= not automatic
+                    continue
+                valid = True
+                for name, (data, checkpoint) in inputs.items():
+                    sid = names[name]
+                    try:
+                        lib._import_reply(run, sid, glossary, data, checkpoint, rejected)
+                        if sid in rejected and not checkpoint:
+                            valid = False
+                    except (ValueError, OSError, StoryError) as exc:
+                        print(sid, "hold", exc)
+                        valid = False
+                        failed = True
+                if valid:
+                    accepted.append(path)
+    blocked = {}
+    if record.get("exchange") and (record.get("via") == "hybrid" or archive is None):
+        try:
+            for name, data, ref in lib._web_results(run, names, blocked=blocked):
+                try:
+                    lib._import_reply(run, names[name], glossary, data, False, rejected)
+                except (ValueError, OSError, StoryError) as exc:
+                    print(name, "web hold", ref, exc)
+                    failed = True
+        except (ValueError, OSError, StoryError) as exc:
+            if record.get("via") != "hybrid":
+                raise
+            print("Web unavailable, continuing local collection:", exc)
+    code = lib._apply_prepared(run, glossary, rejected, blocked=blocked)
+    lib.accepted_archive = bool(archives) and len(accepted) == len(archives)
+    if automatic:
+        for path in accepted:
+            _archive_return(inbox, run, path)
+    if record.get("batches"):
+        return code  # Completion depends on episode outcomes, even with duplicate returns.
+    return code or (2 if failed else 0)
