@@ -434,7 +434,7 @@ class PanelsMixin:
         self.cb_compiled.pack(side="left", fill="y", padx=(2, 0))
         self.var_preview_compiled.trace_add("write", lambda *_: sync_pa01_preview_button(self))
         sync_pa01_preview_button(self)
-        _legacy_create_tooltip(self.cb_compiled, "Preview • Show the game frame below editable Dialogue")
+        _legacy_create_tooltip(self.cb_compiled, "Preview (Off) — Click for bottom-anchored Split Preview")
 
         self.btn_dual_view = tk.Button(
             header_left,
@@ -548,6 +548,11 @@ class PanelsMixin:
         ).pack(side="left", padx=(0, 4))
 
         self.speaker_var = tk.StringVar(master=self)
+        def _on_speaker_var_preview_sync(*_args) -> None:
+            from ui.live_preview import is_active, schedule
+            if is_active(self) and callable(getattr(self, "_widget_owner_matches", None)) and self._widget_owner_matches("speaker"):
+                schedule(self)
+        self.speaker_var.trace_add("write", _on_speaker_var_preview_sync)
         self.entry_speaker = self._tag_role(
             tk.Entry(
                 self.speaker_view_row,
@@ -1341,16 +1346,21 @@ class PanelsMixin:
         )
         self.lbl_empty_dnd_hint.pack()
 
-        # VIEW 1: Bounded Scrollable Page-by-Page Viewport
+        # VIEW 1: Bounded Scrollable Page-by-Page Viewport + Bottom-Anchored / Full Preview Dock
+        from ui.live_preview import PREVIEW_DOCK_HEIGHT, on_viewport_configure
         self.gd_scroll_wrap = self._tag_role(tk.Frame(top_view, bg=t["bg_panel"]), "panel")
         self.gd_scroll_wrap.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+        self.gd_scroll_wrap.bind("<Configure>", lambda _e: on_viewport_configure(self), add="+")
 
-        gd_vscroll = ttk.Scrollbar(self.gd_scroll_wrap, orient="vertical")
+        self.gd_editor_viewport = self._tag_role(tk.Frame(self.gd_scroll_wrap, bg=t["bg_panel"]), "panel")
+        self.gd_editor_viewport.pack(side="top", fill="both", expand=True)
+
+        gd_vscroll = ttk.Scrollbar(self.gd_editor_viewport, orient="vertical")
         gd_vscroll.pack(side="right", fill="y")
 
         self.gd_canvas = self._tag_role(
             tk.Canvas(
-                self.gd_scroll_wrap,
+                self.gd_editor_viewport,
                 bg=t["bg_panel"],
                 highlightthickness=0,
                 bd=0,
@@ -1371,17 +1381,12 @@ class PanelsMixin:
 
         text_container = self._tag_role(tk.Frame(self.gd_inner, bg=t["bg_panel"]), "panel")
         text_container.pack(fill="both", expand=True, padx=6, pady=(2, 10))
-        self.preview_split = tk.PanedWindow(
-            text_container, orient=tk.VERTICAL, bg=t["border"], bd=0, sashwidth=5,
-            sashrelief="flat", opaqueresize=True,
-        )
-        self.preview_split.pack(fill="both", expand=True)
         self.dual_split = tk.PanedWindow(
-            self.preview_split, orient=tk.HORIZONTAL, bg=t["bg_panel"],
+            text_container, orient=tk.HORIZONTAL, bg=t["bg_panel"],
             bd=0, relief="flat", sashwidth=4, sashrelief="flat",
             showhandle=False, opaqueresize=True,
         )
-        self.preview_split.add(self.dual_split, stretch="always", minsize=90)
+        self.dual_split.pack(fill="both", expand=True)
         self.dual_target_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
         self.dual_source_frame = self._tag_role(tk.Frame(self.dual_split, bg=t["bg_panel"]), "panel")
         self.dual_split.add(self.dual_target_frame, stretch="always")
@@ -1539,18 +1544,32 @@ class PanelsMixin:
         self.txt_dialogue.bind("<Control-Shift-V>", lambda e: (self.on_paste_cross_box(), "break")[1])
         self.txt_dialogue.bind("<Control-Shift-v>", lambda e: (self.on_paste_cross_box(), "break")[1])
 
-        # Code-Drawn Game-Style Dialogue Preview (S18 / FEAT-10, NO-02, NO-12)
+        # Code-Drawn Game-Style Dialogue Preview (Bottom-Anchored Split / Legacy Full, NO-02)
+        self.preview_dock_frame = self._tag_role(tk.Frame(self.gd_scroll_wrap, bg=t["bg_panel"]), "panel")
+        self.preview_dock_sep = self._tag_role(tk.Frame(self.preview_dock_frame, height=1, bg=t["border"]), "sash")
+        self.preview_dock_sep.pack(side="top", fill="x")
+        self.preview_scroll_x = ttk.Scrollbar(self.preview_dock_frame, orient="horizontal")
         self.dialogue_preview_canvas = self._tag_role(
-            tk.Canvas(self.preview_split, bg=t["bg_panel"], width=1, height=180, highlightthickness=0, bd=0),
+            tk.Canvas(
+                self.preview_dock_frame,
+                bg=t["bg_panel"],
+                width=1,
+                height=PREVIEW_DOCK_HEIGHT,
+                highlightthickness=0,
+                bd=0,
+                xscrollcommand=self.preview_scroll_x.set,
+            ),
             "panel",
         )
+        self.preview_scroll_x.config(command=self.dialogue_preview_canvas.xview)
+        self.dialogue_preview_canvas.pack(side="top", fill="both", expand=True)
         self.txt_dialogue_preview = tk.Text(
             self.dialogue_preview_canvas,
             wrap="none",
             height=3,
             font=d_font_tuple,
-            bg="#fffcf4",
-            fg=_legacy_best_contrast_fg("#fffcf4", "#2b2118", "#1a1a1a"),
+            bg="#F7F6F7",
+            fg="#2F363E",
             insertbackground=t["misora_pink"],
             selectbackground=t["highlight_bg"],
             selectforeground=t["misora_pink"],
@@ -1566,10 +1585,11 @@ class PanelsMixin:
         self._dialogue_preview_win = self.dialogue_preview_canvas.create_window(
             0, 0, window=self.txt_dialogue_preview, anchor="nw"
         )
-        self.dialogue_preview_canvas.bind("<MouseWheel>", self._on_gd_mousewheel)
-        self.txt_dialogue_preview.bind("<MouseWheel>", self._on_gd_mousewheel)
         self.dialogue_preview_canvas.bind("<Configure>", self._on_dialogue_preview_configure)
         self._preview_saved_editor_state = None
+        self._preview_user_mode = "off"
+        self._preview_effective_mode = "off"
+        self._preview_fallback_reason = None
 
         # Dedicated Box 0 Story Metadata Panel (Option 1)
         self.panel_box0_metadata = self._tag_role(tk.Frame(self.dual_target_frame, bg=t["bg_panel"]), "panel")
@@ -1935,8 +1955,16 @@ class PanelsMixin:
         is_cont = bool(getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
         is_box0 = bool(getattr(self, "is_box0_active", False))
         preview_disabled = is_cont or is_box0
-        if preview_disabled and getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
-            self.var_preview_compiled.set(False)
+        if preview_disabled:
+            from ui.live_preview import get_effective_mode, get_user_mode, set_preview_mode
+            if (
+                get_user_mode(self) != "off"
+                or get_effective_mode(self) != "off"
+                or (getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
+            ):
+                set_preview_mode(self, "off", render=False)
+                if getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+                    self.var_preview_compiled.set(False)
         target_state = "disabled" if preview_disabled else "normal"
         if hasattr(self, "cb_compiled") and self.cb_compiled.winfo_exists():
             try:
@@ -1958,8 +1986,17 @@ class PanelsMixin:
         is_prev = bool(getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get())
         if is_cont:
             title = "All Script"
+        elif self.current_doc:
+            from ui.live_preview import get_effective_mode
+            eff_mode = get_effective_mode(self)
+            if eff_mode == "split":
+                title = "Dialogue + Preview (Split)"
+            elif eff_mode == "legacy":
+                title = "Dialogue Preview (Full)"
+            else:
+                title = "Dialogue"
         else:
-            title = ("Dialogue + Preview" if self.current_doc else "Dialogue Preview") if is_prev else "Dialogue"
+            title = "Dialogue Preview" if is_prev else "Dialogue"
         self.lbl_gd_title.config(text=title)
 
     def _on_toggle_ngui_ribbon(self) -> None:

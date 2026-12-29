@@ -531,7 +531,7 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
     from ui.xuat_cache import refresh_card_colors
     sync_menubar(self)
     refresh_card_colors(self)
-    for key, color in (("preview_split", "border"), ("dual_split", "bg_panel")):
+    for key, color in (("preview_split", "border"), ("preview_dock_sep", "border"), ("dual_split", "bg_panel")):
         split = vars(self).get(key)
         if split is not None:
             split.configure(bg=t[color])
@@ -1217,10 +1217,10 @@ def _highlight_secret_whitespace(self, text_widget: legacy.tk.Text) -> None:
 
 
 def _hide_dialogue_preview_and_restore_editor(self) -> None:
-    """Restore the editor above the optional preview pane."""
-    from ui.live_preview import sync_split
+    """Restore the editor cleanly and synchronize the active preview layout."""
+    from ui.live_preview import is_legacy_mode, sync_split
     sync_split(self)
-    if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
+    if not is_legacy_mode(self) and hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
         if self.show_column_ruler and hasattr(self, "ruler_clean"):
             if self._is_widget_packed(self.ruler_clean):
                 self.ruler_clean.pack_forget()
@@ -1229,7 +1229,7 @@ def _hide_dialogue_preview_and_restore_editor(self) -> None:
 
 
 def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
-    """Render clean-room Pillow Priconne-style dialogue frame on single Canvas + embedded read-only Text."""
+    """Render fixed game-accurate clean-room Pillow Priconne dialogue frame (NEVER shrinks on resize)."""
     if not hasattr(self, "dialogue_preview_canvas") or not self.dialogue_preview_canvas.winfo_exists():
         return
 
@@ -1252,6 +1252,14 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
     from core.adv_commands import CHANGE_WINDOW, TEXT_SIZE
     from core.adv_edits import effective_value
     from core.ruler_tiers import digit_sample
+    from ui.live_preview import (
+        PREVIEW_DOCK_HEIGHT,
+        PREVIEW_FRAME_H,
+        PREVIEW_FRAME_W,
+        PREVIEW_STAGE_PAD_BOTTOM,
+        PREVIEW_STAGE_PAD_TOP,
+        PREVIEW_STAGE_PAD_X,
+    )
 
     state = self._current_adv_state()
     size = (effective_value(state, TEXT_SIZE) if state else None) or 23
@@ -1261,27 +1269,35 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
         fit = self._measure_clean_dialogue(raw_text, state)["resize_result"]
         q = fit.q or (9 if fit.range_status == "out-of-range" else 23)
 
-    # Resize the stage to the viewport, never to the message or its tier.
-    width, height = canvas.winfo_width(), canvas.winfo_height()
-    frame_w = max(220, min(760, width - 32, round((height - 34) * 5.35)))
-    frame_h = round(frame_w / 5.35)
-    frame_x = max(0, (width - frame_w) // 2)
-    frame_y = max(17, (height - frame_h + 12) // 2)
-    pad_x = max(18, round(frame_w * .06))
-    pad_y = max(12, round(frame_h * .19))
+    # Constant calibrated game-accurate dimensions (decoupled from window/canvas resize).
+    frame_w = PREVIEW_FRAME_W
+    frame_h = PREVIEW_FRAME_H
+    pad_x = max(18, round(frame_w * 0.065))
+    pad_y = max(12, round(frame_h * 0.20))
     win_w = frame_w - 2 * pad_x
     max_inner_h = frame_h - 2 * pad_y
+
+    canvas_w = int(canvas.winfo_width() or 0)
+    canvas_h = int(canvas.winfo_height() or 0)
+    stage_w = frame_w + 2 * PREVIEW_STAGE_PAD_X
+    eff_w = canvas_w if canvas_w > 1 else stage_w
+    eff_h = canvas_h if canvas_h > 1 else PREVIEW_DOCK_HEIGHT
+    frame_x = max(PREVIEW_STAGE_PAD_X, (eff_w - frame_w) // 2)
+    frame_y = max(PREVIEW_STAGE_PAD_TOP, (eff_h - frame_h + 10) // 2)
+
     f = self._get_dialogue_measure_font()
     reference = legacy.tkfont.Font(root=canvas, family=d_fam, size=-100)
-    base_px = min(win_w * 100 / max(1, reference.measure(digit_sample(57))),
-                  max_inner_h * 100 / (3 * reference.metrics("linespace")))
+    base_px = min(
+        win_w * 100 / max(1, reference.measure(digit_sample(57))),
+        max_inner_h * 100 / (3 * reference.metrics("linespace")),
+    )
     preview_px = max(7, min(96, round(base_px * q / 23)))
-    cream_bg = {2: "#F7F8FC", 3: "#FFFFFF"}.get(window_type, "#F8F6F0")
-    outer_gold = "#C8A86B"
-    plate_bg = "#C24270"
-    plate_fg = legacy.best_contrast_fg(plate_bg, "#FFFFFF", "#1A1A1A")
-    text_fg = legacy.best_contrast_fg(cream_bg, "#333333", "#1A1A1A")
-    arrow_fg = "#FF6B9E"
+    cream_bg = {2: "#F7F8FC", 3: "#FFFFFF"}.get(window_type, "#F7F6F7")
+    outer_gold = "#8A7153"
+    plate_bg = "#E787AE"
+    plate_fg = "#FFFFFF"
+    text_fg = "#2F363E"
+    arrow_fg = "#EF9CB9"
 
     cap_img = get_dialogue_frame_image(frame_w, frame_h, window_type, master=canvas)
     if cap_img is not None:
@@ -1295,23 +1311,20 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
 
     # Subtle safe-area bottom guide inside capsule (ensures >=3 preview_frame items even for narration)
     canvas.create_line(
-        frame_x + pad_x, frame_y + frame_h - 4,
-        frame_x + frame_w - pad_x, frame_y + frame_h - 4,
-        fill="#EAE4D7", width=1, tags="preview_frame",
+        frame_x + pad_x, frame_y + frame_h - 6,
+        frame_x + frame_w - pad_x, frame_y + frame_h - 6,
+        fill="#EAE6EC", width=1, tags="preview_frame",
     )
 
-    # Name plate ONLY when speaker is non-empty (narration has NO nameplate)
+    # Name plate ONLY when speaker is non-empty (exact actor name, NO musical note).
     sp_clean = (speaker or "").strip()
     if sp_clean:
-        box = self.current_doc.boxes[self.current_box_idx]
-        if getattr(box, "voice_cue", None):
-            sp_clean += "   ♪"
-        plate_w = min(frame_w - 32, max(round(frame_w / 3), int(f.measure(sp_clean)) + 28))
-        plate_h = 24
-        plate_x1 = frame_x + 16
-        plate_y1 = frame_y - 14
+        plate_w = min(frame_w - 64, max(round(frame_w * 0.30), int(f.measure(sp_clean)) + 44))
+        plate_h = 27
+        plate_x1 = frame_x + round(frame_w * 0.044)
+        plate_y1 = frame_y - 18
         plate_img = legacy.get_dialogue_nameplate_image(
-            plate_w, plate_h, fill_hex=plate_bg, border_hex=outer_gold, radius=10, master=canvas,
+            plate_w, plate_h, fill_hex=plate_bg, border_hex=outer_gold, radius=12, master=canvas,
         )
         if plate_img is not None:
             self._dialogue_preview_images.append(plate_img)
@@ -1331,20 +1344,39 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
             tags=("preview_frame", "preview_nameplate"),
         )
 
-    # Anti-aliased pink downward triangle with white outline at bottom-right safe corner
+    # Anti-aliased pastel pink downward triangle with crisp white outline at bottom-right safe corner
     tri_img = legacy.get_dialogue_triangle_image(size=16, fill_hex=arrow_fg, outline_hex="#FFFFFF", master=canvas)
     if tri_img is not None:
         self._dialogue_preview_images.append(tri_img)
         canvas.create_image(
-            frame_x + frame_w - pad_x // 2 - 4, frame_y + frame_h - pad_y - 4,
+            frame_x + frame_w - 28, frame_y + frame_h - 20,
             image=tri_img, anchor="center", tags=("preview_frame", "preview_arrow"),
         )
     else:
         canvas.create_text(
-            frame_x + frame_w - 16, frame_y + frame_h - 12,
+            frame_x + frame_w - 28, frame_y + frame_h - 20,
             text="▼", fill=arrow_fg, font=(d_fam, max(8, d_sz - 2), "bold"),
             tags=("preview_frame", "preview_arrow"),
         )
+
+    def _sync_preview_scrollregion() -> None:
+        bbox = canvas.bbox("all")
+        scroll_w = max(eff_w, stage_w, (bbox[2] + PREVIEW_STAGE_PAD_X) if bbox else 0)
+        scroll_h = max(eff_h, frame_y + frame_h + PREVIEW_STAGE_PAD_BOTTOM, (bbox[3] + PREVIEW_STAGE_PAD_BOTTOM) if bbox else 0)
+        canvas.configure(scrollregion=(0, 0, scroll_w, scroll_h))
+        hscroll = getattr(self, "preview_scroll_x", None)
+        if hscroll is not None and hscroll.winfo_exists():
+            need_x = canvas_w > 1 and scroll_w > canvas_w + 2
+            if need_x:
+                if not self._is_widget_packed(hscroll):
+                    hscroll.pack(side="bottom", fill="x", before=canvas)
+            else:
+                if self._is_widget_packed(hscroll):
+                    hscroll.pack_forget()
+                try:
+                    canvas.xview_moveto(0.0)
+                except Exception:
+                    pass
 
     txt_x = frame_x + pad_x
     txt_y = frame_y + pad_y
@@ -1380,7 +1412,8 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
             )
         finally:
             txt_w.config(state="disabled")
-        canvas.configure(scrollregion=canvas.bbox("all"))
+        canvas.tag_raise("preview_nameplate")
+        _sync_preview_scrollregion()
         return
 
     self._insert_compiled_ngui_text(txt_w, "1.0", raw_text)
@@ -1397,7 +1430,8 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
     canvas.itemconfigure(self._dialogue_preview_win, state="normal", width=min(8192, max(win_w, widest + 2)),
                          height=min(8192, max(max_inner_h, content_h)))
     canvas.tag_raise(self._dialogue_preview_win)
-    canvas.configure(scrollregion=canvas.bbox("all"))
+    canvas.tag_raise("preview_nameplate")
+    _sync_preview_scrollregion()
 
 
 def _get_or_create_compiled_style_tag(
@@ -1664,17 +1698,17 @@ def _on_gd_mousewheel(self, event: legacy.tk.Event) -> Optional[str]:
 
 def _auto_resize_dialogue_box(self) -> None:
     """Adjust dialogue editor line height to logical lines (horizontal scroll handles wide wrap='none' lines)."""
+    from ui.live_preview import is_split_mode
     content = self.txt_dialogue.get("1.0", "end-1c")
     lines = content.split("\n")
-    target_lines = max(7, min(32, len(lines) + 1))
+    min_lines = 4 if (self.current_doc and is_split_mode(self)) else 7
+    target_lines = max(min_lines, min(32, len(lines) + 1))
     dual = getattr(self, "_dual_view_controller", None)
     if dual is not None and getattr(dual, "active", False) and not getattr(self, "is_box0_active", False):
         src_widget = getattr(dual, "source_text", None)
         if src_widget is not None and src_widget.winfo_exists():
             src_lines = src_widget.get("1.0", "end-1c").split("\n")
             target_lines = max(target_lines, min(32, len(src_lines) + 1))
-    if self.current_doc and self.var_preview_compiled.get():
-        target_lines = 5
     self.txt_dialogue.configure(height=target_lines)
     if dual is not None and hasattr(dual, "_sync_geometry_parity"):
         dual._sync_geometry_parity()

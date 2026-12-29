@@ -862,8 +862,9 @@ def _commit_speaker_edit(self, source: str = "keyboard") -> bool:
     dual = getattr(self, "_dual_view_controller", None)
     if dual is not None:
         dual.refresh_source()
-    from ui.live_preview import schedule
-    schedule(self)
+    from ui.live_preview import is_active, render_now
+    if is_active(self):
+        render_now(self)
     self._dirty_state_changed()
     if pin_released:
         disp_sp = updated_sp or "(Narration)"
@@ -961,6 +962,9 @@ def _commit_widget_edit(self, widget: Optional[host.tk.Widget] = None) -> None:
 
     # 3. Page View Dialogue Editor (txt_dialogue)
     if widget == getattr(self, "txt_dialogue", None):
+        from ui.live_preview import is_legacy_mode
+        if is_legacy_mode(self):
+            return
         if self._on_dialogue_edited():
             self._dirty_state_changed()
         return
@@ -1002,6 +1006,9 @@ def _on_dialogue_edited(self) -> bool:
     """
     if not self.current_doc and self.var_preview_compiled.get():
         return False
+    from ui.live_preview import is_legacy_mode, on_dialogue_content_changed
+    if is_legacy_mode(self):
+        return False
     if getattr(self, "is_box0_active", False):
         return False
     if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
@@ -1035,6 +1042,7 @@ def _on_dialogue_edited(self) -> bool:
         self._update_gutter_clean()
         self._update_char_overflow_indicator(new_tx)
         self._refresh_quick_edit_pane()
+        on_dialogue_content_changed(self)
         return True
     else:
         old_content = self._plain_text_content

@@ -292,6 +292,12 @@ def on_insert_font_size(self, size_val: Optional[str]) -> None:
         self.var_continuous_view.set(False)
         self._on_toggle_continuous_view()
 
+    from ui.live_preview import is_legacy_mode, set_preview_mode
+    if is_legacy_mode(self):
+        set_preview_mode(self, "off", render=False)
+        self._auto_resize_dialogue_box()
+        self._update_top_header_title()
+
     target = self.txt_dialogue
     if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
         target = self._get_card_text_widget(self.current_box_idx)
@@ -667,6 +673,8 @@ def _on_quick_edit_changed(self) -> bool:
                 self._auto_resize_dialogue_box()
             finally:
                 self._suppress_continuous_events = prev_sup
+        from ui.live_preview import on_dialogue_content_changed
+        on_dialogue_content_changed(self, immediate=True)
 
     self._update_char_overflow_indicator(updated_box.clean_text)
     try:
@@ -1034,6 +1042,9 @@ def _refresh_native_adv(self):
         self._update_char_overflow_indicator()
         self._apply_overflow_highlights(self.txt_dialogue)
         self._schedule_pixel_ruler_redraw()
+        from ui.live_preview import is_active, render_now
+        if is_active(self):
+            render_now(self)
     except Exception as exc:
         self.logger.warning("ADV", f"Refresh failed: {exc}")
 
