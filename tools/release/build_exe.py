@@ -1,7 +1,7 @@
 """Build one Windows desktop executable from tracked runtime resources."""
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from . import DIST, ROOT, git, read_repo_version
 

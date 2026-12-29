@@ -7,6 +7,12 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 
 > **Release Authority (`DEC-30`, `DEC-31`):** Latest public release remains **`1.5.0`**; each code merge advances the internal version by one patch segment. Historical `1.4.15.1..1.4.15.38` entries below remain preserved as internal stabilization provenance (`DEC-16`).
 
+## [1.6.4] — 2026-12-30
+
+- Download and run the Windows x64 desktop editor as a single EXE. Settings and backups persist under `%LOCALAPPDATA%\Misora`.
+- Get release highlights and a direct download link from Misora on Discord.
+- Maintainers can preview releases in Actions. New versions publish automatically after main CI passes.
+
 ## [1.6.2] — 2026-12-29 (Bundle Integrity Checker, Translation Completeness Inspector & Kyouka Auto-Rename)
 
 ### Added

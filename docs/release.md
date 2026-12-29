@@ -1,0 +1,9 @@
+# Windows releases
+
+1. In Discord open the destination text channel, then **Edit Channel → Integrations → Webhooks → New Webhook**. Name it Misora, select the channel, save and copy the webhook URL. Anyone holding the URL can post, so keep it private.
+2. Open [New repository secret](https://github.com/ImaterialC/Misora-Editor/settings/secrets/actions/new). Enter `MISORA_DISCORD_WEBHOOK` in **Name**, paste the whole URL in **Secret** and click **Add secret**. No bot installation is needed. A missing secret falls back to `DISCORD_WEBHOOK`, then skips announcements with a warning.
+3. For a private preview, open [Create new release](https://github.com/ImaterialC/Misora-Editor/actions/workflows/release.yml), choose **Run workflow**, select main and leave preview enabled. Download the run artifact and read DISCORD_PREVIEW.txt. This mode does not contact Discord.
+4. For each code merge, increment the patch in root __init__.py and add the corresponding CHANGELOG section. After main CI succeeds the workflow builds the tested commit, publishes the unsigned x64 desktop EXE and announces it. Existing tags skip publication. Manual production runs require preview off and an unused version. Direct GitHub publications also trigger announcements.
+5. Check [Releases](https://github.com/ImaterialC/Misora-Editor/releases), the announce job and the Discord channel. If delivery was skipped, set the secret, confirm the channel is empty for that release and rerun **only the announce job** while its artifact is available (seven days). Rerunning the full workflow skips existing tags. Never retry a confirmed post.
+
+The EXE stores settings in `%LOCALAPPDATA%\Misora`. External tools such as ATLAS and Kyouka retain their own dependencies. The optional Actions variables MISORA_DISCORD_AVATAR_URL and MISORA_DISCORD_ROLE_ID control the avatar and allowed role mention.

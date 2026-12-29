@@ -710,7 +710,7 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
         self.assertIn("tests.test_v162_integrity_and_translation_inspection", ci_src)
         self.assertIn("permissions:\n  contents: read", ci_src)
         registered = [ln.strip().rstrip("\\").strip() for ln in ci_src.splitlines() if ln.strip().startswith("tests.test_")]
-        self.assertEqual(len(registered), 49)
+        self.assertEqual(len(registered), 50)
 
         # 6. Shipped authorization and outstanding live-client gate have separate owners.
         milestone = next(line for line in _read("docs/project/MILESTONES.md").splitlines()

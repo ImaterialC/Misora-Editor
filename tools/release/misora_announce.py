@@ -1,12 +1,12 @@
 """Render a preview or deliver one Misora announcement after publication."""
 import argparse
-from datetime import date, datetime, timedelta, timezone
 import hashlib
-from http.client import HTTPException
 import json
 import os
-from pathlib import Path
 import re
+from datetime import date, datetime, timedelta, timezone
+from http.client import HTTPException
+from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener

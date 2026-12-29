@@ -2,8 +2,8 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
+from pathlib import Path
 
 from . import DIST, ROOT, git, read_repo_version
 
@@ -17,7 +17,7 @@ def previous_tag() -> str:
 
 def changes(version: str, previous: str) -> str:
     log = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8-sig")
-    section = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)", log, re.M | re.S)
+    section = re.search(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## |\Z)", log, re.MULTILINE | re.DOTALL)
     if section and section[1].strip():
         return section[1].strip()
     commits = git("log", "--no-merges", "-30", "--format=- %s",
@@ -41,7 +41,7 @@ def context(body: str) -> str:
         ("Bugfix", r"\b(fix(es|ed)?|bugfix|repair)\b"),
         ("Maintenance", r"\b(chore|maintenance|refactor|build|ci)\b"),
     ):
-        if re.search(pattern, body, re.I):
+        if re.search(pattern, body, re.IGNORECASE):
             return name
     return "Default"
 
@@ -72,9 +72,9 @@ def generate() -> None:
     if len((header + body).encode()) > 120_000 or body.count("<details") != body.count("</details>"):
         body = f"[Full changelog]({base}/blob/{tag}/CHANGELOG.md) · [All commits]({compare})"
     (DIST / "RELEASE_NOTE").write_text(header + body + "\n", encoding="utf-8")
-    meta = dict(tag=tag, previous=prev, release=f"{base}/releases/tag/{tag}",
-                download=download, compare=compare, note=note, context=kind,
-                highlights=items[:5], sha256=digest)
+    meta = {"tag": tag, "previous": prev, "release": f"{base}/releases/tag/{tag}",
+                "download": download, "compare": compare, "note": note, "context": kind,
+                "highlights": items[:5], "sha256": digest}
     (DIST / "RELEASE_META.json").write_text(json.dumps(meta), encoding="utf-8")
 
 
@@ -84,9 +84,9 @@ def published_release(event_path: Path) -> dict:
     body = release.get("body") or release.get("name") or release["tag_name"]
     download = next((a["browser_download_url"] for a in release["assets"]
                      if a["name"].lower().endswith(".exe") and a["state"] == "uploaded"), "")
-    return dict(tag=release["tag_name"], previous="", release=release["html_url"],
-                download=download, compare="", note="", context=context(body),
-                highlights=highlights(body)[:5])
+    return {"tag": release["tag_name"], "previous": "", "release": release["html_url"],
+                "download": download, "compare": "", "note": "", "context": context(body),
+                "highlights": highlights(body)[:5]}
 
 
 if __name__ == "__main__":
