@@ -24,7 +24,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from . import story_apply, story_holds, story_kyouka
+from . import story_apply, story_holds, story_kyouka, story_reset
 from . import story_dashboard as dashboard
 from . import story_worker as worker
 from .bundle_io import BundleIOError
@@ -859,11 +859,13 @@ def sum_counts(groups):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Misora Story CLI v4")
+    parser = argparse.ArgumentParser(description="Misora Story CLI v4", allow_abbrev=False)
     parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
                                                        "collect", "cancel", "clear", "config", "sync",
                                                        "retry-isolated", "publish-web", "verify-holds",
-                                                       "check-integrity", "inspect-translations"])
+                                                       "check-integrity", "inspect-translations", "reset"])
+    parser.add_argument("--scope", choices=story_reset.SCOPES, help="required for reset, across all types")
+    parser.add_argument("--dry-run", action="store_true", help="preview reset without writing anything")
     parser.add_argument("--sync-cdn", action="store_true", help="fetch missing pristine originals only")
     parser.add_argument("--redownload", action="store_true", help="replace suspect held CDN files via Kyouka")
     parser.add_argument("--fix-names", action="store_true", help="rename verified bare installed bundles")
@@ -890,11 +892,18 @@ def main(argv=None):
     parser.add_argument("--no-open", action="store_true", help="skip browser and clipboard")
     parser.add_argument("--zip", type=Path)
     parser.add_argument("--config", type=Path)
-    parser.add_argument("--yes", action="store_true")
+    parser.add_argument("--yes", action="store_true", help="confirm deletion (required for scripted reset)")
     parser.add_argument("--word-wrap", choices=["on", "off"])
     for name in _WORKFLOW_PATH_KEYS:
         parser.add_argument("--" + name.replace("_", "-"))
     args = parser.parse_args(argv)
+    if args.action == "reset":
+        if not args.scope:
+            raise ValueError("reset requires --scope active|work|installed|all")
+        if any(value is not None for value in (args.ids, args.arc, args.type)):
+            raise ValueError("reset covers all types. Only --scope active can select a --run")
+    elif args.scope or args.dry_run:
+        raise ValueError("--scope and --dry-run require reset")
     if args.redownload and args.action != "verify-holds":
         raise ValueError("--redownload requires verify-holds")
     if args.action == "verify-holds" and args.arc is not None:
@@ -952,6 +961,8 @@ def main(argv=None):
     if not args.action:
         return _launcher(args, cfg, overrides, family)
     paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
+    if args.action == "reset":
+        return _interactive.reset_action(paths, cfg, args.scope, args.run, yes=args.yes, dry_run=args.dry_run)
     if audit:
         return _interactive.installed_tools(args, cfg, paths, wrap, no_db, args.action)
     run = args.run

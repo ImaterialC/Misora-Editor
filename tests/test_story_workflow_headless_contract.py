@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import zipfile
 from contextlib import closing, contextmanager, redirect_stdout
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +25,9 @@ from core import (
     story_dashboard,
     story_files,
     story_kyouka,
+    story_launcher,
     story_packet,
+    story_reset,
     story_worker,
     story_workflow,
 )
@@ -1774,6 +1777,211 @@ class StoryReceiptDurabilityTests(unittest.TestCase):
             ):
                 story_files.publish_file_atomic(staged, published, overwrite=False)
             self.assertEqual(events, [publisher, "directory_fsync"])
+
+
+class StoryResetTests(unittest.TestCase):
+    first, second, third = (f"20261229-{i:010x}" for i in range(1, 4))
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.work, self.tl, self.cdn = (self.root / name for name in ("work", "tl", "cdn"))
+        self.cfg = self.root / "misora_config.json"
+        self.cfg.write_bytes(b"{}")
+        self.state = self.work / ".local"
+        self.resources = self.tl / story_workflow._RESOURCES
+        self.output = self.resources / "Auto/Misora"
+        self.paths = story_workflow.WorkflowPaths(self.cdn, self.tl, work_dir=self.work)
+        self.protected = (self.resources / "Global/storydata_1000001.unity3d",
+                          self.resources / "Manual/movie.unity3d", self.tl / "docs/glossary/terms.json",
+                          self.cdn / "a/storydata_1000001.unity3d", self.output / "notes.txt")
+        for path in self.protected:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"keep")
+
+    def tearDown(self):
+        self.assertEqual(self.cfg.read_bytes(), b"{}")
+        for path in self.protected:
+            self.assertEqual(path.read_bytes(), b"keep")
+
+    def _run(self, run, family=ADV, sid="1000001", *, active=True):
+        (self.state / run).mkdir(parents=True)
+        record = self.state / f"{run}.json"
+        story_worker.save(record, {"run": run, "root": str(self.resources.resolve()), "version": 4,
+                                   "family": family.name, "active": active,
+                                   "bindings": {sid: {"sha": _sha256(b"source")}}})
+        return record
+
+    def _install(self, run, family=ADV, sid="1000001", *, state="installed"):
+        self._run(run, family, sid)
+        dest = self.output / family.filename(sid)
+        dest.write_bytes(b"owned")
+        journal = self.state / run / f"{sid}.json"
+        story_worker.save(journal, StoryReceiptDurabilityTests._receipt(
+            sid, family, b"owned", run=run, state=state))
+        return dest, journal
+
+    def _cli(self, *args):
+        with redirect_stdout(StringIO()) as out, mock.patch("builtins.input", side_effect=AssertionError):
+            code = story_workflow.main(["reset", "--config", str(self.cfg), "--work-dir", str(self.work),
+                                        "--cdn-root", str(self.cdn), "--translation-root", str(self.tl), *args])
+        return code, out.getvalue()
+
+    def test_active_selection_retains_partial_receipts_and_closed_runs(self):
+        dest, journal = self._install(self.first)
+        second = self._run(self.second)
+        closed = self._run(self.third, active=False)
+        for name in ("exchange", "jobs", "zips", "dashboards"):
+            folder = self.work / name / self.first
+            folder.mkdir(parents=True)
+            (folder / "reply").write_bytes(b"data")
+        archive = self.work / f"{self.first}-abcdef.zip"
+        archive.touch()
+        plan = story_reset.preview_reset(self.paths, "active", self.first)
+        self.assertEqual((plan.file_count, plan.directory_count), (6, 4))
+        self.assertIn(archive, plan.paths)
+        self.assertFalse((self.state / ".lock").exists())
+        self.assertEqual(self._cli("--scope", "active", "--run", self.first, "--yes")[0], 0)
+        self.assertFalse(any(path.exists() for path in plan.paths))
+        self.assertTrue(second.exists())
+        self.assertEqual(len(story_reset.preview_reset(self.paths, "installed").receipts), 1)
+        story_reset.execute_reset(self.paths, story_reset.preview_reset(self.paths, "active"))
+        self.assertFalse(second.exists())
+        self.assertTrue(all(p.exists() for p in (dest, journal, closed)))
+        with self.assertRaisesRegex(ValueError, "Not an active run"):
+            story_reset.preview_reset(self.paths, "active", self.third)
+
+    def test_work_dry_run_consent_and_managed_cache_cleanup(self):
+        self.assertEqual(self._cli("--scope", "work", "--dry-run")[0], 0)
+        self.assertFalse(self.work.exists())
+        dest, journal = self._install(self.first)
+        for name in ("inventory.json", "inventory-lipsync.json", "inventory-movie.json",
+                     "cdn_non_translatable.json", "kyouka_inventory.json", "isolation.json",
+                     "translation_inspection_ledger.json"):
+            (self.state / name).write_bytes(b"{}")
+        for name in ("inbox", "1419001", "jobs", "dashboards", "exchange", "zips"):
+            folder = self.work / name
+            folder.mkdir()
+            (folder / "batch_manifest.json").touch()
+        notes = self.work / "research.txt"
+        notes.touch()
+        paths = story_reset.preview_reset(self.paths, "work").paths
+        code, output = self._cli("--scope", "work", "--dry-run", "--yes")
+        self.assertEqual(code, 0)
+        self.assertTrue(all(p.exists() and str(p) in output for p in paths))
+        self.assertEqual(self._cli("--scope", "work")[0], 1)
+        self.assertFalse((self.state / ".lock").exists())
+        self.assertEqual(self._cli("--scope", "work", "--yes")[0], 0)
+        self.assertFalse(journal.exists())
+        self.assertEqual(set(self.work.iterdir()), {self.state, notes})
+        self.assertEqual(list(self.state.iterdir()), [self.state / ".lock"])
+        self.assertEqual(dest.read_bytes(), b"owned")
+
+    def test_large_active_menu_expands_before_consent_and_respects_lock(self):
+        record = self._run(self.first)
+        other = self._run(self.second)
+        folder = self.work / "jobs" / self.first
+        folder.mkdir(parents=True)
+        for i in range(32):
+            (folder / f"{i}.packet").touch()
+        with story_workflow.lock(self.state), self.assertRaises(OSError):
+            self._cli("--scope", "active", "--yes")
+        self.assertTrue(record.exists())
+        with redirect_stdout(StringIO()) as out, mock.patch("builtins.input", side_effect=["1", "2", "d", "y"]):
+            story_launcher._reset_menu(self.paths, self.cfg)
+        self.assertIn(f"33 items  {folder}", out.getvalue())
+        self.assertIn(str(folder / "31.packet"), out.getvalue())
+        self.assertFalse(folder.exists() or record.exists())
+        self.assertTrue(other.exists())
+
+    def test_installed_uses_undo_for_each_family_and_removes_only_remaining_bundles(self):
+        entries = (self._install(self.first), self._install(self.second, LIPSYNC, "love_1812", state="pending"),
+                   self._install(self.third, MOVIE, "movie_900672401", state="undo_pending"))
+        orphan = self.output / "old/1000002.unity3d"
+        orphan.parent.mkdir()
+        orphan.touch()
+        plan = story_reset.preview_reset(self.paths, "installed")
+        self.assertEqual(set(plan.paths), {orphan, *(dest for dest, _ in entries)})
+        self.assertEqual(story_worker.read(entries[1][1])["state"], "pending")
+        with mock.patch.object(story_apply, "undo", wraps=story_apply.undo) as undo:
+            story_reset.execute_reset(self.paths, plan)
+        self.assertEqual(undo.call_count, 3)
+        for dest, journal in entries:
+            self.assertFalse(dest.exists())
+            self.assertEqual(story_worker.read(journal)["state"], "undone")
+        self.assertFalse(orphan.exists())
+        self.assertFalse(story_reset.preview_reset(self.paths, "installed").paths)
+
+    def test_edited_install_never_falls_through_to_unreceipted_cleanup(self):
+        edited, journal = self._install(self.first)
+        edited.write_bytes(b"manual edit")
+        healthy, _ = self._install(self.second, MOVIE, "movie_900672401")
+        self.assertEqual(self._cli("--scope", "all", "--yes")[0], 1)
+        self.assertTrue(healthy.exists())
+        code, message = self._cli("--scope", "installed", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("manually edited", message)
+        self.assertFalse(healthy.exists())
+        self.assertEqual(edited.read_bytes(), b"manual edit")
+        self.assertEqual(story_worker.read(journal)["state"], "installed")
+
+    def test_reset_all_requires_exact_confirmation_and_uninstalls_first(self):
+        dest, journal = self._install(self.first)
+        record = self.state / f"{self.first}.json"
+        extra = self.output / "storydata_1000003.unity3d"
+        extra.touch()
+        with redirect_stdout(StringIO()), mock.patch("builtins.input", side_effect=["4", "y", "2", ""]):
+            story_launcher._reset_menu(self.paths, self.cfg)
+            story_launcher._reset_menu(self.paths, self.cfg)
+        self.assertTrue(all(p.exists() for p in (record, journal, dest, extra)))
+        with mock.patch.object(story_apply, "undo", side_effect=OSError("busy")), self.assertRaises(OSError):
+            self._cli("--scope", "all", "--yes")
+        self.assertTrue(all(p.exists() for p in (record, journal, dest, extra)))
+        with redirect_stdout(StringIO()), mock.patch("builtins.input", side_effect=["4", "RESET"]):
+            story_launcher._reset_menu(self.paths, self.cfg)
+        self.assertFalse(any(p.exists() for p in (record, journal, dest, extra)))
+        self.assertEqual(list(self.state.iterdir()), [self.state / ".lock"])
+
+    def test_forbidden_roots_selectors_and_forged_global_receipt(self):
+        dest, journal = self._install(self.first)
+        for path in (self.cdn, self.cdn / "a", self.tl, self.resources / "Global",
+                     Path.home(), Path(self.root.anchor), story_workflow._REPO_ROOT):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                story_reset.preview_reset(replace(self.paths, work_dir=path), "work")
+        with self.assertRaises(ValueError):
+            story_reset.preview_reset(replace(self.paths, output_subdir="Global"), "installed")
+        for args in (("--scope", "active", "--run", "../Global"), ("--scope", "work", "--run", self.first),
+                     ("--scope", "all", "--type", "movie"), ()):
+            with self.assertRaises(ValueError):
+                self._cli(*args, "--yes")
+        story_worker.save(journal, story_worker.read(journal) | {"file": str(self.protected[0])})
+        with self.assertRaisesRegex(ValueError, "Unsafe receipt"):
+            self._cli("--scope", "all", "--yes")
+        self.assertTrue(dest.exists())
+
+    def test_symlink_or_windows_junction_and_stale_preview_rejected(self):
+        dest, _ = self._install(self.first)
+        plan = story_reset.preview_reset(self.paths, "all")
+        jobs = self.work / "jobs"
+        jobs.mkdir()
+        with self.assertRaisesRegex(ValueError, "targets changed"):
+            story_reset.execute_reset(self.paths, plan)
+        for link in (jobs / "link", self.output / "link"):
+            if os.name == "nt":
+                import _winapi
+                _winapi.CreateJunction(str(self.resources / "Global"), str(link))
+            else:
+                link.symlink_to(self.resources / "Global", target_is_directory=True)
+            try:
+                with self.assertRaises(story_files.StoryValidationError):
+                    self._cli("--scope", "all", "--yes")
+            finally:
+                if os.name == "nt":
+                    link.rmdir()
+                else:
+                    link.unlink()
+        self.assertTrue(dest.exists())
 
 
 class StoryPacketHardeningTests(unittest.TestCase):

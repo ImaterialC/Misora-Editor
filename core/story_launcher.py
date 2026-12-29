@@ -10,7 +10,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from . import story_kyouka
+from . import story_kyouka, story_reset
 from . import story_dashboard as dashboard
 from . import story_worker as worker
 from .bundle_io import BundleIOError
@@ -432,8 +432,111 @@ _MAIN = {
     "10": ("Sync CDN via Kyouka (S)",
            "Download story sources for all types or one selected type.\n"
            "This does not install translations."),
+    "11": ("Delete / Reset (Queue, Jobs, Installed, Reset All)",
+           "Review active runs, local work or installed translations before\n"
+           "deleting them. CDN sources and Global translations stay safe."),
     "0": ("Exit", "Close the wizard. Saved runs remain available next time."),
 }
+
+
+def _show_reset_menu():
+    print("\nMISORA STORY - Delete / Reset")
+    print(_RULE)
+    _option(1, "Delete active queue / run(s)",
+            "Select one or all active runs. Delete their jobs and replies.\n"
+            "Keep installed files and their undo receipts.")
+    _option(2, "Clear all jobs, work & caches",
+            "Delete all runs, inbox files, caches and undo receipts.\n"
+            "Installed translations stay in the game.")
+    _option(3, "Remove all Misora-installed translations",
+            "Undo verified installs and remove remaining Auto/Misora bundles.\n"
+            "Keep edited installs, Global and manual translations.")
+    _option(4, "Reset All (Delete queue, all work & Misora-installed files)",
+            "Remove installs first, then clear local work. Keep CDN sources,\n"
+            "Global translations, glossary and settings. Requires RESET.")
+    _option(0, "Back to Main Menu", "Return without deleting anything.")
+    print(_RULE)
+
+
+def _show_reset_preview(plan, *, compact=False):
+    print(f"\nDelete / Reset preview ({plan.scope})")
+    if plan.runs:
+        print("Active runs:", ", ".join(plan.runs))
+    if plan.scope in ("installed", "all"):
+        print(f"Auto/Misora: {len(plan.bundles):,} bundles to remove, {len(plan.warnings):,} protected, "
+              f"{len(plan.receipts):,} receipts to undo, {len(plan.remaining):,} without receipts")
+    if compact:
+        # Group work under the outermost reviewed directory. A run never includes its siblings.
+        folders = {item.path for item in plan.work if item.directory}
+        groups = Counter(path.parent for path in plan.bundles)
+        for item in plan.work:
+            root = item.path
+            while root.parent in folders:
+                root = root.parent
+            groups[root] += 1
+        for path, count in groups.items():
+            print(f"  {count:>7,} items  {path}")
+    else:
+        for receipt in plan.receipts:
+            print("  Undo receipt", receipt.journal.path)
+        for path in plan.paths:
+            print("  Delete", path)
+    print(f"Total to delete: {plan.file_count:,} files and {plan.directory_count:,} directories")
+    if plan.scope == "work":
+        print("This erases undo receipts and edit protection. Installed files stay in place.")
+    for warning in plan.warnings:
+        print("WARNING:", warning)
+
+
+def reset_action(paths, cfg, scope, run=None, *, interactive=False, yes=False, dry_run=False):
+    plan = story_reset.preview_reset(paths, scope, run, config_path=cfg)
+    compact = interactive and len(plan.paths) > 30
+    _show_reset_preview(plan, compact=compact)
+    if plan.warnings and scope == "all":
+        print("Reset All blocked. Resolve the disputed files first. Nothing deleted.")
+        return 1
+    if dry_run or not (plan.paths or plan.receipts):
+        print("Dry run. Nothing deleted." if dry_run else "Nothing to delete.")
+        return int(bool(plan.warnings))
+    if interactive:
+        prompt = "Type RESET to confirm > " if scope == "all" else "Delete these items? [y/N] "
+        answer = input(("D for full paths. " if compact else "") + prompt)
+        if compact and answer.lower() == "d":
+            _show_reset_preview(plan)
+            answer = input(prompt)
+        yes = answer == "RESET" if scope == "all" else answer.strip().lower() == "y"
+    if not yes:
+        print("Cancelled." if interactive else "Nothing deleted. Supply --yes to confirm.")
+        return 0 if interactive else 1
+    story_reset.execute_reset(paths, plan, config_path=cfg)
+    print(f"Deleted {plan.file_count:,} files and {plan.directory_count:,} directories.")
+    return int(bool(plan.warnings))
+
+
+def _reset_menu(paths, cfg):
+    _show_reset_menu()
+    command = input("Choice > ").strip()
+    if command in ("", "0"):
+        return
+    scopes = dict(zip(("1", "2", "3", "4"), story_reset.SCOPES))
+    if command not in scopes:
+        raise ValueError("Choose 1-4 or 0 to go back.")
+    scope = scopes[command]
+    run = None
+    if scope == "active":
+        runs = story_reset.active_runs(paths)
+        if not runs:
+            print("No active runs.")
+            return
+        options = {("All active runs", f"Delete all {len(runs):,} active queues across all types."): "all"}
+        options.update({(key, "Delete only this run and its job files."): key for key in runs})
+        selection = choose("Select active runs", options)
+        if selection is None:
+            return
+        if selection != "all":
+            run = selection
+    if reset_action(paths, cfg, scope, run, interactive=True) == 0:
+        return scope
 
 
 def hold_options(categories, *, interactive):
@@ -571,6 +674,7 @@ def _scope(title, verb):
 
 def _launcher(args, cfg, overrides, family):
     guided = True
+    snapshot = True
     while True:
         paths, sources, wrap, no_db = _resolve(args, cfg, overrides, family)
         no_db = no_db or not paths.master_db
@@ -590,7 +694,8 @@ def _launcher(args, cfg, overrides, family):
                 lib = _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
                 ensure_safe_directory(lib.state)
                 with lock(lib.state):
-                    libraries = _scan_libraries(lib, snapshot=True)
+                    libraries = _scan_libraries(lib, snapshot=snapshot)
+                    snapshot = True
                     _show_runs(libraries)
                 # Waiting at the main prompt must not block a scripted apply.
                 command = input("Story > ").strip()
@@ -608,14 +713,17 @@ def _launcher(args, cfg, overrides, family):
             print("Story:", exc)
             guided = False
             _option("Enter", "Retry", "Scan again after correcting paths or downloading sources.")
-            for key in ("5", "7", "8", "10", "0"):
+            for key in ("5", "7", "8", "10", "11", "0"):
                 _option(key, *_MAIN[key])
             command = input("Story > ").strip()
             lib = None
         try:
             if command == "0":
                 return 0
-            if command in ("7", "8"):
+            if command == "11":
+                # Do not immediately recreate inventory caches after a work reset.
+                snapshot = _reset_menu(paths, cfg) not in ("work", "all")
+            elif command in ("7", "8"):
                 action = "check-integrity" if command == "7" else "inspect-translations"
                 installed_tools(args, cfg, paths, wrap, no_db, action, launcher=True)
             elif command.lower() in ("s", "10"):
@@ -632,7 +740,7 @@ def _launcher(args, cfg, overrides, family):
             elif command == "5":
                 _settings(cfg, paths, sources, family, wrap)
             elif command:
-                print("Invalid command. Enter 1-10, S, or 0.")
+                print("Invalid command. Enter 1-11, S, or 0.")
         except _ERRORS as exc:
             print("Story:", exc)
 
