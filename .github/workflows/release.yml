@@ -1,6 +1,6 @@
 name: Create new release
 
-on:
+"on":
   workflow_run:
     workflows: ["Pure-Python Headless CI"]
     types: [completed]
