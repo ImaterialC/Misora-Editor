@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `308099aa050ebb15c5110bfba3d811236cca1c8c`
+- Indexed Source Revision: `699e57145a2487567b641c8fe13177732009fbe2`
 - Indexed Python files: 135
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,7 +12,7 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `ed5aa1b0e9b054c4d282b3ee74a86289f859ce8d8f109840e860e7eb12695b97` | 0 |
+| `__init__.py` | `7b22a84a968a958f6ac27d7ec6156a00f0e6121e45d9c110da77092ac115db70` | 0 |
 | `assets/__init__.py` | `de5ad5cb29babb13990158ea9c65b008fa277e0dfed9a2f00df0a3027930140c` | 0 |
 | `assets/icon.py` | `d4e25382e76a92cabc25129bdcabe5c696998d7713931f7577a83fddf3629d4e` | 9 |
 | `assets/preview_frames.py` | `b55f36432bd84babd3e1f1c932189e9292044247bdd27e8183787b46cece6e87` | 14 |
