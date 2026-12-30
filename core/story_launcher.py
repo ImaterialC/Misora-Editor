@@ -26,7 +26,7 @@ from .story_config import (
     validate_agent_batch_tokens, validate_batch_tokens, normalize_workflow_config,
     load_misora_config, save_workflow_config, _is_translation_root, _regular_db,
     resolve_workflow_paths, select_targets, lock, checked, _workflow_module,
-    _read_kyouka_inventory, _scan_redirected_resources_all,
+    _read_kyouka_inventory, _scan_redirected_resources_all, is_path_within,
 )
 from .story_dispatch import (
     _batch_prompts, FAMILY_LABEL, _check_batch_size, _transport, _archive_return,
@@ -1145,13 +1145,23 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
     print(f"  Proven non-translatable: {sum(len(lib.proven) for lib in libraries):,} skipped")
     active_count = sum(len(_active(lib)) for lib in libraries)
     iso_count = sum(len(lib.isolations) for lib in libraries)
+    held_count = sum(
+        1 for lib in libraries for st in lib.busy.values() if st == "held"
+    )
+    alert_count = sum(
+        1 for lib in libraries for st in lib.busy.values() if st in _RECEIPT_ALERTS
+    )
     legacy = sum(len(lib.old) + sum(r.get("version") != 4 for r in lib.runs.values()) for lib in libraries)
     auto_box_on = bool(getattr(libraries[0], "auto_insert_box", getattr(base_paths, "auto_insert_box", False)))
     from . import story_parallel as _parallel
     eff_workers = _parallel.default_cpu_workers(getattr(base_paths, "workers", 0))
     worker_label = f"Auto ({eff_workers})" if getattr(base_paths, "workers", 0) == 0 else str(eff_workers)
-    summary_bits = [f"Active runs  {active_count:,}", f"Isolated  {iso_count:,}",
-                    f"CPU Workers  {worker_label}"]
+    summary_bits = [f"Active runs  {active_count:,}", f"Isolated  {iso_count:,}"]
+    if held_count:
+        summary_bits.append(f"Held  {held_count:,}")
+    if alert_count:
+        summary_bits.append(f"Receipt alerts  {alert_count:,}")
+    summary_bits.append(f"CPU Workers  {worker_label}")
     if legacy:
         summary_bits.append(f"Legacy jobs  {legacy:,} retained")
     print("  " + "  |  ".join(summary_bits))
@@ -1164,6 +1174,13 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
     active_records = [(lib, r) for lib in libraries for r in _active(lib)]
     active_records.sort(key=lambda pair: pair[1].get("created", 0), reverse=True)
     inbox_zips = _inbox_zip_count(base_paths.work_dir)
+    if totals["ready"] or inbox_zips:
+        drift_parts = []
+        if totals["ready"]:
+            drift_parts.append(f"{totals['ready']:,} ready episode(s)")
+        if inbox_zips:
+            drift_parts.append(f"{inbox_zips:,} inbox ZIP(s)")
+        print(f"  Unapplied drift: {', '.join(drift_parts)} — choose Option 2 (Collect & Apply) to install.")
     if active_records or inbox_zips:
         print(_RULE)
         print(f"  Active Runs ({len(active_records)}) · Inbox ZIPs: {inbox_zips}")
@@ -1173,6 +1190,11 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
             print(f"  ... and {len(active_records) - 8} more active runs")
 
     all_warnings: list[str] = [w.message if hasattr(w, "message") else str(w) for w in warnings]
+    if base_paths.work_dir and not is_path_within(base_paths.work_dir, _REPO_ROOT):
+        all_warnings.append(
+            f"work_dir ({base_paths.work_dir}) is outside Misora workspace ({_REPO_ROOT}) — "
+            "IDE-scoped Agents may report workspace-inaccessible unless added to the workspace or moved inside it."
+        )
     work_rem_h = health_map.get("work_dir_remote")
     work_remote_slug = work_rem_h.extra.get("slug") if work_rem_h and work_rem_h.ok else None
     if work_remote_slug and base_paths.web_repo and work_remote_slug.casefold() == base_paths.web_repo.casefold():
@@ -2109,6 +2131,11 @@ def handoff(lib, run, *, present=True):
     write_bytes_atomic(path, dashboard.render_unified(all_views, active_run=run).encode())
     effective_present = present and not getattr(lib, "_suppress_handoff_present", False)
     if effective_present:
+        if via in ("agent", "hybrid") and not is_path_within(lib.paths.work_dir, _REPO_ROOT):
+            print(
+                f"  [!] Note: Agent job folder ({lib.exchange(run)}) is outside Misora workspace ({_REPO_ROOT}) — "
+                "ensure your Agent has access or move Work folder inside the workspace."
+            )
         if via == "agent" and prompt and any(r["status"] in ("Pending", "Translating") for r in rows):
             if record.get("agent_hash"):
                 worker.check_job_hygiene(lib.exchange(run), expected=record["agent_hash"])

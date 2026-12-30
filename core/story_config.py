@@ -629,6 +629,16 @@ def _scan_redirected_resources(
     )[family.name]
 
 
+def is_path_within(child: Path | None, parent: Path | None) -> bool:
+    """Return True when child resolves inside parent (cross-drive / OSError safe)."""
+    if child is None or parent is None:
+        return False
+    try:
+        return Path(child).resolve().is_relative_to(Path(parent).resolve())
+    except (OSError, ValueError):
+        return False
+
+
 def _paths_overlap_resolved(path_a: Path, path_b: Path) -> bool:
     ra = path_a.resolve()
     rb = path_b.resolve()

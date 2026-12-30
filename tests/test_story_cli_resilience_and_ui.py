@@ -1372,9 +1372,12 @@ class StoryRev4HardeningAndQCTests(unittest.TestCase):
             with redirect_stdout(out2), mock.patch("sys.stderr", io.StringIO()):
                 story_worker.run_worker(root, {"batch": b1, "t": replies})
             ok2 = json.loads(out2.getvalue().splitlines()[0])[1]
-            self.assertEqual(ok2["confirmed"], 1)
+            # Deterministic _auto_fix_brackets() restores [Gourmet Guild] -> 【Gourmet Guild】 at 0 retries.
+            self.assertEqual(ok2["confirmed"], 8)
             self.assertEqual(ok2["isolated"], 0)
-            self.assertEqual(ok2["retry"], 7)
+            self.assertNotIn("retry", ok2)
+            ckpt = json.loads((root / "results" / ".ckpt_1008402.json").read_text("utf-8"))
+            self.assertEqual(ckpt["t"]["1"], "Members of 【Gourmet Guild】.")
 
     def test_worker_agent_groups_and_hygiene(self):
         with tempfile.TemporaryDirectory() as td:

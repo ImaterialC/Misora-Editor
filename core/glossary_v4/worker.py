@@ -9,12 +9,20 @@ import re
 import threading
 
 from .catalog import Snapshot, decode
-from .masking import GlossaryPlaceholderEngine, MAX_TRANSLATION, PROTECTED_SPAN_RE, _PROTECTED_SPAN_RE_V1
+from .masking import (
+    GlossaryPlaceholderEngine,
+    MAX_TRANSLATION,
+    PROTECTED_SPAN_RE,
+    STRUCTURAL_PROTECTED_RE,
+    _PROTECTED_SPAN_RE_V1,
+    _STRUCTURAL_PROTECTED_RE_V1,
+)
 
 # Bump on changes to resolution, selection, masking or restoration semantics.
 ADAPTER_V1 = "misora-v4-01/b3b12ded/1"
 ADAPTER = "misora-v4-01/b3b12ded/2"
 _ADAPTER_SPAN_RE = {ADAPTER_V1: _PROTECTED_SPAN_RE_V1, ADAPTER: PROTECTED_SPAN_RE}
+_ADAPTER_STRUCTURAL_RE = {ADAPTER_V1: _STRUCTURAL_PROTECTED_RE_V1, ADAPTER: STRUCTURAL_PROTECTED_RE}
 MAX_STATE = 32 * 1024 * 1024
 _RUBY_SPAN_RE = re.compile(r"\[rub:[^\]]*\]|\[/rub\]|</?rub(?:\s[^>]*)?>", re.IGNORECASE)
 _RUBY_EMPTY_BODY_RE = re.compile(r"\[rub:[^\]]*\]\s*\[/rub\]", re.IGNORECASE)
@@ -281,15 +289,23 @@ class Assignment:
             return {"line": line_id, "hold": report.hard_errors}
         if any(c in report.restored_en for c in "=\r\n") or len(report.restored_en) > MAX_TRANSLATION:
             return {"line": line_id, "hold": "invalid restored value"}
-        spans = self.engine.protected_span_re
+        spans = _ADAPTER_STRUCTURAL_RE[self._adapter]
         if not _protected_spans_match(spans, source, report.restored_en):
             return {"line": line_id, "hold": "protected spans changed"}
         flags = list(dict.fromkeys(report.soft_flags + report.avoid_warnings))
+        advisories = list(dict.fromkeys(report.advisories))
         if ("line", line_id) in self.gaps:
             flags.append(self.gaps[("line", line_id)])
         if cautions:
-            flags.append("Review ambiguous reference: " + ", ".join(cautions))
-        return {"line": line_id, "value": report.restored_en, "flags": flags}
+            msg = "Review ambiguous reference: " + ", ".join(cautions)
+            flags.append(msg)
+            advisories.append(msg)
+        out = {"line": line_id, "value": report.restored_en, "flags": flags}
+        if advisories:
+            out["advisories"] = advisories
+        if report.auto_fixes:
+            out["auto_fixes"] = report.auto_fixes
+        return out
 
     def fix_name(self, line_id: str | int, source: str, value: str) -> dict:
         """Only for an entire literal name field. An avoid list alone is not approval."""
@@ -305,6 +321,8 @@ class Assignment:
         row = matches[0]
         if value == row["en"]:
             return result
+        if row.get("enforce") == "advisory":
+            return result
         # Only literal avatar fields with a mandatory, unambiguous spelling.
         competing = any(other["en"].casefold() == value.casefold() or
                         (other["id"] != row["id"] and any(
@@ -312,9 +330,9 @@ class Assignment:
                         for other in rows)
         if (row["category"] == "character" and row.get("subtype") == "avatar_name"
                 and row.get("mode") == "auto" and row.get("enforce") == "error"
-                and "entity_id" not in row and row["jp"] == source
-                and value in row.get("avoid", []) and not competing
-                and all(word.isalpha() for word in (value, row["en"]))):
+                and "entity_id" not in row
+                and source in (row["jp"], *row.get("aliases_jp", []))
+                and not competing):
             checked = self.fix_name(line_id, source, row["en"])
             if "flag" not in checked:
                 return dict(checked, before=value)

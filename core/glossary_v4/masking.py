@@ -63,6 +63,25 @@ PROTECTED_SPAN_RE = re.compile(
     _PROTECTED_SPAN_RE_V1.pattern + r"|\[color(?:=|\ue000)[^\]\r\n]*\]|\[/color\]",
     _PROTECTED_SPAN_RE_V1.flags,
 )
+# Structural parity regexes for post-restoration checks: protect %3D inside markup tags
+# while allowing literal '=' <-> '%3D' in prose/titles without breaking masking/replay.
+_STRUCTURAL_PROTECTED_RE_V1 = re.compile(
+    r"<(?:color|size|b|i|rub|/color|/size|/b|/i|/rub)(?:[^<>]*)?>"
+    r"|\[(?:[0-9A-Fa-f]{6,8}(?:[,-][0-9A-Fa-f]{6,8})?|-)\]"
+    r"|\[rub:[^\]\r\n]*\]|\[/rub\]"
+    r"|\[/?size(?:(?:=|%3D|\ue000)[^\]\r\n]*)?\]"
+    r"|\[url(?:=|%3D|\ue000)[^\]\r\n]*\]|\[/url\]"
+    r"|\[/\]"
+    r"|\[/?(?:b|i|u|s|sub|sup|c)\]"
+    r"|\{[A-Za-z0-9_]+\}"
+    r"|%[sd]"
+    r"|\\n|\r\n|\r|\n",
+    re.IGNORECASE,
+)
+STRUCTURAL_PROTECTED_RE = re.compile(
+    _STRUCTURAL_PROTECTED_RE_V1.pattern + r"|\[color(?:=|%3D|\ue000)[^\]\r\n]*\]|\[/color\]",
+    _STRUCTURAL_PROTECTED_RE_V1.flags,
+)
 KATAKANA_STUTTER_RE = re.compile(r"([ァ-ヶ]{1,2})[ーッっ]?([、・… \t\u3000]+)$")
 _SINGLE_KANJI_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3005]")
 KISHI_STUTTER_RE = re.compile(r"(?:^|[\s「『（(。！？!?…　]|\\n)き[、・…]+$")
@@ -101,6 +120,8 @@ class IntegrityReport:
     hard_errors: List[str] = field(default_factory=list)
     soft_flags: List[str] = field(default_factory=list)
     avoid_warnings: List[str] = field(default_factory=list)
+    advisories: List[str] = field(default_factory=list)
+    auto_fixes: List[Dict[str, Any]] = field(default_factory=list)
 
 
 def _find_all_intervals(text: str, needle: str) -> List[Tuple[int, int]]:
@@ -538,6 +559,8 @@ class GlossaryPlaceholderEngine:
         hard_errors: List[str] = []
         soft_flags: List[str] = []
         avoid_warnings: List[str] = []
+        advisories: List[str] = []
+        auto_fixes: List[Dict[str, Any]] = []
 
         # Normalize literal \\n and real newline wraps (CRLF, CR, LF) for structural inspection
         norm_en = re.sub(r"\\n|\r\n|\r|\n", " ", en_text)
@@ -614,9 +637,9 @@ class GlossaryPlaceholderEngine:
                     continue  # Auto-allow 1st-person self-reference elision
                 if self_ref == "mixed" and has_first_person_en:
                     continue  # Deterministic 'mixed' license when EN uses 1st-person pronoun
-                soft_flags.append(
-                    f"Self-reference drop for {tok} (self_ref_style={self_ref!r}): input={in_count}, output=0"
-                )
+                msg = f"Self-reference drop for {tok} (self_ref_style={self_ref!r}): input={in_count}, output=0"
+                soft_flags.append(msg)
+                advisories.append(msg)
                 continue
 
             if speaker_id is not None and speaker_id in members:
@@ -666,13 +689,7 @@ class GlossaryPlaceholderEngine:
                 soft_flags=soft_flags,
             )
 
-        # 4. Post-restoration guardrails & active-line avoid audit
-        norm_restored = re.sub(r"\\n|\r\n|\r|\n", " ", restored)
-
-        for pat_id, pat_re, reason in self.forbidden_rhs:
-            if pat_re.search(norm_restored):
-                hard_errors.append(f"[{pat_id}] {reason}")
-
+        # 4. Post-restoration guardrails, deterministic avoid auto-fix & active-line avoid audit
         audit_ids: List[int] = []
         seen_audit: Set[int] = set()
 
@@ -701,6 +718,33 @@ class GlossaryPlaceholderEngine:
                         _add_audit_id(int(entry["id"]))
                         _add_audit_id(self.token_id_for(entry))
 
+        # Deterministic host-side auto-fix for unambiguous context-proven error/warning avoid hits,
+        # with automatic rollback if re-check fails.
+        pre_autofix = restored
+        fixed_en, applied_fixes = self._auto_fix_avoid_restored(restored, audit_ids)
+        if applied_fixes:
+            norm_fixed = re.sub(r"\\n|\r\n|\r|\n", " ", fixed_en)
+            pre_spans = [m.group(0) for m in STRUCTURAL_PROTECTED_RE.finditer(pre_autofix)]
+            fix_spans = [m.group(0) for m in STRUCTURAL_PROTECTED_RE.finditer(fixed_en)]
+            has_new_eq = ("=" in fixed_en and "=" not in pre_autofix)
+            if (
+                len(fixed_en) <= MAX_TRANSLATION
+                and not has_new_eq
+                and not LEAK_RE.search(fixed_en)
+                and pre_spans == fix_spans
+                and not any(pat_re.search(norm_fixed) for _, pat_re, _ in self.forbidden_rhs)
+            ):
+                restored = fixed_en
+                auto_fixes = applied_fixes
+            else:
+                restored = pre_autofix
+
+        norm_restored = re.sub(r"\\n|\r\n|\r|\n", " ", restored)
+
+        for pat_id, pat_re, reason in self.forbidden_rhs:
+            if pat_re.search(norm_restored):
+                hard_errors.append(f"[{pat_id}] {reason}")
+
         for eid in audit_ids:
             entry = self.entries_by_id.get(eid)
             if not entry:
@@ -721,6 +765,7 @@ class GlossaryPlaceholderEngine:
                         soft_flags.append(msg)
                     elif enforce == "advisory":
                         avoid_warnings.append(msg)
+                        advisories.append(msg)
 
         if hard_errors:
             return IntegrityReport(
@@ -729,6 +774,8 @@ class GlossaryPlaceholderEngine:
                 hard_errors=hard_errors,
                 soft_flags=soft_flags,
                 avoid_warnings=avoid_warnings,
+                advisories=advisories,
+                auto_fixes=auto_fixes,
             )
 
         status = "soft_flag" if soft_flags else "pass"
@@ -738,4 +785,56 @@ class GlossaryPlaceholderEngine:
             hard_errors=[],
             soft_flags=soft_flags,
             avoid_warnings=avoid_warnings,
+            advisories=advisories,
+            auto_fixes=auto_fixes,
         )
+
+    def _auto_fix_avoid_restored(
+        self, restored: str, audit_ids: Sequence[int]
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        """Replace unambiguous context-proven error/warning avoid hits outside protected markup."""
+        candidates: List[Tuple[int, int, str, int, str]] = []
+        for eid in audit_ids:
+            entry = self.entries_by_id.get(eid)
+            if not entry:
+                continue
+            if entry.get("enforce", "advisory") not in ("error", "warning"):
+                continue
+            rec = str(entry.get("en") or "").strip()
+            if not rec or " / " in rec or any(c in rec for c in "=\r\n"):
+                continue
+            for bad in entry.get("avoid", ()):
+                pat = _avoid_pattern_for_entry(bad, entry)
+                for m in pat.finditer(restored):
+                    s, e = m.start(), m.end()
+                    if restored[s:e] == rec:
+                        continue
+                    candidates.append((s, e, rec, int(eid), str(entry.get("jp") or "")))
+        if not candidates:
+            return restored, []
+        protected = [(m.start(), m.end()) for m in STRUCTURAL_PROTECTED_RE.finditer(restored)]
+        candidates.sort(key=lambda item: (-(item[1] - item[0]), item[0]))
+        chosen: List[Tuple[int, int, str, int, str]] = []
+        for s, e, rec, eid, jp in candidates:
+            if any(ps < e and s < pe for ps, pe in protected):
+                continue
+            if any(cs < e and s < ce for cs, ce, _, _, _ in chosen):
+                continue
+            chosen.append((s, e, rec, eid, jp))
+        if not chosen:
+            return restored, []
+        chosen.sort(key=lambda item: item[0], reverse=True)
+        out = restored
+        applied: List[Dict[str, Any]] = []
+        for s, e, rec, eid, jp in chosen:
+            before = out[s:e]
+            out = out[:s] + rec + out[e:]
+            applied.append({
+                "kind": "glossary_v4_avoid",
+                "glossary_entry_id": eid,
+                "jp": jp,
+                "before": before,
+                "after": rec,
+            })
+        applied.reverse()
+        return out, applied

@@ -17,7 +17,18 @@ JUNK = re.compile(
     r"|\b(?:TODO|TBD|FIXME|untranslated|lorem ipsum)\b"
     r"|^\s*(?:N/A|xxx|test translation|dummy|placeholder)\s*$"
 )
-TOKEN = re.compile(r"(\[\[G_[^\]\r\n]+\]\]|\[[^\]\n]*\]|</?(?:size|color|b|i|rub)[^<>]*>|\{[^}\n]*\}|%[sd]|%3D)", re.IGNORECASE)
+TOKEN = re.compile(r"(\[\[G_[^\]\r\n]+\]\]|\[[^\]\n]*\]|</?(?:size|color|b|i|rub)[^<>]*>|\{[^}\n]*\}|%[sd])", re.IGNORECASE)
+_LATIN_MIDDOT_RE = re.compile(r"(?<=[A-Za-z])・(?=[A-Za-z])")
+_SINGLE_ASCII_BRACKET_RE = re.compile(r"(?<!\[)\[([^\[\]\r\n]+)\](?!\])")
+_MARKUP_BRACKET_RE = re.compile(
+    r"^\[(?:"
+    r"(?:[0-9A-Fa-f]{6,8}(?:[,-][0-9A-Fa-f]{6,8})?|-)"
+    r"|/?(?:b|i|u|s|sub|sup|c|rub|color|size|url)"
+    r"|(?:rub:|(?:color|size|url)(?:=|%3D|\ue000)).*"
+    r"|/"
+    r")\]$",
+    re.IGNORECASE,
+)
 
 
 def encode(obj):
@@ -181,11 +192,31 @@ def save(path, obj):
 def auto_fix(text):
     parts = TOKEN.split(text)
     for i in range(0, len(parts), 2):
-        plain = re.sub(r"(?<=[A-Za-z]) +(?=[,!?])", "", parts[i])
+        plain = _LATIN_MIDDOT_RE.sub("·", parts[i])
+        plain = re.sub(r"(?<=[A-Za-z]) +(?=[,!?])", "", plain)
         # House style: ASCII ellipsis (matches host punctuation auto-resolve).
         plain = re.sub(r"\u2026+", "...", plain)
         parts[i] = re.sub(r"(?<=[A-Za-z])。(?=$|\n)", ".", plain)
     return "".join(parts)
+
+
+def _auto_fix_brackets(src, value):
+    """Deterministically restore 【...】 when source uses 【...】 and reply used non-markup ASCII [...]."""
+    deficit = src.count("【") - value.count("【")
+    if deficit <= 0 or "】" not in src or "[" not in value:
+        return value
+    spans = []
+    for m in _SINGLE_ASCII_BRACKET_RE.finditer(value):
+        raw = m.group(0)
+        if _MARKUP_BRACKET_RE.fullmatch(raw) or raw in src:
+            continue
+        spans.append((m.start(), m.end(), m.group(1)))
+    if not spans or len(spans) > deficit:
+        return value
+    out = value
+    for s, e, inner in reversed(spans):
+        out = out[:s] + f"【{inner}】" + out[e:]
+    return out
 
 
 _GASP_ONLY_SRC = re.compile(r"^[\s\u3000…・ー―─\-～〜っッ！!？?。、.,「」『』（）()♪☆♡♥]+$")
@@ -305,6 +336,50 @@ def _validate_value(line, value):
     check_ruby(value)
 
 
+def _auto_fix_avoid(packet, line, value):
+    """Deterministically replace unambiguous enforce=='error' avoid hits outside TOKEN spans."""
+    candidates = []
+    for tid in line.get("terms", ()):
+        rule = packet.get("term_rules", {}).get(tid, {})
+        if rule.get("enforce") != "error":
+            continue
+        pair = packet.get("terms", {}).get(tid)
+        if not pair or len(pair) < 2:
+            continue
+        canonical = str(pair[1]).strip()
+        if not canonical or " / " in canonical or any(c in canonical for c in "=\r\n"):
+            continue
+        for bad in rule.get("avoid", ()):
+            pattern = rf"(?<![A-Za-z0-9'\u2019]){re.escape(bad)}(?![A-Za-z0-9])"
+            flags = re.IGNORECASE
+            if re.search(pattern, canonical, flags) or re.search(pattern, rule.get("plural_en") or "", flags):
+                flags = 0
+            for m in re.finditer(pattern, value, flags):
+                if m.group(0) != canonical:
+                    candidates.append((m.start(), m.end(), canonical))
+    if not candidates:
+        return value
+    protected = [(m.start(), m.end()) for m in TOKEN.finditer(value)]
+    candidates.sort(key=lambda item: (-(item[1] - item[0]), item[0]))
+    chosen = []
+    for s, e, rec in candidates:
+        if any(ps < e and s < pe for ps, pe in protected):
+            continue
+        if any(cs < e and s < ce for cs, ce, _ in chosen):
+            continue
+        chosen.append((s, e, rec))
+    if not chosen:
+        return value
+    out = value
+    for s, e, rec in sorted(chosen, key=lambda item: item[0], reverse=True):
+        out = out[:s] + rec + out[e:]
+    try:
+        _validate_value(line, out)
+    except ValueError:
+        return value
+    return out
+
+
 def _avoid(packet, line, text):
     for tid in line.get("terms", ()):
         rule = packet.get("term_rules", {}).get(tid, {})
@@ -328,7 +403,8 @@ def _preview(packet, line, value):
         raise ValueError("structured token count changed")
     # Dialogue count changes can be licensed or flagged. Only the host has
     # the full occurrence ledger and can make that distinction.
-    text = auto_fix(value)
+    fixed = _auto_fix_avoid(packet, line, _auto_fix_brackets(src, auto_fix(value)))
+    text = fixed
     for token in set(MASK.findall(src)):
         suffix = packet.get("suffixes", {}).get(token)
         if suffix:
@@ -346,7 +422,7 @@ def _preview(packet, line, value):
     error = check_line(MASK.sub(restore, src), text)
     if error:
         raise ValueError(error)
-    return auto_fix(value)
+    return fixed
 
 
 def _collapse(lines, translations):
@@ -369,10 +445,11 @@ def _collapse(lines, translations):
     return out
 
 
-def _audit_line(key, line, value, assignment, sources):
+def _audit_line_detailed(key, line, value, assignment, sources):
     _validate_value(line, value)
+    pre = _auto_fix_brackets(line["text"], auto_fix(value))
     source = protect_equals(sources[key]) if "role" in line else sources[key]
-    result = assignment.finish(key, source, protect_equals(value))
+    result = assignment.finish(key, source, protect_equals(pre))
     if "hold" in result:
         raise ValueError(result["hold"])
     text = auto_fix(expose_equals(result["value"]))
@@ -380,7 +457,15 @@ def _audit_line(key, line, value, assignment, sources):
     if error:
         raise ValueError(error)
     check_ruby(text)
-    return text, result["flags"]
+    auto_fixes = list(result.get("auto_fixes") or ())
+    if pre != auto_fix(value):
+        auto_fixes.append({"kind": "bracket_restore", "before": value, "after": pre})
+    return text, result["flags"], list(result.get("advisories") or ()), auto_fixes
+
+
+def _audit_line(key, line, value, assignment, sources):
+    text, flags, _advisories, _auto_fixes = _audit_line_detailed(key, line, value, assignment, sources)
+    return text, flags
 
 
 def audit_partial(packet, answer, assignment, sources, *, fallback=None):
@@ -430,32 +515,42 @@ def _persona_drift_warnings(packet, line, text):
     return out
 
 
-def audit(packet, answer, assignment, sources):
+def audit_with_meta(packet, answer, assignment, sources):
     if (set(answer) != {"version", "lines"} or type(answer["version"]) is not int
             or answer["version"] != 4 or not isinstance(answer["lines"], dict)
             or answer["lines"].keys() != packet["lines"].keys()):
         raise ValueError("expected complete v4 reply with exact line IDs")
-    restored, flags = {}, {}
+    restored, flags, advisories, auto_fixes = {}, {}, {}, {}
     for key, line in packet["lines"].items():
         value = answer["lines"][key]
         try:
-            text, warnings = _audit_line(key, line, value, assignment, sources)
+            text, warnings, line_adv, line_fixes = _audit_line_detailed(key, line, value, assignment, sources)
         except ValueError as exc:
             raise ValueError(f"{key}: {exc}") from exc
         restored[key] = text
-        merged = list(warnings or ()) + _persona_drift_warnings(packet, line, text)
+        persona_warns = _persona_drift_warnings(packet, line, text)
+        merged = list(warnings or ()) + persona_warns
         if merged:
             flags[key] = merged
+        merged_adv = list(line_adv or ()) + persona_warns
+        if merged_adv:
+            advisories[key] = list(dict.fromkeys(merged_adv))
+        if line_fixes:
+            auto_fixes[key] = line_fixes
     collapsed = _collapse(packet["lines"], answer["lines"])
     if collapsed:
         raise ValueError(COLLAPSE_REASON + ": " + ", ".join(sorted(collapsed)))
+    return restored, flags, advisories, auto_fixes
+
+
+def audit(packet, answer, assignment, sources):
+    restored, flags, _advisories, _auto_fixes = audit_with_meta(packet, answer, assignment, sources)
     return restored, flags
 
 
 BATCH_RULE = (
     'Write _out.txt: @batch <tok>, @ID + newline + 1 line (or @hold ID + newline + reason), @end '
-    '(escape leading @ as @@). Keep tags/vars/ruby/Japanese 【...】 brackets verbatim '
-    '(NEVER convert 【...】 to ASCII [...]); keep each [[G_...]] mask on its EXACT source line ID; '
+    '(escape leading @ as @@). Keep tags/vars/ruby/【...】 brackets & each [[G_...]] mask on its exact source line ID; '
     'no <br>/breaks. '
     'PERSONA: Match speakers (tone, calls_yuuki, self_ref_style: third_person_name never uses I/my, Avoid rules). '
     'Run step _out.txt until rem=0.'

@@ -459,11 +459,13 @@ class Library:
                                     ckpt_base = self.result(run_id, sid)
                                     checkpoint = checked(ckpt_base.with_name(".ckpt_" + ckpt_base.name))
                                     try:
-                                        _, _, isolated, finished = worker.checkpoint_details(
+                                        _, held, isolated, finished = worker.checkpoint_details(
                                             checkpoint, agent_hash, binding["lines"])
                                         if finished and isolated:
                                             # Keep the reservation until apply durably records the case.
                                             status = "Isolated"
+                                        elif finished and held:
+                                            status = "held"
                                     except (ValueError, OSError):
                                         status = "invalid result"
                     self.busy.setdefault(sid, status)
@@ -980,7 +982,9 @@ class Library:
 
     def review(self, run, sid, glossary, answer):
         fields, packet, assignment = self.replay(run, sid, glossary)
-        restored, flags = worker.audit(packet, answer, assignment, sources(fields))
+        restored, flags, advisories, auto_fixes = worker.audit_with_meta(
+            packet, answer, assignment, sources(fields),
+        )
         # Check 2a — Deterministic zero-false-positive QC (linebreak hacks, intra-box dupes, anti-stripping).
         qc_errors, qc_warnings = story_qc.check_translation_qc(
             packet, restored, fields, family=self.family, sid=sid,
@@ -990,7 +994,12 @@ class Library:
             raise ValueError(f"QC rejected: {summary}")
         for w in qc_warnings:
             flags.setdefault(w.slot or "_episode", []).append(f"qc:{w.code}: {w.message}")
-        return fields, restored, {"flags": flags, "gaps": list(assignment.gaps.items())}
+        report = {"flags": flags, "gaps": list(assignment.gaps.items())}
+        if advisories:
+            report["advisories"] = advisories
+        if auto_fixes:
+            report["auto_fixes"] = auto_fixes
+        return fields, restored, report
 
     def verify_run(self, run, *, as_json: bool = False):
         """Scriptable 2-gate dry-run verifier (Check 1 Health + Check 2 QC) without installing."""
@@ -1085,7 +1094,7 @@ class Library:
             resolve_isolation(self.state, self.family, sid, run=run, stale=stale)
             del self.isolations[sid]
 
-    def _quarantine(self, run, sid, glossary, answer, reason, *, hints=None, fallback=None):
+    def _quarantine(self, run, sid, glossary, answer, reason, *, hints=None, fallback=None, candidates=None):
         fields, packet, assignment = self.replay(run, sid, glossary)
         binding = self.current(run)["bindings"][sid]
         case = self.isolations.get(sid)
@@ -1101,9 +1110,30 @@ class Library:
             for key in hints:
                 saved.pop(key, None)
             defects.update(hints)
+        cand_map = {}
+        if case and case["source_sha"] == binding["sha"]:
+            for k, v in (case.get("isolated_candidates") or {}).items():
+                if k in defects and isinstance(v, str) and v:
+                    cand_map[k] = v
+        ans_lines = answer.get("lines") if isinstance(answer, dict) else None
+        if isinstance(ans_lines, dict):
+            for k in defects:
+                v = ans_lines.get(k)
+                if isinstance(v, str) and v:
+                    cand_map[k] = v
+        ans_cands = answer.get("isolated_candidates") if isinstance(answer, dict) else None
+        if isinstance(ans_cands, dict):
+            for k, v in ans_cands.items():
+                if k in defects and isinstance(v, str) and v:
+                    cand_map[k] = v
+        if isinstance(candidates, dict):
+            for k, v in candidates.items():
+                if k in defects and isinstance(v, str) and v:
+                    cand_map[k] = v
         self.isolations[sid] = record_isolation(
             self.state, self.family, sid, run=run, source_sha=binding["sha"],
-            preserved_lines=saved, isolated_slots=defects, episode_error=reason)
+            preserved_lines=saved, isolated_slots=defects, episode_error=reason,
+            isolated_candidates=cand_map or None)
         print(sid, "isolated", reason, "| preserved", len(saved))
         path = self._reply(run, sid)
         return {"isolated": True, "reason": reason, "mtime": path.stat().st_mtime_ns if path.exists() else 0}
@@ -1111,7 +1141,12 @@ class Library:
     def apply(self, run, *, rejected=None):
         if rejected is None and self.current(run).get("batches"):
             return self.collect(run)
-        return self._apply_prepared(run, self.prepare(run), rejected or {})
+        code = self._apply_prepared(run, self.prepare(run), rejected or {})
+        if rejected is None and self.isolations:
+            stage0 = _dispatch.recover_isolations_stage0(self)
+            if stage0["resolved"] and code == 2 and not self.runs.get(run, {}).get("active"):
+                code = 0
+        return code
 
     def _apply_prepared(self, run, glossary, rejected, *, blocked=None):
         record = self.runs[run]
@@ -1198,14 +1233,20 @@ class Library:
                         incoming_holds = sid in rejected and "hold" in rejected[sid][0] and rejected[sid][2]
                         if finished and isolated and not incoming_holds and not path.exists():
                             hints = {k: v["reason"] for k, v in isolated.items()} | held
+                            cand = {k: v["candidate"] for k, v in isolated.items()
+                                    if isinstance(v, dict) and isinstance(v.get("candidate"), str)}
                             reason = f"{len(isolated)} isolated, {len(held)} held"
                             errors[sid] = self._quarantine(
-                                run, sid, glossary, {"version": 4, "lines": saved}, reason, hints=hints)
+                                run, sid, glossary, {"version": 4, "lines": saved}, reason,
+                                hints=hints, candidates=cand)
                             counts["isolated"] += 1
                             continue
                         if finished and held and not incoming_holds and not path.exists():
                             print(sid, "held slots", ", ".join(held))
-                            counts["held"] += 1
+                            errors[sid] = self._quarantine(
+                                run, sid, glossary, {"version": 4, "lines": saved},
+                                f"{len(held)} held", hints=held)
+                            counts["isolated"] += 1
                             continue
                     if sid in rejected and not path.exists():
                         answer, reason, hints = rejected[sid]
