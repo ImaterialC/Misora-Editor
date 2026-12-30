@@ -686,6 +686,127 @@ class StoryWorkerAndDashboardTests(unittest.TestCase):
             story_launcher._show_runs([fake_lib], paths=fake_lib.paths)
         out = buf.getvalue()
         self.assertIn("D  Open Dashboard (HTML)", out)
+        self.assertIn("ADV Auto Word Wrap: OFF", out)
+        self.assertIn("ADV Auto Insert Box (PA-04): OFF", out)
+
+    def test_auto_insert_box_config_cli_flags_and_gui_sync(self):
+        from types import SimpleNamespace
+        from ui.kernels import lifecycle_prefs_kernel
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = root / "misora_config.json"
+            cdn = root / "cdn"
+            tl = root / "tl"
+            work = root / "work"
+            cdn.mkdir(); (tl / "src/BepInEx/Translation/en/RedirectedResources").mkdir(parents=True)
+
+            # 1. Config persistence via CLI `config --auto-insert-box` & `--no-auto-insert-box`
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(story_workflow.main([
+                    "config", "--config", str(cfg), "--word-wrap", "on", "--auto-insert-box",
+                    "--workers", "8", "--hybrid-agent-tokens", "350000",
+                ]), 0)
+            raw = story_config.load_misora_config(cfg)
+            self.assertTrue(raw["story_workflow"]["word_wrap"])
+            self.assertTrue(raw["story_workflow"]["auto_insert_box"])
+            self.assertEqual(raw["story_workflow"]["workers"], 8)
+            self.assertEqual(raw["story_workflow"]["hybrid_agent_tokens"], 350000)
+
+            # CLI flag precedence in _resolve()
+            args = SimpleNamespace(word_wrap=None, auto_insert_box=False, no_db=True)
+            paths, sources, wrap, _ = story_launcher._resolve(
+                args, cfg, {"cdn_root": str(cdn), "translation_root": str(tl), "work_dir": str(work)}, ADV,
+            )
+            self.assertTrue(wrap)
+            self.assertFalse(paths.auto_insert_box)
+            self.assertEqual(sources["auto_insert_box"], "cli")
+
+            # Disable persisted flag via `--no-auto-insert-box`
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(story_workflow.main([
+                    "config", "--config", str(cfg), "--no-auto-insert-box",
+                ]), 0)
+            self.assertFalse(story_config.load_misora_config(cfg)["story_workflow"]["auto_insert_box"])
+
+            # 2. Pre-dispatch ADV formatting quick-toggle in launcher
+            fake_adv = SimpleNamespace(family=ADV, wrap=False, auto_insert_box=False)
+            with mock.patch("builtins.input", side_effect=["w", "b", ""]), redirect_stdout(io.StringIO()):
+                ok = story_launcher._confirm_adv_formatting(
+                    [(fake_adv, ["1000001"])], cfg=cfg, sources={"word_wrap": "saved", "auto_insert_box": "saved"},
+                )
+            self.assertTrue(ok)
+            self.assertTrue(fake_adv.wrap)
+            self.assertTrue(fake_adv.auto_insert_box)
+            persisted = story_config.load_misora_config(cfg)["story_workflow"]
+            self.assertTrue(persisted["word_wrap"])
+            self.assertTrue(persisted["auto_insert_box"])
+
+            # 3. Bidirectional Desktop GUI _save_user_prefs preserves typed story_workflow values & syncs _ww_auto_insert_boxes
+            save_errors = []
+            fake_logger = SimpleNamespace(
+                get_config_snapshot=lambda: {},
+                debug=lambda *_a, **_kw: None,
+                error=lambda *_a, **_kw: save_errors.append(_a),
+            )
+            fake_app = SimpleNamespace(
+                adv_command_editing=False,
+                adv_default_edit_scope="local",
+                _setup_wizard_completed=True,
+                prefs={"dialogue_font_family": "Segoe UI", "dialogue_font_size": 11, "raw_font_size": 9, "ui_font_size": 9},
+                theme={"bg_dark": "#000"},
+                logger=fake_logger,
+                backup_folder="",
+                project_folder="",
+                bepinex_project_folder="",
+                datamine_exe="",
+                external_editor_path="",
+                notepadpp_path="",
+                _story_workflow_config={},
+                _ww_auto_insert_boxes=False,
+                show_line_numbers=False,
+                show_column_ruler=False,
+                xuat_archive_strategy="combined",
+                _cleanup_config_tmp_file=lambda p: p.unlink(missing_ok=True),
+            )
+            fake_legacy = SimpleNamespace(
+                CONFIG_PATH=cfg,
+                Path=Path,
+                json=json,
+                os=os,
+                copy=__import__("copy"),
+                DPAPISecurityError=type("FakeDPAPIError", (Exception,), {}),
+                MecabConfig=lambda: SimpleNamespace(to_dict=lambda: {}),
+                MisoraApp=SimpleNamespace(_get_glossary_config=lambda _s: SimpleNamespace(to_dict=lambda: {})),
+                default_preset_store=lambda: {},
+                DEFAULT_QUICK_LAUNCH_TARGETS={},
+                DEFAULT_ARCHIVE_EXT=".xuat.old",
+                VALID_ARCHIVE_STRATEGIES=("combined",),
+                _resolve_persistable_window_geometry=lambda _s: "",
+                tk=SimpleNamespace(TclError=type("FakeTclError", (Exception,), {})),
+            )
+            with mock.patch.object(lifecycle_prefs_kernel, "legacy", fake_legacy):
+                saved_ok = lifecycle_prefs_kernel._save_user_prefs(
+                    fake_app,
+                    silent=True,
+                    story_workflow_updates={
+                        "word_wrap": False,
+                        "auto_insert_box": True,
+                        "workers": 12,
+                        "hybrid_agent_tokens": 500000,
+                        "hybrid_batch_tokens": 40000,
+                        "web_repo": "ImaterialC/Misora-Board",
+                    },
+                )
+            self.assertTrue(saved_ok, f"save failed: {save_errors}")
+            self.assertTrue(fake_app._ww_auto_insert_boxes)
+            disk_wf = story_config.load_misora_config(cfg)["story_workflow"]
+            self.assertIs(disk_wf["word_wrap"], False)
+            self.assertIs(disk_wf["auto_insert_box"], True)
+            self.assertEqual(disk_wf["workers"], 12)
+            self.assertEqual(disk_wf["hybrid_agent_tokens"], 500000)
+            self.assertEqual(disk_wf["hybrid_batch_tokens"], 40000)
+            self.assertEqual(disk_wf["web_repo"], "ImaterialC/Misora-Board")
 
     def test_story_parallel_map_and_workers_config(self):
         self.assertEqual(story_parallel.validate_workers(0), 0)

@@ -152,11 +152,16 @@ def _fast_inspect_receipt(sid, output, journal, *, expected_run=None, expected_s
 
 
 class Library:
-    def __init__(self, paths, word_wrap, family=ADV, *, launch=False, interactive=False):
+    def __init__(self, paths, word_wrap, family=ADV, *, launch=False, interactive=False,
+                 auto_insert_box: bool | None = None):
         self.interactive = interactive
         self.launch = launch
         self.paths = paths
         self.wrap = word_wrap
+        self.auto_insert_box = (
+            bool(getattr(paths, "auto_insert_box", False))
+            if auto_insert_box is None else bool(auto_insert_box)
+        )
         self.root = paths.work_dir.absolute()
         self.family = family
         self.sources = paths.cdn_root / "a" / family.group / "assetbundle"
@@ -1128,9 +1133,12 @@ class Library:
                             raise ValueError("CDN manifest changed")
                         src = self.source(sid)
                         scratch = stage_root / f"{sid}-{src.name}"
+                        dest = self.output / self.family.filename(sid)
                         rebuild_tasks.append((
                             sid, str(src), str(scratch), binding, fields, restored,
                             bool(self.wrap and self.family is ADV),
+                            bool(self.auto_insert_box and self.family is ADV),
+                            str(dest),
                         ))
                         meta_by_sid[sid] = (binding, report, path, src, scratch)
                     except Exception as exc:  # noqa: BLE001
@@ -1147,7 +1155,7 @@ class Library:
                         allow_processes=True,
                         on_progress=lambda _n, _t, task: rbar.advance(1, detail=task[0]),
                     )
-                for sid, diagnostics, scratch_sha, err in rebuilt:
+                for sid, diagnostics, scratch_sha, temp_reg_str, err in rebuilt:
                     binding, report, path, src, scratch = meta_by_sid[sid]
                     if err is not None:
                         counts["failed"] += 1
@@ -1181,6 +1189,8 @@ class Library:
                             raise
                         if not story_apply._matches_output(assert_no_reparse_in_path(dest, must_exist=True), receipt):
                             raise ValueError("installation changed")
+                        if temp_reg_str:
+                            _merge_temp_pa04_registry(Path(temp_reg_str), scratch_sha)
                         worker.save(journal, receipt | {"state": "installed"})
                         self._resolve_case(sid, run)
                         counts["installed"] += 1
@@ -1211,10 +1221,12 @@ class Library:
                         installed, empty = _scan_redirected_resources(self.resources, family=self.family)
                         return sid in installed or sid in empty
 
+                    extra_kw = {"report_movie": report_movie} if self.family is MOVIE else {}
+                    if self.auto_insert_box and self.family is ADV:
+                        extra_kw["auto_insert_box"] = True
                     story_apply.install(sid, self.source(sid), self.output, binding, fields,
                                         restored, wrap, self.receipt(run, sid), occupied,
-                                        run_id=run,
-                                        **({"report_movie": report_movie} if self.family is MOVIE else {}))
+                                        run_id=run, **extra_kw)
                     self._resolve_case(sid, run)
                     counts["installed"] += 1
                 except Exception as exc:  # noqa: BLE001 - Isolate third-party bundle failures per episode.
@@ -1237,6 +1249,7 @@ class Library:
         summary.append(f"review flags {sum(flags_by_id.values())}")
         if self.family is ADV:
             summary.append("Wrap: ON" if self.wrap else "Wrap: OFF")
+            summary.append("Auto Insert Box: ON" if self.auto_insert_box else "Auto Insert Box: OFF")
         print(run, " | ".join(summary))
         if counts["isolated"]:
             print(f"Run 'story.bat retry-isolated --type {self.family.name}' or choose Option 6 to retry.")
@@ -1374,6 +1387,30 @@ class Library:
         return int(bool(failed))
 
 
+def _merge_temp_pa04_registry(temp_reg: Path, file_sha: str) -> None:
+    """Merge a worker-generated PA-04 registry entry into the main misora_artificial_boxes.json."""
+    from . import continuation_box
+    if not temp_reg.is_file():
+        return
+    src = continuation_box._load_registry_payload(temp_reg)
+    entry = src.get("entries", {}).get(file_sha)
+    if not isinstance(entry, dict):
+        return
+    reg_path = assert_no_reparse_in_path(story_apply.default_artificial_box_registry(), must_exist=False)
+    dst = continuation_box._load_registry_payload(reg_path)
+    entries = dst["entries"]
+    entries[file_sha] = entry
+    if len(entries) > continuation_box.MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES:
+        ordered = sorted(
+            entries.items(),
+            key=lambda kv: float(kv[1].get("updated_at", 0.0)) if isinstance(kv[1], dict) else 0.0,
+        )
+        for old_key, _ in ordered[:len(ordered) - continuation_box.MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES]:
+            entries.pop(old_key, None)
+    reg_path.parent.mkdir(parents=True, exist_ok=True)
+    write_bytes_atomic(reg_path, (json.dumps(dst, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), overwrite=True)
+
+
 def sum_counts(groups):
     counts = Counter()
     for (_, status), ids in groups.items():
@@ -1421,6 +1458,10 @@ def main(argv=None):
     parser.add_argument("--config", type=Path)
     parser.add_argument("--yes", action="store_true", help="confirm deletion (required for scripted reset)")
     parser.add_argument("--word-wrap", choices=["on", "off"])
+    parser.add_argument("--auto-insert-box", dest="auto_insert_box", action="store_true", default=None,
+                        help="auto-split >3-line ADV dialogue into PA-04 continuation boxes")
+    parser.add_argument("--no-auto-insert-box", dest="auto_insert_box", action="store_false",
+                        help="disable PA-04 auto continuation box splitting")
     for name in _WORKFLOW_PATH_KEYS:
         parser.add_argument("--" + name.replace("_", "-"))
     args = parser.parse_args(argv)
@@ -1477,6 +1518,8 @@ def main(argv=None):
         overrides["kyouka_timeout_seconds"] = args.kyouka_timeout
     if args.workers is not None:
         overrides["workers"] = args.workers
+    if args.auto_insert_box is not None:
+        overrides["auto_insert_box"] = args.auto_insert_box
     if args.output_subdir and args.output_subdir != DEFAULT_OUTPUT_SUBDIR:
         raise ValueError("CLI v4 only installs in Auto/Misora")
     if args.action == "config":

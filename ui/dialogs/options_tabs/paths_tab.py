@@ -291,7 +291,264 @@ def _build_paths(self, parent: tk.Frame) -> None:
     )
     self._cdn_folder_status_lbl.pack(fill="x", pady=(0, 6))
     self._sync_cdn_folder_row()
+
+    ttk.Separator(body, orient="horizontal").pack(fill="x", pady=(10, 4))
+    _build_story_workflow_section(self, body)
     self._bind_scoped_mousewheel(canvas, body)
+
+
+def _read_live_story_workflow(app: Any) -> dict[str, Any]:
+    """Read merged story_workflow config from disk (fresh CLI changes) with in-memory fallback."""
+    from core import story_config as _sc
+
+    wf = dict(getattr(app, "_story_workflow_config", {}) or {})
+    cfg_path = resolve_legacy_symbol("CONFIG_PATH", None)
+    if cfg_path is not None:
+        try:
+            p = Path(cfg_path)
+            if p.is_file():
+                disk = _sc.load_misora_config(p)
+                if isinstance(disk.get("story_workflow"), dict):
+                    wf = dict(disk["story_workflow"])
+                    app._story_workflow_config = dict(wf)
+        except Exception:
+            pass
+    try:
+        return _sc.normalize_workflow_config(wf)
+    except Exception:
+        return wf
+
+
+def _build_story_workflow_section(self, body: tk.Frame) -> None:
+    app = self.app
+    if app is None:
+        return
+    theme = app.theme
+    self._role(
+        tk.Label(
+            body,
+            text="AUTO STORY & BATCH FORMATTING (SYNCED WITH STORY.BAT)",
+            bg=theme["bg_panel"],
+            fg=theme["misora_pink"],
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ),
+        "accent",
+    ).pack(fill="x", pady=(6, 4))
+    self._role(
+        tk.Label(
+            body,
+            text="Changes saved here apply immediately to both Misora Desktop and story.bat CLI.",
+            bg=theme["bg_panel"],
+            fg=theme["fg_muted"],
+            font=("Segoe UI", 8),
+            anchor="w",
+            justify="left",
+            wraplength=520,
+        ),
+        "fg_muted",
+    ).pack(fill="x", pady=(0, 6))
+
+    sv = self._story_vars
+    sv.clear()
+    sv["word_wrap"] = tk.BooleanVar(master=self.window, value=False)
+    sv["auto_insert_box"] = tk.BooleanVar(master=self.window, value=False)
+    sv["workers"] = tk.StringVar(master=self.window, value="0")
+    sv["hybrid_agent_tokens"] = tk.StringVar(master=self.window, value="400000")
+    sv["hybrid_batch_tokens"] = tk.StringVar(master=self.window, value="45000")
+    sv["web_repo"] = tk.StringVar(master=self.window, value="")
+    sv["kyouka_root"] = tk.StringVar(master=self.window, value="")
+    sv["work_dir"] = tk.StringVar(master=self.window, value="")
+    sv["web_repo_dir"] = tk.StringVar(master=self.window, value="")
+
+    cb_wrap = ttk.Checkbutton(
+        body,
+        text="ADV Auto Word Wrap (54d) on story.bat apply",
+        variable=sv["word_wrap"],
+    )
+    cb_wrap.pack(anchor="w", pady=(0, 3))
+    cb_box = ttk.Checkbutton(
+        body,
+        text="ADV Auto Insert Continuation Box (PA-04, auto-split >3 lines)",
+        variable=sv["auto_insert_box"],
+    )
+    cb_box.pack(anchor="w", pady=(0, 6))
+
+    def _entry_row(label: str, key: str, *, width: int = 16, hint: str = "") -> None:
+        row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
+        row.pack(fill="x", pady=2)
+        self._role(
+            tk.Label(row, text=label, width=30, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"],
+                     font=("Segoe UI", 8, "bold")),
+            "fg_text",
+        ).pack(side="left")
+        ent = ttk.Entry(row, textvariable=sv[key], width=width)
+        ent.pack(side="left", fill="x", expand=(width <= 0), padx=(0, 6))
+        if hint:
+            self._role(
+                tk.Label(row, text=hint, anchor="w", bg=theme["bg_panel"], fg=theme["fg_muted"],
+                         font=("Segoe UI", 8)),
+                "fg_muted",
+            ).pack(side="left")
+
+    from core import story_parallel as _parallel
+    auto_cpus = _parallel.default_cpu_workers(0)
+    _entry_row("Parallel CPU Workers", "workers", width=10, hint=f"0 = Auto ({auto_cpus} CPUs), 1..64")
+    _entry_row("Hybrid Agent Batch Tokens (bXX)", "hybrid_agent_tokens", width=12, hint="25000..2000000 (default 400000)")
+    _entry_row("Hybrid Web/ZIP Segment Tokens (wXX)", "hybrid_batch_tokens", width=12, hint="4000..500000 (default 45000)")
+    _entry_row("GitHub MCP Board Repo (owner/repo)", "web_repo", width=0)
+
+    def _folder_row(label: str, key: str, title: str) -> None:
+        row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
+        row.pack(fill="x", pady=2)
+        self._role(
+            tk.Label(row, text=label, width=22, anchor="w", bg=theme["bg_panel"], fg=theme["fg_text"],
+                     font=("Segoe UI", 8, "bold")),
+            "fg_text",
+        ).pack(side="left")
+        ent = ttk.Entry(row, textvariable=sv[key], state="readonly")
+        ent.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        ttk.Button(
+            row, text="Browse...", style="Small.TButton",
+            command=lambda k=key, t=title: self._on_browse_story_folder(k, t),
+        ).pack(side="left", padx=(0, 3))
+        ttk.Button(
+            row, text="Clear", style="Small.TButton",
+            command=lambda k=key: self._on_clear_story_folder(k),
+        ).pack(side="left")
+
+    _folder_row("Kyouka Folder", "kyouka_root", "Select Kyouka Folder (kyouka_asset_explorer.py)")
+    _folder_row("Story Work Folder", "work_dir", "Select Story Work Folder (story_work)")
+    _folder_row("Local Web Checkout", "web_repo_dir", "Select Optional Local Web Git Checkout")
+
+    action_row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
+    action_row.pack(fill="x", pady=(6, 4))
+    self._story_save_btn = ttk.Button(
+        action_row,
+        text="Save Auto Story Settings",
+        style="Pink.TButton",
+        command=self._on_save_story_workflow,
+    )
+    self._story_save_btn.pack(side="left")
+    self._story_status_lbl = self._role(
+        tk.Label(
+            body,
+            text="",
+            bg=theme["bg_panel"],
+            fg=theme["fg_muted"],
+            font=("Segoe UI", 8),
+            anchor="w",
+            justify="left",
+            wraplength=520,
+        ),
+        "fg_muted",
+    )
+    self._story_status_lbl.pack(fill="x", pady=(0, 8))
+    self._sync_story_workflow_section()
+
+
+def _sync_story_workflow_section(self) -> None:
+    app = getattr(self, "app", None)
+    if app is None or getattr(self, "_closing", False) or not self._story_vars:
+        return
+    from core import story_config as _sc
+
+    wf = _read_live_story_workflow(app)
+    sv = self._story_vars
+    try:
+        sv["word_wrap"].set(bool(wf.get("word_wrap", False)))
+        sv["auto_insert_box"].set(bool(wf.get("auto_insert_box", False)))
+        sv["workers"].set(str(wf.get("workers", 0)))
+        sv["hybrid_agent_tokens"].set(str(wf.get("hybrid_agent_tokens", _sc.DEFAULT_HYBRID_AGENT_TOKENS)))
+        sv["hybrid_batch_tokens"].set(str(wf.get("hybrid_batch_tokens", _sc.DEFAULT_HYBRID_BATCH_TOKENS)))
+        sv["web_repo"].set(str(wf.get("web_repo") or ""))
+        sv["kyouka_root"].set(str(wf.get("kyouka_root") or ""))
+        sv["work_dir"].set(str(wf.get("work_dir") or ""))
+        sv["web_repo_dir"].set(str(wf.get("web_repo_dir") or ""))
+    except Exception:
+        pass
+
+
+def _on_browse_story_folder(self, key: str, title: str) -> None:
+    if getattr(self, "_closing", False) or key not in self._story_vars:
+        return
+    fd = resolve_legacy_symbol("filedialog", filedialog)
+    kw: dict[str, Any] = {"title": title, "parent": self.window, "mustexist": True}
+    cur = self._story_vars[key].get().strip()
+    if cur:
+        try:
+            p = Path(cur)
+            if p.is_dir():
+                kw["initialdir"] = str(p)
+        except Exception:
+            pass
+    chosen = fd.askdirectory(**kw)
+    if chosen:
+        self._story_vars[key].set(str(Path(chosen).absolute()))
+    if self.window is not None:
+        try:
+            if self.window.winfo_exists():
+                self.window.lift()
+        except Exception:
+            pass
+
+
+def _on_clear_story_folder(self, key: str) -> None:
+    if getattr(self, "_closing", False) or key not in self._story_vars:
+        return
+    self._story_vars[key].set("")
+
+
+def _on_save_story_workflow(self) -> None:
+    app = getattr(self, "app", None)
+    if app is None or getattr(self, "_closing", False) or not self._story_vars:
+        return
+    from core import story_config as _sc, story_parallel as _parallel
+
+    sv = self._story_vars
+    try:
+        workers_val = _parallel.validate_workers(int(sv["workers"].get().strip() or "0"), field="workers")
+        agent_tok = _sc.validate_agent_batch_tokens(
+            int(sv["hybrid_agent_tokens"].get().strip() or str(_sc.DEFAULT_HYBRID_AGENT_TOKENS)),
+            field="hybrid_agent_tokens",
+        )
+        seg_tok = _sc.validate_batch_tokens(
+            int(sv["hybrid_batch_tokens"].get().strip() or str(_sc.DEFAULT_HYBRID_BATCH_TOKENS)),
+            field="hybrid_batch_tokens",
+        )
+        web_repo = sv["web_repo"].get().strip()
+        if web_repo and not _sc._WEB_REPO_SLUG.fullmatch(web_repo):
+            raise ValueError("GitHub board repo must match owner/repo (e.g. ImaterialC/Misora-Board)")
+        updates: dict[str, Any] = {
+            "word_wrap": bool(sv["word_wrap"].get()),
+            "auto_insert_box": bool(sv["auto_insert_box"].get()),
+            "workers": workers_val,
+            "hybrid_agent_tokens": agent_tok,
+            "hybrid_batch_tokens": seg_tok,
+            "web_repo": web_repo or None,
+            "kyouka_root": sv["kyouka_root"].get().strip() or None,
+            "work_dir": sv["work_dir"].get().strip() or None,
+            "web_repo_dir": sv["web_repo_dir"].get().strip() or None,
+        }
+        ok = bool(app._save_user_prefs(silent=True, story_workflow_updates=updates))
+        if not ok:
+            raise RuntimeError("Failed to save story_workflow settings to misora_config.json.")
+        app._ww_auto_insert_boxes = updates["auto_insert_box"]
+        msg = "✓ Saved Auto Story settings (synced with story.bat)."
+        role = "status_ok"
+        if hasattr(app, "show_toast"):
+            app.show_toast("Auto Story settings saved & synced with story.bat.")
+    except (ValueError, RuntimeError) as exc:
+        msg = f"✗ {exc}"
+        role = "status_error"
+    if self._story_status_lbl is not None:
+        try:
+            if self._story_status_lbl.winfo_exists():
+                self._role(self._story_status_lbl, role)
+                self._story_status_lbl.configure(text=msg)
+                self._refresh_modal_theme()
+        except Exception:
+            pass
 
 
 def _sync_external_editor_row(self) -> None:

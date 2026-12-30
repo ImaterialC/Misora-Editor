@@ -80,6 +80,7 @@ class WorkflowPaths:
     zip_batch_tokens: int = DEFAULT_ZIP_BATCH_TOKENS
     web_batch_tokens: int = DEFAULT_WEB_BATCH_TOKENS
     workers: int = 0
+    auto_insert_box: bool = False
 
     def __post_init__(self):
         validate_agent_batch_tokens(self.hybrid_agent_tokens, field="hybrid_agent_tokens")
@@ -140,6 +141,8 @@ def normalize_workflow_config(raw: Any) -> dict[str, Any]:
             if text:
                 out[key] = text
     out["word_wrap"] = raw.get("word_wrap") is True
+    if "auto_insert_box" in raw:
+        out["auto_insert_box"] = raw.get("auto_insert_box") is True
     return out
 
 
@@ -185,7 +188,7 @@ def save_workflow_config(
             if key == "workers":
                 wf[key] = _parallel.validate_workers(raw_val, field="workers")
                 continue
-            if key in ("word_wrap", "no_db"):
+            if key in ("word_wrap", "auto_insert_box", "no_db"):
                 wf[key] = raw_val is True
                 continue
             if key not in _WORKFLOW_PATH_KEYS:
@@ -389,6 +392,16 @@ def resolve_workflow_paths(
     for key in ("kyouka_timeout_seconds", "hybrid_agent_tokens", *_TOKEN_BUDGET_KEYS, "workers"):
         resolved[key] = norm_cli.get(key, norm_saved.get(key, getattr(WorkflowPaths, key)))
         sources[key] = "cli" if key in norm_cli else "saved" if key in norm_saved else "default"
+    raw_cli = cli or {}
+    if "auto_insert_box" in raw_cli and raw_cli["auto_insert_box"] is not None:
+        resolved["auto_insert_box"] = raw_cli["auto_insert_box"] is True
+        sources["auto_insert_box"] = "cli"
+    elif isinstance(saved, Mapping) and "auto_insert_box" in saved:
+        resolved["auto_insert_box"] = norm_saved.get("auto_insert_box", False) is True
+        sources["auto_insert_box"] = "saved"
+    else:
+        resolved["auto_insert_box"] = False
+        sources["auto_insert_box"] = "default"
     return WorkflowPaths(**resolved), sources
 
 

@@ -6,6 +6,8 @@ import stat
 import tempfile
 from pathlib import Path
 
+from . import continuation_box
+from .boot_guard import application_directory
 from .bundle_io import save_bundle_story
 from .lipsync_others import is_placeholder_lines, save_bundle_lipsync
 from .story_family import ADV, LIPSYNC, MOVIE, family_for
@@ -49,7 +51,12 @@ def wrapper(enabled):
 
 
 def inject(doc, addresses, restored, wrap):
-    """Edit only bound arguments and retain even mixed native break sequences."""
+    """Edit only bound arguments and retain even mixed native break sequences.
+
+    Returns the set of modified dialogue/narration record UIDs so optional
+    PA-04 auto-insert box splitting knows which boxes changed.
+    """
+    modified_uids = set()
     for field in addresses:
         parts = field["parts"].copy()
         for offset, value in field.get("auto", {}).items():
@@ -60,10 +67,84 @@ def inject(doc, addresses, restored, wrap):
                 value = wrap(value).replace("\n", doc.break_char)
             parts[int(offset)] = value
         for row in field["rows"]:
-            args = doc.records[row].args
+            rec = doc.records[row]
+            args = rec.args
             if args[field["arg"]] != "".join(field["parts"]):
                 raise ValueError("source address changed")
             args[field["arg"]] = "".join(parts)
+            if field["role"] in ("dialogue", "narration"):
+                modified_uids.add(rec.uid)
+    return modified_uids
+
+
+def _normalize_box_lines(text: str, break_char: str) -> str:
+    if not text:
+        return ""
+    if break_char and break_char != "\n":
+        text = text.replace(break_char, "\n")
+    return text.replace("\\n", "\n")
+
+
+def apply_auto_insert_boxes(doc, modified_uids=None, *, max_lines: int = 3) -> int:
+    """Split >max_lines modified ADV dialogue/narration boxes into PA-04 continuation boxes.
+
+    Processes candidate boxes in strict reverse ``box_idx`` order so earlier indices
+    stay valid. Skips Box 0, multi-segment boxes, and boxes adjacent to PA-04 ADV
+    control-flow hazards without corrupting ``doc``.
+    """
+    from .word_wrap import split_wrapped_lines_into_boxes
+
+    doc._rebuild_boxes()
+    if not doc.boxes:
+        return 0
+    limit = max(1, int(max_lines))
+    candidates: list[tuple[int, list[str]]] = []
+    for box_idx, box in enumerate(doc.boxes):
+        if len(box.segs) != 1:
+            continue
+        rec = box.segs[0].record
+        if modified_uids is not None and rec.uid not in modified_uids:
+            continue
+        if continuation_box.is_continuation_record(rec):
+            continue
+        if continuation_box.scan_continuation_hazards(doc, box_idx):
+            continue
+        if rec.cmd_name == "print" and len(rec.args) >= 2:
+            raw_text = rec.args[1]
+        elif rec.cmd_name == "tag" and len(rec.args) >= 1:
+            raw_text = rec.args[0]
+        else:
+            continue
+        norm_text = _normalize_box_lines(raw_text, doc.break_char)
+        chunks = split_wrapped_lines_into_boxes(norm_text, max_lines=limit)
+        if len(chunks) > 1:
+            candidates.append((box_idx, chunks))
+
+    inserted_total = 0
+    for box_idx, chunks in sorted(candidates, key=lambda pair: pair[0], reverse=True):
+        # Capture per-box rollback snapshot so any unexpected PA-04 guard error skips cleanly.
+        orig_records = list(doc.records)
+        orig_removed = set(doc.removed_records)
+        src_rec = doc.boxes[box_idx].segs[0].record
+        orig_args = list(src_rec.args)
+        try:
+            text_arg_idx = 1 if src_rec.cmd_name == "print" else 0
+            src_rec.args[text_arg_idx] = chunks[0].replace("\n", doc.break_char)
+            prev_idx = box_idx
+            for chunk in chunks[1:]:
+                new_idx = continuation_box.insert_continuation_box(doc, prev_idx)
+                new_rec = doc.boxes[new_idx].segs[0].record
+                new_arg_idx = 1 if new_rec.cmd_name == "print" else 0
+                new_rec.args[new_arg_idx] = chunk.replace("\n", doc.break_char)
+                prev_idx = new_idx
+            doc._rebuild_boxes()
+            inserted_total += len(chunks) - 1
+        except (ValueError, IndexError, RuntimeError):
+            src_rec.args[:] = orig_args
+            doc.records = orig_records
+            doc.removed_records = orig_removed
+            doc._rebuild_boxes()
+    return inserted_total
 
 
 def patch_rows(loaded, family, addresses, restored):
@@ -97,7 +178,8 @@ def patch_rows(loaded, family, addresses, restored):
                 for d in doc.analyze_row_diagnostics(snapshot)]
 
 
-def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None):
+def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None,
+            auto_insert_box: bool = False, return_continuation_doc: bool = False):
     shutil.copyfile(source, scratch)
     family = family_for(sid) if sid is not None else ADV
     with opened(scratch, family, sid, asset_name=binding["asset"]) as loaded:
@@ -110,29 +192,48 @@ def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None):
             writer(loaded.env, loaded.mb_obj, doc, scratch, expected_source_sha256=binding["sha"])
             return diagnostics
         layout = [(b.kind, len(b.segs)) for b in doc.boxes]
-        inject(doc, addresses, restored, wrap)
+        modified_uids = inject(doc, addresses, restored, wrap)
+        inserted_boxes = 0
+        if auto_insert_box:
+            inserted_boxes = apply_auto_insert_boxes(doc, modified_uids, max_lines=3)
+        expected_layout = [(b.kind, len(b.segs)) for b in doc.boxes] if inserted_boxes else layout
         binary = doc.to_binary()
         save_bundle_story(loaded.env, loaded.text_asset_obj, doc, scratch, backup_dir=None,
                           expected_source_sha256=binding["sha"])
     with opened(scratch, family, sid, asset_name=binding["asset"]) as check:
         if (check.asset_path_id != binding["path_id"] or check.asset_name != binding["asset"]
                 or check.raw_script_bytes != binary or check.doc.to_binary() != binary
-                or [(b.kind, len(b.segs)) for b in check.doc.boxes] != layout):
+                or [(b.kind, len(b.segs)) for b in check.doc.boxes] != expected_layout):
             raise ValueError("DEF-01 reopen mismatch")
+    if return_continuation_doc and inserted_boxes > 0:
+        return doc
+    return None
+
+
+def default_artificial_box_registry() -> Path:
+    return application_directory() / "misora_artificial_boxes.json"
 
 
 def install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
-            *, report_movie=None, run_id=None):
+            *, report_movie=None, run_id=None, auto_insert_box: bool = False,
+            registry_path: Path | None = None):
     dest = output / family_for(sid).filename(sid)
     ensure_safe_directory(output)
     with tempfile.TemporaryDirectory(dir=output, prefix=".stage-") as tmp:
         scratch = Path(tmp) / source.name
-        diagnostics = rebuild(source, scratch, binding, addresses, restored, wrap, sid=sid)
+        if auto_insert_box and family_for(sid) is ADV:
+            result = rebuild(source, scratch, binding, addresses, restored, wrap, sid=sid,
+                             auto_insert_box=True, return_continuation_doc=True)
+            diagnostics, continuation_doc = None, result
+        else:
+            diagnostics = rebuild(source, scratch, binding, addresses, restored, wrap, sid=sid)
+            continuation_doc = None
         if report_movie is not None:
             report_movie(diagnostics)
         if occupied() or digest(source.read_bytes()) != binding["sha"]:
             raise ValueError("installed elsewhere or source changed")
-        receipt = {"sha": digest(scratch.read_bytes()), "file": dest.name, "state": "pending",
+        final_sha = digest(scratch.read_bytes())
+        receipt = {"sha": final_sha, "file": dest.name, "state": "pending",
                    "sid": str(sid), "source_sha": binding["sha"]}
         if run_id is not None:
             receipt["run"] = str(run_id)
@@ -145,6 +246,14 @@ def install(sid, source, output, binding, addresses, restored, wrap, journal, oc
             raise
         if not _matches_output(assert_no_reparse_in_path(dest, must_exist=True), receipt):
             raise ValueError("installation changed")
+        if continuation_doc is not None:
+            reg_path = assert_no_reparse_in_path(
+                Path(registry_path) if registry_path is not None else default_artificial_box_registry(),
+                must_exist=False,
+            )
+            continuation_box.save_artificial_box_registry_entry(
+                reg_path, final_sha, continuation_doc, source_path=str(dest), is_bundle=True,
+            )
         save(journal, receipt | {"state": "installed"})
 
 

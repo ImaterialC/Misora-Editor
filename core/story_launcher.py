@@ -108,9 +108,17 @@ def _configure(cfg, key, family, sources):
 
 
 def _settings(cfg, paths, sources, family, wrap):
+    auto_box = bool(getattr(paths, "auto_insert_box", False))
     for key, source in sources.items():
-        value = ("on" if wrap else "off") if key == "word_wrap" else getattr(paths, key)
-        print(f"{key} [{source}]  {value or '-'}")
+        if key == "word_wrap":
+            value = "ON" if wrap else "OFF"
+        elif key == "auto_insert_box":
+            value = "ON" if auto_box else "OFF"
+        else:
+            value = getattr(paths, key)
+        print(f"{key} [{source}]  {value if value not in (None, '') else '-'}")
+    print(f"ADV Auto Word Wrap: {'ON' if wrap else 'OFF'}  |  "
+          f"ADV Auto Insert Box (PA-04): {'ON' if auto_box else 'OFF'}")
     choose = _workflow_module().choose
     action = choose("Settings / Paths", {
         ("CDN", "Choose the local source folder for all three story types."): "cdn_root",
@@ -121,7 +129,10 @@ def _settings(cfg, paths, sources, family, wrap):
         ("Work folder", "Choose where to store jobs and receipts. Existing jobs stay put."): "work_dir",
         ("GitHub MCP board repo (owner/repo)", "Publish & collect Web segments directly via GitHub API (zero local clone needed)."): "web_repo",
         ("Web checkout (optional local git)", "Optional local Git checkout for offline Web exchange."): "web_repo_dir",
-        ("Turn word wrap " + ("off" if wrap else "on"), "Change automatic line wrapping for future ADV jobs only."): "wrap",
+        ("Turn ADV Auto Word Wrap " + ("OFF" if wrap else "ON"),
+         "Toggle automatic 54d line wrapping when installing ADV translations."): "wrap",
+        ("Turn ADV Auto Insert Box (PA-04) " + ("OFF" if auto_box else "ON"),
+         "Auto-split >3-line ADV dialogue into safe PA-04 continuation boxes on apply."): "auto_insert_box",
         ("Kyouka folder", "Locate Kyouka Asset Explorer for CDN downloads."): "kyouka_root",
         ("Token budgets (Agent & Web/ZIP)", "Set Nested Hybrid Agent batch size (bXX) and Web/ZIP segment budgets (wXX)."): "tokens",
         ("Parallel CPU workers", "Set multi-CPU worker count (0 = Auto, 1..64)."): "workers",
@@ -177,6 +188,12 @@ def _settings(cfg, paths, sources, family, wrap):
                   "restart without --word-wrap to use the saved value.")
             return
         save_workflow_config(cfg, {"word_wrap": not wrap})
+    elif action == "auto_insert_box":
+        if sources.get("auto_insert_box") == "cli":
+            print("CLI --auto-insert-box / --no-auto-insert-box overrides saved settings for this session; "
+                  "restart without that flag to use the saved value.")
+            return
+        save_workflow_config(cfg, {"auto_insert_box": not auto_box})
     elif action:
         _configure(cfg, action, family, sources)
 
@@ -478,7 +495,45 @@ def _select_runs(libraries, groups, choice, no_db):
     return [(lib, lib.eligible(ids))]
 
 
-def _start(lib, no_db, run=None, *, libraries=None, server_url=None):
+def _confirm_adv_formatting(plans, *, cfg=None, sources=None):
+    """Show quick ADV Auto Word Wrap & PA-04 Auto Insert Box toggle before dispatching ADV runs."""
+    adv_libs = [item for item, ids in plans if ids and item.family is ADV]
+    if not adv_libs:
+        return True
+    adv_lib = adv_libs[0]
+    src_map = sources or {}
+    while True:
+        w_state = "ON" if adv_lib.wrap else "OFF"
+        b_state = "ON" if getattr(adv_lib, "auto_insert_box", False) else "OFF"
+        print(f"  ADV Auto Word Wrap: {w_state}  |  ADV Auto Insert Box (PA-04): {b_state}")
+        ans = input("  Formatting [Enter=continue, W=toggle Wrap, B=toggle Auto Insert Box, 0=cancel] > ").strip().lower()
+        if ans == "":
+            return True
+        if ans == "0":
+            return False
+        if ans == "w":
+            if src_map.get("word_wrap") == "cli":
+                print("  Locked by CLI --word-wrap override for this session.")
+                continue
+            new_val = not adv_lib.wrap
+            for item in adv_libs:
+                item.wrap = new_val
+            if cfg is not None:
+                save_workflow_config(cfg, {"word_wrap": new_val})
+        elif ans == "b":
+            if src_map.get("auto_insert_box") == "cli":
+                print("  Locked by CLI --auto-insert-box override for this session.")
+                continue
+            new_val = not getattr(adv_lib, "auto_insert_box", False)
+            for item in adv_libs:
+                item.auto_insert_box = new_val
+            if cfg is not None:
+                save_workflow_config(cfg, {"auto_insert_box": new_val})
+        else:
+            print("  Enter blank, W, B, or 0.")
+
+
+def _start(lib, no_db, run=None, *, libraries=None, server_url=None, cfg=None, sources=None):
     if run:
         _check_db(lib, no_db, run)
         options = _choose_dispatch(lib)
@@ -509,6 +564,8 @@ def _start(lib, no_db, run=None, *, libraries=None, server_url=None):
         detail = ", ".join(ids[:3]) + (f" ... +{len(ids)-3:,}" if len(ids) > 3 else "")
         print(f"  {_TYPES[item.family.name]}  {_episodes(len(ids))}  {detail or 'Skipped'}")
     if total > 12 and input(f"Queue all {_episodes(total)}? [y/N] ").strip().lower() not in ("y", "yes"):
+        return
+    if not _confirm_adv_formatting(plans, cfg=cfg, sources=sources):
         return
     options = _choose_dispatch(lib)
     if not options:
@@ -938,11 +995,17 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
     active_count = sum(len(_active(lib)) for lib in libraries)
     iso_count = sum(len(lib.isolations) for lib in libraries)
     legacy = sum(len(lib.old) + sum(r.get("version") != 4 for r in lib.runs.values()) for lib in libraries)
+    auto_box_on = bool(getattr(libraries[0], "auto_insert_box", getattr(base_paths, "auto_insert_box", False)))
+    from . import story_parallel as _parallel
+    eff_workers = _parallel.default_cpu_workers(getattr(base_paths, "workers", 0))
+    worker_label = f"Auto ({eff_workers})" if getattr(base_paths, "workers", 0) == 0 else str(eff_workers)
     summary_bits = [f"Active runs  {active_count:,}", f"Isolated  {iso_count:,}",
-                    f"ADV wrap  {'ON' if libraries[0].wrap else 'OFF'}"]
+                    f"CPU Workers  {worker_label}"]
     if legacy:
         summary_bits.append(f"Legacy jobs  {legacy:,} retained")
     print("  " + "  |  ".join(summary_bits))
+    print(f"  ADV Auto Word Wrap: {'ON' if libraries[0].wrap else 'OFF'}  |  "
+          f"ADV Auto Insert Box (PA-04): {'ON' if auto_box_on else 'OFF'}")
     for lib in libraries:
         for reason, n in Counter(lib.skipped.values()).items():
             print(f"  {_TYPES[lib.family.name]} excluded ({reason.removeprefix('skip/')}): {n:,}")
@@ -1134,10 +1197,10 @@ def _resume(no_db, active, *, collect=False, libraries=None):
         lib.remove(run, "cancel", False)
 
 
-def _menu(lib, no_db, active, command, *, libraries=None, server_url=None):
+def _menu(lib, no_db, active, command, *, libraries=None, server_url=None, cfg=None, sources=None):
     libraries = libraries or [lib]
     if command == "1":
-        _start(lib, no_db, libraries=libraries, server_url=server_url)
+        _start(lib, no_db, libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
     elif command in ("2", "9"):
         _resume(no_db, active, collect=command == "2", libraries=libraries)
     elif command == "3":
@@ -1172,11 +1235,16 @@ _RECEIPT_ALERTS = {"recoverable_clear", "recoverable_promote", "recoverable_undo
 def _resolve(args, cfg, overrides, family):
     raw = load_misora_config(cfg)
     saved = normalize_workflow_config(raw.get("story_workflow"))
-    paths, sources = resolve_workflow_paths(saved, cli=overrides, raw_config=raw,
+    cli_map = dict(overrides or {})
+    if getattr(args, "auto_insert_box", None) is not None:
+        cli_map["auto_insert_box"] = bool(args.auto_insert_box)
+    paths, sources = resolve_workflow_paths(saved, cli=cli_map, raw_config=raw,
                                             repo_root=_REPO_ROOT, family=family)
     wrap = args.word_wrap == "on" if args.word_wrap else saved.get("word_wrap", False)
     if args.word_wrap is not None:
         sources["word_wrap"] = "cli"
+    else:
+        sources["word_wrap"] = "saved" if "word_wrap" in (raw.get("story_workflow") or {}) else "default"
     no_db = args.no_db or (not paths.master_db and saved.get("no_db") is True)
     return paths, sources, wrap, no_db
 
@@ -1299,7 +1367,7 @@ def _launcher(args, cfg, overrides, family):
                             with lock(lib.state, action=f"menu:{command}"):
                                 libraries = _scan_libraries(lib, inspect=command == "1", sha_cache=sha_cache)
                                 _menu(libraries[0], no_db, _run_choices(libraries), command,
-                                      libraries=libraries, server_url=server_url)
+                                      libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
                         except KeyboardInterrupt:
                             print("\nCancelled. Returning to Main Menu.")
                         except _ERRORS as exc:
@@ -1741,6 +1809,11 @@ def _build_dashboard_view(lib, run):
             "dashboard_path": str(path)}
     if lib.family is ADV:
         view["wrap"] = "ADV Wrap ON" if lib.wrap else "ADV Wrap OFF"
+        view["auto_insert_box"] = (
+            "PA-04 Auto Insert Box ON"
+            if getattr(lib, "auto_insert_box", False)
+            else "PA-04 Auto Insert Box OFF"
+        )
     return view
 
 

@@ -408,24 +408,44 @@ def verify_and_parse_synced_bundle_worker(
 
 
 def rebuild_episode_worker(
-    task: tuple[str, str, str, dict[str, Any], list[dict[str, Any]], dict[str, str], bool],
-) -> tuple[str, Any, str | None, str | None]:
+    task: tuple[Any, ...],
+) -> tuple[str, Any, str | None, str | None, str | None]:
     """Rebuild one translated bundle into its isolated scratch path inside a worker process."""
-    from . import story_apply, story_worker as worker
+    from . import continuation_box, story_apply, story_worker as worker
 
-    sid, source_str, scratch_str, binding, addresses, restored, wrap_enabled = task
+    if len(task) >= 9:
+        sid, source_str, scratch_str, binding, addresses, restored, wrap_enabled, auto_insert, dest_str = task[:9]
+    else:
+        sid, source_str, scratch_str, binding, addresses, restored, wrap_enabled = task[:7]
+        auto_insert, dest_str = False, ""
     try:
         wrap_fn = _REBUILD_WRAP_CACHE.get(wrap_enabled)
         if wrap_fn is None:
             wrap_fn = story_apply.wrapper(wrap_enabled)
             _REBUILD_WRAP_CACHE[wrap_enabled] = wrap_fn
         scratch = Path(scratch_str)
-        diagnostics = story_apply.rebuild(
-            Path(source_str), scratch, binding, addresses, restored, wrap_fn, sid=sid,
-        )
-        return sid, diagnostics, worker.digest(scratch.read_bytes()), None
+        if auto_insert:
+            continuation_doc = story_apply.rebuild(
+                Path(source_str), scratch, binding, addresses, restored, wrap_fn,
+                sid=sid, auto_insert_box=True, return_continuation_doc=True,
+            )
+            diagnostics = None
+        else:
+            diagnostics = story_apply.rebuild(
+                Path(source_str), scratch, binding, addresses, restored, wrap_fn, sid=sid,
+            )
+            continuation_doc = None
+        final_sha = worker.digest(scratch.read_bytes())
+        temp_reg_str = None
+        if continuation_doc is not None:
+            temp_reg = scratch.with_suffix(".pa04reg.json")
+            continuation_box.save_artificial_box_registry_entry(
+                temp_reg, final_sha, continuation_doc, source_path=dest_str, is_bundle=True,
+            )
+            temp_reg_str = str(temp_reg)
+        return sid, diagnostics, final_sha, temp_reg_str, None
     except Exception as exc:  # noqa: BLE001
-        return sid, None, None, str(exc)
+        return sid, None, None, None, str(exc)
 
 
 def inspect_installed_bundle_worker(

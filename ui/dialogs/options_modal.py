@@ -103,6 +103,9 @@ class OptionsSettingsModal:
         self._cdn_folder_clear_btn: Optional[ttk.Button] = None
         self._cdn_folder_tooltip: Optional[Any] = None
         self._cdn_folder_status_lbl: Optional[tk.Label] = None
+        self._story_vars: dict[str, Any] = {}
+        self._story_status_lbl: Optional[tk.Label] = None
+        self._story_save_btn: Optional[ttk.Button] = None
         self._ql_vars: dict[str, tk.StringVar] = {}
         self._ql_entries: dict[str, ttk.Entry] = {}
         self._ql_target_labels: dict[str, tk.Label] = {}
@@ -348,6 +351,11 @@ class OptionsSettingsModal:
         self._cdn_folder_clear_btn = None
         self._cdn_folder_tooltip = None
         self._cdn_folder_status_lbl = None
+        _sv = getattr(self, "_story_vars", None)
+        if isinstance(_sv, dict):
+            _sv.clear()
+        self._story_status_lbl = None
+        self._story_save_btn = None
         self._ql_vars.clear()
         self._ql_entries.clear()
         self._ql_target_labels.clear()
@@ -549,6 +557,18 @@ class OptionsSettingsModal:
 
     def _on_clear_cdn_folder(self) -> None:
         return paths_tab._on_clear_cdn_folder(self)
+
+    def _sync_story_workflow_section(self) -> None:
+        return paths_tab._sync_story_workflow_section(self)
+
+    def _on_save_story_workflow(self) -> None:
+        return paths_tab._on_save_story_workflow(self)
+
+    def _on_browse_story_folder(self, key: str, title: str) -> None:
+        return paths_tab._on_browse_story_folder(self, key, title)
+
+    def _on_clear_story_folder(self, key: str) -> None:
+        return paths_tab._on_clear_story_folder(self, key)
 
     def _on_run_setup_wizard(self) -> None:
         return paths_tab._on_run_setup_wizard(self)
@@ -776,6 +796,11 @@ class OptionsSettingsModal:
         self._cdn_folder_clear_btn = None
         self._cdn_folder_tooltip = None
         self._cdn_folder_status_lbl = None
+        _sv = getattr(self, "_story_vars", None)
+        if isinstance(_sv, dict):
+            _sv.clear()
+        self._story_status_lbl = None
+        self._story_save_btn = None
         reset_mtl = getattr(self, "_reset_mtl_page_refs", None)
         if callable(reset_mtl):
             reset_mtl()

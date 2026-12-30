@@ -752,6 +752,8 @@ def _load_user_prefs(self) -> Dict[str, Any]:
             self.glossary_config = legacy.GlossaryConfig.from_dict(raw.get("glossary"))
             workflow = raw.get("story_workflow")
             self._story_workflow_config = dict(workflow) if isinstance(workflow, dict) else {}
+            if isinstance(self._story_workflow_config.get("auto_insert_box"), bool):
+                self._ww_auto_insert_boxes = bool(self._story_workflow_config["auto_insert_box"])
             _mecab_rt = vars(self).get("_mecab_runtime") if hasattr(self, "__dict__") else None
             if _mecab_rt is not None:
                 _mecab_rt.sync_from_config(self.mecab_config)
@@ -951,12 +953,28 @@ def _save_user_prefs(
             except (OSError, UnicodeError, legacy.json.JSONDecodeError):
                 pass
         if story_workflow_updates is not None:
-            workflow = legacy.normalize_workflow_config(workflow)
+            from core import story_config as _sc
+            workflow = _sc.normalize_workflow_config(workflow)
             for wf_key, wf_val in story_workflow_updates.items():
-                if wf_val is None or not str(wf_val).strip():
+                if wf_key in ("word_wrap", "auto_insert_box", "no_db"):
+                    workflow[wf_key] = wf_val is True
+                    if wf_key == "auto_insert_box":
+                        self._ww_auto_insert_boxes = workflow[wf_key]
+                elif wf_key == "workers":
+                    workflow[wf_key] = _sc._parallel.validate_workers(int(wf_val), field="workers")
+                elif wf_key == "hybrid_agent_tokens":
+                    workflow[wf_key] = _sc.validate_agent_batch_tokens(int(wf_val), field=wf_key)
+                elif wf_key in _sc._TOKEN_BUDGET_KEYS:
+                    workflow[wf_key] = _sc.validate_batch_tokens(int(wf_val), field=wf_key)
+                elif wf_key == "kyouka_timeout_seconds":
+                    workflow[wf_key] = _sc.story_kyouka.validate_timeout(int(wf_val))
+                elif wf_val is None or not str(wf_val).strip():
                     workflow.pop(wf_key, None)
                 else:
-                    workflow[wf_key] = str(wf_val).strip()
+                    text = str(wf_val).strip()
+                    if wf_key == "web_repo" and not _sc._WEB_REPO_SLUG.fullmatch(text):
+                        raise ValueError(f"Invalid web_repo slug (expected owner/repo): {text!r}")
+                    workflow[wf_key] = text
         payload = {
             "config_version": 4,
             "adv_command_editing": permission,

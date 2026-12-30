@@ -1099,6 +1099,81 @@ class StoryHoldRecoveryTests(unittest.TestCase):
                 with story_packet.opened(source, ADV, "5209000"):
                     self.fail("ambiguous selection")
 
+    def test_auto_insert_box_pa04_split_roundtrip_registry_and_hazard_skip(self):
+        from core import continuation_box
+
+        # Script with:
+        # - Box 0 (record 0): Title
+        # - Dialogue Box #1 (record 1): Kyaru >3 lines with NGUI color tag -> MUST split into 2 boxes
+        # - touch#10 (record 2)
+        # - Dialogue Box #2 (record 3): Hiyori >3 lines followed immediately by choice#91 -> MUST skip (PA-04 hazard)
+        # - choice#91 (record 4)
+        # - touch#10 (record 5)
+        # - Dialogue Box #3 (record 6): Kokkoro 5 lines -> MUST split into 2 boxes in reverse order
+        doc_in = _make_doc([
+            (0, ["Title"]),
+            (6, ["キャル", "orig1"]),
+            (10, []),
+            (6, ["ヒヨリ", "orig2"]),
+            (91, ["opt"]),
+            (10, []),
+            (6, ["ペコリーヌ", "sep"]),
+            (10, []),
+            (6, ["コッコロ", "orig3"]),
+        ])
+        source = self.root / "storydata_5209001.unity3d"
+        source.write_bytes(_unity_bytes(("storydata_5209001", doc_in.to_binary())))
+        with story_packet.opened(source, ADV, "5209001") as loaded:
+            binding = story_packet.identity(loaded)
+        addresses = [
+            dict(parts=["orig1"], ids={"0": "1"}, role="dialogue", rows=[1], arg=1),
+            dict(parts=["orig2"], ids={"0": "2"}, role="dialogue", rows=[3], arg=1),
+            dict(parts=["orig3"], ids={"0": "3"}, role="dialogue", rows=[8], arg=1),
+        ]
+        restored = {
+            "1": "[FF0000]Line 1\nLine 2\nLine 3\nLine 4[-]",
+            "2": "Hazard 1\nHazard 2\nHazard 3\nHazard 4",
+            "3": "K1\nK2\nK3\nK4\nK5",
+        }
+        out_dir = self.root / "out"
+        journal = self.root / "receipt.json"
+        registry = self.root / "misora_artificial_boxes.json"
+
+        story_apply.install(
+            "5209001", source, out_dir, binding, addresses, restored, lambda t: t,
+            journal, lambda: False, run_id="20261230-aaaa111122",
+            auto_insert_box=True, registry_path=registry,
+        )
+        installed_path = out_dir / "storydata_5209001.unity3d"
+        self.assertTrue(installed_path.is_file())
+        self.assertTrue(registry.is_file())
+
+        with story_packet.opened(installed_path, ADV, "5209001") as reopened:
+            # Originally 4 dialogue boxes -> Box #1 (+1) and Box #4 (+1) split, Box #2 (choice#91 hazard) skipped -> 6 boxes total
+            self.assertEqual(len(reopened.doc.boxes), 6)
+            # NGUI color tag closed on Box #1 and reopened on its continuation box
+            self.assertTrue(reopened.doc.boxes[0].text.endswith("[-]"))
+            self.assertTrue(reopened.doc.boxes[1].text.startswith("[FF0000]"))
+            self.assertEqual(reopened.doc.boxes[1].speaker, "キャル")
+            # Box #2 (now index 2) stayed intact (4 lines, unsplit due to choice#91 hazard)
+            self.assertEqual(reopened.doc.boxes[2].speaker, "ヒヨリ")
+            self.assertIn("Hazard 4", reopened.doc.boxes[2].text)
+            # Box #3 (now index 3) is the separator box; Box #4 (now index 4 & 5) split cleanly into 3 + 2 lines
+            self.assertEqual(reopened.doc.boxes[3].speaker, "ペコリーヌ")
+            self.assertEqual(reopened.doc.boxes[4].speaker, "コッコロ")
+            self.assertEqual(reopened.doc.boxes[5].speaker, "コッコロ")
+            self.assertIn("K4", reopened.doc.boxes[5].text)
+
+            # Verify misora_artificial_boxes.json restores exact PA-04 continuation tags on reopen
+            restored_count = continuation_box.restore_artificial_box_tags(
+                registry, reopened.fingerprint.sha256, reopened.doc, is_bundle=True,
+            )
+            self.assertEqual(restored_count, 2)
+            self.assertTrue(continuation_box.is_artificial_box(reopened.doc, 1))
+            self.assertTrue(continuation_box.is_artificial_box(reopened.doc, 5))
+            self.assertFalse(continuation_box.is_artificial_box(reopened.doc, 0))
+            self.assertFalse(continuation_box.is_artificial_box(reopened.doc, 2))
+
     def test_verify_holds_rejects_suspects_and_invalidates_on_manifest_change(self):
         empty = _unity_bytes(("storydata_1000001", self.empty))
         none = _unity_bytes()
