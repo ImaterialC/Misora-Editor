@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `a660f331bd419359b7fe09191eb80fb399d327f6`
+- Indexed Source Revision: `439c6e5479f8265802dcd7b914c65c07b2b1b81b`
 - Indexed Python files: 137
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -12,7 +12,7 @@
 
 | File | SHA-256 | AST declarations |
 |---|---|---:|
-| `__init__.py` | `7b22a84a968a958f6ac27d7ec6156a00f0e6121e45d9c110da77092ac115db70` | 0 |
+| `__init__.py` | `6e9b9436683c039720dbca9b5969801fc737ae4122d25cf485fc652189001401` | 0 |
 | `assets/__init__.py` | `de5ad5cb29babb13990158ea9c65b008fa277e0dfed9a2f00df0a3027930140c` | 0 |
 | `assets/icon.py` | `d4e25382e76a92cabc25129bdcabe5c696998d7713931f7577a83fddf3629d4e` | 9 |
 | `assets/preview_frames.py` | `b55f36432bd84babd3e1f1c932189e9292044247bdd27e8183787b46cece6e87` | 14 |
@@ -44,13 +44,13 @@
 | `core/story_ast.py` | `f8e2409fa3f652e18439365af06e89469f9bb09b8145cb2ad73945f3b0dc5e04` | 44 |
 | `core/story_bundle.py` | `c7076dce2dee239fe2ed91dd840b34c6d3347a95c9dfcb0b2aea6a35528a79a8` | 6 |
 | `core/story_config.py` | `010ff863abf428cb52fe1f4f86d626da303fcfc94d54bc343fa7049bd0f404ca` | 40 |
-| `core/story_dashboard.py` | `2cc68cb1a744bba731983d056ce1e54898003e824e8b0e3bcbecb15b4751be95` | 31 |
-| `core/story_dispatch.py` | `0d2af3ed0c9e3824bc60a289ba9c65fc6e7523b0c80f694e6301fe56d8431114` | 36 |
+| `core/story_dashboard.py` | `d1d85939be4532c4b7e758c537c5d38d068cb2c6c59216a5cecbc00b34858c5b` | 31 |
+| `core/story_dispatch.py` | `ea966772113b719f3451a0ab0292c17e93234ca7a91d69ab52bc486933b545ed` | 36 |
 | `core/story_family.py` | `b458cde35c84ca11b3e9ba9fa2b93cdaa8bfed44621f75617b66f1c64e888aab` | 9 |
 | `core/story_files.py` | `d3d9ff392f071e69b7c5032a4dd1bf7167b9e598aa2eb9ac6b66956c0b78107f` | 13 |
 | `core/story_holds.py` | `357b9e54edf6a0632cf459380f2d4aefffc0a360dc567286fad0276a2f143126` | 8 |
 | `core/story_kyouka.py` | `10bd7f237c3e6dadb17c8d8d3b57eed392d78aa50c41f1594c3030fb5dd6b4a8` | 27 |
-| `core/story_launcher.py` | `6e2ebf2c479962cbdec08aa7bd530b6b3ca24e0e4b9d1dd56a361a5c3f1b4d9b` | 52 |
+| `core/story_launcher.py` | `47eaaf3c5b6e27fb852178c50b77cf75eeb33b7719c7b4d387a27e3bdb590e08` | 52 |
 | `core/story_packet.py` | `b41c940468bf92936394edf43080c2b041a067310be0a4e808f642e49d2ae88a` | 14 |
 | `core/story_parallel.py` | `31d0011641bb9f2851220c730c583ba7c68bc41287ec40e91c6d6ecf2b995e91` | 10 |
 | `core/story_progress.py` | `c7b5336ccc2388b8c16af01d91bdcbb30e7bf6df35964112100009a0993a1a19` | 27 |
