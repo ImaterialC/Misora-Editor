@@ -946,7 +946,7 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
                 updated["web_publish_state"] = "unpublished"
             with _publish_dispatch(lib.jobs / run, destinations):
                 lib.persist(updated)
-            print("  ✓ Local Agent batches & ZIP segments saved (safe to use immediately).")
+            print("  [OK] Local Agent batches & ZIP segments saved (safe to use immediately).")
             if should_publish_web:
                 try:
                     updated = lib._publish_packets(updated, packets)

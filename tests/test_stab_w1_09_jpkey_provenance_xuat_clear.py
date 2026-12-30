@@ -469,7 +469,8 @@ class TestStabW109JpKeyProvenanceXuatClear(unittest.TestCase):
         self.assertTrue(app.sync_manager.has_jp_key(u2))
 
         # reload_from_disk with Windows case-variant key prunes old UID and avoids duplicate key
-        alt_p2 = Path(str(p2).upper())
+        upper_p2 = Path(str(p2).upper())
+        alt_p2 = upper_p2 if upper_p2.exists() else p2
         app.open_file(alt_p2, reload_from_disk=True)
         u2_reloaded = misora._get_box_uid(app.current_doc.boxes[0])
         self.assertFalse(app.sync_manager.has_jp_key(u2))

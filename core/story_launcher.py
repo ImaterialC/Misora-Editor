@@ -173,11 +173,11 @@ def _settings(cfg, paths, sources, family, wrap, *, args=None, overrides=None):
                               "A dedicated board repo (e.g. owner/Misora-Board) is recommended.")
                     if story_web.has_git_cli():
                         ok, detail = story_web.preflight_git_board(val)
-                        print(f"  {'✓' if ok else '[!]'} GitHub board check: {detail}")
+                        print(f"  {'[OK]' if ok else '[!]'} GitHub board check: {detail}")
                     else:
                         try:
                             story_web.GitHubBoard(val).verify_access()
-                            print(f"  ✓ GitHub board API check: connected to {val}")
+                            print(f"  [OK] GitHub board API check: connected to {val}")
                         except ValueError as exc:
                             print(f"  [!] GitHub board API check: {exc}")
             elif action == "workers":

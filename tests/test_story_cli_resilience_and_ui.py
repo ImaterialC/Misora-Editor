@@ -588,11 +588,12 @@ class StoryWorkerAndDashboardTests(unittest.TestCase):
                 wb.assert_not_called()
 
             # 2. Fallback to webbrowser.open when os.startfile raises OSError
+            expected_uri = html_path.resolve().as_uri()
             with (mock.patch.object(story_dashboard.os, "name", "nt"),
                   mock.patch.object(story_dashboard.os, "startfile", side_effect=OSError("no assoc"), create=True),
                   mock.patch.object(story_dashboard.webbrowser, "open", return_value=True) as wb):
                 self.assertTrue(story_dashboard.open_dashboard(html_path, enabled=True))
-                wb.assert_called_once_with(html_path.resolve().as_uri())
+                wb.assert_called_once_with(expected_uri)
 
             # 3. Never fail silently: prints Warning when both fail
             buf = io.StringIO()

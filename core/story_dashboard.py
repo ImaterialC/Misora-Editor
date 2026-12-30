@@ -50,7 +50,7 @@ def open_dashboard(path, enabled=True, *, url: str | None = None) -> bool:
             except OSError as exc:
                 last_error = str(exc)
     else:
-        p = Path(path)
+        p = path if isinstance(path, Path) else Path(path)
         if os.name == "nt":
             try:
                 os.startfile(str(p))

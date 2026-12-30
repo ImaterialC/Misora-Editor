@@ -137,6 +137,7 @@ jobs:
         shell: bash
         env:
           PYTHONDONTWRITEBYTECODE: "1"
+          PYTHONUTF8: "1"
           TMPDIR: ${{ runner.temp }}/td04-temp
           TEMP: ${{ runner.temp }}/td04-temp
           TMP: ${{ runner.temp }}/td04-temp
