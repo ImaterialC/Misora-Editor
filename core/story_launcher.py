@@ -743,7 +743,10 @@ def _start(lib, no_db, run=None, *, libraries=None, server_url=None, cfg=None, s
         if all_views:
             unified_path = checked(lib.root / "dashboards" / "latest_dashboard.html")
             write_bytes_atomic(unified_path, dashboard.render_unified(all_views).encode())
-            dashboard.open_dashboard(unified_path, enabled=lib.launch, url=server_url)
+            dashboard.open_dashboard(
+                unified_path, enabled=lib.launch, url=server_url,
+                active_run=all_views[0].get("run") if all_views else None,
+            )
             print("\nDashboard:", server_url or unified_path)
     print("\nRun summary", *results, sep="\n  ")
     if len(results) > 1:
@@ -862,17 +865,17 @@ def _show_reset_menu():
     print("\nMISORA STORY - Delete / Reset")
     print(_RULE)
     _option(1, "Delete active queue / run(s)",
-            "Select one or all active runs. Delete their jobs and replies.\n"
-            "Keep installed files and their undo receipts.")
-    _option(2, "Clear all jobs, work & caches",
-            "Delete all runs, inbox files, caches and undo receipts.\n"
-            "Installed translations stay in the game.")
+            "Delete selected run(s) locally AND on GitHub (Misora/).\n"
+            "Installed translations, settings and folders stay untouched.")
+    _option(2, "Clear all local jobs, work & caches",
+            "Delete local runs, inbox files, caches and undo receipts.\n"
+            "Installed translations, settings and GitHub runs stay in place.")
     _option(3, "Remove all Misora-installed translations",
             "Undo verified installs and remove remaining Auto/Misora bundles.\n"
-            "Keep edited installs, Global and manual translations.")
-    _option(4, "Reset All (Delete queue, all work & Misora-installed files)",
-            "Remove installs first, then clear local work. Keep CDN sources,\n"
-            "Global translations, glossary and settings. Requires RESET.")
+            "Keep edited installs, Global, settings and manual translations.")
+    _option(4, "Reset All (Delete local work, GitHub runs & Misora installs)",
+            "Remove installs, local work AND old GitHub Misora/ runs in one step.\n"
+            "Keeps your settings, folders, CDN sources, Global & glossary. Requires RESET.")
     _option(0, "Back to Main Menu", "Return without deleting anything.")
     print(_RULE)
 
@@ -900,21 +903,30 @@ def _show_reset_preview(plan, *, compact=False):
             print("  Undo receipt", receipt.journal.path)
         for path in plan.paths:
             print("  Delete", path)
-    print(f"Total to delete: {plan.file_count:,} files and {plan.directory_count:,} directories")
+    print(f"Local to delete: {plan.file_count:,} files and {plan.directory_count:,} directories")
+    if plan.remote_runs:
+        preview_list = ", ".join(plan.remote_runs[:6]) + ("..." if len(plan.remote_runs) > 6 else "")
+        print(f"GitHub ({plan.remote_slug}): {len(plan.remote_runs)} run folder(s) under Misora/ to remove: {preview_list}")
     if plan.scope == "work":
         print("This erases undo receipts and edit protection. Installed files stay in place.")
+    if plan.scope == "all":
+        print("Preserved: misora_config.json settings, configured folders, CDN, Global & glossary.")
     for warning in plan.warnings:
         print("WARNING:", warning)
+    for note in plan.remote_warnings:
+        print("Note:", note)
 
 
-def reset_action(paths, cfg, scope, run=None, *, interactive=False, yes=False, dry_run=False):
-    plan = story_reset.preview_reset(paths, scope, run, config_path=cfg, show_progress=interactive)
+def reset_action(paths, cfg, scope, run=None, *, interactive=False, yes=False, dry_run=False, include_remote=True):
+    plan = story_reset.preview_reset(
+        paths, scope, run, config_path=cfg, show_progress=interactive, include_remote=include_remote,
+    )
     compact = interactive and len(plan.paths) > 30
     _show_reset_preview(plan, compact=compact)
     if plan.warnings and scope == "all":
         print("Reset All blocked. Resolve the disputed files first. Nothing deleted.")
         return 1
-    if dry_run or not (plan.paths or plan.receipts):
+    if dry_run or not (plan.paths or plan.receipts or plan.remote_runs):
         print("Dry run. Nothing deleted." if dry_run else "Nothing to delete.")
         return int(bool(plan.warnings))
     if interactive:
@@ -928,7 +940,8 @@ def reset_action(paths, cfg, scope, run=None, *, interactive=False, yes=False, d
         print("Cancelled." if interactive else "Nothing deleted. Supply --yes to confirm.")
         return 0 if interactive else 1
     story_reset.execute_reset(paths, plan, config_path=cfg, show_progress=interactive)
-    print(f"Deleted {plan.file_count:,} files and {plan.directory_count:,} directories.")
+    remote_msg = f" and {len(plan.remote_runs)} GitHub run(s)" if plan.remote_runs else ""
+    print(f"Deleted {plan.file_count:,} files, {plan.directory_count:,} directories{remote_msg}.")
     return int(bool(plan.warnings))
 
 
@@ -1455,7 +1468,10 @@ def _open_unified_dashboard(libraries, *, enabled=True, server_url=None):
         return None
     unified_path = checked(libraries[0].root / "dashboards" / "latest_dashboard.html")
     write_bytes_atomic(unified_path, dashboard.render_unified(views).encode())
-    dashboard.open_dashboard(unified_path, enabled=enabled, url=server_url)
+    dashboard.open_dashboard(
+        unified_path, enabled=enabled, url=server_url,
+        active_run=views[0].get("run") if views else None,
+    )
     print("Dashboard:", server_url or unified_path)
     return unified_path
 
@@ -2101,7 +2117,7 @@ def handoff(lib, run, *, present=True):
             else:
                 print("Agent prompt:", lib.exchange(run) / "PROMPT.txt")
         server_url = getattr(lib, "_dashboard_server_url", None)
-        dashboard.open_dashboard(path, enabled=lib.launch, url=server_url)
+        dashboard.open_dashboard(path, enabled=lib.launch, url=server_url, active_run=run)
         print("Dashboard:", server_url or path)
         if record.get("batches"):
             seg_total = sum(len(b.get("segments") or ()) for b in batches)

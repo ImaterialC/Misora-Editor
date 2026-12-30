@@ -1554,6 +1554,7 @@ def main(argv=None):
     parser.add_argument("--auto-apply", action="store_true", help="auto-apply ready episodes during watch")
     parser.add_argument("--scope", choices=story_reset.SCOPES, help="required for reset, across all types")
     parser.add_argument("--dry-run", action="store_true", help="preview reset or inspect collect without writing/installing")
+    parser.add_argument("--no-remote", action="store_true", help="skip GitHub Misora/ remote cleanup during reset")
     parser.add_argument("--sync-cdn", action="store_true", help="fetch missing pristine originals only")
     parser.add_argument("--redownload", action="store_true", help="replace suspect held CDN files via Kyouka")
     parser.add_argument("--fix-names", action="store_true", help="rename verified bare installed bundles")
@@ -1673,7 +1674,10 @@ def main(argv=None):
         return _launcher(args, cfg, overrides, family)
     paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
     if args.action == "reset":
-        return _interactive.reset_action(paths, cfg, args.scope, args.run, yes=args.yes, dry_run=args.dry_run)
+        return _interactive.reset_action(
+            paths, cfg, args.scope, args.run, yes=args.yes, dry_run=args.dry_run,
+            include_remote=not args.no_remote,
+        )
     if args.action == "watch":
         return _interactive.watch_active_runs(paths, wrap, no_db, auto_apply=args.auto_apply)
     if audit:

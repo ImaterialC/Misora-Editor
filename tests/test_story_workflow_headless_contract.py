@@ -2461,5 +2461,113 @@ class StoryPhase2WorkflowTests(unittest.TestCase):
             args.word_wrap = "off"
             self.assertFalse(story_workflow._resolve(args, cfg, overrides, ADV)[2])
 
+    def test_check_line_and_glossary_v4_gasp_particle_and_ruby_rules(self) -> None:
+        from core.glossary_v4.masking import PROTECTED_SPAN_RE
+        from core.glossary_v4.worker import _protected_spans_match
+
+        # Pure gasp/pause and token+particle fragments must pass Gate-1.
+        self.assertIsNone(story_worker.check_line("……っ！", "...!"))
+        self.assertIsNone(story_worker.check_line("っ！！", "!!"))
+        self.assertIsNone(story_worker.check_line("{0}は、", "{0},"))
+        self.assertIsNone(story_worker.check_line("{0}が", "{0}"))
+
+        # Genuine empty truncations of meaningful JP must still fail.
+        self.assertEqual(story_worker.check_line("の？", "..."), "empty translation")
+        self.assertEqual(story_worker.check_line("こんにちは", "...!"), "empty translation")
+
+        # Translated ruby, consolidated emphasis dots, and ruby/token reordering must pass both gates.
+        self.assertIsNone(story_worker.check_line("[rub:ジョブ]職業[/rub]の特性", "The [rub:Job]Class[/rub]'s nature"))
+        self.assertTrue(_protected_spans_match(PROTECTED_SPAN_RE, "[rub:ジョブ]職業[/rub]の特性", "The [rub:Job]Class[/rub]'s nature"))
+        src_dots = "[rub:・]貴[/rub][rub:・]方[/rub][rub:・]を[/rub]"
+        dst_dots = "[rub:・]I believe in you.[/rub]"
+        self.assertIsNone(story_worker.check_line(src_dots, dst_dots))
+        self.assertTrue(_protected_spans_match(PROTECTED_SPAN_RE, src_dots, dst_dots))
+        src_swap = "[rub:あちら]『現実』[/rub]側の{0}"
+        dst_swap = "with {0} on [rub:over there]reality[/rub]"
+        self.assertIsNone(story_worker.check_line(src_swap, dst_swap))
+        self.assertTrue(_protected_spans_match(PROTECTED_SPAN_RE, src_swap, dst_swap))
+
+        # Dropped, invented, unbalanced, empty, or hallucinated JP ruby must fail.
+        self.assertEqual(story_worker.check_line("[rub:ジョブ]職業[/rub]", "Class"), "tags/variables")
+        self.assertFalse(_protected_spans_match(PROTECTED_SPAN_RE, "[rub:ジョブ]職業[/rub]", "Class"))
+        self.assertEqual(story_worker.check_line("職業", "[rub:Job]Class[/rub]"), "tags/variables")
+        self.assertFalse(_protected_spans_match(PROTECTED_SPAN_RE, "職業", "[rub:Job]Class[/rub]"))
+        self.assertEqual(story_worker.check_line("[rub:ジョブ]職業[/rub]", "[rub:謎]Class[/rub]"), "tags/variables")
+        self.assertEqual(story_worker.check_line("[rub:ジョブ]職業[/rub]", "[rub:Job]Class"), "tags/variables")
+
+    def test_remote_misora_prune_and_reset_all_integration(self) -> None:
+        from core import story_web
+        if not story_web.has_git_cli():
+            self.skipTest("git CLI not available")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            remote = root / "remote.git"
+            work = root / "seed"
+            remote.mkdir()
+            work.mkdir()
+            env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+            def git(cwd, *args):
+                return subprocess.run(
+                    ["git", "-C", str(cwd), *args],
+                    check=True, capture_output=True, text=True, env=env,
+                ).stdout.strip()
+            git(remote, "init", "--bare", "--initial-branch=main")
+            git(work, "init", "--initial-branch=main")
+            git(work, "config", "user.name", "Test")
+            git(work, "config", "user.email", "test@local.invalid")
+            (work / "README.md").write_text("keep me\n", encoding="utf-8")
+            for rid in ("20261230-aaaaaaaaaa", "20261230-bbbbbbbbbb"):
+                p = work / "Misora" / rid / "0123456789" / "WORKER_RULES.md"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(f"rules {rid}\n", encoding="utf-8")
+            git(work, "add", ".")
+            git(work, "commit", "-m", "seed")
+            git(work, "remote", "add", "origin", str(remote))
+            git(work, "push", "origin", "main")
+
+            found = story_web.list_remote_misora_runs("owner/repo", remote_url=str(remote))
+            self.assertEqual(found, ("20261230-aaaaaaaaaa", "20261230-bbbbbbbbbb"))
+
+            sha1, removed1 = story_web.prune_remote_misora_runs(
+                "owner/repo", runs=("20261230-aaaaaaaaaa",), remote_url=str(remote),
+            )
+            self.assertTrue(sha1)
+            self.assertEqual(removed1, ("20261230-aaaaaaaaaa",))
+            self.assertEqual(
+                story_web.list_remote_misora_runs("owner/repo", remote_url=str(remote)),
+                ("20261230-bbbbbbbbbb",),
+            )
+
+            sha2, removed2 = story_web.prune_remote_misora_runs(
+                "owner/repo", all_runs=True, remote_url=str(remote),
+            )
+            self.assertTrue(sha2)
+            self.assertEqual(removed2, ("20261230-bbbbbbbbbb",))
+            self.assertEqual(story_web.list_remote_misora_runs("owner/repo", remote_url=str(remote)), ())
+            # Non-Misora files in the repository must remain completely untouched.
+            tree = git(remote, "ls-tree", "-r", "--name-only", "refs/heads/main").splitlines()
+            self.assertEqual(tree, ["README.md"])
+
+    def test_dashboard_stale_run_guard_and_query_url(self) -> None:
+        from core import story_dashboard
+        html = story_dashboard.render_unified([{
+            "run": "20261230-caef09a54e", "family": "ADV Story", "mode": "Hybrid",
+            "episodes": [], "batches": [], "complete": False,
+        }])
+        self.assertIn('id="staleBanner"', html)
+        self.assertIn("was reset or removed", html)
+        self.assertIn('new URLSearchParams(location.search).get("run")', html)
+
+        opened = []
+        with mock.patch.object(story_dashboard.webbrowser, "open", side_effect=lambda u: opened.append(u) or True):
+            ok = story_dashboard.open_dashboard(
+                Path("latest_dashboard.html"), enabled=True,
+                url="http://127.0.0.1:8765/", active_run="20261230-caef09a54e",
+            )
+        self.assertTrue(ok)
+        self.assertEqual(len(opened), 1)
+        self.assertIn("run=20261230-caef09a54e", opened[0])
+        self.assertIn("ts=", opened[0])
+
 if __name__ == "__main__":
     unittest.main()

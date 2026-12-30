@@ -7,7 +7,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import story_apply, story_progress as _progress
+from . import story_apply, story_progress as _progress, story_web
 from .story_config import (
     DEFAULT_CONFIG_FILENAME, DEFAULT_OUTPUT_SUBDIR, IGNORED_RESOURCE_DIRS, WorkflowPaths,
     _REPO_ROOT, _RESOURCES, checked, lock,
@@ -50,6 +50,9 @@ class ResetPreview:
     receipts: tuple[_Undo, ...]
     remaining: tuple[_Entry, ...]
     warnings: tuple[str, ...]
+    remote_slug: str | None = None
+    remote_runs: tuple[str, ...] = ()
+    remote_warnings: tuple[str, ...] = ()
 
     @property
     def bundles(self) -> tuple[Path, ...]:
@@ -250,8 +253,26 @@ def _install_plan(work, output):
     return tuple(receipts), tuple(bundles.values()), tuple(warnings)
 
 
+def _remote_plan(paths: WorkflowPaths, scope: str, runs: tuple[str, ...], *,
+                 include_remote: bool = True,
+                 remote_url_override: str | None = None) -> tuple[str | None, tuple[str, ...], tuple[str, ...]]:
+    if not include_remote or scope not in ("active", "all") or not paths.web_repo:
+        return None, (), ()
+    slug = paths.web_repo.strip()
+    try:
+        existing = story_web.list_remote_misora_runs(slug, state_dir=None, remote_url=remote_url_override)
+    except (OSError, ValueError) as exc:
+        return slug, (), (f"GitHub remote cleanup skipped ({exc}). Local reset can still proceed.",)
+    if scope == "all":
+        return slug, existing, ()
+    matched = tuple(sorted(set(existing) & set(runs)))
+    return slug, matched, ()
+
+
 def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
-                  config_path: Path | None = None, show_progress: bool = False) -> ResetPreview:
+                  config_path: Path | None = None, show_progress: bool = False,
+                  include_remote: bool = True,
+                  remote_url_override: str | None = None) -> ResetPreview:
     """Plan without creating directories, taking a write lock or repairing receipts."""
     if scope not in SCOPES or run is not None and (scope != "active" or not RUN.fullmatch(run)):
         raise ValueError("Select a reset scope. --run requires active and a valid run ID")
@@ -269,27 +290,41 @@ def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
             entries = () if scope == "installed" else tuple(
                 _work_entries(work, runs if scope == "active" else None, include_proven_ledger=scope == "all")
             )
+            remote_slug, remote_runs, remote_warnings = _remote_plan(
+                paths, scope, runs, include_remote=include_remote, remote_url_override=remote_url_override,
+            )
     else:
         receipts, remaining, warnings = _install_plan(work, output) if output else ((), (), ())
         entries = () if scope == "installed" else tuple(
             _work_entries(work, runs if scope == "active" else None, include_proven_ledger=scope == "all")
         )
-    return ResetPreview(scope, run, runs, entries, receipts, remaining, warnings)
+        remote_slug, remote_runs, remote_warnings = _remote_plan(
+            paths, scope, runs, include_remote=include_remote, remote_url_override=remote_url_override,
+        )
+    return ResetPreview(scope, run, runs, entries, receipts, remaining, warnings,
+                        remote_slug=remote_slug, remote_runs=remote_runs, remote_warnings=remote_warnings)
 
 
 def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
-                  config_path: Path | None = None, show_progress: bool = False) -> None:
+                  config_path: Path | None = None, show_progress: bool = False,
+                  remote_url_override: str | None = None) -> None:
     """Rebuild the confirmed plan under the workflow lock before the first deletion."""
     work, output = _roots(paths, preview.scope in ("installed", "all"), config_path)
     if preview.scope == "all" and preview.warnings:
         raise ValueError("Reset All stopped to preserve disputed files and their receipts")
     with lock(ensure_safe_directory(work / ".local"), action=f"reset:{preview.scope}"):
-        plan = preview_reset(paths, preview.scope, preview.selected_run, config_path=config_path)
-        if plan != preview:
+        plan = preview_reset(
+            paths, preview.scope, preview.selected_run, config_path=config_path,
+            include_remote=bool(preview.remote_runs), remote_url_override=remote_url_override,
+        )
+        if (plan.scope != preview.scope or plan.selected_run != preview.selected_run
+                or plan.runs != preview.runs or plan.work != preview.work
+                or plan.receipts != preview.receipts or plan.remaining != preview.remaining
+                or plan.warnings != preview.warnings):
             raise ValueError("Reset targets changed. Preview again before deleting.")
         updated = {}
         total_ops = len(plan.receipts) + len(plan.remaining) + len(plan.work)
-        bar_ctx = _progress.ProgressBar(total_ops, f"Executing reset ({preview.scope})") if show_progress else None
+        bar_ctx = _progress.ProgressBar(total_ops, f"Executing reset ({preview.scope})") if (show_progress and total_ops) else None
         bar = bar_ctx.__enter__() if bar_ctx else None
         try:
             for receipt in plan.receipts:
@@ -316,3 +351,11 @@ def execute_reset(paths: WorkflowPaths, preview: ResetPreview, *,
         finally:
             if bar_ctx:
                 bar_ctx.__exit__(None, None, None)
+        if preview.remote_slug and preview.remote_runs:
+            story_web.prune_remote_misora_runs(
+                preview.remote_slug,
+                runs=preview.remote_runs,
+                all_runs=(preview.scope == "all"),
+                state_dir=None,
+                remote_url=remote_url_override,
+            )

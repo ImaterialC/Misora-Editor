@@ -186,11 +186,37 @@ def auto_fix(text):
     return "".join(parts)
 
 
+_GASP_ONLY_SRC = re.compile(r"^[\s\u3000…・ー―─\-～〜っッ！!？?。、.,「」『』（）()♪☆♡♥]+$")
+_PARTICLE_ONLY_SRC = re.compile(r"^[\s\u3000、。,.…・ー―─\-「」『』（）()はがをにへのともでよねか]+$")
+_RUBY_OPEN_READING = re.compile(r"\[rub:([^\]]*)\]", re.IGNORECASE)
+
+
 def check_line(src, dst):
     if not isinstance(dst, str) or bool(src.strip()) != bool(dst.strip()) or (not src and dst):
         return "blank/type"
-    if TOKEN.findall(src) != TOKEN.findall(dst) or re.search(r"\[rub:[^\]]*\]\s*\[/rub\]", dst, re.IGNORECASE):
+    src_tokens = TOKEN.findall(src)
+    dst_tokens = TOKEN.findall(dst)
+    src_ruby = [t for t in src_tokens if RUBY.fullmatch(t)]
+    dst_ruby = [t for t in dst_tokens if RUBY.fullmatch(t)]
+    src_hard = [t for t in src_tokens if not RUBY.fullmatch(t)]
+    dst_hard = [t for t in dst_tokens if not RUBY.fullmatch(t)]
+    if src_hard != dst_hard or re.search(r"\[rub:[^\]]*\]\s*\[/rub\]", dst, re.IGNORECASE):
         return "tags/variables"
+    if not src_ruby:
+        if dst_ruby:
+            return "tags/variables"
+    else:
+        if not dst_ruby:
+            return "tags/variables"
+        try:
+            check_ruby(dst)
+        except ValueError:
+            return "tags/variables"
+        src_ruby_set = set(src_ruby)
+        for m in _RUBY_OPEN_READING.finditer(dst):
+            reading = m.group(1)
+            if not reading.strip() or (JP.search(reading) and m.group(0) not in src_ruby_set):
+                return "tags/variables"
     if (src.count("\n") != dst.count("\n") or "\\n" in dst
             or [bool(x.strip()) for x in src.split("\n")] != [bool(x.strip()) for x in dst.split("\n")]
             or re.search(r"[\x00-\x09\x0b-\x1f\x7f\x85\u2028\u2029]", dst)):
@@ -203,7 +229,11 @@ def check_line(src, dst):
     if JP.search(plain):
         return "Japanese remains"
     if re.search(r"[ぁ-んァ-ヶ一-龥]", src) and not re.search(r"[A-Za-z0-9]", plain):
-        return "empty translation"
+        src_plain = TOKEN.sub("", src)
+        is_gasp_only = bool(_GASP_ONLY_SRC.fullmatch(src))
+        is_token_particle = bool(src_tokens and _PARTICLE_ONLY_SRC.fullmatch(src_plain))
+        if not (is_gasp_only or is_token_particle):
+            return "empty translation"
 
 
 MASK = re.compile(r"\[\[G_[^\]\r\n]+\]\]")

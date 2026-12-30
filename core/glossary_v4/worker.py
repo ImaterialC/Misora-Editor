@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from hashlib import sha256
 import json
+import re
 import threading
 
 from .catalog import Snapshot, decode
@@ -15,6 +16,40 @@ ADAPTER_V1 = "misora-v4-01/b3b12ded/1"
 ADAPTER = "misora-v4-01/b3b12ded/2"
 _ADAPTER_SPAN_RE = {ADAPTER_V1: _PROTECTED_SPAN_RE_V1, ADAPTER: PROTECTED_SPAN_RE}
 MAX_STATE = 32 * 1024 * 1024
+_RUBY_SPAN_RE = re.compile(r"\[rub:[^\]]*\]|\[/rub\]|</?rub(?:\s[^>]*)?>", re.IGNORECASE)
+_RUBY_EMPTY_BODY_RE = re.compile(r"\[rub:[^\]]*\]\s*\[/rub\]", re.IGNORECASE)
+_RUBY_OPEN_READING_RE = re.compile(r"\[rub:([^\]]*)\]", re.IGNORECASE)
+
+
+def _protected_spans_match(spans_re, source: str, restored: str) -> bool:
+    src_all = spans_re.findall(source)
+    dst_all = spans_re.findall(restored)
+    src_ruby = [s for s in src_all if _RUBY_SPAN_RE.fullmatch(s)]
+    dst_ruby = [s for s in dst_all if _RUBY_SPAN_RE.fullmatch(s)]
+    src_hard = [s for s in src_all if not _RUBY_SPAN_RE.fullmatch(s)]
+    dst_hard = [s for s in dst_all if not _RUBY_SPAN_RE.fullmatch(s)]
+    if src_hard != dst_hard:
+        return False
+    if _RUBY_EMPTY_BODY_RE.search(restored):
+        return False
+    if not src_ruby:
+        return not dst_ruby
+    if not dst_ruby:
+        return False
+    stack = []
+    for m in _RUBY_SPAN_RE.finditer(restored):
+        tag = m[0]
+        if tag[1] == "/":
+            if not stack or stack[-1][0] != tag[0] or not restored[stack.pop()[1]:m.start()].strip():
+                return False
+        else:
+            stack.append((tag[0], m.end()))
+    if stack:
+        return False
+    for m in _RUBY_OPEN_READING_RE.finditer(restored):
+        if not m.group(1).strip():
+            return False
+    return True
 _ENGINE_CACHE: "OrderedDict[tuple[str, str], tuple[GlossaryPlaceholderEngine, dict, dict, dict]]" = OrderedDict()
 _ENGINE_CACHE_LOCK = threading.Lock()
 _ENGINE_CACHE_MAX = 4
@@ -247,7 +282,7 @@ class Assignment:
         if any(c in report.restored_en for c in "=\r\n") or len(report.restored_en) > MAX_TRANSLATION:
             return {"line": line_id, "hold": "invalid restored value"}
         spans = self.engine.protected_span_re
-        if spans.findall(source) != spans.findall(report.restored_en):
+        if not _protected_spans_match(spans, source, report.restored_en):
             return {"line": line_id, "hold": "protected spans changed"}
         flags = list(dict.fromkeys(report.soft_flags + report.avoid_warnings))
         if ("line", line_id) in self.gaps:

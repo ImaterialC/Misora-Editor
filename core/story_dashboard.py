@@ -30,11 +30,18 @@ def copy_to_clipboard(text):
         return False
 
 
-def open_dashboard(path, enabled=True, *, url: str | None = None) -> bool:
+def open_dashboard(path, enabled=True, *, url: str | None = None, active_run: str | None = None) -> bool:
     """Reliably open the unified dashboard in the browser; never fail silently."""
     if not enabled:
         return False
-    target = str(url) if url else str(path)
+    if url:
+        sep = "&" if "?" in url else "?"
+        qs = f"ts={int(time.time())}"
+        if active_run:
+            qs = f"run={active_run}&{qs}"
+        target = f"{url}{sep}{qs}"
+    else:
+        target = str(path)
     last_error = ""
     if url:
         try:
@@ -367,6 +374,7 @@ th,footer,output,code,.meta{color:#465879;font-size:13.5px}output{display:block}
   <progress id="progress" aria-labelledby="count"></progress>
   <div id="count"></div>
 </header>
+<aside id="staleBanner" hidden></aside>
 <aside id="retry" hidden>Isolated episodes need review. Run <code>story.bat retry-isolated</code> or choose Option 6 in story.bat to retry them.</aside>
 <section id="handoff" hidden><div id="actions"></div></section>
 <section id="dispatch" hidden>
@@ -400,8 +408,10 @@ const byId=id=>document.getElementById(id);
 let state=JSON.parse(byId("snapshot").textContent);
 const liveCfg=JSON.parse(byId("livecfg").textContent);
 const statuses=["Installed","Ready","Translating","Pending","Isolated","Held"];
-let selectedRun=state.active_run||(state.runs&&state.runs[0]?state.runs[0].run:null);
+const urlRun=new URLSearchParams(location.search).get("run");
+let selectedRun=urlRun||state.active_run||(state.runs&&state.runs[0]?state.runs[0].run:null);
 let autoTimer=null;
+let staleNotice="";
 const runUiState=new Map();
 
 function getUiState(runId,batchCount){
@@ -470,6 +480,8 @@ function addActionBar(parent,prompts,paths,mark,extraDisabled=[]){
 
 function renderActiveRun(){
   const runs=state.runs||[];
+  const banner=byId("staleBanner");
+  if(banner){banner.hidden=!staleNotice;banner.textContent=staleNotice;}
   const tabs=byId("tabs");
   tabs.replaceChildren();
   if(!runs.length){
@@ -759,10 +771,22 @@ async function checkHealth(){
     });
     if(!res.ok)throw new Error("HTTP "+res.status);
     const fresh=await res.json();
-    state.runs=fresh.runs||[];state.checked_at=fresh.checked_at||"";
+    const prevRun=selectedRun;
+    const nextRuns=fresh.runs||[];
+    if(prevRun && !nextRuns.some(r=>r.run===prevRun)){
+      staleNotice=nextRuns.length
+        ? "Run "+prevRun+" was reset or removed. Switched to active run "+nextRuns[0].run+"."
+        : "Run "+prevRun+" was reset or removed. No active runs remain — start a new run in story.bat.";
+    }else if(staleNotice && staleNotice.startsWith("Live session ended")){
+      staleNotice="";
+    }
+    state.runs=nextRuns;state.checked_at=fresh.checked_at||"";
     byId("liveStatus").textContent="Live · checked "+state.checked_at+(fresh.elapsed_ms!=null?" ("+fresh.elapsed_ms+"ms)":"");
     renderActiveRun();
   }catch(err){
+    staleNotice="Live session ended — prompts in this tab may belong to an old run. Press D in story.bat to open the latest dashboard.";
+    const banner=byId("staleBanner");
+    if(banner){banner.hidden=false;banner.textContent=staleNotice;}
     byId("liveStatus").textContent="Live server disconnected ("+err.message+") — showing last snapshot";
   }finally{
     btn.disabled=false;btn.textContent="Check Batch Health";
@@ -779,7 +803,7 @@ if(liveCfg.live){
     if(e.target.checked)autoTimer=setInterval(checkHealth,15000);
   };
 }else{
-  byId("liveStatus").textContent="Offline snapshot · "+(state.checked_at||"");
+  byId("liveStatus").textContent="Offline snapshot · "+(state.checked_at||"")+" (press F5 or D in story.bat after Reset)";
 }
 renderActiveRun();
 </script></body></html>"""
