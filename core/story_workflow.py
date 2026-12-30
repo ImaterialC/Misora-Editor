@@ -48,8 +48,9 @@ from .story_packet import build, narrative_packet, opened, sources
 from . import story_config as _config
 from .story_config import (
     _REPO_ROOT, _RESOURCES, _WEB_REPO_SLUG, DEFAULT_CONFIG_FILENAME, DEFAULT_WORK_DIR_NAME,
-    DEFAULT_OUTPUT_SUBDIR, DEFAULT_HYBRID_AGENT_TOKENS, DEFAULT_HYBRID_BATCH_TOKENS,
-    DEFAULT_ZIP_BATCH_TOKENS, DEFAULT_WEB_BATCH_TOKENS, MIN_BATCH_TOKENS, MAX_BATCH_TOKENS,
+    DEFAULT_OUTPUT_SUBDIR, DEFAULT_HYBRID_AGENT_TOKENS, DEFAULT_HYBRID_AGENT_SEGMENT_TOKENS,
+    DEFAULT_HYBRID_BATCH_TOKENS, DEFAULT_ZIP_BATCH_TOKENS, DEFAULT_WEB_BATCH_TOKENS,
+    DEFAULT_WEB_MAX_SLOTS, MIN_BATCH_TOKENS, MAX_BATCH_TOKENS,
     MIN_AGENT_BATCH_TOKENS, MAX_AGENT_BATCH_TOKENS, BATCH_OVERHEAD_TOKENS,
     _TOKEN_BUDGET_KEYS, IGNORED_RESOURCE_DIRS, STORY_WORKFLOW_ENV_VARS, _WORKFLOW_PATH_KEYS,
     _CONFIG_ENV_VAR, WorkflowPaths, validate_agent_batch_tokens, validate_batch_tokens,
@@ -881,7 +882,8 @@ class Library:
             if agent.exists() and worker.encode(worker.read(agent)) != worker.encode(packet):
                 raise ValueError("agent packet changed")
             if binding["file"] == sid:
-                projection = narrative_packet(assignment, fields, state)
+                has_box = any("box" in line for line in packet.get("lines", {}).values())
+                projection = narrative_packet(assignment, fields, state, include_box=has_box)
                 projection.update(episode=sid, run=run)
                 if "arc_overview" in packet:
                     projection["arc_overview"] = [
@@ -1468,8 +1470,8 @@ class Library:
     def _import_reply(self, run, sid, glossary, data, checkpoint, rejected):
         return _dispatch._import_reply(self, run, sid, glossary, data, checkpoint, rejected)
 
-    def collect(self, run, archive=None):
-        return _dispatch.collect(self, run, archive)
+    def collect(self, run, archive=None, *, dry_run: bool = False):
+        return _dispatch.collect(self, run, archive, dry_run=dry_run)
 
     def remove(self, run, action, yes):
         record = self.runs[run]
@@ -1551,7 +1553,7 @@ def main(argv=None):
     parser.add_argument("--json", dest="as_json", action="store_true", help="machine-readable JSON output for verify-run")
     parser.add_argument("--auto-apply", action="store_true", help="auto-apply ready episodes during watch")
     parser.add_argument("--scope", choices=story_reset.SCOPES, help="required for reset, across all types")
-    parser.add_argument("--dry-run", action="store_true", help="preview reset without writing anything")
+    parser.add_argument("--dry-run", action="store_true", help="preview reset or inspect collect without writing/installing")
     parser.add_argument("--sync-cdn", action="store_true", help="fetch missing pristine originals only")
     parser.add_argument("--redownload", action="store_true", help="replace suspect held CDN files via Kyouka")
     parser.add_argument("--fix-names", action="store_true", help="rename verified bare installed bundles")
@@ -1575,6 +1577,8 @@ def main(argv=None):
     for key in _TOKEN_BUDGET_KEYS:
         parser.add_argument("--" + key.replace("_", "-"), type=int, help="default segment token budget (4000..500000)")
     parser.add_argument("--hybrid-agent-tokens", type=int, help="default Hybrid Agent parent batch tokens (25000..2000000)")
+    parser.add_argument("--hybrid-agent-segment-tokens", type=int,
+                        help="default Hybrid Agent sub-group tokens aXX (4000..500000)")
     parser.add_argument("--run")
     parser.add_argument("--no-db", action="store_true", help="skip unit attribution on first dispatch")
     parser.add_argument("--no-open", action="store_true", help="skip browser and clipboard")
@@ -1594,8 +1598,11 @@ def main(argv=None):
             raise ValueError("reset requires --scope active|work|installed|all")
         if any(value is not None for value in (args.ids, args.arc, args.type)):
             raise ValueError("reset covers all types. Only --scope active can select a --run")
-    elif args.scope or args.dry_run:
-        raise ValueError("--scope and --dry-run require reset")
+    else:
+        if args.scope:
+            raise ValueError("--scope requires reset")
+        if args.dry_run and args.action != "collect":
+            raise ValueError("--dry-run requires reset or collect")
     if args.redownload and args.action != "verify-holds":
         raise ValueError("--redownload requires verify-holds")
     if args.action == "verify-holds" and args.arc is not None:
@@ -1642,6 +1649,8 @@ def main(argv=None):
     overrides.update({key: getattr(args, key) for key in _TOKEN_BUDGET_KEYS if getattr(args, key) is not None})
     if args.hybrid_agent_tokens is not None:
         overrides["hybrid_agent_tokens"] = args.hybrid_agent_tokens
+    if args.hybrid_agent_segment_tokens is not None:
+        overrides["hybrid_agent_segment_tokens"] = args.hybrid_agent_segment_tokens
     if args.kyouka_timeout is not None:
         overrides["kyouka_timeout_seconds"] = args.kyouka_timeout
     if args.workers is not None:
@@ -1749,6 +1758,8 @@ def main(argv=None):
         if args.action == "verify-run":
             return lib.verify_run(run, as_json=args.as_json)
         if args.action == "collect":
+            if args.dry_run:
+                return lib.collect(run, args.zip, dry_run=True)
             if not args.zip and lib.current(run).get("via") == "agent":
                 return lib.apply(run)
             return lib.collect(run, args.zip)

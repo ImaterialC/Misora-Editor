@@ -595,6 +595,26 @@ function renderActiveRun(){
               [["Copy Batch Folder",b.folder]],mark);
             if(b.folder)add(card,"div",'codex --cd "'+b.folder+'"',"meta");
           }
+          const ags=Array.isArray(b.agent_groups)?b.agent_groups:[];
+          if(ags.length&&!done){
+            const agDet=add(card,"details");
+            agDet.open=true;
+            add(agDet,"summary","Agent Parallel Groups ("+ags.length+" · recommended for local subagents)");
+            const agGrid=add(agDet,"div","","seg-grid");
+            for(const grp of ags){
+              const gc=add(agGrid,"div","","seg-card");
+              const gh=add(gc,"div","","heading");
+              const slotTxt=grp.slots?(" · "+grp.slots+" slots"):"";
+              add(gh,"h4",grp.id+" ("+grp.count+" ep"+slotTxt+")");
+              const gMark=dispatchToggle(gh,sentStore,b.id+"_"+grp.id);
+              if(grp.first_id)add(gc,"div",grp.first_id+(grp.last_id&&grp.last_id!==grp.first_id?" – "+grp.last_id:""),"meta");
+              const gp=add(gc,"div");
+              if(grp.est_tokens)add(gp,"span","~"+Math.ceil(grp.est_tokens/1000)+"k tok","badge Pending");
+              const gcounts=grp.counts||{};
+              for(const s of statuses)if(gcounts[s])add(gp,"span",s+" "+gcounts[s],"badge "+s);
+              addActionBar(gc,[["Copy Agent Group Prompt ("+grp.id+")",grp.agent_prompt,"primary"]],[],gMark);
+            }
+          }
           const det=add(card,"details");
           det.open=ui.expandedBatches.has(b.id)||(ui.allExpanded&&!done);
           det.ontoggle=()=>{if(det.open)ui.expandedBatches.add(b.id);else ui.expandedBatches.delete(b.id);};

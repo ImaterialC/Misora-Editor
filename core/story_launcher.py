@@ -201,8 +201,20 @@ def _settings(cfg, paths, sources, family, wrap, *, args=None, overrides=None):
                         updates["hybrid_agent_tokens"] = validate_agent_batch_tokens(int(agent_val))
                     except ValueError as exc:
                         print(f"Invalid HYBRID AGENT: {exc}")
+                ag_seg_val = input(
+                    f"HYBRID AGENT sub-group tokens (aXX) [{paths.hybrid_agent_segment_tokens}] (4000..500000, blank keeps) > "
+                ).strip()
+                if ag_seg_val:
+                    try:
+                        if sources.get("hybrid_agent_segment_tokens") == "cli":
+                            raise ValueError("Clear the CLI override for hybrid_agent_segment_tokens first.")
+                        updates["hybrid_agent_segment_tokens"] = validate_batch_tokens(
+                            int(ag_seg_val), field="hybrid_agent_segment_tokens",
+                        )
+                    except ValueError as exc:
+                        print(f"Invalid HYBRID AGENT sub-group: {exc}")
                 for key in _TOKEN_BUDGET_KEYS:
-                    label = key.split("_")[0].upper()
+                    label = "HYBRID WEB/ZIP" if key == "hybrid_batch_tokens" else key.split("_")[0].upper()
                     value = input(f"{label} segment tokens [{getattr(paths, key)}] (4000..500000, blank keeps current) > ").strip()
                     if value:
                         try:
@@ -1313,6 +1325,8 @@ def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
     actions = {
         ("Open Dashboard (HTML)", "Open the unified HTML dashboard for active runs in your browser."): "dashboard",
         ("Collect & Apply", "Validate (Check 1+2) returned work and install verified results."): "collect",
+        ("Inspect / Dry-Run Collect (No Apply)",
+         "Audit local, ZIP & Web returns (format, shift & QC) without installing or mutating state."): "dry_run_collect",
         ("Verify Returned Work (Check 1 Health + Check 2 QC)",
          "Dry-run compile & QC check on returned episodes without installing."): "verify_run",
         ("Watch Live (monitor progress)", "Show live line-by-line progress from worker checkpoints."): "watch",
@@ -1337,6 +1351,8 @@ def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
         lib.verify_holds(run=run, prompt=True)
     elif action == "verify_run":
         lib.verify_run(run, as_json=False)
+    elif action == "dry_run_collect":
+        lib.collect(run, dry_run=True)
     elif action == "publish":
         lib.publish_web(run)
     elif action == "collect":
@@ -2001,13 +2017,38 @@ def _build_dashboard_view(lib, run):
                 **{f"{lane}_prompt": text for lane, text in sprompts.items()},
                 "counts": {s: scounts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
             })
+        ag_cards = []
+        for gid, gmeta in (meta.get("agent_groups") or {}).items():
+            gids = gmeta.get("ids") or ()
+            if not gids:
+                continue
+            gcounts = Counter(statuses[sid] for sid in gids)
+            gprompts = _batch_prompts(
+                run, lib.family,
+                folder=meta.get("folder"),
+                segment_id=gid,
+            )
+            ag_cards.append({
+                "id": gid,
+                "batch": bid,
+                "count": len(gids),
+                "slots": gmeta.get("slots", 0),
+                "first_id": gids[0],
+                "last_id": gids[-1],
+                "est_tokens": gmeta.get("est_tokens"),
+                "agent_prompt": gprompts.get("agent", ""),
+                "counts": {s: gcounts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
+            })
         card = {
             "id": bid, "count": len(ids), "first_id": ids[0], "last_id": ids[-1],
-            "est_tokens": meta.get("est_tokens"), "oversized": meta.get("oversized", False),
+            "est_tokens": meta.get("est_tokens"), "slots": meta.get("slots", 0),
+            "oversized": meta.get("oversized", False),
             "folder": meta.get("folder"), "zip": meta.get("zip"), "web_url": meta.get("web_url"),
             **{f"{lane}_prompt": text for lane, text in prompts.items()},
             "counts": {s: counts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
         }
+        if ag_cards:
+            card["agent_groups"] = ag_cards
         if seg_cards:
             card["segments"] = seg_cards
         batches.append(card)

@@ -248,12 +248,13 @@ def source_fields(doc):
             yield rows, arg, box, segment, role, doc.records[rows[0]].args[arg]
 
 
-def narrative_packet(assignment, addresses, state):
+def narrative_packet(assignment, addresses, state, *, include_box: bool = True):
     """Recreate the public projection on replay. Never ship the private ledger."""
     packet = decode(assignment.payload().encode())
     meta = {}
     for field in addresses:
         role = field["role"]
+        box_id = field.get("box")
         if role in META.values():
             meta.setdefault(role, "".join(field["parts"]))
         for key in field["ids"].values():
@@ -262,6 +263,8 @@ def narrative_packet(assignment, addresses, state):
             line["text"] = expose_equals(line["text"])
             if role == "dialogue":
                 line["who"] = field["who"]
+            if include_box and box_id is not None and role in ("dialogue", "narration"):
+                line["box"] = box_id
     if meta:
         packet["meta"] = meta
 

@@ -21,6 +21,16 @@ _JP_CHAR_RE = re.compile(r"[ぁ-ゖァ-ヺ一-鿿㐀-䶿]")
 _EN_VISIBLE_RE = re.compile(r"[A-Za-z0-9]")
 _JP_SENTENCE_SPLIT_RE = re.compile(r"[。！？!?]+")
 _UNITY_HEADERS = (b"UnityFS\0", b"UnityRaw\0", b"UnityWeb\0")
+_FORMAT_TAG_RE = re.compile(
+    r"\[(?:color=[^\]]*|size=[^\]]*|rub:[^\]]*|/(?:color|size|rub|b|i|u|s|sub|sup)|b|i|u|s|sub|sup|-)\]"
+    r"|</?(?:size|color|b|i|rub)[^<>]*>",
+    re.IGNORECASE,
+)
+_PROPER_VAR_RE = re.compile(r"\[\[G_[^\]\r\n]+\]\]|\{[^}\n]*\}|%[sd]")
+_LEAD_PUNCT_RE = re.compile(r'^[\s"\'“‘「『(\[（]+')
+_EN_ELLIPSIS_LEAD_RE = re.compile(r'^[\s"\'“‘「『(\[（]*(?:\.\.\.|…|—|--|-|~|～)')
+_JP_CONT_LEAD_RE = re.compile(r'^[\s…・ー―─、,）)』」~～]+')
+_EN_LOWER_START_RE = re.compile(r'^[a-z]')
 
 # Conservative zero-false-positive thresholds for undeniable "penggundulan" (extreme stripping).
 SINGLE_SLOT_MIN_JP_CHARS = 25
@@ -86,6 +96,21 @@ def _jp_sentence_count(text: str) -> int:
     return len(parts)
 
 
+def _is_lowercase_continuation(src_text: str, dst_text: str) -> bool:
+    """Detect English sentence-continuation fragments at a fresh utterance boundary.
+
+    Preserves {0}/{playername}/[[G_...]] as capitalized proper-noun tokens so
+    '{0} and Akari...' is never misclassified as starting with lowercase 'and'.
+    """
+    if not dst_text or _JP_CONT_LEAD_RE.match(src_text or ""):
+        return False
+    stripped = _FORMAT_TAG_RE.sub("", dst_text)
+    if _EN_ELLIPSIS_LEAD_RE.match(stripped):
+        return False
+    normalized = _LEAD_PUNCT_RE.sub("", _PROPER_VAR_RE.sub("X", stripped))
+    return bool(_EN_LOWER_START_RE.match(normalized))
+
+
 def check_translation_qc(
     packet: Mapping[str, Any],
     restored: Mapping[str, str],
@@ -94,7 +119,8 @@ def check_translation_qc(
     family: Family = ADV,
     sid: str = "",
 ) -> tuple[list[QCFinding], list[QCFinding]]:
-    """Check 2a — Pre-compile deterministic QC (linebreak hacks, intra-box dupes, anti-stripping).
+    """Check 2a — Pre-compile deterministic QC (linebreak hacks, intra-box dupes, anti-stripping,
+    choice alignment, cross-speaker shift detection, and box-level mask drop warnings).
 
     Returns ``(hard_errors, soft_warnings)``. Hard errors are strictly calibrated for zero
     false positives on valid natural English translations.
@@ -102,14 +128,23 @@ def check_translation_qc(
     errors: list[QCFinding] = []
     warnings: list[QCFinding] = []
     src_map = sources(addresses)
+    pkt_lines = packet.get("lines") if isinstance(packet, Mapping) else None
+    pkt_tokens = packet.get("tokens") if isinstance(packet, Mapping) else None
 
-    # 1. Per-slot break hacks & indisputable single-slot stripping ("penggundulan")
+    # 1. Per-slot break hacks, anti-stripping, choice alignment & speaker-boundary shift tracking
     total_spoken_lines = 0
     total_jp_chars = 0
     total_en_chars = 0
+    choice_shift_hits: list[str] = []
+    speaker_boundary_hits: list[tuple[str, str]] = []
+    seen_boxes: set[int] = set()
+    box_slots: dict[int, list[str]] = {}
+    prev_slot: tuple[str, Any, int, int] | None = None
 
     for field in addresses:
         role = field.get("role", "dialogue")
+        box_id = field.get("box")
+        who = field.get("who")
         ids_map = field.get("ids") or {}
         slot_pairs: list[tuple[str, str, str]] = []
         for _offset, key in ids_map.items():
@@ -126,12 +161,43 @@ def check_translation_qc(
                     f"slot #{key}: contains illegal linebreak escape (<br> or /n)", key,
                 ))
 
+            jp_n = _jp_char_count(src_text)
+            en_n = _en_visible_count(dst_text)
+
+            if role == "choice":
+                if _is_lowercase_continuation(src_text, dst_text) and en_n >= 6:
+                    choice_shift_hits.append(key)
+                    errors.append(QCFinding(
+                        "qc", "error", "choice_continuation_fragment",
+                        f"slot #{key}: player choice starts like a mid-sentence continuation ({dst_text[:60]!r})",
+                        key,
+                    ))
+                elif ((jp_n <= 6 and en_n >= 32 and any(sep in dst_text for sep in (", ", "—", " - ")))
+                      or (jp_n >= 14 and en_n < 4)):
+                    choice_shift_hits.append(key)
+                    errors.append(QCFinding(
+                        "qc", "error", "choice_length_mismatch",
+                        f"slot #{key}: player choice length disagrees sharply with JP ({jp_n} JP vs {en_n} EN chars)",
+                        key,
+                    ))
+                prev_slot = (role, who, jp_n, en_n)
+                continue
+
             if role in SPOKEN_ROLES:
-                jp_n = _jp_char_count(src_text)
-                en_n = _en_visible_count(dst_text)
                 total_spoken_lines += 1
                 total_jp_chars += jp_n
                 total_en_chars += en_n
+
+                if box_id is not None and role in ("dialogue", "narration"):
+                    box_slots.setdefault(box_id, []).append(key)
+                    if box_id not in seen_boxes:
+                        seen_boxes.add(box_id)
+                        if prev_slot is not None and (role, who) != (prev_slot[0], prev_slot[1]):
+                            if _is_lowercase_continuation(src_text, dst_text):
+                                speaker_boundary_hits.append((key, "lowercase continuation at speaker change"))
+                            elif ((jp_n <= 4 and en_n >= 35 and prev_slot[2] >= 14 and prev_slot[3] <= 8)
+                                  or (prev_slot[2] <= 4 and prev_slot[3] >= 35 and jp_n >= 14 and en_n <= 8)):
+                                speaker_boundary_hits.append((key, "length inversion across speaker change"))
 
                 # Rule A: Extreme single-slot truncation on substantial JP sentence (>=25 kana/kanji -> <15 EN chars)
                 if jp_n >= SINGLE_SLOT_MIN_JP_CHARS and en_n < SINGLE_SLOT_MIN_EN_CHARS:
@@ -152,6 +218,7 @@ def check_translation_qc(
                         "qc", "warning", "short_translation",
                         f"slot #{key}: unusually terse ({jp_n} JP -> {en_n} EN chars)", key,
                     ))
+                prev_slot = (role, who, jp_n, en_n)
 
         # 2. Intra-box duplicate slot check (multi-line box where distinct JP lines got identical EN)
         if len(slot_pairs) >= 2 and role in SPOKEN_ROLES:
@@ -186,6 +253,51 @@ def check_translation_qc(
                 "qc", "warning", "episode_terse_ratio",
                 f"{sid or family.name}: terse episode translation ratio ({ratio:.2f}x)",
             ))
+
+    # 4. Rule D: Cross-speaker boundary shift detection (calibrated zero-FP threshold)
+    if len(speaker_boundary_hits) >= 2 or (choice_shift_hits and speaker_boundary_hits):
+        sample_slots = ", ".join(f"#{k}" for k, _ in speaker_boundary_hits[:5])
+        errors.append(QCFinding(
+            "qc", "error", "speaker_shift_detected",
+            f"{sid or family.name}: possible dialogue shift across {len(speaker_boundary_hits)} speaker "
+            f"boundaries ({sample_slots})",
+            speaker_boundary_hits[0][0],
+        ))
+    elif len(speaker_boundary_hits) == 1:
+        k, why = speaker_boundary_hits[0]
+        warnings.append(QCFinding(
+            "qc", "warning", "speaker_boundary_suspect",
+            f"slot #{k}: {why}",
+            k,
+        ))
+
+    # 5. Rule E: Non-blocking box-level non-self mask drop visibility
+    if isinstance(pkt_lines, Mapping) and isinstance(pkt_tokens, Mapping) and box_slots:
+        for box_id, keys in box_slots.items():
+            non_self_expected: dict[str, str] = {}
+            for k in keys:
+                line = pkt_lines.get(k)
+                if not isinstance(line, Mapping):
+                    continue
+                self_set = set(line.get("self", ()))
+                for tok in worker.MASK.findall(line.get("text", "")):
+                    if tok not in self_set and tok in pkt_tokens:
+                        non_self_expected[tok] = str(pkt_tokens[tok])
+            if not non_self_expected:
+                continue
+            combined_en = "\n".join(restored.get(k, "") for k in keys).casefold()
+            missing_names = [
+                f"{tok} ({en_val})"
+                for tok, en_val in sorted(non_self_expected.items())
+                if en_val and en_val.casefold() not in combined_en
+            ]
+            if missing_names:
+                warnings.append(QCFinding(
+                    "qc", "warning", "box_mask_drop",
+                    f"box #{box_id} (slots #{keys[0]}..#{keys[-1]}): non-self glossary term absent from box: "
+                    + ", ".join(missing_names[:3]),
+                    keys[0],
+                ))
 
     return errors, warnings
 
