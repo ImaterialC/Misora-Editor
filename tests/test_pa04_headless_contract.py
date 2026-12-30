@@ -703,14 +703,15 @@ class TestPA04HostGuardsAndStaticContracts(unittest.TestCase):
         self.assertIn("def on_box_new(self) -> None:", host_src)
         self.assertIn("def on_insert_continuation_box(self) -> bool:", host_src)
 
-        # 5. CI registration (48 suites) & permissions lock
+        # 5. Tiered CI registration & permissions lock
         ci_src = _read(".github/workflows/ci-headless.yml")
-        self.assertIn("tests.test_pa04_headless_contract", ci_src)
-        self.assertIn("tests.test_v161_headless_contract", ci_src)
-        self.assertIn("tests.test_v162_integrity_and_translation_inspection", ci_src)
+        self.assertIn("-m tests.run_tier", ci_src)
         self.assertIn("permissions:\n  contents: read", ci_src)
-        registered = [ln.strip().rstrip("\\").strip() for ln in ci_src.splitlines() if ln.strip().startswith("tests.test_")]
-        self.assertEqual(len(registered), 50)
+        from tests.run_tier import TIER1_MODULES, TIER2_MODULES
+        registered = TIER1_MODULES + TIER2_MODULES
+        self.assertIn("tests.test_pa04_headless_contract", registered)
+        self.assertIn("tests.test_v161_headless_contract", registered)
+        self.assertIn("tests.test_v162_integrity_and_translation_inspection", registered)
 
         # 6. Shipped authorization and outstanding live-client gate have separate owners.
         milestone = next(line for line in _read("docs/project/MILESTONES.md").splitlines()

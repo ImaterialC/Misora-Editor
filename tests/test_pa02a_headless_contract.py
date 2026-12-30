@@ -581,7 +581,9 @@ class TestPA02aStaticContracts(unittest.TestCase):
         self.assertTrue((root / "misora_console.bat").is_file())
         workflow = (root / ".github/workflows/ci-headless.yml").read_text(encoding="utf-8")
         self.assertIn("contents: read", workflow)
-        self.assertIn("tests.test_pa02a_headless_contract", workflow)
+        self.assertIn("-m tests.run_tier", workflow)
+        from tests.run_tier import TIER1_MODULES, TIER2_MODULES
+        self.assertIn("tests.test_pa02a_headless_contract", TIER1_MODULES + TIER2_MODULES)
         self.assertNotIn("pa02a-n4-symbol-index", workflow)
         self.assertNotIn("Regenerate N-4 symbol index for review artifact", workflow)
         launcher = (root / "misora.bat").read_text(encoding="utf-8")

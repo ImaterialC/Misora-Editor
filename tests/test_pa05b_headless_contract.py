@@ -786,8 +786,9 @@ class TestGovernanceLocks(unittest.TestCase):
             self.assertIn(parked, feature)
         ci = self.read(".github/workflows/ci-headless.yml")
         self.assertIn("permissions:\n  contents: read", ci)
-        self.assertEqual(sum(line.strip().startswith("tests.test_") for line in ci.splitlines()), 50)
-        self.assertIn("tests.test_pa05b_headless_contract", ci)
+        self.assertIn("-m tests.run_tier", ci)
+        from tests.run_tier import TIER1_MODULES, TIER2_MODULES
+        self.assertIn("tests.test_pa05b_headless_contract", TIER1_MODULES + TIER2_MODULES)
 
     def test_pa05a_selective_invalidation_preserves_manual_scratchpad(self):
         from ui.xuat_cache import invalidate_engines

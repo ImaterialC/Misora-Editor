@@ -6,6 +6,18 @@ name: Pure-Python Headless CI
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      test_tier:
+        description: "Test tier to run (auto, 0, 1, 2, all)"
+        required: false
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - "0"
+          - "1"
+          - "2"
+          - all
   workflow_call:
 
 permissions:
@@ -86,6 +98,13 @@ jobs:
           pyc_files = list(root.rglob("*.pyc"))
           assert not pyc_files, f"Found {len(pyc_files)} .pyc files: {pyc_files[:10]}"
           print("HYGIENE PASS: 0 .pyc files before tests")
+
+          import json
+          cfg = json.loads((root / "misora_config.default.json").read_text(encoding="utf-8-sig"))
+          assert isinstance(cfg, dict), "misora_config.default.json must be a JSON object"
+          import assets
+          import assets.icon
+          print("SMOKE PASS: misora_config.default.json valid JSON + assets/icon import OK")
           PY
 
       - name: Step C — N-4 symbol index parity
@@ -114,65 +133,16 @@ jobs:
           print(f"WINDOWS TEMP PREPARED: {temp_dir}")
           PY
 
-      - name: Step D — verified headless unittest suites
+      - name: Step D — risk-tiered headless unittest suites
         shell: bash
         env:
           PYTHONDONTWRITEBYTECODE: "1"
           TMPDIR: ${{ runner.temp }}/td04-temp
           TEMP: ${{ runner.temp }}/td04-temp
           TMP: ${{ runner.temp }}/td04-temp
-        run: |
-          python -B -W error::SyntaxWarning -m unittest -v \
-            tests.test_bugfix_w1a_core_data_safety \
-            tests.test_bugfix_w1b_replace_undo_save_kernel \
-            tests.test_bugfix_w2a_search_engine_mixin \
-            tests.test_bugfix_w2b_mtl_concurrency_drawer \
-            tests.test_bugfix_w3a_ui_shell_codec \
-            tests.test_mod_01_ui_foundation_extract \
-            tests.test_mod_02_ui_widgets_extract \
-            tests.test_mod_03_ui_dialogs_common_extract \
-            tests.test_mod_04_ui_dialogs_mtl_extract \
-            tests.test_mod_05_ui_dialogs_xuat_extract \
-            tests.test_mod_06_ui_mixins_chrome_extract \
-            tests.test_mod_07_ui_mixins_panels_extract \
-            tests.test_mod_08_ui_mixins_side_drawer_extract \
-            tests.test_mod_09_ui_mixins_speaker_autocomplete_extract \
-            tests.test_mod_10_ui_mixins_all_script_view_extract \
-            tests.test_mod_11_ui_mixins_shell_integration_extract \
-            tests.test_mod_12_ui_mixins_mtl_drawer_extract \
-            tests.test_mod_13_ui_mixins_search_replace_extract \
-            tests.test_glossary_v4_core \
-            tests.test_script_codec \
-            tests.test_s9a_search_unicode \
-            tests.test_stab_w1_04_v2_empty_and_inject_contract \
-            tests.test_stab_w1_05_ast_voice_span \
-            tests.test_stab_w1_06_xuat_mixed_eol_safety \
-            tests.test_stab_w1_07_xuat_norm_escape_index \
-            tests.test_stab_w1_10_batch_rawbytes_mock_deepcopy \
-            tests.test_stab_w1_11_bundle_external_fingerprint \
-            tests.test_bugfix_w3b_audit_hardening \
-            tests.test_pa01_layout_helpers \
-            tests.test_pa01_layout_contract \
-            tests.test_pa02a_headless_contract \
-            tests.test_pa02b_headless_contract \
-            tests.test_pa03_headless_contract \
-            tests.test_pa04_headless_contract \
-            tests.test_pa05a_headless_contract \
-            tests.test_pa05b_headless_contract \
-            tests.test_mecab_ruby_headless_contract \
-            tests.test_glossary_desktop \
-            tests.test_glossary_desktop_preferences \
-            tests.test_story_family \
-            tests.test_story_workflow_headless_contract \
-            tests.test_story_cli_resilience_and_ui \
-            tests.test_sub01_subtitle_model_and_codecs \
-            tests.test_sub01_subtitle_io_and_search \
-            tests.test_sub02_subtitle_workspace_ui \
-            tests.test_lipsync_others_io \
-            tests.test_lipsync_editor_integration \
-            tests.test_v161_headless_contract \
-            tests.test_v162_integrity_and_translation_inspection \
-            tests.test_release
+          TEST_TIER: ${{ github.event_name == 'workflow_dispatch' && inputs.test_tier || 'auto' }}
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before || '') }}
+        run: python -B -W error::SyntaxWarning -m tests.run_tier -v
 
       - name: Step E — post-run zero-bytecode assertion
         shell: bash

@@ -400,8 +400,10 @@ class TestPA03StaticAndGovernanceContracts(unittest.TestCase):
 
         # CI registration & permissions lock
         ci_src = _read(".github/workflows/ci-headless.yml")
-        self.assertIn("tests.test_pa03_headless_contract", ci_src)
+        self.assertIn("-m tests.run_tier", ci_src)
         self.assertIn("permissions:\n  contents: read", ci_src)
+        from tests.run_tier import TIER1_MODULES, TIER2_MODULES
+        self.assertIn("tests.test_pa03_headless_contract", TIER1_MODULES + TIER2_MODULES)
 
         # Governance lock migrated to MILESTONES.md (temporary PA-03 pointer retired from FEATURES.md in PA-04)
         milestones_src = _read("docs/project/MILESTONES.md")

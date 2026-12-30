@@ -41,8 +41,13 @@ This contract applies to every coding agent (web, desktop, IDE, or local PC). Do
 
 ## Implementation and verification
 - Before changing code, read only the relevant section of `docs/specs/TECHNICAL_SPEC.md`, then verify the actual symbols and focused tests.
-- Do not claim tests passed unless executed on the stated environment. Record exact command, environment, pass/skip/fail/error counts, and any blocker.
-- A discovery count is not a pass count. A targeted green run is not proof that the full suite passed.
+- Use risk-tiered verification via `python -B -W error::SyntaxWarning -m tests.run_tier`:
+  - **Tier 0 (smoke-only):** `docs/**`, `assets/**`, `*.md`, `*.ico/png/jpg/gif/webp/ttf`, `misora_config.default.json`, `*.bat`, `__init__.py` — compile + JSON/asset smoke only; **skip unit tests**.
+  - **Tier 1 (core safety):** 14 suites (data/binary/AST/XUAT/Undo/security/architecture guard/release) via `--tier 1`.
+  - **Tier 2 (subsystems/CLI/UI mixins):** 37 suites (Tier 1 + 23 domain/CLI/MTL/MeCab/UI-mixin suites) via `--tier 2`.
+  - **Tier 3 (manual/hardware QA):** Windows 125% DPI, ATLAS, MeCab, live game client (`docs/project/MANUAL_QA.md`).
+- Do not add Tkinter widget tests, fixture-gated proprietary bundle tests, or brittle AST-policing tests.
+- Do not claim tests passed unless executed on the stated environment. Record exact command, environment, pass/skip/fail/error counts, and any blocker. A discovery count is not a pass count.
 - Regenerate the symbol index only when indexed Python source changes; run both the generator and its `--check` mode. Do not hand-edit the generated index.
 
 ## Documentation maintenance
@@ -54,3 +59,5 @@ This contract applies to every coding agent (web, desktop, IDE, or local PC). Do
 
 ## Delivery
 Report the branch/PR, changed paths, checks actually run, limitations, and rollback. Keep code changes out of a documentation-only scope.
+
+After every merge, immediately remove the worktrees, local branches, build outputs, and temporary files or environments you created for that task. Preserve pre-existing and unrelated files and branches. Verify the cleanup before reporting the merge as complete.

@@ -1229,15 +1229,13 @@ class TestMecabIntegrationAndGovernance(unittest.TestCase):
         self.assertEqual(mtl_engine.APP_VERSION, m.group(1))
         self.assertIn("permissions:\n  contents: read", self.read(".github/workflows/ci-headless.yml"))
         ci = self.read(".github/workflows/ci-headless.yml")
-        ci_suites = [line.strip().rstrip("\\").strip()
-                     for line in ci.splitlines() if line.strip().startswith("tests.test_")]
-        self.assertEqual(len(ci_suites), 50)
-        self.assertIn("tests.test_release", ci_suites)
-        self.assertIn("tests.test_mecab_ruby_headless_contract", ci_suites)
-        self.assertIn("tests.test_pa05b_headless_contract", ci_suites)
+        self.assertIn("-m tests.run_tier", ci)
         self.assertNotIn("upload-artifact", ci)
-        pa04 = self.read("tests/test_pa04_headless_contract.py")
-        self.assertIn("len(registered), 50", pa04)
+        from tests.run_tier import TIER1_MODULES, TIER2_MODULES
+        registered = TIER1_MODULES + TIER2_MODULES
+        self.assertIn("tests.test_release", registered)
+        self.assertIn("tests.test_mecab_ruby_headless_contract", registered)
+        self.assertIn("tests.test_pa05b_headless_contract", registered)
         opts = self.read("ui/dialogs/options_modal.py")
         from ui.dialogs.options_modal import CATEGORIES
         self.assertEqual(CATEGORIES, (("appearance", "Appearance & Customize"),

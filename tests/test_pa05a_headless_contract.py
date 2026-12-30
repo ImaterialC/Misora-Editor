@@ -752,7 +752,9 @@ class TestProvenance(unittest.TestCase):
         self.assertTrue((ROOT/"docs/specs/TIER2_BACKUP_CONTRACT.md").is_file())
         ci = read(".github/workflows/ci-headless.yml")
         self.assertIn("contents: read",ci)
-        self.assertIn("tests.test_pa05a_headless_contract",ci.split("Step D —")[1].split("Step E —")[0])
+        self.assertIn("-m tests.run_tier",ci.split("Step D —")[1].split("Step E —")[0])
+        from tests.run_tier import TIER1_MODULES, TIER2_MODULES
+        self.assertIn("tests.test_pa05a_headless_contract", TIER1_MODULES + TIER2_MODULES)
 
     @unittest.skipUnless(os.name == "nt", "Windows GetFinalPathNameByHandleW check")
     def test_same_file_final_handle_path_substitution_rejected(self):
