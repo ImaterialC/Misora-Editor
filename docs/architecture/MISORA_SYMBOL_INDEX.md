@@ -4,7 +4,7 @@
 > **Navigation aid only:** declarations do not prove runtime reachability, call relationships, test coverage, safety, or dead code.
 > Domain grouping is heuristic, not semantic classification.
 
-- Indexed Source Revision: `5400ce4496702b2ec2637af1c565a1b4e9e41804`
+- Indexed Source Revision: `b0ba0e74051a181c974adf0f4c9f8ddeaf42fd55`
 - Indexed Python files: 137
 - Parser: Python `ast` (stdlib); UTF-8 decoding is strict.
 
@@ -45,7 +45,7 @@
 | `core/story_bundle.py` | `c7076dce2dee239fe2ed91dd840b34c6d3347a95c9dfcb0b2aea6a35528a79a8` | 6 |
 | `core/story_config.py` | `010ff863abf428cb52fe1f4f86d626da303fcfc94d54bc343fa7049bd0f404ca` | 40 |
 | `core/story_dashboard.py` | `7685b4d1b1398b15f176054e51e07e9d1f9517348cd3303873ee60ea8ab5f0c0` | 31 |
-| `core/story_dispatch.py` | `ea966772113b719f3451a0ab0292c17e93234ca7a91d69ab52bc486933b545ed` | 36 |
+| `core/story_dispatch.py` | `536ca072e09cf871a4c631e8a28f67c7c3b17ee4abd9ed1d984ed2196af951b9` | 36 |
 | `core/story_family.py` | `b458cde35c84ca11b3e9ba9fa2b93cdaa8bfed44621f75617b66f1c64e888aab` | 9 |
 | `core/story_files.py` | `d3d9ff392f071e69b7c5032a4dd1bf7167b9e598aa2eb9ac6b66956c0b78107f` | 13 |
 | `core/story_holds.py` | `357b9e54edf6a0632cf459380f2d4aefffc0a360dc567286fad0276a2f143126` | 8 |
@@ -58,7 +58,7 @@
 | `core/story_reset.py` | `f5f322c7142320bd9d0f945f2232394af483da43ad29077c2413e1e017d267f8` | 18 |
 | `core/story_resilience.py` | `ac15fc5cfe258e5757dd06e8d26318954316c70baafbb0e1249840fe7c7c71e2` | 13 |
 | `core/story_web.py` | `d5cdc212105887d55f805ad257f5be082bf3a553a31cdb29ca557836abfd391b` | 55 |
-| `core/story_worker.py` | `88ce73f38952dc4433d2c886a9d1bd841cb4f43506603f7ccdd81a809b0dbd17` | 51 |
+| `core/story_worker.py` | `88afe3e86bf24c5d894cd0b0a143226b68faaad92570ef49db01f4a3529f8a52` | 55 |
 | `core/story_workflow.py` | `a2fc5ab59f6c59c42e60fb2c1f4a6e1d5e73fde82e7e9cf1a877ecdbe113a197` | 52 |
 | `core/subtitle_codec.py` | `3abce28f670500fc6c460293488e790278f785cc6bc5e3a23146f3fd5fb4b13a` | 9 |
 | `core/subtitle_doc.py` | `e0968c07adf08ec64093c3bd665921d8df4aa189c3465145920d28c8de729c15` | 37 |
@@ -745,42 +745,42 @@
 | Other / unclassified | `core/story_dashboard.py` | 268 | method | `StoryDashboardServer.is_running` | `self` |
 | Other / unclassified | `core/story_dashboard.py` | 272 | method | `StoryDashboardServer.start` | `self` |
 | Other / unclassified | `core/story_dashboard.py` | 293 | method | `StoryDashboardServer.stop` | `self` |
-| Other / unclassified | `core/story_dispatch.py` | 60 | function | `_web_prompt` | `base_prompt, slug, prefix, branch, *, zip_name=None, pub_sha=None, rules_path=None` |
-| Other / unclassified | `core/story_dispatch.py` | 79 | function | `_batch_prompts` | `run, family, *, folder=None, zip_path=None, web_slug=None, web_prefix=None, web_branch=None, segment_id=None, pub_sha=None, rules_path=None` |
-| Other / unclassified | `core/story_dispatch.py` | 119 | function | `render_agents_md` | `run, family, *, via='agent', segments=None, agent_groups=None, slot_counts=None` |
-| Other / unclassified | `core/story_dispatch.py` | 165 | function | `_check_batch_size` | `size` |
-| Other / unclassified | `core/story_dispatch.py` | 170 | function | `_group_key` | `sid, family` |
-| Other / unclassified | `core/story_dispatch.py` | 176 | function | `partition_episodes` | `ids, family, *, batch_size=10` |
-| Other / unclassified | `core/story_dispatch.py` | 196 | function | `estimate_episode_tokens` | `packet: Mapping[str, Any]` |
-| Other / unclassified | `core/story_dispatch.py` | 208 | function | `partition_episodes_by_tokens` | `ids, family, token_map, *, batch_tokens, validate=validate_batch_tokens, slot_map: Mapping[str, int] \| None=None, max_slots: int \| None=None, tail_merge_ratio: float=0.0` |
-| Other / unclassified | `core/story_dispatch.py` | 260 | function | `assert_whole_episode_partition` | `expected_ids, groups, *, nested=None` |
-| Other / unclassified | `core/story_dispatch.py` | 303 | function | `partition_nested_hybrid` | `ids, family, token_map, *, agent_tokens, segment_tokens, batch_size=None, agent_segment_tokens: int \| None=None, slot_map: Mapping[str, int] \| None=None, web_max_slots: int \| None=None` |
-| Other / unclassified | `core/story_dispatch.py` | 379 | function | `_dispatch_options` | `via, batch_size=None, *args, **kwargs` |
-| Other / unclassified | `core/story_dispatch.py` | 386 | function | `_validate_dispatch` | `via, batch_size, batch_tokens=None, web_publish=False, no_web_publish=False` |
-| Other / unclassified | `core/story_dispatch.py` | 403 | function | `_transport` | `record, binding` |
-| AST / serialization | `core/story_dispatch.py` | 408 | function | `read_record` | `root, run, resources` |
-| Other / unclassified | `core/story_dispatch.py` | 417 | function | `_read_isolation_ledger` | `state_dir` |
-| Bundle / persistence | `core/story_dispatch.py` | 437 | function | `_save_isolation_ledger` | `state_dir, ledger` |
-| AST / serialization | `core/story_dispatch.py` | 441 | function | `record_isolation` | `state_dir, family, sid, *, run, source_sha, isolated_slots, preserved_lines, episode_error=''` |
-| Other / unclassified | `core/story_dispatch.py` | 452 | function | `resolve_isolation` | `state_dir, family, sid, *, run, stale=False` |
-| Other / unclassified | `core/story_dispatch.py` | 463 | function | `open_isolations` | `state_dir, family` |
-| Other / unclassified | `core/story_dispatch.py` | 468 | function | `_job_files` | `run, family, via, bid, packets, seeds, retained, *, segments=None, agent_groups=None, slot_counts=None, include_agents_md=True` |
-| Other / unclassified | `core/story_dispatch.py` | 506 | function | `_write_job` | `directory, files, prompt` |
-| Other / unclassified | `core/story_dispatch.py` | 512 | function | `_write_zip` | `path, files, prompt` |
-| Bundle / persistence | `core/story_dispatch.py` | 520 | function | `_prune_backups` | `jobs, *, keep=2` |
-| Other / unclassified | `core/story_dispatch.py` | 535 | function | `_publish_dispatch` | `jobs, destinations` |
-| Other / unclassified | `core/story_dispatch.py` | 560 | function | `_reply_name` | `filename` |
-| Other / unclassified | `core/story_dispatch.py` | 566 | function | `_same_reply` | `left, right` |
-| Other / unclassified | `core/story_dispatch.py` | 572 | function | `_read_zip` | `path, names` |
-| Other / unclassified | `core/story_dispatch.py` | 611 | function | `_archive_return` | `inbox, run, path` |
-| Other / unclassified | `core/story_dispatch.py` | 618 | function | `retry_isolated` | `lib, ids=None, *, via='agent', no_db=False, batch_size=None, batch_tokens=None, web_publish=False, no_web_publish=False` |
-| Other / unclassified | `core/story_dispatch.py` | 663 | function | `_retry_seed` | `lib, run, sid, glossary` |
-| Other / unclassified | `core/story_dispatch.py` | 685 | function | `send` | `lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None, web_publish=False, no_web_publish=False` |
-| Other / unclassified | `core/story_dispatch.py` | 984 | function | `sync_collected_episodes` | `lib, run` |
-| Other / unclassified | `core/story_dispatch.py` | 1025 | function | `_import_reply` | `lib, run, sid, glossary, data, checkpoint, rejected` |
-| Other / unclassified | `core/story_dispatch.py` | 1082 | function | `_classify_dry_run_error` | `exc_text: str` |
-| Other / unclassified | `core/story_dispatch.py` | 1094 | function | `_collect_dry_run` | `lib, run, glossary, record, names, archives, automatic, archive` |
-| Other / unclassified | `core/story_dispatch.py` | 1212 | function | `collect` | `lib, run, archive=None, *, dry_run: bool=False` |
+| Other / unclassified | `core/story_dispatch.py` | 61 | function | `_web_prompt` | `base_prompt, slug, prefix, branch, *, zip_name=None, pub_sha=None, rules_path=None` |
+| Other / unclassified | `core/story_dispatch.py` | 80 | function | `_batch_prompts` | `run, family, *, folder=None, zip_path=None, web_slug=None, web_prefix=None, web_branch=None, segment_id=None, pub_sha=None, rules_path=None` |
+| Other / unclassified | `core/story_dispatch.py` | 120 | function | `render_agents_md` | `run, family, *, via='agent', segments=None, agent_groups=None, slot_counts=None` |
+| Other / unclassified | `core/story_dispatch.py` | 168 | function | `_check_batch_size` | `size` |
+| Other / unclassified | `core/story_dispatch.py` | 173 | function | `_group_key` | `sid, family` |
+| Other / unclassified | `core/story_dispatch.py` | 179 | function | `partition_episodes` | `ids, family, *, batch_size=10` |
+| Other / unclassified | `core/story_dispatch.py` | 199 | function | `estimate_episode_tokens` | `packet: Mapping[str, Any]` |
+| Other / unclassified | `core/story_dispatch.py` | 211 | function | `partition_episodes_by_tokens` | `ids, family, token_map, *, batch_tokens, validate=validate_batch_tokens, slot_map: Mapping[str, int] \| None=None, max_slots: int \| None=None, tail_merge_ratio: float=0.0` |
+| Other / unclassified | `core/story_dispatch.py` | 263 | function | `assert_whole_episode_partition` | `expected_ids, groups, *, nested=None` |
+| Other / unclassified | `core/story_dispatch.py` | 306 | function | `partition_nested_hybrid` | `ids, family, token_map, *, agent_tokens, segment_tokens, batch_size=None, agent_segment_tokens: int \| None=None, slot_map: Mapping[str, int] \| None=None, web_max_slots: int \| None=None` |
+| Other / unclassified | `core/story_dispatch.py` | 382 | function | `_dispatch_options` | `via, batch_size=None, *args, **kwargs` |
+| Other / unclassified | `core/story_dispatch.py` | 389 | function | `_validate_dispatch` | `via, batch_size, batch_tokens=None, web_publish=False, no_web_publish=False` |
+| Other / unclassified | `core/story_dispatch.py` | 406 | function | `_transport` | `record, binding` |
+| AST / serialization | `core/story_dispatch.py` | 411 | function | `read_record` | `root, run, resources` |
+| Other / unclassified | `core/story_dispatch.py` | 420 | function | `_read_isolation_ledger` | `state_dir` |
+| Bundle / persistence | `core/story_dispatch.py` | 440 | function | `_save_isolation_ledger` | `state_dir, ledger` |
+| AST / serialization | `core/story_dispatch.py` | 444 | function | `record_isolation` | `state_dir, family, sid, *, run, source_sha, isolated_slots, preserved_lines, episode_error=''` |
+| Other / unclassified | `core/story_dispatch.py` | 455 | function | `resolve_isolation` | `state_dir, family, sid, *, run, stale=False` |
+| Other / unclassified | `core/story_dispatch.py` | 466 | function | `open_isolations` | `state_dir, family` |
+| Other / unclassified | `core/story_dispatch.py` | 471 | function | `_job_files` | `run, family, via, bid, packets, seeds, retained, *, segments=None, agent_groups=None, slot_counts=None, include_agents_md=True` |
+| Other / unclassified | `core/story_dispatch.py` | 509 | function | `_write_job` | `directory, files, prompt` |
+| Other / unclassified | `core/story_dispatch.py` | 515 | function | `_write_zip` | `path, files, prompt` |
+| Bundle / persistence | `core/story_dispatch.py` | 523 | function | `_prune_backups` | `jobs, *, keep=2` |
+| Other / unclassified | `core/story_dispatch.py` | 538 | function | `_publish_dispatch` | `jobs, destinations` |
+| Other / unclassified | `core/story_dispatch.py` | 563 | function | `_reply_name` | `filename` |
+| Other / unclassified | `core/story_dispatch.py` | 569 | function | `_same_reply` | `left, right` |
+| Other / unclassified | `core/story_dispatch.py` | 575 | function | `_read_zip` | `path, names` |
+| Other / unclassified | `core/story_dispatch.py` | 614 | function | `_archive_return` | `inbox, run, path` |
+| Other / unclassified | `core/story_dispatch.py` | 621 | function | `retry_isolated` | `lib, ids=None, *, via='agent', no_db=False, batch_size=None, batch_tokens=None, web_publish=False, no_web_publish=False` |
+| Other / unclassified | `core/story_dispatch.py` | 666 | function | `_retry_seed` | `lib, run, sid, glossary` |
+| Other / unclassified | `core/story_dispatch.py` | 688 | function | `send` | `lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None, web_publish=False, no_web_publish=False` |
+| Other / unclassified | `core/story_dispatch.py` | 987 | function | `sync_collected_episodes` | `lib, run` |
+| Other / unclassified | `core/story_dispatch.py` | 1028 | function | `_import_reply` | `lib, run, sid, glossary, data, checkpoint, rejected` |
+| Other / unclassified | `core/story_dispatch.py` | 1085 | function | `_classify_dry_run_error` | `exc_text: str` |
+| Other / unclassified | `core/story_dispatch.py` | 1097 | function | `_collect_dry_run` | `lib, run, glossary, record, names, archives, automatic, archive` |
+| Other / unclassified | `core/story_dispatch.py` | 1215 | function | `collect` | `lib, run, archive=None, *, dry_run: bool=False` |
 | Other / unclassified | `core/story_family.py` | 10 | class | `Family` | `` |
 | Other / unclassified | `core/story_family.py` | 17 | method | `Family.manifest` | `self` |
 | Other / unclassified | `core/story_family.py` | 20 | method | `Family.filename` | `self, sid` |
@@ -1058,40 +1058,44 @@
 | Other / unclassified | `core/story_worker.py` | 149 | function | `fsync_directory_best_effort` | `directory: Path` |
 | Bundle / persistence | `core/story_worker.py` | 163 | function | `save` | `path, obj` |
 | Other / unclassified | `core/story_worker.py` | 181 | function | `auto_fix` | `text` |
-| Other / unclassified | `core/story_worker.py` | 194 | function | `check_line` | `src, dst` |
-| Other / unclassified | `core/story_worker.py` | 243 | function | `check_ruby` | `text` |
-| Other / unclassified | `core/story_worker.py` | 272 | function | `protect_equals` | `value` |
-| Other / unclassified | `core/story_worker.py` | 278 | function | `expose_equals` | `value` |
-| Other / unclassified | `core/story_worker.py` | 285 | function | `_validate_value` | `line, value` |
-| Other / unclassified | `core/story_worker.py` | 306 | function | `_avoid` | `packet, line, text` |
-| UI / Tk | `core/story_worker.py` | 321 | function | `_preview` | `packet, line, value` |
-| Other / unclassified | `core/story_worker.py` | 350 | function | `_collapse` | `lines, translations` |
-| Other / unclassified | `core/story_worker.py` | 370 | function | `_audit_line` | `key, line, value, assignment, sources` |
-| Other / unclassified | `core/story_worker.py` | 384 | function | `audit_partial` | `packet, answer, assignment, sources, *, fallback=None` |
-| Other / unclassified | `core/story_worker.py` | 414 | function | `_persona_drift_warnings` | `packet, line, text` |
-| Other / unclassified | `core/story_worker.py` | 431 | function | `audit` | `packet, answer, assignment, sources` |
-| Other / unclassified | `core/story_worker.py` | 476 | function | `_ordinary` | `path, directory=False` |
-| Other / unclassified | `core/story_worker.py` | 483 | function | `read_collected_episode_ids` | `root, *, valid_ids=None` |
-| Other / unclassified | `core/story_worker.py` | 508 | function | `_resolve_segment_ids` | `job, segment` |
-| Other / unclassified | `core/story_worker.py` | 521 | function | `_validate_partition_map` | `job_ids, mapping, key_pattern, label` |
-| Other / unclassified | `core/story_worker.py` | 536 | function | `check_job_hygiene` | `root, *, allowed=None, expected=None` |
-| Other / unclassified | `core/story_worker.py` | 599 | function | `_checkpoint_parts` | `state, lines, *, revalidate=False` |
-| Other / unclassified | `core/story_worker.py` | 618 | function | `checkpoint_details` | `path, expected, total, *, lines=None` |
-| Other / unclassified | `core/story_worker.py` | 627 | function | `checkpoint_progress` | `progress, total, *, lines=None` |
-| Other / unclassified | `core/story_worker.py` | 634 | function | `checkpoint_status` | `path, expected, total` |
-| Other / unclassified | `core/story_worker.py` | 639 | function | `_emit` | `*row` |
-| Other / unclassified | `core/story_worker.py` | 643 | function | `_seen_file` | `results: Path, segment: str \| None=None` |
-| Bundle / persistence | `core/story_worker.py` | 647 | function | `_load_seen` | `results: Path, key: str, *, reset: bool=False, segment: str \| None=None` |
-| Bundle / persistence | `core/story_worker.py` | 671 | function | `_save_seen` | `results: Path, seen: dict, *, segment: str \| None=None` |
-| Other / unclassified | `core/story_worker.py` | 678 | function | `_print_window` | `sid, family, packet, keys, previous, token, counts, first, state, *, seen=None, retry_ctx=None` |
-| Other / unclassified | `core/story_worker.py` | 763 | function | `_window` | `lines, pending` |
-| MTL / network | `core/story_worker.py` | 789 | function | `_translate` | `packet, keys, payload, prior` |
-| Other / unclassified | `core/story_worker.py` | 819 | function | `_resume_checkpoint` | `sid, path, state, packet` |
-| Other / unclassified | `core/story_worker.py` | 847 | function | `_speaker_label` | `packet, line_obj` |
-| Other / unclassified | `core/story_worker.py` | 856 | function | `_build_retry_ctx` | `packet, state, slots, *, radius=2, max_items=24` |
-| AST / serialization | `core/story_worker.py` | 895 | function | `_box_mask_drop_warnings` | `sid, packet, saved, *, limit=30` |
-| Other / unclassified | `core/story_worker.py` | 924 | function | `run_worker` | `root, payload=None, *, first=True, full_context=False, segment=None, _job=None` |
-| Other / unclassified | `core/story_worker.py` | 1073 | function | `main` | `` |
+| Other / unclassified | `core/story_worker.py` | 196 | function | `check_line` | `src, dst` |
+| Other / unclassified | `core/story_worker.py` | 245 | function | `check_ruby` | `text` |
+| Other / unclassified | `core/story_worker.py` | 274 | function | `protect_equals` | `value` |
+| Other / unclassified | `core/story_worker.py` | 280 | function | `expose_equals` | `value` |
+| Other / unclassified | `core/story_worker.py` | 287 | function | `_validate_value` | `line, value` |
+| Other / unclassified | `core/story_worker.py` | 308 | function | `_avoid` | `packet, line, text` |
+| UI / Tk | `core/story_worker.py` | 323 | function | `_preview` | `packet, line, value` |
+| Other / unclassified | `core/story_worker.py` | 352 | function | `_collapse` | `lines, translations` |
+| Other / unclassified | `core/story_worker.py` | 372 | function | `_audit_line` | `key, line, value, assignment, sources` |
+| Other / unclassified | `core/story_worker.py` | 386 | function | `audit_partial` | `packet, answer, assignment, sources, *, fallback=None` |
+| Other / unclassified | `core/story_worker.py` | 416 | function | `_persona_drift_warnings` | `packet, line, text` |
+| Other / unclassified | `core/story_worker.py` | 433 | function | `audit` | `packet, answer, assignment, sources` |
+| Other / unclassified | `core/story_worker.py` | 478 | function | `_ordinary` | `path, directory=False` |
+| Other / unclassified | `core/story_worker.py` | 485 | function | `read_collected_episode_ids` | `root, *, valid_ids=None` |
+| Other / unclassified | `core/story_worker.py` | 510 | function | `_resolve_segment_ids` | `job, segment` |
+| Other / unclassified | `core/story_worker.py` | 523 | function | `_validate_partition_map` | `job_ids, mapping, key_pattern, label` |
+| Other / unclassified | `core/story_worker.py` | 538 | function | `check_job_hygiene` | `root, *, allowed=None, expected=None` |
+| Other / unclassified | `core/story_worker.py` | 601 | function | `_checkpoint_parts` | `state, lines, *, revalidate=False` |
+| Other / unclassified | `core/story_worker.py` | 620 | function | `checkpoint_details` | `path, expected, total, *, lines=None` |
+| Other / unclassified | `core/story_worker.py` | 629 | function | `checkpoint_progress` | `progress, total, *, lines=None` |
+| Other / unclassified | `core/story_worker.py` | 636 | function | `checkpoint_status` | `path, expected, total` |
+| Other / unclassified | `core/story_worker.py` | 641 | function | `_emit` | `*row` |
+| Other / unclassified | `core/story_worker.py` | 645 | function | `_seen_file` | `results: Path, segment: str \| None=None` |
+| Bundle / persistence | `core/story_worker.py` | 649 | function | `_load_seen` | `results: Path, key: str, *, reset: bool=False, segment: str \| None=None` |
+| Bundle / persistence | `core/story_worker.py` | 673 | function | `_save_seen` | `results: Path, seen: dict, *, segment: str \| None=None` |
+| Other / unclassified | `core/story_worker.py` | 680 | function | `_print_window` | `sid, family, packet, keys, previous, token, counts, first, state, *, seen=None, retry_ctx=None` |
+| Other / unclassified | `core/story_worker.py` | 765 | function | `_window` | `lines, pending` |
+| Other / unclassified | `core/story_worker.py` | 796 | function | `_kana_fold` | `text` |
+| Other / unclassified | `core/story_worker.py` | 800 | function | `_third_person_profile` | `packet, line` |
+| Other / unclassified | `core/story_worker.py` | 815 | function | `_address_terms` | `packet` |
+| Other / unclassified | `core/story_worker.py` | 831 | function | `_soft_checks` | `packet, valid, prior, retried` |
+| MTL / network | `core/story_worker.py` | 868 | function | `_translate` | `packet, keys, payload, prior` |
+| Other / unclassified | `core/story_worker.py` | 898 | function | `_resume_checkpoint` | `sid, path, state, packet` |
+| Other / unclassified | `core/story_worker.py` | 926 | function | `_speaker_label` | `packet, line_obj` |
+| Other / unclassified | `core/story_worker.py` | 935 | function | `_build_retry_ctx` | `packet, state, slots, *, radius=2, max_items=24` |
+| AST / serialization | `core/story_worker.py` | 974 | function | `_box_mask_drop_warnings` | `sid, packet, saved, *, limit=30` |
+| Other / unclassified | `core/story_worker.py` | 1003 | function | `run_worker` | `root, payload=None, *, first=True, full_context=False, segment=None, _job=None` |
+| Other / unclassified | `core/story_worker.py` | 1158 | function | `main` | `` |
 | Other / unclassified | `core/story_workflow.py` | 99 | function | `_safe_dir_files` | `directory: Path` |
 | Other / unclassified | `core/story_workflow.py` | 119 | function | `_fast_inspect_receipt` | `sid, output, journal, *, expected_run=None, expected_source_sha=None, sha_cache=None` |
 | Other / unclassified | `core/story_workflow.py` | 157 | class | `Library` | `` |
