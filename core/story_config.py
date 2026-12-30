@@ -32,11 +32,14 @@ _WEB_REPO_SLUG = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 DEFAULT_CONFIG_FILENAME = "misora_config.json"
 DEFAULT_WORK_DIR_NAME = "story_work"
 DEFAULT_OUTPUT_SUBDIR = "Auto/Misora"
+DEFAULT_HYBRID_AGENT_TOKENS = 400000
 DEFAULT_HYBRID_BATCH_TOKENS = 45000
 DEFAULT_ZIP_BATCH_TOKENS = 30000
 DEFAULT_WEB_BATCH_TOKENS = 25000
 MIN_BATCH_TOKENS = 4000
 MAX_BATCH_TOKENS = 500000
+MIN_AGENT_BATCH_TOKENS = 25000
+MAX_AGENT_BATCH_TOKENS = 2000000
 BATCH_OVERHEAD_TOKENS = 1500
 _TOKEN_BUDGET_KEYS = ("hybrid_batch_tokens", "zip_batch_tokens", "web_batch_tokens")
 IGNORED_RESOURCE_DIRS: frozenset[str] = frozenset({"_disabled", "_backup"})
@@ -72,15 +75,25 @@ class WorkflowPaths:
     kyouka_root: Path | None = None
     kyouka_python: Path | None = None
     kyouka_timeout_seconds: int = story_kyouka.DEFAULT_KYOUKA_TIMEOUT
+    hybrid_agent_tokens: int = DEFAULT_HYBRID_AGENT_TOKENS
     hybrid_batch_tokens: int = DEFAULT_HYBRID_BATCH_TOKENS
     zip_batch_tokens: int = DEFAULT_ZIP_BATCH_TOKENS
     web_batch_tokens: int = DEFAULT_WEB_BATCH_TOKENS
     workers: int = 0
 
     def __post_init__(self):
+        validate_agent_batch_tokens(self.hybrid_agent_tokens, field="hybrid_agent_tokens")
         for key in _TOKEN_BUDGET_KEYS:
             validate_batch_tokens(getattr(self, key), field=key)
         _parallel.validate_workers(self.workers, field="workers")
+
+
+def validate_agent_batch_tokens(value: int, *, field: str = "hybrid_agent_tokens") -> int:
+    if type(value) is not int or not MIN_AGENT_BATCH_TOKENS <= value <= MAX_AGENT_BATCH_TOKENS:
+        raise ValueError(
+            f"{field} must be an integer from {MIN_AGENT_BATCH_TOKENS} to {MAX_AGENT_BATCH_TOKENS}"
+        )
+    return value
 
 
 def validate_batch_tokens(value: int, *, field: str = "batch_tokens") -> int:
@@ -111,6 +124,8 @@ def normalize_workflow_config(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, Mapping):
         return {}
     out = {k:v for k,v in raw.items() if k not in _WORKFLOW_PATH_KEYS}
+    if "hybrid_agent_tokens" in out:
+        validate_agent_batch_tokens(out["hybrid_agent_tokens"], field="hybrid_agent_tokens")
     for key in _TOKEN_BUDGET_KEYS:
         if key in out:
             validate_batch_tokens(out[key], field=key)
@@ -158,6 +173,9 @@ def save_workflow_config(
     else:
         wf = normalize_workflow_config(data.get("story_workflow"))
         for key, raw_val in updates.items():
+            if key == "hybrid_agent_tokens":
+                wf[key] = validate_agent_batch_tokens(raw_val, field=key)
+                continue
             if key in _TOKEN_BUDGET_KEYS:
                 wf[key] = validate_batch_tokens(raw_val, field=key)
                 continue
@@ -368,7 +386,7 @@ def resolve_workflow_paths(
             resolved[key] = Path(text)  # A command on PATH, resolved only when syncing.
         else:
             resolved[key] = Path(text).expanduser().absolute() if text else None
-    for key in ("kyouka_timeout_seconds", *_TOKEN_BUDGET_KEYS, "workers"):
+    for key in ("kyouka_timeout_seconds", "hybrid_agent_tokens", *_TOKEN_BUDGET_KEYS, "workers"):
         resolved[key] = norm_cli.get(key, norm_saved.get(key, getattr(WorkflowPaths, key)))
         sources[key] = "cli" if key in norm_cli else "saved" if key in norm_saved else "default"
     return WorkflowPaths(**resolved), sources

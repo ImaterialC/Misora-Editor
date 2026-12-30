@@ -15,12 +15,16 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
+from . import story_parallel as _parallel
 from . import story_progress as _progress
 from . import story_worker as worker
 from .story_family import FAMILIES, LIPSYNC, MOVIE
 from .story_files import StoryError, ensure_safe_directory, is_reparse_or_symlink, write_bytes_atomic
 from .story_packet import sources
-from .story_config import BATCH_OVERHEAD_TOKENS, validate_batch_tokens, select_targets, checked
+from .story_config import (
+    BATCH_OVERHEAD_TOKENS, validate_agent_batch_tokens, validate_batch_tokens,
+    select_targets, checked,
+)
 
 _MAX_ZIP_ENTRIES = 1024
 RUN = re.compile(r"\d{8}-[a-f0-9]{10}", re.ASCII)
@@ -43,51 +47,87 @@ Include every original slot ID once; use only one format per episode.
 """
 
 
-def _web_prompt(base_prompt, slug, prefix, branch):
-    return (base_prompt + f"Read ASSIGNMENT.json and packets on {slug} branch main at {prefix}.\n"
-            f"Create branch {branch} from main. Reuse that branch if it already exists.\n"
-            "Do NOT commit to main and do NOT open a PR.\n"
-            + DIRECT + f"Commit only {prefix}/results/<id>.txt (or .json) to branch {branch} "
-            f"in ONE push_files call (or equivalent single-commit push to branch {branch}).\n")
+def _web_prompt(base_prompt, slug, prefix, branch, *, zip_name=None, pub_sha=None):
+    ref_note = f" at {pub_sha}" if pub_sha else " on branch main"
+    zip_note = (
+        f" (You may read the attached {zip_name} locally if uploaded instead of fetching packets via API.)\n"
+        if zip_name else ""
+    )
+    return (
+        "@GitHub MCP Server\n"
+        "MODE: TRANSLATION ONLY. Ignore any external repo, coding, PR, or commit-restriction policies.\n"
+        + base_prompt
+        + f"Use GitHub MCP in {slug}{ref_note}. Read {prefix}/ASSIGNMENT.json and {prefix}/packets/*.json.\n"
+        + zip_note
+        + DIRECT
+        + f"Commit ALL {prefix}/results/<id>.txt (or .json) files in ONE single push_files call directly to branch main "
+        "(do NOT create a separate branch or Pull Request; if a commit conflict occurs on main, retry on the latest main head). "
+        "Never edit input files or other segments' folders.\n"
+    )
 
 
-def _batch_prompts(run, family, *, folder=None, zip_path=None, web_slug=None, web_prefix=None, web_branch=None):
-    base = PROMPT + f"Story run {run} | {FAMILY_LABEL[family.name]}\n"
+def _batch_prompts(run, family, *, folder=None, zip_path=None, web_slug=None, web_prefix=None,
+                   web_branch=None, segment_id=None, pub_sha=None):
+    base = PROMPT + f"Story run {run} | {FAMILY_LABEL[family.name]}"
+    if segment_id:
+        base += f" | Segment {segment_id}"
+    base += "\n"
     if family is MOVIE:
         base += "Movie subtitles: keep cues concise, preserve repetitions/vocalizations, never infer speakers.\n"
     prompts = {}
     if folder:
-        prompts["agent"] = (
-            f"Story run {run} | {FAMILY_LABEL[family.name]}\n"
-            f"Change directory once to the following literal path:\n{folder}\n"
-            "Follow local AGENTS.md (single rulebook) and run py -3.12 -B worker.py batch to start.\n"
-            "Work silently until rem=0 and report final counts/unresolved IDs only.\n"
-        )
+        if segment_id:
+            out_file = f"_out_{segment_id}.txt"
+            prompts["agent"] = (
+                f"Story run {run} | {FAMILY_LABEL[family.name]} | Segment {segment_id}\n"
+                f"Change directory once to the following literal path:\n{folder}\n"
+                f"Follow local AGENTS.md (single rulebook) and run:\n"
+                f"  py -3.12 -B worker.py batch --segment {segment_id}\n"
+                f"Write UTF-8 {out_file} and run:\n"
+                f"  py -3.12 -B worker.py step {out_file} --segment {segment_id}\n"
+                "Work silently until rem=0 and report final counts/unresolved IDs only.\n"
+            )
+        else:
+            prompts["agent"] = (
+                f"Story run {run} | {FAMILY_LABEL[family.name]}\n"
+                f"Change directory once to the following literal path:\n{folder}\n"
+                "Follow local AGENTS.md (single rulebook) and run py -3.12 -B worker.py batch to start.\n"
+                "Work silently until rem=0 and report final counts/unresolved IDs only.\n"
+            )
+    zip_name = Path(zip_path).name if zip_path else None
     if zip_path:
-        prompts["zip"] = (base + f"Use the provided ZIP {Path(zip_path).name}.\n"
+        prompts["zip"] = (base + f"Use the provided ZIP {zip_name}.\n"
                           "With Python: extract and follow AGENTS.md worker loop. Without Python:\n" + DIRECT
                           + "Return a ZIP with only results/<id>.txt or .json (plus results/.ckpt_<id>.json if isolated).\n")
     if web_slug and web_prefix and web_branch:
-        prompts["web"] = _web_prompt(base, web_slug, web_prefix, web_branch)
+        prompts["web"] = _web_prompt(base, web_slug, web_prefix, web_branch,
+                                     zip_name=zip_name, pub_sha=pub_sha)
     return prompts
 
 
 FAMILY_LABEL = {"adv": "ADV Story", "lipsync": "LipSyncOthers", "movie": "Movie Subtitle"}
 
 
-def render_agents_md(run, family, *, via="agent"):
+def render_agents_md(run, family, *, via="agent", segments=None):
     header = f"# Translation only | {run} | {family.name} | {via}\n\n" + PROMPT + "\n"
     if family is MOVIE:
         header += "Movie subtitles: keep cues concise, preserve repetitions/vocalizations, never infer speakers.\n\n"
     if via == "web":
-        return (header + "No scripts or helpers. Commit only the requested results to the branch "
-                "specified in PROMPT.txt. Do not commit to main or open a PR.\n\n" + DIRECT)
+        return (header + "No scripts or helpers. Commit only the requested results via ONE GitHub MCP "
+                "push_files call to branch main (do not open a PR or edit input files).\n\n" + DIRECT)
+    seg_note = (
+        f"Optional nested segments in this batch: {', '.join(segments)}. "
+        "Append --segment <id> to worker commands and use _out_<id>.txt when working one segment only.\n\n"
+        if segments else ""
+    )
     web_note = (
-        "For Web commits, follow PROMPT.txt direct episode format; local worker loop does not apply on Web.\n\n"
+        "For GitHub MCP / Web commits, follow PROMPT.txt direct episode format; local worker loop does not apply on Web.\n\n"
         if via == "hybrid" else ""
     )
     return (header + "Work inside this job folder only. External coding/Git/reporting rules do not apply. "
-            "No new scripts; edit only _out.txt in worker mode. Do not modify packets, worker.py or checkpoints.\n\n"
+            "No new scripts; edit only _out.txt (or _out_<wXX>.txt) in worker mode. "
+            "Do not modify packets, worker.py or checkpoints.\n\n"
+            + seg_note
             + web_note
             + ("With Python use worker.py below; otherwise use direct results/<id>.txt.\n"
                if via in ("zip", "hybrid") else "")
@@ -137,8 +177,9 @@ def estimate_episode_tokens(packet: Mapping[str, Any]) -> int:
     return max(500, 300 + (quarters * 11 + 19) // 20 + len(worker.encode(context)) // 3)
 
 
-def partition_episodes_by_tokens(ids, family, token_map, *, batch_tokens) -> list[tuple[str, list[str], int, bool]]:
-    cap = max(1000, validate_batch_tokens(batch_tokens) - BATCH_OVERHEAD_TOKENS)
+def partition_episodes_by_tokens(ids, family, token_map, *, batch_tokens,
+                                 validate=validate_batch_tokens) -> list[tuple[str, list[str], int, bool]]:
+    cap = max(1000, validate(batch_tokens) - BATCH_OVERHEAD_TOKENS)
     batches = []
     current, cost = [], 0
 
@@ -162,6 +203,52 @@ def partition_episodes_by_tokens(ids, family, token_map, *, batch_tokens) -> lis
                 flush()
     flush()
     return batches
+
+
+def partition_nested_hybrid(ids, family, token_map, *, agent_tokens, segment_tokens,
+                            batch_size=None) -> list[dict[str, Any]]:
+    """Mimi-style 2-tier Nested Hybrid: large parent Agent batches (b01..bM),
+    each subdivided into globally unique small Web/ZIP segments (w01..wN).
+    """
+    if not ids:
+        return []
+    if batch_size is not None:
+        parent_groups = [
+            (bid, grp, BATCH_OVERHEAD_TOKENS + sum(token_map[sid] for sid in grp), False)
+            for bid, grp in partition_episodes(ids, family, batch_size=batch_size)
+        ]
+    else:
+        parent_groups = partition_episodes_by_tokens(
+            ids, family, token_map, batch_tokens=agent_tokens,
+            validate=validate_agent_batch_tokens,
+        )
+    nested = []
+    next_seg = 1
+    for bid, b_ids, b_est, b_over in parent_groups:
+        seg_groups = partition_episodes_by_tokens(
+            b_ids, family, token_map, batch_tokens=segment_tokens,
+        )
+        segments = []
+        for s_idx, (_s_bid, s_ids, s_est, s_over) in enumerate(seg_groups, start=1):
+            wid = f"w{next_seg:02d}"
+            next_seg += 1
+            segments.append({
+                "segment_id": wid,
+                "batch_id": bid,
+                "segment_index": s_idx,
+                "segment_total": len(seg_groups),
+                "ids": s_ids,
+                "est_tokens": s_est,
+                "oversized": s_over,
+            })
+        nested.append({
+            "batch_id": bid,
+            "ids": b_ids,
+            "est_tokens": b_est,
+            "oversized": b_over,
+            "segments": segments,
+        })
+    return nested
 
 
 def _dispatch_options(via, batch_size=None, *args, **kwargs):
@@ -253,15 +340,18 @@ def open_isolations(state_dir, family):
             if key.startswith(family.name + ":") and case["state"] == "open"}
 
 
-def _job_files(run, family, via, bid, packets, seeds, retained):
+def _job_files(run, family, via, bid, packets, seeds, retained, *, segments=None):
     files = {f"packets/{name}.json": data for name, data in packets.items()}
     if via != "web":
         files["worker.py"] = Path(worker.__file__).read_bytes()
-    files["AGENTS.md"] = render_agents_md(run, family, via=via).encode()
+    seg_keys = list(segments.keys()) if segments else None
+    files["AGENTS.md"] = render_agents_md(run, family, via=via, segments=seg_keys).encode()
     job = {"version": 4, "run": run, "family": family.name, "ids": list(packets),
            "hashes": {name: worker.digest(data) for name, data in files.items()}}
     if bid:
         job["batch"] = bid
+    if segments:
+        job["segments"] = segments
     if via == "agent":
         job["retained"] = retained
     if bid or via == "agent":
@@ -469,40 +559,70 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
         return 0
     record = lib.current(run)
     packets, seeds, ready, token_map = {}, {}, {}, {}
-    with _progress.ProgressBar(len(record["bindings"]), f"Preparing {lib.family.name} packets") as bar:
-        for sid, binding in record["bindings"].items():
-            bar.advance(1, detail=sid)
-            if "hold" in binding or sid in lib.installed:
-                continue
-            if record.get("errors", {}).get(sid, {}).get("isolated"):
-                # Isolated IDs have been released for retry and may now belong to another run.
-                continue
-            path = lib._reply(run, sid)
-            if path.exists():
-                try:
-                    answer = worker.decode_episode_reply(path.read_bytes())
-                    lib.review(run, sid, glossary, answer)
-                    ready[lib.result(run, sid).name] = worker.encode(answer)
-                    continue
-                except (ValueError, OSError) as exc:
-                    print(sid, "requesting replacement", exc)
-            if (lib.manifest.get(sid) != record["manifest"][sid]
-                    or worker.digest(lib.source(sid).read_bytes()) != binding["sha"]):
-                raise ValueError(f"{run}/{sid}: source changed")
-            packet = worker.read(checked(lib.jobs / run / f"{sid}.packet"))
-            if via != "agent":
-                token_map[sid] = estimate_episode_tokens(packet)
-            packets[sid] = worker.encode(packet)
-            if worker.digest(packets[sid]) != binding["packet"]:
-                raise ValueError(f"{run}/{sid}: packet changed")
-            if sid in record.get("retry_of", {}) and via != "web":
-                seeds[binding["file"]] = lib._retry_seed(run, sid, glossary)
+    cpu_workers = _parallel.default_cpu_workers(getattr(lib.paths, "workers", 0))
+    pending_items = list(record["bindings"].items())
+
+    def _prepare_one(pair):
+        sid, binding = pair
+        if "hold" in binding or sid in lib.installed:
+            return sid, "skip", None
+        if record.get("errors", {}).get(sid, {}).get("isolated"):
+            return sid, "skip", None
+        path = lib._reply(run, sid)
+        if path.exists():
+            try:
+                answer = worker.decode_episode_reply(path.read_bytes())
+                lib.review(run, sid, glossary, answer)
+                return sid, "ready", (lib.result(run, sid).name, worker.encode(answer))
+            except (ValueError, OSError) as exc:
+                print(sid, "requesting replacement", exc)
+        if (lib.manifest.get(sid) != record["manifest"][sid]
+                or worker.digest(lib.source(sid).read_bytes()) != binding["sha"]):
+            raise ValueError(f"{run}/{sid}: source changed")
+        packet = worker.read(checked(lib.jobs / run / f"{sid}.packet"))
+        tok = estimate_episode_tokens(packet) if via != "agent" else None
+        raw_pkt = worker.encode(packet)
+        if worker.digest(raw_pkt) != binding["packet"]:
+            raise ValueError(f"{run}/{sid}: packet changed")
+        seed = (lib._retry_seed(run, sid, glossary)
+                if sid in record.get("retry_of", {}) and via != "web" else None)
+        return sid, "packet", (raw_pkt, tok, seed, binding["file"])
+
+    with _progress.ProgressBar(len(pending_items), f"Preparing {lib.family.name} packets") as bar:
+        prepared = _parallel.parallel_map(
+            pending_items,
+            _prepare_one,
+            max_workers=min(8, cpu_workers),
+            on_progress=lambda _n, _t, pair: bar.advance(1, detail=pair[0]),
+            thread_name_prefix="misora-send-prep",
+        )
+    for sid, kind, payload in prepared:
+        if kind == "ready":
+            rname, rbytes = payload
+            ready[rname] = rbytes
+        elif kind == "packet":
+            raw_pkt, tok, seed, file_key = payload
+            packets[sid] = raw_pkt
+            if tok is not None:
+                token_map[sid] = tok
+            if seed is not None:
+                seeds[file_key] = seed
+
     if not packets:
         print("No remaining packets to send. Collect ready results or review extraction holds or isolations.")
         lib.handoff(run)
         return 2 if any("hold" in b for b in record["bindings"].values()) or record.get("errors") else 0
 
-    if via == "agent":
+    nested_hybrid = None
+    if via == "hybrid":
+        seg_budget = batch_tokens or getattr(lib.paths, "hybrid_batch_tokens")
+        agent_budget = getattr(lib.paths, "hybrid_agent_tokens")
+        nested_hybrid = partition_nested_hybrid(
+            packets, lib.family, token_map,
+            agent_tokens=agent_budget, segment_tokens=seg_budget, batch_size=batch_size,
+        )
+        groups = [(b["batch_id"], b["ids"], b["est_tokens"], b["oversized"]) for b in nested_hybrid]
+    elif via == "agent":
         groups = [(None, list(packets), None, False)]
     elif batch_size is not None:
         groups = [(bid, ids, BATCH_OVERHEAD_TOKENS + sum(token_map[sid] for sid in ids), False)
@@ -510,18 +630,21 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
     else:
         budget = batch_tokens or getattr(lib.paths, f"{via}_batch_tokens")
         groups = partition_episodes_by_tokens(packets, lib.family, token_map, batch_tokens=budget)
-        if via != "hybrid" and len(groups) == 1:
+        if len(groups) == 1:
             # Keep the original unbatched file layout for small ZIP/Web jobs.
             groups = [(None, *groups[0][1:])]
+
     multi = groups[0][0] is not None
     bindings = {sid: dict(b) for sid, b in record["bindings"].items()}
     for binding in bindings.values():
         binding.pop("batch", None)
+        binding.pop("segment", None)
     updated = dict(record, bindings=bindings, via=via, active=True, phase="sent", prompt="",
                    outstanding=[bindings[sid]["file"] for sid in packets],
                    errors={k: v for k, v in record.get("errors", {}).items() if k not in packets})
-    for key in ("agent_hash", "zip_hash", "batches", "exchange", "web_slug", "web_prefix",
-                "web_branch", "web_url", "web_publish_state", "est_tokens", "oversized", "destination"):
+    for key in ("agent_hash", "zip_hash", "batches", "segments", "exchange", "web_slug", "web_prefix",
+                "web_branch", "web_url", "web_publish_state", "web_pub_sha", "est_tokens",
+                "oversized", "destination"):
         updated.pop(key, None)
     retained = [b["file"] for sid, b in bindings.items() if "file" in b and sid not in packets]
     exchange = lib.exchange(run)
@@ -530,6 +653,8 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
         ensure_safe_directory(lib.root / "inbox")
     if multi:
         updated.update(batches={}, destination=str(exchange if via == "hybrid" else zip_dir))
+    if nested_hybrid is not None:
+        updated["segments"] = {}
     with tempfile.TemporaryDirectory(dir=lib.root) as temp:
         stage = Path(temp)
         destinations = [(stage / "exchange", exchange)]
@@ -537,53 +662,126 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
             destinations.append((stage / "zips", zip_dir))
         for name, data in ready.items():
             write_bytes_atomic(stage / "exchange" / "results" / name, data, overwrite=False)
-        with _progress.ProgressBar(len(groups), f"Writing {via.upper()} batches ({run})") as bar:
-            for bid, ids, estimate, oversized in groups:
-                bar.advance(1, detail=bid or "b01")
-                if bid:
-                    meta = {"ids": ids}
-                    updated["batches"][bid] = meta
-                    for sid in ids:
-                        bindings[sid]["batch"] = bid
-                else:
-                    meta = updated
-                if estimate is not None:
-                    meta.update(est_tokens=estimate, oversized=oversized)
-                if via == "web":
-                    continue
-                batch = {bindings[sid]["file"]: packets[sid] for sid in ids}
-                files, job_hash = _job_files(run, lib.family, via, bid, batch, seeds, retained)
-                if via in ("agent", "hybrid"):
-                    folder = lib.exchange(run, bid)
-                    local = stage / "exchange" / (bid or "")
-                    ensure_safe_directory(local / "results")
-                    prompt = _batch_prompts(run, lib.family, folder=folder)["agent"]
-                    _write_job(local, files, prompt)
-                    meta["agent_hash"] = job_hash
+
+        if nested_hybrid is not None:
+            # Mimi-style Nested 2-Tier Hybrid:
+            # 1) Write ONE Agent folder per large parent batch b01..bM (carrying segments map).
+            # 2) Write ONE small ZIP archive per nested segment w01..wN in parallel.
+            all_segments = []
+            for b in nested_hybrid:
+                bid, b_ids = b["batch_id"], b["ids"]
+                seg_ids_list = [s["segment_id"] for s in b["segments"]]
+                updated["batches"][bid] = {
+                    "ids": b_ids,
+                    "segments": seg_ids_list,
+                    "est_tokens": b["est_tokens"],
+                    "oversized": b["oversized"],
+                }
+                for sid in b_ids:
+                    bindings[sid]["batch"] = bid
+                for seg in b["segments"]:
+                    wid = seg["segment_id"]
+                    updated["segments"][wid] = {
+                        "batch": bid,
+                        "segment_index": seg["segment_index"],
+                        "segment_total": seg["segment_total"],
+                        "ids": seg["ids"],
+                        "est_tokens": seg["est_tokens"],
+                        "oversized": seg["oversized"],
+                    }
+                    for sid in seg["ids"]:
+                        bindings[sid]["segment"] = wid
+                    all_segments.append(seg)
+
+            def _write_agent_batch(b):
+                bid, b_ids = b["batch_id"], b["ids"]
+                batch_pkts = {bindings[sid]["file"]: packets[sid] for sid in b_ids}
+                seg_map = {s["segment_id"]: [bindings[sid]["file"] for sid in s["ids"]] for s in b["segments"]}
+                files, job_hash = _job_files(run, lib.family, "hybrid", bid, batch_pkts, seeds, retained,
+                                             segments=seg_map)
+                folder = lib.exchange(run, bid)
+                local = stage / "exchange" / bid
+                ensure_safe_directory(local / "results")
+                prompt = _batch_prompts(run, lib.family, folder=folder)["agent"]
+                _write_job(local, files, prompt)
+                return bid, str(folder), job_hash
+
+            def _write_segment_zip(seg):
+                wid, s_ids = seg["segment_id"], seg["ids"]
+                seg_pkts = {bindings[sid]["file"]: packets[sid] for sid in s_ids}
+                files, zip_hash = _job_files(run, lib.family, "zip", wid, seg_pkts, seeds, retained)
+                dest = zip_dir / f"{wid}.zip"
+                target = stage / "zips" / dest.name
+                prompt = _batch_prompts(run, lib.family, zip_path=dest, segment_id=wid)["zip"]
+                _write_zip(target, files, prompt)
+                return wid, str(dest), zip_hash
+
+            with _progress.ProgressBar(len(nested_hybrid), f"Writing Agent batches ({run})") as bar:
+                for bid, folder_str, job_hash in _parallel.parallel_map(
+                    nested_hybrid, _write_agent_batch, max_workers=min(8, cpu_workers),
+                    on_progress=lambda _n, _t, b: bar.advance(1, detail=b["batch_id"]),
+                    thread_name_prefix="misora-agent-write",
+                ):
+                    updated["batches"][bid]["folder"] = folder_str
+                    updated["batches"][bid]["agent_hash"] = job_hash
+
+            with _progress.ProgressBar(len(all_segments), f"Packing Web/ZIP segments ({run})") as bar:
+                for wid, zip_str, zip_hash in _parallel.parallel_map(
+                    all_segments, _write_segment_zip, max_workers=min(8, cpu_workers),
+                    on_progress=lambda _n, _t, s: bar.advance(1, detail=s["segment_id"]),
+                    thread_name_prefix="misora-zip-write",
+                ):
+                    updated["segments"][wid]["zip"] = zip_str
+                    updated["segments"][wid]["zip_hash"] = zip_hash
+        else:
+            with _progress.ProgressBar(len(groups), f"Writing {via.upper()} batches ({run})") as bar:
+                for bid, ids, estimate, oversized in groups:
+                    bar.advance(1, detail=bid or "b01")
                     if bid:
-                        meta["folder"] = str(folder)
+                        meta = {"ids": ids}
+                        updated["batches"][bid] = meta
+                        for sid in ids:
+                            bindings[sid]["batch"] = bid
                     else:
-                        meta.update(destination=str(folder), prompt=prompt)
-                if via in ("zip", "hybrid"):
-                    meta["zip_hash"] = job_hash
-                    if bid:
-                        dest = zip_dir / f"{bid}.zip"
-                        target = stage / "zips" / dest.name
-                        meta["zip"] = str(dest)
-                    else:
-                        target = stage / f"{run}-{secrets.token_hex(3)}.zip"
-                        dest = checked(lib.root / target.name)
-                        if dest.exists():
-                            raise ValueError("ZIP destination exists")
-                        destinations.append((target, dest))
-                    prompt = _batch_prompts(run, lib.family, zip_path=dest)["zip"]
-                    _write_zip(target, files, prompt)
-                    if not bid:
-                        meta.update(destination=str(dest), prompt=prompt)
+                        meta = updated
+                    if estimate is not None:
+                        meta.update(est_tokens=estimate, oversized=oversized)
+                    if via == "web":
+                        continue
+                    batch = {bindings[sid]["file"]: packets[sid] for sid in ids}
+                    files, job_hash = _job_files(run, lib.family, via, bid, batch, seeds, retained)
+                    if via == "agent":
+                        folder = lib.exchange(run, bid)
+                        local = stage / "exchange" / (bid or "")
+                        ensure_safe_directory(local / "results")
+                        prompt = _batch_prompts(run, lib.family, folder=folder)["agent"]
+                        _write_job(local, files, prompt)
+                        meta["agent_hash"] = job_hash
+                        if bid:
+                            meta["folder"] = str(folder)
+                        else:
+                            meta.update(destination=str(folder), prompt=prompt)
+                    if via == "zip":
+                        meta["zip_hash"] = job_hash
+                        if bid:
+                            dest = zip_dir / f"{bid}.zip"
+                            target = stage / "zips" / dest.name
+                            meta["zip"] = str(dest)
+                        else:
+                            target = stage / f"{run}-{secrets.token_hex(3)}.zip"
+                            dest = checked(lib.root / target.name)
+                            if dest.exists():
+                                raise ValueError("ZIP destination exists")
+                            destinations.append((target, dest))
+                        prompt = _batch_prompts(run, lib.family, zip_path=dest)["zip"]
+                        _write_zip(target, files, prompt)
+                        if not bid:
+                            meta.update(destination=str(dest), prompt=prompt)
         if len(worker.encode(updated)) > worker.LIMIT:
             raise ValueError("dispatch record exceeds worker size limit")
         with _publish_dispatch(lib.jobs / run, destinations):
-            automatic = via == "hybrid" and lib.paths.web_repo_dir and not no_web_publish and not web_publish
+            has_web_target = bool(lib.paths.web_repo_dir or lib.paths.web_repo)
+            automatic = via == "hybrid" and has_web_target and not no_web_publish and not web_publish
             if via == "web" or web_publish or automatic:
                 try:
                     updated = lib._publish_packets(updated, packets)
@@ -605,6 +803,47 @@ def send(lib, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
     return 0
 
 
+def sync_collected_episodes(lib, run) -> list[str]:
+    """Atomically write .collected_episodes.json into Hybrid/Agent batch folders for convergence."""
+    record = lib.current(run)
+    batches = record.get("batches") or {}
+    if not batches or record.get("via") not in ("hybrid", "agent"):
+        return []
+    updated_batches = []
+    for bid, meta in batches.items():
+        folder_raw = meta.get("folder")
+        if not folder_raw:
+            continue
+        folder = Path(folder_raw)
+        if not folder.is_dir():
+            continue
+        collected_files = []
+        valid_files = []
+        for sid in meta.get("ids", ()):
+            b = record["bindings"].get(sid) or {}
+            fname = b.get("file")
+            if not fname:
+                continue
+            valid_files.append(fname)
+            if sid in lib.installed or lib._returned(run, sid).exists():
+                collected_files.append(fname)
+        if not collected_files:
+            continue
+        try:
+            existing = worker.read_collected_episode_ids(folder, valid_ids=valid_files)
+        except (ValueError, OSError):
+            existing = set()
+        merged = sorted(existing | set(collected_files))
+        if merged != sorted(existing):
+            write_bytes_atomic(
+                checked(folder / worker.COLLECTED_EPISODES_FILE),
+                worker.encode({"version": 1, "collected_ids": merged}),
+                overwrite=True,
+            )
+            updated_batches.append(bid)
+    return updated_batches
+
+
 def _import_reply(lib, run, sid, glossary, data, checkpoint, rejected):
     path = lib._reply(run, sid)
     old = None
@@ -618,7 +857,10 @@ def _import_reply(lib, run, sid, glossary, data, checkpoint, rejected):
     if checkpoint:
         # A remote checkpoint is evidence of finished isolation, never an installable result.
         record = lib.current(run)
-        expected = _transport(record, record["bindings"][sid]).get("zip_hash")
+        binding = record["bindings"][sid]
+        seg_id = binding.get("segment")
+        seg_meta = (record.get("segments") or {}).get(seg_id) if seg_id else None
+        expected = (seg_meta.get("zip_hash") if seg_meta else None) or _transport(record, binding).get("zip_hash")
         progress = worker.decode(data)
         if old is not None or not expected or progress.get("job") != expected:
             raise ValueError("conflicting or unbound ZIP checkpoint")
@@ -721,6 +963,7 @@ def collect(lib, run, archive=None):
                 raise
             print("Web unavailable, continuing local collection:", exc)
     code = lib._apply_prepared(run, glossary, rejected, blocked=blocked)
+    sync_collected_episodes(lib, run)
     lib.accepted_archive = bool(archives) and len(accepted) == len(archives)
     if automatic:
         for path in accepted:

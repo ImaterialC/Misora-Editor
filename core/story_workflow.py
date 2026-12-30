@@ -48,15 +48,16 @@ from .story_packet import build, narrative_packet, opened, sources
 from . import story_config as _config
 from .story_config import (
     _REPO_ROOT, _RESOURCES, _WEB_REPO_SLUG, DEFAULT_CONFIG_FILENAME, DEFAULT_WORK_DIR_NAME,
-    DEFAULT_OUTPUT_SUBDIR, DEFAULT_HYBRID_BATCH_TOKENS, DEFAULT_ZIP_BATCH_TOKENS,
-    DEFAULT_WEB_BATCH_TOKENS, MIN_BATCH_TOKENS, MAX_BATCH_TOKENS, BATCH_OVERHEAD_TOKENS,
+    DEFAULT_OUTPUT_SUBDIR, DEFAULT_HYBRID_AGENT_TOKENS, DEFAULT_HYBRID_BATCH_TOKENS,
+    DEFAULT_ZIP_BATCH_TOKENS, DEFAULT_WEB_BATCH_TOKENS, MIN_BATCH_TOKENS, MAX_BATCH_TOKENS,
+    MIN_AGENT_BATCH_TOKENS, MAX_AGENT_BATCH_TOKENS, BATCH_OVERHEAD_TOKENS,
     _TOKEN_BUDGET_KEYS, IGNORED_RESOURCE_DIRS, STORY_WORKFLOW_ENV_VARS, _WORKFLOW_PATH_KEYS,
-    _CONFIG_ENV_VAR, WorkflowPaths, validate_batch_tokens, validate_output_subdir,
-    normalize_workflow_config, load_misora_config, save_workflow_config, _is_translation_root,
-    _is_cdn_root, _safe_child_dirs, _regular_db, discover_workflow_paths, resolve_workflow_paths,
-    InstalledBundle, _latest_manifest, _has_disk_manifest, _read, _classify_resource_path,
-    _raise_scan_error, _scan_redirected_resources, _scan_redirected_resources_all,
-    _paths_overlap_resolved, _resolve_config_path,
+    _CONFIG_ENV_VAR, WorkflowPaths, validate_agent_batch_tokens, validate_batch_tokens,
+    validate_output_subdir, normalize_workflow_config, load_misora_config, save_workflow_config,
+    _is_translation_root, _is_cdn_root, _safe_child_dirs, _regular_db, discover_workflow_paths,
+    resolve_workflow_paths, InstalledBundle, _latest_manifest, _has_disk_manifest, _read,
+    _classify_resource_path, _raise_scan_error, _scan_redirected_resources,
+    _scan_redirected_resources_all, _paths_overlap_resolved, _resolve_config_path,
     select_targets, manifest_rows, lock, checked, _read_kyouka_inventory, _load_kyouka_inventory,
     _save_kyouka_inventory, _snapshot_path, _source_path, _local_status, _sync_ids,
 )
@@ -64,16 +65,17 @@ from . import story_dispatch as _dispatch
 from .story_dispatch import (
     _MAX_ZIP_ENTRIES, RUN, LEGACY, _RECEIPT_ALERTS, PROMPT, AGENT, DIRECT, _web_prompt,
     _batch_prompts, FAMILY_LABEL, render_agents_md, _check_batch_size, _group_key, partition_episodes,
-    estimate_episode_tokens, partition_episodes_by_tokens, _dispatch_options, _validate_dispatch,
+    estimate_episode_tokens, partition_episodes_by_tokens, partition_nested_hybrid,
+    sync_collected_episodes, _dispatch_options, _validate_dispatch,
     _transport, read_record, _read_isolation_ledger, _save_isolation_ledger, record_isolation,
     resolve_isolation, open_isolations, _job_files, _write_job, _write_zip, _prune_backups,
     _publish_dispatch, _reply_name, _same_reply, _read_zip, _archive_return,
 )
 from . import story_web as _web
 from .story_web import (
-    _WEB_PREFIX, _GITHUB_HTTPS_REMOTE, _GITHUB_SSH_REMOTE, _git_process, _git_bytes, _git,
-    _infer_web_repo, _validate_web_repo, _sync_web_repo, _publish_web, _fetch_web_refs, _web_entries,
-    _web_blob, _web_preference,
+    _WEB_PREFIX, _GITHUB_HTTPS_REMOTE, _GITHUB_SSH_REMOTE, GitHubBoard, resolve_github_token,
+    _git_process, _git_bytes, _git, _infer_web_repo, _validate_web_repo, _sync_web_repo,
+    _publish_web, _fetch_web_refs, _web_entries, _web_blob, _web_preference,
 )
 from . import story_launcher as _interactive
 from .story_launcher import (
@@ -911,8 +913,24 @@ class Library:
                     assigned.add(sid)
                     allowed.add(self.result(run, sid).name)
                 expected = meta.get("agent_hash")
-                if record["via"] == "hybrid" and (not expected or expected != meta["zip_hash"]):
-                    raise ValueError(f"{run}: inconsistent batch assignment")
+                if record["via"] == "hybrid":
+                    if record.get("segments"):
+                        if not expected or not meta.get("segments"):
+                            raise ValueError(f"{run}: inconsistent nested hybrid batch assignment")
+                        seg_assigned = set()
+                        for wid in meta["segments"]:
+                            smeta = record["segments"].get(wid)
+                            if (not smeta or smeta.get("batch") != bid
+                                    or not smeta.get("zip_hash") or not smeta.get("ids")):
+                                raise ValueError(f"{run}: inconsistent nested hybrid segment {wid}")
+                            for sid in smeta["ids"]:
+                                if sid in seg_assigned or record["bindings"][sid].get("segment") != wid:
+                                    raise ValueError(f"{run}: inconsistent segment membership for {sid}")
+                                seg_assigned.add(sid)
+                        if seg_assigned != set(meta["ids"]):
+                            raise ValueError(f"{run}: nested segments do not cover batch {bid}")
+                    elif not expected or expected != meta["zip_hash"]:
+                        raise ValueError(f"{run}: inconsistent batch assignment")
                 if folder.exists() or expected:
                     worker.check_job_hygiene(folder, allowed=allowed, expected=expected)
             if assigned != {sid for sid, b in record["bindings"].items() if "batch" in b}:
@@ -1210,6 +1228,7 @@ class Library:
             record.update(active=True, phase="sent")
         self.persist(record)
         self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
+        _dispatch.sync_collected_episodes(self, run)
         self.handoff(run, present=False)
         summary = [f"{k} {counts[k]}" for k in
                    ("installed", "already installed", "queued", "held", "isolated", "failed")]
@@ -1393,7 +1412,8 @@ def main(argv=None):
     parser.add_argument("--web-publish", action="store_true", help="require Hybrid Web publication")
     parser.add_argument("--no-web-publish", action="store_true", help="skip automatic Hybrid Web publication")
     for key in _TOKEN_BUDGET_KEYS:
-        parser.add_argument("--" + key.replace("_", "-"), type=int, help="default token budget (4000..500000)")
+        parser.add_argument("--" + key.replace("_", "-"), type=int, help="default segment token budget (4000..500000)")
+    parser.add_argument("--hybrid-agent-tokens", type=int, help="default Hybrid Agent parent batch tokens (25000..2000000)")
     parser.add_argument("--run")
     parser.add_argument("--no-db", action="store_true", help="skip unit attribution on first dispatch")
     parser.add_argument("--no-open", action="store_true", help="skip browser and clipboard")
@@ -1451,6 +1471,8 @@ def main(argv=None):
     cfg = _resolve_config_path(args.config)
     overrides = {k: getattr(args, k) for k in _WORKFLOW_PATH_KEYS if getattr(args, k)}
     overrides.update({key: getattr(args, key) for key in _TOKEN_BUDGET_KEYS if getattr(args, key) is not None})
+    if args.hybrid_agent_tokens is not None:
+        overrides["hybrid_agent_tokens"] = args.hybrid_agent_tokens
     if args.kyouka_timeout is not None:
         overrides["kyouka_timeout_seconds"] = args.kyouka_timeout
     if args.workers is not None:

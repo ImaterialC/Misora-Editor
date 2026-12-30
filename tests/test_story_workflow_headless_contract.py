@@ -939,10 +939,12 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 (run,) = _run_ids(work)
                 record = story_worker.read(work / ".local" / f"{run}.json")
                 self.assertEqual(set(record["batches"]), {"b01", "b02"})
+                self.assertEqual(set(record["segments"]), {"w01", "w02"})
                 for bid in record["batches"]:
                     folder = work / "exchange" / run / bid
                     self.assertTrue((folder / "ASSIGNMENT.json").is_file())
-                    self.assertTrue((work / "zips" / run / f"{bid}.zip").is_file())
+                for wid in record["segments"]:
+                    self.assertTrue((work / "zips" / run / f"{wid}.zip").is_file())
                 first = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b01")
                 pending = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b02")
                 first_packet = story_worker.read(work / "jobs" / run / f"{first}.packet")
@@ -957,7 +959,8 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                     "job": record["batches"]["b02"]["agent_hash"], "t": {}, "hold": {},
                 }))
                 before_out, before_checkpoint = out_file.read_bytes(), checkpoint.read_bytes()
-                dashboard = work / "dashboards" / run / "story_dashboard.html"
+                dashboard = work / "dashboards" / "latest_dashboard.html"
+                per_run_dashboard = work / "dashboards" / run / "story_dashboard.html"
                 self.assertEqual(story_workflow.main(["apply", "--run", run, *base]), 2)
                 partial = story_worker.read(work / ".local" / f"{run}.json")
                 self.assertTrue(partial["active"])
@@ -965,6 +968,7 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 self.assertEqual(out_file.read_bytes(), before_out)
                 self.assertEqual(checkpoint.read_bytes(), before_checkpoint)
                 self.assertTrue(dashboard.is_file())
+                self.assertFalse(per_run_dashboard.exists())
                 self.assertIn(b'"Installed"', dashboard.read_bytes())
                 second_packet = story_worker.read(work / "jobs" / run / f"{pending}.packet")
                 story_worker.save(pending_folder / "results" / f"{pending_meta['file']}.json",

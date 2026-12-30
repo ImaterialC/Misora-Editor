@@ -423,6 +423,10 @@ BATCH_RULE = (
     'Avoid rules, and quoted tl_guidance examples. Run step _out.txt until rem=0.'
 )
 SAFE_NAME = re.compile(r"(?:[0-9]{7}|(?:love|shiori|gacha|movie)_[0-9]+|[0-9a-f]{24})")
+COLLECTED_EPISODES_FILE = ".collected_episodes.json"
+_SEGMENT_ID_RE = re.compile(r"^w[0-9]{2,}$")
+_SEG_OUT_RE = re.compile(r"^_out_w[0-9]{2,}\.(?:txt|json)$")
+_SEG_SEEN_RE = re.compile(r"^\.worker_seen_w[0-9]{2,}\.json$")
 _SEEN_CTX = ".worker_seen.json"
 _SPEAKER_REFRESH_INTERVAL = 8
 _MAX_INLINE_SELF_HEAL = 5
@@ -437,13 +441,52 @@ def _ordinary(path, directory=False):
         raise ValueError(f"unsafe job entry: {path.name}")
 
 
+def read_collected_episode_ids(root, *, valid_ids=None):
+    """Read host-written .collected_episodes.json convergence ledger fail-closed."""
+    path = Path(root) / COLLECTED_EPISODES_FILE
+    if not path.exists():
+        return set()
+    _ordinary(path)
+    doc = read(path)
+    if (not isinstance(doc, dict) or not set(doc) <= {"version", "collected_ids"}
+            or "collected_ids" not in doc):
+        raise ValueError(f"invalid {COLLECTED_EPISODES_FILE}")
+    if "version" in doc and (type(doc["version"]) is not int or doc["version"] != 1):
+        raise ValueError(f"unsupported {COLLECTED_EPISODES_FILE} version")
+    raw = doc["collected_ids"]
+    if not isinstance(raw, list) or any(type(x) is not str or not x for x in raw):
+        raise ValueError(f"invalid {COLLECTED_EPISODES_FILE}: collected_ids must be strings")
+    ids = set(raw)
+    if len(ids) != len(raw):
+        raise ValueError(f"duplicate IDs in {COLLECTED_EPISODES_FILE}")
+    if valid_ids is not None:
+        unknown = sorted(ids - set(valid_ids))
+        if unknown:
+            raise ValueError(f"unknown IDs in {COLLECTED_EPISODES_FILE}: {', '.join(unknown[:5])}")
+    return ids
+
+
+def _resolve_segment_ids(job, segment):
+    if segment is None:
+        return None, list(job["ids"])
+    seg = str(segment).strip()
+    if not _SEGMENT_ID_RE.fullmatch(seg):
+        raise ValueError(f"invalid segment ID: {segment!r}")
+    seg_map = job.get("segments")
+    if not isinstance(seg_map, dict) or seg not in seg_map:
+        raise ValueError(f"unknown segment ID: {seg!r}")
+    return seg, list(seg_map[seg])
+
+
 def check_job_hygiene(root, *, allowed=None, expected=None):
     """Allow only transport files. The host supplies its own binding and name set."""
     _ordinary(root, True)
     for item in root.iterdir():
         if item.name in {"packets", "results"}:
             _ordinary(item, True)
-        elif item.name in {"PROMPT.txt", "AGENTS.md", "worker.py", "_out.txt", "_out.json", "ASSIGNMENT.json"}:
+        elif (item.name in {"PROMPT.txt", "AGENTS.md", "worker.py", "_out.txt", "_out.json",
+                            "ASSIGNMENT.json", COLLECTED_EPISODES_FILE}
+              or _SEG_OUT_RE.fullmatch(item.name)):
             _ordinary(item)
         else:
             raise ValueError(f"unexpected job file: {item.name}")
@@ -458,6 +501,20 @@ def check_job_hygiene(root, *, allowed=None, expected=None):
                 or any(not isinstance(sid, str) or not SAFE_NAME.fullmatch(sid) for sid in ids)
                 or len(set(ids)) != len(ids)):
             raise ValueError("invalid assignment IDs")
+        if "segments" in job:
+            seg_map = job["segments"]
+            if not isinstance(seg_map, dict) or not seg_map:
+                raise ValueError("invalid assignment segments")
+            seen_seg_ids = set()
+            id_set = set(ids)
+            for seg_key, seg_ids in seg_map.items():
+                if (not isinstance(seg_key, str) or not _SEGMENT_ID_RE.fullmatch(seg_key)
+                        or not isinstance(seg_ids, list) or not seg_ids
+                        or any(not isinstance(sid, str) or sid not in id_set for sid in seg_ids)
+                        or len(set(seg_ids)) != len(seg_ids)
+                        or seen_seg_ids & set(seg_ids)):
+                    raise ValueError(f"invalid segment mapping: {seg_key!r}")
+                seen_seg_ids.update(seg_ids)
         names = {sid + ".json" for sid in ids}
         if allowed is None:
             retained = job.get("retained", [])
@@ -484,7 +541,7 @@ def check_job_hygiene(root, *, allowed=None, expected=None):
         if directory.exists():
             for entry in directory.iterdir():
                 _ordinary(entry)
-                if folder == "results" and entry.name == _SEEN_CTX:
+                if folder == "results" and (entry.name == _SEEN_CTX or _SEG_SEEN_RE.fullmatch(entry.name)):
                     continue
                 name = entry.name.removeprefix(".ckpt_") if folder == "results" else entry.name
                 if folder == "results" and name.endswith(".txt"):
@@ -535,8 +592,12 @@ def _emit(*row):
     print(encode(row).decode())
 
 
-def _load_seen(results: Path, key: str, *, reset: bool = False) -> dict:
-    path = results / _SEEN_CTX
+def _seen_file(results: Path, segment: str | None = None) -> Path:
+    return results / (f".worker_seen_{segment}.json" if segment else _SEEN_CTX)
+
+
+def _load_seen(results: Path, key: str, *, reset: bool = False, segment: str | None = None) -> dict:
+    path = _seen_file(results, segment)
     empty = {"job": key, "speakers": [], "tok": [], "terms": [], "episode": None, "batch_count": 0}
     if reset:
         try:
@@ -557,9 +618,9 @@ def _load_seen(results: Path, key: str, *, reset: bool = False) -> dict:
     return empty
 
 
-def _save_seen(results: Path, seen: dict) -> None:
+def _save_seen(results: Path, seen: dict, *, segment: str | None = None) -> None:
     try:
-        save(results / _SEEN_CTX, seen)
+        save(_seen_file(results, segment), seen)
     except (ValueError, OSError):
         pass
 
@@ -693,19 +754,25 @@ def _resume_checkpoint(sid, path, state, packet):
     return saved, held, isolated, done
 
 
-def run_worker(root, payload=None, *, first=True, full_context=False, _job=None):
+def run_worker(root, payload=None, *, first=True, full_context=False, segment=None, _job=None):
     job = _job if _job is not None else check_job_hygiene(root)
+    seg, active_ids = _resolve_segment_ids(job, segment)
+    collected_ids = read_collected_episode_ids(root, valid_ids=job["ids"])
     key = digest(encode(job))
     results = root / "results"
     results.mkdir(exist_ok=True)
-    seen = _load_seen(results, key, reset=(first and payload is None) or full_context)
+    seen = _load_seen(results, key, reset=(first and payload is None) or full_context, segment=seg)
     counts = {"saved": 0, "held": 0, "isolated": 0, "rem": 0}
+    collected_lines = 0
     current = None
     seen_receipts = set()
     unresolved = []
-    for sid in job["ids"]:
+    for sid in active_ids:
         packet = read(root / "packets" / (sid + ".json"))
         lines = packet["lines"]
+        if sid in collected_ids:
+            collected_lines += len(lines)
+            continue
         path = results / f".ckpt_{sid}.json"
         state = read(path) if path.exists() else {}
         if state.get("job") != key:
@@ -740,6 +807,9 @@ def run_worker(root, payload=None, *, first=True, full_context=False, _job=None)
             slots = retry_hints[:_WINDOW_MAX_LINES] if retry_hints else _window(lines, pending)
             token = digest(encode([key, sid, slots]))[:8]
             current = sid, packet, path, state, slots, token
+
+    if collected_lines:
+        counts["collected"] = collected_lines
 
     if payload is not None:
         receipt = {"batch": payload.get("batch"), "sha": digest(encode(payload))}
@@ -781,7 +851,7 @@ def run_worker(root, payload=None, *, first=True, full_context=False, _job=None)
                 **({"retry": len(retryable)} if retryable else {}),
                 "next_printed": remaining_after > 0,
             })
-            return run_worker(root, first=False, full_context=full_context, _job=job)
+            return run_worker(root, first=False, full_context=full_context, segment=seg, _job=job)
     print(" ".join(f"{k}={v}" for k, v in counts.items()), file=sys.stderr)
     if current:
         sid, packet, path, state, slots, token = current
@@ -792,7 +862,7 @@ def run_worker(root, payload=None, *, first=True, full_context=False, _job=None)
         _print_window(sid, job["family"], packet, slots, previous, token, counts,
                       first and payload is None, state, seen=None if full_context else seen)
         if not full_context:
-            _save_seen(results, seen)
+            _save_seen(results, seen, segment=seg)
     else:
         for row in unresolved:
             _emit(*row)
@@ -805,19 +875,42 @@ def main():
     root = Path(__file__).absolute().parent
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
-    args = sys.argv[1:]
-    full_context = "--full" in args
-    args = [a for a in args if a != "--full"]
+    raw_args = list(sys.argv[1:])
+    full_context = False
+    segment = None
+    args = []
+    i = 0
+    while i < len(raw_args):
+        tok = raw_args[i]
+        if tok == "--full":
+            full_context = True
+            i += 1
+        elif tok == "--segment":
+            if i + 1 >= len(raw_args):
+                raise ValueError("--segment requires a segment ID (e.g. w01)")
+            segment = raw_args[i + 1]
+            i += 2
+        elif tok.startswith("--segment="):
+            segment = tok.split("=", 1)[1]
+            i += 1
+        else:
+            args.append(tok)
+            i += 1
     if args == ["batch"]:
-        run_worker(root, full_context=full_context)
-    elif args in (["step", "_out.txt"], ["step", "_out.json"], ["step", "-"]):
+        run_worker(root, full_context=full_context, segment=segment)
+    elif len(args) == 2 and args[0] == "step" and (
+        args[1] in ("_out.txt", "_out.json", "-") or _SEG_OUT_RE.fullmatch(args[1])
+    ):
         path = root / args[1]
         payload = read_reply(path) if args[1] != "-" else decode_reply(sys.stdin.buffer.read(LIMIT + 1))
-        run_worker(root, payload, full_context=full_context)
+        run_worker(root, payload, full_context=full_context, segment=segment)
         if args[1] != "-":
             path.unlink(missing_ok=True)
     else:
-        raise ValueError("use worker.py batch [--full] | step _out.txt | step _out.json | step -")
+        raise ValueError(
+            "use worker.py batch [--segment wXX] [--full] | "
+            "step <_out.txt|_out.json|_out_wXX.txt|_out_wXX.json|-> [--segment wXX] [--full]"
+        )
 
 
 if __name__ == "__main__":

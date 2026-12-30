@@ -30,6 +30,7 @@ from core import (
     story_parallel,
     story_progress,
     story_resilience,
+    story_web,
     story_worker,
     story_workflow,
 )
@@ -438,12 +439,253 @@ class StoryWorkerAndDashboardTests(unittest.TestCase):
 
     def test_main_menu_and_multi_dashboard(self):
         html = story_dashboard.render_multi([{
-            "run": "20261229-aaa1112223", "family": "ADV Story", "mode": "Agent",
+            "run": "20261229-aaa1112223", "family": "ADV Story", "mode": "Hybrid",
             "path": r"D:\work\exchange\20261229-aaa1112223", "prompt": "Test prompt <safe>",
-            "episodes": [{"id": "1000001"}], "batches": [], "dashboard_path": r"D:\dash.html",
+            "episodes": [{"id": "1000001", "batch": "b01", "segment": "w01", "status": "Pending"}],
+            "batches": [{
+                "id": "b01", "count": 1, "first_id": "1000001", "last_id": "1000001",
+                "folder": r"D:\work\exchange\r\b01", "agent_prompt": "Full batch agent",
+                "segments": [{
+                    "id": "w01", "batch": "b01", "segment_index": 1, "segment_total": 1,
+                    "count": 1, "first_id": "1000001", "last_id": "1000001",
+                    "agent_prompt": "Seg agent", "zip_prompt": "Seg zip", "web_prompt": "Seg mcp",
+                    "zip": r"D:\work\zips\r\w01.zip",
+                }],
+            }],
+            "dashboard_path": r"D:\latest_dashboard.html",
         }])
-        self.assertIn("Multi-Type Dispatch Summary", html)
+        self.assertIn("Unified Story Translation Dashboard", html)
+        self.assertIn("Copy Full Batch Agent Prompt", html)
+        self.assertIn("Copy Web AI ZIP Prompt", html)
+        self.assertIn("Copy Web AI GitHub MCP Prompt", html)
         self.assertNotIn("<safe>", html)
+
+    def test_nested_hybrid_segments_worker_and_collected_convergence(self):
+        ids = [f"100100{i}" for i in range(1, 5)] + [f"100200{i}" for i in range(1, 5)]
+        tok_map = {sid: 12000 for sid in ids}
+        nested = story_dispatch.partition_nested_hybrid(
+            ids, ADV, tok_map, agent_tokens=120000, segment_tokens=30000,
+        )
+        # 8 * 12k = 96k < 120k -> 1 large parent Agent batch b01, multiple nested segments w01..wK
+        self.assertEqual(len(nested), 1)
+        self.assertEqual(nested[0]["batch_id"], "b01")
+        self.assertGreaterEqual(len(nested[0]["segments"]), 3)
+        flat_seg_ids = [sid for s in nested[0]["segments"] for sid in s["ids"]]
+        self.assertEqual(flat_seg_ids, sorted(ids))
+        self.assertEqual([s["segment_id"] for s in nested[0]["segments"]],
+                         [f"w{i:02d}" for i in range(1, len(nested[0]["segments"]) + 1)])
+
+        # Worker --segment w01 + .collected_episodes.json convergence
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "packets").mkdir()
+            (root / "results").mkdir()
+            p1 = {"lines": {"1": {"role": "dialogue", "text": "おはよう"}},
+                  "speakers": {}, "tokens": {}, "terms": {}, "term_rules": {}}
+            p2 = {"lines": {"1": {"role": "dialogue", "text": "こんばんは"}},
+                  "speakers": {}, "tokens": {}, "terms": {}, "term_rules": {}}
+            raw1, raw2 = story_worker.encode(p1), story_worker.encode(p2)
+            (root / "packets" / "1000001.json").write_bytes(raw1)
+            (root / "packets" / "1000002.json").write_bytes(raw2)
+            wbytes = Path(story_worker.__file__).read_bytes()
+            agents = b"# rules\n"
+            (root / "worker.py").write_bytes(wbytes)
+            (root / "AGENTS.md").write_bytes(agents)
+            job = {
+                "version": 4, "run": "20261230-bbbb111122", "family": "adv",
+                "ids": ["1000001", "1000002"],
+                "segments": {"w01": ["1000001"], "w02": ["1000002"]},
+                "hashes": {
+                    "packets/1000001.json": story_worker.digest(raw1),
+                    "packets/1000002.json": story_worker.digest(raw2),
+                    "worker.py": story_worker.digest(wbytes),
+                    "AGENTS.md": story_worker.digest(agents),
+                },
+            }
+            (root / "ASSIGNMENT.json").write_bytes(story_worker.encode(job))
+
+            # Run segment w02 ONLY -> receives 1000002, never touches 1000001
+            out_seg = io.StringIO()
+            with redirect_stdout(out_seg), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root, segment="w02")
+            rows_seg = [json.loads(ln) for ln in out_seg.getvalue().splitlines()]
+            self.assertTrue(any(r[0] == "batch" and r[2] == "1000002" for r in rows_seg))
+
+            # Mark 1000001 collected in .collected_episodes.json -> full batch skips 1000001 -> jumps to 1000002
+            story_worker.save(root / story_worker.COLLECTED_EPISODES_FILE,
+                              {"version": 1, "collected_ids": ["1000001"]})
+            out_conv = io.StringIO()
+            err_conv = io.StringIO()
+            with redirect_stdout(out_conv), mock.patch("sys.stderr", err_conv):
+                story_worker.run_worker(root)
+            rows_conv = [json.loads(ln) for ln in out_conv.getvalue().splitlines()]
+            self.assertTrue(any(r[0] == "batch" and r[2] == "1000002" for r in rows_conv))
+            self.assertIn("collected=1", err_conv.getvalue())
+
+    def test_github_mcp_prompt_and_direct_api_board(self):
+        prompt = story_dispatch._web_prompt(
+            story_dispatch.PROMPT, "ImaterialC/Misora-Board", "Misora/20261230-aaaa111122/w01",
+            "misora/20261230-aaaa111122/w01", zip_name="w01.zip", pub_sha="a" * 40,
+        )
+        self.assertTrue(prompt.startswith("@GitHub MCP Server"))
+        self.assertIn("push_files", prompt)
+        self.assertIn("directly to branch main", prompt)
+        self.assertIn("w01.zip", prompt)
+        self.assertIn("PERSONA MANDATE", prompt)
+
+        # Direct GitHub REST API board publish & collect (zero local clone)
+        calls = []
+        fake_head = "1" * 40
+        fake_tree = "2" * 40
+        fake_commit = "3" * 40
+        stored_blobs = {}
+
+        def fake_request(self_b, endpoint="", *, query=None, method="GET", data=None):
+            calls.append((method, endpoint))
+            if method == "GET" and endpoint == "/git/ref/heads/main":
+                return {"object": {"sha": fake_head}}
+            if method == "GET" and endpoint.startswith("/git/commits/"):
+                return {"tree": {"sha": fake_tree}}
+            if method == "POST" and endpoint == "/git/blobs":
+                sha = hashlib.sha1(data["content"].encode()).hexdigest()
+                stored_blobs[sha] = data["content"]
+                return {"sha": sha}
+            if method == "POST" and endpoint == "/git/trees":
+                return {"sha": "4" * 40}
+            if method == "POST" and endpoint == "/git/commits":
+                return {"sha": fake_commit}
+            if method == "PATCH" and endpoint == "/git/refs/heads/main":
+                return {"object": {"sha": fake_commit}}
+            if method == "GET" and endpoint.startswith("/git/trees/"):
+                return {"truncated": False, "tree": [
+                    {"path": "Misora/r1/w01/results/1000001.txt", "type": "blob",
+                     "mode": "100644", "sha": "5" * 40, "size": 12},
+                ]}
+            if method == "GET" and endpoint == "/git/blobs/" + "5" * 40:
+                import base64
+                return {"encoding": "base64", "content": base64.b64encode(b"@v4\n@1\nHi\n@end\n"[:12]).decode()}
+            raise AssertionError(f"Unexpected call: {method} {endpoint}")
+
+        board = story_web.GitHubBoard("ImaterialC/Misora-Board", token="ghp_" + "A" * 30)
+        with mock.patch.object(story_web.GitHubBoard, "request", fake_request):
+            sha = board.publish_files({"Misora/r1/w01/PROMPT.txt": b"hello"}, message="test")
+            self.assertEqual(sha, fake_commit)
+            blobs = board.list_tree_blobs(fake_commit, "Misora/r1")
+            self.assertIn("Misora/r1/w01/results/1000001.txt", blobs)
+            self.assertEqual(len(board.read_blob("5" * 40, 12)), 12)
+
+    def test_open_dashboard_windows_fallback_and_warning(self):
+        with tempfile.TemporaryDirectory() as td:
+            html_path = Path(td) / "latest_dashboard.html"
+            html_path.write_text("<html></html>", encoding="utf-8")
+
+            # 1. Windows prefers os.startfile
+            with (mock.patch.object(story_dashboard.os, "name", "nt"),
+                  mock.patch.object(story_dashboard.os, "startfile", create=True) as sf,
+                  mock.patch.object(story_dashboard.webbrowser, "open") as wb):
+                self.assertTrue(story_dashboard.open_dashboard(html_path, enabled=True))
+                sf.assert_called_once_with(str(html_path))
+                wb.assert_not_called()
+
+            # 2. Fallback to webbrowser.open when os.startfile raises OSError
+            with (mock.patch.object(story_dashboard.os, "name", "nt"),
+                  mock.patch.object(story_dashboard.os, "startfile", side_effect=OSError("no assoc"), create=True),
+                  mock.patch.object(story_dashboard.webbrowser, "open", return_value=True) as wb):
+                self.assertTrue(story_dashboard.open_dashboard(html_path, enabled=True))
+                wb.assert_called_once_with(html_path.resolve().as_uri())
+
+            # 3. Never fail silently: prints Warning when both fail
+            buf = io.StringIO()
+            with (mock.patch.object(story_dashboard.os, "name", "nt"),
+                  mock.patch.object(story_dashboard.os, "startfile", side_effect=OSError("refused"), create=True),
+                  mock.patch.object(story_dashboard.webbrowser, "open", return_value=False),
+                  redirect_stdout(buf)):
+                self.assertFalse(story_dashboard.open_dashboard(html_path, enabled=True))
+            self.assertIn("Warning: Could not open dashboard in browser", buf.getvalue())
+            self.assertIn(str(html_path), buf.getvalue())
+
+    def test_loopback_dashboard_server_security_and_live_health(self):
+        import urllib.error
+        import urllib.request
+
+        sample_views = [{"run": "20261230-cccc111122", "family": "ADV Story", "mode": "Hybrid",
+                         "episodes": [{"id": "1000001", "status": "Pending"}], "batches": []}]
+        srv = story_dashboard.StoryDashboardServer(lambda: sample_views)
+        url = srv.start()
+        try:
+            self.assertTrue(url.startswith("http://127.0.0.1:"))
+            # GET / returns live HTML with token embedded
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                body = resp.read().decode("utf-8")
+                self.assertIn("Unified Story Translation Dashboard", body)
+                self.assertIn(srv.token, body)
+
+            # GET /api/health without token -> 401
+            with self.assertRaises(urllib.error.HTTPError) as ctx401:
+                urllib.request.urlopen(url + "api/health", timeout=5)
+            self.assertEqual(ctx401.exception.code, 401)
+
+            # GET /api/health with cross-site Sec-Fetch-Site -> 403
+            req403 = urllib.request.Request(
+                url + "api/health",
+                headers={"X-Misora-Token": srv.token, "Sec-Fetch-Site": "cross-site"},
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx403:
+                urllib.request.urlopen(req403, timeout=5)
+            self.assertEqual(ctx403.exception.code, 403)
+
+            # POST / -> 405
+            req405 = urllib.request.Request(url, data=b"{}", method="POST")
+            with self.assertRaises(urllib.error.HTTPError) as ctx405:
+                urllib.request.urlopen(req405, timeout=5)
+            self.assertEqual(ctx405.exception.code, 405)
+
+            # Valid GET /api/health -> 200 JSON with runs
+            req200 = urllib.request.Request(
+                url + "api/health",
+                headers={"X-Misora-Token": srv.token, "Sec-Fetch-Site": "same-origin"},
+            )
+            with urllib.request.urlopen(req200, timeout=5) as resp:
+                self.assertEqual(resp.status, 200)
+                data = json.loads(resp.read().decode("utf-8"))
+                self.assertEqual(len(data["runs"]), 1)
+                self.assertEqual(data["runs"][0]["run"], "20261230-cccc111122")
+        finally:
+            srv.stop()
+
+    def test_main_menu_d_shortcut_shown_when_active_runs_exist(self):
+        from types import SimpleNamespace
+        fake_lib = SimpleNamespace(
+            family=ADV,
+            paths=story_config.WorkflowPaths(work_dir=Path(tempfile.gettempdir())),
+            manifest={"1000001": "a"},
+            available={"1000001"},
+            installed={},
+            empty={},
+            busy={"1000001": "queued"},
+            isolations={},
+            proven=set(),
+            old=set(),
+            skipped={},
+            wrap=False,
+            manifest_version="10099900",
+            manifest_source="disk_manifest",
+            manifest_updated_at=None,
+            scan_warnings=[],
+            runs={"20261230-dddd111122": {
+                "version": 4, "run": "20261230-dddd111122", "active": True, "via": "hybrid",
+                "created": 1, "bindings": {"1000001": {"lines": 10}},
+            }},
+            status=lambda _sid: "queued",
+            current=lambda run: fake_lib.runs[run],
+            root=Path(tempfile.gettempdir()),
+        )
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            story_launcher._show_runs([fake_lib], paths=fake_lib.paths)
+        out = buf.getvalue()
+        self.assertIn("D  Open Dashboard (HTML)", out)
 
     def test_story_parallel_map_and_workers_config(self):
         self.assertEqual(story_parallel.validate_workers(0), 0)
