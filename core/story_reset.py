@@ -19,9 +19,11 @@ from .story_holds import LEDGER
 
 SCOPES = ("active", "work", "installed", "all")
 _RUN_FOLDERS = ("exchange", "zips", "jobs", "dashboards")
-_CACHES = {"inventory.json", "inventory-lipsync.json", "inventory-movie.json",
-           "kyouka_inventory.json", "isolation.json", LEDGER, "translation_inspection_ledger.json",
-           "lipsync_inspect_cache.json"}
+# Preserve cdn_non_translatable.json during scope="work" (only wipe on scope="all" Reset All).
+_WORK_CACHES = {"inventory.json", "inventory-lipsync.json", "inventory-movie.json",
+                "kyouka_inventory.json", "isolation.json", "translation_inspection_ledger.json",
+                "lipsync_inspect_cache.json"}
+_ALL_CACHES = _WORK_CACHES | {LEDGER}
 _SINGLE_ZIP = re.compile(rf"({RUN.pattern})-[0-9a-f]{{6}}\.zip", re.ASCII)
 
 
@@ -162,9 +164,10 @@ def active_runs(paths: WorkflowPaths) -> tuple[str, ...]:
     return tuple(runs)
 
 
-def _work_entries(work, runs):
+def _work_entries(work, runs, *, include_proven_ledger: bool = False):
     # None means all work. An empty selection must never widen to all work.
     state = work / ".local"
+    caches = _ALL_CACHES if include_proven_ledger else _WORK_CACHES
     if runs is None:
         for path in _children(work):
             if _SINGLE_ZIP.fullmatch(path.name):
@@ -174,9 +177,9 @@ def _work_entries(work, runs):
             elif any(re.fullmatch(f.pattern, path.name) for f in FAMILIES.values()) and checked(path).is_dir():
                 yield from _tree(path, directory=True)
         for path in _children(state):
-            if RUN.fullmatch(path.name) or path.name == "glossary_snapshots":
+            if RUN.fullmatch(path.name) or path.name in ("glossary_snapshots", "web_cache"):
                 yield from _tree(path, directory=True)
-            elif path.name in _CACHES or (path.suffix == ".json" and RUN.fullmatch(path.stem)):
+            elif path.name in caches or (path.suffix == ".json" and RUN.fullmatch(path.stem)):
                 yield from _tree(path, directory=False)
         return
     for run in runs:
@@ -193,6 +196,10 @@ def _work_entries(work, runs):
         match = _SINGLE_ZIP.fullmatch(path.name)
         if match and match[1] in runs:
             yield from _tree(path, directory=False)
+    # Remove stale latest_dashboard.html when active runs are deleted so deleted runs don't linger.
+    latest_html = checked(work / "dashboards" / "latest_dashboard.html")
+    if runs and latest_html.is_file():
+        yield _entry(latest_html)
 
 
 def _install_plan(work, output):
@@ -259,10 +266,14 @@ def preview_reset(paths: WorkflowPaths, scope: str, run: str | None = None, *,
     if show_progress:
         with _progress.Spinner(f"Scanning reset targets ({scope})", auto_tick=True, cancel_hint=True):
             receipts, remaining, warnings = _install_plan(work, output) if output else ((), (), ())
-            entries = () if scope == "installed" else tuple(_work_entries(work, runs if scope == "active" else None))
+            entries = () if scope == "installed" else tuple(
+                _work_entries(work, runs if scope == "active" else None, include_proven_ledger=scope == "all")
+            )
     else:
         receipts, remaining, warnings = _install_plan(work, output) if output else ((), (), ())
-        entries = () if scope == "installed" else tuple(_work_entries(work, runs if scope == "active" else None))
+        entries = () if scope == "installed" else tuple(
+            _work_entries(work, runs if scope == "active" else None, include_proven_ledger=scope == "all")
+        )
     return ResetPreview(scope, run, runs, entries, receipts, remaining, warnings)
 
 

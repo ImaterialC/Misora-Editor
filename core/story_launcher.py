@@ -6,6 +6,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 import zlib
@@ -14,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from . import story_kyouka, story_progress as _progress, story_reset, story_resilience as _resilience
+from . import story_kyouka, story_progress as _progress, story_reset, story_resilience as _resilience, story_web
 from . import story_dashboard as dashboard
 from . import story_worker as worker
 from .bundle_io import BundleIOError
@@ -107,95 +108,134 @@ def _configure(cfg, key, family, sources):
     return True
 
 
-def _settings(cfg, paths, sources, family, wrap):
-    auto_box = bool(getattr(paths, "auto_insert_box", False))
-    for key, source in sources.items():
-        if key == "word_wrap":
-            value = "ON" if wrap else "OFF"
-        elif key == "auto_insert_box":
-            value = "ON" if auto_box else "OFF"
-        else:
-            value = getattr(paths, key)
-        print(f"{key} [{source}]  {value if value not in (None, '') else '-'}")
-    print(f"ADV Auto Word Wrap: {'ON' if wrap else 'OFF'}  |  "
-          f"ADV Auto Insert Box (PA-04): {'ON' if auto_box else 'OFF'}")
-    choose = _workflow_module().choose
-    action = choose("Settings / Paths", {
-        ("CDN", "Choose the local source folder for all three story types."): "cdn_root",
-        ("Translation project", "Locate installed files and the project glossary under src and docs."): "translation_root",
-        ("Master DB", "Choose a derived database for additional story context."): "master_db",
-        ("Disable DB", "Prepare jobs without database context. Keep the database file."): "off",
-        ("Auto-detect DB", "Clear the saved override and search for a database automatically."): "auto",
-        ("Work folder", "Choose where to store jobs and receipts. Existing jobs stay put."): "work_dir",
-        ("GitHub MCP board repo (owner/repo)", "Publish & collect Web segments directly via GitHub API (zero local clone needed)."): "web_repo",
-        ("Web checkout (optional local git)", "Optional local Git checkout for offline Web exchange."): "web_repo_dir",
-        ("Turn ADV Auto Word Wrap " + ("OFF" if wrap else "ON"),
-         "Toggle automatic 54d line wrapping when installing ADV translations."): "wrap",
-        ("Turn ADV Auto Insert Box (PA-04) " + ("OFF" if auto_box else "ON"),
-         "Auto-split >3-line ADV dialogue into safe PA-04 continuation boxes on apply."): "auto_insert_box",
-        ("Kyouka folder", "Locate Kyouka Asset Explorer for CDN downloads."): "kyouka_root",
-        ("Token budgets (Agent & Web/ZIP)", "Set Nested Hybrid Agent batch size (bXX) and Web/ZIP segment budgets (wXX)."): "tokens",
-        ("Parallel CPU workers", "Set multi-CPU worker count (0 = Auto, 1..64)."): "workers",
-    })
-    if action in ("off", "auto"):
-        if sources["master_db"] in ("cli", "env"):
-            raise ValueError("Clear the master_db override first.")
-        save_workflow_config(cfg, {"master_db": None, "no_db": action == "off"})
-    elif action == "web_repo":
-        if sources.get("web_repo") in ("cli", "env"):
-            raise ValueError(f"Clear the {sources['web_repo']} override for web_repo first.")
-        cur = paths.web_repo or ""
-        val = input(f"GitHub board repo owner/repo [{cur or 'none'}] ('-' clears, blank keeps) > ").strip()
-        if val == "-":
-            save_workflow_config(cfg, {"web_repo": None})
-        elif val:
-            save_workflow_config(cfg, {"web_repo": val})
-    elif action == "workers":
-        from . import story_parallel as _parallel
-        if sources.get("workers") == "cli":
-            raise ValueError("Clear the CLI --workers override first.")
-        auto_n = _parallel.default_cpu_workers(0)
-        val = input(f"CPU workers [current {paths.workers}, 0=Auto ({auto_n}), 1..64, blank keeps] > ").strip()
-        if val:
-            save_workflow_config(cfg, {"workers": _parallel.validate_workers(int(val))})
-    elif action == "tokens":
-        updates = {}
-        agent_val = input(
-            f"HYBRID AGENT batch tokens (bXX) [{paths.hybrid_agent_tokens}] (25000..2000000, blank keeps) > "
-        ).strip()
-        if agent_val:
-            try:
-                if sources.get("hybrid_agent_tokens") == "cli":
-                    raise ValueError("Clear the CLI override for hybrid_agent_tokens first.")
-                updates["hybrid_agent_tokens"] = validate_agent_batch_tokens(int(agent_val))
-            except ValueError as exc:
-                print(f"Invalid HYBRID AGENT: {exc}")
-        for key in _TOKEN_BUDGET_KEYS:
-            label = key.split("_")[0].upper()
-            value = input(f"{label} segment tokens [{getattr(paths, key)}] (4000..500000, blank keeps current) > ").strip()
-            if value:
-                try:
-                    if sources[key] == "cli":
-                        raise ValueError(f"Clear the CLI override for {key} first.")
-                    updates[key] = validate_batch_tokens(int(value), field=key)
-                except ValueError as exc:
-                    print(f"Invalid {label}: {exc}")
-        if updates:
-            save_workflow_config(cfg, updates)
-    elif action == "wrap":
-        if sources.get("word_wrap") == "cli":
-            print("CLI --word-wrap overrides saved settings for this session; "
-                  "restart without --word-wrap to use the saved value.")
-            return
-        save_workflow_config(cfg, {"word_wrap": not wrap})
-    elif action == "auto_insert_box":
-        if sources.get("auto_insert_box") == "cli":
-            print("CLI --auto-insert-box / --no-auto-insert-box overrides saved settings for this session; "
-                  "restart without that flag to use the saved value.")
-            return
-        save_workflow_config(cfg, {"auto_insert_box": not auto_box})
-    elif action:
-        _configure(cfg, action, family, sources)
+def _settings(cfg, paths, sources, family, wrap, *, args=None, overrides=None):
+    """Loop cleanly inside Settings until 0 Back (UX-18), verifying web_repo connectivity on save."""
+    changed = False
+    while True:
+        if args is not None:
+            paths, sources, wrap, _no_db = _resolve(args, cfg, overrides or {}, family)
+        auto_box = bool(getattr(paths, "auto_insert_box", False))
+        print("\nCurrent Settings")
+        print(_RULE)
+        for key, source in sources.items():
+            if key == "word_wrap":
+                value = "ON" if wrap else "OFF"
+            elif key == "auto_insert_box":
+                value = "ON" if auto_box else "OFF"
+            else:
+                value = getattr(paths, key)
+            if key == "web_repo_dir" and not value:
+                continue
+            print(f"  {key:<22} [{source:<7}]  {value if value not in (None, '') else '-'}")
+        print(f"  ADV Auto Word Wrap: {'ON' if wrap else 'OFF'}  |  "
+              f"ADV Auto Insert Box (PA-04): {'ON' if auto_box else 'OFF'}")
+        choose_fn = _workflow_module().choose
+        action = choose_fn("Settings / Paths", {
+            ("CDN", "Local source folder for all three story types."): "cdn_root",
+            ("Translation project", "Locate installed files and docs/glossary."): "translation_root",
+            ("Master DB", "Optional derived database for additional story context."): "master_db",
+            ("Disable DB", "Prepare jobs without database context."): "off",
+            ("Auto-detect DB", "Clear saved override and search for a DB automatically."): "auto",
+            ("Work folder", "Where to store jobs, caches and receipts."): "work_dir",
+            ("GitHub board repo (owner/repo)", "Primary setting: auto Git push & collect (zero manual clone needed)."): "web_repo",
+            ("Local Web checkout (optional / advanced)", "Only if you prefer a manual local Git clone instead of auto cache."): "web_repo_dir",
+            ("Toggle ADV Auto Word Wrap (" + ("ON -> OFF" if wrap else "OFF -> ON") + ")",
+             "Automatic 54d line wrapping when installing ADV translations."): "wrap",
+            ("Toggle ADV Auto Insert Box (PA-04) (" + ("ON -> OFF" if auto_box else "OFF -> ON") + ")",
+             "Auto-split >3-line ADV dialogue into safe PA-04 continuation boxes."): "auto_insert_box",
+            ("Kyouka folder", "Locate Kyouka Asset Explorer for CDN downloads."): "kyouka_root",
+            ("Token budgets (Agent & Web/ZIP)", "Set Hybrid Agent batch (bXX) & Web/ZIP segment (wXX) token caps."): "tokens",
+            ("Parallel CPU workers", "Set multi-CPU worker count (0 = Auto, 1..64)."): "workers",
+        })
+        if not action:
+            return changed
+        try:
+            if action in ("off", "auto"):
+                if sources["master_db"] in ("cli", "env"):
+                    raise ValueError("Clear the master_db override first.")
+                save_workflow_config(cfg, {"master_db": None, "no_db": action == "off"})
+                changed = True
+            elif action == "web_repo":
+                if sources.get("web_repo") in ("cli", "env"):
+                    raise ValueError(f"Clear the {sources['web_repo']} override for web_repo first.")
+                cur = paths.web_repo or ""
+                val = input(f"GitHub board repo owner/repo [{cur or 'none'}] ('-' clears, blank keeps) > ").strip()
+                if val == "-":
+                    save_workflow_config(cfg, {"web_repo": None})
+                    print("Cleared GitHub board repo.")
+                    changed = True
+                elif val:
+                    save_workflow_config(cfg, {"web_repo": val})
+                    changed = True
+                    work_remote = story_web.detect_git_remote_slug(paths.work_dir)
+                    if work_remote and work_remote.casefold() == val.casefold():
+                        print(f"  [!] Note: {val} is also the Git remote of your work_dir ({paths.work_dir}). "
+                              "A dedicated board repo (e.g. owner/Misora-Board) is recommended.")
+                    if story_web.has_git_cli():
+                        ok, detail = story_web.preflight_git_board(val)
+                        print(f"  {'✓' if ok else '[!]'} GitHub board check: {detail}")
+                    else:
+                        try:
+                            story_web.GitHubBoard(val).verify_access()
+                            print(f"  ✓ GitHub board API check: connected to {val}")
+                        except ValueError as exc:
+                            print(f"  [!] GitHub board API check: {exc}")
+            elif action == "workers":
+                from . import story_parallel as _parallel
+                if sources.get("workers") == "cli":
+                    raise ValueError("Clear the CLI --workers override first.")
+                auto_n = _parallel.default_cpu_workers(0)
+                val = input(f"CPU workers [current {paths.workers}, 0=Auto ({auto_n}), 1..64, blank keeps] > ").strip()
+                if val:
+                    save_workflow_config(cfg, {"workers": _parallel.validate_workers(int(val))})
+                    changed = True
+            elif action == "tokens":
+                updates = {}
+                agent_val = input(
+                    f"HYBRID AGENT batch tokens (bXX) [{paths.hybrid_agent_tokens}] (25000..2000000, blank keeps) > "
+                ).strip()
+                if agent_val:
+                    try:
+                        if sources.get("hybrid_agent_tokens") == "cli":
+                            raise ValueError("Clear the CLI override for hybrid_agent_tokens first.")
+                        updates["hybrid_agent_tokens"] = validate_agent_batch_tokens(int(agent_val))
+                    except ValueError as exc:
+                        print(f"Invalid HYBRID AGENT: {exc}")
+                for key in _TOKEN_BUDGET_KEYS:
+                    label = key.split("_")[0].upper()
+                    value = input(f"{label} segment tokens [{getattr(paths, key)}] (4000..500000, blank keeps current) > ").strip()
+                    if value:
+                        try:
+                            if sources[key] == "cli":
+                                raise ValueError(f"Clear the CLI override for {key} first.")
+                            updates[key] = validate_batch_tokens(int(value), field=key)
+                        except ValueError as exc:
+                            print(f"Invalid {label}: {exc}")
+                if updates:
+                    save_workflow_config(cfg, updates)
+                    changed = True
+            elif action == "wrap":
+                if sources.get("word_wrap") == "cli":
+                    print("CLI --word-wrap overrides saved settings for this session; "
+                          "restart without --word-wrap to use the saved value.")
+                else:
+                    save_workflow_config(cfg, {"word_wrap": not wrap})
+                    wrap = not wrap
+                    changed = True
+            elif action == "auto_insert_box":
+                if sources.get("auto_insert_box") == "cli":
+                    print("CLI --auto-insert-box / --no-auto-insert-box overrides saved settings for this session; "
+                          "restart without that flag to use the saved value.")
+                else:
+                    save_workflow_config(cfg, {"auto_insert_box": not auto_box})
+                    changed = True
+            elif action:
+                if _configure(cfg, action, family, sources):
+                    changed = True
+        except _ERRORS as exc:
+            print("Settings:", exc)
+        if args is None:
+            return changed
 
 
 def _collect_now(lib, run):
@@ -231,37 +271,35 @@ def _collect_now(lib, run):
     return code
 
 
-def _choose_dispatch(lib):
-    choose = _workflow_module().choose
-    via = choose("Dispatch Mode", {
-        ("Agent", "Give a local agent one queue per type, with no batch limit.\nNo ZIP files or Web publishing."): "agent",
-        ("Hybrid", "Mimi-style Nested 2-Tier Hybrid: large Agent batches (b01..bM)\nsubdivided into small Web AI / ZIP / GitHub MCP segments (w01..wN)."): "hybrid",
-        ("ZIP", "Export batches as archives to share manually. Collect returned\nZIP files later. No Web checkout needed."): "zip",
-        ("Web", "Publish via GitHub MCP (direct API or Git checkout) and collect\nresults from main/worker branches without ZIP files."): "web",
+def _choose_dispatch(lib, *, ask_github: bool = False):
+    choose_fn = _workflow_module().choose
+    via = choose_fn("Dispatch Mode", {
+        ("Agent", "One local queue per type for local coding agent. No ZIP or GitHub push."): "agent",
+        ("Hybrid", "Nested 2-Tier Hybrid: Agent batches (b01..bM) + whole-episode Web/ZIP segments (w01..wN)."): "hybrid",
+        ("ZIP", "Export whole-episode ZIP archives to share manually."): "zip",
+        ("Web", "Publish whole-episode segments to GitHub (auto Git push) without ZIP files."): "web",
     })
     if not via:
         return None
+    if via == "web" and not (lib.paths.web_repo or lib.paths.web_repo_dir):
+        raise ValueError("Configure GitHub board repo (owner/repo) in 5. Settings first.")
     options = {"via": via}
-    if via != "agent":
-        default = getattr(lib.paths, f"{via}_batch_tokens")
-        prompt_label = "Web/ZIP segment token budget" if via == "hybrid" else "Token budget"
-        value = input(f"{prompt_label} [default {default}] or #N episodes > ").strip()
-        try:
-            if value.startswith("#"):
-                options["batch_size"] = int(value[1:])
-                _check_batch_size(options["batch_size"])
-            elif value:
-                options["batch_tokens"] = validate_batch_tokens(int(value))
-        except ValueError as exc:
-            raise ValueError("Enter a token budget (4000..500000) or #N episodes (1..500)") from exc
+    # UX-15: Obsolete interactive token-budget / #N episode split prompt removed completely;
+    # uses configured token budgets from 5. Settings / Desktop Options automatically.
     if via == "hybrid" and (lib.paths.web_repo or lib.paths.web_repo_dir):
-        answer = input("Also publish nested segments to GitHub MCP board? [Y/n] ").strip().lower()
-        if answer not in ("", "y", "yes", "n", "no"):
-            raise ValueError("Choose Y or N")
-        options["no_web_publish"] = answer in ("n", "no")
+        if ask_github:
+            target = lib.paths.web_repo or str(lib.paths.web_repo_dir)
+            transport = "local Git" if lib.paths.web_repo_dir else ("Git push" if story_web.has_git_cli() else "GitHub API")
+            answer = input(f"Publish nested segments to GitHub board '{target}' ({transport})? [Y/n] ").strip().lower()
+            if answer not in ("", "y", "yes", "n", "no"):
+                raise ValueError("Choose Y or N")
+            options["no_web_publish"] = answer in ("n", "no")
+        else:
+            # Default ON when web_repo is configured; toggleable via [G] on the Pre-Flight Card.
+            options["no_web_publish"] = False
     elif via == "hybrid":
-        print("Note: web_repo is not configured — Hybrid runs will stay local (Agent batches + ZIP segments). "
-              "Set GitHub MCP board repo (owner/repo) in 5. Settings to enable direct API Web publishing.")
+        print("Note: GitHub board repo not configured — Hybrid stays local (Agent + ZIP). "
+              "Set GitHub board repo (owner/repo) in 5. Settings to enable GitHub push.")
     return options
 
 
@@ -361,6 +399,17 @@ def _probe_workspace(paths, no_db: bool, cfg: Path) -> dict[str, _resilience.Pat
         sp.tick("Glossary v4")
         health["glossary"] = _inspect_glossary_health(
             paths.translation_root if health["translation_root"].ok else None
+        )
+        ok_web, web_detail = story_web.probe_github_auth(paths.web_repo)
+        health["web_repo"] = _resilience.PathHealth(
+            "OK" if ok_web else ("UNSET" if not paths.web_repo else "ERROR"),
+            detail="" if ok_web else web_detail,
+            extra={"badge_detail": web_detail} if ok_web else {},
+        )
+        work_remote = story_web.detect_git_remote_slug(paths.work_dir)
+        health["work_dir_remote"] = _resilience.PathHealth(
+            "OK" if work_remote else "UNSET",
+            extra={"slug": work_remote} if work_remote else {},
         )
     return health
 
@@ -495,23 +544,95 @@ def _select_runs(libraries, groups, choice, no_db):
     return [(lib, lib.eligible(ids))]
 
 
-def _confirm_adv_formatting(plans, *, cfg=None, sources=None):
-    """Show quick ADV Auto Word Wrap & PA-04 Auto Insert Box toggle before dispatching ADV runs."""
+def _preflight_github_if_needed(lib, options) -> None:
+    """Run 1-second GitHub connectivity/auth preflight BEFORE extracting episodes (BUG-04)."""
+    via = options.get("via", "agent")
+    wants_web = via == "web" or (
+        via == "hybrid"
+        and bool(lib.paths.web_repo or lib.paths.web_repo_dir)
+        and not options.get("no_web_publish")
+    )
+    if not wants_web:
+        return
+    if lib.paths.web_repo_dir:
+        lib.web(write=False)
+        return
+    slug = lib.paths.web_repo
+    if not slug:
+        raise ValueError("Configure GitHub board repo (owner/repo) in 5. Settings first.")
+    with _progress.Spinner(f"Preflight checking GitHub board {slug}", auto_tick=True, cancel_hint=True):
+        if story_web.has_git_cli():
+            ok, detail = story_web.preflight_git_board(slug)
+            if not ok:
+                raise ValueError(detail)
+        else:
+            story_web.GitHubBoard(slug).verify_access()
+
+
+def _confirm_preflight(lib, plans, options, *, cfg=None, sources=None):
+    """Unified Pre-Flight Summary Card (UX-16): 1 confirmation screen with live W/B/G toggles."""
     adv_libs = [item for item, ids in plans if ids and item.family is ADV]
-    if not adv_libs:
-        return True
-    adv_lib = adv_libs[0]
+    adv_lib = adv_libs[0] if adv_libs else None
     src_map = sources or {}
+    via = options["via"]
+    has_web = bool(lib.paths.web_repo or lib.paths.web_repo_dir)
+    can_toggle_gh = via == "hybrid" and has_web
+    work_remote = story_web.detect_git_remote_slug(lib.paths.work_dir) if has_web else None
+    total = sum(len(ids) for _, ids in plans)
+    type_count = sum(1 for _, ids in plans if ids)
+    transport_label = (
+        "local Git" if lib.paths.web_repo_dir else ("Git push" if story_web.has_git_cli() else "GitHub API")
+    )
     while True:
-        w_state = "ON" if adv_lib.wrap else "OFF"
-        b_state = "ON" if getattr(adv_lib, "auto_insert_box", False) else "OFF"
-        print(f"  ADV Auto Word Wrap: {w_state}  |  ADV Auto Insert Box (PA-04): {b_state}")
-        ans = input("  Formatting [Enter=continue, W=toggle Wrap, B=toggle Auto Insert Box, 0=cancel] > ").strip().lower()
-        if ans == "":
+        print("\n" + _RULE)
+        print(f"  Ready to Dispatch ({type_count} type{'s' if type_count != 1 else ''} · {_episodes(total)})")
+        for item, ids in plans:
+            if not ids:
+                continue
+            detail = ", ".join(ids[:3]) + (f" ... +{len(ids) - 3:,}" if len(ids) > 3 else "")
+            extra = ""
+            if item.family is ADV:
+                w_st = "ON" if item.wrap else "OFF"
+                b_st = "ON" if getattr(item, "auto_insert_box", False) else "OFF"
+                extra = f"  |  Wrap: {w_st}  |  PA-04 Box: {b_st}"
+            print(f"  {_TYPES[item.family.name]:<8} {len(ids):>6,} ep  ({detail}){extra}")
+        if via == "hybrid":
+            a_k = lib.paths.hybrid_agent_tokens // 1000
+            s_k = lib.paths.hybrid_batch_tokens // 1000
+            print(f"  Mode     Hybrid  (Agent {a_k}k tok · Web/ZIP {s_k}k tok · whole episodes)")
+        elif via in ("zip", "web"):
+            b_k = getattr(lib.paths, f"{via}_batch_tokens") // 1000
+            print(f"  Mode     {via.upper()}  ({b_k}k tok/batch · whole episodes)")
+        else:
+            print("  Mode     Agent  (1 local queue per type)")
+        if via in ("hybrid", "web"):
+            target = lib.paths.web_repo or str(lib.paths.web_repo_dir or "-")
+            if via == "web":
+                print(f"  GitHub   {target}  [ON · via {transport_label}]")
+            elif has_web:
+                gh_on = not options.get("no_web_publish", False)
+                st = f"ON · via {transport_label}" if gh_on else "OFF · local Agent + ZIP only"
+                print(f"  GitHub   {target}  [{st}]")
+            else:
+                print("  GitHub   - (not configured · local Agent + ZIP only)")
+            if (work_remote and lib.paths.web_repo
+                    and work_remote.casefold() == lib.paths.web_repo.casefold()
+                    and not options.get("no_web_publish", False)):
+                print(f"  [!] Note: web_repo '{lib.paths.web_repo}' matches work_dir's Git remote "
+                      "(dedicated board repo recommended).")
+        print(_RULE)
+        keys = ["[Enter] Start"]
+        if adv_lib is not None:
+            keys.extend(["W=Wrap", "B=Auto Box"])
+        if can_toggle_gh:
+            keys.append("G=GitHub ON/OFF")
+        keys.append("0=Cancel")
+        ans = input("  " + "  |  ".join(keys) + " > ").strip().lower()
+        if ans in ("", "y", "yes"):
             return True
-        if ans == "0":
+        if ans in ("0", "n", "no"):
             return False
-        if ans == "w":
+        if ans == "w" and adv_lib is not None:
             if src_map.get("word_wrap") == "cli":
                 print("  Locked by CLI --word-wrap override for this session.")
                 continue
@@ -520,7 +641,7 @@ def _confirm_adv_formatting(plans, *, cfg=None, sources=None):
                 item.wrap = new_val
             if cfg is not None:
                 save_workflow_config(cfg, {"word_wrap": new_val})
-        elif ans == "b":
+        elif ans == "b" and adv_lib is not None:
             if src_map.get("auto_insert_box") == "cli":
                 print("  Locked by CLI --auto-insert-box override for this session.")
                 continue
@@ -529,15 +650,18 @@ def _confirm_adv_formatting(plans, *, cfg=None, sources=None):
                 item.auto_insert_box = new_val
             if cfg is not None:
                 save_workflow_config(cfg, {"auto_insert_box": new_val})
+        elif ans == "g" and can_toggle_gh:
+            options["no_web_publish"] = not options.get("no_web_publish", False)
         else:
-            print("  Enter blank, W, B, or 0.")
+            print("  Enter blank to start, W/B/G to toggle, or 0 to cancel.")
 
 
 def _start(lib, no_db, run=None, *, libraries=None, server_url=None, cfg=None, sources=None):
     if run:
         _check_db(lib, no_db, run)
-        options = _choose_dispatch(lib)
+        options = _choose_dispatch(lib, ask_github=True)
         if options:
+            _preflight_github_if_needed(lib, options)
             orig_url = getattr(lib, "_dashboard_server_url", None)
             lib._dashboard_server_url = server_url
             try:
@@ -560,18 +684,13 @@ def _start(lib, no_db, run=None, *, libraries=None, server_url=None, cfg=None, s
         print("No eligible episodes.")
         return
     _check_db(lib, no_db)
-    for item, ids in plans:
-        detail = ", ".join(ids[:3]) + (f" ... +{len(ids)-3:,}" if len(ids) > 3 else "")
-        print(f"  {_TYPES[item.family.name]}  {_episodes(len(ids))}  {detail or 'Skipped'}")
-    if total > 12 and input(f"Queue all {_episodes(total)}? [y/N] ").strip().lower() not in ("y", "yes"):
-        return
-    if not _confirm_adv_formatting(plans, cfg=cfg, sources=sources):
-        return
-    options = _choose_dispatch(lib)
+    options = _choose_dispatch(lib, ask_github=False)
     if not options:
         return
+    if not _confirm_preflight(lib, plans, options, cfg=cfg, sources=sources):
+        return
+    _preflight_github_if_needed(lib, options)
     results = []
-    dispatched_views = []
     multi_plan = sum(1 for _, ids in plans if ids) > 1
     for item, ids in plans:
         if not ids:
@@ -587,7 +706,6 @@ def _start(lib, no_db, run=None, *, libraries=None, server_url=None, cfg=None, s
                 results.append(f"{name}  No eligible episodes")
                 continue
             if multi_plan:
-                # Suppress duplicate browser popups, noisy per-run Dashboard lines, and clipboard overwrites.
                 item.launch = False
                 item._suppress_handoff_present = True
             else:
@@ -598,24 +716,26 @@ def _start(lib, no_db, run=None, *, libraries=None, server_url=None, cfg=None, s
             saved_slots = sum(int((b or {}).get("saved_slots", 0)) for b in record.get("bindings", {}).values())
             total_slots = sum(int((b or {}).get("lines", 0)) for b in record.get("bindings", {}).values())
             slot_note = f" ({total_slots:,} slots, {saved_slots:,} auto-saved)" if saved_slots else f" ({total_slots:,} slots)"
+            gh_state = record.get("web_publish_state")
+            gh_note = f" · GitHub {gh_state}" if gh_state else ""
             label = "Needs review" if code else "Completed" if state == "completed" else "Dispatched"
-            results.append(f"{name}  {run_id}  {label}{slot_note}")
-            if multi_plan:
-                dispatched_views.append(_build_dashboard_view(item, run_id))
+            results.append(f"{name}  {run_id}  {label}{slot_note}{gh_note}")
         except _ERRORS as exc:
             results.append(f"{name}  {run_id or 'Creation'} failed: {exc}")
         finally:
             item.launch = orig_launch
             item._suppress_handoff_present = orig_suppress
             item._dashboard_server_url = orig_url
-    if multi_plan and dispatched_views:
-        unified_path = checked(lib.root / "dashboards" / "latest_dashboard.html")
-        write_bytes_atomic(unified_path, dashboard.render_unified(dispatched_views).encode())
-        dashboard.open_dashboard(unified_path, enabled=lib.launch, url=server_url)
-        print("\nDashboard:", server_url or unified_path)
+    if multi_plan:
+        all_views = _collect_active_views(libraries)
+        if all_views:
+            unified_path = checked(lib.root / "dashboards" / "latest_dashboard.html")
+            write_bytes_atomic(unified_path, dashboard.render_unified(all_views).encode())
+            dashboard.open_dashboard(unified_path, enabled=lib.launch, url=server_url)
+            print("\nDashboard:", server_url or unified_path)
     print("\nRun summary", *results, sep="\n  ")
     if len(results) > 1:
-        print("Use Option 2 (Collect ALL / Watch), D (Open Dashboard), or Option 9 to manage runs.")
+        print("Use Option 2 (Collect / Watch), D (Dashboard), W (Watch), or Option 9 to manage runs.")
 
 
 def _check_db(lib, no_db, run=None):
@@ -711,38 +831,18 @@ def _run_choices(libraries):
 
 
 _MAIN = {
-    "1": ("Start / Resume Translation",
-          "Queue new or all untranslated episodes, filter a target or resume a run.\n"
-          "New queues automatically skip Installed/Global files."),
-    "2": ("Collect & Apply (or Collect ALL / Watch Live)",
-          "Check returned work across one or all active runs and install verified\n"
-          "results, or launch live Watch mode. Unfinished work stays open."),
-    "3": ("Undo Last Apply",
-          "Review the most recent installation across all types. Confirm to undo\n"
-          "that run using its saved receipts."),
-    "4": ("Browse Episodes",
-          "View IDs, status and installed paths by type. No jobs are created."),
-    "5": ("Settings / Paths",
-          "Set folders, database, word wrap and batch budgets for future work."),
-    "6": ("Retry Isolated",
-          "Retry open translation failures across all types. Skip busy, stale\n"
-          "and installed episodes. Web retries start from scratch."),
-    "7": ("Check Installed Integrity",
-          "Check bundle names, structure and alignment against CDN originals.\n"
-          "Review repairs without checking for untranslated lines."),
-    "8": ("Inspect Installed Translations",
-          "Find Japanese text and missing lines in installed scripts.\n"
-          "Review findings before making any repairs."),
-    "9": ("Resume Active Run",
-          "Open a job from any type to view instructions, collect, resend or cancel.\n"
-          "No new queue is created."),
-    "10": ("Sync CDN via Kyouka (S)",
-           "Download story sources for all types or one selected type.\n"
-           "This does not install translations."),
-    "11": ("Delete / Reset (Queue, Jobs, Installed, Reset All)",
-           "Review active runs, local work or installed translations before\n"
-           "deleting them. CDN sources and Global translations stay safe."),
-    "0": ("Exit", "Close the wizard. Saved runs remain available next time."),
+    "1": ("Start / Resume Translation", "Queue new, all untranslated, or specific target."),
+    "2": ("Collect & Apply / Watch Live", "Validate (Check 1+2), install verified work, or Watch Live."),
+    "3": ("Undo Last Apply", "Undo the most recent installation using saved receipts."),
+    "4": ("Browse Episodes", "Inspect episode IDs, status, and installed paths."),
+    "5": ("Settings / Paths", "Configure folders, GitHub board, wrap/PA-04, budgets & CPUs."),
+    "6": ("Retry Isolated", "Retry quarantined/rejected translations across all types."),
+    "7": ("Check Installed Integrity", "Verify installed bundle structure vs CDN originals."),
+    "8": ("Inspect Installed Translations", "Find leftover JP or blank slots in installed scripts."),
+    "9": ("Manage Active Run", "Inspect, verify (Check 1+2), publish GitHub, resend or cancel."),
+    "10": ("Sync CDN via Kyouka (S)", "Download missing/updated CDN story bundles."),
+    "11": ("Delete / Reset", "Delete active runs, local work, or Misora-installed bundles."),
+    "0": ("Exit", "Close the wizard (saved runs persist)."),
 }
 
 
@@ -893,6 +993,16 @@ def _active_run_summary_line(lib, record) -> str:
     counts = Counter(r["status"] for r in rows)
     total = len(rows)
     via = record.get("via", "queued")
+    gh_state = record.get("web_publish_state")
+    if via == "hybrid":
+        if gh_state == "published":
+            mode_tag = "hybrid · GitHub live"
+        elif gh_state == "partial":
+            mode_tag = "hybrid · GitHub partial"
+        else:
+            mode_tag = "hybrid · local only"
+    else:
+        mode_tag = via
     parts = [f"{counts['Installed']}/{total} installed"]
     if counts["Ready"]:
         parts.append(f"{counts['Ready']} READY")
@@ -906,7 +1016,7 @@ def _active_run_summary_line(lib, record) -> str:
         parts.append(f"{counts['Isolated']} iso")
     if counts["Held"]:
         parts.append(f"{counts['Held']} held")
-    return f"  • {_TYPES[lib.family.name]:<7} {run} [{via}]  " + " · ".join(parts)
+    return f"  • {_TYPES[lib.family.name]:<7} {run} [{mode_tag}]  " + " · ".join(parts)
 
 
 def _inbox_zip_count(work_dir: Path | None) -> int:
@@ -951,12 +1061,24 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
         g_badge = g_health.badge() if g_health is not None else ""
         print(f"    Glossary   [auto]    {gloss_dir}  {g_badge}".rstrip())
     _path_row("Work dir", "work_dir", base_paths.work_dir)
+    # UX-13: Honest Master DB status — never falsely say "--no-db" when user never passed it.
+    db_src = src_map.get("master_db", "")
     if no_db:
-        print(f"  {'Master DB':<12} {'[off]':<9} - (disabled via --no-db)")
+        if db_src == "cli":
+            print(f"  {'Master DB':<12} {'[cli]':<9} - (disabled via --no-db)")
+        elif src_map.get("no_db") == "saved":
+            print(f"  {'Master DB':<12} {'[saved]':<9} - (disabled in Settings)")
+        elif not base_paths.master_db:
+            print(f"  {'Master DB':<12} {'[auto]':<9} - (not found · optional)")
+        else:
+            print(f"  {'Master DB':<12} {'[off]':<9} - (disabled)")
     else:
         _path_row("Master DB", "master_db", base_paths.master_db)
     _path_row("Kyouka", "kyouka_root", base_paths.kyouka_root)
-    _path_row("Web repo", "web_repo_dir", base_paths.web_repo_dir)
+    # BUG-05: Display primary GitHub board repo (`web_repo`) honestly instead of `web_repo_dir [unset]`.
+    _path_row("Web board", "web_repo", base_paths.web_repo)
+    if base_paths.web_repo_dir:
+        _path_row("Web git", "web_repo_dir", base_paths.web_repo_dir)
     if config_path is not None:
         print(f"  {'Config':<12} {'[active]':<9} {config_path}")
 
@@ -975,8 +1097,12 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
         inst = len(lib.installed)
         ready = sum(1 for s in lib.busy.values() if s == "received")
         active_q = sum(1 for s in lib.busy.values() if s == "queued")
-        held_iso = (sum(1 for s in lib.busy.values() if s in ("held", "Isolated", "invalid result") or s in _RECEIPT_ALERTS)
-                    + len(lib.isolations))
+        # BUG-12: Deduplicate Hld/I via SID set union (avoid double-counting isolated SIDs).
+        held_iso_sids = {
+            sid for sid, st in lib.busy.items()
+            if st in ("held", "Isolated", "invalid result") or st in _RECEIPT_ALERTS
+        } | set(lib.isolations.keys())
+        held_iso = len(held_iso_sids)
         no_cdn = sum(1 for sid in lib.manifest if lib.status(sid) == "downloading")
         row = {
             "listed": listed, "local": local, "no_cdn": no_cdn, "inst": inst,
@@ -1022,6 +1148,13 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
             print(f"  ... and {len(active_records) - 8} more active runs")
 
     all_warnings: list[str] = [w.message if hasattr(w, "message") else str(w) for w in warnings]
+    work_rem_h = health_map.get("work_dir_remote")
+    work_remote_slug = work_rem_h.extra.get("slug") if work_rem_h and work_rem_h.ok else None
+    if work_remote_slug and base_paths.web_repo and work_remote_slug.casefold() == base_paths.web_repo.casefold():
+        all_warnings.append(
+            f"web_repo ({base_paths.web_repo}) matches work_dir's Git remote — "
+            "a dedicated board repo (e.g. owner/Misora-Board) is recommended to keep reports separate."
+        )
     live_gloss_digest = (health_map.get("glossary").extra.get("digest")
                          if health_map.get("glossary") and health_map["glossary"].ok else None)
     if live_gloss_digest:
@@ -1039,6 +1172,8 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
                 seen_warn.add(msg)
                 all_warnings.append(msg)
     for key, h in health_map.items():
+        if key == "work_dir_remote":
+            continue
         if h.status in ("DRIVE_OFFLINE", "IO_TIMEOUT", "CORRUPT", "ERROR"):
             msg = f"{key}: {h.status} ({h.detail})" if h.detail else f"{key}: {h.status}"
             if msg not in seen_warn:
@@ -1054,10 +1189,11 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
 
     print(_RULE)
     if active_records:
-        _option("D", "Open Dashboard (HTML)",
-                "Open the single unified HTML dashboard for all active runs in your browser.")
-    for key, entry in _MAIN.items():
-        _option(key, *entry)
+        print(f"  {'D':>2}  Open Dashboard (HTML)       · Unified live dashboard for all active runs")
+        print(f"  {'W':>2}  Watch Live (terminal)       · Monitor active runs in real time (Ctrl+C stops)")
+    for key, (title, desc) in _MAIN.items():
+        first_line = desc.splitlines()[0]
+        print(f"  {key:>2}  {title:<28}· {first_line}")
     print(_RULE)
 
 
@@ -1132,20 +1268,25 @@ def watch_active_runs(paths, wrap, no_db, *, auto_apply: bool = False, interval:
         return 0
 
 
-def _resume(no_db, active, *, collect=False, libraries=None):
+def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
     if not active:
         print("No active runs.")
         return
-    if collect and len(active) > 1:
-        choices = {
-            (f"Collect & Apply ALL active runs ({len(active)})",
-             "Check and apply verified work across all active runs in one pass."): "all",
-            ("Watch Live (monitor progress)",
-             "Poll active runs in-place without opening extra browser tabs. Ctrl+C stops."): "watch",
-            ("Watch Live + Auto-Apply",
-             "Monitor active runs and automatically install episodes as soon as they finish."): "watch_auto",
-        }
-        choices.update(active)
+    if collect:
+        choices = {}
+        if len(active) > 1:
+            choices[(f"Collect & Apply ALL active runs ({len(active)})",
+                     "Validate (Check 1+2) and install verified work across all active runs.")] = "all"
+        else:
+            only_lib, only_run = next(iter(active.values()))
+            choices[(f"Collect & Apply {_TYPES[only_lib.family.name]} · {only_run}",
+                     "Validate (Check 1+2) and install verified work for this run.")] = (only_lib, only_run)
+        choices[("Watch Live (monitor progress)",
+                 "Poll active runs in-place without opening extra browser tabs. Ctrl+C stops.")] = "watch"
+        choices[("Watch Live + Auto-Apply",
+                 "Monitor active runs and automatically install verified episodes as they finish.")] = "watch_auto"
+        if len(active) > 1:
+            choices.update(active)
         selected = _workflow_module().choose("Collect & Apply", choices)
         if not selected:
             return
@@ -1167,24 +1308,35 @@ def _resume(no_db, active, *, collect=False, libraries=None):
     if collect:
         _collect_now(lib, run)
         return
-    try:
-        lib.handoff(run)
-    except (OSError, ValueError, StoryError) as exc:
-        print("Cannot present this job:", exc)
+    # UX-17: Do NOT spam a new browser tab just for entering Option 9; print concise status summary.
+    print("\n" + _active_run_summary_line(lib, record))
     actions = {
-        ("Collect & Apply", "Validate returned work and install verified results."): "collect",
+        ("Open Dashboard (HTML)", "Open the unified HTML dashboard for active runs in your browser."): "dashboard",
+        ("Collect & Apply", "Validate (Check 1+2) returned work and install verified results."): "collect",
+        ("Verify Returned Work (Check 1 Health + Check 2 QC)",
+         "Dry-run compile & QC check on returned episodes without installing."): "verify_run",
         ("Watch Live (monitor progress)", "Show live line-by-line progress from worker checkpoints."): "watch",
-        ("Watch Live + Auto-Apply", "Monitor and automatically install completed episodes."): "watch_auto",
+        ("Watch Live + Auto-Apply", "Monitor and automatically install verified episodes."): "watch_auto",
         ("Resend unfinished from scratch", "Choose a dispatch mode for unfinished episodes only."): "resend",
         ("Cancel run", "Close this run after confirmation. Leave installed files in place."): "cancel",
     }
     if any(b and "hold" in b for b in record["bindings"].values()):
         actions[("Verify extraction holds", "Check local files or re-download suspect CDN copies.")] = "verify"
-    if record.get("via") == "hybrid" and record.get("batches") and not record.get("exchange"):
-        actions[("Publish batches to Web", "Share the existing Hybrid batches through Git.")] = "publish"
+    if (record.get("via") == "hybrid" and (record.get("segments") or record.get("batches"))
+            and record.get("web_publish_state") != "published"):
+        transport = "local Git" if lib.paths.web_repo_dir else ("Git push" if story_web.has_git_cli() else "GitHub API")
+        actions[("Publish / Retry GitHub Push",
+                 f"Push unpublished Hybrid segments to GitHub via {transport}.")] = "publish"
     action = _workflow_module().choose(f"Run {run}", actions)
-    if action == "verify":
+    if action == "dashboard":
+        if libraries:
+            _open_unified_dashboard(libraries, enabled=lib.launch, server_url=server_url)
+        else:
+            lib.handoff(run)
+    elif action == "verify":
         lib.verify_holds(run=run, prompt=True)
+    elif action == "verify_run":
+        lib.verify_run(run, as_json=False)
     elif action == "publish":
         lib.publish_web(run)
     elif action == "collect":
@@ -1202,7 +1354,7 @@ def _menu(lib, no_db, active, command, *, libraries=None, server_url=None, cfg=N
     if command == "1":
         _start(lib, no_db, libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
     elif command in ("2", "9"):
-        _resume(no_db, active, collect=command == "2", libraries=libraries)
+        _resume(no_db, active, collect=command == "2", libraries=libraries, server_url=server_url)
     elif command == "3":
         _undo_latest(libraries)
     elif command == "4":
@@ -1216,8 +1368,9 @@ def _menu(lib, no_db, active, command, *, libraries=None, server_url=None, cfg=N
         if not pending:
             print("No open isolations.")
             return
-        options = _choose_dispatch(lib)
+        options = _choose_dispatch(lib, ask_github=True)
         if options:
+            _preflight_github_if_needed(lib, options)
             for item in pending:
                 try:
                     item.retry_isolated(no_db=no_db, **options)
@@ -1245,6 +1398,11 @@ def _resolve(args, cfg, overrides, family):
         sources["word_wrap"] = "cli"
     else:
         sources["word_wrap"] = "saved" if "word_wrap" in (raw.get("story_workflow") or {}) else "default"
+    if args.no_db:
+        sources["master_db"] = "cli"
+        sources["no_db"] = "cli"
+    elif saved.get("no_db") is True:
+        sources["no_db"] = "saved"
     no_db = args.no_db or (not paths.master_db and saved.get("no_db") is True)
     return paths, sources, wrap, no_db
 
@@ -1286,25 +1444,38 @@ def _open_unified_dashboard(libraries, *, enabled=True, server_url=None):
     return unified_path
 
 
+def _pause_after_action() -> None:
+    """Pause briefly in interactive TTY so summaries & errors aren't immediately scrolled away (UX-20)."""
+    try:
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            input("\nPress Enter to return to Main Menu... ")
+    except (EOFError, KeyboardInterrupt, OSError):
+        pass
+
+
 def _launcher(args, cfg, overrides, family):
     guided = True
     snapshot = True
     sha_cache = {}
+    live_sha_cache = {}
+    live_lock = threading.Lock()
     live_ctx: dict[str, object] = {"paths": None, "wrap": False, "views": []}
 
     def _live_views():
         p = live_ctx.get("paths")
         if p is None or not getattr(p, "work_dir", None):
             return list(live_ctx.get("views") or ())
-        try:
-            wf = _workflow_module()
-            base = wf.Library(p, bool(live_ctx.get("wrap", False)), family, launch=False, interactive=True)
-            libs = _scan_libraries(base, snapshot=False, inspect=False, sha_cache=sha_cache, show_progress=False)
-            views = _collect_active_views(libs)
-            live_ctx["views"] = views
-            return views
-        except _ERRORS:
-            return list(live_ctx.get("views") or ())
+        with live_lock:
+            try:
+                wf = _workflow_module()
+                base = wf.Library(p, bool(live_ctx.get("wrap", False)), family, launch=False, interactive=True)
+                libs = _scan_libraries(base, snapshot=False, inspect=False,
+                                       sha_cache=live_sha_cache, show_progress=False)
+                views = _collect_active_views(libs)
+                live_ctx["views"] = views
+                return views
+            except _ERRORS:
+                return list(live_ctx.get("views") or ())
 
     server = None
     server_url = None
@@ -1316,75 +1487,88 @@ def _launcher(args, cfg, overrides, family):
             server = None
             server_url = None
 
+    need_rescan = True
+    paths = sources = wrap = no_db = None
+    health = {}
+    lib = None
+    libraries = []
     try:
         while True:
-            paths = sources = wrap = no_db = None
-            health = {}
-            lib = None
-            libraries = []
             config_corrupt = False
             try:
-                paths, sources, wrap, no_db = _resolve(args, cfg, overrides, family)
-                no_db = no_db or not paths.master_db
-                health = _probe_workspace(paths, no_db, cfg)
-                for key, valid in (("cdn_root", lambda p: not checked(p).exists() or p.is_dir()),
-                                   ("translation_root", _is_translation_root)):
-                    path = getattr(paths, key)
-                    h = health.get(key)
-                    if h and h.status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
-                        raise ValueError(f"{key} unavailable: {h.status} ({h.detail})")
-                    if not path or not valid(path):
-                        if guided and sources[key] not in ("cli", "env") and _configure(cfg, key, family, sources):
-                            break
-                        raise ValueError("Configure " + key + " in Settings.")
-                else:
-                    guided = False
-                    if health.get("work_dir") and health["work_dir"].status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
-                        raise ValueError(f"work_dir unavailable: {health['work_dir'].status} ({health['work_dir'].detail})")
-                    lib = _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
-                    ensure_safe_directory(lib.state)
-                    with lock(lib.state, action="scan"):
-                        libraries = _scan_libraries(lib, snapshot=snapshot, sha_cache=sha_cache)
-                        snapshot = True
-                        live_ctx["paths"] = paths
-                        live_ctx["wrap"] = wrap
-                        live_ctx["views"] = _collect_active_views(libraries)
-                        _show_runs(libraries, paths=paths, sources=sources, no_db=no_db,
-                                   config_path=cfg, health=health)
-                    # Waiting at the main prompt must not block a scripted apply.
+                if need_rescan or not libraries or lib is None:
+                    paths, sources, wrap, no_db = _resolve(args, cfg, overrides, family)
+                    no_db = no_db or not paths.master_db
+                    health = _probe_workspace(paths, no_db, cfg)
+                    for key, valid in (("cdn_root", lambda p: not checked(p).exists() or p.is_dir()),
+                                       ("translation_root", _is_translation_root)):
+                        path = getattr(paths, key)
+                        h = health.get(key)
+                        if h and h.status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
+                            raise ValueError(f"{key} unavailable: {h.status} ({h.detail})")
+                        if not path or not valid(path):
+                            if guided and sources[key] not in ("cli", "env") and _configure(cfg, key, family, sources):
+                                break
+                            raise ValueError("Configure " + key + " in Settings.")
+                    else:
+                        guided = False
+                        if health.get("work_dir") and health["work_dir"].status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
+                            raise ValueError(f"work_dir unavailable: {health['work_dir'].status} ({health['work_dir'].detail})")
+                        lib = _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
+                        ensure_safe_directory(lib.state)
+                        with lock(lib.state, action="scan"):
+                            libraries = _scan_libraries(lib, snapshot=snapshot, sha_cache=sha_cache)
+                            snapshot = True
+                            live_ctx["paths"] = paths
+                            live_ctx["wrap"] = wrap
+                            live_ctx["views"] = _collect_active_views(libraries)
+                        need_rescan = False
+                    if need_rescan:
+                        continue  # Reload configuration after each guided pick.
+
+                _show_runs(libraries, paths=paths, sources=sources, no_db=no_db,
+                           config_path=cfg, health=health)
+                # Waiting at the main prompt must not block a scripted apply.
+                try:
+                    command = input("Story > ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    return 0
+                if command.lower() == "d":
+                    _open_unified_dashboard(libraries, enabled=not args.no_open, server_url=server_url)
+                    continue
+                if command.lower() == "w":
+                    watch_active_runs(paths, wrap, no_db, auto_apply=False)
+                    need_rescan = True
+                    continue
+                if command in ("1", "2", "3", "4", "6", "9"):
                     try:
-                        command = input("Story > ").strip()
-                    except (EOFError, KeyboardInterrupt):
-                        return 0
-                    if command.lower() == "d":
-                        _open_unified_dashboard(libraries, enabled=not args.no_open, server_url=server_url)
-                        continue
-                    if command.lower() == "w":
-                        watch_active_runs(paths, wrap, no_db, auto_apply=False)
-                        continue
-                    if command in ("1", "2", "3", "4", "6", "9"):
-                        try:
-                            with lock(lib.state, action=f"menu:{command}"):
-                                libraries = _scan_libraries(lib, inspect=command == "1", sha_cache=sha_cache)
-                                _menu(libraries[0], no_db, _run_choices(libraries), command,
-                                      libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
-                        except KeyboardInterrupt:
-                            print("\nCancelled. Returning to Main Menu.")
-                        except _ERRORS as exc:
-                            print("Story:", exc)
-                        continue
-                if not lib:
-                    continue  # Reload configuration after each successful pick.
+                        with lock(lib.state, action=f"menu:{command}"):
+                            # UX-14/BUG-07: Avoid redundant double-scan on Option 4 (read-only) and
+                            # avoid redundant LipSync re-inspection on Option 1 when just scanned.
+                            if command in ("2", "3", "6", "9"):
+                                libraries = _scan_libraries(lib, inspect=False, sha_cache=sha_cache, show_progress=False)
+                            _menu(libraries[0], no_db, _run_choices(libraries), command,
+                                  libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
+                    except KeyboardInterrupt:
+                        print("\nCancelled. Returning to Main Menu.")
+                    except _ERRORS as exc:
+                        print("Story:", exc)
+                    if command != "4":
+                        need_rescan = True
+                        _pause_after_action()
+                    continue
             except KeyboardInterrupt:
                 print("\nScan cancelled. Returning to recovery prompt.")
                 command = ""
                 lib = None
+                need_rescan = True
             except _ERRORS as exc:
                 print("\nStory:", exc)
                 if paths is None:
                     config_corrupt = True
                     print(f"Config file: {cfg}")
                 guided = False
+                need_rescan = True
                 _option("Enter", "Retry", "Scan again after correcting paths or downloading sources.")
                 if config_corrupt:
                     _option("R", "Backup corrupt config & reset", "Move unreadable misora_config.json aside and start fresh.")
@@ -1404,15 +1588,20 @@ def _launcher(args, cfg, overrides, family):
                     backed = _backup_corrupt_config(cfg)
                     if backed:
                         print("Backed up corrupt config to:", backed)
+                    need_rescan = True
                     continue
                 if paths is None:
                     continue
                 if command == "11":
                     # Do not immediately recreate inventory caches after a work reset.
                     snapshot = _reset_menu(paths, cfg) not in ("work", "all")
+                    need_rescan = True
+                    _pause_after_action()
                 elif command in ("7", "8"):
                     action = "check-integrity" if command == "7" else "inspect-translations"
                     installed_tools(args, cfg, paths, wrap, no_db, action, launcher=True)
+                    need_rescan = True
+                    _pause_after_action()
                 elif command.lower() in ("s", "10"):
                     if not paths.cdn_root or not paths.translation_root or not _is_translation_root(paths.translation_root):
                         raise ValueError("Configure CDN and translation project in Settings first.")
@@ -1424,14 +1613,20 @@ def _launcher(args, cfg, overrides, family):
                     with lock(lib.state, action="sync"):
                         if lib.sync_cdn(families=scope):
                             print("Some Kyouka downloads failed.")
+                    need_rescan = True
+                    _pause_after_action()
                 elif command == "5":
-                    _settings(cfg, paths, sources, family, wrap)
+                    if _settings(cfg, paths, sources, family, wrap, args=args, overrides=overrides):
+                        need_rescan = True
                 elif command:
                     print("Invalid command. Enter 1-11, D, S, W, or 0.")
             except KeyboardInterrupt:
                 print("\nCancelled. Returning to Main Menu.")
+                need_rescan = True
             except _ERRORS as exc:
                 print("Story:", exc)
+                need_rescan = True
+                _pause_after_action()
     finally:
         if server is not None:
             server.stop()
@@ -1732,6 +1927,19 @@ def _build_dashboard_view(lib, run):
     groups = record.get("batches", {})
     segments_map = record.get("segments") or {}
     pub_sha = record.get("web_pub_sha")
+    web_shards = record.get("web_shards") or {}
+    exchange_base = record.get("exchange")
+    rules_path = f"{exchange_base}/WORKER_RULES.md" if exchange_base else None
+
+    def _slug_from_url(raw_url: str | None) -> str | None:
+        if not raw_url:
+            return None
+        tail = raw_url.removeprefix("https://github.com/")
+        for marker in ("/tree/", "/blob/"):
+            if marker in tail:
+                return tail.split(marker, 1)[0]
+        return None
+
     if not groups and via in ("zip", "web") and record.get("outstanding"):
         # Display a single card without changing legacy transport paths or bindings.
         outstanding = set(record["outstanding"])
@@ -1749,13 +1957,13 @@ def _build_dashboard_view(lib, run):
     for bid, meta in groups.items():
         ids = meta["ids"]
         counts = Counter(statuses[sid] for sid in ids)
-        slug = record.get("web_slug")
-        if not slug and meta.get("web_url"):
-            slug = meta["web_url"].removeprefix("https://github.com/").split("/blob/", 1)[0]
+        slug = record.get("web_slug") or _slug_from_url(meta.get("web_url"))
+        b_shard = meta.get("web_shard")
+        b_pub_sha = (web_shards.get(b_shard, {}).get("pub_sha") if b_shard and isinstance(web_shards.get(b_shard), dict) else None) or pub_sha
         prompts = _batch_prompts(run, lib.family, folder=meta.get("folder"), zip_path=meta.get("zip"),
                                  web_slug=slug, web_prefix=meta.get("web_prefix"),
                                  web_branch=meta.get("web_branch", f"misora/{run}/{bid}"),
-                                 pub_sha=pub_sha)
+                                 pub_sha=b_pub_sha, rules_path=rules_path)
         seg_cards = []
         for wid in meta.get("segments") or ():
             smeta = segments_map.get(wid)
@@ -1763,9 +1971,9 @@ def _build_dashboard_view(lib, run):
                 continue
             sids = smeta["ids"]
             scounts = Counter(statuses[sid] for sid in sids)
-            sslug = slug
-            if not sslug and smeta.get("web_url"):
-                sslug = smeta["web_url"].removeprefix("https://github.com/").split("/blob/", 1)[0]
+            sslug = slug or _slug_from_url(smeta.get("web_url"))
+            s_shard = smeta.get("web_shard")
+            s_pub_sha = (web_shards.get(s_shard, {}).get("pub_sha") if s_shard and isinstance(web_shards.get(s_shard), dict) else None) or pub_sha
             sprompts = _batch_prompts(
                 run, lib.family,
                 folder=meta.get("folder"),
@@ -1774,7 +1982,8 @@ def _build_dashboard_view(lib, run):
                 web_prefix=smeta.get("web_prefix"),
                 web_branch=smeta.get("web_branch", f"misora/{run}/{wid}"),
                 segment_id=wid,
-                pub_sha=pub_sha,
+                pub_sha=s_pub_sha,
+                rules_path=rules_path,
             )
             seg_cards.append({
                 "id": wid,
@@ -1788,7 +1997,7 @@ def _build_dashboard_view(lib, run):
                 "oversized": smeta.get("oversized", False),
                 "zip": smeta.get("zip"),
                 "web_url": smeta.get("web_url"),
-                "web_shard": smeta.get("web_shard"),
+                "web_shard": s_shard,
                 **{f"{lane}_prompt": text for lane, text in sprompts.items()},
                 "counts": {s: scounts[s] for s in ("Installed", "Ready", "Translating", "Pending", "Isolated", "Held")},
             })
@@ -1803,9 +2012,11 @@ def _build_dashboard_view(lib, run):
             card["segments"] = seg_cards
         batches.append(card)
     path = checked(lib.root / "dashboards" / "latest_dashboard.html")
+    web_configured = bool(lib.paths.web_repo or lib.paths.web_repo_dir or record.get("web_slug"))
     view = {"run": run, "family": FAMILY_LABEL[lib.family.name], "mode": "ZIP" if via == "zip" else via.title(),
             "db": record.get("mode", "queued"), "path": dest, "prompt": "" if batches else prompt, "episodes": rows,
             "batches": batches, "open_isolations": len(lib.isolations), "complete": record["phase"] == "completed",
+            "web_configured": web_configured, "web_publish_state": record.get("web_publish_state", ""),
             "dashboard_path": str(path)}
     if lib.family is ADV:
         view["wrap"] = "ADV Wrap ON" if lib.wrap else "ADV Wrap OFF"
@@ -1826,9 +2037,19 @@ def handoff(lib, run, *, present=True):
     rows = view["episodes"]
     batches = view["batches"]
     statuses = {row["id"]: row["status"] for row in rows}
-    # Strictly ONE unified HTML file: dashboards/latest_dashboard.html (zero per-run HTML folders).
+    # Preserve sibling active runs inside latest_dashboard.html instead of erasing them (BUG-09a).
+    all_views = [view]
+    seen_runs = {run}
+    for other_id, other_rec in sorted(lib.runs.items(), key=lambda kv: kv[1].get("created", 0), reverse=True):
+        if other_id in seen_runs or other_rec.get("version") != 4 or not other_rec.get("active"):
+            continue
+        try:
+            all_views.append(_build_dashboard_view(lib, other_id))
+            seen_runs.add(other_id)
+        except _ERRORS:
+            continue
     path = checked(lib.root / "dashboards" / "latest_dashboard.html")
-    write_bytes_atomic(path, dashboard.render_unified([view], active_run=run).encode())
+    write_bytes_atomic(path, dashboard.render_unified(all_views, active_run=run).encode())
     effective_present = present and not getattr(lib, "_suppress_handoff_present", False)
     if effective_present:
         if via == "agent" and prompt and any(r["status"] in ("Pending", "Translating") for r in rows):

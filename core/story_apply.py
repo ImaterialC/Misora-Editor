@@ -179,32 +179,64 @@ def patch_rows(loaded, family, addresses, restored):
 
 
 def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None,
-            auto_insert_box: bool = False, return_continuation_doc: bool = False):
+            auto_insert_box: bool = False, return_continuation_doc: bool = False,
+            wrap_enabled: bool | None = None):
+    from . import story_qc
+
     shutil.copyfile(source, scratch)
     family = family_for(sid) if sid is not None else ADV
+    expected_texts: dict[int, str] | None = None
+    expected_timings: list[tuple[float, float]] | None = None
     with opened(scratch, family, sid, asset_name=binding["asset"]) as loaded:
         if any(binding[k] != v for k, v in identity(loaded).items()):
             raise ValueError("source or asset changed")
         doc = loaded.doc
         if family is not ADV:
+            if family is MOVIE:
+                expected_timings = [(r.start, r.end) for r in doc.rows]
             diagnostics = patch_rows(loaded, family, addresses, restored)
+            if family is LIPSYNC:
+                expected_texts = {f["rows"][0]: doc.all_records[f["rows"][0]].lines for f in addresses}
+            else:
+                expected_texts = {f["rows"][0]: doc.rows[f["rows"][0]].text for f in addresses}
             writer = save_bundle_lipsync if family is LIPSYNC else save_bundle_subtitle
             writer(loaded.env, loaded.mb_obj, doc, scratch, expected_source_sha256=binding["sha"])
-            return diagnostics
-        layout = [(b.kind, len(b.segs)) for b in doc.boxes]
-        modified_uids = inject(doc, addresses, restored, wrap)
-        inserted_boxes = 0
-        if auto_insert_box:
-            inserted_boxes = apply_auto_insert_boxes(doc, modified_uids, max_lines=3)
-        expected_layout = [(b.kind, len(b.segs)) for b in doc.boxes] if inserted_boxes else layout
-        binary = doc.to_binary()
-        save_bundle_story(loaded.env, loaded.text_asset_obj, doc, scratch, backup_dir=None,
-                          expected_source_sha256=binding["sha"])
-    with opened(scratch, family, sid, asset_name=binding["asset"]) as check:
-        if (check.asset_path_id != binding["path_id"] or check.asset_name != binding["asset"]
-                or check.raw_script_bytes != binary or check.doc.to_binary() != binary
-                or [(b.kind, len(b.segs)) for b in check.doc.boxes] != expected_layout):
-            raise ValueError("DEF-01 reopen mismatch")
+        else:
+            diagnostics = None
+            layout = [(b.kind, len(b.segs)) for b in doc.boxes]
+            modified_uids = inject(doc, addresses, restored, wrap)
+            inserted_boxes = 0
+            if auto_insert_box:
+                inserted_boxes = apply_auto_insert_boxes(doc, modified_uids, max_lines=3)
+            expected_layout = [(b.kind, len(b.segs)) for b in doc.boxes] if inserted_boxes else layout
+            binary = doc.to_binary()
+            save_bundle_story(loaded.env, loaded.text_asset_obj, doc, scratch, backup_dir=None,
+                              expected_source_sha256=binding["sha"])
+
+    # Mandatory Check 1 (Compiled Bundle Health) + Check 2b (Post-Compile Linebreak Compliance)
+    # across ALL 3 families (ADV, LipSync, Movie) before installation.
+    eff_wrap = bool(wrap_enabled) if wrap_enabled is not None else (
+        family is ADV and wrap("A " * 40) != ("A " * 40)
+    )
+    qc_errors, _qc_warnings = story_qc.check_compiled_bundle_health(
+        scratch,
+        family,
+        sid or binding.get("file", ""),
+        binding,
+        addresses,
+        restored,
+        wrap_enabled=eff_wrap,
+        auto_insert_box=bool(auto_insert_box and family is ADV),
+        expected_layout=expected_layout if family is ADV else None,
+        expected_binary=binary if family is ADV else None,
+        expected_texts=expected_texts,
+        expected_timings=expected_timings,
+    )
+    if qc_errors:
+        summary = "; ".join(f"[{e.code}] {e.message}" for e in qc_errors[:3])
+        raise ValueError(f"Post-compile health/QC check failed: {summary}")
+    if family is not ADV:
+        return diagnostics
     if return_continuation_doc and inserted_boxes > 0:
         return doc
     return None

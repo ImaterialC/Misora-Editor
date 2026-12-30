@@ -938,25 +938,25 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 self.assertEqual(_git(remote, "rev-list", "--count", "main").strip(), "2")
                 (run,) = _run_ids(work)
                 record = story_worker.read(work / ".local" / f"{run}.json")
-                self.assertEqual(set(record["batches"]), {"b01", "b02"})
+                self.assertEqual(set(record["batches"]), {"b01"})
                 self.assertEqual(set(record["segments"]), {"w01", "w02"})
                 for bid in record["batches"]:
                     folder = work / "exchange" / run / bid
                     self.assertTrue((folder / "ASSIGNMENT.json").is_file())
                 for wid in record["segments"]:
                     self.assertTrue((work / "zips" / run / f"{wid}.zip").is_file())
-                first = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b01")
-                pending = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b02")
+                first = next(sid for sid, binding in record["bindings"].items() if binding["segment"] == "w01")
+                pending = next(sid for sid, binding in record["bindings"].items() if binding["segment"] == "w02")
                 first_packet = story_worker.read(work / "jobs" / run / f"{first}.packet")
                 story_worker.save(work / "exchange" / run / "b01" / "results" / f"{record['bindings'][first]['file']}.json",
                                   self._valid_reply(first_packet))
-                pending_folder = work / "exchange" / run / "b02"
+                pending_folder = work / "exchange" / run / "b01"
                 out_file = pending_folder / "_out.txt"
                 out_file.write_bytes(b"unfinished output\r\n")
                 pending_meta = record["bindings"][pending]
                 checkpoint = pending_folder / "results" / f".ckpt_{pending_meta['file']}.json"
                 checkpoint.write_bytes(story_worker.encode({
-                    "job": record["batches"]["b02"]["agent_hash"], "t": {}, "hold": {},
+                    "job": record["batches"]["b01"]["agent_hash"], "t": {}, "hold": {},
                 }))
                 before_out, before_checkpoint = out_file.read_bytes(), checkpoint.read_bytes()
                 dashboard = work / "dashboards" / "latest_dashboard.html"
@@ -995,10 +995,10 @@ class StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase):
                 ]), 0)
                 (run,) = _run_ids(work)
                 record = story_worker.read(work / ".local" / f"{run}.json")
-                first = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b01")
-                pending = next(sid for sid, binding in record["bindings"].items() if binding["batch"] == "b02")
+                first = next(sid for sid, binding in record["bindings"].items() if binding["segment"] == "w01")
+                pending = next(sid for sid, binding in record["bindings"].items() if binding["segment"] == "w02")
                 first_result = work / "exchange" / run / "b01" / "results" / f"{record['bindings'][first]['file']}.json"
-                checkpoint = work / "exchange" / run / "b02" / "results" / f".ckpt_{record['bindings'][pending]['file']}.json"
+                checkpoint = work / "exchange" / run / "b01" / "results" / f".ckpt_{record['bindings'][pending]['file']}.json"
                 first_result.write_bytes(b"partial return")
                 checkpoint.write_bytes(b"unfinished checkpoint")
                 self.assertEqual(story_workflow.main(["cancel", "--run", run, "--yes", *base]), 0)
@@ -1250,8 +1250,9 @@ class StoryHoldRecoveryTests(unittest.TestCase):
               mock.patch.object(story_kyouka, "sync_story_bundles") as sync):
             self.lib.send(run, "agent", no_db=True)
             sync.assert_not_called()
-        self.assertIn("no translatable lines: 1", output.getvalue())
-        self.assertIn("no TextAsset: 1", output.getvalue())
+        # UX-19: Official empty holds are silently auto-verified; only suspect MD5 mismatch prompts user.
+        self.assertIn("Proven (no_translatable_lines): 1", output.getvalue())
+        self.assertIn("Proven (no_text_asset): 1", output.getvalue())
         self.assertIn("MD5 mismatch", output.getvalue())
         self.assertEqual(self.lib.proven, {self.sid, "1000002"})
         self.lib.scan()
@@ -1983,7 +1984,11 @@ class StoryResetTests(unittest.TestCase):
         self.assertEqual(self._cli("--scope", "work", "--yes")[0], 0)
         self.assertFalse(journal.exists())
         self.assertEqual(set(self.work.iterdir()), {self.state, notes})
-        self.assertEqual(list(self.state.iterdir()), [self.state / ".lock"])
+        # UX-22: scope="work" preserves cdn_non_translatable.json (only wiped on scope="all").
+        self.assertEqual(
+            set(self.state.iterdir()),
+            {self.state / ".lock", self.state / "cdn_non_translatable.json"},
+        )
         self.assertEqual(dest.read_bytes(), b"owned")
 
     def test_large_active_menu_expands_before_consent_and_respects_lock(self):

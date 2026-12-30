@@ -391,7 +391,7 @@ class StoryWorkerAndDashboardTests(unittest.TestCase):
                     "speaker": 1001,
                     "text": f"台詞{i}番目 " + ("あ" * 45),
                 }
-                for i in range(1, 130)
+                for i in range(1, 165)
             }
             packet = {
                 "lines": lines,
@@ -529,7 +529,7 @@ class StoryWorkerAndDashboardTests(unittest.TestCase):
         )
         self.assertTrue(prompt.startswith("@GitHub MCP Server"))
         self.assertIn("push_files", prompt)
-        self.assertIn("directly to branch main", prompt)
+        self.assertIn("directly to main", prompt)
         self.assertIn("w01.zip", prompt)
         self.assertIn("PERSONA MANDATE", prompt)
 
@@ -729,11 +729,19 @@ class StoryWorkerAndDashboardTests(unittest.TestCase):
                 ]), 0)
             self.assertFalse(story_config.load_misora_config(cfg)["story_workflow"]["auto_insert_box"])
 
-            # 2. Pre-dispatch ADV formatting quick-toggle in launcher
-            fake_adv = SimpleNamespace(family=ADV, wrap=False, auto_insert_box=False)
+            # 2. Pre-dispatch unified Pre-Flight card quick-toggle in launcher
+            fake_adv = SimpleNamespace(
+                family=ADV, wrap=False, auto_insert_box=False,
+                paths=SimpleNamespace(
+                    hybrid_agent_tokens=400000, hybrid_batch_tokens=45000,
+                    zip_batch_tokens=30000, web_batch_tokens=25000,
+                    web_repo=None, web_repo_dir=None, work_dir=Path(td),
+                ),
+            )
             with mock.patch("builtins.input", side_effect=["w", "b", ""]), redirect_stdout(io.StringIO()):
-                ok = story_launcher._confirm_adv_formatting(
-                    [(fake_adv, ["1000001"])], cfg=cfg, sources={"word_wrap": "saved", "auto_insert_box": "saved"},
+                ok = story_launcher._confirm_preflight(
+                    fake_adv, [(fake_adv, ["1000001"])], {"via": "agent"},
+                    cfg=cfg, sources={"word_wrap": "saved", "auto_insert_box": "saved"},
                 )
             self.assertTrue(ok)
             self.assertTrue(fake_adv.wrap)
@@ -958,13 +966,14 @@ class StoryWorkerAndDashboardTests(unittest.TestCase):
             batch1 = next(r[1] for r in rows1 if r[0] == "batch")
             self.assertTrue(any(r[0] == "speakers" for r in rows1))
 
-            # Complete Episode 1 -> Episode 2 must RE-EMIT speakers fresh!
+            # Complete Episode 1 -> Episode 2 uses token-efficient spk_step staleness:
+            # no redundant ~600B speakers re-dump on consecutive episode, tiny spk_pin for 3rd-person speakers.
             out2 = io.StringIO()
             with redirect_stdout(out2), mock.patch("sys.stderr", io.StringIO()):
                 story_worker.run_worker(root, {"batch": batch1, "t": {"1": "Hello!"}})
             rows2 = [json.loads(ln) for ln in out2.getvalue().splitlines()]
             self.assertTrue(any(r[0] == "batch" and r[2] == "1000002" for r in rows2))
-            self.assertTrue(any(r[0] == "speakers" for r in rows2))
+            self.assertFalse(any(r[0] == "speakers" for r in rows2))
 
     def test_pipelined_sync_cdn_chunks_and_background_parse(self):
         chunks = list(story_kyouka._bundle_chunks(["a", "b", "c", "d", "e"], max_chunk=2))
@@ -1060,6 +1069,192 @@ class StoryWorkerAndDashboardTests(unittest.TestCase):
         t.start()
         t.join(timeout=5)
         self.assertEqual(observed_stdout_same, [True])
+
+
+class StoryRev4HardeningAndQCTests(unittest.TestCase):
+    def test_managed_git_board_empty_and_populated_push(self):
+        import subprocess
+        from core import story_web
+
+        if not story_web.has_git_cli():
+            self.skipTest("git CLI not installed")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            remote = root / "board.git"
+            cache = root / "cache.git"
+            stage = root / "stage"
+            subprocess.run(["git", "init", "--bare", "--initial-branch=main", str(remote)],
+                           check=True, capture_output=True)
+            prefix = "Misora/20261230-aaaa111122/deadbeef00"
+            (stage / prefix).mkdir(parents=True)
+            (stage / prefix / "WORKER_RULES.md").write_text("# rules\n", encoding="utf-8")
+            (stage / prefix / "w01").mkdir()
+            (stage / prefix / "w01" / "ASSIGNMENT.json").write_text("{}", encoding="utf-8")
+            expected = {
+                f"{prefix}/WORKER_RULES.md",
+                f"{prefix}/w01/ASSIGNMENT.json",
+            }
+            # 1. Empty repo initial push
+            sha1 = story_web._publish_managed_git(
+                cache, "example/board", stage, prefix, expected, "20261230-aaaa111122",
+                remote_url=str(remote),
+            )
+            self.assertRegex(sha1, r"^[0-9a-f]{40}$")
+            # 2. Populated main subsequent push
+            prefix2 = "Misora/20261230-bbbb222233/cafebabe00"
+            (stage / prefix2).mkdir(parents=True)
+            (stage / prefix2 / "WORKER_RULES.md").write_text("# rules 2\n", encoding="utf-8")
+            sha2 = story_web._publish_managed_git(
+                cache, "example/board", stage, prefix2, {f"{prefix2}/WORKER_RULES.md"},
+                "20261230-bbbb222233", remote_url=str(remote),
+            )
+            self.assertNotEqual(sha1, sha2)
+            cnt = subprocess.run(
+                ["git", "-C", str(remote), "rev-list", "--count", "main"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            self.assertEqual(cnt, "2")
+
+    def test_github_api_inline_trees_zero_blobs_for_utf8(self):
+        from core import story_web
+
+        calls = []
+        tree_entry_counts = []
+
+        def fake_request(self_b, endpoint="", *, query=None, method="GET", data=None):
+            calls.append((method, endpoint))
+            if method == "GET" and endpoint == "/git/ref/heads/main":
+                return {"object": {"sha": "1" * 40}}
+            if method == "GET" and endpoint.startswith("/git/commits/"):
+                return {"tree": {"sha": "2" * 40}}
+            if method == "POST" and endpoint == "/git/trees":
+                tree_entry_counts.append(len(data["tree"]))
+                return {"sha": "3" * 40}
+            if method == "POST" and endpoint == "/git/commits":
+                return {"sha": "4" * 40}
+            if method == "PATCH" and endpoint == "/git/refs/heads/main":
+                return {"object": {"sha": "4" * 40}}
+            raise AssertionError(f"Unexpected API call: {method} {endpoint}")
+
+        board = story_web.GitHubBoard("ImaterialC/Misora-Board", token="ghp_" + "A" * 30)
+        file_map = {f"Misora/r1/p{i:04d}.json": b'{"lines":{}}' for i in range(650)}
+        with mock.patch.object(story_web.GitHubBoard, "request", fake_request):
+            sha = board.publish_files(file_map, message="bulk inline")
+        self.assertEqual(sha, "4" * 40)
+        # ZERO POST /git/blobs calls and exactly 3 chunked POST /git/trees calls (300 + 300 + 50).
+        self.assertEqual([c for c in calls if c == ("POST", "/git/blobs")], [])
+        self.assertEqual(tree_entry_counts, [300, 300, 50])
+
+    def test_whole_episode_partition_invariant(self):
+        ids = ["1001001", "1001002", "1001003"]
+        tok_map = {"1001001": 60000, "1001002": 10000, "1001003": 10000}
+        nested = story_dispatch.partition_nested_hybrid(
+            ids, ADV, tok_map, agent_tokens=400000, segment_tokens=45000,
+        )
+        seen = [sid for b in nested for s in b["segments"] for sid in s["ids"]]
+        self.assertEqual(sorted(seen), ids)
+        self.assertTrue(any(s["oversized"] for b in nested for s in b["segments"] if s["ids"] == ["1001001"]))
+
+    def test_story_qc_zero_false_positive_and_hard_rejects(self):
+        from core import story_qc
+
+        def _make_addr(pairs):
+            return [
+                {"rows": [i], "arg": 1, "box": i + 1, "segment": 0, "role": "dialogue",
+                 "who": "ヒヨリ", "parts": [jp], "ids": {"0": str(i + 1)}, "decisions": {}}
+                for i, (jp, _en) in enumerate(pairs)
+            ]
+
+        # Valid short natural English translations MUST pass with zero errors.
+        valid_pairs = [
+            ("おはようございます！", "Morning!"),
+            ("分かりました。", "Got it."),
+            ("えっ…！", "Huh?!"),
+        ]
+        addrs = _make_addr(valid_pairs)
+        restored = {str(i + 1): en for i, (_jp, en) in enumerate(valid_pairs)}
+        errs, _warns = story_qc.check_translation_qc({}, restored, addrs, family=ADV, sid="1000001")
+        self.assertEqual(errs, [])
+
+        # Hard reject: <br> / /n break hacks.
+        bad_break = [("今日はいい天気だね", "Nice weather<br>today!")]
+        errs, _ = story_qc.check_translation_qc(
+            {}, {"1": "Nice weather<br>today!"}, _make_addr(bad_break), family=ADV, sid="1000001",
+        )
+        self.assertTrue(any(e.code == "illegal_break_hack" for e in errs))
+
+        # Hard reject: extreme single-slot stripping (>=25 JP chars -> <15 EN chars).
+        long_jp = "今日はみんなで美味しいおにぎりをたくさん作ってピクニックに行きましょうね！"
+        errs, _ = story_qc.check_translation_qc(
+            {}, {"1": "Okay!"}, _make_addr([(long_jp, "Okay!")]), family=ADV, sid="1000001",
+        )
+        self.assertTrue(any(e.code == "extreme_stripping_slot" for e in errs))
+
+        # Hard reject: intra-box duplicate slot across distinct JP lines.
+        dup_addr = [{
+            "rows": [0], "arg": 1, "box": 1, "segment": 0, "role": "dialogue",
+            "who": "ヒヨリ", "parts": ["今日はいい天気だ", "\n", "明日も晴れるかな"],
+            "ids": {"0": "1", "2": "2"}, "decisions": {},
+        }]
+        errs, _ = story_qc.check_translation_qc(
+            {}, {"1": "The weather is nice.", "2": "The weather is nice."}, dup_addr, family=ADV, sid="1000001",
+        )
+        self.assertTrue(any(e.code == "duplicate_multiline_slot" for e in errs))
+
+    def test_worker_tail_absorption_and_third_person_spk_pin(self):
+        # 1. Tail absorption: 140 short lines (~2800 chars) fit in ONE turn.
+        lines = {str(i): {"text": "こんにちは！"} for i in range(1, 141)}
+        win = story_worker._window(lines, list(lines.keys()))
+        self.assertEqual(len(win), 140)
+
+        # 2. Third-person speaker emits compact spk_pin reminder on Episode 2.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "packets").mkdir()
+            (root / "results").mkdir()
+            spk_map = {"1001": {"en": "Hiyori", "self_ref_style": "third_person_name", "tone": "Bright"}}
+            p1 = {"lines": {"1": {"role": "dialogue", "who": "ヒヨリ", "speaker": 1001, "text": "こんにちは"}},
+                  "speakers": spk_map, "tokens": {}, "terms": {}, "term_rules": {}}
+            p2 = {"lines": {"1": {"role": "dialogue", "who": "ヒヨリ", "speaker": 1001, "text": "ありがとう"}},
+                  "speakers": spk_map, "tokens": {}, "terms": {}, "term_rules": {}}
+            r1, r2 = story_worker.encode(p1), story_worker.encode(p2)
+            (root / "packets" / "1000001.json").write_bytes(r1)
+            (root / "packets" / "1000002.json").write_bytes(r2)
+            wb = Path(story_worker.__file__).read_bytes()
+            (root / "worker.py").write_bytes(wb)
+            job = {
+                "version": 4, "run": "20261230-aaaa111122", "family": "adv",
+                "ids": ["1000001", "1000002"],
+                "hashes": {
+                    "packets/1000001.json": story_worker.digest(r1),
+                    "packets/1000002.json": story_worker.digest(r2),
+                    "worker.py": story_worker.digest(wb),
+                },
+            }
+            (root / "ASSIGNMENT.json").write_bytes(story_worker.encode(job))
+            out1 = io.StringIO()
+            with redirect_stdout(out1), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root)
+            rows1 = [json.loads(ln) for ln in out1.getvalue().splitlines()]
+            b1 = next(r[1] for r in rows1 if r[0] == "batch")
+            out2 = io.StringIO()
+            with redirect_stdout(out2), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root, {"batch": b1, "t": {"1": "Hello!"}})
+            rows2 = [json.loads(ln) for ln in out2.getvalue().splitlines()]
+            self.assertFalse(any(r[0] == "speakers" for r in rows2))
+            self.assertTrue(any(r[0] == "spk_pin" and "1001" in r[1] for r in rows2))
+
+    def test_dashboard_preserves_ui_state_and_unpublished_label(self):
+        html = story_dashboard.render_unified([{
+            "run": "20261230-aaaa111122", "family": "ADV Story", "mode": "Hybrid",
+            "web_configured": True, "web_publish_state": "unpublished",
+            "episodes": [{"id": "1000001", "batch": "b01", "segment": "w01", "status": "Pending"}],
+            "batches": [],
+        }])
+        self.assertIn("runUiState", html)
+        self.assertIn("GitHub MCP (Not published yet", html)
+        self.assertIn("Local Only", html)
 
 
 if __name__ == "__main__":

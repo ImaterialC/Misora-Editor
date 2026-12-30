@@ -24,7 +24,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from . import story_apply, story_holds, story_kyouka, story_parallel as _parallel, story_progress as _progress, story_reset
+from . import story_apply, story_holds, story_kyouka, story_parallel as _parallel, story_progress as _progress, story_qc, story_reset
 from . import story_dashboard as dashboard
 from . import story_resilience as _resilience
 from . import story_worker as worker
@@ -66,7 +66,7 @@ from .story_dispatch import (
     _MAX_ZIP_ENTRIES, RUN, LEGACY, _RECEIPT_ALERTS, PROMPT, AGENT, DIRECT, _web_prompt,
     _batch_prompts, FAMILY_LABEL, render_agents_md, _check_batch_size, _group_key, partition_episodes,
     estimate_episode_tokens, partition_episodes_by_tokens, partition_nested_hybrid,
-    sync_collected_episodes, _dispatch_options, _validate_dispatch,
+    assert_whole_episode_partition, sync_collected_episodes, _dispatch_options, _validate_dispatch,
     _transport, read_record, _read_isolation_ledger, _save_isolation_ledger, record_isolation,
     resolve_isolation, open_isolations, _job_files, _write_job, _write_zip, _prune_backups,
     _publish_dispatch, _reply_name, _same_reply, _read_zip, _archive_return,
@@ -74,6 +74,8 @@ from .story_dispatch import (
 from . import story_web as _web
 from .story_web import (
     _WEB_PREFIX, _GITHUB_HTTPS_REMOTE, _GITHUB_SSH_REMOTE, GitHubBoard, resolve_github_token,
+    has_git_cli, preflight_git_board, detect_git_remote_slug, probe_github_auth,
+    SHARD_MAX_EPISODES, SHARD_MAX_FILES,
     _git_process, _git_bytes, _git, _infer_web_repo, _validate_web_repo, _sync_web_repo,
     _publish_web, _fetch_web_refs, _web_entries, _web_blob, _web_preference,
 )
@@ -791,6 +793,24 @@ class Library:
                     if packet is not None:
                         packets_by_sid[sid] = packet
             holds = {sid: b["category"] for sid, b in bindings.items() if "hold" in b}
+            # UX-19: Silently auto-verify official empty CDN holds (no_translatable_lines / no_text_asset)
+            # against manifest MD5 read-only (~1s) so proven empties NEVER interrupt multi-type runs!
+            auto_empty_ids = [
+                sid for sid, kind in holds.items()
+                if kind in ("no translatable lines", "no TextAsset")
+            ]
+            if auto_empty_ids:
+                auto_res = story_holds.verify(self, auto_empty_ids, redownload=False)
+                for sid, reason in auto_res.items():
+                    if reason in story_holds.EMPTY:
+                        del bindings[sid]
+                        packets_by_sid.pop(sid, None)
+                    elif reason == story_holds.RECOVERED:
+                        _, rec_binding, rec_packet = stage_episode(sid)
+                        bindings[sid] = rec_binding
+                        if rec_packet is not None:
+                            packets_by_sid[sid] = rec_packet
+                holds = {sid: b["category"] for sid, b in bindings.items() if "hold" in b}
             choice = _interactive.hold_options(holds, interactive=self.interactive)
             if choice in ("1", "2"):
                 ids = [sid for sid, kind in holds.items() if kind != "packet validation"]
@@ -884,29 +904,39 @@ class Library:
         if not record["active"] and record["phase"] != "completed":
             raise ValueError("cancelled queue")
         glossary = self._load_run_glossary(record, dispatch=dispatch)
+        just_dispatched = False
         if dispatch and record["phase"] == "queued":
             self.dispatch(record, glossary, no_db)
             record = self.runs[run]
+            just_dispatched = True
         if record["phase"] not in ("sent", "completed") or record["glossary"] != glossary.digest:
             raise ValueError(f"{run}: unsent job or glossary changed")
         if record.get("mode") not in ("db", "no-db") or record["bindings"].keys() != record["manifest"].keys():
             raise ValueError(f"{run}: incomplete job")
         names = set()
         items = list(record["bindings"].items())
-        # Validate every private file before publishing or installing anything.
-        # Skip expensive Assignment.from_state() full replay for already-installed episodes.
-        with _progress.ProgressBar(len(items), f"Validating job ({run})") as bar:
-            for sid, binding in items:
-                bar.advance(1, detail=sid)
-                if not isinstance(binding, dict) or not binding:
-                    raise ValueError(f"{run}/{sid}: missing binding")
-                if "hold" not in binding:
-                    name = self.result(run, sid).name
-                    if name in names:
-                        raise ValueError(f"{run}: repeated packet name")
-                    names.add(name)
-                    if sid not in self.installed:
-                        self.replay(run, sid, glossary)
+        to_replay = []
+        for sid, binding in items:
+            if not isinstance(binding, dict) or not binding:
+                raise ValueError(f"{run}/{sid}: missing binding")
+            if "hold" not in binding:
+                name = self.result(run, sid).name
+                if name in names:
+                    raise ValueError(f"{run}: repeated packet name")
+                names.add(name)
+                if not just_dispatched and sid not in self.installed:
+                    to_replay.append(sid)
+        # Validate every private file before publishing or installing anything (parallelized, BUG-06).
+        if to_replay:
+            cpu_workers = _parallel.default_cpu_workers(getattr(self.paths, "workers", 0))
+            with _progress.ProgressBar(len(to_replay), f"Validating job ({run})") as bar:
+                _parallel.parallel_map(
+                    to_replay,
+                    lambda sid: self.replay(run, sid, glossary),
+                    max_workers=min(8, cpu_workers),
+                    on_progress=lambda _n, _t, sid: bar.advance(1, detail=sid),
+                    thread_name_prefix="misora-prepare",
+                )
         if record.get("batches"):
             assigned = set()
             for bid, meta in record["batches"].items():
@@ -949,7 +979,98 @@ class Library:
     def review(self, run, sid, glossary, answer):
         fields, packet, assignment = self.replay(run, sid, glossary)
         restored, flags = worker.audit(packet, answer, assignment, sources(fields))
+        # Check 2a — Deterministic zero-false-positive QC (linebreak hacks, intra-box dupes, anti-stripping).
+        qc_errors, qc_warnings = story_qc.check_translation_qc(
+            packet, restored, fields, family=self.family, sid=sid,
+        )
+        if qc_errors:
+            summary = "; ".join(f"[{e.code}] {e.message}" for e in qc_errors[:3])
+            raise ValueError(f"QC rejected: {summary}")
+        for w in qc_warnings:
+            flags.setdefault(w.slot or "_episode", []).append(f"qc:{w.code}: {w.message}")
         return fields, restored, {"flags": flags, "gaps": list(assignment.gaps.items())}
+
+    def verify_run(self, run, *, as_json: bool = False):
+        """Scriptable 2-gate dry-run verifier (Check 1 Health + Check 2 QC) without installing."""
+        glossary = self.prepare(run)
+        record = self.current(run)
+        wrap_fn = story_apply.wrapper(self.wrap and self.family is ADV)
+        reports: list[dict[str, Any]] = []
+        health_failed = 0
+        qc_failed = 0
+        passed = 0
+        pending = 0
+        with tempfile.TemporaryDirectory(dir=ensure_safe_directory(self.jobs), prefix=".verify-") as tmp:
+            stage = Path(tmp)
+            for sid, binding in record["bindings"].items():
+                if not binding or "hold" in binding or sid in self.installed:
+                    continue
+                reply_path = self._reply(run, sid)
+                if not reply_path.exists():
+                    pending += 1
+                    continue
+                try:
+                    answer = worker.decode_episode_reply(reply_path.read_bytes())
+                    fields, restored, _report = self.review(run, sid, glossary, answer)
+                except (ValueError, OSError) as exc:
+                    qc_failed += 1
+                    reports.append(story_qc.QCReport(
+                        sid=sid, family=self.family.name, ok=False, health_ok=True, qc_ok=False,
+                        errors=(story_qc.QCFinding("qc", "error", "qc_failed", str(exc)),),
+                    ).to_dict())
+                    continue
+                try:
+                    src = self.source(sid)
+                    scratch = stage / f"{sid}-{src.name}"
+                    story_apply.rebuild(
+                        src, scratch, binding, fields, restored, wrap_fn,
+                        sid=sid,
+                        auto_insert_box=bool(self.auto_insert_box and self.family is ADV),
+                        wrap_enabled=bool(self.wrap and self.family is ADV),
+                    )
+                    passed += 1
+                    reports.append(story_qc.QCReport(
+                        sid=sid, family=self.family.name, ok=True, health_ok=True, qc_ok=True,
+                    ).to_dict())
+                except Exception as exc:  # noqa: BLE001
+                    err_str = str(exc)
+                    is_qc = any(tok in err_str for tok in (
+                        "stripped_native_linebreaks", "unwrapped_overflow_line", "compiled_illegal_break",
+                    ))
+                    if is_qc:
+                        qc_failed += 1
+                    else:
+                        health_failed += 1
+                    reports.append(story_qc.QCReport(
+                        sid=sid, family=self.family.name, ok=False,
+                        health_ok=is_qc, qc_ok=not is_qc,
+                        errors=(story_qc.QCFinding(
+                            "qc" if is_qc else "health", "error",
+                            "post_compile_qc" if is_qc else "post_compile_health", err_str,
+                        ),),
+                    ).to_dict())
+        summary = {
+            "run": run, "family": self.family.name,
+            "passed": passed, "health_failed": health_failed,
+            "qc_failed": qc_failed, "pending": pending,
+            "episodes": reports,
+        }
+        if as_json:
+            print(json.dumps(summary, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"Verify {run} ({self.family.name}): "
+                f"PASS {passed} | Health FAIL {health_failed} | QC FAIL {qc_failed} | Pending {pending}"
+            )
+            for row in reports:
+                if not row["ok"]:
+                    msgs = "; ".join(e["message"] for e in row["errors"])
+                    print(f"  [FAIL] {row['sid']}: {msgs}")
+        if health_failed:
+            return 1
+        if qc_failed:
+            return 2
+        return 0
 
     def episodes(self, run):
         return _interactive.episodes(self, run)
@@ -1357,7 +1478,9 @@ class Library:
         ids = record["bindings"]
         if any(not re.fullmatch(self.family.pattern, sid) for sid in ids):
             raise ValueError("invalid receipt address")
-        print(action, run, len(ids), "episodes", ", ".join(ids))
+        id_list = list(ids)
+        preview = ", ".join(id_list[:8]) + (f" ... (+{len(id_list) - 8:,} more)" if len(id_list) > 8 else "")
+        print(action, run, f"{len(id_list):,} episodes:", preview)
         if not yes and input("Confirm [y/N] ").lower() != "y":
             return 0
         if action == "cancel":
@@ -1423,8 +1546,9 @@ def main(argv=None):
     parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
                                                        "collect", "cancel", "clear", "config", "sync",
                                                        "retry-isolated", "publish-web", "verify-holds",
-                                                       "check-integrity", "inspect-translations", "reset",
-                                                       "watch"])
+                                                       "verify-run", "check-integrity",
+                                                       "inspect-translations", "reset", "watch"])
+    parser.add_argument("--json", dest="as_json", action="store_true", help="machine-readable JSON output for verify-run")
     parser.add_argument("--auto-apply", action="store_true", help="auto-apply ready episodes during watch")
     parser.add_argument("--scope", choices=story_reset.SCOPES, help="required for reset, across all types")
     parser.add_argument("--dry-run", action="store_true", help="preview reset without writing anything")
@@ -1490,6 +1614,10 @@ def main(argv=None):
         _dispatch_options(args.via or "agent", **dispatch)
     if args.action == "publish-web" and not args.run:
         raise ValueError("publish-web requires --run")
+    if args.action == "verify-run" and not args.run:
+        raise ValueError("verify-run requires --run")
+    if args.as_json and args.action != "verify-run":
+        raise ValueError("--json requires verify-run")
     audit = args.action in ("check-integrity", "inspect-translations")
     if (args.sync_cdn or args.interactive) and not audit:
         raise ValueError("--sync-cdn and --interactive require an installed bundle scan")
@@ -1618,6 +1746,8 @@ def main(argv=None):
             return lib.send(run, args.via or "agent", no_db=no_db, **dispatch)
         if args.action == "publish-web":
             return lib.publish_web(run)
+        if args.action == "verify-run":
+            return lib.verify_run(run, as_json=args.as_json)
         if args.action == "collect":
             if not args.zip and lib.current(run).get("via") == "agent":
                 return lib.apply(run)

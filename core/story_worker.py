@@ -249,6 +249,9 @@ def expose_equals(value):
     return value.replace(_EQUALS, "=")
 
 
+_BREAK_HACK = re.compile(r"<\s*br\s*/?\s*>|(?<![A-Za-z0-9:/\\])/n(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
 def _validate_value(line, value):
     if not isinstance(value, str) or not value.strip() or len(value) > 65536:
         raise ValueError("expected non-blank English, maximum 65536 characters")
@@ -260,6 +263,8 @@ def _validate_value(line, value):
         raise ValueError("wire echo leak")
     if "=" in protect_equals(value) or re.search(r"[\r\n]|\\n", value):
         raise ValueError("unexpected '=' or break")
+    if _BREAK_HACK.search(value) and not _BREAK_HACK.search(src):
+        raise ValueError("unexpected <br> or /n break hack")
     if set(MASK.findall(value)) - set(MASK.findall(src)):
         raise ValueError("changed mask ownership or spelling")
     plain = MASK.sub("", value)
@@ -416,11 +421,10 @@ def audit(packet, answer, assignment, sources):
 
 
 BATCH_RULE = (
-    'Write _out.txt: @batch <tok>, then @ID + 1 line (or @hold ID + reason), end with @end. '
-    'Escape leading @ as @@. Keep tags/vars/[[G_...]] masks. '
-    'PERSONA: Strictly match each speaker\'s tone, calls_yuuki, self_ref_style '
-    '(third_person_name speaks in 3rd person, never I/my), first_person_jp/speech_markers_jp, '
-    'Avoid rules, and quoted tl_guidance examples. Run step _out.txt until rem=0.'
+    'Write _out.txt: @batch <tok>, @ID + 1 line (or @hold ID + reason), @end (escape @ as @@). '
+    'Keep tags/vars/[[G_...]] masks; no <br>/breaks. '
+    'PERSONA: Match speakers (tone, calls_yuuki, self_ref_style: third_person_name never uses I/my, Avoid rules). '
+    'Run step _out.txt until rem=0.'
 )
 SAFE_NAME = re.compile(r"(?:[0-9]{7}|(?:love|shiori|gacha|movie)_[0-9]+|[0-9a-f]{24})")
 COLLECTED_EPISODES_FILE = ".collected_episodes.json"
@@ -428,10 +432,12 @@ _SEGMENT_ID_RE = re.compile(r"^w[0-9]{2,}$")
 _SEG_OUT_RE = re.compile(r"^_out_w[0-9]{2,}\.(?:txt|json)$")
 _SEG_SEEN_RE = re.compile(r"^\.worker_seen_w[0-9]{2,}\.json$")
 _SEEN_CTX = ".worker_seen.json"
-_SPEAKER_REFRESH_INTERVAL = 8
+_SPEAKER_STALE_STEPS = 12
 _MAX_INLINE_SELF_HEAL = 5
 _WINDOW_MAX_LINES = 120
 _WINDOW_MAX_CHARS = 6000
+_WINDOW_TAIL_MAX_LINES = 150
+_WINDOW_TAIL_MAX_CHARS = 7500
 
 
 def _ordinary(path, directory=False):
@@ -598,7 +604,7 @@ def _seen_file(results: Path, segment: str | None = None) -> Path:
 
 def _load_seen(results: Path, key: str, *, reset: bool = False, segment: str | None = None) -> dict:
     path = _seen_file(results, segment)
-    empty = {"job": key, "speakers": [], "tok": [], "terms": [], "episode": None, "batch_count": 0}
+    empty = {"job": key, "speakers": [], "spk_step": {}, "tok": [], "terms": [], "episode": None, "step": 0}
     if reset:
         try:
             path.unlink(missing_ok=True)
@@ -611,7 +617,9 @@ def _load_seen(results: Path, key: str, *, reset: bool = False, segment: str | N
             if (isinstance(data, dict) and data.get("job") == key
                     and all(isinstance(data.get(k), list) for k in ("speakers", "tok", "terms"))):
                 data.setdefault("episode", None)
-                data.setdefault("batch_count", 0)
+                data.setdefault("step", int(data.get("batch_count", 0)))
+                if not isinstance(data.get("spk_step"), dict):
+                    data["spk_step"] = {s: data["step"] for s in data["speakers"]}
                 return data
     except (ValueError, OSError):
         pass
@@ -636,25 +644,45 @@ def _print_window(sid, family, packet, keys, previous, token, counts, first, sta
         _emit("meta", packet["meta"])
     lines = packet["lines"]
     window = [lines[key] for key in keys]
+    win_speakers = sorted({str(line["speaker"]) for line in window if "speaker" in line})
+    all_spk_meta = packet.get("speakers", {})
     if seen is not None:
         ep_changed = seen.get("episode") not in (None, sid)
-        batch_count = (1 if ep_changed else int(seen.get("batch_count", 0)) + 1)
-        if ep_changed or (batch_count > 1 and (batch_count - 1) % _SPEAKER_REFRESH_INTERVAL == 0):
-            # Re-emit active speaker personas at every new episode and periodically on long episodes
-            # so character voice, Avoid rules, and dialogue examples stay fresh in context.
-            seen["speakers"] = []
+        step = int(seen.get("step", 0)) + 1
+        spk_step = seen.setdefault("spk_step", {})
+        # Token-efficient per-speaker staleness refresh: emit full ~600B profile only on first
+        # appearance or when stale (>= _SPEAKER_STALE_STEPS), never wiping recently-seen cast.
+        speakers = [
+            k for k in win_speakers
+            if k not in spk_step or (step - int(spk_step[k])) >= _SPEAKER_STALE_STEPS
+        ]
+        # On episode boundary, emit a tiny ~15B pin reminder ONLY for recently-seen third_person_name speakers.
+        spk_pins = {}
+        if ep_changed:
+            for k in win_speakers:
+                if k not in speakers:
+                    prof = all_spk_meta.get(k)
+                    if isinstance(prof, dict) and prof.get("self_ref_style") == "third_person_name":
+                        spk_pins[k] = f"{prof.get('en', k)} (3rd-person, no I/my)"
         seen["episode"] = sid
-        seen["batch_count"] = batch_count
-    seen_spk = set(seen["speakers"]) if seen is not None else set()
+        seen["step"] = step
+    else:
+        speakers = win_speakers
+        spk_pins = {}
     seen_tok = set(seen["tok"]) if seen is not None else set()
     seen_terms = set(seen["terms"]) if seen is not None else set()
-    speakers = sorted({str(line["speaker"]) for line in window if "speaker" in line} - seen_spk)
     tokens = sorted({tok for line in window for tok in MASK.findall(line["text"])} - seen_tok)
     terms = sorted({tid for line in window for tid in line.get("terms", ())} - seen_terms)
     if speakers:
-        _emit("speakers", {k: packet["speakers"][k] for k in speakers if k in packet.get("speakers", {})})
+        emitted = {k: all_spk_meta[k] for k in speakers if k in all_spk_meta}
+        if emitted:
+            _emit("speakers", emitted)
         if seen is not None:
-            seen["speakers"] = sorted(seen_spk | set(speakers))
+            for k in speakers:
+                seen["spk_step"][k] = seen["step"]
+            seen["speakers"] = sorted(set(seen["speakers"]) | set(speakers))
+    if spk_pins:
+        _emit("spk_pin", spk_pins)
     if tokens:
         _emit("tok", {k: packet["tokens"][k] for k in tokens if k in packet.get("tokens", {})})
         if seen is not None:
@@ -686,6 +714,12 @@ def _print_window(sid, family, packet, keys, previous, token, counts, first, sta
 
 
 def _window(lines, pending):
+    # Smart tail-absorption: if the entire remaining episode fits within the relaxed tail cap,
+    # finish it in 1 turn instead of leaving a tiny <=30-line stub turn.
+    if len(pending) <= _WINDOW_TAIL_MAX_LINES:
+        total_chars = sum(len(lines[k]["text"]) for k in pending)
+        if total_chars <= _WINDOW_TAIL_MAX_CHARS:
+            return list(pending)
     keys, chars = [], 0
     for key in pending:
         size = len(lines[key]["text"])
@@ -857,7 +891,16 @@ def run_worker(root, payload=None, *, first=True, full_context=False, segment=No
         sid, packet, path, state, slots, token = current
         order = list(packet["lines"])
         prior = [k for k in order[:order.index(slots[0])] if k in state["t"]][-3:]
-        previous = [[packet["lines"][k].get("who", ""),
+        spk_map = packet.get("speakers", {})
+
+        def _prev_speaker(line_obj):
+            if "speaker" in line_obj:
+                prof = spk_map.get(str(line_obj["speaker"]))
+                if isinstance(prof, dict) and prof.get("en"):
+                    return prof["en"]
+            return line_obj.get("who", "")
+
+        previous = [[_prev_speaker(packet["lines"][k]),
                      MASK.sub(lambda m: packet["tokens"][m[0]], state["t"][k])] for k in prior]
         _print_window(sid, job["family"], packet, slots, previous, token, counts,
                       first and payload is None, state, seen=None if full_context else seen)

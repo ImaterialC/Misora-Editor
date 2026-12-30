@@ -396,7 +396,7 @@ def _build_story_workflow_section(self, body: tk.Frame) -> None:
     _entry_row("Parallel CPU Workers", "workers", width=10, hint=f"0 = Auto ({auto_cpus} CPUs), 1..64")
     _entry_row("Hybrid Agent Batch Tokens (bXX)", "hybrid_agent_tokens", width=12, hint="25000..2000000 (default 400000)")
     _entry_row("Hybrid Web/ZIP Segment Tokens (wXX)", "hybrid_batch_tokens", width=12, hint="4000..500000 (default 45000)")
-    _entry_row("GitHub MCP Board Repo (owner/repo)", "web_repo", width=0)
+    _entry_row("GitHub Board Repo (owner/repo)", "web_repo", width=0, hint="Auto Git push (no clone needed)")
 
     def _folder_row(label: str, key: str, title: str) -> None:
         row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
@@ -419,7 +419,7 @@ def _build_story_workflow_section(self, body: tk.Frame) -> None:
 
     _folder_row("Kyouka Folder", "kyouka_root", "Select Kyouka Folder (kyouka_asset_explorer.py)")
     _folder_row("Story Work Folder", "work_dir", "Select Story Work Folder (story_work)")
-    _folder_row("Local Web Checkout", "web_repo_dir", "Select Optional Local Web Git Checkout")
+    _folder_row("Local Web Checkout (Adv)", "web_repo_dir", "Optional / Advanced: Manual Local Web Git Checkout")
 
     action_row = self._role(tk.Frame(body, bg=theme["bg_panel"]), "panel")
     action_row.pack(fill="x", pady=(6, 4))

@@ -402,6 +402,18 @@ const liveCfg=JSON.parse(byId("livecfg").textContent);
 const statuses=["Installed","Ready","Translating","Pending","Isolated","Held"];
 let selectedRun=state.active_run||(state.runs&&state.runs[0]?state.runs[0].run:null);
 let autoTimer=null;
+const runUiState=new Map();
+
+function getUiState(runId,batchCount){
+  if(!runUiState.has(runId)){
+    runUiState.set(runId,{
+      batchFilter:"All",batchPage:0,batchSearch:"",
+      selectedStatus:"All",epPage:0,epSearch:"",
+      allExpanded:batchCount<=6,expandedBatches:new Set()
+    });
+  }
+  return runUiState.get(runId);
+}
 
 function add(parent,tag,text="",cls=""){
   const node=document.createElement(tag);
@@ -500,7 +512,10 @@ function renderActiveRun(){
   }
   byId("name").textContent=data.family+" / "+data.run;
   const badgesEl=byId("badges");badgesEl.replaceChildren();
-  for(const b of [data.mode,data.mode==="Web"?"GitHub MCP":"Built-in self-audit","Glossary v4",data.db,data.wrap,data.auto_insert_box]){
+  const ghBadge=data.web_publish_state==="published"?"GitHub Live"
+    :(data.web_publish_state==="partial"?"GitHub Partial"
+    :(data.mode==="Hybrid"?"Local Only":""));
+  for(const b of [data.mode,ghBadge,data.mode==="Web"?"GitHub MCP":"Built-in self-audit","Glossary v4",data.db,data.wrap,data.auto_insert_box]){
     if(b)add(badgesEl,"span",b,"pill");
   }
   const metricsEl=byId("metrics");metricsEl.replaceChildren();
@@ -511,6 +526,7 @@ function renderActiveRun(){
   byId("count").textContent=counts.Installed+" / "+episodes.length+" installed";
   byId("retry").hidden=!(counts.Isolated||data.open_isolations>0);
 
+  const ui=getUiState(data.run,batches.length);
   const batchesHost=byId("batches");batchesHost.replaceChildren();
   const batchFilters=byId("batchFilters");batchFilters.replaceChildren();
   const batchPager=byId("batchPager");batchPager.replaceChildren();
@@ -523,13 +539,10 @@ function renderActiveRun(){
       ?("Agent Batches ("+batches.length+") · Nested Web/ZIP Segments ("+totalSegs+")")
       :("Batches ("+batches.length+")");
 
-    const collapseByDefault=batches.length>6;
-    let allExpanded=!collapseByDefault;
-    let batchFilter="All";
-    let batchPage=0;
     const BATCH_PAGE_SIZE=25;
+    byId("batchSearch").value=ui.batchSearch;
     toggleAllBtn.classList.toggle("hidden",totalSegs===0);
-    toggleAllBtn.textContent=allExpanded?"Collapse All Segments":"Expand All Segments";
+    toggleAllBtn.textContent=ui.allExpanded?"Collapse All Segments":"Expand All Segments";
 
     const batchItems=batches.map(b=>{
       const totals=(b.counts&&b.counts.Installed!=null)?b.counts:(perBatch.get(b.id)||{});
@@ -541,18 +554,22 @@ function renderActiveRun(){
       return {b,totals,done,actionNeeded,translating,searchText};
     });
 
+    const unpubLabel=data.web_configured
+      ?"GitHub MCP (Not published yet — Option 9 -> Publish)"
+      :"GitHub MCP (Set web_repo in Settings)";
+
     function drawBatches(){
-      const q=(byId("batchSearch").value||"").trim().toLowerCase();
+      const q=(ui.batchSearch||"").trim().toLowerCase();
       const filtered=batchItems.filter(it=>{
-        if(batchFilter==="Remaining"&&it.done)return false;
-        if(batchFilter==="Translating"&&!it.translating)return false;
-        if(batchFilter==="Action Needed"&&!it.actionNeeded)return false;
-        if(batchFilter==="Done"&&!it.done)return false;
+        if(ui.batchFilter==="Remaining"&&it.done)return false;
+        if(ui.batchFilter==="Translating"&&!it.translating)return false;
+        if(ui.batchFilter==="Action Needed"&&!it.actionNeeded)return false;
+        if(ui.batchFilter==="Done"&&!it.done)return false;
         return !q||it.searchText.includes(q);
       });
       const totalPages=Math.max(1,Math.ceil(filtered.length/BATCH_PAGE_SIZE));
-      if(batchPage>=totalPages)batchPage=totalPages-1;
-      const slice=filtered.slice(batchPage*BATCH_PAGE_SIZE,(batchPage+1)*BATCH_PAGE_SIZE);
+      if(ui.batchPage>=totalPages)ui.batchPage=totalPages-1;
+      const slice=filtered.slice(ui.batchPage*BATCH_PAGE_SIZE,(ui.batchPage+1)*BATCH_PAGE_SIZE);
       batchesHost.replaceChildren();
       const segDetailsNodes=[];
       for(const {b,totals,done} of slice){
@@ -579,8 +596,9 @@ function renderActiveRun(){
             if(b.folder)add(card,"div",'codex --cd "'+b.folder+'"',"meta");
           }
           const det=add(card,"details");
-          det.open=allExpanded&&!done;
-          segDetailsNodes.push(det);
+          det.open=ui.expandedBatches.has(b.id)||(ui.allExpanded&&!done);
+          det.ontoggle=()=>{if(det.open)ui.expandedBatches.add(b.id);else ui.expandedBatches.delete(b.id);};
+          segDetailsNodes.push({det,bid:b.id});
           add(det,"summary","Nested Web AI / ZIP / GitHub MCP Segments ("+segs.length+")");
           const sGrid=add(det,"div","","seg-grid");
           for(const seg of segs){
@@ -595,7 +613,7 @@ function renderActiveRun(){
             if(seg.web_shard)add(sp,"span","GitHub "+seg.web_shard,"badge Ready");
             const scounts=seg.counts||{};
             for(const s of statuses)if(scounts[s])add(sp,"span",s+" "+scounts[s],"badge "+s);
-            const disabledWeb=seg.web_prompt?[]:["GitHub MCP (Set web_repo in Settings)"];
+            const disabledWeb=seg.web_prompt?[]:[unpubLabel];
             addActionBar(sc,[
               ["Copy Local Agent Prompt ("+seg.id+")",seg.agent_prompt,"primary"],
               ["Copy Web AI ZIP Prompt",seg.zip_prompt,""],
@@ -604,7 +622,7 @@ function renderActiveRun(){
             if(seg.zip)add(sc,"div","ZIP: "+seg.zip,"meta");
           }
         }else{
-          const disabledWeb=(data.mode==="Hybrid"&&!b.web_prompt)?["GitHub MCP (Set web_repo in Settings)"]:[];
+          const disabledWeb=(data.mode==="Hybrid"&&!b.web_prompt)?[unpubLabel]:[];
           addActionBar(card,[
             ["Copy Agent Prompt",b.agent_prompt||b.prompt,"primary"],
             ["Copy ZIP Prompt",b.zip_prompt,""],
@@ -613,30 +631,34 @@ function renderActiveRun(){
         }
       }
       toggleAllBtn.onclick=()=>{
-        allExpanded=!allExpanded;
-        for(const d of segDetailsNodes)d.open=allExpanded;
-        toggleAllBtn.textContent=allExpanded?"Collapse All Segments":"Expand All Segments";
+        ui.allExpanded=!ui.allExpanded;
+        ui.expandedBatches.clear();
+        for(const {det,bid} of segDetailsNodes){
+          det.open=ui.allExpanded;
+          if(ui.allExpanded)ui.expandedBatches.add(bid);
+        }
+        toggleAllBtn.textContent=ui.allExpanded?"Collapse All Segments":"Expand All Segments";
       };
       batchPager.replaceChildren();
       if(totalPages>1){
-        const prev=add(batchPager,"button","Prev Batches");prev.disabled=batchPage===0;
-        prev.onclick=()=>{batchPage--;drawBatches();};
-        add(batchPager,"span","Page "+(batchPage+1)+" / "+totalPages+" ("+filtered.length+" batches)","meta");
-        const next=add(batchPager,"button","Next Batches");next.disabled=batchPage>=totalPages-1;
-        next.onclick=()=>{batchPage++;drawBatches();};
+        const prev=add(batchPager,"button","Prev Batches");prev.disabled=ui.batchPage===0;
+        prev.onclick=()=>{ui.batchPage--;drawBatches();};
+        add(batchPager,"span","Page "+(ui.batchPage+1)+" / "+totalPages+" ("+filtered.length+" batches)","meta");
+        const next=add(batchPager,"button","Next Batches");next.disabled=ui.batchPage>=totalPages-1;
+        next.onclick=()=>{ui.batchPage++;drawBatches();};
       }
     }
 
     for(const label of ["All","Remaining","Translating","Action Needed","Done"]){
       const btn=add(batchFilters,"button",label);
-      btn.setAttribute("aria-pressed",String(label===batchFilter));
+      btn.setAttribute("aria-pressed",String(label===ui.batchFilter));
       btn.onclick=()=>{
-        batchFilter=label;batchPage=0;
+        ui.batchFilter=label;ui.batchPage=0;
         for(const o of batchFilters.children)o.setAttribute("aria-pressed",String(o===btn));
         drawBatches();
       };
     }
-    byId("batchSearch").oninput=()=>{batchPage=0;drawBatches();};
+    byId("batchSearch").oninput=e=>{ui.batchSearch=e.target.value||"";ui.batchPage=0;drawBatches();};
     drawBatches();
   }else{
     byId("dispatch").hidden=true;byId("handoff").hidden=false;
@@ -659,16 +681,15 @@ function renderActiveRun(){
     e,status:e.status,
     text:[e.id,e.title,e.batch,e.segment,e.status,e.reason].join(" ").toLowerCase()
   }));
-  let selectedStatus="All";
-  let epPage=0;
   const EP_PAGE_SIZE=50;
+  byId("search").value=ui.epSearch;
 
   function drawEpisodes(){
-    const q=(byId("search").value||"").trim().toLowerCase();
-    const filtered=epItems.filter(it=>(selectedStatus==="All"||it.status===selectedStatus)&&(!q||it.text.includes(q)));
+    const q=(ui.epSearch||"").trim().toLowerCase();
+    const filtered=epItems.filter(it=>(ui.selectedStatus==="All"||it.status===ui.selectedStatus)&&(!q||it.text.includes(q)));
     const totalPages=Math.max(1,Math.ceil(filtered.length/EP_PAGE_SIZE));
-    if(epPage>=totalPages)epPage=totalPages-1;
-    const slice=filtered.slice(epPage*EP_PAGE_SIZE,(epPage+1)*EP_PAGE_SIZE);
+    if(ui.epPage>=totalPages)ui.epPage=totalPages-1;
+    const slice=filtered.slice(ui.epPage*EP_PAGE_SIZE,(ui.epPage+1)*EP_PAGE_SIZE);
     const tbody=byId("rows");tbody.replaceChildren();
     for(const {e} of slice){
       const tr=add(tbody,"tr");
@@ -682,25 +703,25 @@ function renderActiveRun(){
     byId("matches").textContent=filtered.length+" of "+epItems.length+" episodes";
     const pager=byId("epPager");pager.replaceChildren();
     if(totalPages>1){
-      const prev=add(pager,"button","Prev 50");prev.disabled=epPage===0;
-      prev.onclick=()=>{epPage--;drawEpisodes();};
-      add(pager,"span","Page "+(epPage+1)+" / "+totalPages,"meta");
-      const next=add(pager,"button","Next 50");next.disabled=epPage>=totalPages-1;
-      next.onclick=()=>{epPage++;drawEpisodes();};
+      const prev=add(pager,"button","Prev 50");prev.disabled=ui.epPage===0;
+      prev.onclick=()=>{ui.epPage--;drawEpisodes();};
+      add(pager,"span","Page "+(ui.epPage+1)+" / "+totalPages,"meta");
+      const next=add(pager,"button","Next 50");next.disabled=ui.epPage>=totalPages-1;
+      next.onclick=()=>{ui.epPage++;drawEpisodes();};
     }
   }
 
   const epFilters=byId("filters");epFilters.replaceChildren();
   for(const s of ["All",...statuses]){
     const btn=add(epFilters,"button",s+" ("+(s==="All"?episodes.length:counts[s])+")");
-    btn.setAttribute("aria-pressed",String(s===selectedStatus));
+    btn.setAttribute("aria-pressed",String(s===ui.selectedStatus));
     btn.onclick=()=>{
-      selectedStatus=s;epPage=0;
+      ui.selectedStatus=s;ui.epPage=0;
       for(const o of epFilters.children)o.setAttribute("aria-pressed",String(o===btn));
       drawEpisodes();
     };
   }
-  byId("search").oninput=()=>{epPage=0;drawEpisodes();};
+  byId("search").oninput=e=>{ui.epSearch=e.target.value||"";ui.epPage=0;drawEpisodes();};
   drawEpisodes();
   byId("hint").textContent=data.complete
     ?"Complete. Option 3 in story.bat can undo this installation."
