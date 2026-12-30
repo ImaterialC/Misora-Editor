@@ -372,6 +372,27 @@ def audit_partial(packet, answer, assignment, sources, *, fallback=None):
     return valid, defects
 
 
+_QUOTED_SPAN_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”|「[^」\n]*」')
+_FIRST_PERSON_RE = re.compile(r"\b(?:I|I'm|I've|I'll|I'd|my|mine|myself)\b")
+
+
+def _persona_drift_warnings(packet, line, text):
+    """Non-blocking mechanical persona check for review visibility."""
+    spk_id = line.get("speaker")
+    if spk_id is None:
+        return []
+    profile = packet.get("speakers", {}).get(str(spk_id))
+    if not isinstance(profile, dict):
+        return []
+    out = []
+    if profile.get("self_ref_style") == "third_person_name":
+        unquoted = _QUOTED_SPAN_RE.sub("", text)
+        if _FIRST_PERSON_RE.search(unquoted):
+            name = profile.get("en") or str(spk_id)
+            out.append(f"persona: {name} uses third_person_name self-reference (avoid first-person I/my)")
+    return out
+
+
 def audit(packet, answer, assignment, sources):
     if (set(answer) != {"version", "lines"} or type(answer["version"]) is not int
             or answer["version"] != 4 or not isinstance(answer["lines"], dict)
@@ -385,8 +406,9 @@ def audit(packet, answer, assignment, sources):
         except ValueError as exc:
             raise ValueError(f"{key}: {exc}") from exc
         restored[key] = text
-        if warnings:
-            flags[key] = warnings
+        merged = list(warnings or ()) + _persona_drift_warnings(packet, line, text)
+        if merged:
+            flags[key] = merged
     collapsed = _collapse(packet["lines"], answer["lines"])
     if collapsed:
         raise ValueError(COLLAPSE_REASON + ": " + ", ".join(sorted(collapsed)))
@@ -395,10 +417,14 @@ def audit(packet, answer, assignment, sources):
 
 BATCH_RULE = (
     'Write _out.txt: @batch <tok>, then @ID + 1 line (or @hold ID + reason), end with @end. '
-    'Escape leading @ as @@. Keep tags/vars/[[G_...]] masks. Run step _out.txt until rem=0.'
+    'Escape leading @ as @@. Keep tags/vars/[[G_...]] masks. '
+    'PERSONA: Strictly match each speaker\'s tone, calls_yuuki, self_ref_style '
+    '(third_person_name speaks in 3rd person, never I/my), first_person_jp/speech_markers_jp, '
+    'Avoid rules, and quoted tl_guidance examples. Run step _out.txt until rem=0.'
 )
 SAFE_NAME = re.compile(r"(?:[0-9]{7}|(?:love|shiori|gacha|movie)_[0-9]+|[0-9a-f]{24})")
 _SEEN_CTX = ".worker_seen.json"
+_SPEAKER_REFRESH_INTERVAL = 8
 _MAX_INLINE_SELF_HEAL = 5
 _WINDOW_MAX_LINES = 120
 _WINDOW_MAX_CHARS = 6000
@@ -511,7 +537,7 @@ def _emit(*row):
 
 def _load_seen(results: Path, key: str, *, reset: bool = False) -> dict:
     path = results / _SEEN_CTX
-    empty = {"job": key, "speakers": [], "tok": [], "terms": []}
+    empty = {"job": key, "speakers": [], "tok": [], "terms": [], "episode": None, "batch_count": 0}
     if reset:
         try:
             path.unlink(missing_ok=True)
@@ -523,6 +549,8 @@ def _load_seen(results: Path, key: str, *, reset: bool = False) -> dict:
             data = read(path)
             if (isinstance(data, dict) and data.get("job") == key
                     and all(isinstance(data.get(k), list) for k in ("speakers", "tok", "terms"))):
+                data.setdefault("episode", None)
+                data.setdefault("batch_count", 0)
                 return data
     except (ValueError, OSError):
         pass
@@ -547,6 +575,15 @@ def _print_window(sid, family, packet, keys, previous, token, counts, first, sta
         _emit("meta", packet["meta"])
     lines = packet["lines"]
     window = [lines[key] for key in keys]
+    if seen is not None:
+        ep_changed = seen.get("episode") not in (None, sid)
+        batch_count = (1 if ep_changed else int(seen.get("batch_count", 0)) + 1)
+        if ep_changed or (batch_count > 1 and (batch_count - 1) % _SPEAKER_REFRESH_INTERVAL == 0):
+            # Re-emit active speaker personas at every new episode and periodically on long episodes
+            # so character voice, Avoid rules, and dialogue examples stay fresh in context.
+            seen["speakers"] = []
+        seen["episode"] = sid
+        seen["batch_count"] = batch_count
     seen_spk = set(seen["speakers"]) if seen is not None else set()
     seen_tok = set(seen["tok"]) if seen is not None else set()
     seen_terms = set(seen["terms"]) if seen is not None else set()

@@ -8,6 +8,7 @@ import io
 import os
 from pathlib import Path
 import stat
+import threading
 from typing import Any, List, Optional, Tuple, Union
 
 from . import bundle_io, story_resilience as _resilience
@@ -121,9 +122,10 @@ def load_story_bytes(bundle_path, raw_bundle_bytes, fp, *, sid=None, asset_name=
     """Parse the same immutable bytes used for hashing, including on an empty inventory."""
     try:
         unity = bundle_io.get_unitypy()
-        # UnityPy prints the same parse error it raises. Keep the exception on the
-        # episode hold without echoing it once per bundle during batch extraction.
-        with redirect_stdout(io.StringIO()) if sid is not None else nullcontext():
+        # UnityPy prints the same parse error it raises. Only suppress stdout on the
+        # main thread because redirect_stdout mutates process-global sys.stdout.
+        use_redirect = sid is not None and threading.current_thread() is threading.main_thread()
+        with redirect_stdout(io.StringIO()) if use_redirect else nullcontext():
             env = unity.load(raw_bundle_bytes)
     except bundle_io.BundleIOError as exc:
         raise StoryIOError(str(exc)) from exc

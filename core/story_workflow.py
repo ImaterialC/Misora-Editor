@@ -24,7 +24,7 @@ from itertools import groupby
 from pathlib import Path
 from typing import Any
 
-from . import story_apply, story_holds, story_kyouka, story_progress as _progress, story_reset
+from . import story_apply, story_holds, story_kyouka, story_parallel as _parallel, story_progress as _progress, story_reset
 from . import story_dashboard as dashboard
 from . import story_resilience as _resilience
 from . import story_worker as worker
@@ -84,6 +84,31 @@ from .story_launcher import (
 
 _UNSET = object()
 _LIPSYNC_CACHE_FILE = "lipsync_inspect_cache.json"
+_DEFAULT_OPENED = opened
+_DEFAULT_BUILD = build
+_DEFAULT_INSPECT_LIPSYNC = inspect_lipsync_bundle
+_DEFAULT_APPLY_INSTALL = story_apply.install
+_DEFAULT_APPLY_REBUILD = story_apply.rebuild
+
+
+def _safe_dir_files(directory: Path) -> set[str] | None:
+    """Verify directory once against reparse points and return regular child filenames via scandir."""
+    try:
+        verified = assert_no_reparse_in_path(directory, must_exist=False)
+        if not verified.is_dir():
+            return set()
+        names: set[str] = set()
+        with os.scandir(verified) as it:
+            for entry in it:
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if stat.S_ISREG(st.st_mode) and not is_reparse_or_symlink(st):
+                    names.add(entry.name)
+        return names
+    except (OSError, StoryError):
+        return None
 
 
 def _fast_inspect_receipt(sid, output, journal, *, expected_run=None, expected_source_sha=None,
@@ -342,8 +367,16 @@ class Library:
         bar_ctx = (_progress.ProgressBar(total_bindings, f"Verifying {self.family.name} runs & receipts")
                    if show_progress and total_bindings > 0 else None)
         bar = bar_ctx.__enter__() if bar_ctx else None
+        dir_cache: dict[Path, set[str] | None] = {}
+
+        def _dir_files(folder: Path) -> set[str] | None:
+            if folder not in dir_cache:
+                dir_cache[folder] = _safe_dir_files(folder)
+            return dir_cache[folder]
+
         try:
             for run_id, record in valid_runs:
+                receipt_files = _dir_files(self.state / run_id)
                 for sid in record["bindings"]:
                     if bar:
                         bar.advance(1, detail=sid)
@@ -351,12 +384,15 @@ class Library:
                         self._warn("run", "invalid_run_id", f"Run {run_id} has invalid ID {sid!r}")
                         continue
                     binding = record["bindings"][sid]
-                    result = self._reply(run_id, sid) if binding and "hold" not in binding else None
-                    state, _, reason = _fast_inspect_receipt(
-                        sid, self.output, self.state / run_id / (sid + ".json"),
-                        expected_run=run_id, expected_source_sha=(binding or {}).get("sha"),
-                        sha_cache=sha_cache,
-                    )
+                    receipt_name = sid + ".json"
+                    if receipt_files is not None and receipt_name not in receipt_files:
+                        state, reason = "missing", ""
+                    else:
+                        state, _, reason = _fast_inspect_receipt(
+                            sid, self.output, self.state / run_id / receipt_name,
+                            expected_run=run_id, expected_source_sha=(binding or {}).get("sha"),
+                            sha_cache=sha_cache,
+                        )
                     if state in _RECEIPT_ALERTS:
                         if not self.interactive:
                             print(run_id, sid, state, reason)
@@ -373,26 +409,53 @@ class Library:
                         if sid in self.proven or record["manifest"][sid] != self.manifest.get(sid):
                             continue
                         status = "held"
-                    elif result and result.exists():
-                        try:
-                            worker.decode_episode_reply(result.read_bytes())
-                            status = "received"
-                        except (ValueError, OSError):
-                            status = "invalid result"
                     else:
-                        status = "queued"
-                        agent_hash = _transport(record, binding).get("agent_hash") if result else None
-                        if agent_hash:
-                            ckpt_base = self.result(run_id, sid)
-                            checkpoint = checked(ckpt_base.with_name(".ckpt_" + ckpt_base.name))
+                        # Fast directory-cached lookup before touching per-episode reply/checkpoint paths.
+                        has_file = bool(binding and "file" in binding)
+                        result = None
+                        reply_exists = False
+                        if has_file:
+                            name = binding["file"]
+                            batch_id = binding.get("batch")
+                            res_dir = self.root / "exchange" / run_id / (batch_id or "") / "results"
+                            ret_files = None
+                            if record.get("via") == "hybrid" and batch_id:
+                                ah = _transport(record, binding).get("agent_hash")
+                                if ah and re.fullmatch("[0-9a-f]{64}", ah):
+                                    ret_files = _dir_files(self.jobs / run_id / "returns" / ah)
+                            local_files = _dir_files(res_dir)
+                            json_name, txt_name = name + ".json", name + ".txt"
+                            if (ret_files is not None and json_name in ret_files) or (
+                                local_files is not None and (json_name in local_files or txt_name in local_files)
+                            ) or (ret_files is None and record.get("via") == "hybrid" and batch_id) or local_files is None:
+                                result = self._reply(run_id, sid)
+                                reply_exists = result.exists()
+                        if reply_exists and result is not None:
                             try:
-                                _, _, isolated, finished = worker.checkpoint_details(
-                                    checkpoint, agent_hash, binding["lines"])
-                                if finished and isolated:
-                                    # Keep the reservation until apply durably records the case.
-                                    status = "Isolated"
+                                worker.decode_episode_reply(result.read_bytes())
+                                status = "received"
                             except (ValueError, OSError):
                                 status = "invalid result"
+                        else:
+                            status = "queued"
+                            agent_hash = _transport(record, binding).get("agent_hash") if has_file else None
+                            if agent_hash:
+                                name = binding["file"]
+                                batch_id = binding.get("batch")
+                                res_dir = self.root / "exchange" / run_id / (batch_id or "") / "results"
+                                local_files = _dir_files(res_dir)
+                                ckpt_name = f".ckpt_{name}.json"
+                                if local_files is None or ckpt_name in local_files:
+                                    ckpt_base = self.result(run_id, sid)
+                                    checkpoint = checked(ckpt_base.with_name(".ckpt_" + ckpt_base.name))
+                                    try:
+                                        _, _, isolated, finished = worker.checkpoint_details(
+                                            checkpoint, agent_hash, binding["lines"])
+                                        if finished and isolated:
+                                            # Keep the reservation until apply durably records the case.
+                                            status = "Isolated"
+                                    except (ValueError, OSError):
+                                        status = "invalid result"
                     self.busy.setdefault(sid, status)
         finally:
             if bar_ctx:
@@ -402,6 +465,7 @@ class Library:
         self.new -= self.installed.keys() | self.busy.keys() | self.proven
         self.available = set()
         candidates = sorted(self.manifest.keys() - self.proven)
+        cdn_files = _safe_dir_files(self.sources)
         avail_ctx = (_progress.ProgressBar(len(candidates), f"Checking {self.family.name} CDN sources")
                      if show_progress and len(candidates) > 200 else None)
         avail_bar = avail_ctx.__enter__() if avail_ctx else None
@@ -409,6 +473,10 @@ class Library:
             for sid in candidates:
                 if avail_bar:
                     avail_bar.advance(1, detail=sid)
+                if cdn_files is not None and sid not in self.bundle_paths:
+                    if any(name in cdn_files for name in self.family.source_names(sid)):
+                        self.available.add(sid)
+                    continue
                 try:
                     if self.source(sid).is_file():
                         self.available.add(sid)
@@ -446,37 +514,52 @@ class Library:
                     continue
                 uncached.append((sid, src, st.st_size, st.st_mtime_ns, md5))
             if uncached:
-                bar_ctx = (_progress.ProgressBar(len(uncached), "Inspecting LipSync bundles")
+                cpu_workers = _parallel.default_cpu_workers(getattr(self.paths, "workers", 0))
+                use_procs = inspect_lipsync_bundle is _DEFAULT_INSPECT_LIPSYNC
+                tasks = [(sid, str(src), size, mtime_ns, md5) for sid, src, size, mtime_ns, md5 in uncached]
+                src_by_sid = {sid: src for sid, src, *_ in uncached}
+
+                def _inspect_fallback(task):
+                    sid, src_str, size, mtime_ns, md5 = task
+                    insp = inspect_lipsync_bundle(Path(src_str), require_japanese=True)
+                    return sid, size, mtime_ns, md5, insp.status, insp.message or ""
+
+                def _on_timeout(task, _err):
+                    sid, _src_str, size, mtime_ns, md5 = task
+                    return sid, size, mtime_ns, md5, "__timeout__", ""
+
+                bar_ctx = (_progress.ProgressBar(len(uncached), f"Inspecting LipSync bundles ({cpu_workers} CPUs)")
                            if show_progress or len(uncached) > 3 else None)
                 bar = bar_ctx.__enter__() if bar_ctx else None
                 try:
-                    for sid, src, size, mtime_ns, md5 in uncached:
-                        if bar:
-                            bar.advance(1, detail=sid)
-                        try:
-                            inspection = _resilience.run_bounded(
-                                lambda p=src: inspect_lipsync_bundle(p, require_japanese=True),
-                                timeout=_resilience.DEFAULT_LIPSYNC_INSPECT_TIMEOUT,
-                            )
-                        except TimeoutError:
+                    results = _parallel.parallel_process_map(
+                        tasks,
+                        _parallel.inspect_lipsync_worker,
+                        max_workers=cpu_workers,
+                        allow_processes=use_procs,
+                        fallback_fn=_inspect_fallback,
+                        per_item_timeout=_resilience.DEFAULT_LIPSYNC_INSPECT_TIMEOUT,
+                        timeout_factory=_on_timeout,
+                        on_progress=(lambda _n, _t, task: bar.advance(1, detail=task[0])) if bar else None,
+                    )
+                    for sid, size, mtime_ns, md5, status, message in results:
+                        if status == "__timeout__":
                             self.skipped[sid] = "skip/inspect_timeout"
                             self._warn(
                                 "lipsync", "inspect_timeout",
                                 f"{sid}: LipSync inspect exceeded {_resilience.DEFAULT_LIPSYNC_INSPECT_TIMEOUT:.0f}s (possible corrupt bundle)",
-                                src,
+                                src_by_sid.get(sid),
                             )
                             continue
-                        except InterruptedError:
-                            raise KeyboardInterrupt
                         cache[sid] = {
                             "size": size, "mtime_ns": mtime_ns, "md5": md5,
-                            "status": inspection.status, "message": inspection.message or "",
+                            "status": status, "message": message,
                         }
                         dirty_cache = True
-                        if inspection.status != INSPECT_TRANSLATABLE:
-                            self.skipped[sid] = "skip/" + inspection.status
-                            if inspection.message and not self.interactive:
-                                print(sid, inspection.message)
+                        if status != INSPECT_TRANSLATABLE:
+                            self.skipped[sid] = "skip/" + status
+                            if message and not self.interactive:
+                                print(sid, message)
                 finally:
                     if bar_ctx:
                         bar_ctx.__exit__(None, None, None)
@@ -634,6 +717,8 @@ class Library:
             resolution = units.resolve(self.dispatch_db(no_db), glossary, no_db=no_db)
         evidence = worker.read(checked(self.paths.attribution)) if self.paths.attribution else {}
         bindings = {}
+        packets_by_sid: dict[str, dict[str, Any]] = {}
+        cpu_workers = _parallel.default_cpu_workers(getattr(self.paths, "workers", 0))
         # The run record is the commit point. Never expose a partly written job.
         with tempfile.TemporaryDirectory(dir=ensure_safe_directory(self.jobs)) as temp:
             stage = Path(temp) / run
@@ -647,24 +732,57 @@ class Library:
                     source = self.source(sid)
                     with opened(source, self.family, sid) as loaded:
                         category = "packet validation"
-                        binding, fields, state, packet = build(loaded, glossary, resolution, evidence.get(sid))
+                        binding, fields, state, packet = build(
+                            loaded, glossary, resolution, evidence.get(sid), copy_snapshot=False,
+                        )
                 except (ValueError, IndexError, StoryError, OSError, BundleIOError) as exc:
-                    bindings[sid] = {"hold": str(exc), "category": story_holds.category(str(exc), category)}
-                    return
+                    return sid, {"hold": str(exc), "category": story_holds.category(str(exc), category)}, None
                 binding["file"] = sid
                 binding["lines"] = len(packet["lines"])
                 binding["voices"] = len(packet.get("speakers", {}))
                 binding["title"] = packet.get("meta", {}).get("title", "")
-                bindings[sid] = binding
                 worker.save(stage / f"{sid}.json", {"fields": fields})
                 write_bytes_atomic(stage / f"{sid}.state", state.encode(), overwrite=False)
-                worker.save(stage / f"{sid}.packet", packet)
+                return sid, binding, packet
 
             pending_sids = [sid for sid in record["bindings"] if sid not in self.proven]
-            with _progress.ProgressBar(len(pending_sids), f"Extracting {self.family.name} packets") as bar:
-                for sid in pending_sids:
-                    bar.advance(1, detail=sid)
-                    stage_episode(sid)
+            use_procs = (
+                opened is _DEFAULT_OPENED
+                and build is _DEFAULT_BUILD
+                and self.glossary_path.is_dir()
+                and len(pending_sids) >= _parallel.DEFAULT_PROCESS_THRESHOLD
+                and cpu_workers > 1
+            )
+            extract_tasks = []
+            for sid in pending_sids:
+                if self.manifest.get(sid) != record["manifest"][sid]:
+                    raise ValueError(f"{sid}: manifest changed before dispatch")
+                try:
+                    src_path = self.source(sid)
+                except (ValueError, StoryError, OSError) as exc:
+                    bindings[sid] = {"hold": str(exc),
+                                     "category": story_holds.category(str(exc), "container or story parse failure")}
+                    continue
+                extract_tasks.append((sid, str(src_path), str(stage), evidence.get(sid)))
+
+            if extract_tasks:
+                bar_label = (f"Extracting {self.family.name} packets ({cpu_workers} CPUs)"
+                             if use_procs else f"Extracting {self.family.name} packets")
+                with _progress.ProgressBar(len(extract_tasks), bar_label) as bar:
+                    extracted = _parallel.parallel_process_map(
+                        extract_tasks,
+                        _parallel.extract_episode_worker,
+                        initializer=_parallel.init_extract_worker,
+                        initargs=(str(self.glossary_path), resolution, self.family.name),
+                        max_workers=cpu_workers,
+                        allow_processes=use_procs,
+                        fallback_fn=lambda task: stage_episode(task[0]),
+                        on_progress=lambda _n, _t, task: bar.advance(1, detail=task[0]),
+                    )
+                for sid, binding, packet in extracted:
+                    bindings[sid] = binding
+                    if packet is not None:
+                        packets_by_sid[sid] = packet
             holds = {sid: b["category"] for sid, b in bindings.items() if "hold" in b}
             choice = _interactive.hold_options(holds, interactive=self.interactive)
             if choice in ("1", "2"):
@@ -673,8 +791,12 @@ class Library:
                 for sid, reason in results.items():
                     if reason in story_holds.EMPTY:
                         del bindings[sid]
+                        packets_by_sid.pop(sid, None)
                     elif reason == story_holds.RECOVERED:
-                        stage_episode(sid)
+                        _, rec_binding, rec_packet = stage_episode(sid)
+                        bindings[sid] = rec_binding
+                        if rec_packet is not None:
+                            packets_by_sid[sid] = rec_packet
                 remaining = sum("hold" in item for item in bindings.values())
                 if remaining:
                     print("Still held:", remaining)
@@ -684,17 +806,31 @@ class Library:
                     if "hold" not in item:
                         arcs.setdefault(sid[:4], []).append({"id": sid, "title": item["title"]})
             ready_items = [(sid, item) for sid, item in bindings.items() if "hold" not in item]
-            with _progress.ProgressBar(len(ready_items), f"Finalizing {self.family.name} packets") as bar:
-                for sid, item in ready_items:
-                    bar.advance(1, detail=sid)
-                    path = stage / f"{sid}.packet"
+
+            def _finalize_one(pair):
+                sid, item = pair
+                path = stage / f"{sid}.packet"
+                packet = packets_by_sid.get(sid)
+                if packet is None:
                     packet = worker.read(path)
-                    packet.update(episode=sid, run=run)
-                    arc = arcs.get(sid[:4], ())
-                    if len(arc) > 1 and arc[0]["id"] == sid:
-                        packet["arc_overview"] = arc
-                    worker.save(path, packet)
-                    item["packet"] = worker.digest(worker.encode(packet))
+                packet.update(episode=sid, run=run)
+                arc = arcs.get(sid[:4], ())
+                if len(arc) > 1 and arc[0]["id"] == sid:
+                    packet["arc_overview"] = arc
+                raw_pkt = worker.encode(packet)
+                write_bytes_atomic(path, raw_pkt, overwrite=True)
+                return sid, worker.digest(raw_pkt)
+
+            with _progress.ProgressBar(len(ready_items), f"Finalizing {self.family.name} packets") as bar:
+                finalized = _parallel.parallel_map(
+                    ready_items,
+                    _finalize_one,
+                    max_workers=min(8, cpu_workers),
+                    on_progress=lambda _n, _t, pair: bar.advance(1, detail=pair[0]),
+                    thread_name_prefix="misora-pkt-write",
+                )
+            for sid, pkt_digest in finalized:
+                bindings[sid]["packet"] = pkt_digest
             stage.rename(job)
         self._save_glossary_snapshot()
         self.persist(record | {"phase": "sent" if bindings else "completed", "active": bool(bindings),
@@ -840,6 +976,13 @@ class Library:
         errors = {}
         flags_by_id = record.setdefault("flags", {})
         binding_items = list(record["bindings"].items())
+        cpu_workers = _parallel.default_cpu_workers(getattr(self.paths, "workers", 0))
+        can_parallel_rebuild = (
+            story_apply.install is _DEFAULT_APPLY_INSTALL
+            and story_apply.rebuild is _DEFAULT_APPLY_REBUILD
+            and cpu_workers > 1
+        )
+        ready_installs = []
         with _progress.ProgressBar(len(binding_items), f"Applying {self.family.name} ({run})") as bar:
             for sid, binding in binding_items:
                 bar.advance(1, detail=sid)
@@ -953,6 +1096,82 @@ class Library:
                     errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
                     counts["failed"] += 1
                     continue
+                ready_installs.append((sid, binding, fields, restored, report, path))
+
+        if can_parallel_rebuild and len(ready_installs) >= _parallel.DEFAULT_PROCESS_THRESHOLD:
+            ensure_safe_directory(self.output)
+            with tempfile.TemporaryDirectory(dir=self.output, prefix=".stage-batch-") as batch_tmp:
+                stage_root = Path(batch_tmp)
+                rebuild_tasks = []
+                meta_by_sid = {}
+                for sid, binding, fields, restored, report, path in ready_installs:
+                    try:
+                        if self.manifest.get(sid) != record["manifest"][sid]:
+                            raise ValueError("CDN manifest changed")
+                        src = self.source(sid)
+                        scratch = stage_root / f"{sid}-{src.name}"
+                        rebuild_tasks.append((
+                            sid, str(src), str(scratch), binding, fields, restored,
+                            bool(self.wrap and self.family is ADV),
+                        ))
+                        meta_by_sid[sid] = (binding, report, path, src, scratch)
+                    except Exception as exc:  # noqa: BLE001
+                        counts["failed"] += 1
+                        errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                        print(sid, exc)
+
+                with _progress.ProgressBar(len(rebuild_tasks),
+                                           f"Rebuilding {self.family.name} bundles ({cpu_workers} CPUs)") as rbar:
+                    rebuilt = _parallel.parallel_process_map(
+                        rebuild_tasks,
+                        _parallel.rebuild_episode_worker,
+                        max_workers=cpu_workers,
+                        allow_processes=True,
+                        on_progress=lambda _n, _t, task: rbar.advance(1, detail=task[0]),
+                    )
+                for sid, diagnostics, scratch_sha, err in rebuilt:
+                    binding, report, path, src, scratch = meta_by_sid[sid]
+                    if err is not None:
+                        counts["failed"] += 1
+                        errors[sid] = {"reason": err, "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                        print(sid, err)
+                        continue
+                    try:
+                        flags_by_id[sid] = (sum(map(len, report["flags"].values()))
+                                            + sum(key[0] != "line" for key, _reason in report["gaps"]))
+                        review_path = checked(self.jobs / run / f"{sid}.review.json")
+                        if self.family is MOVIE:
+                            worker.save(review_path, report | {"cues": diagnostics})
+                            mflags = Counter(flag for cue in (diagnostics or ()) for flag in cue["flags"])
+                            flags_by_id[sid] += sum(mflags.values())
+                            print(sid, "subtitle review", sum(mflags.values()), "flags", review_path)
+                        else:
+                            worker.save(review_path, report)
+                        installed_now, empty_now = _scan_redirected_resources(self.resources, family=self.family)
+                        if sid in installed_now or sid in empty_now or worker.digest(src.read_bytes()) != binding["sha"]:
+                            raise ValueError("installed elsewhere or source changed")
+                        dest = self.output / self.family.filename(sid)
+                        journal = self.receipt(run, sid)
+                        receipt = {"sha": scratch_sha, "file": dest.name, "state": "pending",
+                                   "sid": str(sid), "source_sha": binding["sha"], "run": str(run)}
+                        worker.save(journal, receipt)
+                        try:
+                            story_apply.publish_file_atomic(scratch, dest, overwrite=False)
+                        except story_apply.StoryValidationError as exc:
+                            if isinstance(exc.__cause__, FileExistsError):
+                                worker.save(journal, receipt | {"state": "blocked"})
+                            raise
+                        if not story_apply._matches_output(assert_no_reparse_in_path(dest, must_exist=True), receipt):
+                            raise ValueError("installation changed")
+                        worker.save(journal, receipt | {"state": "installed"})
+                        self._resolve_case(sid, run)
+                        counts["installed"] += 1
+                    except Exception as exc:  # noqa: BLE001
+                        counts["failed"] += 1
+                        errors[sid] = {"reason": str(exc), "mtime": path.stat().st_mtime_ns if path.exists() else 0}
+                        print(sid, exc)
+        else:
+            for sid, binding, fields, restored, report, path in ready_installs:
                 try:
                     if self.manifest.get(sid) != record["manifest"][sid]:
                         raise ValueError("CDN manifest changed")
@@ -1165,6 +1384,7 @@ def main(argv=None):
     parser.add_argument("--update-master-db", action="store_true", help="update Kyouka master DB during sync")
     parser.add_argument("--auto-download", action="store_true", help="fetch missing sources for new")
     parser.add_argument("--kyouka-timeout", type=int, help="Kyouka timeout in seconds (10..3600)")
+    parser.add_argument("--workers", type=int, help="Parallel CPU workers (0=auto, 1..64)")
     parser.add_argument("--ids", help="comma-separated IDs, e.g. 1001001, love_1812 or movie_900672401")
     parser.add_argument("--arc", help="status by ID prefix, LipSync category or all")
     parser.add_argument("--via", choices=["agent", "hybrid", "zip", "web"])
@@ -1233,6 +1453,8 @@ def main(argv=None):
     overrides.update({key: getattr(args, key) for key in _TOKEN_BUDGET_KEYS if getattr(args, key) is not None})
     if args.kyouka_timeout is not None:
         overrides["kyouka_timeout_seconds"] = args.kyouka_timeout
+    if args.workers is not None:
+        overrides["workers"] = args.workers
     if args.output_subdir and args.output_subdir != DEFAULT_OUTPUT_SUBDIR:
         raise ValueError("CLI v4 only installs in Auto/Misora")
     if args.action == "config":

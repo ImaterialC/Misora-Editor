@@ -1,8 +1,9 @@
 """Private narrative addresses and the native v4 worker boundary."""
 import json
 import re
+import threading
 import unicodedata
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -287,9 +288,32 @@ def narrative_packet(assignment, addresses, state):
     return packet
 
 
+_ADV_TABLES_CACHE: "OrderedDict[tuple[str, int], tuple[set[str], tuple[dict, dict]]]" = OrderedDict()
+_ADV_TABLES_LOCK = threading.Lock()
+
+
+def _cached_adv_tables(glossary, active_entries):
+    protected_contexts = glossary.rules.get("guardrails", {}).get("protected_contexts", ())
+    key = (glossary.digest, len(active_entries))
+    with _ADV_TABLES_LOCK:
+        hit = _ADV_TABLES_CACHE.get(key)
+        if hit is not None:
+            _ADV_TABLES_CACHE.move_to_end(key)
+            return hit
+    homonyms = _homonym_npc_labels(active_entries, protected_contexts)
+    index = _nameplates(active_entries, protected_contexts)
+    val = (homonyms, index)
+    with _ADV_TABLES_LOCK:
+        _ADV_TABLES_CACHE[key] = val
+        _ADV_TABLES_CACHE.move_to_end(key)
+        while len(_ADV_TABLES_CACHE) > 4:
+            _ADV_TABLES_CACHE.popitem(last=False)
+    return val
+
+
 def build(loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=True,
-          dedup_labels=True, auto_resolve_punct=True):
-    assignment = Assignment(glossary, resolution)
+          dedup_labels=True, auto_resolve_punct=True, copy_snapshot=True):
+    assignment = Assignment(glossary, resolution, copy_snapshot=copy_snapshot)
     binding = identity(loaded)
     proofs = {}
     if evidence is not None:
@@ -298,11 +322,10 @@ def build(loaded, glossary, resolution, evidence=None, *, auto_resolve_labels=Tr
             raise ValueError("line evidence needs matching bundle sha and lines")
         proofs = evidence["lines"].copy()
     addresses = []
-    protected_contexts = glossary.rules.get("guardrails", {}).get("protected_contexts", ())
-    homonyms = (_homonym_npc_labels(assignment.engine.active_entries, protected_contexts)
-                if not isinstance(loaded.doc, (LipSyncOthersDocument, SubtitleDocument)) else set())
-    index = (_nameplates(assignment.engine.active_entries, protected_contexts)
-             if not isinstance(loaded.doc, (LipSyncOthersDocument, SubtitleDocument)) else None)
+    if not isinstance(loaded.doc, (LipSyncOthersDocument, SubtitleDocument)):
+        homonyms, index = _cached_adv_tables(glossary, assignment.engine.active_entries)
+    else:
+        homonyms, index = set(), None
     raw_fields = list(source_fields(loaded.doc))
     # Pre-check whether the episode has at least one real non-punctuation worker line
     # so pure-punctuation auto-resolution never leaves an episode with 0 worker lines.

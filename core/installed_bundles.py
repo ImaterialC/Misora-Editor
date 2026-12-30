@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import time
 import unicodedata
@@ -13,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import bundle_io, continuation_box, lipsync_others, story_config as config
-from . import story_packet, story_resilience as _resilience, story_worker as worker, subtitle_io
+from . import story_packet, story_parallel as _parallel, story_resilience as _resilience, story_worker as worker, subtitle_io
 from .monobehaviour_io import validate_finite_typetree
 from .story_bundle import _read_bundle_bytes_with_fingerprint
 from .story_family import ADV, LIPSYNC, MOVIE, FAMILIES, Family, installed_identity, matches_asset
@@ -261,7 +262,7 @@ class Audit:
     """One scan session. Only the coordinator calls progress or publishes changes."""
 
     def __init__(self, paths, *, config_path=None, backup_dir=None, progress=print,
-                 cancel_event=None, workers=4, resources=None,
+                 cancel_event=None, workers=None, resources=None,
                  item_timeout=_resilience.DEFAULT_AUDIT_ITEM_TIMEOUT):
         self.paths = paths
         if not paths.translation_root and not resources:
@@ -274,7 +275,10 @@ class Audit:
         self.state = config.checked(paths.work_dir / ".local" if paths.work_dir else app)
         self.progress = progress or (lambda message: None)
         self.cancel_event = cancel_event
-        self.workers = min(8, max(1, workers))
+        if workers is None:
+            self.workers = _parallel.default_cpu_workers(getattr(paths, "workers", 0))
+        else:
+            self.workers = min(max(8, os.cpu_count() or 8), max(1, int(workers)))
         self.item_timeout = max(0.05, float(item_timeout))
         if self.read_only:
             return  # Arbitrary inspection folders never publish files or ledger entries.

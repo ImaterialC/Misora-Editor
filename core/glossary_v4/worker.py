@@ -15,25 +15,41 @@ ADAPTER_V1 = "misora-v4-01/b3b12ded/1"
 ADAPTER = "misora-v4-01/b3b12ded/2"
 _ADAPTER_SPAN_RE = {ADAPTER_V1: _PROTECTED_SPAN_RE_V1, ADAPTER: PROTECTED_SPAN_RE}
 MAX_STATE = 32 * 1024 * 1024
-_ENGINE_CACHE: "OrderedDict[tuple[str, str], GlossaryPlaceholderEngine]" = OrderedDict()
+_ENGINE_CACHE: "OrderedDict[tuple[str, str], tuple[GlossaryPlaceholderEngine, dict, dict, dict]]" = OrderedDict()
 _ENGINE_CACHE_LOCK = threading.Lock()
 _ENGINE_CACHE_MAX = 4
 
 
-def _cached_engine(root: Snapshot, adapter: str) -> GlossaryPlaceholderEngine:
+def _cached_engine_bundle(root: Snapshot, adapter: str):
     key = (root.digest, adapter)
     with _ENGINE_CACHE_LOCK:
-        engine = _ENGINE_CACHE.get(key)
-        if engine is not None:
+        bundle = _ENGINE_CACHE.get(key)
+        if bundle is not None:
             _ENGINE_CACHE.move_to_end(key)
-            return engine
+            return bundle
     engine = GlossaryPlaceholderEngine(root, protected_span_re=_ADAPTER_SPAN_RE[adapter])
+    people = {r["id"]: r for r in engine.active_entries
+              if r["category"] == "character" and "entity_id" not in r}
+    voices = {eid: r["voice"] for eid, r in people.items() if "voice" in r}
+    # Confirm only a documented address, never all aliases of Yuuki.
+    gated = [r for r in engine.active_entries
+             if r.get("subtype") == "protagonist_nickname" and r.get("mode") == "context_gated"]
+    addresses = {
+        eid: {r["id"] for r in gated if r.get("speaker_hint") == person["en"]
+              and f"({r['jp']})" in (voices.get(eid, {}).get("calls_yuuki") or "")}
+        for eid, person in people.items()
+    }
+    bundle = (engine, people, voices, addresses)
     with _ENGINE_CACHE_LOCK:
-        _ENGINE_CACHE[key] = engine
+        _ENGINE_CACHE[key] = bundle
         _ENGINE_CACHE.move_to_end(key)
         while len(_ENGINE_CACHE) > _ENGINE_CACHE_MAX:
             _ENGINE_CACHE.popitem(last=False)
-    return engine
+    return bundle
+
+
+def _cached_engine(root: Snapshot, adapter: str) -> GlossaryPlaceholderEngine:
+    return _cached_engine_bundle(root, adapter)[0]
 
 
 def state_digest(text: str) -> str:
@@ -42,7 +58,8 @@ def state_digest(text: str) -> str:
 
 
 class Assignment:
-    def __init__(self, root: Snapshot, snapshot: dict | None = None, *, adapter: str = ADAPTER):
+    def __init__(self, root: Snapshot, snapshot: dict | None = None, *, adapter: str = ADAPTER,
+                 copy_snapshot: bool = True):
         """Pass a loaded glossary and, optionally, the result of units.resolve."""
         self._root = root
         if snapshot is not None and snapshot.get("glossary") != root.digest:
@@ -52,19 +69,8 @@ class Assignment:
         if not isinstance(adapter, str) or adapter not in _ADAPTER_SPAN_RE:
             raise ValueError("Unknown assignment adapter")
         self._adapter = adapter
-        self.engine = _cached_engine(root, adapter)
-        self._people = {r["id"]: r for r in self.engine.active_entries
-                       if r["category"] == "character" and "entity_id" not in r}
-        self._voices = {eid: r["voice"] for eid, r in self._people.items() if "voice" in r}
-        # Confirm only a documented address, never all aliases of Yuuki.
-        gated = [r for r in self.engine.active_entries
-                 if r.get("subtype") == "protagonist_nickname" and r.get("mode") == "context_gated"]
-        self._addresses = {
-            eid: {r["id"] for r in gated if r.get("speaker_hint") == person["en"]
-                  and f"({r['jp']})" in (self._voices.get(eid, {}).get("calls_yuuki") or "")}
-            for eid, person in self._people.items()
-        }
-        self._snapshot = deepcopy(snapshot)
+        self.engine, self._people, self._voices, self._addresses = _cached_engine_bundle(root, adapter)
+        self._snapshot = deepcopy(snapshot) if copy_snapshot else snapshot
         self.gaps = {}
         self._original = {}
         self._line_keys = set()
@@ -184,7 +190,7 @@ class Assignment:
                         if person.get(key):
                             profile[key] = person[key]
                     voice = self._voices.get(speaker, {})
-                    for key in ("tone", "calls_yuuki", "tl_guidance"):
+                    for key in ("tone", "calls_yuuki", "first_person_jp", "speech_markers_jp", "tl_guidance"):
                         if voice.get(key):
                             profile[key] = voice[key]
                 # Avoid emitting hollow speaker entries for minor NPCs with no voice/pronoun guidance.

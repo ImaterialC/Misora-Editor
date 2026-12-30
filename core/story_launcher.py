@@ -10,6 +10,7 @@ import time
 import zipfile
 import zlib
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -279,40 +280,40 @@ def _inspect_glossary_health(translation_root: Path | None) -> _resilience.PathH
 
 
 def _probe_workspace(paths, no_db: bool, cfg: Path) -> dict[str, _resilience.PathHealth]:
-    """Non-blocking preflight health check for every configured directory/DB/glossary."""
+    """Parallel non-blocking preflight health check for every configured directory/DB/glossary."""
     health: dict[str, _resilience.PathHealth] = {}
-    with _progress.Spinner("Checking workspace paths & drives", auto_tick=True, cancel_hint=True) as sp:
-        sp.tick("CDN root")
-        health["cdn_root"] = _resilience.probe_path_health(
-            paths.cdn_root, expect="dir", allow_missing=True, on_tick=sp.tick,
-        )
-        sp.tick("TL project")
-        health["translation_root"] = _resilience.probe_path_health(
-            paths.translation_root, expect="dir", validator=_is_translation_root, on_tick=sp.tick,
-        )
+    with _progress.Spinner("Checking workspace paths & drives (parallel)", auto_tick=True, cancel_hint=True) as sp:
+        tasks = {
+            "cdn_root": lambda: _resilience.probe_path_health(
+                paths.cdn_root, expect="dir", allow_missing=True,
+            ),
+            "translation_root": lambda: _resilience.probe_path_health(
+                paths.translation_root, expect="dir", validator=_is_translation_root,
+            ),
+            "work_dir": lambda: _resilience.probe_path_health(
+                paths.work_dir, expect="dir", allow_missing=True,
+            ),
+            "master_db": lambda: _resilience.inspect_master_db_health(
+                paths.master_db, disabled=no_db,
+            ),
+            "kyouka_root": lambda: _resilience.probe_path_health(
+                paths.kyouka_root, expect="dir", validator=story_kyouka.is_kyouka_root,
+            ),
+            "web_repo_dir": lambda: _resilience.probe_path_health(
+                paths.web_repo_dir, expect="dir",
+            ),
+            "config": lambda: _resilience.probe_path_health(
+                cfg, expect="file", allow_missing=True,
+            ),
+        }
+        with ThreadPoolExecutor(max_workers=len(tasks), thread_name_prefix="misora-probe") as pool:
+            futs = {key: pool.submit(fn) for key, fn in tasks.items()}
+            for key, fut in futs.items():
+                health[key] = fut.result()
+                sp.tick(key)
         sp.tick("Glossary v4")
         health["glossary"] = _inspect_glossary_health(
             paths.translation_root if health["translation_root"].ok else None
-        )
-        sp.tick("Work dir")
-        health["work_dir"] = _resilience.probe_path_health(
-            paths.work_dir, expect="dir", allow_missing=True, on_tick=sp.tick,
-        )
-        sp.tick("Master DB")
-        health["master_db"] = _resilience.inspect_master_db_health(
-            paths.master_db, disabled=no_db, on_tick=sp.tick,
-        )
-        sp.tick("Kyouka")
-        health["kyouka_root"] = _resilience.probe_path_health(
-            paths.kyouka_root, expect="dir", validator=story_kyouka.is_kyouka_root, on_tick=sp.tick,
-        )
-        sp.tick("Web repo")
-        health["web_repo_dir"] = _resilience.probe_path_health(
-            paths.web_repo_dir, expect="dir", on_tick=sp.tick,
-        )
-        sp.tick("Config")
-        health["config"] = _resilience.probe_path_health(
-            cfg, expect="file", allow_missing=True, on_tick=sp.tick,
         )
     return health
 
@@ -353,10 +354,13 @@ def _scan_libraries(base, *, snapshot=False, inspect=True, sha_cache=None, show_
         except _ERRORS:
             installed_all = None
 
-    for key in _TYPES:
+    wf_mod = _workflow_module()
+    keys = list(_TYPES.keys())
+
+    def _scan_one(key):
         family = FAMILIES[key]
         try:
-            lib = base if family == base.family else _workflow_module().Library(
+            lib = base if family == base.family else wf_mod.Library(
                 base.paths, base.wrap, family, launch=base.launch, interactive=True)
             pre = installed_all.get(family.name) if installed_all is not None else None
             lib.scan(
@@ -364,14 +368,28 @@ def _scan_libraries(base, *, snapshot=False, inspect=True, sha_cache=None, show_
                 kyouka_data=kyouka_data if kyouka_data is not None else {},
                 pre_installed=pre,
                 sha_cache=sha_cache,
-                show_progress=show_progress,
+                show_progress=False,
             )
             if snapshot:
                 lib.snapshot()
+            return key, lib, None
         except _ERRORS as exc:
-            print(f"  {_TYPES[family.name]} unavailable, excluded from totals: {exc}")
+            return key, None, exc
+
+    if stage:
+        with stage.spin("Scanning ADV, LipSync & Movie inventories (parallel)", auto_tick=True, cancel_hint=True):
+            with ThreadPoolExecutor(max_workers=len(keys), thread_name_prefix="misora-scan") as pool:
+                scanned = list(pool.map(_scan_one, keys))
+    else:
+        with ThreadPoolExecutor(max_workers=len(keys), thread_name_prefix="misora-scan") as pool:
+            scanned = list(pool.map(_scan_one, keys))
+
+    for key, lib, exc in scanned:
+        if exc is not None:
+            print(f"  {_TYPES[key]} unavailable, excluded from totals: {exc}")
             continue
-        libraries.append(lib)
+        if lib is not None:
+            libraries.append(lib)
     if not libraries:
         raise ValueError("No story inventories available. Check paths or sync the CDN.")
     return libraries
@@ -1455,6 +1473,16 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
 def episodes(lib, run):
     record = lib.current(run)
     rows = []
+    safe_dir_files = getattr(_workflow_module(), "_safe_dir_files", None)
+    dir_cache: dict[Path, set[str] | None] = {}
+
+    def _dir_files(folder: Path) -> set[str] | None:
+        if safe_dir_files is None:
+            return None
+        if folder not in dir_cache:
+            dir_cache[folder] = safe_dir_files(folder)
+        return dir_cache[folder]
+
     for sid, binding in record["bindings"].items():
         item = binding or {}
         reason = item.get("hold", "")
@@ -1468,31 +1496,53 @@ def episodes(lib, run):
             else:
                 status = "Installed"
         elif "file" in item:
-            reply = lib._reply(run, sid)
-            ckpt_base = lib.result(run, sid)
-            checkpoint = checked(ckpt_base.with_name(".ckpt_" + ckpt_base.name))
+            name = item["file"]
+            batch_id = item.get("batch")
+            res_dir = lib.root / "exchange" / run / (batch_id or "") / "results"
+            local_files = _dir_files(res_dir)
+            ret_files = None
+            if record.get("via") == "hybrid" and batch_id:
+                ah = _transport(record, item).get("agent_hash")
+                if ah and re.fullmatch("[0-9a-f]{64}", ah):
+                    ret_files = _dir_files(lib.jobs / run / "returns" / ah)
+            json_name, txt_name, ckpt_name = name + ".json", name + ".txt", f".ckpt_{name}.json"
+            maybe_reply = (
+                local_files is None
+                or json_name in local_files
+                or txt_name in local_files
+                or (record.get("via") == "hybrid" and batch_id and (ret_files is None or json_name in ret_files))
+            )
+            maybe_ckpt = local_files is None or ckpt_name in local_files
+            reply = None
+            reply_exists = False
             try:
-                if reply.exists():
+                if maybe_reply:
+                    reply = lib._reply(run, sid)
+                    reply_exists = reply.exists()
+                if reply_exists and reply is not None:
                     answer = worker.decode_episode_reply(reply.read_bytes())
                     if answer.get("version") != 4 or not isinstance(answer.get("lines"), dict):
                         raise ValueError("invalid reply")
                     status = "Ready"
-                elif checkpoint.exists() and _transport(record, item).get("agent_hash"):
-                    saved, held, isolated, finished = worker.checkpoint_details(
-                        checkpoint, _transport(record, item)["agent_hash"], item.get("lines"))
-                    if isolated and finished:
-                        status, reason = "Isolated", f"{len(isolated)} isolated, {len(held)} held"
-                    elif held:
-                        reason = ", ".join(f"{k}: {v}" for k, v in held.items())
-                        status = "Held" if finished else "Pending"
-                    elif saved and not finished:
-                        status = "Translating"
-                        reason = f"{len(saved)}/{item.get('lines', 0)} lines"
+                elif maybe_ckpt and _transport(record, item).get("agent_hash"):
+                    ckpt_base = lib.result(run, sid)
+                    checkpoint = checked(ckpt_base.with_name(".ckpt_" + ckpt_base.name))
+                    if checkpoint.exists():
+                        saved, held, isolated, finished = worker.checkpoint_details(
+                            checkpoint, _transport(record, item)["agent_hash"], item.get("lines"))
+                        if isolated and finished:
+                            status, reason = "Isolated", f"{len(isolated)} isolated, {len(held)} held"
+                        elif held:
+                            reason = ", ".join(f"{k}: {v}" for k, v in held.items())
+                            status = "Held" if finished else "Pending"
+                        elif saved and not finished:
+                            status = "Translating"
+                            reason = f"{len(saved)}/{item.get('lines', 0)} lines"
             except (OSError, ValueError) as exc:
                 status, reason = "Held", str(exc)
             failure = record.get("errors", {}).get(sid)
             if (failure and not failure.get("collision")
-                    and (not reply.exists() or failure["mtime"] == reply.stat().st_mtime_ns)):
+                    and (not reply_exists or (reply is not None and failure["mtime"] == reply.stat().st_mtime_ns))):
                 status = "Isolated" if failure.get("isolated") else "Held"
                 reason = failure["reason"]
         rows.append({"id": sid, "batch": item.get("batch", ""), "title": item.get("title", ""),

@@ -28,6 +28,7 @@ MIN_KYOUKA_TIMEOUT = 10
 MAX_KYOUKA_TIMEOUT = 3600
 MAX_KYOUKA_STDOUT_BYTES = 32 * 1024 * 1024
 MAX_BUNDLE_LIST_CHUNK = 9500
+DEFAULT_SYNC_CHUNK_SIZE = 150
 MAX_BUNDLE_LIST_BYTES = 2 * 1024 * 1024
 STORY_MANIFEST_PATTERN = r"^(?:storydata2|lipsyncothers2)_assetmanifest$"
 _MANIFESTS = (ADV.manifest, LIPSYNC.manifest)
@@ -402,14 +403,15 @@ def list_story_bundles(kyouka_root, *, manifests=_MANIFESTS, version=None, pytho
                                  tuple(entries), _strings(data, "warnings"))
 
 
-def _bundle_chunks(names):
+def _bundle_chunks(names, *, max_chunk: int = MAX_BUNDLE_LIST_CHUNK):
+    limit = max(1, min(MAX_BUNDLE_LIST_CHUNK, int(max_chunk)))
     chunk, size = [], 0
     for name in names:
         length = len(name.encode("utf-8")) + 1
         if (length > MAX_BUNDLE_LIST_BYTES or name.strip() != name
                 or name.splitlines() != [name] or "\x00" in name):
             raise ValueError("Invalid literal bundle name")
-        if len(chunk) >= MAX_BUNDLE_LIST_CHUNK or size + length > MAX_BUNDLE_LIST_BYTES:
+        if len(chunk) >= limit or size + length > MAX_BUNDLE_LIST_BYTES:
             yield chunk
             chunk, size = [], 0
         chunk.append(name)

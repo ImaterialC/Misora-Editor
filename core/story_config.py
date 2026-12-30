@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import story_kyouka
+from . import story_parallel as _parallel
 from .boot_guard import application_directory
 from . import story_progress as _progress
 from . import story_resilience as _resilience
@@ -74,10 +75,12 @@ class WorkflowPaths:
     hybrid_batch_tokens: int = DEFAULT_HYBRID_BATCH_TOKENS
     zip_batch_tokens: int = DEFAULT_ZIP_BATCH_TOKENS
     web_batch_tokens: int = DEFAULT_WEB_BATCH_TOKENS
+    workers: int = 0
 
     def __post_init__(self):
         for key in _TOKEN_BUDGET_KEYS:
             validate_batch_tokens(getattr(self, key), field=key)
+        _parallel.validate_workers(self.workers, field="workers")
 
 
 def validate_batch_tokens(value: int, *, field: str = "batch_tokens") -> int:
@@ -113,6 +116,8 @@ def normalize_workflow_config(raw: Any) -> dict[str, Any]:
             validate_batch_tokens(out[key], field=key)
     if "kyouka_timeout_seconds" in out:
         story_kyouka.validate_timeout(out["kyouka_timeout_seconds"])
+    if "workers" in out:
+        out["workers"] = _parallel.validate_workers(out["workers"], field="workers")
     for key in _WORKFLOW_PATH_KEYS:
         val = raw.get(key)
         if isinstance(val, str):
@@ -158,6 +163,9 @@ def save_workflow_config(
                 continue
             if key == "kyouka_timeout_seconds":
                 wf[key] = story_kyouka.validate_timeout(raw_val)
+                continue
+            if key == "workers":
+                wf[key] = _parallel.validate_workers(raw_val, field="workers")
                 continue
             if key in ("word_wrap", "no_db"):
                 wf[key] = raw_val is True
@@ -360,7 +368,7 @@ def resolve_workflow_paths(
             resolved[key] = Path(text)  # A command on PATH, resolved only when syncing.
         else:
             resolved[key] = Path(text).expanduser().absolute() if text else None
-    for key in ("kyouka_timeout_seconds", *_TOKEN_BUDGET_KEYS):
+    for key in ("kyouka_timeout_seconds", *_TOKEN_BUDGET_KEYS, "workers"):
         resolved[key] = norm_cli.get(key, norm_saved.get(key, getattr(WorkflowPaths, key)))
         sources[key] = "cli" if key in norm_cli else "saved" if key in norm_saved else "default"
     return WorkflowPaths(**resolved), sources
@@ -938,17 +946,31 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
         installed, _ = installed_all[family.name]
         counts = Counter()
         check_rows = [(sid, item) for sid, item in rows.items() if selected is None or sid in selected]
+        cpu_workers = _parallel.default_cpu_workers(getattr(lib.paths, "workers", 0))
         with _progress.ProgressBar(len(check_rows), f"Checking local {family.name} CDN files") as bar:
-            for sid, item in check_rows:
-                if cancel_event and cancel_event.is_set():
-                    return 1
-                bar.advance(1, detail=sid)
+            def _check_one(pair, *, _family=family, _cached=cached, _installed=installed):
+                sid, item = pair
+                if sid in _installed and selected is None:
+                    return sid, item, "already_installed", None
+                path = _source_path(cdn, _family, sid, _cached)
+                return sid, item, _local_status(path, item), path
+
+            try:
+                checked_rows = _parallel.parallel_map(
+                    check_rows,
+                    _check_one,
+                    max_workers=min(8, cpu_workers),
+                    on_progress=lambda _n, _t, pair: bar.advance(1, detail=pair[0]),
+                    cancel_event=cancel_event,
+                    thread_name_prefix="misora-cdn-check",
+                )
+            except KeyboardInterrupt:
+                return 1
+            for sid, item, status, path in checked_rows:
                 if sid in installed:
                     counts["already_installed"] += 1
                     if selected is None:
                         continue
-                path = _source_path(cdn, family, sid, cached)
-                status = _local_status(path, item)
                 if sid not in installed:
                     counts[status] += 1
                 if status == "up_to_date":
@@ -962,35 +984,136 @@ def sync_cdn(lib, *, families=None, ids=None, version=None, check_only=False, up
         return 0
     ensure_safe_directory(cdn)
     failed = False
+    chunk_size = story_kyouka.DEFAULT_SYNC_CHUNK_SIZE
     chunk_list = [(manifest, group, names) for manifest, group in groups.items()
-                  for names in (story_kyouka._bundle_chunks(group) if missing_only else (list(group.keys()),))]
-    for idx, (manifest, requested, names) in enumerate(chunk_list, 1):
-        if cancel_event and cancel_event.is_set():
-            return 1
-        label = f"Kyouka sync [{idx}/{len(chunk_list)}] {manifest} ({len(names)} bundles, TV {report.truth_version})"
-        if progress:
-            progress(f"Kyouka {manifest} · {len(names)} bundles · TruthVersion {report.truth_version}")
-        with _progress.Spinner(label, timeout=options["timeout"], cancel_hint=True) as sp:
-            result = story_kyouka.sync_story_bundles(
-                root, cdn, truth_version=report.truth_version, manifest_name=manifest,
-                bundle_names=names, progress=sp.tick, **options,
-            )
-        for warning in result.warnings:
-            print("Kyouka:", warning)
-        if not result.complete or result.status != "ok":
-            print("Kyouka:", result.error_message or result.status)
+                  for names in story_kyouka._bundle_chunks(group, max_chunk=chunk_size)]
+    total_to_sync = sum(len(names) for _, _, names in chunk_list)
+    cpu_workers = _parallel.default_cpu_workers(getattr(lib.paths, "workers", 0))
+    use_proc_pool = total_to_sync >= _parallel.DEFAULT_PROCESS_THRESHOLD and cpu_workers > 1
+    bg_pool = None
+    if total_to_sync > 0:
+        from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+        if use_proc_pool:
+            try:
+                bg_pool = ProcessPoolExecutor(max_workers=cpu_workers)
+            except (OSError, PermissionError, RuntimeError):
+                bg_pool = ThreadPoolExecutor(max_workers=min(cpu_workers, max(1, total_to_sync)),
+                                             thread_name_prefix="misora-sync-parse")
+        else:
+            bg_pool = ThreadPoolExecutor(max_workers=min(cpu_workers, max(1, total_to_sync)),
+                                         thread_name_prefix="misora-sync-parse")
+    pending_futures: list[Any] = []
+    lipsync_updates: dict[str, dict[str, Any]] = {}
+    parse_updates: dict[str, dict[str, Any]] = {}
+
+    def _consume_parsed(res: dict[str, Any]) -> None:
+        nonlocal failed
+        if not res.get("ok"):
+            print(res.get("name") or res.get("sid"), res.get("error") or "raw bundle verification failed")
             failed = True
-        for row in result.results:
-            item = requested[row.name]
-            if (row.error_message or not row.bundle_path or row.integrity_passed is False
-                    or row.download_status not in ("downloaded", "reused_cache", "skipped")
-                    or row.conversion_status != "disabled" or row.raw_path != item.raw_path
-                    or row.size_bytes != item.size_bytes or row.content_md5 != item.content_md5
-                    or _local_status(checked(cdn / row.bundle_path), row) != "up_to_date"):
-                print(row.name, row.error_message or "raw bundle verification failed")
+            return
+        paths[res["family"], res["sid"]] = res["bundle_path"]
+        if "lipsync_cache" in res:
+            lipsync_updates[res["sid"]] = res["lipsync_cache"]
+        if "parse_cache" in res:
+            parse_updates[f"{res['family']}:{res['sid']}"] = res["parse_cache"]
+
+    aborted_sync = False
+    try:
+        for idx, (manifest, requested, names) in enumerate(chunk_list, 1):
+            if cancel_event and cancel_event.is_set():
+                aborted_sync = True
+                return 1
+            label = f"Kyouka sync [{idx}/{len(chunk_list)}] {manifest} ({len(names)} bundles, TV {report.truth_version})"
+            if progress:
+                progress(f"Kyouka {manifest} · {len(names)} bundles · TruthVersion {report.truth_version}")
+            with _progress.Spinner(label, timeout=options["timeout"], cancel_hint=True) as sp:
+                result = story_kyouka.sync_story_bundles(
+                    root, cdn, truth_version=report.truth_version, manifest_name=manifest,
+                    bundle_names=names, progress=sp.tick, **options,
+                )
+            for warning in result.warnings:
+                print("Kyouka:", warning)
+            if not result.complete or result.status != "ok":
+                print("Kyouka:", result.error_message or result.status)
                 failed = True
-                continue
-            paths[item.family, item.sid] = row.bundle_path
+            # Immediately submit freshly downloaded chunk to Multi-CPU parser while Kyouka fetches next chunk.
+            submitted = 0
+            for row in result.results:
+                item = requested[row.name]
+                if (row.error_message or not row.bundle_path or row.integrity_passed is False
+                        or row.download_status not in ("downloaded", "reused_cache", "skipped")
+                        or row.conversion_status != "disabled" or row.raw_path != item.raw_path
+                        or row.size_bytes != item.size_bytes or row.content_md5 != item.content_md5):
+                    print(row.name, row.error_message or "raw bundle verification failed")
+                    failed = True
+                    continue
+                task = (item.family, item.sid, row.name, str(cdn), row.bundle_path,
+                        row.size_bytes, row.content_md5)
+                if bg_pool is not None:
+                    pending_futures.append(
+                        bg_pool.submit(_parallel.verify_and_parse_synced_bundle_worker, task)
+                    )
+                    submitted += 1
+                else:
+                    _consume_parsed(_parallel.verify_and_parse_synced_bundle_worker(task))
+            # Non-blocking harvest of any completed background parse futures from earlier chunks.
+            still_pending = []
+            for fut in pending_futures:
+                if fut.done():
+                    _consume_parsed(fut.result())
+                else:
+                    still_pending.append(fut)
+            pending_futures = still_pending
+            if submitted and idx < len(chunk_list):
+                print(f"  Chunk {idx}/{len(chunk_list)}: {submitted} bundle(s) parsing in background "
+                      f"on {cpu_workers} CPUs while downloading next batch...")
+
+        if pending_futures:
+            from concurrent.futures import as_completed
+            with _progress.ProgressBar(len(pending_futures),
+                                       f"Finalizing background parse ({cpu_workers} CPUs)") as pbar:
+                for fut in as_completed(pending_futures):
+                    if cancel_event and cancel_event.is_set():
+                        aborted_sync = True
+                        return 1
+                    res = fut.result()
+                    pbar.advance(1, detail=res.get("sid", ""))
+                    _consume_parsed(res)
+    except KeyboardInterrupt:
+        aborted_sync = True
+        raise
+    finally:
+        if bg_pool is not None:
+            bg_pool.shutdown(wait=not aborted_sync, cancel_futures=aborted_sync)
+
+    # Persist pipelined LipSync inspection and ADV/Movie pre-parse caches atomically.
+    if lipsync_updates:
+        try:
+            cache_path = checked(lib.state / "lipsync_inspect_cache.json")
+            existing = {}
+            if cache_path.exists():
+                raw_c = worker.read(cache_path)
+                if isinstance(raw_c, dict) and isinstance(raw_c.get("entries"), dict):
+                    existing = dict(raw_c["entries"])
+            existing.update(lipsync_updates)
+            ensure_safe_directory(lib.state)
+            worker.save(cache_path, {"schema_version": 1, "entries": existing})
+        except (OSError, ValueError, StoryError):
+            pass
+    if parse_updates:
+        try:
+            pcache_path = checked(lib.state / "bundle_parse_cache.json")
+            existing_p = {}
+            if pcache_path.exists():
+                raw_p = worker.read(pcache_path)
+                if isinstance(raw_p, dict) and isinstance(raw_p.get("entries"), dict):
+                    existing_p = dict(raw_p["entries"])
+            existing_p.update(parse_updates)
+            ensure_safe_directory(lib.state)
+            worker.save(pcache_path, {"schema_version": 1, "entries": existing_p})
+        except (OSError, ValueError, StoryError):
+            pass
     # A cache-only CDN has no previous on-disk manifest. Preserve its first
     # discovery baseline before replacing the only copy on a later sync.
     for family, hashes in baselines.items():

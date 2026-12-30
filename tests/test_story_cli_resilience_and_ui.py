@@ -20,11 +20,14 @@ from core import (
     installed_bundles,
     lipsync_others,
     story_apply,
+    story_bundle,
     story_config,
     story_dashboard,
+    story_dispatch,
     story_kyouka,
     story_launcher,
     story_packet,
+    story_parallel,
     story_progress,
     story_resilience,
     story_worker,
@@ -441,6 +444,259 @@ class StoryWorkerAndDashboardTests(unittest.TestCase):
         }])
         self.assertIn("Multi-Type Dispatch Summary", html)
         self.assertNotIn("<safe>", html)
+
+    def test_story_parallel_map_and_workers_config(self):
+        self.assertEqual(story_parallel.validate_workers(0), 0)
+        self.assertEqual(story_parallel.validate_workers(16), 16)
+        with self.assertRaises(ValueError):
+            story_parallel.validate_workers(-1)
+        with self.assertRaises(ValueError):
+            story_parallel.validate_workers(True)
+        with self.assertRaises(ValueError):
+            story_parallel.validate_workers(65)
+
+        self.assertEqual(story_parallel.default_cpu_workers(2), min(2, max(1, os.cpu_count() or 4)))
+        with mock.patch.dict(os.environ, {"MISORA_STORY_WORKERS": "3"}):
+            self.assertEqual(story_parallel.default_cpu_workers(0), min(3, max(1, os.cpu_count() or 4)))
+
+        # Deterministic ordering under concurrency
+        items = list(range(12))
+        seen_progress = []
+
+        def _work(x):
+            time.sleep(0.005 * (12 - x))
+            return x * x
+
+        out = story_parallel.parallel_map(
+            items, _work, max_workers=4,
+            on_progress=lambda done, total, item: seen_progress.append((done, total, item)),
+        )
+        self.assertEqual(out, [x * x for x in items])
+        self.assertEqual(len(seen_progress), len(items))
+
+        # Per-item timeout isolation via timeout_factory
+        def _slow_even(x):
+            if x == 1:
+                time.sleep(0.4)
+            return f"ok:{x}"
+
+        timed = story_parallel.parallel_map(
+            [0, 1, 2], _slow_even, max_workers=3,
+            per_item_timeout=0.06,
+            timeout_factory=lambda item, _err: f"timeout:{item}",
+        )
+        self.assertEqual(timed, ["ok:0", "timeout:1", "ok:2"])
+
+        # Fallback path on parallel_process_map
+        fb = story_parallel.parallel_process_map(
+            [1, 2, 3], lambda x: x + 1, allow_processes=False, max_workers=2,
+        )
+        self.assertEqual(fb, [2, 3, 4])
+
+        # Config persistence for workers
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "misora_config.json"
+            saved = story_config.save_workflow_config(cfg, {"workers": 6})
+            self.assertEqual(saved["workers"], 6)
+            paths, sources = story_config.resolve_workflow_paths(saved, allow_auto=False)
+            self.assertEqual(paths.workers, 6)
+            self.assertEqual(sources["workers"], "saved")
+            paths_cli, sources_cli = story_config.resolve_workflow_paths(
+                saved, cli={"workers": 4}, allow_auto=False,
+            )
+            self.assertEqual(paths_cli.workers, 4)
+            self.assertEqual(sources_cli["workers"], "cli")
+
+    def test_character_persona_profile_and_per_episode_refresh(self):
+        # 1. Glossary v4 emits first_person_jp & speech_markers_jp in speaker profiles
+        with tempfile.TemporaryDirectory() as td:
+            gdir = _write_expanded_v4_glossary(Path(td), updated_at="2026-12-30")
+            chars_path = gdir / "characters.json"
+            chars = json.loads(chars_path.read_text(encoding="utf-8"))
+            target_row = chars["entries"][0] if isinstance(chars, dict) else chars[0]
+            target_row["self_ref_style"] = "third_person_name"
+            target_row["voice"]["first_person_jp"] = ["ヒヨリ"]
+            target_row["voice"]["speech_markers_jp"] = ["えへへ", "いくよっ"]
+            target_row["voice"]["tl_guidance"] = (
+                'Cheerful third-person. Avoid: stiff phrasing. "Hiyori will do her best!"'
+            )
+            chars_path.write_text(json.dumps(chars, ensure_ascii=False), encoding="utf-8")
+
+            snap = load_glossary(gdir)
+            a = Assignment(snap, copy_snapshot=False)
+            a.add("1", "えへへ、いくよっ！", context="dialogue", speaker=1001)
+            payload = json.loads(a.payload())
+            spk = payload["speakers"]["1001"]
+            self.assertEqual(spk["self_ref_style"], "third_person_name")
+            self.assertEqual(spk["first_person_jp"], ["ヒヨリ"])
+            self.assertEqual(spk["speech_markers_jp"], ["えへへ", "いくよっ"])
+            self.assertIn("Avoid:", spk["tl_guidance"])
+
+            # 2. Non-blocking persona drift flag on unquoted first-person for third_person_name speaker
+            packet_for_audit = {
+                "lines": {"1": {"text": "えへへ、いくよっ！", "speaker": 1001}},
+                "speakers": {"1001": spk},
+            }
+            _, flags_drift = story_worker.audit(
+                packet_for_audit,
+                {"version": 4, "lines": {"1": "Hehe, I'm going!"}},
+                a, {"1": "えへへ、いくよっ！"},
+            )
+            self.assertIn("1", flags_drift)
+            self.assertTrue(any("third_person_name" in msg for msg in flags_drift["1"]))
+
+            # Quoted first-person speech must NOT trigger false positive
+            _, flags_quoted = story_worker.audit(
+                packet_for_audit,
+                {"version": 4, "lines": {"1": 'Hehe, Kyaru said "I\'m going!" so Hiyori is ready!'}},
+                a, {"1": "えへへ、いくよっ！"},
+            )
+            self.assertFalse(any("third_person_name" in msg for msg in flags_quoted.get("1", ())))
+
+        # 3. Prompts & BATCH_RULE include strict persona contract
+        self.assertIn("PERSONA", story_worker.BATCH_RULE)
+        self.assertIn("third_person_name", story_worker.BATCH_RULE)
+        self.assertIn("PERSONA MANDATE", story_dispatch.PROMPT)
+        self.assertIn("third_person_name", story_dispatch.PROMPT)
+
+        # 4. Worker re-emits speaker persona when moving from Episode 1 to Episode 2
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "packets").mkdir()
+            (root / "results").mkdir()
+            spk_map = {"1001": {"en": "Hiyori", "tone": "Bright", "first_person_jp": ["ヒヨリ"]}}
+            p1 = {"lines": {"1": {"role": "dialogue", "who": "ヒヨリ", "speaker": 1001, "text": "こんにちは"}},
+                  "speakers": spk_map, "tokens": {}, "terms": {}, "term_rules": {}}
+            p2 = {"lines": {"1": {"role": "dialogue", "who": "ヒヨリ", "speaker": 1001, "text": "ありがとう"}},
+                  "speakers": spk_map, "tokens": {}, "terms": {}, "term_rules": {}}
+            raw1, raw2 = story_worker.encode(p1), story_worker.encode(p2)
+            (root / "packets" / "1000001.json").write_bytes(raw1)
+            (root / "packets" / "1000002.json").write_bytes(raw2)
+            wbytes = Path(story_worker.__file__).read_bytes()
+            agents = b"# rules\n"
+            (root / "worker.py").write_bytes(wbytes)
+            (root / "AGENTS.md").write_bytes(agents)
+            job = {
+                "version": 4, "run": "20261230-aaaa111122", "family": "adv",
+                "ids": ["1000001", "1000002"],
+                "hashes": {
+                    "packets/1000001.json": story_worker.digest(raw1),
+                    "packets/1000002.json": story_worker.digest(raw2),
+                    "worker.py": story_worker.digest(wbytes),
+                    "AGENTS.md": story_worker.digest(agents),
+                },
+            }
+            (root / "ASSIGNMENT.json").write_bytes(story_worker.encode(job))
+
+            out1 = io.StringIO()
+            with redirect_stdout(out1), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root)
+            rows1 = [json.loads(ln) for ln in out1.getvalue().splitlines()]
+            batch1 = next(r[1] for r in rows1 if r[0] == "batch")
+            self.assertTrue(any(r[0] == "speakers" for r in rows1))
+
+            # Complete Episode 1 -> Episode 2 must RE-EMIT speakers fresh!
+            out2 = io.StringIO()
+            with redirect_stdout(out2), mock.patch("sys.stderr", io.StringIO()):
+                story_worker.run_worker(root, {"batch": batch1, "t": {"1": "Hello!"}})
+            rows2 = [json.loads(ln) for ln in out2.getvalue().splitlines()]
+            self.assertTrue(any(r[0] == "batch" and r[2] == "1000002" for r in rows2))
+            self.assertTrue(any(r[0] == "speakers" for r in rows2))
+
+    def test_pipelined_sync_cdn_chunks_and_background_parse(self):
+        chunks = list(story_kyouka._bundle_chunks(["a", "b", "c", "d", "e"], max_chunk=2))
+        self.assertEqual(chunks, [["a", "b"], ["c", "d"], ["e"]])
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cdn = root / "cdn"
+            tl = root / "tl"
+            work = root / "work"
+            kyouka = root / "kyouka"
+            (tl / "src/BepInEx/Translation/en/RedirectedResources").mkdir(parents=True)
+            (kyouka).mkdir()
+            (kyouka / "kyouka_asset_explorer.py").write_text("# stub\n", encoding="utf-8")
+            work.mkdir()
+            (work / ".local").mkdir()
+
+            # Prepare 3 dummy ADV files to be "downloaded" in 2 chunks (chunk_size=2)
+            payloads = {}
+            entries = []
+            for idx, sid in enumerate(("1000001", "1000002", "1000003"), 1):
+                name = f"storydata_{sid}.unity3d"
+                raw = f"dummy-bundle-{idx}".encode("utf-8")
+                md5 = hashlib.md5(raw).hexdigest()
+                payloads[name] = (raw, md5, f"a/storydata/assetbundle/{name}")
+                entries.append(story_kyouka.KyoukaInventoryItem(
+                    name=name, raw_path=f"a/storydata/assetbundle/{name}",
+                    manifest=ADV.manifest, kind="bundle",
+                    size_bytes=len(raw), content_md5=md5, family="adv", sid=sid,
+                ))
+
+            inv_report = story_kyouka.KyoukaInventoryReport(
+                application_version="1.0.150", truth_version="10099900",
+                manifests_matched=(ADV.manifest,), complete=True,
+                entries=tuple(entries), warnings=(),
+            )
+            seen_chunks = []
+
+            def fake_sync(_root, out_dir, *, truth_version, manifest_name, bundle_names, **_kw):
+                seen_chunks.append(list(bundle_names))
+                rows = []
+                for nm in bundle_names:
+                    raw, md5, rel = payloads[nm]
+                    dest = Path(out_dir) / rel
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_bytes(raw)
+                    rows.append(story_kyouka.KyoukaSyncBundleItem(
+                        name=nm, raw_path=rel, manifest=manifest_name, bundle_path=rel,
+                        size_bytes=len(raw), content_md5=md5, download_status="downloaded",
+                        conversion_status="disabled", integrity_passed=True, error_message=None,
+                    ))
+                return story_kyouka.KyoukaSyncReport(
+                    application_version="1.0.150", truth_version=str(truth_version),
+                    status="ok", complete=True, output_dir=str(out_dir),
+                    results=tuple(rows), warnings=(), error_message=None,
+                )
+
+            paths = story_config.WorkflowPaths(
+                cdn_root=cdn, translation_root=tl, work_dir=work, kyouka_root=kyouka, workers=2,
+            )
+            lib = story_workflow.Library(paths, False, ADV)
+            with (mock.patch.object(story_kyouka, "DEFAULT_SYNC_CHUNK_SIZE", 2),
+                  mock.patch.object(story_kyouka, "list_story_bundles", return_value=inv_report),
+                  mock.patch.object(story_kyouka, "sync_story_bundles", side_effect=fake_sync),
+                  redirect_stdout(io.StringIO())):
+                rc = story_config.sync_cdn(lib, families=(ADV,))
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(seen_chunks), 2)
+            self.assertTrue((lib.state / "kyouka_inventory.json").is_file())
+            self.assertTrue((lib.state / "bundle_parse_cache.json").is_file())
+            pcache = story_worker.read(lib.state / "bundle_parse_cache.json")
+            self.assertEqual(set(pcache["entries"].keys()), {"adv:1000001", "adv:1000002", "adv:1000003"})
+
+    def test_story_bundle_thread_safety_no_stdout_redirect_off_main_thread(self):
+        import threading
+        observed_stdout_same = []
+        orig_stdout = sys.stdout
+
+        class _FakeUnity:
+            @staticmethod
+            def load(_raw):
+                observed_stdout_same.append(sys.stdout is orig_stdout)
+                raise RuntimeError("expected test stop")
+
+        def _run():
+            with mock.patch("core.bundle_io.get_unitypy", return_value=_FakeUnity):
+                try:
+                    story_bundle.load_story_bytes(Path("dummy.unity3d"), b"UnityFS\0", None, sid="1000001")
+                except Exception:
+                    pass
+
+        t = threading.Thread(target=_run)
+        t.start()
+        t.join(timeout=5)
+        self.assertEqual(observed_stdout_same, [True])
 
 
 if __name__ == "__main__":

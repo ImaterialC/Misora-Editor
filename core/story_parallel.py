@@ -1,0 +1,451 @@
+"""Bounded multi-threaded and multi-CPU parallel execution helpers for Misora Story.
+
+Pure Python standard library at module import time (Rule 22: imports neither
+``tkinter`` nor ``UnityPy`` at module scope). Worker functions import UnityPy
+and Story modules lazily inside child processes or worker threads.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import threading
+import time
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
+from pathlib import Path
+from typing import Any, Callable, Sequence, TypeVar
+
+T = TypeVar("T")
+R = TypeVar("R")
+
+MAX_CONFIGURED_WORKERS = 64
+DEFAULT_CPU_CAP = 16
+DEFAULT_PROCESS_THRESHOLD = 8
+_WORKER_ENV_VAR = "MISORA_STORY_WORKERS"
+
+# Per-process worker state initialized once per spawned ProcessPoolExecutor worker.
+_EXTRACT_STATE: dict[str, Any] = {}
+_REBUILD_WRAP_CACHE: dict[bool, Any] = {}
+
+
+def validate_workers(value: int, *, field: str = "workers") -> int:
+    """Validate configured worker count: 0 = Auto multi-CPU, 1..64 = explicit cap."""
+    if type(value) is not int or not 0 <= value <= MAX_CONFIGURED_WORKERS:
+        raise ValueError(f"{field} must be an integer from 0 (auto) to {MAX_CONFIGURED_WORKERS}")
+    return value
+
+
+def default_cpu_workers(configured: int = 0, *, cap: int = DEFAULT_CPU_CAP) -> int:
+    """Resolve effective parallel worker count (16 default on 24-thread CPUs)."""
+    cpus = max(1, os.cpu_count() or 4)
+    if isinstance(configured, int) and not isinstance(configured, bool) and configured > 0:
+        return max(1, min(cpus, configured))
+    raw_env = (os.environ.get(_WORKER_ENV_VAR) or "").strip()
+    if raw_env.isdigit():
+        env_val = int(raw_env)
+        if env_val > 0:
+            return max(1, min(cpus, env_val))
+    if cpus <= 2:
+        return cpus
+    return max(2, min(cap, cpus - 2))
+
+
+def parallel_map(
+    items: Sequence[T],
+    fn: Callable[[T], R],
+    *,
+    max_workers: int | None = None,
+    per_item_timeout: float | None = None,
+    on_progress: Callable[[int, int, T], None] | None = None,
+    cancel_event: Any = None,
+    timeout_factory: Callable[[T, TimeoutError], R] | None = None,
+    thread_name_prefix: str = "misora-story",
+) -> list[R]:
+    """Run ``fn`` across ``items`` on a bounded ThreadPoolExecutor preserving input order."""
+    seq = list(items)
+    total = len(seq)
+    if total == 0:
+        return []
+
+    workers = max(1, min(total, int(max_workers) if max_workers else default_cpu_workers()))
+    if workers == 1 or total == 1:
+        from . import story_resilience as _resilience
+
+        out: list[R] = []
+        for idx, item in enumerate(seq, 1):
+            if cancel_event is not None and cancel_event.is_set():
+                raise KeyboardInterrupt
+            if per_item_timeout is not None:
+                try:
+                    val = _resilience.run_bounded(
+                        lambda cur=item: fn(cur),
+                        timeout=per_item_timeout,
+                        cancel_event=cancel_event,
+                    )
+                except TimeoutError as exc:
+                    if timeout_factory is None:
+                        raise
+                    val = timeout_factory(item, exc)
+                except InterruptedError:
+                    raise KeyboardInterrupt
+            else:
+                val = fn(item)
+            out.append(val)
+            if on_progress is not None:
+                on_progress(idx, total, item)
+        return out
+
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix=thread_name_prefix)
+    results: list[Any] = [None] * total
+    in_flight: dict[Any, tuple[int, T, float]] = {}
+    next_idx = 0
+    completed = 0
+    aborted = False
+    timed_out_any = False
+
+    def _submit_more() -> None:
+        nonlocal next_idx
+        while next_idx < total and len(in_flight) < workers:
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            item = seq[next_idx]
+            fut = pool.submit(fn, item)
+            in_flight[fut] = (next_idx, item, time.monotonic())
+            next_idx += 1
+
+    try:
+        _submit_more()
+        while in_flight:
+            if cancel_event is not None and cancel_event.is_set():
+                aborted = True
+                raise KeyboardInterrupt
+            done, _ = wait(in_flight.keys(), timeout=0.05, return_when=FIRST_COMPLETED)
+            now = time.monotonic()
+            for fut in done:
+                idx, item, _started = in_flight.pop(fut)
+                results[idx] = fut.result()
+                completed += 1
+                if on_progress is not None:
+                    on_progress(completed, total, item)
+            if per_item_timeout is not None:
+                expired = [
+                    (fut, meta)
+                    for fut, meta in list(in_flight.items())
+                    if (now - meta[2]) >= per_item_timeout
+                ]
+                for fut, (idx, item, _started) in expired:
+                    in_flight.pop(fut, None)
+                    fut.cancel()
+                    timed_out_any = True
+                    err = TimeoutError(f"Operation timed out after {per_item_timeout:.1f}s")
+                    if timeout_factory is None:
+                        raise err
+                    results[idx] = timeout_factory(item, err)
+                    completed += 1
+                    if on_progress is not None:
+                        on_progress(completed, total, item)
+            _submit_more()
+        return results
+    except KeyboardInterrupt:
+        aborted = True
+        raise
+    except BaseException:
+        aborted = True
+        raise
+    finally:
+        pool.shutdown(wait=not (aborted or timed_out_any), cancel_futures=True)
+
+
+def parallel_process_map(
+    items: Sequence[T],
+    worker_fn: Callable[[T], R],
+    *,
+    initializer: Callable[..., None] | None = None,
+    initargs: tuple[Any, ...] = (),
+    max_workers: int | None = None,
+    process_threshold: int = DEFAULT_PROCESS_THRESHOLD,
+    allow_processes: bool = True,
+    fallback_fn: Callable[[T], R] | None = None,
+    per_item_timeout: float | None = None,
+    timeout_factory: Callable[[T, TimeoutError], R] | None = None,
+    on_progress: Callable[[int, int, T], None] | None = None,
+    cancel_event: Any = None,
+) -> list[R]:
+    """Run CPU-bound tasks across real CPU cores via ProcessPoolExecutor with safe ThreadPool fallback."""
+    seq = list(items)
+    total = len(seq)
+    if total == 0:
+        return []
+
+    workers = max(1, min(total, int(max_workers) if max_workers else default_cpu_workers()))
+    use_processes = (
+        allow_processes
+        and workers > 1
+        and total >= max(2, int(process_threshold))
+    )
+    if not use_processes:
+        return parallel_map(
+            seq,
+            fallback_fn or worker_fn,
+            max_workers=workers,
+            per_item_timeout=per_item_timeout,
+            timeout_factory=timeout_factory,
+            on_progress=on_progress,
+            cancel_event=cancel_event,
+        )
+
+    try:
+        pool = ProcessPoolExecutor(
+            max_workers=workers,
+            initializer=initializer,
+            initargs=initargs,
+        )
+    except (OSError, PermissionError, RuntimeError):
+        return parallel_map(
+            seq,
+            fallback_fn or worker_fn,
+            max_workers=workers,
+            per_item_timeout=per_item_timeout,
+            timeout_factory=timeout_factory,
+            on_progress=on_progress,
+            cancel_event=cancel_event,
+        )
+
+    results: list[Any] = [None] * total
+    in_flight: dict[Any, tuple[int, T, float]] = {}
+    max_in_flight = max(workers, workers * 2)
+    next_idx = 0
+    completed = 0
+    aborted = False
+    timed_out_any = False
+
+    def _submit_more() -> None:
+        nonlocal next_idx
+        while next_idx < total and len(in_flight) < max_in_flight:
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            item = seq[next_idx]
+            fut = pool.submit(worker_fn, item)
+            in_flight[fut] = (next_idx, item, time.monotonic())
+            next_idx += 1
+
+    try:
+        _submit_more()
+        while in_flight:
+            if cancel_event is not None and cancel_event.is_set():
+                aborted = True
+                raise KeyboardInterrupt
+            done, _ = wait(in_flight.keys(), timeout=0.05, return_when=FIRST_COMPLETED)
+            now = time.monotonic()
+            for fut in done:
+                idx, item, _started = in_flight.pop(fut)
+                results[idx] = fut.result()
+                completed += 1
+                if on_progress is not None:
+                    on_progress(completed, total, item)
+            if per_item_timeout is not None:
+                expired = [
+                    (fut, meta)
+                    for fut, meta in list(in_flight.items())
+                    if (now - meta[2]) >= per_item_timeout
+                ]
+                for fut, (idx, item, _started) in expired:
+                    in_flight.pop(fut, None)
+                    fut.cancel()
+                    timed_out_any = True
+                    err = TimeoutError(f"Process task timed out after {per_item_timeout:.1f}s")
+                    if timeout_factory is None:
+                        raise err
+                    results[idx] = timeout_factory(item, err)
+                    completed += 1
+                    if on_progress is not None:
+                        on_progress(completed, total, item)
+            _submit_more()
+        return results
+    except KeyboardInterrupt:
+        aborted = True
+        raise
+    except BaseException:
+        aborted = True
+        raise
+    finally:
+        pool.shutdown(wait=not (aborted or timed_out_any), cancel_futures=True)
+
+
+# ---------------------------------------------------------------------------
+# Picklable top-level worker functions for ProcessPoolExecutor
+# ---------------------------------------------------------------------------
+
+def init_extract_worker(glossary_path_str: str, resolution: Any, family_name: str) -> None:
+    """Initialize Glossary v4 snapshot and UnityPy once per extraction worker process."""
+    from .glossary_v4 import load as load_glossary
+    from .story_family import FAMILIES
+
+    _EXTRACT_STATE.clear()
+    _EXTRACT_STATE["glossary"] = load_glossary(Path(glossary_path_str))
+    _EXTRACT_STATE["resolution"] = resolution
+    _EXTRACT_STATE["family"] = FAMILIES[family_name]
+
+
+def extract_episode_worker(task: tuple[str, str, str, Any]) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
+    """Extract one bundle into staged fields/state files and return (sid, binding, packet)."""
+    from . import story_holds, story_worker as worker
+    from .bundle_io import BundleIOError
+    from .story_files import StoryError, write_bytes_atomic
+    from .story_packet import build, opened
+
+    sid, source_str, stage_str, evidence = task
+    family = _EXTRACT_STATE["family"]
+    glossary = _EXTRACT_STATE["glossary"]
+    resolution = _EXTRACT_STATE["resolution"]
+    stage = Path(stage_str)
+    category = "container or story parse failure"
+    try:
+        with opened(Path(source_str), family, sid) as loaded:
+            category = "packet validation"
+            binding, fields, state, packet = build(
+                loaded, glossary, resolution, evidence, copy_snapshot=False,
+            )
+    except (ValueError, IndexError, StoryError, OSError, BundleIOError) as exc:
+        return sid, {"hold": str(exc), "category": story_holds.category(str(exc), category)}, None
+
+    binding["file"] = sid
+    binding["lines"] = len(packet["lines"])
+    binding["voices"] = len(packet.get("speakers", {}))
+    binding["title"] = packet.get("meta", {}).get("title", "")
+    worker.save(stage / f"{sid}.json", {"fields": fields})
+    write_bytes_atomic(stage / f"{sid}.state", state.encode(), overwrite=False)
+    return sid, binding, packet
+
+
+def inspect_lipsync_worker(task: tuple[str, str, int, int, str]) -> tuple[str, int, int, str, str, str]:
+    """Inspect one LipSyncOthers bundle for Japanese translatability inside a worker process."""
+    from .lipsync_others import inspect_lipsync_bundle
+
+    sid, src_str, size, mtime_ns, md5 = task
+    inspection = inspect_lipsync_bundle(Path(src_str), require_japanese=True)
+    return sid, size, mtime_ns, md5, inspection.status, inspection.message or ""
+
+
+def verify_and_parse_synced_bundle_worker(
+    task: tuple[str, str, str, str, str, int | None, str | None],
+) -> dict[str, Any]:
+    """Verify MD5/size of a freshly Kyouka-downloaded bundle and pre-parse its cache metadata."""
+    from .lipsync_others import inspect_lipsync_bundle
+    from .story_family import FAMILIES
+    from .story_files import StoryError, assert_no_reparse_in_path
+    from .story_packet import opened
+
+    family_name, sid, name, cdn_str, rel_path, expected_size, expected_md5 = task
+    cdn = Path(cdn_str)
+    try:
+        full_path = assert_no_reparse_in_path(cdn / rel_path, must_exist=True)
+        st = os.lstat(full_path)
+    except (OSError, StoryError) as exc:
+        return {"family": family_name, "sid": sid, "name": name, "ok": False, "error": str(exc)}
+
+    if not st.st_size or (expected_size is not None and st.st_size != expected_size):
+        return {"family": family_name, "sid": sid, "name": name, "ok": False, "error": "size mismatch"}
+    if expected_md5:
+        try:
+            with full_path.open("rb") as fh:
+                actual_md5 = hashlib.file_digest(fh, "md5").hexdigest()
+        except OSError as exc:
+            return {"family": family_name, "sid": sid, "name": name, "ok": False, "error": str(exc)}
+        if actual_md5 != expected_md5:
+            return {"family": family_name, "sid": sid, "name": name, "ok": False, "error": "MD5 mismatch"}
+
+    out: dict[str, Any] = {
+        "family": family_name,
+        "sid": sid,
+        "name": name,
+        "bundle_path": rel_path,
+        "ok": True,
+        "size": st.st_size,
+        "mtime_ns": st.st_mtime_ns,
+        "md5": expected_md5 or "",
+    }
+    if family_name == "lipsync":
+        try:
+            insp = inspect_lipsync_bundle(full_path, require_japanese=True)
+            out["lipsync_cache"] = {
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "md5": expected_md5 or "",
+                "status": insp.status,
+                "message": insp.message or "",
+            }
+        except Exception as exc:  # noqa: BLE001
+            out["lipsync_cache"] = {
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "md5": expected_md5 or "",
+                "status": "error",
+                "message": str(exc)[:200],
+            }
+    else:
+        # Lightweight pre-parse validation cache for ADV and Movie bundles.
+        try:
+            family = FAMILIES[family_name]
+            with opened(full_path, family, sid) as loaded:
+                out["parse_cache"] = {
+                    "size": st.st_size,
+                    "mtime_ns": st.st_mtime_ns,
+                    "md5": expected_md5 or "",
+                    "sha256": loaded.fingerprint.sha256,
+                    "asset": loaded.asset_name,
+                    "path_id": str(loaded.asset_path_id),
+                    "valid": True,
+                }
+        except Exception as exc:  # noqa: BLE001
+            out["parse_cache"] = {
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "md5": expected_md5 or "",
+                "valid": False,
+                "error": str(exc)[:200],
+            }
+    return out
+
+
+def rebuild_episode_worker(
+    task: tuple[str, str, str, dict[str, Any], list[dict[str, Any]], dict[str, str], bool],
+) -> tuple[str, Any, str | None, str | None]:
+    """Rebuild one translated bundle into its isolated scratch path inside a worker process."""
+    from . import story_apply, story_worker as worker
+
+    sid, source_str, scratch_str, binding, addresses, restored, wrap_enabled = task
+    try:
+        wrap_fn = _REBUILD_WRAP_CACHE.get(wrap_enabled)
+        if wrap_fn is None:
+            wrap_fn = story_apply.wrapper(wrap_enabled)
+            _REBUILD_WRAP_CACHE[wrap_enabled] = wrap_fn
+        scratch = Path(scratch_str)
+        diagnostics = story_apply.rebuild(
+            Path(source_str), scratch, binding, addresses, restored, wrap_fn, sid=sid,
+        )
+        return sid, diagnostics, worker.digest(scratch.read_bytes()), None
+    except Exception as exc:  # noqa: BLE001
+        return sid, None, None, str(exc)
+
+
+def inspect_installed_bundle_worker(
+    task: tuple[str, str, str, str | None, tuple[int, int] | None, str | None, str | None],
+) -> tuple[Any, str | None]:
+    """Inspect one installed bundle inside a worker process for Tool 1 & Tool 2 Audits."""
+    from types import SimpleNamespace
+    from .installed_bundles import inspect_file
+    from .story_family import FAMILIES
+
+    family_name, sid, path_str, registry_str, source_stat, source_md5, expected_sha = task
+    try:
+        item = SimpleNamespace(family=FAMILIES[family_name], sid=sid)
+        source = (
+            SimpleNamespace(stat=source_stat, md5=source_md5)
+            if source_stat is not None
+            else None
+        )
+        reg = Path(registry_str) if registry_str else None
+        view = inspect_file(item, Path(path_str), reg, source=source, expected=expected_sha)
+        return view, None
+    except Exception as exc:  # noqa: BLE001
+        return None, str(exc)
