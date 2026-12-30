@@ -64,6 +64,7 @@ PROTECTED_SPAN_RE = re.compile(
     _PROTECTED_SPAN_RE_V1.flags,
 )
 KATAKANA_STUTTER_RE = re.compile(r"([ァ-ヶ]{1,2})[ーッっ]?([、・… \t\u3000]+)$")
+_SINGLE_KANJI_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3005]")
 KISHI_STUTTER_RE = re.compile(r"(?:^|[\s「『（(。！？!?…　]|\\n)き[、・…]+$")
 FIRST_PERSON_EN_RE = re.compile(
     r"\b(?:I|I'm|I'll|I've|I'd|me|my|mine|myself|we|we're|we'll|we've|we'd|us|our|ours|ourselves)\b",
@@ -491,6 +492,11 @@ class GlossaryPlaceholderEngine:
                     ok, _ = self._check_katakana_boundary(jp_text, s, e)
                     if not ok:
                         continue
+                # A single-kanji term inside a longer compound (e.g. 善 in 善哉/改善) is not the term.
+                if len(surface) == 1 and _SINGLE_KANJI_RE.fullmatch(surface) and (
+                        (s > 0 and _SINGLE_KANJI_RE.fullmatch(jp_text[s - 1]))
+                        or (e < len(jp_text) and _SINGLE_KANJI_RE.fullmatch(jp_text[e]))):
+                    continue
                 matched = True
                 break
             if matched:

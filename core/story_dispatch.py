@@ -40,7 +40,8 @@ No new breaks, <br>, /n, bare '=', notes, new scripts or pauses. Work silently t
 """
 AGENT = """Run `py -3.12 -B worker.py batch` once.
 Write UTF-8 `_out.txt` (`@batch <hex>`, `@ID` + newline + 1 line or `@hold ID` + newline + reason, `@end`; escape leading `@` as `@@`).
-Run `py -3.12 -B worker.py step _out.txt` until `rem=0` (fix inline retry hints in place; when a box is retried, rewrite all shown slots of that box coherently).
+Run `py -3.12 -B worker.py step _out.txt` until `rem=0` (fix inline retry hints in place; when a box is retried, rewrite all shown slots of that box coherently; `persona:`/`address:` hints are advisory, so fix the line or resend it unchanged if it is already correct).
+Never step a line you would flag yourself: fix it first, or use `@hold ID` + reason.
 Report final counts, unresolved IDs, and any `qa` warnings only. Host handles installation.
 """
 DIRECT = """Read packets/*.json in ASSIGNMENT.json order. Match EVERY slot ID, speaker ("who"/"speaker"), "box", and "role":"choice" strictly 1-to-1 (never merge, skip, or shift short fragments).
@@ -140,11 +141,13 @@ def render_agents_md(run, family, *, via="agent", segments=None, agent_groups=No
             summary = ", ".join(agent_groups)
         group_note = (
             f"Recommended parallel Agent groups (start heaviest first): {summary}. "
-            "Append --segment <aXX> to worker commands and use _out_<aXX>.txt when working one group.\n\n"
+            "Use one Agent per group. Append --segment <aXX> to worker commands and use _out_<aXX>.txt when working one group.\n\n"
         )
     seg_note = (
         f"Optional fine-grained nested segments in this batch: {', '.join(segments)}. "
-        "Append --segment <id> to worker commands and use _out_<id>.txt when working one segment only.\n\n"
+        + ("Use them only to split a stalled or oversized group; every extra Agent repeats the fixed setup cost. "
+           if agent_groups else "")
+        + "Append --segment <id> to worker commands and use _out_<id>.txt when working one segment only.\n\n"
         if segments else ""
     )
     web_note = (

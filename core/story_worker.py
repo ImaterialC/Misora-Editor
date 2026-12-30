@@ -182,6 +182,8 @@ def auto_fix(text):
     parts = TOKEN.split(text)
     for i in range(0, len(parts), 2):
         plain = re.sub(r"(?<=[A-Za-z]) +(?=[,!?])", "", parts[i])
+        # House style: ASCII ellipsis (matches host punctuation auto-resolve).
+        plain = re.sub(r"\u2026+", "...", plain)
         parts[i] = re.sub(r"(?<=[A-Za-z])。(?=$|\n)", ".", plain)
     return "".join(parts)
 
@@ -786,6 +788,83 @@ def _window(lines, pending):
     return keys
 
 
+_SOFT_FIRST_PERSON_RE = re.compile(r"\b(?:I'm|I've|I'll|I'd|myself|mine|my|me|I)(?![\w'\u2019-])")
+_JP_FIRST_PERSON_SRC = re.compile(r"私|わたし|あたし|アタシ|僕|ぼく|ボク|俺|おれ|オレ|うち|ウチ|自分|我")
+_PAREN_JP_RE = re.compile(r"[（(]([^()（）]+)[)）]")
+
+
+def _kana_fold(text):
+    return "".join(chr(ord(c) - 0x60) if "\u30a1" <= c <= "\u30f6" else c for c in text)
+
+
+def _third_person_profile(packet, line):
+    """Resolve a third-person speaker by ID, or by an unambiguous kana-folded `who` alias."""
+    speakers = packet.get("speakers", {})
+    if line.get("speaker") is not None:
+        prof = speakers.get(str(line["speaker"]))
+        return prof if isinstance(prof, dict) and prof.get("self_ref_style") == "third_person_name" else None
+    who = _kana_fold(str(line.get("who") or "").strip())
+    if not who:
+        return None
+    hits = [p for p in speakers.values()
+            if isinstance(p, dict) and p.get("self_ref_style") == "third_person_name"
+            and any(_kana_fold(j) == who for j in p.get("first_person_jp", ()))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _address_terms(packet):
+    """Term IDs whose JP surface is a speaker's form of address for Yuuki (calls_yuuki)."""
+    forms = set()
+    for prof in packet.get("speakers", {}).values():
+        if isinstance(prof, dict):
+            for inner in _PAREN_JP_RE.findall(str(prof.get("calls_yuuki") or "")):
+                forms.update(f.strip() for f in inner.split("/") if f.strip())
+    out = {}
+    for tid, pair in packet.get("terms", {}).items():
+        if isinstance(pair, list) and len(pair) == 2 and pair[0] in forms:
+            en = str(pair[1]).split(" / ")[0].strip()
+            if en and en.casefold() != "you":
+                out[tid] = (pair[0], en)
+    return out
+
+
+def _soft_checks(packet, valid, prior, retried):
+    """Advisory one-shot retry triggers. A slot already retried once is always accepted."""
+    lines = packet["lines"]
+    out = {}
+    for key, value in valid.items():
+        if key in retried:
+            continue
+        line = lines[key]
+        prof = _third_person_profile(packet, line)
+        if (prof and line.get("role", "dialogue") in SPOKEN
+                and not _JP_FIRST_PERSON_SRC.search(line["text"])
+                and _SOFT_FIRST_PERSON_RE.search(_QUOTED_SPAN_RE.sub("", MASK.sub("", value)))):
+            name = prof.get("en") or "the speaker"
+            out[key] = (f"persona: {name} speaks in third person; refer to self as {name}, not I/me/my "
+                        "(resend unchanged only if quoting someone else)")
+    address = _address_terms(packet)
+    if address:
+        merged = {**prior, **valid}
+        boxes = {}
+        for key, line in lines.items():
+            if line.get("box") is not None and line.get("role", "dialogue") in SPOKEN:
+                boxes.setdefault(line["box"], []).append(key)
+        for box_id, keys in boxes.items():
+            if not any(k in valid for k in keys) or not all(k in merged for k in keys):
+                continue
+            text = " ".join(merged[k] for k in keys).casefold()
+            for key in keys:
+                if key not in valid or key in retried or key in out:
+                    continue
+                for tid in lines[key].get("terms", ()):
+                    if tid in address and address[tid][1].casefold() not in text:
+                        jp, en = address[tid]
+                        out[key] = f"address: box #{box_id} drops {en!r} ({jp}); keep the speaker's form of address"
+                        break
+    return out
+
+
 def _translate(packet, keys, payload, prior):
     replies, holds = payload.get("t"), payload.get("hold", {})
     if (set(payload) - {"batch", "t", "hold"} or not isinstance(replies, dict)
@@ -997,12 +1076,18 @@ def run_worker(root, payload=None, *, first=True, full_context=False, segment=No
             # first time, hold sibling slots of any failed dialogue box back from state["t"] for
             # one coherent whole-box retry before falling back to per-slot partial save + isolation.
             prior_retried = set(state.get("retried", []))
+            # Advisory persona/address checks: one retry, never permanent isolation.
+            soft = {}
+            for k, reason in _soft_checks(packet, valid, state["t"], prior_retried).items():
+                soft[k] = {"reason": reason, "candidate": str(valid.pop(k))[:500]}
+                print(f"#{k}: {reason}", file=sys.stderr)
             retryable = (
                 {k: v for k, v in isolated.items() if k not in prior_retried}
                 if 1 <= len(isolated) <= _MAX_INLINE_SELF_HEAL
                 else {}
             )
             permanent_isolated = {k: v for k, v in isolated.items() if k not in retryable}
+            retryable.update(soft)
             box_staged = state.setdefault("box_staged", {})
             box_siblings = {}
             if retryable:
