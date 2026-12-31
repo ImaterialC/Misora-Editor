@@ -1,0 +1,355 @@
+def _join_paragraph_lines(lines: List[str]) -> str:
+    """Join lines inside one paragraph cleanly (no space at CJK boundaries, single space otherwise)."""
+    if not lines:
+        return ""
+    acc = lines[0]
+    for nxt in lines[1:]:
+        if not acc:
+            acc = nxt
+            continue
+        if not nxt:
+            continue
+        prev_tokens = _tokenize_line(acc)
+        nxt_tokens = _tokenize_line(nxt)
+        p_vis = _prev_visible_idx(prev_tokens, len(prev_tokens), 0) if prev_tokens else None
+        n_vis = _next_visible_idx(nxt_tokens, 0) if nxt_tokens else None
+        need_space = True
+        if acc.endswith(" ") or nxt.startswith(" "):
+            need_space = False
+        elif p_vis is not None and n_vis is not None:
+            if prev_tokens[p_vis].kind == "cjk" or nxt_tokens[n_vis].kind == "cjk":
+                need_space = False
+        acc = f"{acc} {nxt}" if need_space else f"{acc}{nxt}"
+    return acc
+
+
+def _parse_open_tag_meta(tok: str) -> Optional[Tuple[str, str]]:
+    """Return (tag_kind, closing_raw) for stack-tracked NGUI opening tags, else None."""
+    low = tok.lower()
+    if low in ("[b]", "[i]", "[u]", "[s]", "[sub]", "[sup]", "[c]"):
+        name = low[1:-1]
+        return name, f"[/{name}]"
+    if low.startswith("[color="):
+        return "named_color", "[/color]"
+    if low.startswith("[url="):
+        return "url", "[/url]"
+    if low.startswith("[size="):
+        return "size", "[/size]"
+    if low.startswith("<size="):
+        return "xml_size", "</size>"
+    if low.startswith("[") and low.endswith("]") and len(tok) in (8, 10, 15, 19):
+        inner = tok[1:-1]
+        hex_chars = set("0123456789abcdefABCDEF")
+        if len(inner) in (6, 8) and all(c in hex_chars for c in inner):
+            return "color", "[-]"
+        for sep in ("-", ","):
+            if sep in inner:
+                parts = inner.split(sep)
+                if len(parts) == 2 and all(len(p) in (6, 8) and all(c in hex_chars for c in p) for p in parts):
+                    return "color", "[-]"
+    return None
+
+
+def _parse_close_tag_kind(tok: str) -> Optional[str]:
+    """Return closing tag kind ('color', 'reset_all', or tag name) for stack-tracked NGUI close tags."""
+    low = tok.lower()
+    if low == "[/color]":
+        return "named_color"
+    if low == "[-]":
+        return "color"
+    if low == "[/]":
+        return "reset_all"
+    if low == "</size>":
+        return "xml_size"
+    if low.startswith("[/") and low.endswith("]"):
+        name = low[2:-1]
+        if name in ("b", "i", "u", "s", "sub", "sup", "c", "url", "size"):
+            return name
+    return None
+
+
+def _advance_tag_stack(stack: List[Tuple[str, str, str]], line: str) -> None:
+    """Update ordered active NGUI tag stack [(kind, open_raw, close_raw), ...] for *line*."""
+    for m in NGUI_TOKEN_RE.finditer(line):
+        tok = m.group(0)
+        if RUBY_RE.fullmatch(tok) or PLACEHOLDER_RE.fullmatch(tok):
+            continue
+        close_kind = _parse_close_tag_kind(tok)
+        if close_kind is not None:
+            if close_kind == "reset_all":
+                stack.clear()
+            else:
+                for idx in range(len(stack) - 1, -1, -1):
+                    if stack[idx][0] == close_kind:
+                        stack.pop(idx)
+                        break
+            continue
+        open_meta = _parse_open_tag_meta(tok)
+        if open_meta is not None:
+            kind, close_raw = open_meta
+            stack.append((kind, tok, close_raw))
+
+
+def split_wrapped_lines_into_boxes(text: str, max_lines: int = 3) -> List[str]:
+    """Split *text* into dialogue-box chunks of at most *max_lines* lines with NGUI tag carry-over."""
+    if not text:
+        return [""]
+    limit = max(1, int(max_lines))
+    lines = text.split("\n")
+    if len(lines) <= limit:
+        return [text]
+
+    raw_chunks = [lines[i : i + limit] for i in range(0, len(lines), limit)]
+    out_chunks: List[str] = []
+    active_stack: List[Tuple[str, str, str]] = []
+
+    for chunk_idx, chunk_lines in enumerate(raw_chunks):
+        reopen_prefix = "".join(item[1] for item in active_stack)
+        adjusted = list(chunk_lines)
+        if chunk_idx > 0 and reopen_prefix:
+            adjusted[0] = reopen_prefix + adjusted[0]
+        for ln in chunk_lines:
+            _advance_tag_stack(active_stack, ln)
+        if chunk_idx < len(raw_chunks) - 1 and active_stack:
+            close_suffix = "".join(item[2] for item in reversed(active_stack))
+            adjusted[-1] = adjusted[-1] + close_suffix
+        out_chunks.append("\n".join(adjusted))
+
+    return out_chunks
+
+
+def _trailing_tag_token(text: str) -> Optional[str]:
+    """Return the NGUI token that ends exactly at the end of *text*, else None."""
+    last = None
+    for m in NGUI_TOKEN_RE.finditer(text):
+        last = m
+    if last is None or last.end() != len(text):
+        return None
+    return last.group(0)
+
+
+def _leading_tag_token(text: str) -> Optional[str]:
+    """Return the NGUI token that starts exactly at the beginning of *text*, else None."""
+    m = NGUI_TOKEN_RE.match(text)
+    return m.group(0) if m else None
+
+
+def strip_carryover_tag_seam(left: str, right: str) -> Tuple[str, str]:
+    """Peel the NGUI close/reopen seam added by split_wrapped_lines_into_boxes() (exact inverse).
+
+    A ``(close_tok, open_tok)`` pair is peeled only when the opening tag that *close_tok*
+    actually closes in *left*'s active stack is byte-identical (case-insensitive) to
+    *open_tok*, so distinct adjacent colors (``[FF0000]..[-]`` + ``[00FF00]..[-]``) are
+    never fused. Stops at the first mismatch, ruby, placeholder, reset-all, or text token.
+    """
+    while left and right:
+        close_tok = _trailing_tag_token(left)
+        open_tok = _leading_tag_token(right)
+        if not close_tok or not open_tok:
+            break
+        if (RUBY_RE.fullmatch(close_tok) or PLACEHOLDER_RE.fullmatch(close_tok)
+                or RUBY_RE.fullmatch(open_tok) or PLACEHOLDER_RE.fullmatch(open_tok)):
+            break
+        close_kind = _parse_close_tag_kind(close_tok)
+        if close_kind is None or close_kind == "reset_all":
+            break
+        open_meta = _parse_open_tag_meta(open_tok)
+        if open_meta is None or open_meta[0] != close_kind:
+            break
+        stack: List[Tuple[str, str, str]] = []
+        _advance_tag_stack(stack, left[: len(left) - len(close_tok)])
+        matched_open_raw: Optional[str] = None
+        for kind, open_raw, _close_raw in reversed(stack):
+            if kind == close_kind:
+                matched_open_raw = open_raw
+                break
+        if matched_open_raw is None or matched_open_raw.lower() != open_tok.lower():
+            break
+        left = left[: len(left) - len(close_tok)]
+        right = right[len(open_tok):]
+    return left, right
+
+
+def _join_unwrap_lines(lines: List[str]) -> str:
+    """Join unwrapped lines: single space between words, none at CJK boundaries.
+
+    Unlike _join_paragraph_lines(), a space hidden behind NGUI tags counts as an existing
+    separator (no double spaces), and ``…`` followed by Latin/placeholder text regains
+    its separating space.
+    """
+    if not lines:
+        return ""
+    acc = lines[0]
+    for nxt in lines[1:]:
+        if not acc:
+            acc = nxt
+            continue
+        if not nxt:
+            continue
+        prev_tokens = _tokenize_line(acc)
+        nxt_tokens = _tokenize_line(nxt)
+        p_vis = _prev_visible_idx(prev_tokens, len(prev_tokens), 0) if prev_tokens else None
+        n_vis = _next_visible_idx(nxt_tokens, 0) if nxt_tokens else None
+        need_space = True
+        if acc.endswith(" ") or nxt.startswith(" "):
+            need_space = False
+        elif p_vis is None or n_vis is None:
+            need_space = False
+        else:
+            p_tok = prev_tokens[p_vis]
+            n_tok = nxt_tokens[n_vis]
+            if p_tok.kind == "space" or n_tok.kind == "space":
+                need_space = False
+            elif (p_tok.raw == "…" and n_tok.kind in ("latin", "placeholder")
+                    and n_tok.raw not in GYOTO_KINSOKU):
+                need_space = True
+            elif p_tok.kind == "cjk" or n_tok.kind == "cjk":
+                need_space = False
+        acc = f"{acc} {nxt}" if need_space else f"{acc}{nxt}"
+    return acc
+
+
+def unwrap_text(
+    text: str,
+    *,
+    break_char: str = "\n",
+    preserve_blank_paragraphs: bool = True,
+    clean_illegal_breaks: bool = False,
+) -> UnwrapResult:
+    """Deterministically remove soft line breaks (0-token Revert Auto Word Wrap).
+
+    Never drops visible characters or NGUI tags. Blank lines delimit paragraphs when
+    *preserve_blank_paragraphs* is True; otherwise every non-blank line is joined.
+    """
+    if not text:
+        return UnwrapResult(unwrapped_text="", original_lines=1, new_lines=1, removed_breaks=0, changed=False)
+
+    work = text
+    if clean_illegal_breaks:
+        work = ILLEGAL_BREAK_RE.sub("\n", work)
+    if break_char and break_char != "\n":
+        work = work.replace(break_char, "\n")
+    work = work.replace("\r\n", "\n").replace("\r", "\n").replace("\\n", "\n")
+
+    lines = work.split("\n")
+    original_lines = len(lines)
+
+    if original_lines == 1:
+        joined = lines[0]
+    elif preserve_blank_paragraphs:
+        out: List[str] = []
+        cur: List[str] = []
+        for ln in lines:
+            if ln == "":
+                if cur:
+                    out.append(_join_unwrap_lines(cur))
+                    cur = []
+                out.append("")
+            else:
+                cur.append(ln)
+        if cur:
+            out.append(_join_unwrap_lines(cur))
+        joined = "\n".join(out)
+    else:
+        joined = _join_unwrap_lines([ln for ln in lines if ln.strip()])
+
+    new_lines = joined.count("\n") + 1
+    final = joined.replace("\n", break_char) if (break_char and break_char != "\n") else joined
+    return UnwrapResult(
+        unwrapped_text=final,
+        original_lines=original_lines,
+        new_lines=new_lines,
+        removed_breaks=max(0, original_lines - new_lines),
+        changed=(final != text),
+    )
+
+
+def wrap_text(
+    text: str,
+    measure_fn: Callable[[str], int],
+    safe_width: int,
+    *,
+    reflow_existing_breaks: bool = False,
+    tolerance_max_width_px: Optional[int] = None,
+    max_lines: int = 3,
+) -> WrapResult:
+    """
+    Losslessly wrap dialogue text to fit within safe_width without dropping characters,
+    splitting Unicode grapheme clusters, or corrupting NGUI tags/placeholders.
+
+    When *tolerance_max_width_px* is supplied (e.g., Tier-2 59d width) and the text has
+    at most *max_lines* lines all measuring <= tolerance_max_width_px, wrapping is skipped.
+    Otherwise lines wrap strictly to *safe_width* (e.g., Tier-1 54d width).
+    """
+    if not text:
+        return WrapResult(
+            wrapped_text="",
+            original_lines=1,
+            new_lines=1,
+            still_overflows_lines=False,
+            still_overflows_width=False,
+            changed=False,
+            skipped_tolerance=False,
+        )
+
+    raw_lines = text.split("\n")
+    original_lines = len(raw_lines)
+    safe_w = max(1, int(safe_width))
+    line_limit = max(1, int(max_lines))
+
+    if reflow_existing_breaks:
+        paragraphs: List[List[str]] = []
+        cur_para: List[str] = []
+        for ln in raw_lines:
+            if ln == "":
+                if cur_para:
+                    paragraphs.append(cur_para)
+                    cur_para = []
+                paragraphs.append([])
+            else:
+                cur_para.append(ln)
+        if cur_para:
+            paragraphs.append(cur_para)
+        logical_lines = [(_join_paragraph_lines(p) if p else "") for p in paragraphs]
+    else:
+        logical_lines = raw_lines
+
+    if tolerance_max_width_px is not None:
+        tol_w = max(safe_w, int(tolerance_max_width_px))
+        if len(logical_lines) <= line_limit:
+            line_widths: List[int] = []
+            for ln in logical_lines:
+                toks = _tokenize_line(ln)
+                line_widths.append(int(measure_fn("".join(t.measured for t in toks))) if toks else 0)
+            if all(w <= tol_w for w in line_widths):
+                preserved = "\n".join(logical_lines)
+                any_over_safe = any(w > safe_w for w in line_widths)
+                return WrapResult(
+                    wrapped_text=preserved,
+                    original_lines=original_lines,
+                    new_lines=len(logical_lines),
+                    still_overflows_lines=False,
+                    still_overflows_width=any_over_safe,
+                    changed=(preserved != text),
+                    skipped_tolerance=any_over_safe,
+                )
+
+    wrapped_lines: List[str] = []
+    any_wide = False
+    for ln in logical_lines:
+        out_lns, line_wide = _wrap_single_line(ln, measure_fn, safe_w)
+        wrapped_lines.extend(out_lns)
+        if line_wide:
+            any_wide = True
+
+    wrapped_text = "\n".join(wrapped_lines)
+    new_lines = len(wrapped_lines)
+    return WrapResult(
+        wrapped_text=wrapped_text,
+        original_lines=original_lines,
+        new_lines=new_lines,
+        still_overflows_lines=(new_lines > line_limit),
+        still_overflows_width=any_wide,
+        changed=(wrapped_text != text),
+        skipped_tolerance=False,
+    )

@@ -1,0 +1,412 @@
+def _backup(audit, result, data):
+    path = result.item.path
+    backup = audit.backups / f"{path.stem}.bak_{_tag()}{path.suffix}"
+    write_bytes_atomic(backup, data, overwrite=False)
+    read(backup, result.sha)
+    return backup
+
+
+def auto_rename(audit, result):
+    item = result.item
+    if not isinstance(result, Health) or result.status != "MISNAMED" or not item.misnamed:
+        raise ValueError("Select a verified misnamed bundle")
+    with config.lock(ensure_safe_directory(audit.state)):
+        data = _guard(audit, result)
+        view = inspect_file(item, item.path, audit.registry, expected=result.sha)
+        if view.hazards:
+            raise ValueError("Unsafe installed content")
+        _backup(audit, result, data)
+        Ledger(audit).invalidate(item.relative, item.relative.with_name(item.canonical.name))
+        _guard(audit, result)
+        publish_file_atomic(item.path, item.canonical)
+    return item.canonical
+
+
+def quarantine(audit, result, *, original=None):
+    """Keep an intact, verified copy even when the backup volume differs."""
+    if result.status in ("OK", "CLEAN", "CLEAN_CACHED", "NEEDS_INTEGRITY_CHECK"):
+        raise ValueError("Select a damaged or incomplete bundle in the appropriate tool")
+    if isinstance(result, Inspection) and not result.confirmed:
+        raise ValueError("Unverified blanks alone do not establish that a bundle is incomplete")
+    with config.lock(ensure_safe_directory(audit.state)):
+        data = _guard(audit, result, original)
+        path = result.item.path
+        group = "incomplete_quarantine" if isinstance(result, Inspection) else "corrupt_quarantine"
+        tag = _tag()
+        dest = ensure_safe_directory(audit.backups / group / tag) / path.name
+        if path.stat().st_dev == dest.parent.stat().st_dev:
+            parked = dest
+        else:
+            write_bytes_atomic(dest, data, overwrite=False)
+            read(dest, result.sha)
+            parked = ensure_safe_directory(audit.resources / "_backup" / group / tag) / path.name
+        claim = _owned_receipt(audit, result, dest)
+        Ledger(audit).invalidate(result.item.relative)
+        _guard(audit, result, original)
+        publish_file_atomic(path, parked)
+        read(parked, result.sha)
+        _retire(claim, dest)
+        return dest
+
+
+def _literals(audit, wanted):
+    from . import tier2_backup as tier, xuat_index as xuat
+
+    active = config.checked(audit.resources.parent / "Text")
+    backup = audit.backups
+    if backup.name.casefold() != xuat.BACKUP.casefold():
+        backup /= xuat.BACKUP
+    backup = config.checked(backup)
+    sources = xuat.CacheSources(active.is_dir(), backup if backup.is_dir() else None)
+    game = xuat.build_xuat_index([active] if sources.active else [], cancel_event=audit.cancel_event)
+    cache = xuat.CacheSnapshot.build(sources, game, cancel_event=audit.cancel_event)
+    if not cache.complete or audit.cancelled:
+        raise ValueError("Incomplete XUAT index")
+    values = defaultdict(set)
+    verified = {}
+    for index in cache.enabled.values():
+        for entry in index.entries:
+            key = xuat.unescape_xuat_key(entry.raw_key)
+            if key not in wanted or key.startswith(("r:", "sr:")):
+                continue
+            path = entry.file_path
+            if path.name.startswith("xuat-") and index is cache.backup:
+                if path not in verified:
+                    header = tier.parse_json(tier.read_checked(path).partition(b"\n")[0][2:])
+                    current = SimpleNamespace(relative=header["source"],
+                                              root_sha256=tier.digest(str(active).encode()))
+                    verified[path] = set(tier.read_xuat_backup(path, backup, current).rows)
+                if (entry.raw_key, entry.raw_value) not in verified[path]:
+                    raise ValueError("Tier-2 export changed while reading")
+            values[key].add(entry.value)
+    return {key: next(iter(rows)) for key, rows in values.items() if len(rows) == 1}
+
+
+def _translations(audit, original, keys):
+    slots = [s for s in original.slots if s.key in keys and japanese(s.text)]
+    values = _literals(audit, {game_to_xuat(s.text) for s in slots})
+    edits = {}
+    for slot in slots:
+        src = game_to_xuat(slot.text)
+        value = values.get(src)
+        if not value or worker.check_line(src, value) or worker.LEAK.search(value):
+            continue
+        parts = story_packet.BREAK.split(slot.text)
+        parts[::2] = [xuat_to_game(line) for line in value.split("\n")]
+        edits[slot.key] = "".join(parts)
+    if not edits:
+        raise ValueError("No unambiguous verified literal JP=EN matches")
+    return edits
+
+
+def _save(loaded, doc, family, scratch, sha):
+    if family is ADV:
+        bundle_io.save_bundle_story(loaded.env, loaded.text_asset_obj, doc, scratch,
+                                    expected_source_sha256=sha)
+    else:
+        save = subtitle_io.save_bundle_subtitle if family is MOVIE else lipsync_others.save_bundle_lipsync
+        save(loaded.env, loaded.mb_obj, doc, scratch, expected_source_sha256=sha)
+
+
+def preview_fill(audit, result):
+    """Bind confirmation to both the pristine source and the exact proposed edits."""
+    original = audit.pristine(result.item)
+    _guard(audit, result, original)
+    edits = _translations(audit, original, result.affected)
+    return original.sha, tuple(sorted(edits.items()))
+
+
+def _rebuild(audit, result, original, scratch, fill, preview=None):
+    item = result.item
+    family = item.family
+    with ExitStack() as stack:
+        base = stack.enter_context(opened(scratch, family, item.sid))
+        if base.fingerprint.sha256 != original.sha:
+            raise ValueError("Staged source changed")
+        doc = base.doc
+        view = original
+        if result.status != "CORRUPT":
+            installed = stack.enter_context(opened(item.path, family, item.sid))
+            view = describe(installed, family, item.sid, audit.registry)
+            if (view.sha != result.sha or view.hazards
+                    or set(view.differences(original)) - {"others"}):
+                raise ValueError("Cannot transfer across changed or ambiguous structures")
+            if family is ADV:
+                # This is the exact aligned script including registered PA-04 records.
+                # Only the container and target reader come from pristine CDN.
+                doc = installed.doc
+        edits = {}
+        if fill:
+            keys = result.affected if isinstance(result, Inspection) else {s.key for s in original.slots}
+            edits = _translations(audit, original, keys)
+            if preview is not None and preview != (original.sha, tuple(sorted(edits.items()))):
+                raise ValueError("Auto-Fill matches changed. Preview again.")
+        expected = {}
+        for slot in view.slots:
+            text = edits.get(slot.key, slot.text)
+            expected[slot.key] = text
+            if family is ADV:
+                doc.records[slot.index].args[slot.arg] = text
+            elif family is MOVIE:
+                doc.set_row_text(slot.index, text)
+            else:
+                row = doc.all_records[slot.index]
+                if row.is_translatable and not lipsync_others.is_placeholder_lines(text):
+                    row.lines = text
+                elif text or row.is_translatable:
+                    raise ValueError(f"Unsafe LipSync placeholder change at row {slot.index}")
+        _save(base, doc, family, scratch, original.sha)
+        continuation_doc = None
+        registry = scratch.parent / "registry.json"
+        if family is ADV and any(s.continuation for s in view.slots):
+            continuation_doc = doc
+            continuation_box.save_artificial_box_registry_entry(
+                registry, read(scratch)[1], doc, source_path=str(item.path))
+    staged = inspect_file(item, scratch, registry)
+    if {s.key: s.text for s in staged.slots} != expected:
+        raise ValueError("Staged translation round-trip mismatch")
+    return staged, continuation_doc
+
+
+def recover(audit, result, *, backup=None, fill=False, preview=None):
+    """Publish one verified replacement. Returns a rollback path and remaining findings."""
+    item = result.item
+    if item.duplicate or item.misnamed or result.status in ("NEEDS_INTEGRITY_CHECK", "OK",
+                                                            "CLEAN", "CLEAN_CACHED"):
+        raise ValueError("Resolve naming/identity issues first, then select an affected file")
+    if backup and fill:
+        raise ValueError("Choose one recovery method")
+    if not backup and not fill and result.status != "REPAIRABLE":
+        raise ValueError("Repair requires a readable and structurally aligned translation")
+    with config.lock(ensure_safe_directory(audit.state)):
+        raw = _guard(audit, result)
+        original = audit.pristine(item) if item.source and item.source.stat else None
+        if not original and (not backup or isinstance(result, Inspection) or result.cdn_sha):
+            raise ValueError("Verified pristine source required")
+        with tempfile.TemporaryDirectory(prefix=".misora-", dir=item.path.parent) as directory:
+            scratch = Path(directory) / item.canonical.name
+            continuation_doc = None
+            if backup:
+                if backup not in verified_backups(audit, result):
+                    raise ValueError("Select a verified backup for this bundle")
+                write_bytes_atomic(scratch, read(backup.path, backup.sha)[0], overwrite=False)
+                staged = inspect_file(item, scratch, audit.registry, expected=backup.sha)
+            else:
+                write_bytes_atomic(scratch, read(item.source.path, original.sha)[0], overwrite=False)
+                staged, continuation_doc = _rebuild(audit, result, original, scratch, fill, preview)
+            if staged.hazards or (original and staged.differences(original)):
+                raise ValueError("Replacement failed final integrity checks")
+            inspected = classify(item, staged, original)
+            if isinstance(result, Inspection) and not inspected.affected < result.affected:
+                raise ValueError("No strict improvement in missing/untranslated slots")
+            rollback = _backup(audit, result, raw)
+            claim = _owned_receipt(audit, result, rollback)
+            read(scratch, staged.sha)
+            Ledger(audit).invalidate(item.relative)
+            _guard(audit, result, original)
+            if continuation_doc is not None:
+                continuation_box.save_artificial_box_registry_entry(
+                    config.checked(audit.registry), staged.sha, continuation_doc, source_path=str(item.path))
+            publish_file_atomic(scratch, item.path, overwrite=True, forbidden_samefile_path=rollback)
+            _retire(claim, rollback)
+            return rollback, inspected
+
+
+def revert_autowrap(
+    audit,
+    result,
+    *,
+    merge_continuations: bool = True,
+    flatten_all: bool = False,
+    fix_illegal_breaks: bool = True,
+) -> tuple[Path, dict[str, Any]]:
+    """Deterministically revert Auto Word Wrap and verified PA-04 continuation splits on an installed ADV bundle."""
+    item = result.item
+    if audit.read_only:
+        raise ValueError("Revert Auto-Wrap requires an installed bundle")
+    if item.family is not ADV:
+        raise ValueError("Revert Auto-Wrap only applies to ADV story bundles")
+    if (
+        item.duplicate
+        or item.misnamed
+        or result.status in ("CORRUPT", "REPAIRABLE", "DUPLICATE_CONFLICT", "MISNAMED")
+    ):
+        raise ValueError("Resolve structural, naming, or identity issues before reverting Auto-Wrap")
+
+    with config.lock(ensure_safe_directory(audit.state)):
+        raw = _guard(audit, result)
+        original = None
+        if result.cdn_sha:
+            original = audit.pristine(item)
+            if original.sha != result.cdn_sha:
+                raise ValueError("CDN TruthVersion or source changed. Scan again.")
+        elif item.source and item.source.stat:
+            try:
+                original = audit.pristine(item)
+            except Exception:
+                original = None
+
+        with tempfile.TemporaryDirectory(prefix=".misora-", dir=item.path.parent) as directory:
+            scratch = Path(directory) / item.canonical.name
+            write_bytes_atomic(scratch, raw, overwrite=False)
+
+            merged_continuations = 0
+            unwrapped_slots = 0
+            fixed_illegal_breaks = 0
+            skipped_multibreak = 0
+            continuation_doc = None
+            scratch_reg = scratch.parent / "registry.json"
+
+            with opened(scratch, ADV, item.sid) as loaded:
+                if loaded.fingerprint.sha256 != result.sha:
+                    raise ValueError("Staged bundle changed during load")
+                doc = loaded.doc
+                continuation_box.restore_artificial_box_tags(
+                    config.checked(audit.registry),
+                    result.sha,
+                    doc,
+                    is_bundle=True,
+                )
+
+                # Step 1 (C4b): merge verified PA-04 continuation boxes first.
+                if merge_continuations:
+                    merged_continuations, _ = continuation_box.merge_artificial_continuation_boxes(doc)
+
+                # Step 2 (C4b): rebuild ordinal slot view so surviving slots align with CDN keys.
+                _, slots = _adv(doc)
+                orig_by_key = {s.key: s for s in original.slots} if original is not None else {}
+                brk = doc.break_char or "\n"
+
+                for s in slots:
+                    if s.role not in ("dialogue", "narration"):
+                        continue
+                    cur_text = doc.records[s.index].args[s.arg]
+                    orig_slot = orig_by_key.get(s.key) if not s.continuation else None
+                    has_illegal = bool(story_qc._ILLEGAL_BREAK_HACK_RE.search(cur_text)) and (
+                        orig_slot is None or not story_qc._ILLEGAL_BREAK_HACK_RE.search(orig_slot.text)
+                    )
+                    cur_breaks = _norm_break_count(cur_text)
+
+                    if s.continuation:
+                        if cur_breaks > 0 or (has_illegal and fix_illegal_breaks):
+                            res = word_wrap.unwrap_text(
+                                cur_text,
+                                break_char=brk,
+                                preserve_blank_paragraphs=not flatten_all,
+                                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+                            )
+                            if res.changed:
+                                doc.records[s.index].args[s.arg] = res.unwrapped_text
+                                if cur_breaks > 0:
+                                    unwrapped_slots += 1
+                                if has_illegal and fix_illegal_breaks:
+                                    fixed_illegal_breaks += 1
+                    elif original is not None and orig_slot is not None:
+                        orig_breaks = _norm_break_count(orig_slot.text)
+                        if orig_breaks == 0 and (cur_breaks > 0 or (has_illegal and fix_illegal_breaks)):
+                            res = word_wrap.unwrap_text(
+                                cur_text,
+                                break_char=brk,
+                                preserve_blank_paragraphs=False,
+                                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+                            )
+                            if res.changed:
+                                doc.records[s.index].args[s.arg] = res.unwrapped_text
+                                if cur_breaks > 0:
+                                    unwrapped_slots += 1
+                                if has_illegal and fix_illegal_breaks:
+                                    fixed_illegal_breaks += 1
+                        elif orig_breaks > 0 and cur_breaks > orig_breaks:
+                            if flatten_all:
+                                res = word_wrap.unwrap_text(
+                                    cur_text,
+                                    break_char=brk,
+                                    preserve_blank_paragraphs=False,
+                                    clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+                                )
+                                if res.changed:
+                                    doc.records[s.index].args[s.arg] = res.unwrapped_text
+                                    unwrapped_slots += 1
+                                    if has_illegal and fix_illegal_breaks:
+                                        fixed_illegal_breaks += 1
+                            else:
+                                skipped_multibreak += 1
+                                if has_illegal and fix_illegal_breaks:
+                                    cleaned = _clean_illegal_breaks_only(cur_text)
+                                    if cleaned != cur_text:
+                                        doc.records[s.index].args[s.arg] = cleaned
+                                        fixed_illegal_breaks += 1
+                        elif has_illegal and fix_illegal_breaks:
+                            cleaned = _clean_illegal_breaks_only(cur_text)
+                            if cleaned != cur_text:
+                                doc.records[s.index].args[s.arg] = cleaned
+                                fixed_illegal_breaks += 1
+                    else:
+                        if cur_breaks > 0 or (has_illegal and fix_illegal_breaks):
+                            res = word_wrap.unwrap_text(
+                                cur_text,
+                                break_char=brk,
+                                preserve_blank_paragraphs=not flatten_all,
+                                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+                            )
+                            if res.changed:
+                                doc.records[s.index].args[s.arg] = res.unwrapped_text
+                                if cur_breaks > 0:
+                                    unwrapped_slots += 1
+                                if has_illegal and fix_illegal_breaks:
+                                    fixed_illegal_breaks += 1
+
+                if merged_continuations == 0 and unwrapped_slots == 0 and fixed_illegal_breaks == 0:
+                    raise ValueError("No auto-wrap breaks or PA-04 continuation boxes found to revert")
+
+                bundle_io.save_bundle_story(
+                    loaded.env,
+                    loaded.text_asset_obj,
+                    doc,
+                    scratch,
+                    expected_source_sha256=result.sha,
+                )
+
+                # C3: sync surviving PA-04 boxes into temp registry keyed by staged SHA.
+                if any(continuation_box.is_continuation_record(r) for r in doc.records):
+                    continuation_doc = doc
+                    staged_sha_pre = read(scratch)[1]
+                    continuation_box.save_artificial_box_registry_entry(
+                        scratch_reg,
+                        staged_sha_pre,
+                        doc,
+                        source_path=str(item.path),
+                        is_bundle=True,
+                    )
+
+            staged = inspect_file(
+                item,
+                scratch,
+                scratch_reg if continuation_doc is not None else None,
+            )
+            if staged.hazards or (original and staged.differences(original)):
+                raise ValueError("Reverted bundle failed final integrity checks")
+
+            # Transaction commit: keep prior result.sha in audit.registry so .bak rollback remains PA-04-valid.
+            rollback = _backup(audit, result, raw)
+            claim = _owned_receipt(audit, result, rollback)
+            read(scratch, staged.sha)
+            Ledger(audit).invalidate(item.relative)
+            _guard(audit, result, original)
+            if continuation_doc is not None:
+                continuation_box.save_artificial_box_registry_entry(
+                    config.checked(audit.registry),
+                    staged.sha,
+                    continuation_doc,
+                    source_path=str(item.path),
+                    is_bundle=True,
+                )
+            publish_file_atomic(scratch, item.path, overwrite=True, forbidden_samefile_path=rollback)
+            _retire(claim, rollback)
+            return rollback, {
+                "unwrapped_slots": unwrapped_slots,
+                "merged_continuations": merged_continuations,
+                "fixed_illegal_breaks": fixed_illegal_breaks,
+                "skipped_multibreak": skipped_multibreak,
+                "sha": staged.sha,
+            }

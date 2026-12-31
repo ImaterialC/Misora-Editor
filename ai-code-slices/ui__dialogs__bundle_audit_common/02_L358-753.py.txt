@@ -1,0 +1,396 @@
+    def _row(self):
+        selected = self._selected_rows()
+        return selected[0] if len(selected) == 1 else None
+
+    def _selected(self):
+        selected = self._selected_rows()
+        lines = []
+        labels = []
+        if len(selected) > 1:
+            eligible = [
+                r for r in selected
+                if "revert_wrap" in self.allowed(r) and r.sha and not r.item.duplicate
+            ]
+            lines.append(f"{len(selected):,} bundles selected   ·   {len(eligible):,} eligible for Revert Auto-Wrap")
+            if eligible:
+                w = sum(getattr(r, "wrapped_slots", 0) for r in eligible)
+                c = sum(getattr(r, "continuation_boxes", 0) for r in eligible)
+                o = sum(getattr(r, "overflow_boxes", 0) for r in eligible)
+                il = sum(getattr(r, "illegal_break_slots", 0) for r in eligible)
+                lines.append(f"Wrapped slots: {w}   ·   PA-04 splits: {c}   ·   >3L boxes: {o}   ·   Illegal breaks: {il}")
+            for r in selected[:12]:
+                lines.append(f"  {r.item.relative}   [{r.status}]")
+            if len(selected) > 12:
+                lines.append(f"  … and {len(selected) - 12:,} more")
+        elif len(selected) == 1:
+            row = selected[0]
+            item = row.item
+            lines = [str(item.path), f"{item.family.name.upper()}   ·   {item.sid}   ·   {row.status}",
+                     row.reason, f"Installed SHA-256   {row.sha or 'Unavailable'}"]
+            if item.source:
+                lines.append(f"CDN   {item.source.path}   ·   TruthVersion {item.source.version or 'unknown'}")
+            if row.cdn_sha:
+                lines.append(f"Pristine SHA-256   {row.cdn_sha}")
+            lines.extend(self.details(row))
+            for i, backup in enumerate(self._backups(row), 1):
+                label = _backup_label(i, backup)
+                labels.append(label)
+                remaining = "" if backup.remaining is None else f" · {backup.remaining} issues remaining"
+                lines.append(f"Verified backup {label} · {backup.size:,} bytes{remaining}\n{backup.path}")
+        self.backups.configure(values=labels)
+        self.backups.set(labels[0] if labels else "No verified backup")
+        self.detail.configure(state="normal")
+        self.detail.delete("1.0", "end")
+        self.detail.insert("1.0", "\n".join(s for s in lines if s))
+        self.detail.configure(state="disabled")
+        self.detail.yview_moveto(0)
+        self._controls()
+
+    def _backups(self, row):
+        return self.backup_map.get(row.item.path, ()) if self.inspector else row.backups
+
+    def _controls(self):
+        busy = bool(self.job)
+        s = self.selection
+        selected = self._selected_rows()
+        row = selected[0] if len(selected) == 1 else None
+        if len(selected) > 1:
+            allowed = set()
+            if s and s.installed and any(
+                "revert_wrap" in self.allowed(r) and r.sha and not r.item.duplicate
+                for r in selected
+            ):
+                allowed.add("revert_wrap")
+        else:
+            allowed = self.allowed(row) if row and s else set()
+            if not s or not s.installed or not row or not row.sha or row.item.duplicate:
+                allowed.difference_update(ACTIONS)
+            if row and s and s.installed and row.sha and not row.item.duplicate and not row.item.misnamed:
+                if self._backups(row):
+                    allowed.add("restore")
+        if s and s.installed and any(getattr(r, "can_revert_wrap", False) for r in self.rows):
+            allowed.add("revert_wrap_all")
+        for k in ("close", "browse", "cross"):
+            allowed.add(k)
+        if s and s.installed:
+            allowed.add("clear")
+        if self.page:
+            allowed.add("prev")
+        if (self.page + 1) * PAGE < len(self.filtered):
+            allowed.add("next")
+        cancellable_job = (
+            self.job in ("scan", "preview", "revert_wrap_all")
+            or (self.job == "revert_wrap" and isinstance(self.pending, tuple))
+        )
+        if busy:
+            allowed = {"close"}
+        if self.job is None or cancellable_job:
+            allowed.add("scan")
+        for key, button in self.buttons.items():
+            button.configure(state="normal" if key in allowed else "disabled")
+        self.buttons["scan"].configure(text="Cancel" if cancellable_job else
+                                       "Re-scan" if self.rows else "Scan")
+        for combo in (self.mode, self.family, self.filter):
+            combo.configure(state="disabled" if busy else "readonly")
+        self.backups.configure(state="readonly" if "restore" in allowed else "disabled")
+        self.sync_button.configure(state="normal" if not busy and s and s.sync_available else "disabled")
+        if self.inspector:
+            self.deep_button.configure(state="disabled" if busy else "normal")
+
+    def _open(self):
+        row = self._row()
+        if row and not self.job and "open" in self.allowed(row):
+            findings = getattr(row, "findings", ())
+            host.open_bundle_and_jump(self.app, row.item.path, target=findings[0] if findings else None,
+                                      sha=row.sha)
+
+    def _scan_or_cancel(self):
+        if self.job:
+            self.cancel.set()
+            self.status.configure(text="Cancelling after the current operation…")
+            return
+        if any(d.job for d in host.dialogs(self.app)):
+            self.status.configure(text="Another bundle tool is busy. Wait for it to finish.")
+            return
+        self.invalidate("Choose an installed location or browse a folder.")
+        if self._resolve():
+            self._start("scan", option=(self.inspector, self.family.get(), self.sync.get(), self.deep.get()))
+
+    def _clear(self):
+        if not self.selection or not self.selection.installed:
+            return
+        answer = messagebox.askyesnocancel("Clear proven cache",
+            f"Clear verified bundles for {self.selection.paths.work_dir}?\n\n"
+            "Yes — Also clear pristine empty-slot proofs.\n"
+            "No — Keep pristine proofs.\nCancel — Keep both caches.", parent=self.window)
+        if answer is not None:
+            self._start("clear", option=answer)
+
+    def _request(self, action):
+        if self.job or self.buttons[action].instate(["disabled"]):
+            return
+        if action == "revert_wrap_all":
+            targets = tuple(r for r in self.rows if getattr(r, "can_revert_wrap", False))
+            if not targets:
+                return
+            w = sum(getattr(r, "wrapped_slots", 0) for r in targets)
+            c = sum(getattr(r, "continuation_boxes", 0) for r in targets)
+            o = sum(getattr(r, "overflow_boxes", 0) for r in targets)
+            il = sum(getattr(r, "illegal_break_slots", 0) for r in targets)
+            if not messagebox.askyesno(
+                ACTIONS[action],
+                f"Revert Auto Word Wrap across {len(targets):,} eligible ADV bundle(s)?\n\n"
+                f"Wrapped slots: {w}  ·  PA-04 splits: {c}  ·  >3L boxes: {o}  ·  Illegal breaks: {il}\n\n"
+                "Each file receives a verified .bak rollback before writing.\n"
+                "Clean open tabs will close. Unsaved edits block recovery.\nContinue?",
+                parent=self.window,
+                default="no",
+            ):
+                return
+            self._start("revert_wrap_all", targets)
+            return
+        if action == "revert_wrap":
+            selected = self._selected_rows()
+            targets = tuple(
+                r for r in selected
+                if "revert_wrap" in self.allowed(r) and r.sha and not r.item.duplicate
+            )
+            if not targets:
+                return
+            if len(targets) == 1:
+                self._confirm(targets[0], "revert_wrap", None)
+                return
+            w = sum(getattr(r, "wrapped_slots", 0) for r in targets)
+            c = sum(getattr(r, "continuation_boxes", 0) for r in targets)
+            if not messagebox.askyesno(
+                ACTIONS[action],
+                f"Revert Auto Word Wrap on {len(targets):,} selected ADV bundle(s)?\n\n"
+                f"Detected wrapped slots: {w}  ·  PA-04 splits: {c}\n\n"
+                "Each file receives a verified .bak rollback before writing.\n"
+                "Clean open tabs will close. Unsaved edits block recovery.\nContinue?",
+                parent=self.window,
+                default="no",
+            ):
+                return
+            self._start("revert_wrap", targets)
+            return
+        row = self._row()
+        if not row:
+            return
+        if action == "fill":
+            self._start("preview", row)
+            return
+        option = None
+        if action == "restore":
+            i = self.backups.current()
+            if i < 0:
+                return
+            option = self._backups(row)[i]
+        self._confirm(row, action, option)
+
+    def _confirm(self, row, action, option):
+        note = {"rename": f"Rename to {row.item.canonical.name}",
+                "quarantine": "Move this installed file into quarantine. A copy will be preserved.",
+                "repair": "Rebuild the container from CDN and preserve the aligned script.",
+                "revert_wrap": "Deterministically unwrap soft breaks and merge verified PA-04 continuation boxes."}.get(action)
+        if action == "restore":
+            note = f"Replace with verified backup\n{option.path}"
+        if action == "fill":
+            note = f"Fill {len(option[1])} of {len(row.affected)} affected slots from verified literals."
+        if not messagebox.askyesno(ACTIONS[action],
+                f"{row.item.path}\n\n{note}\n\nA clean open tab will close. Unsaved edits block recovery."
+                "\nContinue?", parent=self.window, default="no"):
+            return
+        self._start(action, row, option)
+
+    def _start(self, job, row=None, option=None):
+        if self.closed or self.job:
+            return
+        if any(d.job for d in host.dialogs(self.app)):
+            self.status.configure(text="Another bundle tool is busy. Wait for it to finish.")
+            return
+        if job != "scan":
+            check_rows = (row if isinstance(row, tuple) else (row,)) if row is not None else ()
+            if not self.selection or (check_rows and not all(any(r is existing for existing in self.rows) for r in check_rows)):
+                self.status.configure(text="Results changed. Scan again.")
+                return
+            try:
+                # Keep the scanned file pinned even if the user has switched editor tabs.
+                mode = self.mode.get()
+                if mode == host.SCOPES[1]:
+                    mode = host.LINKED_FILE
+                current = host.selection(self.app, mode, self.folder, self.selection.scope)
+                if current != self.selection or not current.installed:
+                    raise ValueError("Workflow paths changed. Scan again before continuing.")
+            except (OSError, ValueError, RuntimeError, config.StoryError) as exc:
+                self.invalidate(str(exc))
+                return
+        if job in ACTIONS:
+            try:
+                if isinstance(row, tuple):
+                    self.reservation = ("many", host.reserve_many(self.app, row, job))
+                else:
+                    self.reservation = ("one", host.reserve(self.app, row, job))
+            except Exception as exc:
+                messagebox.showwarning(ACTIONS[job], str(exc), parent=self.window)
+                return
+        self.job = job
+        self.pending = row
+        self.cancel = threading.Event()
+        self._scan_gen += 1
+        self._controls()
+        self.status.configure(text={"scan": "Scanning…", "clear": "Clearing cache…",
+                                    "preview": "Matching XUAT and backup literals…",
+                                    "revert_wrap": "Reverting Auto Word Wrap…",
+                                    "revert_wrap_all": "Reverting Auto Word Wrap…"}.get(job, "Recovering…"))
+        self.progress.configure(mode="indeterminate")
+        self.progress.start()
+        thread = threading.Thread(target=_worker, name="Misora installed bundles", daemon=job not in ACTIONS,
+                                  args=(self.events, self._scan_gen, self.cancel, job, self.selection, row, option))
+        try:
+            thread.start()
+        except RuntimeError as exc:
+            self._complete(None, str(exc))
+            return
+        self.timer = self.window.after(40, self._poll)
+
+    def _poll(self):
+        self.timer = None
+        last = None
+        while True:
+            try:
+                gen, kind, payload = self.events.get_nowait()
+            except queue.Empty:
+                break
+            if gen != self._scan_gen:
+                continue
+            if kind != "progress":
+                self._complete(payload if kind == "done" else None, payload if kind == "error" else "")
+                return
+            last = payload
+        if last and not self.cancel.is_set():
+            self.status.configure(text=last)
+            match = re.match(r"(\d+)/(\d+) ", last)
+            if match:
+                self.progress.stop()
+                self.progress.configure(mode="determinate", maximum=int(match[2]), value=int(match[1]))
+        self.timer = self.window.after(40, self._poll)
+
+    def _complete(self, payload, error):
+        job, row = self.job, self.pending
+        self.job = self.pending = None
+        self.progress.stop()
+        self.progress.configure(value=0, maximum=100)
+        if self.reservation:
+            kind, reservation = self.reservation
+            self.reservation = None
+            if kind == "many":
+                success_paths = (
+                    tuple(p for p, _rb, _info in payload[0]["reverted"])
+                    if (not error and payload and isinstance(payload[0], dict) and "reverted" in payload[0])
+                    else None
+                )
+                host.finish_many(self.app, reservation, job, success_paths)
+            else:
+                host.finish(self.app, reservation, job, not error)
+            if self.closed:
+                return
+        self._controls()
+        if self.cancel.is_set() and job in ("scan", "preview"):
+            self.status.configure(text="Cancelled. Partial results were discarded.")
+            return
+        if error:
+            self.status.configure(text=error)
+            messagebox.showerror(ACTIONS.get(job, self.title), error, parent=self.window)
+            return
+        result, warnings = payload
+        if job == "scan":
+            self.rows, backups = result
+            self.backup_map = dict(backups)
+            problems = sorted({r.status for r in self.rows} - CLEAN)
+            self.filter.configure(values=(*self.filters, *problems))
+            self._filter()
+            message = "No matching bundles found." if not self.rows else "Select a bundle to review details."
+            self.status.configure(text=" · ".join(warnings) or message)
+        elif job == "clear":
+            self.invalidate("Cache cleared. Scan again to rebuild it.")
+        elif job == "preview":
+            self.status.configure(text=f"{len(result[1])} verified matches.")
+            self._confirm(row, "fill", result)
+        elif job == "quarantine":
+            host.handoff_retranslate(self.app, self.window, row.item, *result)
+        elif job in ("revert_wrap", "revert_wrap_all"):
+            if isinstance(result, dict):
+                reverted_n = len(result["reverted"])
+                total_n = result["total"]
+                failed = result["failed"]
+                header = (
+                    f"Cancelled after reverting {reverted_n} of {total_n} bundle(s). "
+                    "Already-written files remain on disk with .bak rollbacks."
+                    if result["cancelled"]
+                    else f"Reverted {reverted_n} of {total_n} bundle(s)."
+                )
+                lines = [
+                    header,
+                    f"Unwrapped slots: {result['unwrapped_slots']}   ·   "
+                    f"Merged PA-04 boxes: {result['merged_continuations']}   ·   "
+                    f"Fixed illegal breaks: {result['fixed_illegal_breaks']}",
+                ]
+                if result["skipped_multibreak"]:
+                    lines.append(f"Skipped multi-break slots (preserved): {result['skipped_multibreak']}")
+                if failed:
+                    lines.append(f"\nSkipped / Failed ({len(failed)}):")
+                    for rel, msg in failed[:8]:
+                        lines.append(f"  {rel}: {msg}")
+                    if len(failed) > 8:
+                        lines.append(f"  … and {len(failed) - 8} more")
+                self.status.configure(text=header)
+                messagebox.showinfo(ACTIONS[job], "\n".join(lines), parent=self.window)
+            else:
+                rollback, info = result
+                note = (
+                    f"Unwrapped slots: {info['unwrapped_slots']}   ·   "
+                    f"Merged PA-04 boxes: {info['merged_continuations']}   ·   "
+                    f"Fixed illegal breaks: {info['fixed_illegal_breaks']}\n"
+                    f"Skipped multi-break slots: {info['skipped_multibreak']}\n"
+                    f"Rollback file\n{rollback}"
+                )
+                messagebox.showinfo(ACTIONS[job], note, parent=self.window)
+        else:
+            if job == "rename":
+                note = f"Renamed to {result}"
+            else:
+                rollback, remaining = result
+                note = f"{remaining.status} · {len(remaining.findings)} findings left\nRollback file\n{rollback}"
+            messagebox.showinfo(ACTIONS[job], note, parent=self.window)
+
+    def _destroyed(self, event):
+        if event.widget is self.window:
+            self.close(shutdown=True, destroyed=True)
+
+    def close(self, *, shutdown=False, destroyed=False):
+        if self.closed:
+            return
+        if (self.reservation or self.job == "clear") and not shutdown:
+            self.status.configure(text="Wait for the current write to finish before closing.")
+            return
+        self.closed = True
+        self._scan_gen += 1
+        if self.cancel:
+            self.cancel.set()
+        if self.timer:
+            with suppress(tk.TclError):
+                self.window.after_cancel(self.timer)
+            self.timer = None
+        if self.reservation:
+            self.app._bundle_mutating = ()
+            self.reservation = None
+        self.pending = None
+        self.rows = self.filtered = ()
+        self.backup_map.clear()
+        setattr(self.app, host.DIALOGS[self.inspector], None)
+        if not destroyed:
+            with suppress(tk.TclError):
+                self.progress.stop()
+            with suppress(tk.TclError):
+                self.window.destroy()

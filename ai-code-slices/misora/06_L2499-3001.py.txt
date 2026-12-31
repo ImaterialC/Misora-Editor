@@ -1,0 +1,503 @@
+    def _reject_unsupported_structural_op(self, op_label: str) -> bool:
+        return document_io_kernel._reject_unsupported_structural_op(self, op_label)
+
+    def _refresh_entry_source_fingerprint(
+        self, entry: Optional[Dict[str, Any]], file_path: Path
+    ) -> Optional[FileFingerprint]:
+        return persistence_kernel._refresh_entry_source_fingerprint(self, entry, file_path)
+
+    def _get_artificial_box_registry_path(self) -> Path:
+        return persistence_kernel._get_artificial_box_registry_path(self)
+
+    def _get_file_sha256_safe(self, file_path: Path, entry: Optional[Dict[str, Any]] = None) -> str:
+        return persistence_kernel._get_file_sha256_safe(self, file_path, entry)
+
+    def open_file(self, file_path: Union[str, Path], reload_from_disk: bool = False, refresh_ui: bool = True) -> bool:
+        return document_io_kernel.open_file(self, file_path, reload_from_disk, refresh_ui)
+
+    def _update_views(self) -> None:
+        return document_io_kernel._update_views(self)
+
+    def _update_raw_view(self) -> None:
+        return document_io_kernel._update_raw_view(self)
+
+    def _sync_raw_edit_buttons(self) -> None:
+        return document_io_kernel._sync_raw_edit_buttons(self)
+
+    def _exit_raw_edit_mode(self, refresh: bool = True) -> None:
+        return box_clipboard_raw_kernel._exit_raw_edit_mode(self, refresh)
+
+    def on_enter_raw_edit_mode(self) -> None:
+        return box_clipboard_raw_kernel.on_enter_raw_edit_mode(self)
+
+    def on_cancel_raw_edit_mode(self) -> None:
+        return box_clipboard_raw_kernel.on_cancel_raw_edit_mode(self)
+
+    @staticmethod
+    def _parse_and_validate_raw_v2(v2_text: str) -> StoryDocument:
+        return box_clipboard_raw_kernel._parse_and_validate_raw_v2(v2_text)
+
+    def _remap_locks_and_jp_keys(self, stable_locks: List[Tuple[int, str]], old_jp_by_ordinal: Dict[int, Optional[str]],
+            old_clean_by_ordinal: Dict[int, str], old_boxes: Optional[List[Any]] = None, old_locked_uids: Optional[Set[int]] = None) -> None:
+        return mtl_host_kernel._remap_locks_and_jp_keys(self, stable_locks,
+            old_jp_by_ordinal, old_clean_by_ordinal, old_boxes, old_locked_uids)
+
+    def on_apply_raw_commands(self) -> None:
+        return box_clipboard_raw_kernel.on_apply_raw_commands(self)
+
+    # -------------------------------------------------------------------------
+    # Continuous View: Box Card Stream Architecture & Two-Way Sync
+    # -------------------------------------------------------------------------
+    def _flush_continuous_card_edits(self) -> None:
+        return box_edit_kernel._flush_continuous_card_edits(self)
+
+    def _on_card_text_edited(self, box_idx: int, txt_w: tk.Text, gutter: Optional[tk.Text] = None) -> bool:
+        return box_edit_kernel._on_card_text_edited(self, box_idx, txt_w, gutter)
+
+    def _on_card_focus_in(self, box_idx: int) -> None:
+        return adv_host_kernel._on_card_focus_in(self, box_idx)
+
+    def _clear_card_registry(self) -> None:
+        return lifecycle_prefs_kernel._clear_card_registry(self)
+
+    def _highlight_active_card_header(self, active_idx: int) -> None:
+        return theme_style_kernel._highlight_active_card_header(self, active_idx)
+
+    def _sync_header_controls_for_card(self, box_idx: int) -> None:
+        return adv_host_kernel._sync_header_controls_for_card(self, box_idx)
+
+    def _copy_single_card_dialogue(self, box_idx: int) -> None:
+        return adv_host_kernel._copy_single_card_dialogue(self, box_idx)
+
+    def _card_shortcut_wrap(self, w: tk.Text, open_t: str, close_t: str) -> None:
+        return adv_host_kernel._card_shortcut_wrap(self, w, open_t, close_t)
+
+    def _highlight_ngui_tags_for_widget(self, w: tk.Text) -> None:
+        return theme_style_kernel._highlight_ngui_tags_for_widget(self, w)
+
+    def on_copy_script(self) -> None:
+        return box_clipboard_raw_kernel.on_copy_script(self)
+
+    on_copy_script_triple_enter = on_copy_script
+
+    def _reset_speaker_pin(self, notify: bool = False) -> None:
+        return adv_host_kernel._reset_speaker_pin(self, notify)
+
+    def _on_toggle_pin_speaker(self) -> None:
+        return adv_host_kernel._on_toggle_pin_speaker(self)
+
+    def on_select_whole_story(self) -> None:
+        return box_clipboard_raw_kernel.on_select_whole_story(self)
+
+    def on_text_cut(self) -> None:
+        return box_clipboard_raw_kernel.on_text_cut(self)
+
+    def on_text_copy(self) -> None:
+        return box_clipboard_raw_kernel.on_text_copy(self)
+
+    def on_text_paste(self) -> None:
+        return box_clipboard_raw_kernel.on_text_paste(self)
+
+    def _push_undo(self, label: str = "Edit") -> None:
+        """Fallback hook for callers expecting _push_undo; structural handlers record typed deltas."""
+        pass
+
+    # -------------------------------------------------------------------------
+    # S2: Per-Document Dirty Contract Helpers
+    # -------------------------------------------------------------------------
+
+    def _mark_document_dirty(self, file_path: Optional[Union[str, Path]]) -> None:
+        return persistence_kernel._mark_document_dirty(self, file_path)
+
+    def _reset_as_selection_anchor(self) -> None:
+        return box_clipboard_raw_kernel._reset_as_selection_anchor(self)
+
+    def _snapshot_selected_box_uids(self) -> Tuple[Set[int], bool]:
+        return box_clipboard_raw_kernel._snapshot_selected_box_uids(self)
+
+    def _restore_selected_box_uids(self, selected_uids: Set[int], box0_selected: bool) -> None:
+        return box_clipboard_raw_kernel._restore_selected_box_uids(self, selected_uids, box0_selected)
+
+    def _as_apply_shift_range(self, target_idx: int, *, move_pointer: bool) -> None:
+        return box_clipboard_raw_kernel._as_apply_shift_range(self, target_idx, move_pointer=move_pointer)
+
+    def _on_as_shift_arrow(self, delta: int) -> str:
+        return box_clipboard_raw_kernel._on_as_shift_arrow(self, delta)
+
+    def _on_as_escape_clear_selection(self) -> Optional[str]:
+        return box_clipboard_raw_kernel._on_as_escape_clear_selection(self)
+
+    def _build_window_title(self) -> str:
+        return lifecycle_prefs_kernel._build_window_title(self)
+
+    def _dirty_state_changed(self) -> None:
+        return persistence_kernel._dirty_state_changed(self)
+
+    def _record_saved_checkpoint(self, file_path: Optional[Union[str, Path]],
+                                  doc: Optional[Any], plain_text: str = "") -> None:
+        return undo_kernel._record_saved_checkpoint(self, file_path, doc, plain_text)
+
+    def _evaluate_checkpoints_for_op(self, op: Any) -> None:
+        return undo_kernel._evaluate_checkpoints_for_op(self, op)
+
+    def _sync_clean_view_to_current_box(self) -> None:
+        return document_io_kernel._sync_clean_view_to_current_box(self)
+
+    def _track_modified_box_uid(self, box_or_index: Any) -> None:
+        return persistence_kernel._track_modified_box_uid(self, box_or_index)
+
+    def _sync_modified_uids_from_indices(self) -> None:
+        return persistence_kernel._sync_modified_uids_from_indices(self)
+
+    def on_box_new(self) -> None:
+        return box_edit_kernel.on_box_new(self)
+
+    def on_insert_continuation_box(self) -> bool:
+        return box_edit_kernel.on_insert_continuation_box(self)
+
+    def on_delete_artificial_box(self) -> bool:
+        return box_edit_kernel.on_delete_artificial_box(self)
+
+    def on_box_copy(self) -> bool:
+        return box_clipboard_raw_kernel.on_box_copy(self)
+
+    def on_box_cut(self) -> None:
+        return box_clipboard_raw_kernel.on_box_cut(self)
+
+    @staticmethod
+    def _clone_box_snapshot(snap: BoxSnapshot) -> BoxSnapshot:
+        return box_clipboard_raw_kernel._clone_box_snapshot(snap)
+
+    def _show_box_paste_mode_dialog(self, block_count: int, sp_desc: str,
+            selected_targets: List[int], total_boxes: int, is_box0: bool = False) -> Optional[str]:
+        return box_clipboard_raw_kernel._show_box_paste_mode_dialog(self, block_count, sp_desc, selected_targets, total_boxes, is_box0)
+
+    def on_box_paste(self, confirm: bool = True, mode: Optional[str] = None) -> None:
+        return box_clipboard_raw_kernel.on_box_paste(self, confirm, mode)
+
+    def _on_card_paste_caret(self, box_idx: int, txt_widget: tk.Text) -> str:
+        return box_clipboard_raw_kernel._on_card_paste_caret(self, box_idx, txt_widget)
+
+    def _on_size_dropdown_clicked(self) -> None:
+        return adv_host_kernel._on_size_dropdown_clicked(self)
+
+    def on_insert_font_size(self, size_val: Optional[str]) -> None:
+        return adv_host_kernel.on_insert_font_size(self, size_val)
+
+    # -------------------------------------------------------------------------
+    # S10 Virtualized All Script Card Pool (U-15, U-17, U-20, U-04) & Quick Edit (U-03)
+    # -------------------------------------------------------------------------
+
+    def on_hide_search(self, event=None):
+        self._hide_search_bar()
+        return "break"
+
+    def on_clear_search_highlights(self, *, silent: bool = False) -> None:
+        return adv_host_kernel.on_clear_search_highlights(self, silent=silent)
+
+    def _highlight_dialogue_matches(
+        self,
+        explicit_span: Optional[Tuple[int, int]] = None,
+        *,
+        scroll_to_first: bool = True,
+    ) -> None:
+        return adv_host_kernel._highlight_dialogue_matches(
+            self, explicit_span, scroll_to_first=scroll_to_first
+        )
+
+    def _rebuild_quick_edit_widgets(self, box: Optional[Box], box_idx: Optional[int]) -> None:
+        return adv_host_kernel._rebuild_quick_edit_widgets(self, box, box_idx)
+
+    def _refresh_quick_edit_pane(self, force: bool = False) -> None:
+        return adv_host_kernel._refresh_quick_edit_pane(self, force)
+
+    def _on_quick_edit_focus_out(self, _event: tk.Event) -> None:
+        return adv_host_kernel._on_quick_edit_focus_out(self, _event)
+
+    def _on_quick_edit_changed(self) -> bool:
+        return adv_host_kernel._on_quick_edit_changed(self)
+
+    def _flush_quick_edit_session(self, sync_from_widget: bool = True) -> bool:
+        return adv_host_kernel._flush_quick_edit_session(self, sync_from_widget)
+
+    def _commit_speaker_edit(self, source: str = "keyboard") -> bool:
+        return box_edit_kernel._commit_speaker_edit(self, source)
+
+    def _on_speaker_edited(self) -> None:
+        return box_edit_kernel._on_speaker_edited(self)
+
+    def _refresh_continuous_box_header(self, box_idx: int) -> None:
+        return adv_host_kernel._refresh_continuous_box_header(self, box_idx)
+
+    def _on_dialogue_key_up(self, _event: tk.Event) -> Optional[str]:
+        return adv_host_kernel._on_dialogue_key_up(self, _event)
+
+    def _on_dialogue_key_down(self, _event: tk.Event) -> Optional[str]:
+        return adv_host_kernel._on_dialogue_key_down(self, _event)
+
+    def _commit_widget_edit(self, widget: Optional[tk.Widget] = None) -> None:
+        return box_edit_kernel._commit_widget_edit(self, widget)
+
+    def _on_dialogue_edited(self) -> bool:
+        return box_edit_kernel._on_dialogue_edited(self)
+
+    def _update_box0_char_counter(self) -> None:
+        return adv_host_kernel._update_box0_char_counter(self)
+
+    def _on_box0_metadata_edited(self) -> bool:
+        return box_edit_kernel._on_box0_metadata_edited(self)
+
+    def _navigate_pinned_speaker(self, direction: str) -> None:
+        return adv_host_kernel._navigate_pinned_speaker(self, direction)
+
+    def on_prev_box(self) -> None:
+        return adv_host_kernel.on_prev_box(self)
+
+    def on_next_box(self) -> None:
+        return adv_host_kernel.on_next_box(self)
+
+    def is_box_locked(self, box_idx: int) -> bool:
+        return mtl_host_kernel.is_box_locked(self, box_idx)
+
+    def _on_toggle_card_lock(self, box_idx: int) -> None:
+        return mtl_host_kernel._on_toggle_card_lock(self, box_idx)
+
+    def on_toggle_lock_current_box(self) -> None:
+        return mtl_host_kernel.on_toggle_lock_current_box(self)
+
+    def _resync_box_indices_from_uids(self) -> None:
+        return mtl_host_kernel._resync_box_indices_from_uids(self)
+
+    def _get_dialogue_measure_font(self) -> tkfont.Font:
+        return theme_style_kernel._get_dialogue_measure_font(self)
+
+    def _get_ruler_measure_font(self) -> tkfont.Font:
+        return theme_style_kernel._get_ruler_measure_font(self)
+
+    def _get_tier_reference_widths(self) -> Dict[int, int]:
+        return theme_style_kernel._get_tier_reference_widths(self)
+
+    def _get_54d_reference_safe_w(self) -> int:
+        return theme_style_kernel._get_54d_reference_safe_w(self)
+
+    def _adv_settings(self):
+        return adv_host_kernel._adv_settings(self)
+
+    def _adv_facts(self):
+        return adv_host_kernel._adv_facts(self)
+
+    def _adv_availability(self, command):
+        return adv_host_kernel._adv_availability(self, command)
+
+    def _adv_flush(self):
+        return adv_host_kernel._adv_flush(self)
+
+    def _adv_propose(self, command, value, scope=None):
+        return adv_host_kernel._adv_propose(self, command, value, scope)
+
+    def _adv_forecast(self, proposal):
+        return adv_host_kernel._adv_forecast(self, proposal)
+
+    def _refresh_native_adv(self):
+        return adv_host_kernel._refresh_native_adv(self)
+
+    def _apply_native_adv(self, proposal):
+        return adv_host_kernel._apply_native_adv(self, proposal)
+
+    def _current_adv_state(self) -> Optional[BoxAdvState]:
+        return adv_host_kernel._current_adv_state(self)
+
+    def _clear_dialogue_estimate(self) -> None:
+        return adv_host_kernel._clear_dialogue_estimate(self)
+
+    def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
+        return adv_host_kernel._measure_dialogue_metrics(self, text)
+
+    def _measure_clean_dialogue(self, text: str, state: BoxAdvState) -> Dict[str, Any]:
+        return adv_host_kernel._measure_clean_dialogue(self, text, state)
+
+    def _measure_dialogue_lines(self, text, f, tier_widths, state=None):
+        return adv_host_kernel._measure_dialogue_lines(self, text, f, tier_widths, state)
+
+    def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
+        return adv_host_kernel._update_char_overflow_indicator(self, text)
+
+    @staticmethod
+    def _raise_dialogue_tags(widget: tk.Text) -> None:
+        return adv_host_kernel._raise_dialogue_tags(widget)
+
+    def _apply_overflow_highlights(self, widget: Optional[tk.Text]) -> None:
+        return adv_host_kernel._apply_overflow_highlights(self, widget)
+
+    def _apply_gutter_overflow_tag(self, gutter_widget: Optional[tk.Text]) -> None:
+        return adv_host_kernel._apply_gutter_overflow_tag(self, gutter_widget)
+
+    def _draw_single_pixel_ruler(self, canvas: tk.Canvas, x0: int, *, active_tier: int = 1, active_vert_tier: int = 1) -> None:
+        return adv_host_kernel._draw_single_pixel_ruler(self, canvas,
+            x0, active_tier=active_tier, active_vert_tier=active_vert_tier)
+
+    def _schedule_pixel_ruler_redraw(self) -> None:
+        return adv_host_kernel._schedule_pixel_ruler_redraw(self)
+
+    def _redraw_pixel_rulers(self) -> None:
+        return adv_host_kernel._redraw_pixel_rulers(self)
+
+    def on_revert_box(self) -> None:
+        return adv_host_kernel.on_revert_box(self)
+
+    def on_insert_playername(self) -> None:
+        return adv_host_kernel.on_insert_playername(self)
+
+    def _build_xuat_batch_targets(self, doc: Any, boxes_or_indices: Iterable[Any],
+            orig_jp_map: Dict[int, str]) -> Tuple[List[BatchSyncTarget], Dict[str, Any]]:
+        return xuat_host_kernel._build_xuat_batch_targets(self, doc, boxes_or_indices, orig_jp_map)
+
+    @staticmethod
+    def _clearable_xuat_sets(result: BatchSyncResult, meta: Dict[str, Any], extra_uids: Optional[Set[int]] = None) -> Tuple[Set[int], Set[int], Set[str]]:
+        return persistence_kernel._clearable_xuat_sets(result, meta, extra_uids)
+
+    def _sync_modified_boxes_to_xuat(self, doc: Any, boxes_or_indices: Iterable[Any], orig_jp_map: Dict[int, str],
+            backup_dir: Optional[Path] = None) -> Tuple[BatchSyncResult, Dict[str, Any]]:
+        return xuat_host_kernel._sync_modified_boxes_to_xuat(self, doc, boxes_or_indices, orig_jp_map, backup_dir)
+
+    # -------------------------------------------------------------------------
+    # Save & Patch Actions (Byte-Exact In-Place Repack)
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _box_structural_signature(box: Any,
+            text_override: Optional[str] = None) -> Tuple[str, str, int, str, Tuple[int, ...]]:
+        return document_io_kernel._box_structural_signature(box, text_override)
+
+    @classmethod
+    def _build_doc_structural_signatures(cls, doc: Any,
+            text_overrides: Optional[Dict[int, str]] = None) -> List[Tuple[str, str, int, str, Tuple[int, ...]]]:
+        return document_io_kernel._build_doc_structural_signatures(cls, doc, text_overrides)
+
+    def _snapshot_and_remap_doc_metadata(self, old_doc: Any, old_entry: Optional[Dict[str, Any]], new_doc: Any,
+            expected_doc: Optional[Any] = None, allow_unlocked_mismatch: bool = False) -> Tuple[bool, Set[int], Dict[int, str], Set[int], str]:
+        return document_io_kernel._snapshot_and_remap_doc_metadata(
+            self, old_doc, old_entry, new_doc, expected_doc, allow_unlocked_mismatch)
+
+    def _reload_diverged_entry_from_disk(self, file_path: Path, entry: Dict[str, Any]) -> bool:
+        return document_io_kernel._reload_diverged_entry_from_disk(self, file_path, entry)
+
+    def _prompt_external_bundle_conflict(self, file_path: Path,
+            entry: Optional[Dict[str, Any]], is_active: bool, is_missing: bool = False) -> bool:
+        return document_io_kernel._prompt_external_bundle_conflict(self, file_path, entry, is_active, is_missing)
+
+    def _check_external_bundle_conflict_before_save(self, file_path: Path,
+            entry: Optional[Dict[str, Any]], is_active: bool) -> Tuple[bool, Optional[str]]:
+        return document_io_kernel._check_external_bundle_conflict_before_save(self, file_path, entry, is_active)
+
+    def _handle_stale_disk_diverged_before_save(self, file_path: Path,
+            entry: Optional[Dict[str, Any]], is_active: bool) -> Tuple[bool, bool]:
+        return document_io_kernel._handle_stale_disk_diverged_before_save(self, file_path, entry, is_active)
+
+    def _sync_active_doc_from_widgets(self) -> None:
+        return persistence_kernel._sync_active_doc_from_widgets(self)
+
+    def on_open_bundle_integrity_checker(self):
+        return bundle_tools_kernel.open_dialog(self, inspect=False)
+
+    def on_open_translation_inspector(self):
+        return bundle_tools_kernel.open_dialog(self, inspect=True)
+
+    def _resolve_inject_destination_info(self) -> InjectDestinationInfo:
+        return document_io_kernel._resolve_inject_destination_info(self)
+
+    def _collect_open_doc_descriptors(
+        self, *, preferred_active: Optional[Union[str, Path]] = None
+    ) -> List[OpenDocDescriptor]:
+        return document_io_kernel._collect_open_doc_descriptors(self, preferred_active=preferred_active)
+
+    def _inject_document_entry(self, path: Union[str, Path], *,
+            dest_path: Path, is_active: bool) -> Tuple[bool, str]:
+        return document_io_kernel._inject_document_entry(self, path, dest_path=dest_path, is_active=is_active)
+
+    def on_inject(self, *, default_scope: Optional[str] = None,
+            target_path: Optional[Union[str, Path]] = None) -> bool:
+        return document_io_kernel.on_inject(self, default_scope=default_scope, target_path=target_path)
+
+    def on_inject_all(self) -> bool:
+        return document_io_kernel.on_inject_all(self)
+
+    def on_save(self) -> bool:
+        return persistence_kernel.on_save(self)
+
+    def _save_active_document_state(self) -> None:
+        return persistence_kernel._save_active_document_state(self)
+
+    def _find_open_doc_key(self, path: Union[str, Path]) -> Optional[Path]:
+        return document_io_kernel._find_open_doc_key(self, path)
+
+    def _save_document_entry(self, path: Union[str, Path]) -> bool:
+        return persistence_kernel._save_document_entry(self, path)
+
+    def _has_pending_reload_edits(self) -> bool:
+        return persistence_kernel._has_pending_reload_edits(self)
+
+    def on_reload(self) -> None:
+        return persistence_kernel.on_reload(self)
+
+    # -------------------------------------------------------------------------
+    # Search Engine, Background Worker & Substring Result Highlighting
+    # -------------------------------------------------------------------------
+
+    # -------------------------------------------------------------------------
+    # Dialogs & Helpers
+    # -------------------------------------------------------------------------
+
+    def on_open_file(self) -> None:
+        return document_io_kernel.on_open_file(self)
+
+    def on_open_folder(self) -> None:
+        return document_io_kernel.on_open_folder(self)
+
+    # -------------------------------------------------------------------------
+    # Search & Replace Actions (Find, Replace, Replace All, Multi-File Confirmation)
+    # -------------------------------------------------------------------------
+
+    def _replace_box_preserving_segments(self, doc: Any, box_index: int, matcher: Callable[[str], List[Any]], replace_text: str,
+            is_regex: bool = False, ignore_ws: bool = False, regex_pattern: Optional[re.Pattern] = None, count: int = 0) -> Tuple[bool, int, bool]:
+        return replace_kernel._replace_box_preserving_segments(self, doc,
+            box_index, matcher, replace_text, is_regex, ignore_ws, regex_pattern, count)
+
+    def _confirm_closed_files_for_op(self, op: Any, is_undo: bool = True) -> bool:
+        return undo_kernel._confirm_closed_files_for_op(self, op, is_undo)
+
+    def on_replace_next(self) -> None:
+        return replace_kernel.on_replace_next(self)
+
+    def on_replace_all(self) -> None:
+        return replace_kernel.on_replace_all(self)
+
+    # -------------------------------------------------------------------------
+    # Undo / Redo Actions (#3A)
+    # -------------------------------------------------------------------------
+    def _restore_failed_undo_op(self, cur_fp: Optional[str], op: Any, was_undo: bool) -> None:
+        return undo_kernel._restore_failed_undo_op(self, cur_fp, op, was_undo)
+
+    def _should_sync_clean_view_after_history(self) -> bool:
+        return undo_kernel._should_sync_clean_view_after_history(self)
+
+    def _after_undo_redo_jump(self, prev_target: int) -> str:
+        return undo_kernel._after_undo_redo_jump(self, prev_target)
+
+    def on_undo(self) -> None:
+        return undo_kernel.on_undo(self)
+
+    def on_redo(self) -> None:
+        return undo_kernel.on_redo(self)
+
+    @staticmethod
+    def _restore_bundle_atomic(src_bak_path: Union[str, Path], dst_path: Path) -> None:
+        return persistence_kernel._restore_bundle_atomic(src_bak_path, dst_path)
+
+    def _ensure_delta_target_active(self, target_file: Optional[Path]) -> bool:
+        return undo_kernel._ensure_delta_target_active(self, target_file)
+
+    def _sync_open_bundle_after_disk_restore(
+        self, open_k: Path, fp: Path, active_k: Optional[Path]
+    ) -> Tuple[bool, bool]:
+        return persistence_kernel._sync_open_bundle_after_disk_restore(self, open_k, fp, active_k)
+

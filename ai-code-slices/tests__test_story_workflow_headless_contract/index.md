@@ -1,0 +1,161 @@
+# `tests/test_story_workflow_headless_contract.py` — 2573L | 142.7 KB | `python_ast` (valid) | Base: `630444b` | sha256-lf:985f34efdadd
+> Cite original lines (`orig_line = slice_start + local_line - 1`). Cross-slice: `StoryWorkflowLifecycleAndRoutesTests` [2-3]
+
+## Context
+- **Imports:** `__future__`, `hashlib`, `json`, `os`, `sqlite3`, `struct`, `subprocess`, `sys`, `tempfile`, `unittest`, `zipfile`, `contextlib`, `dataclasses`, `io`, `pathlib`, `types`, `core`; 7 deferred
+- **Classes (10):**
+  - `StoryFilesAndBundleSafetyTests(unittest.TestCase)` L138-203 [1]
+  - `StoryPacketAndWorkerV4Tests(unittest.TestCase)` L206-444 [1]
+  - `StoryWorkflowLifecycleAndRoutesTests(unittest.TestCase)` L447-1030 [2-3]
+  - `StoryHoldRecoveryTests(unittest.TestCase)` L1053-1326 [3]
+  - `StoryKyoukaContractTests(unittest.TestCase)` L1329-1705 [4]
+  - `StoryReceiptDurabilityTests(unittest.TestCase)` L1708-1888 [5]
+  - `StoryResetTests(unittest.TestCase)` L1891-2097 [5]
+  - (+3 more)
+
+## Slices
+
+| # | Slice | Orig Lines | KB | Span |
+|---:|---|---:|---:|---|
+| 1 | [`01_L1-446.py.txt`](01_L1-446.py.txt) | 1-446 | 21.8 | module: `_sha256`..`test_fresh_worker_import_has_no_tk_or_unitypy` (17) |
+| 2 | [`02_L447-889.py.txt`](02_L447-889.py.txt) | 447-889 | 25.8 | StoryWorkflowLifecycleAndRoutesTests: `_setup_workspace`..`test_web_partial_collect_installs_and_quarantines_wire_echo` (8) |
+| 3 | [`03_L890-1328.py.txt`](03_L890-1328.py.txt) | 890-1328 | 24.8 | StoryWorkflowLifecycleAndRoutesTests: `test_hybrid_midrun_collect_preserves_in_progress_batch_and_completes`..`test_redownload_does_not_clobber_a_file_changed_during_download` (17) |
+| 4 | [`04_L1329-1707.py.txt`](04_L1329-1707.py.txt) | 1329-1707 | 20.9 | StoryKyoukaContractTests: `_workspace`..`test_new_auto_download_requires_selector_then_uses_manifest_free_inventory` (12) |
+| 5 | [`05_L1708-2145.py.txt`](05_L1708-2145.py.txt) | 1708-2145 | 23.5 | module: `_journal`..`test_numeric_and_blank_meta_nameplates_warning_and_literal_wrap_roundtrip` (21) |
+| 6 | [`06_L2146-2573.py.txt`](06_L2146-2573.py.txt) | 2146-2573 | 25.9 | module: `_job`..`test_dashboard_stale_run_guard_and_query_url` (13) |
+
+## Symbols
+
+### `module`
+- `_sha256` 43-44 [1]
+- `_write_minimal_v4_glossary` 47-92 [1]
+- `_make_doc` 95-99 [1]
+- `_fake_loaded` 102-112 [1]
+- `_run_ids` 115-116 [1]
+- `_git` 119-135 [1]
+- `_unity_bytes` 1033-1034 [3]
+- `_unity_load` 1037-1050 [3]
+  - `save` 1046-1047 [3]
+
+### `class StoryFilesAndBundleSafetyTests` (138-203) [1]
+- `test_relative_path_rejects_traversal_and_reserved_names` 139-143 [1]
+- `test_reparse_guard_rejects_symlink_or_reparse_attribute` 145-154 [1]
+- `test_atomic_publish_protects_existing_destination` 156-167 [1]
+- `test_open_bundle_story_rejects_ambiguous_or_unreadable_text_assets` 169-203 [1]
+  - cls `_Type` 170-172 [1]
+    - `__init__` 171-172 [1]
+  - cls `_Obj` 174-184 [1]
+    - `__init__` 175-179 [1]
+    - `read` 181-184 [1]
+  - cls `_Env` 186-188 [1]
+    - `__init__` 187-188 [1]
+
+### `class StoryPacketAndWorkerV4Tests` (206-444) [1]
+- `test_choices_cmd11_and_location_cmd100_extraction_and_legacy_cmd91_ignored` 207-233 [1]
+- `test_dashboard_escapes_snapshot_and_rule22_imports` 235-254 [1]
+- `test_dashboard_renders_complete_batched_queue_and_controls` 256-281 [1]
+- `test_partition_and_dispatch_option_guards` 283-305 [1]
+- `test_phase4_token_config_direct_reply_and_oversized_contract` 307-398 [1]
+- `test_worker_json_bounds_duplicates_and_v4_mask_ruby_variable_checks` 400-436 [1]
+- `test_fresh_worker_import_has_no_tk_or_unitypy` 438-444 [1]
+
+### `class StoryWorkflowLifecycleAndRoutesTests` (447-1030) [2-3]
+- `_setup_workspace` 448-480 [2]
+- `_fake_opened_ctx` 482-490 [2]
+  - `_cm` 483-489 [2]
+- `_valid_reply` 492-499 [2]
+- `_setup_typed_workspace` 501-538 [2]
+- `test_lipsync_movie_cli_lifecycles_infer_family_and_preserve_data` 540-634 [2]
+  - `_typed_open` 547-560 [2]
+  - `_install` 562-578 [2]
+- `test_apply_reconciles_pending_receipts_before_and_after_publish` 636-682 [2]
+  - `fake_rebuild` 675-677 [2]
+- `test_agent_zip_web_routes_offline_apply_drift_and_receipt_undo` 684-822 [2]
+  - `_fake_install` 695-704 [2]
+- `test_web_partial_collect_installs_and_quarantines_wire_echo` 824-888 [2]
+  - `install` 846-854 [2]
+  - `local_github_git` 859-862 [2]
+- `test_hybrid_midrun_collect_preserves_in_progress_batch_and_completes` 890-980 [3]
+  - `install` 912-921 [3]
+  - `local_github_git` 926-929 [3]
+- `test_cancel_and_clear_remove_returns_from_all_hybrid_batches` 982-1010 [3]
+- `test_zip_batch_size_creates_separate_archives` 1012-1030 [3]
+
+### `class StoryHoldRecoveryTests` (1053-1326) [3]
+- `setUp` 1054-1067 [3]
+- `_populate` 1069-1076 [3]
+- `_cli` 1078-1081 [3]
+- `test_exact_multi_asset_roundtrip_and_ambiguous_rejection` 1083-1100 [3]
+- `test_auto_insert_box_pa04_split_roundtrip_registry_and_hazard_skip` 1102-1175 [3]
+- `test_verify_holds_rejects_suspects_and_invalidates_on_manifest_change` 1177-1205 [3]
+- `_download` 1207-1221 [3]
+  - `invoke` 1215-1220 [3]
+- `test_redownload_replaces_only_held_file_and_retries_current_dispatch` 1223-1238 [3]
+- `test_interactive_local_verification_preserves_packets_and_releases_repaired_hold` 1240-1268 [3]
+- `test_redownload_requires_positive_integrity_matching_report_and_bytes` 1270-1290 [3]
+- `test_unsafe_target_and_unheld_id_never_replaced` 1292-1306 [3]
+- `test_redownload_does_not_clobber_a_file_changed_during_download` 1308-1326 [3]
+  - `changed` 1318-1321 [3]
+
+### `class StoryKyoukaContractTests` (1329-1705) [4]
+- `_workspace` 1341-1352 [4]
+- `_catalogue` 1354-1369 [4]
+- `_runner` 1371-1416 [4]
+  - `run` 1372-1415 [4]
+- `_file_snapshot` 1418-1423 [4]
+- `test_kyouka_reports_strict_json_and_upgrade_gate` 1425-1463 [4]
+- `test_kyouka_inventory_requires_object_and_recovers_missing_truth_version` 1465-1483 [4]
+- `test_gui_datamine_launcher_auto_resolves_kyouka_before_sibling` 1485-1505 [4]
+- `test_kyouka_root_guard_interpreter_path_and_bundle_traversal` 1507-1536 [4]
+- `test_kyouka_update_db_timeout_and_config_persistence` 1538-1578 [4]
+- `test_sync_check_only_grouped_download_inventory_precedence_and_baselines` 1580-1663 [4]
+- `test_local_bundle_missing_and_outdated_detection` 1665-1674 [4]
+- `test_new_auto_download_requires_selector_then_uses_manifest_free_inventory` 1676-1705 [4]
+
+### `class StoryReceiptDurabilityTests` (1708-1888) [5]
+- `_journal` 1709-1715 [5]
+- `_receipt` 1717-1723 [5]
+- `test_pending_crash_reconciliation_on_apply_and_direct_undo_all_families` 1725-1759 [5]
+- `test_interrupted_undo_and_cleared_blocked_receipts_recover_safely` 1761-1788 [5]
+- `test_receipt_provenance_hash_leaf_reparse_and_legacy_compatibility` 1790-1826 [5]
+  - `reject_destination` 1820-1823 [5]
+- `test_publish_collision_blocks_equal_byte_adoption` 1828-1852 [5]
+  - `fake_rebuild` 1838-1839 [5]
+- `test_fsync_happens_before_publish_and_after_directory_entry_changes` 1854-1888 [5]
+
+### `class StoryResetTests` (1891-2097) [5]
+- `setUp` 1894-1910 [5]
+- `tearDown` 1912-1915 [5]
+- `_run` 1917-1923 [5]
+- `_install` 1925-1932 [5]
+- `_cli` 1934-1938 [5]
+- `test_active_selection_retains_partial_receipts_and_closed_runs` 1940-1962 [5]
+- `test_work_dry_run_consent_and_managed_cache_cleanup` 1964-1992 [5]
+- `test_large_active_menu_expands_before_consent_and_respects_lock` 1994-2009 [5]
+- `test_installed_uses_undo_for_each_family_and_removes_only_remaining_bundles` 2011-2027 [5]
+- `test_edited_install_never_falls_through_to_unreceipted_cleanup` 2029-2040 [5]
+- `test_reset_all_requires_exact_confirmation_and_uninstalls_first` 2042-2057 [5]
+- `test_forbidden_roots_selectors_and_forged_global_receipt` 2059-2074 [5]
+- `test_symlink_or_windows_junction_and_stale_preview_rejected` 2076-2097 [5]
+
+### `class StoryPacketHardeningTests` (2100-2143) [5]
+- `test_numeric_and_blank_meta_nameplates_warning_and_literal_wrap_roundtrip` 2101-2143 [5]
+
+### `class StoryPhase2WorkerProtocolTests` (2146-2345) [6]
+- `_job` 2147-2169 [6]
+- `test_block_reply_escaping_malformed_and_json_compatibility` 2171-2188 [6]
+- `test_same_reply_normalizes_wire_format_and_preserves_version_type` 2190-2198 [6]
+- `test_mixed_slot_isolation_holds_replay_and_healthy_episode_progress` 2200-2241 [6]
+- `test_sparse_retry_context_hints_and_step_json_stdin_compatibility` 2243-2273 [6]
+- `test_durable_isolation_ledger_open_stale_and_resolved` 2275-2296 [6]
+- `test_wire_echo_guard_collapse_and_partial_host_audit` 2297-2330 [6]
+- `test_job_agents_hygiene_tampering_and_rule22_fresh_process` 2332-2345 [6]
+
+### `class StoryPhase2WorkflowTests` (2348-2570) [6]
+- `test_mixed_install_quarantine_retry_and_resolution` 2349-2434 [6]
+  - `fake_install` 2363-2372 [6]
+- `test_retry_parser_launcher_option_and_wrap_override_font_order` 2436-2462 [6]
+- `test_check_line_and_glossary_v4_gasp_particle_and_ruby_rules` 2464-2496 [6]
+- `test_remote_misora_prune_and_reset_all_integration` 2498-2549 [6]
+  - `git` 2509-2513 [6]
+- `test_dashboard_stale_run_guard_and_query_url` 2551-2570 [6]

@@ -1,0 +1,388 @@
+    def verify_holds(self, *, run=None, ids=None, redownload=False, prompt=False):
+        records = [self.current(run)] if run else list(self.runs.values())
+        holds = {}
+        for record in records:
+            if record.get("version") != 4 or not record["active"]:
+                continue
+            for sid, binding in record["bindings"].items():
+                if (binding and "hold" in binding and self.busy.get(sid) == "held"
+                        and self.manifest.get(sid) == record["manifest"][sid]):
+                    holds[sid] = binding.get("category") or story_holds.category(binding["hold"])
+        if prompt:
+            choice = _interactive.hold_options(holds, interactive=self.interactive)
+            if choice not in ("1", "2"):
+                return 0
+            redownload = choice == "1"
+        candidates = {sid for sid, kind in holds.items() if kind != "packet validation"}
+        selected = set(ids) if ids is not None else candidates
+        if (redownload or run) and not selected <= candidates:
+            raise ValueError("Select only current extraction holds for this operation")
+        if not selected:
+            print("No current extraction holds.")
+            return 0
+        results = story_holds.verify(self, selected, redownload=redownload)
+        resolved = {sid for sid, reason in results.items()
+                    if reason in story_holds.EMPTY or reason == story_holds.RECOVERED}
+        # Sent packets are immutable. Release only resolved holds for the next queue.
+        for record in records:
+            if record.get("version") != 4 or not record["active"]:
+                continue
+            remove = {sid for sid in resolved & record["bindings"].keys()
+                      if "hold" in (record["bindings"][sid] or {})
+                      and self.manifest.get(sid) == record["manifest"][sid]}
+            if remove:
+                updated = dict(record)
+                for key in ("bindings", "manifest"):
+                    updated[key] = {k: v for k, v in record[key].items() if k not in remove}
+                if not updated["bindings"]:
+                    updated.update(active=False, phase="completed")
+                self.persist(updated)
+        if resolved - self.proven:
+            print("Queue recovered episodes with All untranslated or new --ids.")
+        self.scan(inspect_ids=())
+        return int(resolved != selected)
+
+    def send(self, run, via, *, no_db=False, batch_size=None, batch_tokens=None,
+             web_publish=False, no_web_publish=False):
+        if self.current(run)["phase"] == "sent":
+            self.verify_holds(run=run, prompt=True)
+        return _dispatch.send(self, run, via, no_db=no_db, batch_size=batch_size,
+                              batch_tokens=batch_tokens, web_publish=web_publish,
+                              no_web_publish=no_web_publish)
+
+    def _publish_packets(self, record, packets):
+        """Publish only verified private packets. No worker folders or checkpoints are copied."""
+        return _web._publish_packets(self, record, packets)
+
+    def publish_web(self, run):
+        return _web.publish_web(self, run)
+
+    def _web_results(self, run, names, *, blocked=None):
+        return _web._web_results(self, run, names, blocked=blocked)
+
+    def _import_reply(self, run, sid, glossary, data, checkpoint, rejected):
+        return _dispatch._import_reply(self, run, sid, glossary, data, checkpoint, rejected)
+
+    def collect(self, run, archive=None, *, dry_run: bool = False):
+        return _dispatch.collect(self, run, archive, dry_run=dry_run)
+
+    def remove(self, run, action, yes):
+        record = self.runs[run]
+        if action != "undo":
+            self.current(run)
+        ids = record["bindings"]
+        if any(not re.fullmatch(self.family.pattern, sid) for sid in ids):
+            raise ValueError("invalid receipt address")
+        id_list = list(ids)
+        preview = ", ".join(id_list[:8]) + (f" ... (+{len(id_list) - 8:,} more)" if len(id_list) > 8 else "")
+        print(action, run, f"{len(id_list):,} episodes:", preview)
+        if not yes and input("Confirm [y/N] ").lower() != "y":
+            return 0
+        if action == "cancel":
+            record["active"] = False
+            self.persist(record)
+            return 0
+        failed = 0
+        with _progress.ProgressBar(len(ids), f"{action.title()} {run}") as bar:
+            for sid in ids:
+                bar.advance(1, detail=sid)
+                try:
+                    if action == "undo":
+                        binding = ids.get(sid) if isinstance(ids, dict) else None
+                        story_apply.undo(sid, self.output, self.receipt(run, sid), expected_run=run,
+                                         expected_source_sha=binding.get("sha") if isinstance(binding, dict) else None)
+                    elif action == "clear" and ids[sid] and "file" in ids[sid]:
+                        reply = self.result(run, sid)
+                        self._returned(run, sid).unlink(missing_ok=True)
+                        reply.unlink(missing_ok=True)
+                        checked(reply.with_suffix(".txt")).unlink(missing_ok=True)
+                        checked(reply.with_name(".ckpt_" + reply.name)).unlink(missing_ok=True)
+                except (ValueError, OSError, StoryError) as exc:
+                    print(sid, exc)
+                    failed += 1
+        if action == "clear":
+            _prune_backups(self.jobs / run, keep=0)
+        return int(bool(failed))
+
+
+def _merge_temp_pa04_registry(temp_reg: Path, file_sha: str) -> None:
+    """Merge a worker-generated PA-04 registry entry into the main misora_artificial_boxes.json."""
+    from . import continuation_box
+    if not temp_reg.is_file():
+        return
+    src = continuation_box._load_registry_payload(temp_reg)
+    entry = src.get("entries", {}).get(file_sha)
+    if not isinstance(entry, dict):
+        return
+    reg_path = assert_no_reparse_in_path(story_apply.default_artificial_box_registry(), must_exist=False)
+    dst = continuation_box._load_registry_payload(reg_path)
+    entries = dst["entries"]
+    entries[file_sha] = entry
+    if len(entries) > continuation_box.MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES:
+        ordered = sorted(
+            entries.items(),
+            key=lambda kv: float(kv[1].get("updated_at", 0.0)) if isinstance(kv[1], dict) else 0.0,
+        )
+        for old_key, _ in ordered[:len(ordered) - continuation_box.MAX_ARTIFICIAL_BOX_REGISTRY_ENTRIES]:
+            entries.pop(old_key, None)
+    reg_path.parent.mkdir(parents=True, exist_ok=True)
+    write_bytes_atomic(reg_path, (json.dumps(dst, indent=2, ensure_ascii=False) + "\n").encode("utf-8"), overwrite=True)
+
+
+def sum_counts(groups):
+    counts = Counter()
+    for (_, status), ids in groups.items():
+        counts[status] += len(ids)
+    return counts
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Misora Story CLI v4", allow_abbrev=False)
+    parser.add_argument("action", nargs="?", choices=["new", "resume", "status", "apply", "undo",
+                                                       "collect", "cancel", "clear", "config", "sync",
+                                                       "retry-isolated", "publish-web", "verify-holds",
+                                                       "verify-run", "check-integrity",
+                                                       "inspect-translations", "reset", "watch"])
+    parser.add_argument("--json", dest="as_json", action="store_true", help="machine-readable JSON output for verify-run")
+    parser.add_argument("--auto-apply", action="store_true", help="auto-apply ready episodes during watch")
+    parser.add_argument("--scope", choices=story_reset.SCOPES, help="required for reset, across all types")
+    parser.add_argument("--dry-run", action="store_true", help="preview reset or inspect collect without writing/installing")
+    parser.add_argument("--no-remote", action="store_true", help="skip GitHub Misora/ remote cleanup during reset")
+    parser.add_argument("--sync-cdn", action="store_true", help="fetch missing pristine originals only")
+    parser.add_argument("--redownload", action="store_true", help="replace suspect held CDN files via Kyouka")
+    parser.add_argument("--fix-names", action="store_true", help="rename verified bare installed bundles")
+    parser.add_argument("--revert-wrap", action="store_true",
+                        help="revert Auto Word Wrap and merge verified PA-04 boxes on eligible ADV bundles")
+    parser.add_argument("--keep-boxes", action="store_true",
+                        help="keep PA-04 continuation boxes when reverting Auto Word Wrap")
+    parser.add_argument("--flatten-all", action="store_true",
+                        help="also unwrap multi-break dialogue slots when reverting Auto Word Wrap")
+    parser.add_argument("--repair-all", action="store_true",
+                        help="batch auto-rename, repair vs CDN, and revert Auto Word Wrap")
+    parser.add_argument("--deep", action="store_true", help="bypass both inspection caches")
+    parser.add_argument("--clear-cache", action="store_true", help="reset the inspection ledger before scanning")
+    parser.add_argument("--interactive", action="store_true", help="offer installed bundle recovery actions")
+    parser.add_argument("--type", choices=(*FAMILIES, "all"), help="default all for sync, adv or run type otherwise")
+    parser.add_argument("--check-only", action="store_true", help="compare CDN to Kyouka without writing")
+    parser.add_argument("--version", help="pin Kyouka TruthVersion for sync")
+    parser.add_argument("--update-master-db", action="store_true", help="update Kyouka master DB during sync")
+    parser.add_argument("--auto-download", action="store_true", help="fetch missing sources for new")
+    parser.add_argument("--kyouka-timeout", type=int, help="Kyouka timeout in seconds (10..3600)")
+    parser.add_argument("--workers", type=int, help="Parallel CPU workers (0=auto, 1..64)")
+    parser.add_argument("--ids", help="comma-separated IDs, e.g. 1001001, love_1812 or movie_900672401")
+    parser.add_argument("--arc", help="status by ID prefix, LipSync category or all")
+    parser.add_argument("--via", choices=["agent", "hybrid", "zip", "web"])
+    parser.add_argument("--batch-size", type=int, help="override token budgets with 1..500 episodes per batch")
+    parser.add_argument("--batch-tokens", type=int, help="run token budget (4000..500000)")
+    parser.add_argument("--web-publish", action="store_true", help="require Hybrid Web publication")
+    parser.add_argument("--no-web-publish", action="store_true", help="skip automatic Hybrid Web publication")
+    for key in _TOKEN_BUDGET_KEYS:
+        parser.add_argument("--" + key.replace("_", "-"), type=int, help="default segment token budget (4000..500000)")
+    parser.add_argument("--hybrid-agent-tokens", type=int, help="default Hybrid Agent parent batch tokens (25000..2000000)")
+    parser.add_argument("--hybrid-agent-segment-tokens", type=int,
+                        help="default Hybrid Agent sub-group tokens aXX (4000..500000)")
+    parser.add_argument("--run")
+    parser.add_argument("--no-db", action="store_true", help="skip unit attribution on first dispatch")
+    parser.add_argument("--no-open", action="store_true", help="skip browser and clipboard")
+    parser.add_argument("--zip", type=Path)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--yes", action="store_true", help="confirm deletion (required for scripted reset)")
+    parser.add_argument("--word-wrap", choices=["on", "off"])
+    parser.add_argument("--auto-insert-box", dest="auto_insert_box", action="store_true", default=None,
+                        help="auto-split >3-line ADV dialogue into PA-04 continuation boxes")
+    parser.add_argument("--no-auto-insert-box", dest="auto_insert_box", action="store_false",
+                        help="disable PA-04 auto continuation box splitting")
+    for name in _WORKFLOW_PATH_KEYS:
+        parser.add_argument("--" + name.replace("_", "-"))
+    args = parser.parse_args(argv)
+    if args.action == "reset":
+        if not args.scope:
+            raise ValueError("reset requires --scope active|work|installed|all")
+        if any(value is not None for value in (args.ids, args.arc, args.type)):
+            raise ValueError("reset covers all types. Only --scope active can select a --run")
+    else:
+        if args.scope:
+            raise ValueError("--scope requires reset")
+        if args.dry_run and args.action != "collect":
+            raise ValueError("--dry-run requires reset or collect")
+    if args.redownload and args.action != "verify-holds":
+        raise ValueError("--redownload requires verify-holds")
+    if args.action == "verify-holds" and args.arc is not None:
+        raise ValueError("Use --ids to select extraction holds")
+    if args.via is not None and args.action not in ("new", "resume", "retry-isolated"):
+        raise ValueError("--via requires new, resume or retry-isolated")
+    if args.zip is not None and args.action not in ("collect", "apply"):
+        raise ValueError("--zip requires collect or apply")
+    if args.run is not None and args.action == "new":
+        raise ValueError("--run cannot be used with new")
+    dispatch = {"batch_size": args.batch_size, "batch_tokens": args.batch_tokens,
+                "web_publish": args.web_publish, "no_web_publish": args.no_web_publish}
+    if args.batch_size is not None or args.batch_tokens is not None or args.web_publish or args.no_web_publish:
+        if args.action not in ("new", "resume", "retry-isolated"):
+            raise ValueError("batch and Web publish options require new, resume or retry-isolated")
+        _dispatch_options(args.via or "agent", **dispatch)
+    if args.action == "publish-web" and not args.run:
+        raise ValueError("publish-web requires --run")
+    if args.action == "verify-run" and not args.run:
+        raise ValueError("verify-run requires --run")
+    if args.as_json and args.action != "verify-run":
+        raise ValueError("--json requires verify-run")
+    audit = args.action in ("check-integrity", "inspect-translations")
+    if (args.sync_cdn or args.interactive) and not audit:
+        raise ValueError("--sync-cdn and --interactive require an installed bundle scan")
+    if args.fix_names and args.action != "check-integrity":
+        raise ValueError("--fix-names requires check-integrity")
+    if (args.deep or args.clear_cache) and args.action != "inspect-translations":
+        raise ValueError("--deep and --clear-cache require inspect-translations")
+    if (args.revert_wrap or args.repair_all) and args.action != "check-integrity":
+        raise ValueError("--revert-wrap and --repair-all require check-integrity")
+    if (args.keep_boxes or args.flatten_all) and not (args.revert_wrap or args.repair_all):
+        raise ValueError("--keep-boxes and --flatten-all require --revert-wrap or --repair-all")
+    if audit and (args.run or args.arc is not None):
+        raise ValueError("Use --ids to select installed episodes")
+    if args.action != "sync" and (args.check_only or args.update_master_db or args.version is not None):
+        raise ValueError("--check-only, --version and --update-master-db require sync")
+    if args.type == "all" and not audit and args.action != "sync":
+        raise ValueError("--type all requires sync or an installed bundle scan")
+    if args.auto_download and args.action != "new":
+        raise ValueError("--auto-download requires new")
+    if args.action == "sync" and (args.run or args.arc is not None):
+        raise ValueError("Use --ids to select bundles for sync")
+    if args.action == "retry-isolated" and (args.run or args.arc is not None):
+        raise ValueError("Use --ids to select isolated episodes")
+    cfg = _resolve_config_path(args.config)
+    overrides = {k: getattr(args, k) for k in _WORKFLOW_PATH_KEYS if getattr(args, k)}
+    overrides.update({key: getattr(args, key) for key in _TOKEN_BUDGET_KEYS if getattr(args, key) is not None})
+    if args.hybrid_agent_tokens is not None:
+        overrides["hybrid_agent_tokens"] = args.hybrid_agent_tokens
+    if args.hybrid_agent_segment_tokens is not None:
+        overrides["hybrid_agent_segment_tokens"] = args.hybrid_agent_segment_tokens
+    if args.kyouka_timeout is not None:
+        overrides["kyouka_timeout_seconds"] = args.kyouka_timeout
+    if args.workers is not None:
+        overrides["workers"] = args.workers
+    if args.auto_insert_box is not None:
+        overrides["auto_insert_box"] = args.auto_insert_box
+    if args.output_subdir and args.output_subdir != DEFAULT_OUTPUT_SUBDIR:
+        raise ValueError("CLI v4 only installs in Auto/Misora")
+    if args.action == "config":
+        if args.word_wrap:
+            overrides["word_wrap"] = args.word_wrap == "on"
+        if args.no_db:
+            overrides.update(master_db=None, no_db=True)
+        elif args.master_db:
+            overrides["no_db"] = False
+        print(save_workflow_config(cfg, overrides))
+        return 0
+    family = ADV if args.type in (None, "all") else FAMILIES[args.type]
+    if not args.action:
+        return _launcher(args, cfg, overrides, family)
+    paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
+    if args.action == "reset":
+        return _interactive.reset_action(
+            paths, cfg, args.scope, args.run, yes=args.yes, dry_run=args.dry_run,
+            include_remote=not args.no_remote,
+        )
+    if args.action == "watch":
+        return _interactive.watch_active_runs(paths, wrap, no_db, auto_apply=args.auto_apply)
+    if audit:
+        return _interactive.installed_tools(args, cfg, paths, wrap, no_db, args.action)
+    run = args.run
+    if run and args.action != "new" and paths.translation_root:
+        previous = read_record(paths.work_dir, run, paths.translation_root / _RESOURCES)
+        saved_family = previous.get("family", "adv")
+        if args.action not in ("undo", "status") and previous.get("version") != 4:
+            raise ValueError(LEGACY)
+        if saved_family not in FAMILIES or (args.type and args.type != saved_family):
+            raise ValueError("run family mismatch")
+        family = FAMILIES[saved_family]
+        paths, _, wrap, no_db = _resolve(args, cfg, overrides, family)
+    if not paths.cdn_root:
+        raise ValueError("configure cdn_root")
+    if not paths.translation_root or not _is_translation_root(paths.translation_root):
+        raise ValueError("configure translation_root")
+    lib = Library(paths, wrap, family, launch=not args.no_open)
+    if args.action == "sync":
+        families = FAMILIES.values() if args.type in (None, "all") else (family,)
+        options = {"families": families, "ids": args.ids, "version": args.version,
+                   "update_master_db": args.update_master_db}
+        if args.check_only:
+            return lib.sync_cdn(check_only=True, **options)
+        ensure_safe_directory(lib.state)
+        with lock(lib.state):
+            return lib.sync_cdn(**options)
+    ready = _is_cdn_root(paths.cdn_root, family, work_dir=paths.work_dir)
+    if not ready and not args.auto_download and args.action != "undo":
+        raise ValueError("configure cdn_root or run sync first")
+    if args.action == "status":
+        lib.scan()
+        lib.show("" if args.arc == "all" else args.arc)
+        if lib.isolations:
+            print("Open isolations", len(lib.isolations))
+        return 0
+    ensure_safe_directory(lib.state)
+    with lock(lib.state):
+        if args.action == "undo" and run:
+            lib.runs = {run: lib.read_run(run)}
+            return lib.remove(run, "undo", args.yes)
+        selector = args.ids if args.ids is not None else args.arc
+        if args.auto_download and not ready:
+            if not selector:
+                raise ValueError("Use --ids for the first download or run sync first")
+            if lib.sync_cdn(ids=selector):
+                return 1
+        lib.scan(inspect_ids=())
+        if args.action == "verify-holds":
+            if run and run not in lib.runs:
+                raise ValueError("select an existing --run")
+            ids = [sid.strip() for sid in args.ids.split(",")] if args.ids is not None else None
+            return lib.verify_holds(run=run, ids=ids, redownload=args.redownload)
+        if args.action == "retry-isolated":
+            return lib.retry_isolated(args.ids, via=args.via or "agent", no_db=no_db, **dispatch)
+        if args.action == "new":
+            ids = select_targets(selector, lib.manifest, family, lib.new) if selector is not None else None
+            if args.auto_download and ready:
+                missing = (set(ids if ids is not None else lib.new) - lib.available
+                           - lib.installed.keys() - lib.empty.keys() - lib.busy.keys() - lib.proven)
+                if missing:
+                    if lib.sync_cdn(ids=sorted(missing)):
+                        return 1
+                    lib.scan(inspect_ids=())
+            lib.inspect(ids if ids is not None else lib.new)
+            run = lib.create(ids, no_db=no_db)
+            if not run:
+                return 0
+        elif run not in lib.runs:
+            raise ValueError("select an existing --run")
+        if args.action in ("new", "resume"):
+            record = lib.current(run)
+            if (args.action == "resume" and not args.via and record["active"]
+                    and (record.get("agent_hash") or record.get("batches"))):
+                lib.prepare(run)
+                lib.handoff(run)
+                return 0
+            return lib.send(run, args.via or "agent", no_db=no_db, **dispatch)
+        if args.action == "publish-web":
+            return lib.publish_web(run)
+        if args.action == "verify-run":
+            return lib.verify_run(run, as_json=args.as_json)
+        if args.action == "collect":
+            if args.dry_run:
+                return lib.collect(run, args.zip, dry_run=True)
+            if not args.zip and lib.current(run).get("via") == "agent":
+                return lib.apply(run)
+            return lib.collect(run, args.zip)
+        if args.action == "apply":
+            if args.zip and lib.current(run).get("batches"):
+                return lib.collect(run, args.zip)
+            return lib.apply(run)
+        return lib.remove(run, args.action, args.yes)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (EOFError, KeyboardInterrupt):
+        sys.exit(1)
+    except _ERRORS as error:
+        sys.exit(f"Story: {error}")

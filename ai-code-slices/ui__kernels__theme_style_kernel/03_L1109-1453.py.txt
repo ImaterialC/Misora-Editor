@@ -1,0 +1,345 @@
+def _is_widget_packed(w: legacy.tk.Widget) -> bool:
+    try:
+        return bool(w.pack_info())
+    except Exception:
+        return False
+
+
+def _on_toggle_edit_ribbon(self) -> None:
+    """Toggle Row 3 (Edit Ribbon) via View > Toggle Edit Ribbon without altering PanelsMixin callables."""
+    legacy.sync_edit_ribbon_visibility(self, save_prefs=True)
+
+
+def _on_toggle_line_numbers(self) -> None:
+    """Toggle line number gutter visibility with safe layout anchoring."""
+    visible = bool(self.var_show_line_numbers.get())
+    self.show_line_numbers = visible
+
+    # Clean View gutter
+    if hasattr(self, "gutter_clean"):
+        if visible:
+            if hasattr(self, "txt_dialogue") and not self._is_widget_packed(self.gutter_clean):
+                try:
+                    self.gutter_clean.pack(before=self.txt_dialogue, side="left", fill="y", padx=(0, 2))
+                except Exception:
+                    self.gutter_clean.pack(side="left", fill="y", padx=(0, 2))
+            self._update_gutter_clean()
+        else:
+            if self._is_widget_packed(self.gutter_clean):
+                self.gutter_clean.pack_forget()
+
+    # Continuous View card gutters
+    if hasattr(self, "_card_widgets"):
+        for idx, cdata in self._card_widgets.items():
+            gutter = cdata.get("gutter")
+            txt = cdata.get("txt")
+            if gutter and txt:
+                if visible:
+                    if not self._is_widget_packed(gutter):
+                        try:
+                            gutter.pack(before=txt, side="left", fill="y", padx=(0, 2))
+                        except Exception:
+                            gutter.pack(side="left", fill="y", padx=(0, 2))
+                else:
+                    if self._is_widget_packed(gutter):
+                        gutter.pack_forget()
+
+    # Plain text fallback gutter
+    if hasattr(self, "gutter_cont") and hasattr(self, "txt_continuous"):
+        if visible and self._is_widget_packed(self.txt_continuous) and not self._is_widget_packed(self.gutter_cont):
+            try:
+                self.gutter_cont.pack(before=self.txt_continuous, side="left", fill="y", padx=(0, 2))
+            except Exception:
+                self.gutter_cont.pack(side="left", fill="y", padx=(0, 2))
+        elif not visible and self._is_widget_packed(self.gutter_cont):
+            self.gutter_cont.pack_forget()
+
+    if hasattr(self, "cont_canvas"):
+        self.cont_canvas.configure(scrollregion=self.cont_canvas.bbox("all"))
+    if hasattr(self, "gd_inner"):
+        self.gd_inner.update_idletasks()
+        self._sync_gd_scroll_bounds()
+    self._redraw_pixel_rulers()
+    self._schedule_pixel_ruler_redraw()
+    legacy.sync_select_box_placement(self)
+    self.show_toast(f"Line numbers {'enabled' if visible else 'hidden'}")
+    self._save_user_prefs(silent=True)
+
+
+def _on_toggle_column_ruler(self) -> None:
+    """Toggle column ruler visibility with safe layout anchoring."""
+    visible = bool(self.var_show_column_ruler.get())
+    self.show_column_ruler = visible
+    if hasattr(self, "ruler_clean"):
+        if visible:
+            if not getattr(self, "is_box0_active", False):
+                from ui.kernels.adv_host_kernel import ensure_clean_editor_and_ruler_packed
+                ensure_clean_editor_and_ruler_packed(self)
+        else:
+            if self._is_widget_packed(self.ruler_clean):
+                self.ruler_clean.pack_forget()
+    if hasattr(self, "ruler_cont"):
+        if visible:
+            if hasattr(self, "cont_editor_row") and not self._is_widget_packed(self.ruler_cont):
+                try:
+                    self.ruler_cont.pack(before=self.cont_editor_row, side="top", fill="x", padx=8, pady=(2, 2))
+                except Exception:
+                    self.ruler_cont.pack(side="top", fill="x", padx=8, pady=(2, 2))
+        else:
+            if self._is_widget_packed(self.ruler_cont):
+                self.ruler_cont.pack_forget()
+    if hasattr(self, "gd_inner"):
+        self.gd_inner.update_idletasks()
+        self._sync_gd_scroll_bounds()
+    if visible:
+        self._redraw_pixel_rulers()
+        self._schedule_pixel_ruler_redraw()
+    legacy.sync_select_box_placement(self)
+    dual = getattr(self, "_dual_view_controller", None)
+    if dual is not None and hasattr(dual, "_sync_source_ruler_alignment"):
+        dual._sync_source_ruler_alignment()
+    self.show_toast(f"Column ruler {'enabled' if visible else 'hidden'}")
+    self._save_user_prefs(silent=True)
+
+
+def _update_gutter_clean(self) -> None:
+    """Update line numbers in clean dialogue view gutter."""
+    if not hasattr(self, "gutter_clean"):
+        return
+    try:
+        total_lines = int(self.txt_dialogue.index("end-1c").split(".")[0])
+        numbers = "\n".join(f"{i:>2} " for i in range(1, max(1, total_lines) + 1))
+        self.gutter_clean.config(state="normal")
+        self.gutter_clean.delete("1.0", legacy.tk.END)
+        self.gutter_clean.insert("1.0", numbers)
+        self._apply_gutter_overflow_tag(self.gutter_clean)
+        self.gutter_clean.config(state="disabled")
+    except Exception:
+        pass
+
+
+def _highlight_secret_whitespace(self, text_widget: legacy.tk.Text) -> None:
+    """Clear any residual whitespace highlighting to prevent visual artifacts."""
+    try:
+        text_widget.tag_remove("secret_whitespace", "1.0", legacy.tk.END)
+    except Exception:
+        pass
+
+
+def _hide_dialogue_preview_and_restore_editor(self) -> None:
+    """Restore the editor cleanly and synchronize the active preview layout."""
+    from ui.kernels.adv_host_kernel import ensure_clean_editor_and_ruler_packed
+    from ui.live_preview import is_legacy_mode, sync_split
+    sync_split(self)
+    if not is_legacy_mode(self):
+        ensure_clean_editor_and_ruler_packed(self)
+
+
+def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
+    """Render fixed game-accurate clean-room Pillow Priconne dialogue frame (NEVER shrinks on resize)."""
+    if not hasattr(self, "dialogue_preview_canvas") or not self.dialogue_preview_canvas.winfo_exists():
+        return
+
+    canvas = self.dialogue_preview_canvas
+    txt_w = self.txt_dialogue_preview
+    t = self.theme
+    d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
+    d_sz = int(getattr(self, "dialogue_font_size", self.prefs.get("dialogue_font_size", 11)))
+
+    canvas.configure(bg=t["bg_panel"])
+    canvas.delete("preview_frame")
+    vars(canvas).pop("_preview_fonts", None)
+    canvas.delete("preview_nameplate")
+    if hasattr(self, "_dialogue_preview_images"):
+        self._dialogue_preview_images.clear()
+    else:
+        self._dialogue_preview_images = []
+
+    from assets.preview_frames import get_dialogue_frame_image
+    from core.adv_commands import CHANGE_WINDOW, TEXT_SIZE
+    from core.adv_edits import effective_value
+    from core.ruler_tiers import digit_sample
+    from ui.live_preview import (
+        PREVIEW_DOCK_HEIGHT,
+        PREVIEW_FRAME_H,
+        PREVIEW_FRAME_W,
+        PREVIEW_STAGE_PAD_BOTTOM,
+        PREVIEW_STAGE_PAD_TOP,
+        PREVIEW_STAGE_PAD_X,
+    )
+
+    state = self._current_adv_state()
+    size = (effective_value(state, TEXT_SIZE) if state else None) or 23
+    window_type = (effective_value(state, CHANGE_WINDOW) if state else None) or 1
+    q = size
+    if state and size == 23 and window_type == 1:
+        fit = self._measure_clean_dialogue(raw_text, state)["resize_result"]
+        q = fit.q or (9 if fit.range_status == "out-of-range" else 23)
+
+    # Constant calibrated game-accurate dimensions (decoupled from window/canvas resize).
+    frame_w = PREVIEW_FRAME_W
+    frame_h = PREVIEW_FRAME_H
+    pad_x = max(18, round(frame_w * 0.065))
+    pad_y = max(12, round(frame_h * 0.20))
+    win_w = frame_w - 2 * pad_x
+    max_inner_h = frame_h - 2 * pad_y
+
+    canvas_w = int(canvas.winfo_width() or 0)
+    canvas_h = int(canvas.winfo_height() or 0)
+    stage_w = frame_w + 2 * PREVIEW_STAGE_PAD_X
+    eff_w = canvas_w if canvas_w > 1 else stage_w
+    eff_h = canvas_h if canvas_h > 1 else PREVIEW_DOCK_HEIGHT
+    frame_x = max(PREVIEW_STAGE_PAD_X, (eff_w - frame_w) // 2)
+    frame_y = max(PREVIEW_STAGE_PAD_TOP, (eff_h - frame_h + 10) // 2)
+
+    f = self._get_dialogue_measure_font()
+    reference = legacy.tkfont.Font(root=canvas, family=d_fam, size=-100)
+    base_px = min(
+        win_w * 100 / max(1, reference.measure(digit_sample(57))),
+        max_inner_h * 100 / (3 * reference.metrics("linespace")),
+    )
+    preview_px = max(7, min(96, round(base_px * q / 23)))
+    cream_bg = {2: "#F7F8FC", 3: "#FFFFFF"}.get(window_type, "#F7F6F7")
+    outer_gold = "#8A7153"
+    plate_bg = "#E787AE"
+    plate_fg = "#FFFFFF"
+    text_fg = "#2F363E"
+    arrow_fg = "#EF9CB9"
+
+    cap_img = get_dialogue_frame_image(frame_w, frame_h, window_type, master=canvas)
+    if cap_img is not None:
+        self._dialogue_preview_images.append(cap_img)
+        canvas.create_image(frame_x, frame_y, image=cap_img, anchor="nw", tags=("preview_frame", "preview_capsule"))
+    else:
+        canvas.create_rectangle(
+            frame_x, frame_y, frame_x + frame_w, frame_y + frame_h,
+            fill=cream_bg, outline=outer_gold, width=2, tags=("preview_frame", "preview_capsule"),
+        )
+
+    # Subtle safe-area bottom guide inside capsule (ensures >=3 preview_frame items even for narration)
+    canvas.create_line(
+        frame_x + pad_x, frame_y + frame_h - 6,
+        frame_x + frame_w - pad_x, frame_y + frame_h - 6,
+        fill="#EAE6EC", width=1, tags="preview_frame",
+    )
+
+    # Name plate ONLY when speaker is non-empty (exact actor name, NO musical note).
+    sp_clean = (speaker or "").strip()
+    if sp_clean:
+        plate_w = min(frame_w - 64, max(round(frame_w * 0.30), int(f.measure(sp_clean)) + 44))
+        plate_h = 27
+        plate_x1 = frame_x + round(frame_w * 0.044)
+        plate_y1 = frame_y - 18
+        plate_img = legacy.get_dialogue_nameplate_image(
+            plate_w, plate_h, fill_hex=plate_bg, border_hex=outer_gold, radius=12, master=canvas,
+        )
+        if plate_img is not None:
+            self._dialogue_preview_images.append(plate_img)
+            canvas.create_image(
+                plate_x1, plate_y1, image=plate_img, anchor="nw",
+                tags=("preview_frame", "preview_nameplate"),
+            )
+        else:
+            canvas.create_rectangle(
+                plate_x1, plate_y1, plate_x1 + plate_w, plate_y1 + plate_h,
+                fill=plate_bg, outline=outer_gold, width=1,
+                tags=("preview_frame", "preview_nameplate"),
+            )
+        canvas.create_text(
+            plate_x1 + plate_w // 2, plate_y1 + plate_h // 2,
+            text=sp_clean, fill=plate_fg, font=(d_fam, max(8, d_sz - 1), "bold"),
+            tags=("preview_frame", "preview_nameplate"),
+        )
+
+    # Anti-aliased pastel pink downward triangle with crisp white outline at bottom-right safe corner
+    tri_img = legacy.get_dialogue_triangle_image(size=16, fill_hex=arrow_fg, outline_hex="#FFFFFF", master=canvas)
+    if tri_img is not None:
+        self._dialogue_preview_images.append(tri_img)
+        canvas.create_image(
+            frame_x + frame_w - 28, frame_y + frame_h - 20,
+            image=tri_img, anchor="center", tags=("preview_frame", "preview_arrow"),
+        )
+    else:
+        canvas.create_text(
+            frame_x + frame_w - 28, frame_y + frame_h - 20,
+            text="▼", fill=arrow_fg, font=(d_fam, max(8, d_sz - 2), "bold"),
+            tags=("preview_frame", "preview_arrow"),
+        )
+
+    def _sync_preview_scrollregion() -> None:
+        bbox = canvas.bbox("all")
+        scroll_w = max(eff_w, stage_w, (bbox[2] + PREVIEW_STAGE_PAD_X) if bbox else 0)
+        scroll_h = max(eff_h, frame_y + frame_h + PREVIEW_STAGE_PAD_BOTTOM, (bbox[3] + PREVIEW_STAGE_PAD_BOTTOM) if bbox else 0)
+        canvas.configure(scrollregion=(0, 0, scroll_w, scroll_h))
+        hscroll = getattr(self, "preview_scroll_x", None)
+        if hscroll is not None and hscroll.winfo_exists():
+            need_x = canvas_w > 1 and scroll_w > canvas_w + 2
+            if need_x:
+                if not self._is_widget_packed(hscroll):
+                    hscroll.pack(side="bottom", fill="x", before=canvas)
+            else:
+                if self._is_widget_packed(hscroll):
+                    hscroll.pack_forget()
+                try:
+                    canvas.xview_moveto(0.0)
+                except Exception:
+                    pass
+
+    txt_x = frame_x + pad_x
+    txt_y = frame_y + pad_y
+    txt_w._preview_px = preview_px
+    prev_sel = get_text_selection_palette(t)
+    txt_w.configure(
+        state="normal", wrap="none", padx=0, pady=0, bd=0, highlightthickness=0,
+        spacing1=0, spacing2=0, spacing3=0, font=(d_fam, -preview_px),
+        bg=cream_bg,
+        fg=text_fg,
+        selectbackground=prev_sel["bg"],
+        selectforeground=prev_sel["fg"],
+        inactiveselectbackground=prev_sel["inactive_bg"],
+    )
+    txt_w.delete("1.0", legacy.tk.END)
+    self._configure_editor_rich_tags(txt_w, d_fam, d_sz)
+    txt_w.tag_configure("compiled_player", font=(d_fam, -preview_px, "bold"))
+    txt_w.tag_configure("compiled_ruby", font=(d_fam, -max(6, round(preview_px * 0.50)), "bold"))
+
+    tokens = ()
+    if vars(self).get("_preview_mecab_enabled"):
+        from ui.live_preview import preview_tokens
+        tokens = preview_tokens(self, raw_text)
+    if tokens or ("[" in raw_text and "[rub:" in raw_text.lower()):
+        from ui.preview_ruby import parse_preview_ruby, render_preview_ruby
+
+        lines = parse_preview_ruby(raw_text, tokens)
+        # Canvas windows always sit above drawings. Keep the Text populated
+        # for inspection, but hide its window while the Canvas owns the ink.
+        canvas.itemconfigure(self._dialogue_preview_win, state="hidden")
+        try:
+            render_preview_ruby(
+                self, lines, family=d_fam, preview_px=preview_px, foreground=text_fg,
+                x=txt_x, y=txt_y, frame_y=frame_y, frame_h=frame_h,
+            )
+        finally:
+            txt_w.config(state="disabled")
+        canvas.tag_raise("preview_nameplate")
+        _sync_preview_scrollregion()
+        return
+
+    self._insert_compiled_ngui_text(txt_w, "1.0", raw_text)
+    txt_w.config(state="disabled")
+
+    # Preserve actual rich-run extents. A line outside the model can cross the rim.
+    txt_w.xview_moveto(0)
+    txt_w.yview_moveto(0)
+    last = int(txt_w.index("end-1c").split(".")[0])
+    widest = max((txt_w.count(f"{n}.0", f"{n}.end", "xpixels") or (0,))[0]
+                 for n in range(1, last + 1))
+    content_h = int(txt_w.tk.call(str(txt_w), "count", "-update", "-ypixels", "1.0", "end"))
+    canvas.coords(self._dialogue_preview_win, txt_x, txt_y)
+    canvas.itemconfigure(self._dialogue_preview_win, state="normal", width=min(8192, max(win_w, widest + 2)),
+                         height=min(8192, max(max_inner_h, content_h)))
+    canvas.tag_raise(self._dialogue_preview_win)
+    canvas.tag_raise("preview_nameplate")
+    _sync_preview_scrollregion()
+
+

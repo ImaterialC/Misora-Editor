@@ -1,0 +1,487 @@
+_ERRORS = (
+    OSError, sqlite3.Error, ValueError, KeyError, TypeError, RuntimeError,
+    StoryError, zipfile.BadZipFile, zlib.error, BundleIOError,
+)
+_RECEIPT_ALERTS = {"recoverable_clear", "recoverable_promote", "recoverable_undo", "conflict_blocked"}
+
+
+def _resolve(args, cfg, overrides, family):
+    raw = load_misora_config(cfg)
+    saved = normalize_workflow_config(raw.get("story_workflow"))
+    cli_map = dict(overrides or {})
+    if getattr(args, "auto_insert_box", None) is not None:
+        cli_map["auto_insert_box"] = bool(args.auto_insert_box)
+    paths, sources = resolve_workflow_paths(saved, cli=cli_map, raw_config=raw,
+                                            repo_root=_REPO_ROOT, family=family)
+    wrap = args.word_wrap == "on" if args.word_wrap else saved.get("word_wrap", False)
+    if args.word_wrap is not None:
+        sources["word_wrap"] = "cli"
+    else:
+        sources["word_wrap"] = "saved" if "word_wrap" in (raw.get("story_workflow") or {}) else "default"
+    if args.no_db:
+        sources["master_db"] = "cli"
+        sources["no_db"] = "cli"
+    elif saved.get("no_db") is True:
+        sources["no_db"] = "saved"
+    no_db = args.no_db or (not paths.master_db and saved.get("no_db") is True)
+    return paths, sources, wrap, no_db
+
+
+def _scope(title, verb):
+    choices = {(_ALL_TYPES, f"{verb} ADV, LipSync and Movie in one pass."): tuple(FAMILIES.values())}
+    choices.update({(FAMILY_LABEL[key], f"{verb} {name} only. Skip the other two types."): (FAMILIES[key],)
+                    for key, name in _TYPES.items()})
+    return _workflow_module().choose(title, choices)
+
+
+def _backup_corrupt_config(cfg: Path) -> Path | None:
+    try:
+        if cfg.exists():
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            backup = cfg.with_name(f"{cfg.stem}.corrupt-{stamp}{cfg.suffix}")
+            cfg.replace(backup)
+            return backup
+    except OSError as exc:
+        print(f"Could not back up {cfg}: {exc}")
+    return None
+
+
+def _collect_active_views(libraries) -> list[dict]:
+    records = [(lib, r) for lib in libraries for r in _active(lib)]
+    records.sort(key=lambda pair: pair[1].get("created", 0), reverse=True)
+    return [_build_dashboard_view(lib, rec["run"]) for lib, rec in records]
+
+
+def _open_unified_dashboard(libraries, *, enabled=True, server_url=None):
+    views = _collect_active_views(libraries)
+    if not views:
+        print("No active runs to display in dashboard.")
+        return None
+    unified_path = checked(libraries[0].root / "dashboards" / "latest_dashboard.html")
+    write_bytes_atomic(unified_path, dashboard.render_unified(views).encode())
+    dashboard.open_dashboard(
+        unified_path, enabled=enabled, url=server_url,
+        active_run=views[0].get("run") if views else None,
+    )
+    print("Dashboard:", server_url or unified_path)
+    return unified_path
+
+
+def _pause_after_action() -> None:
+    """Pause briefly in interactive TTY so summaries & errors aren't immediately scrolled away (UX-20)."""
+    try:
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            input("\nPress Enter to return to Main Menu... ")
+    except (EOFError, KeyboardInterrupt, OSError):
+        pass
+
+
+def _launcher(args, cfg, overrides, family):
+    guided = True
+    snapshot = True
+    sha_cache = {}
+    live_sha_cache = {}
+    live_lock = threading.Lock()
+    live_ctx: dict[str, object] = {"paths": None, "wrap": False, "views": []}
+
+    def _live_views():
+        p = live_ctx.get("paths")
+        if p is None or not getattr(p, "work_dir", None):
+            return list(live_ctx.get("views") or ())
+        with live_lock:
+            try:
+                wf = _workflow_module()
+                base = wf.Library(p, bool(live_ctx.get("wrap", False)), family, launch=False, interactive=True)
+                libs = _scan_libraries(base, snapshot=False, inspect=False,
+                                       sha_cache=live_sha_cache, show_progress=False)
+                views = _collect_active_views(libs)
+                live_ctx["views"] = views
+                return views
+            except _ERRORS:
+                return list(live_ctx.get("views") or ())
+
+    server = None
+    server_url = None
+    if not args.no_open:
+        try:
+            server = dashboard.StoryDashboardServer(_live_views)
+            server_url = server.start()
+        except OSError:
+            server = None
+            server_url = None
+
+    need_rescan = True
+    paths = sources = wrap = no_db = None
+    health = {}
+    lib = None
+    libraries = []
+    try:
+        while True:
+            config_corrupt = False
+            try:
+                if need_rescan or not libraries or lib is None:
+                    paths, sources, wrap, no_db = _resolve(args, cfg, overrides, family)
+                    no_db = no_db or not paths.master_db
+                    health = _probe_workspace(paths, no_db, cfg)
+                    for key, valid in (("cdn_root", lambda p: not checked(p).exists() or p.is_dir()),
+                                       ("translation_root", _is_translation_root)):
+                        path = getattr(paths, key)
+                        h = health.get(key)
+                        if h and h.status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
+                            raise ValueError(f"{key} unavailable: {h.status} ({h.detail})")
+                        if not path or not valid(path):
+                            if guided and sources[key] not in ("cli", "env") and _configure(cfg, key, family, sources):
+                                break
+                            raise ValueError("Configure " + key + " in Settings.")
+                    else:
+                        guided = False
+                        if health.get("work_dir") and health["work_dir"].status in ("DRIVE_OFFLINE", "IO_TIMEOUT"):
+                            raise ValueError(f"work_dir unavailable: {health['work_dir'].status} ({health['work_dir'].detail})")
+                        lib = _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
+                        ensure_safe_directory(lib.state)
+                        with lock(lib.state, action="scan"):
+                            libraries = _scan_libraries(lib, snapshot=snapshot, sha_cache=sha_cache)
+                            snapshot = True
+                            live_ctx["paths"] = paths
+                            live_ctx["wrap"] = wrap
+                            live_ctx["views"] = _collect_active_views(libraries)
+                        need_rescan = False
+                    if need_rescan:
+                        continue  # Reload configuration after each guided pick.
+
+                _show_runs(libraries, paths=paths, sources=sources, no_db=no_db,
+                           config_path=cfg, health=health)
+                # Waiting at the main prompt must not block a scripted apply.
+                try:
+                    command = input("Story > ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    return 0
+                if command.lower() == "d":
+                    _open_unified_dashboard(libraries, enabled=not args.no_open, server_url=server_url)
+                    continue
+                if command.lower() == "w":
+                    watch_active_runs(paths, wrap, no_db, auto_apply=False)
+                    need_rescan = True
+                    continue
+                if command in ("1", "2", "3", "4", "6", "9"):
+                    try:
+                        with lock(lib.state, action=f"menu:{command}"):
+                            # UX-14/BUG-07: Avoid redundant double-scan on Option 4 (read-only) and
+                            # avoid redundant LipSync re-inspection on Option 1 when just scanned.
+                            if command in ("2", "3", "6", "9"):
+                                libraries = _scan_libraries(lib, inspect=False, sha_cache=sha_cache, show_progress=False)
+                            action = _menu(libraries[0], no_db, _run_choices(libraries), command,
+                                           libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
+                        # Watch acquires the state lock independently for each poll.
+                        if action in ("watch", "watch_auto"):
+                            watch_active_runs(paths, wrap, no_db, auto_apply=action == "watch_auto")
+                    except KeyboardInterrupt:
+                        print("\nCancelled. Returning to Main Menu.")
+                    except _ERRORS as exc:
+                        print("Story:", exc)
+                    if command != "4":
+                        need_rescan = True
+                        _pause_after_action()
+                    continue
+            except KeyboardInterrupt:
+                print("\nScan cancelled. Returning to recovery prompt.")
+                command = ""
+                lib = None
+                need_rescan = True
+            except _ERRORS as exc:
+                print("\nStory:", exc)
+                if paths is None:
+                    config_corrupt = True
+                    print(f"Config file: {cfg}")
+                guided = False
+                need_rescan = True
+                _option("Enter", "Retry", "Scan again after correcting paths or downloading sources.")
+                if config_corrupt:
+                    _option("R", "Backup corrupt config & reset", "Move unreadable misora_config.json aside and start fresh.")
+                else:
+                    for key in ("5", "7", "8", "10", "11"):
+                        _option(key, *_MAIN[key])
+                _option("0", *_MAIN["0"])
+                try:
+                    command = input("Story > ").strip()
+                except (EOFError, KeyboardInterrupt):
+                    return 0
+                lib = None
+            try:
+                if command == "0":
+                    return 0
+                if config_corrupt and command.lower() == "r":
+                    backed = _backup_corrupt_config(cfg)
+                    if backed:
+                        print("Backed up corrupt config to:", backed)
+                    need_rescan = True
+                    continue
+                if paths is None:
+                    continue
+                if command == "11":
+                    # Do not immediately recreate inventory caches after a work reset.
+                    snapshot = _reset_menu(paths, cfg) not in ("work", "all")
+                    need_rescan = True
+                    _pause_after_action()
+                elif command in ("7", "8"):
+                    action = "check-integrity" if command == "7" else "inspect-translations"
+                    installed_tools(args, cfg, paths, wrap, no_db, action, launcher=True)
+                    need_rescan = True
+                    _pause_after_action()
+                elif command.lower() in ("s", "10"):
+                    if not paths.cdn_root or not paths.translation_root or not _is_translation_root(paths.translation_root):
+                        raise ValueError("Configure CDN and translation project in Settings first.")
+                    scope = _scope("Sync CDN via Kyouka", "Download sources for")
+                    if not scope:
+                        continue
+                    lib = lib or _workflow_module().Library(paths, wrap, family, launch=not args.no_open, interactive=True)
+                    ensure_safe_directory(lib.state)
+                    with lock(lib.state, action="sync"):
+                        if lib.sync_cdn(families=scope):
+                            print("Some Kyouka downloads failed.")
+                    need_rescan = True
+                    _pause_after_action()
+                elif command == "5":
+                    if _settings(cfg, paths, sources, family, wrap, args=args, overrides=overrides):
+                        need_rescan = True
+                elif command:
+                    print("Invalid command. Enter 1-11, D, S, W, or 0.")
+            except KeyboardInterrupt:
+                print("\nCancelled. Returning to Main Menu.")
+                need_rescan = True
+            except _ERRORS as exc:
+                print("Story:", exc)
+                need_rescan = True
+                _pause_after_action()
+    finally:
+        if server is not None:
+            server.stop()
+
+
+def _report_installed(rows):
+    counts = Counter(r.status for r in rows)
+    print("Installed", len(rows), *(f"{key}={n}" for key, n in sorted(counts.items())))
+    affected = {}
+    for row in rows:
+        if getattr(row, "cdn_missing", False):
+            print(row.item.relative, "cdn_missing", row.cdn_warning)
+        if getattr(row, "jp_labels", 0):
+            print(row.item.relative, "JP nameplates (info)", row.jp_labels)
+        if row.status in ("OK", "CLEAN", "CLEAN_CACHED"):
+            continue
+        label = f"{row.item.relative}  {row.status}"
+        affected[(label, "Review this file and its available recovery options.")] = row
+        print(label, row.reason)
+        if hasattr(row, "size"):
+            print(" ", row.size, "bytes", row.sha, "verified backups", len(row.backups))
+        if getattr(row, "has_health_issues", False):
+            metrics = []
+            if getattr(row, "wrapped_slots", 0):
+                metrics.append(f"wrapped={row.wrapped_slots}")
+            if getattr(row, "continuation_boxes", 0):
+                metrics.append(f"pa04={row.continuation_boxes}")
+            if getattr(row, "overflow_boxes", 0):
+                metrics.append(f"over3L={row.overflow_boxes}")
+            if getattr(row, "illegal_break_slots", 0):
+                metrics.append(f"illegal={row.illegal_break_slots}")
+            if getattr(row, "stripped_break_slots", 0):
+                metrics.append(f"stripped={row.stripped_break_slots}")
+            if getattr(row, "empty_continuations", 0):
+                metrics.append(f"empty_pa04={row.empty_continuations}")
+            if metrics:
+                print("  health:", " ".join(metrics))
+        for finding in getattr(row, "findings", ()):
+            slot = finding.slot
+            print(" ", finding.status, slot.key, "box", slot.box, "segment", slot.segment,
+                  repr(finding.original or slot.text[:160]))
+    return affected
+
+
+def _retranslate(audit, row, wrap, no_db, launch):
+    from .bundle_integrity import quarantine
+
+    item = row.item
+    original = audit.pristine(item)
+    if not audit.paths.work_dir or not item.source.version:
+        raise ValueError("Configure Auto Story with a work directory and manifest before dispatch")
+    lib = _workflow_module().Library(audit.paths, wrap, item.family, launch=launch)
+    options = _choose_dispatch(lib)
+    if not options:
+        return
+    lib.dispatch_db(no_db)
+    with lock(ensure_safe_directory(lib.state)):
+        lib.scan(inspect_ids=[item.sid])
+        if (lib.manifest_version != item.source.version or item.sid not in lib.manifest
+                or lib.source(item.sid) != item.source.path):
+            raise ValueError("Auto Story selected a different CDN source. Refresh before dispatch.")
+        if item.sid in lib.busy or item.sid in lib.isolations or item.sid in lib.skipped:
+            raise ValueError(f"Resolve Auto Story status before dispatch: {lib.status(item.sid)}")
+    parked = quarantine(audit, row, original=original)
+    print("Quarantined", parked)
+    with lock(lib.state):
+        lib.scan(inspect_ids=[item.sid])
+        if (lib.manifest_version != item.source.version or item.sid not in lib.manifest
+                or audit.source(item.family, item.sid) != item.source
+                or lib.source(item.sid) != item.source.path or audit.pristine(item).sha != original.sha):
+            raise ValueError("CDN changed. Quarantine preserved, refresh before dispatch.")
+        run = lib.create([item.sid], no_db=no_db)
+        if run:
+            lib.send(run, no_db=no_db, **options)
+        else:
+            print("Quarantine preserved. Resolve the reservation or receipt before starting a new run.")
+
+
+def _installed_action(audit, row, wrap, no_db, launch):
+    from datetime import datetime
+    from . import bundle_integrity as health
+
+    integrity = isinstance(row, health.Health)
+    actions = {}
+    if row.status == "NEEDS_INTEGRITY_CHECK":
+        return "check-integrity"
+    if row.status == "DUPLICATE_CONFLICT":
+        print("Duplicate installed ID. Compare both paths and hashes before resolving manually.")
+        return
+    sync = ("Sync missing CDN for this ID and retry", "Fetch this original via Kyouka and repeat the check.")
+    check = ("Check Installed Integrity", "Compare this bundle with the original before editing its text.")
+    if not integrity and not row.confirmed:
+        return choose("Blank slots need pristine evidence", {sync: "sync", check: "check-integrity"})
+    if row.status == "MISNAMED":
+        actions[(f"Auto-Rename to {row.item.canonical.name}", "Correct the installed filename without editing text.")] = "rename"
+    elif not row.item.misnamed:
+        if (
+            integrity
+            and row.item.family is ADV
+            and row.status not in ("CORRUPT", "REPAIRABLE", "MISNAMED", "DUPLICATE_CONFLICT")
+        ):
+            actions[(
+                "Revert Auto Word Wrap (unwrap & merge PA-04 boxes)",
+                "Deterministically unwrap soft breaks and merge verified PA-04 continuation boxes.",
+            )] = "revert_wrap"
+            if getattr(row, "continuation_boxes", 0) > 0:
+                actions[(
+                    "Revert Auto Word Wrap (keep PA-04 boxes)",
+                    "Unwrap soft breaks while keeping PA-04 continuation boxes and updating the registry.",
+                )] = "revert_wrap_keep"
+        if row.status == "REPAIRABLE":
+            actions[("Repair vs CDN", "Rebuild from the original while keeping the aligned script.")] = "repair"
+        if integrity and row.status == "CORRUPT" and row.cdn_sha:
+            actions[("Rebuild from pristine + XUAT", "Replace the whole script using the original and cached translations.")] = "fill"
+        elif not integrity:
+            actions[("Fill affected slots from XUAT", "Use cached translations for flagged slots only.")] = "fill"
+        if not integrity or row.backups:
+            actions[("Restore Verified Backup", "Choose a verified copy to replace this installed translation.")] = "restore"
+    if row.item.source and row.item.source.stat and row.item.source.version:
+        actions[("Quarantine & Re-translate", "Move the installed copy aside and start a new translation job.")] = "queue"
+    actions[("Quarantine only", "Move the installed copy aside without creating a job.")] = "park"
+    actions[sync] = "sync"
+    if not integrity:
+        actions[check] = "check-integrity"
+    action = choose(str(row.item.relative), actions)
+    if not action or action in ("check-integrity", "sync"):
+        return action
+    backup = None
+    if action == "restore":
+        backups = health.verified_backups(audit, row)
+        if not backups:
+            print("No verified, eligible backup found.")
+            return
+        choices = {}
+        for b in backups:
+            suffix = "" if b.remaining is None else f" · {b.remaining} issues remaining"
+            date = datetime.fromtimestamp(b.mtime_ns / 1e9).isoformat(timespec="seconds")
+            choices[(f"{date} · {b.size} bytes · {b.path}{suffix}", "Select this backup for review before restoring.")] = b
+        backup = choose("Verified backup", choices)
+        if not backup:
+            return
+    if input(f"Confirm {action} for {row.item.relative} [y/N] > ").strip().lower() != "y":
+        return
+    if action == "queue":
+        _retranslate(audit, row, wrap, no_db, launch)
+    elif action == "park":
+        print("Quarantined", health.quarantine(audit, row))
+    elif action == "rename":
+        print("Renamed", health.auto_rename(audit, row))
+        return "check-integrity"
+    elif action in ("revert_wrap", "revert_wrap_keep"):
+        rollback, info = health.revert_autowrap(
+            audit,
+            row,
+            merge_continuations=(action == "revert_wrap"),
+        )
+        print(
+            f"Reverted {row.item.relative}: unwrapped={info['unwrapped_slots']} "
+            f"merged_pa04={info['merged_continuations']} fixed_illegal={info['fixed_illegal_breaks']} "
+            f"skipped_multibreak={info['skipped_multibreak']} | Rollback: {rollback}"
+        )
+        return "check-integrity"
+    else:
+        rollback, inspection = health.recover(audit, row, backup=backup, fill=action == "fill")
+        print("Rollback", rollback, "·", inspection.status)
+        return "inspect-translations"
+
+
+def _make_audit_progress(action: str):
+    """Turn Audit progress strings ('12/2714 rel STATUS' or stage prose) into a live ProgressBar."""
+    bar = _progress.ProgressBar(0, action)
+    bar.__enter__()
+    pattern = re.compile(r"^(\d+)/(\d+)\s+(.*)$")
+
+    def callback(message: str) -> None:
+        m = pattern.match(str(message))
+        if m:
+            bar.update(int(m.group(1)), total=int(m.group(2)), detail=m.group(3))
+        else:
+            bar.update(bar.current, total=bar.total, detail=str(message))
+
+    return bar, callback
+
+
+def _confirm_batch(title: str, lines: list[str], *, yes: bool, interactive: bool) -> bool:
+    print(f"\n{title}")
+    for line in lines:
+        print(" ", line)
+    if yes:
+        return True
+    if not interactive:
+        print("Dry-run preview only. Re-run with --yes to apply.")
+        return False
+    return input("Proceed with batch operation [y/N] > ").strip().lower() == "y"
+
+
+def _run_batch_revert(
+    audit,
+    eligible,
+    *,
+    merge_continuations: bool = True,
+    flatten_all: bool = False,
+) -> int:
+    from .bundle_integrity import revert_autowrap
+
+    reverted = failed = 0
+    total_unwrapped = total_merged = total_illegal = 0
+    with _progress.ProgressBar(len(eligible), "Reverting Auto Word Wrap") as bar:
+        for row in eligible:
+            try:
+                _rb, info = revert_autowrap(
+                    audit,
+                    row,
+                    merge_continuations=merge_continuations,
+                    flatten_all=flatten_all,
+                )
+                reverted += 1
+                total_unwrapped += int(info.get("unwrapped_slots", 0))
+                total_merged += int(info.get("merged_continuations", 0))
+                total_illegal += int(info.get("fixed_illegal_breaks", 0))
+            except _ERRORS as exc:
+                failed += 1
+                print(f"Revert skipped/failed for {row.item.relative}: {exc}")
+            bar.advance(1, detail=str(row.item.relative))
+    print(
+        f"Batch Revert Auto-Wrap: reverted={reverted}/{len(eligible)} "
+        f"unwrapped={total_unwrapped} merged_pa04={total_merged} "
+        f"fixed_illegal={total_illegal} failed={failed}"
+    )
+    return reverted
+
+

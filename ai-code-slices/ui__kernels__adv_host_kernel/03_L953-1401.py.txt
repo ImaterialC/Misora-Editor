@@ -1,0 +1,449 @@
+def record_saved_baseline(self, key: str, doc: Any) -> None:
+    baselines = vars(self).setdefault("_adv_baselines", {})
+    baselines.pop(key, None)
+    sources = vars(self).setdefault("_adv_saved_sources", {})
+    sources.pop(key, None)
+    effective = vars(self).setdefault("_adv_saved_effective", {})
+    effective.pop(key, None)
+    if key in self._saved_state_checkpoints and isinstance(doc, host.StoryDocument):
+        try:
+            baselines[key], sources[key], effective[key] = (
+                host.adv_edits.snapshot(doc), host.adv_edits.saved_sources(doc),
+                host.adv_edits.saved_box_effective_values(doc))
+            doc._adv_outstanding = False
+        except Exception as exc:
+            self.logger.warning("ADV", f"Saved comparison unavailable: {exc}")
+        try:
+            if doc is vars(self).get("current_doc") and vars(self).get("adv_inspector"):
+                self.adv_inspector.cancel_edit()
+                self._update_char_overflow_indicator()
+        except Exception as exc:
+            self.logger.warning("ADV", f"Saved marker refresh failed: {exc}")
+
+
+def _adv_settings(self):
+    modal = self._open_options_dialog("appearance")
+    if modal is not None:
+        self.after_idle(modal.focus_adv_editing)
+
+
+def _adv_facts(self):
+    doc = self.current_doc
+    path = host.Path(self.current_file_path).resolve()
+    entry = self.open_documents.get(path, {})
+    journal = self.undo_journal
+    clean = (self.adv_command_editing is True and self._current_adv_state() is not None
+             and not getattr(self, "_raw_edit_mode", False)
+             and entry.get("doc") is doc and not entry.get("stale_disk_diverged")
+             and not journal._batch_depth and journal._get_key(path) == journal._active_file)
+    trusted = (getattr(doc, "_adv_lifetime", None) is not None
+               and not getattr(doc, "_adv_raw_replaced", False)
+               and str(path) in vars(self).get("_adv_baselines", {}))
+    return dict(clean=clean, trusted=trusted,
+                locked=frozenset(i for i in range(len(doc.boxes)) if self.is_box_locked(i)),
+                bundle=self.is_bundle_file)
+
+
+def _adv_availability(self, command):
+    if vars(self).get("adv_command_editing") is not True:
+        return host.adv_edits.AdvEditAvailability("locked", "Locked · enable editing in Appearance")
+    if not self._current_adv_state() or not self.current_file_path:
+        return host.adv_edits.AdvEditAvailability("mode", "Story dialogue required")
+    return host.adv_edits.assess_adv_scopes(
+        self.current_doc, self.current_box_idx, command, **self._adv_facts())
+
+
+def _adv_flush(self):
+    if not self._adv_facts()["clean"] or vars(self).get("_speaker_focus_out_after_id"):
+        return False
+    doc, i = self.current_doc, self.current_box_idx
+    box = doc.boxes[i]
+    session = vars(self).get("_qe_session")
+    quick = getattr(self, "_bottom_tab", "raw") == "quick_edit" and bool(self._qe_seg_widgets)
+    kinds = ("dialogue", "speaker", "quick_edit") if quick else ("dialogue", "speaker")
+    if (any(not self._widget_owner_matches(k) or self._widget_owners.get(k) != self._expected_widget_owner(k)
+            for k in kinds)
+            or (session and session.get("dirty") and
+                (session.get("doc") is not doc or session.get("box_uid") != box.uid))):
+        return False
+    text = self.txt_dialogue.get("1.0", "end-1c")
+    qe = self.txt_quick_edit.get("1.0", "end-1c") if quick else box.clean_text
+    speaker = self.speaker_var.get()
+    if sum((text != box.clean_text, qe != box.clean_text, speaker != box.speaker)) > 1:
+        return False
+    expected = qe if qe != box.clean_text else text
+    if qe != box.clean_text and not self._on_quick_edit_changed():
+        return False
+    if not self._flush_quick_edit_session(sync_from_widget=False):
+        return False
+    if speaker != box.speaker and not self._commit_speaker_edit(source="flush"):
+        return False
+    if text != box.clean_text:
+        self._commit_widget_edit(self.txt_dialogue)
+    return (doc is self.current_doc and i == self.current_box_idx and i < len(doc.boxes)
+            and doc.boxes[i].uid == box.uid and doc.boxes[i].speaker == speaker
+            and doc.boxes[i].clean_text == expected == self.txt_dialogue.get("1.0", "end-1c")
+            and (not quick or self.txt_quick_edit.get("1.0", "end-1c") == expected))
+
+
+def _adv_propose(self, command, value, scope=None):
+    if scope not in (None, "local", "shared", "replace"):
+        return host.adv_edits.AdvEditAvailability("scope", "Unknown edit scope")
+    doc = self.current_doc
+    facts = self._adv_facts()
+    path = host.Path(self.current_file_path).resolve()
+    token = (vars(self).get("_adv_epoch", 0), str(path), id(self.open_documents.get(path)), id(doc), id(doc.boxes),
+             id(getattr(doc, "_adv_lifetime", None)), facts["locked"], host.adv_edits.snapshot(doc),
+             tuple(sorted(doc.removed_records)), self._resolve_active_dialogue_font_parts(),
+             self.dialogue_font_size, self.tk.call("tk", "scaling"), facts["bundle"])
+    if scope == "local":
+        return host.adv_edits.plan_local_adv_override(doc, self.current_box_idx, command,
+                                                value, token=token + ("local",), **facts)
+    proposal = host.adv_edits.plan_existing_adv_edit(doc, self.current_box_idx, command,
+                                                value, token=token, **facts)
+    if isinstance(proposal, host.adv_edits.AdvEditProposal):
+        actual = "shared" if proposal.target.shared else "replace"
+        if scope is not None and scope != actual:
+            return host.adv_edits.AdvEditAvailability("scope", "Command reach changed")
+    return proposal
+
+
+def _adv_forecast(self, proposal):
+    try:
+        font = self._get_dialogue_measure_font()
+        widths = host.measure_resize_widths(font.measure, host.PROFILE_CALIBRATED_S23_NORMAL)
+        text = self.current_doc.boxes[self.current_box_idx].clean_text
+        metrics = self._measure_dialogue_lines(text, font, widths, proposal.projected)
+        return host.ruler_help(metrics)
+    except (host.tk.TclError, ValueError, TypeError, OverflowError):
+        return "Normal reference unavailable"
+
+
+def _refresh_native_adv(self):
+    self._adv_projection = self._clean_metrics = None
+    try:
+        self.adv_inspector.cancel_edit()
+        self._dirty_state_changed()
+        self._update_raw_view()
+        self._update_char_overflow_indicator()
+        self._apply_overflow_highlights(self.txt_dialogue)
+        self._schedule_pixel_ruler_redraw()
+        from ui.live_preview import is_active, render_now
+        if is_active(self):
+            render_now(self)
+    except Exception as exc:
+        self.logger.warning("ADV", f"Refresh failed: {exc}")
+
+
+def _apply_native_adv(self, proposal):
+    if (not isinstance(proposal, host.adv_edits.AdvEditProposal)
+            or self._adv_pending is not proposal or vars(self).get("_adv_busy")
+            or (proposal.target.shared and vars(self).get("_adv_consent") is not proposal)):
+        return False
+    self._adv_busy = True
+    try:
+        t = proposal.target
+        local = isinstance(t, host.adv_edits.LocalAdvTarget)
+        scope = "local" if local else "shared" if t.shared else "replace"
+        if (not self._adv_flush() or self._adv_pending is not proposal
+                or (t.shared and vars(self).get("_adv_consent") is not proposal)
+                or self._adv_propose(t.command, proposal.value, scope) != proposal):
+            return False
+        doc = self.current_doc
+        path = host.Path(self.current_file_path).resolve()
+        locks = set(self._locked_box_uids)
+        jp = dict(self._original_jp_by_uid or {})
+        if local:
+            specs, updated = host.adv_edits.prepare_local_override(doc, proposal)
+            reach = f"box #{t.active + 1}"
+        else:
+            updated = host.copy.deepcopy(doc.records)
+            updated[t.row].args[0] = proposal.argument
+            reach = f"boxes #{t.first+1}–#{t.last+1}"
+        delta = host.DocumentRecordsDelta(
+            str(path), host.copy.deepcopy(doc.records), updated,
+            set(doc.removed_records), set(doc.removed_records), t.active, t.active,
+            old_locked_uids=locks, new_locked_uids=locks.copy(),
+            old_jp_by_uid=jp, new_jp_by_uid=jp.copy(),
+            native_adv=None if local else (doc._adv_lifetime, t, proposal.argument),
+            native_adv_override=(doc._adv_lifetime, t, specs) if local else None)
+        host._commit_adv_change(self, delta, label=f"{host.format_official_command_label(t.command)} {reach}")
+        self._refresh_native_adv()
+        return True
+    except Exception as exc:
+        self.logger.warning("ADV", f"Could not commit command: {exc}")
+        self._refresh_native_adv()
+        return False
+    finally:
+        self._adv_busy = False
+        self._adv_pending = self._adv_consent = None
+
+
+def _current_adv_state(self) -> Optional[host.BoxAdvState]:
+    """The box list is replaced on every structural rebuild, even at equal count."""
+    doc = getattr(self, "current_doc", None)
+    if (not isinstance(doc, host.StoryDocument) or not doc.boxes
+            or getattr(self, "is_box0_active", False) or vars(self).get("subtitle_session")
+            or self.var_continuous_view.get()):
+        return None
+    index = self.current_box_idx
+    if not 0 <= index < len(doc.boxes):
+        return None
+    cache = getattr(self, "_adv_projection", None)
+    if cache is None or cache[0] is not doc or cache[1] is not doc.boxes:
+        self._adv_projection = (doc, doc.boxes, host.resolve_document_adv_state(doc))
+    return self._adv_projection[2].get(index)
+
+
+def _clear_dialogue_estimate(self) -> None:
+    inspector = getattr(self, "adv_inspector", None)
+    if inspector is not None:
+        inspector.hide()
+    if getattr(self, "_clean_metrics", None) is not None:
+        self._clean_metrics = None
+        self._last_ruler_tier_state = (1, 1)
+        self._schedule_pixel_ruler_redraw()
+        widget = self.txt_dialogue
+        for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow"):
+            widget.tag_remove(tag, "1.0", "end")
+    if hasattr(self, "lbl_char_overflow"):
+        host.set_tooltip_text(self.lbl_char_overflow, "Dialogue · legacy wrap target 54d")
+        self.lbl_char_overflow.configure(text="—", fg=self.theme["fg_muted"])
+
+
+def _measure_dialogue_metrics(self, text: str) -> Dict[str, Any]:
+    """Legacy fixed-view, preview, wrap and import contract."""
+    widths = self._get_tier_reference_widths()
+    return self._measure_dialogue_lines(text, self._get_dialogue_measure_font(), widths)
+
+
+def _measure_clean_dialogue(self, text: str, state: host.BoxAdvState) -> Dict[str, Any]:
+    """Share one measurement across overlays, indicator and ruler."""
+    font = self._get_dialogue_measure_font()
+    try:
+        widths = host.measure_resize_widths(font.measure, host.PROFILE_CALIBRATED_S23_NORMAL)
+    except (host.tk.TclError, ValueError, TypeError, OverflowError):
+        widths = {}
+    key = (text, font, self._resolve_active_dialogue_font_parts(), self.dialogue_font_size,
+           self.tk.call("tk", "scaling"),
+           tuple(widths.items()))
+    cache = getattr(self, "_clean_metrics", None)
+    if (cache and cache["adv_state"] is state and cache["key"] == key
+            and cache["resize_result"].range_status != "unavailable"):
+        if getattr(self, "_ruler_clean_needs_paint", False) and not getattr(self, "_in_ruler_draw", False):
+            self._schedule_pixel_ruler_redraw()
+        return cache
+    try:
+        metrics = self._measure_dialogue_lines(text, font, widths, state)
+    except (host.tk.TclError, ValueError, TypeError, OverflowError):
+        metrics = self._measure_dialogue_lines(text, font, {}, state)
+    metrics["key"] = key
+    metrics["paint_key"] = (metrics["resize_result"], key[1:])
+    if not getattr(self, "_in_ruler_draw", False) and (
+        getattr(self, "_ruler_clean_needs_paint", False)
+        or not cache
+        or cache["paint_key"] != metrics["paint_key"]
+    ):
+        self._schedule_pixel_ruler_redraw()
+    self._clean_metrics = metrics
+    return metrics
+
+
+def _measure_dialogue_lines(self, text, f, tier_widths, state=None):
+    clean = state is not None
+    baseline, warning = (57, 60) if clean else (host.DIALOGUE_MAX_DIGITS, 59)
+    safe_w = tier_widths.get(baseline, 0)
+    tier2_w = tier_widths.get(warning, 0)
+    digit_w = safe_w / float(baseline)
+    placeholder_sample = "PlayerName"
+
+    raw_lines = text.split("\n") if text else [""]
+    line_metrics: List[Dict[str, Any]] = []
+
+    for line_no, raw_line in enumerate(raw_lines, start=1):
+        units: List[Tuple[int, str]] = []
+        pos = 0
+        for m in host.NGUI_TOKEN_RE.finditer(raw_line):
+            if m.start() > pos:
+                for j in range(pos, m.start()):
+                    units.append((j, raw_line[j]))
+            tok = m.group(0)
+            ruby_m = host.RUBY_RE.fullmatch(tok)
+            if ruby_m:
+                base_start = m.start(3)
+                base_end = m.end(3)
+                if base_start >= 0 and base_end >= base_start:
+                    for j in range(base_start, base_end):
+                        units.append((j, raw_line[j]))
+            elif host.PLACEHOLDER_RE.fullmatch(tok):
+                units.append((m.start(), placeholder_sample))
+            pos = m.end()
+        if pos < len(raw_line):
+            for j in range(pos, len(raw_line)):
+                units.append((j, raw_line[j]))
+
+        full_rendered = "".join(piece for _, piece in units)
+        pixel_width = int(f.measure(full_rendered)) if full_rendered and safe_w else 0
+        overflow_raw_start: Optional[int] = None
+        tier2_overflow_raw_start: Optional[int] = None
+
+        if pixel_width > safe_w and units:
+            lo, hi = 1, len(units)
+            while lo < hi:
+                mid = (lo + hi) // 2
+                w_mid = int(f.measure("".join(piece for _, piece in units[:mid])))
+                if w_mid > safe_w:
+                    hi = mid
+                else:
+                    lo = mid + 1
+            overflow_raw_start = units[lo - 1][0]
+
+        if pixel_width > tier2_w and units:
+            lo, hi = 1, len(units)
+            while lo < hi:
+                mid = (lo + hi) // 2
+                w_mid = int(f.measure("".join(piece for _, piece in units[:mid])))
+                if w_mid > tier2_w:
+                    hi = mid
+                else:
+                    lo = mid + 1
+            tier2_overflow_raw_start = units[lo - 1][0]
+
+        line_metrics.append({
+            "line_no": line_no,
+            "pixel_width": pixel_width,
+            "overflow_raw_start": overflow_raw_start,
+            "tier2_overflow_raw_start": tier2_overflow_raw_start,
+            "raw_len": len(raw_line),
+        })
+
+    line_count = len(raw_lines)
+    max_px = max((l["pixel_width"] for l in line_metrics), default=0)
+    if clean:
+        tier_info = host.evaluate_dialogue_resize(
+            max_px, line_count, tier_widths, host.PROFILE_CALIBRATED_S23_NORMAL,
+            state, inline_size=bool(host.SIZE_RE.search(text)),
+        )
+    else:
+        tier_info = host.compute_dialogue_tier(max_px, line_count, tier_widths)
+    metrics = {
+        "safe_w": safe_w,
+        "digit_w": digit_w,
+        "line_count": line_count,
+        "has_line_overflow": line_count >= 4,
+        "has_width_overflow": any(l["overflow_raw_start"] is not None for l in line_metrics),
+        "lines": line_metrics,
+        "tier_widths_px": tier_widths,
+        "tier": tier_info.tier,
+        "horiz_tier": tier_info.horiz_tier,
+        "vert_tier": tier_info.vert_tier,
+        "effective_limit_digits": tier_info.effective_limit_digits,
+        "exceeds_tier2": tier_info.exceeds_tier2,
+    }
+    if clean:
+        metrics.update(resize_result=tier_info, adv_state=state,
+                       effective_cap_w=tier_info.effective_cap_w)
+    return metrics
+
+
+def _update_char_overflow_indicator(self, text: Optional[str] = None) -> None:
+    """Show a fitted estimate only for clean story Dialogue."""
+    from ui.live_preview import schedule
+    schedule(self)
+    lbl = getattr(self, "lbl_char_overflow", None)
+    if not lbl or not lbl.winfo_exists():
+        return
+    t = self.theme
+    palette = host.get_tier_palette(self._is_light_theme())
+    state = self._current_adv_state()
+    if state is None:
+        self._clear_dialogue_estimate()
+    if getattr(self, "is_box0_active", False):
+        host.set_tooltip_text(lbl, "Box 0 summary · 57d × 5 lines")
+        ov_fg = palette[5]["fg"]
+        if text is None:
+            if hasattr(self, "txt_box0_summary") and self.txt_box0_summary.winfo_exists():
+                text = self.txt_box0_summary.get("1.0", "end-1c")
+            elif self.current_doc and hasattr(self.current_doc, "get_metadata"):
+                text = str(self.current_doc.get_metadata().get("summary", "") or "")
+            else:
+                text = ""
+        f = self._get_dialogue_measure_font()
+        ref_54d_w = self._get_54d_reference_safe_w()
+        d_equiv, line_count, is_ov = host.measure_box0_summary_metrics(text, f.measure, ref_54d_w)
+        lbl.config(
+            text=f"{d_equiv}/{host.BOX0_SUMMARY_MAX_DIGITS}d · {line_count}/{host.BOX0_SUMMARY_MAX_LINES}L",
+            bg=t["bg_panel"],
+            fg=ov_fg if is_ov else t["fg_muted"],
+        )
+        self._last_ruler_tier_state = (1, 1)
+        return
+    if text is None:
+        if (state is None and getattr(self, "current_doc", None)
+                and self.current_doc.boxes and 0 <= self.current_box_idx < len(self.current_doc.boxes)):
+            text = self.current_doc.boxes[self.current_box_idx].clean_text
+        elif hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+            text = self.txt_dialogue.get("1.0", "end-1c")
+        else:
+            text = ""
+    metrics = (self._measure_clean_dialogue(text, state) if state is not None
+               else self._measure_dialogue_metrics(text))
+    digit_w = max(1e-6, float(metrics["digit_w"]))
+    max_px = max((l["pixel_width"] for l in metrics["lines"]), default=0)
+    d_equiv = int(round(max_px / digit_w))
+    line_count = metrics["line_count"]
+    fit = metrics.get("resize_result")
+    if fit is not None:
+        help_text = host.ruler_help(metrics)
+        host.set_tooltip_text(lbl, help_text)
+        self.adv_inspector.refresh(state, help_text, bool(host.SIZE_RE.search(text)))
+        observed = ">57" if fit.width_pressure and d_equiv <= 57 else str(d_equiv)
+        if fit.range_status == "unavailable":
+            observed = "?"
+        prefix = "~" if fit.assumptions and fit.selected_step else ""
+        limit = fit.effective_limit_digits or "?"
+        cap_lines = (host.PROFILE_CALIBRATED_S23_NORMAL.steps[fit.selected_step - 1].lines
+                     if fit.selected_step else None)
+        lines_label = f"{line_count}/{cap_lines}L" if cap_lines else f"{line_count}L"
+        color = t["fg_muted"] if fit.tier == 1 else palette[fit.tier]["fg"]
+        if host.wcag_contrast_ratio(t["bg_panel"], color) < 4.5:
+            color = host.best_contrast_fg(t["bg_panel"])
+        lbl.config(text=f"{prefix}{observed}/{limit}d · {lines_label}",
+                   bg=t["bg_panel"], fg=color)
+        return
+    if "tier" in metrics and "vert_tier" in metrics:
+        tier = int(metrics["tier"])
+        vert_tier = int(metrics["vert_tier"])
+        eff_limit = metrics.get("effective_limit_digits")
+    else:
+        fallback_widths = metrics.get("tier_widths_px") or {
+            host.DIALOGUE_MAX_DIGITS: int(metrics["safe_w"]),
+        }
+        tier_info = host.compute_dialogue_tier(max_px, line_count, fallback_widths)
+        tier = tier_info.tier
+        vert_tier = tier_info.vert_tier
+        eff_limit = tier_info.effective_limit_digits
+    limit_str = f"{eff_limit}d" if eff_limit is not None else "75+d"
+    suffix = "" if tier == 1 else f" · T{tier}"
+    d_prefix = ">" if (metrics["has_width_overflow"] and d_equiv <= host.DIALOGUE_MAX_DIGITS) else ""
+    fg = t["fg_muted"] if tier == 1 else palette[min(5, max(2, tier))]["fg"]
+    lbl.config(
+        text=f"{d_prefix}{d_equiv}/{limit_str} · {line_count}/{host.DIALOGUE_MAX_LINES}L{suffix}",
+        bg=t["bg_panel"],
+        fg=fg,
+    )
+    new_tier_state = (tier, vert_tier)
+    if new_tier_state != getattr(self, "_last_ruler_tier_state", (1, 1)):
+        self._last_ruler_tier_state = new_tier_state
+        if not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get()):
+            self._schedule_pixel_ruler_redraw()
+
+
+def _raise_dialogue_tags(widget: host.tk.Text) -> None:
+    available = widget.tag_names()
+    for tag in ("line_overflow_vertical", "line_overflow_tier2", "line_overflow",
+                "ngui_tag", "search_hit", "sel"):
+        if tag in available:
+            widget.tag_raise(tag)
+
+

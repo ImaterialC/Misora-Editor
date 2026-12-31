@@ -1,0 +1,467 @@
+"""Unified offline + read-only loopback Story dashboard (Mimi-parity Nested Hybrid UI).
+
+Pure Python standard library only (Rule 22: no tkinter, no UnityPy, no remote scripts).
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import subprocess
+import threading
+import time
+import webbrowser
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+
+def copy_to_clipboard(text):
+    if os.name != "nt" or not text:
+        return False
+    try:
+        system = os.path.join(os.environ["SystemRoot"], "System32")
+        subprocess.run([os.path.join(system, "clip.exe")], input=text.encode("utf-16"),
+                       capture_output=True, timeout=5, check=True)
+        return True
+    except (OSError, KeyError, UnicodeError, subprocess.SubprocessError):
+        return False
+
+
+def open_dashboard(path, enabled=True, *, url: str | None = None, active_run: str | None = None) -> bool:
+    """Reliably open the unified dashboard in the browser; never fail silently."""
+    if not enabled:
+        return False
+    if url:
+        sep = "&" if "?" in url else "?"
+        qs = f"ts={int(time.time())}"
+        if active_run:
+            qs = f"run={active_run}&{qs}"
+        target = f"{url}{sep}{qs}"
+    else:
+        target = str(path)
+    last_error = ""
+    if url:
+        try:
+            if webbrowser.open(target):
+                return True
+            last_error = "webbrowser.open returned False"
+        except (OSError, ValueError, webbrowser.Error) as exc:
+            last_error = str(exc)
+        if os.name == "nt":
+            try:
+                os.startfile(target)
+                return True
+            except OSError as exc:
+                last_error = str(exc)
+    else:
+        p = path if isinstance(path, Path) else Path(path)
+        if os.name == "nt":
+            try:
+                os.startfile(str(p))
+                return True
+            except OSError as exc:
+                last_error = str(exc)
+        try:
+            if webbrowser.open(p.resolve().as_uri()):
+                return True
+            if not last_error:
+                last_error = "webbrowser.open returned False"
+        except (OSError, ValueError, webbrowser.Error) as exc:
+            last_error = str(exc)
+    print(f"Warning: Could not open dashboard in browser ({last_error or 'unknown error'}). "
+          f"Open manually: {target}")
+    return False
+
+
+def _json_script_payload(obj: Any) -> str:
+    data = json.dumps(obj, ensure_ascii=True, allow_nan=False)
+    return data.replace("<", r"\u003c").replace(">", r"\u003e").replace("&", r"\u0026")
+
+
+def render_unified(views, *, active_run: str | None = None, live_config: dict[str, Any] | None = None) -> str:
+    """Render ONE unified Mimi-style HTML dashboard for single or multi-family runs."""
+    runs = list(views or ())
+    nonce = secrets.token_urlsafe(18)
+    live = live_config if isinstance(live_config, dict) and live_config.get("live") else {"live": False}
+    connect = " connect-src 'self';" if live.get("live") else ""
+    csp = (
+        f"default-src 'none'; base-uri 'none'; form-action 'none';{connect} "
+        f"style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'"
+    )
+    payload = {
+        "runs": runs,
+        "active_run": active_run or (runs[0]["run"] if runs else None),
+        "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    return (
+        _UNIFIED_PAGE
+        .replace("@CSP@", csp)
+        .replace("@NONCE@", nonce)
+        .replace("@SNAPSHOT@", _json_script_payload(payload))
+        .replace("@LIVE_CONFIG@", _json_script_payload(live))
+    )
+
+
+def render(snapshot) -> str:
+    """Single-run wrapper delegating to the unified Mimi-style dashboard template."""
+    return render_unified([snapshot], active_run=snapshot.get("run"))
+
+
+def render_multi(views, *, active_run: str | None = None) -> str:
+    """Multi-family wrapper delegating to the unified Mimi-style dashboard template."""
+    return render_unified(views, active_run=active_run)
+
+
+class _LoopbackHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, addr, handler_cls, *, get_views: Callable[[], list[dict[str, Any]]], token: str):
+        self.get_views = get_views
+        self.token = token
+        self.inspect_lock = threading.Lock()
+        self.last_payload: dict[str, Any] | None = None
+        super().__init__(addr, handler_cls)
+
+    @property
+    def bound_port(self) -> int:
+        return int(self.server_address[1])
+
+
+class _DashboardRequestHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return  # Keep interactive CLI stdout clean.
+
+    def _send_bytes(self, status: int, body: bytes, content_type: str,
+                    *, extra_headers: dict[str, str] | None = None, send_body: bool = True) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if send_body and body:
+            self.wfile.write(body)
+
+    def _send_json(self, status: int, obj: Any) -> None:
+        body = json.dumps(obj, ensure_ascii=True, allow_nan=False).encode("utf-8")
+        self._send_bytes(status, body, "application/json; charset=utf-8")
+
+    def _validate_peer_and_host(self) -> bool:
+        peer_ip = self.client_address[0] if self.client_address else ""
+        if peer_ip != "127.0.0.1":
+            self._send_json(403, {"error": "forbidden_peer"})
+            return False
+        host = (self.headers.get("Host") or "").strip().lower()
+        expected = f"127.0.0.1:{self.server.bound_port}"
+        if host not in (expected, f"localhost:{self.server.bound_port}"):
+            self._send_json(403, {"error": "forbidden_host"})
+            return False
+        return True
+
+    def _reject_method(self, *, send_body: bool = True) -> None:
+        if not self._validate_peer_and_host():
+            return
+        body = json.dumps({"error": "method_not_allowed"}).encode("utf-8")
+        self._send_bytes(405, body, "application/json; charset=utf-8",
+                         extra_headers={"Allow": "GET"}, send_body=send_body)
+
+    def do_POST(self) -> None:
+        self._reject_method()
+
+    def do_PUT(self) -> None:
+        self._reject_method()
+
+    def do_DELETE(self) -> None:
+        self._reject_method()
+
+    def do_PATCH(self) -> None:
+        self._reject_method()
+
+    def do_OPTIONS(self) -> None:
+        self._reject_method()
+
+    def do_HEAD(self) -> None:
+        self._reject_method(send_body=False)
+
+    def do_GET(self) -> None:
+        if not self._validate_peer_and_host():
+            return
+        path = urlsplit(self.path).path
+        if path in ("/", "/index.html", "/latest_dashboard.html"):
+            live_cfg = {"live": True, "apiUrl": "/api/health", "token": self.server.token}
+            with self.server.inspect_lock:
+                views = self.server.get_views()
+                html = render_unified(views, live_config=live_cfg).encode("utf-8")
+            self._send_bytes(200, html, "text/html; charset=utf-8")
+            return
+        if path == "/api/health":
+            sfs = self.headers.get_all("Sec-Fetch-Site")
+            if sfs and (len(sfs) != 1 or sfs[0] != "same-origin"):
+                self._send_json(403, {"error": "forbidden_fetch_site"})
+                return
+            tokens = self.headers.get_all("X-Misora-Token") or []
+            if len(tokens) != 1 or not secrets.compare_digest(tokens[0], self.server.token):
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            acquired = self.server.inspect_lock.acquire(timeout=2.0)
+            if not acquired:
+                if self.server.last_payload is not None:
+                    self._send_json(200, {**self.server.last_payload, "cached": True})
+                    return
+                self._send_json(503, {"error": "busy"})
+                return
+            try:
+                t0 = time.monotonic()
+                views = self.server.get_views()
+                payload = {
+                    "runs": views,
+                    "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "elapsed_ms": int((time.monotonic() - t0) * 1000),
+                }
+                self.server.last_payload = payload
+            finally:
+                self.server.inspect_lock.release()
+            self._send_json(200, payload)
+            return
+        self._send_json(404, {"error": "not_found"})
+
+
+class StoryDashboardServer:
+    """Stdlib-only read-only loopback server powering live Misora Story dashboard health checks."""
+
+    def __init__(self, get_views: Callable[[], list[dict[str, Any]]], *, port: int = 0) -> None:
+        if not (0 <= int(port) <= 65535):
+            raise ValueError(f"Port must be in 0..65535, got {port!r}")
+        self._get_views = get_views
+        self._requested_port = int(port)
+        self._token = secrets.token_urlsafe(32)
+        self._httpd: _LoopbackHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def host(self) -> str:
+        return "127.0.0.1"
+
+    @property
+    def port(self) -> int:
+        return self._httpd.bound_port if self._httpd is not None else self._requested_port
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/"
+
+    @property
+    def token(self) -> str:
+        return self._token
+
+    @property
+    def is_running(self) -> bool:
+        with self._lock:
+            return self._httpd is not None and self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> str:
+        with self._lock:
+            if self._httpd is not None:
+                return self.url
+            httpd = _LoopbackHTTPServer(
+                ("127.0.0.1", self._requested_port),
+                _DashboardRequestHandler,
+                get_views=self._get_views,
+                token=self._token,
+            )
+            thread = threading.Thread(
+                target=httpd.serve_forever,
+                kwargs={"poll_interval": 0.25},
+                name="misora-story-dashboard",
+                daemon=True,
+            )
+            self._httpd = httpd
+            self._thread = thread
+            thread.start()
+            return self.url
+
+    def stop(self) -> None:
+        with self._lock:
+            httpd = self._httpd
+            thread = self._thread
+            self._httpd = None
+            self._thread = None
+        if httpd is not None:
+            try:
+                httpd.shutdown()
+                httpd.server_close()
+            except OSError:
+                pass
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+
+
+_UNIFIED_PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="@CSP@">
+<title>Misora Story | Unified Translation Dashboard</title>
+<style nonce="@NONCE@">
+*{box-sizing:border-box}
+body{background:#f2f5fb;color:#172644;margin:0;font:15px/1.5 system-ui,sans-serif}
+main{width:min(1240px,95%);margin:3vh auto}
+header,section,aside{border:1px solid #dce3f1;border-radius:18px;padding:clamp(16px,2.5vw,26px);
+margin-bottom:16px;background:white;box-shadow:0 6px 22px #23345f08}
+header{color:#f8faff;background:linear-gradient(110deg,#172644,#354885)}
+small,th{letter-spacing:.07em;font-weight:650;text-transform:uppercase;font-size:12px}
+h1{font-size:clamp(21px,3.6vw,30px);margin:.25em 0}
+h2,h3,h4{margin:0}h2{font-size:19px}h3{font-size:16px}h4{font-size:15px}
+progress{width:100%;height:12px;display:block;margin:12px 0 4px;accent-color:#63d8bc}
+#metrics{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));margin-top:16px}
+#metrics strong{display:block;font-size:22px}
+#batches{display:grid;gap:14px;grid-template-columns:1fr}
+.seg-grid{display:grid;gap:10px;margin-top:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}
+article,.seg-card{border:1px solid #dce3f1;border-radius:12px;padding:15px;min-width:0;background:#fff}
+.seg-card{background:#f8faff;border-color:#d5dff4;padding:12px}
+.pill,span.badge{display:inline-block;padding:3px 10px;border-radius:16px;font-size:12.5px;font-weight:600;
+background:#ffffff24;margin:3px 5px 3px 0;white-space:nowrap}
+.Installed{background:#dff7ed;color:#0b5946}.Ready{background:#dcecff;color:#174d92}
+.Translating{background:#e7e9ff;color:#2e3a99}
+.Pending{background:#edf0fa;color:#404f72}.Isolated,aside{background:#ffe5ed;color:#8a1237}
+.Held{background:#ffedce;color:#823d08}aside{border-color:#e6b6c7}
+.tier{background:#e9e4ff;color:#432c96}
+button,input{border:1px solid #dce3f1;border-radius:9px;padding:8px 12px;font:inherit;color:#253361}
+button{font-weight:600;cursor:pointer;background:#f1f4fc;font-size:13.5px}
+button.primary,button[aria-pressed=true]{color:white;background:#414dca;border-color:#414dca}
+button.github-btn{color:#15386c;background:#e5f0ff;border-color:#adc8f5}
+button:disabled{opacity:.55;cursor:not-allowed}
+button.sent[aria-pressed=true]{color:#0b5946;background:#dff7ed;border-color:#69b69f}
+button.sent{border-radius:18px;font-size:12.5px;padding:4px 10px}
+button.tab{background:#ffffff1f;color:#eef3ff;border-color:#ffffff33}
+button.tab[aria-pressed=true]{background:#ffffff;color:#172644;border-color:#ffffff}
+button:hover:not(:disabled){border-color:#273273}
+button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #07806d}
+.controls,.heading,.tabs,.live-bar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:10px 0}
+.heading{justify-content:space-between;margin-top:0}.tabs{margin:12px 0 4px}
+.live-bar{font-size:13px;color:#dce6ff;justify-content:space-between}
+input{width:min(100%,340px)}summary{cursor:pointer;color:#3541ac;font-weight:600}
+h1,pre,code,td,article,.seg-card{overflow-wrap:anywhere}
+pre{white-space:pre-wrap;font:13px/1.55 monospace;padding:12px;background:#f5f7fc;border-radius:8px}
+textarea{display:block;width:100%;height:120px}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+td,th{padding:10px 8px;text-align:left;border-bottom:1px solid #e4e9f4;font-size:14px}
+td:first-child{white-space:nowrap;font-weight:600}tbody tr:hover{background:#f7f9ff}
+th,footer,output,code,.meta{color:#465879;font-size:13.5px}output{display:block}details{margin-top:8px}
+.hidden{display:none!important}
+</style></head><body><main>
+<header>
+  <div class="live-bar">
+    <small>Misora &nbsp;/&nbsp; Unified Story Translation Dashboard</small>
+    <div class="controls" style="margin:0">
+      <span id="liveStatus">Offline snapshot</span>
+      <button id="btnCheck" type="button" class="hidden">Check Batch Health</button>
+      <label id="autoWrap" class="hidden" style="cursor:pointer"><input id="chkAuto" type="checkbox" style="width:auto"> Auto-refresh (15s)</label>
+    </div>
+  </div>
+  <div id="tabs" class="tabs" role="tablist" aria-label="Active runs"></div>
+  <h1 id="name"></h1>
+  <div id="badges"></div>
+  <div id="metrics"></div>
+  <progress id="progress" aria-labelledby="count"></progress>
+  <div id="count"></div>
+</header>
+<aside id="staleBanner" hidden></aside>
+<aside id="retry" hidden>Isolated episodes need review. Run <code>story.bat retry-isolated</code> or choose Option 6 in story.bat to retry them.</aside>
+<section id="handoff" hidden><div id="actions"></div></section>
+<section id="dispatch" hidden>
+  <div class="heading">
+    <h2 id="batchCount"></h2>
+    <div class="controls" style="margin:0">
+      <input id="batchSearch" type="search" aria-label="Search batches or segments" placeholder="Filter b01, w03, episode ID...">
+      <div id="batchFilters" class="controls" style="margin:0" role="group" aria-label="Filter batches"></div>
+      <button id="btnToggleAll" type="button" class="hidden">Expand All Segments</button>
+    </div>
+  </div>
+  <div id="batches"></div>
+  <div id="batchPager" class="controls"></div>
+</section>
+<section>
+  <div class="heading">
+    <h2>Episodes</h2>
+    <input id="search" type="search" aria-label="Search episodes" placeholder="Search ID, title, batch, segment, status or reason">
+  </div>
+  <div id="filters" class="controls" role="group" aria-label="Filter by status"></div>
+  <output id="matches"></output>
+  <div class="scroll"><table><thead><tr id="columns"></tr></thead><tbody id="rows"></tbody></table></div>
+  <div id="epPager" class="controls"></div>
+</section>
+<footer id="hint"></footer>
+</main>
+<script id="snapshot" type="application/json">@SNAPSHOT@</script>
+<script id="livecfg" type="application/json">@LIVE_CONFIG@</script>
+<script nonce="@NONCE@">
+const byId=id=>document.getElementById(id);
+let state=JSON.parse(byId("snapshot").textContent);
+const liveCfg=JSON.parse(byId("livecfg").textContent);
+const statuses=["Installed","Ready","Translating","Pending","Isolated","Held"];
+const urlRun=new URLSearchParams(location.search).get("run");
+let selectedRun=urlRun||state.active_run||(state.runs&&state.runs[0]?state.runs[0].run:null);
+let autoTimer=null;
+let staleNotice="";
+const runUiState=new Map();
+
+function getUiState(runId,batchCount){
+  if(!runUiState.has(runId)){
+    runUiState.set(runId,{
+      batchFilter:"All",batchPage:0,batchSearch:"",
+      selectedStatus:"All",epPage:0,epSearch:"",
+      allExpanded:batchCount<=6,expandedBatches:new Set()
+    });
+  }
+  return runUiState.get(runId);
+}
+
+function add(parent,tag,text="",cls=""){
+  const node=document.createElement(tag);
+  if(text!==undefined&&text!==null&&text!=="")node.textContent=String(text);
+  if(cls)node.className=cls;
+  parent.appendChild(node);
+  return node;
+}
+
+function getSentSet(runId){
+  const key=runId?"misora_sent_"+runId:null;
+  let set=new Set();
+  try{const raw=key?JSON.parse(localStorage.getItem(key)):null;if(Array.isArray(raw))set=new Set(raw);}catch{}
+  return {set,save(){try{if(key)localStorage.setItem(key,JSON.stringify([...set]));}catch{}}};
+}
+
+function dispatchToggle(parent,sentStore,id){
+  const toggle=add(parent,"button","","sent");
+  function refresh(){
+    const on=sentStore.set.has(id);
+    toggle.textContent=on?"✓ Dispatched":"Mark dispatched";
+    toggle.setAttribute("aria-pressed",String(on));
+    toggle.setAttribute("aria-label","Dispatched "+id);
+  }
+  function mark(val){if(val)sentStore.set.add(id);else sentStore.set.delete(id);sentStore.save();refresh();}
+  toggle.onclick=()=>mark(!sentStore.set.has(id));
+  refresh();
+  return ()=>mark(true);
+}
+
+function addActionBar(parent,prompts,paths,mark,extraDisabled=[]){
+  const controls=add(parent,"div","","controls");
+  const secondary=add(parent,"div","","controls");
+  const feedback=add(parent,"output");
+  function copyBtn(group,label,text,cls=""){
+    if(!text)return;
+    const b=add(group,"button",label,cls);
+    b.onclick=async()=>{
+      feedback.replaceChildren();
+      try{await navigator.clipboard.writeText(text);if(group===controls && mark)mark();feedback.textContent="Copied: "+label;}
+      catch{feedback.textContent="Press Ctrl+C to copy:";const t=add(feedback,"textarea",text);t.readOnly=true;t.select();}

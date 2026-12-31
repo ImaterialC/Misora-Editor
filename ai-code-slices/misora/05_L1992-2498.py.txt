@@ -1,0 +1,507 @@
+    def _on_misora_shortcut(self, event: tk.Event) -> Optional[str]:
+        """Central shortcut dispatcher on the MisoraShortcuts bindtag (Rule 12)."""
+        # 1. Skip if modal grab is active (unless it's self)
+        current_grab = self.grab_current()
+        if current_grab is not None and current_grab != self:
+            return None
+
+        # 2. Skip IME composition / dead keys / empty keysyms
+        keysym = getattr(event, "keysym", "")
+        if not keysym or keysym.startswith("dead_") or keysym in ("Next_Virtual_Key", "VoidSymbol"):
+            return None
+
+        key_lower = keysym.lower()
+        state = getattr(event, "state", 0)
+
+        # Modifier bitmasks (platform-safe: on Windows 0x0008 is NumLock, 0x0020 is ScrollLock, 0x20000 is Alt)
+        is_shift = bool(state & 0x0001)
+        is_ctrl = bool(state & 0x0004)
+        is_alt = is_alt_modifier(state)
+        widget = getattr(event, "widget", None)
+
+        # 2a. Auxiliary input isolation: allow only global non-mutating search/file shortcuts;
+        # keep Ctrl+Z/Y/C/X/V/A/B/I/U/R/P/N/L/T strictly local to the auxiliary widget.
+        if self._is_auxiliary_input_widget(widget):
+            if is_ctrl:
+                if is_alt and not is_shift and key_lower == "s":
+                    self.on_save()
+                    return "break"
+                if not is_alt:
+                    if not is_shift:
+                        if key_lower == "f":
+                            self.on_show_find()
+                            return "break"
+                        elif key_lower == "h":
+                            self.on_show_replace()
+                            return "break"
+                        elif key_lower == "s":
+                            self.on_save_project()
+                            return "break"
+                        elif key_lower == "o":
+                            self.on_open_file()
+                            return "break"
+                    else:
+                        if key_lower == "f":
+                            self.on_show_find_in_files()
+                            return "break"
+                        elif key_lower == "s":
+                            self.on_inject()
+                            return "break"
+                        elif key_lower == "o":
+                            self.on_open_folder()
+                            return "break"
+            return None
+
+        # 2b. Read-only viewers: keep Ctrl+C/A native and block stray text-mutating keys from leaking to root.
+        if self._is_readonly_viewer_widget(widget) and is_ctrl and not is_alt and not is_shift:
+            if key_lower in ("c", "a"):
+                return None
+            if key_lower in ("p", "b", "i", "u", "r", "v", "x"):
+                return "break"
+
+        if vars(self).get("subtitle_session") and is_ctrl:
+            if is_alt and not is_shift and key_lower == "s":
+                self.on_save()
+                return "break"
+            if is_alt or (not is_shift and key_lower == "v"):
+                return None
+            if key_lower in (("c", "v", "t") if is_shift else ("n", "t", "r", "b", "i", "u", "p")):
+                return "break"
+
+        # 3. Handle explicit Ctrl+Alt application accelerators (X/C/V/A/S), protect all other keys for AltGr
+        if is_ctrl and is_alt:
+            if not is_shift:
+                if key_lower == "x":
+                    self.on_box_cut()
+                    return "break"
+                elif key_lower == "c":
+                    self.on_box_copy()
+                    return "break"
+                elif key_lower == "v":
+                    self.on_box_paste()
+                    return "break"
+                elif key_lower == "a":
+                    self.on_select_whole_story()
+                    return "break"
+                elif key_lower == "s":
+                    self.on_save()
+                    return "break"
+                elif key_lower == "backspace":
+                    self.on_delete_artificial_box()
+                    return "break"
+            return None
+
+        # 4. Standard Ctrl+C / Ctrl+X / Ctrl+A: let native widget handlers process them
+        if is_ctrl and not is_shift and not is_alt:
+            if key_lower in ("c", "x", "a"):
+                return None
+
+        # 5. Ctrl+V in editor widget: CSIF detection
+        if is_ctrl and not is_shift and not is_alt and key_lower == "v":
+            clip_text = self.safe_clipboard_get()
+            if clip_text and sniff_format(clip_text) == "csif":
+                w = event.widget if isinstance(event.widget, tk.Widget) else self._get_active_text_widget()
+                self._handle_editor_csif_paste(w, clip_text)
+                return "break"
+            return None  # Let standard paste proceed
+
+        # 6. Whitelisted Application Shortcuts (return "break" on match)
+        if is_ctrl and not is_alt:
+            if not is_shift:
+                if key_lower == "h":
+                    self.on_show_replace()
+                    return "break"
+                elif key_lower == "s":
+                    self.on_save_project()
+                    return "break"
+                elif key_lower == "o":
+                    self.on_open_file()
+                    return "break"
+                elif key_lower == "f":
+                    self.on_show_find()
+                    return "break"
+                elif key_lower == "n":
+                    self.on_box_new()
+                    return "break"
+                elif key_lower == "z":
+                    self.on_undo()
+                    return "break"
+                elif key_lower == "y":
+                    self.on_redo()
+                    return "break"
+                elif key_lower == "t":
+                    self.on_open_translator_assistant()
+                    return "break"
+                elif key_lower == "r":
+                    self.on_insert_ruby()
+                    return "break"
+                elif key_lower == "b":
+                    self._shortcut_wrap("[b]", "[/b]")
+                    return "break"
+                elif key_lower == "i":
+                    self._shortcut_wrap("[i]", "[/i]")
+                    return "break"
+                elif key_lower == "u":
+                    self._shortcut_wrap("[u]", "[/u]")
+                    return "break"
+                elif key_lower == "p":
+                    self.on_insert_playername()
+                    return "break"
+                elif key_lower == "l":
+                    self.on_toggle_lock_current_box()
+                    return "break"
+            else:  # is_shift
+                if key_lower == "f":
+                    self.on_show_find_in_files()
+                    return "break"
+                elif key_lower == "o":
+                    self.on_open_folder()
+                    return "break"
+                elif key_lower == "s":
+                    self.on_inject()
+                    return "break"
+                elif key_lower == "z":
+                    self.on_redo()
+                    return "break"
+                elif key_lower == "c":
+                    self.on_copy_script()
+                    return "break"
+                elif key_lower == "v":
+                    self.on_paste_cross_box()
+                    return "break"
+                elif key_lower == "t":
+                    self.on_copy_ai_prompt()
+                    return "break"
+                elif key_lower == "i":
+                    self.on_import_script()
+                    return "break"
+                elif key_lower == "e":
+                    self.on_export_script()
+                    return "break"
+
+        return None
+
+    def _show_csif_paste_chooser(self, clip_text: str) -> Optional[str]:
+        return glossary_host_kernel._show_csif_paste_chooser(self, clip_text)
+
+    def _handle_editor_csif_paste(self, widget: tk.Widget, clip_text: str) -> None:
+        return glossary_host_kernel._handle_editor_csif_paste(self, widget, clip_text)
+
+    @staticmethod
+    def _clamp_text_selection_before_eof(widget: tk.Text) -> None:
+        """Clamp any selection ending at Tk's synthetic EOF sentinel newline back to end-1c."""
+        sel_ranges = widget.tag_ranges("sel")
+        if not sel_ranges:
+            return
+        if widget.compare("sel.last", "==", tk.END):
+            sel_first = widget.index("sel.first")
+            widget.tag_remove("sel", "1.0", tk.END)
+            if widget.compare(sel_first, "<", "end-1c"):
+                widget.tag_add("sel", sel_first, "end-1c")
+
+    def _on_text_select_all(self, event: tk.Event) -> Optional[str]:
+        """Select full Text contents excluding Tk's trailing sentinel newline (BUG-NEW-03)."""
+        w = getattr(event, "widget", None)
+        if not isinstance(w, tk.Text):
+            return None
+        try:
+            if not w.winfo_exists():
+                return "break"
+            w.tag_remove("sel", "1.0", tk.END)
+            if w.compare("1.0", "<", "end-1c"):
+                w.tag_add("sel", "1.0", "end-1c")
+            if str(w.cget("state")) != "disabled":
+                w.mark_set(tk.INSERT, "end-1c")
+                w.see(tk.INSERT)
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _on_text_copy(self, event: tk.Event) -> Optional[str]:
+        """Clamp EOF sentinel selection and copy via eager safe_clipboard_set (BUG-NEW-03/04)."""
+        w = getattr(event, "widget", None)
+        if not isinstance(w, tk.Text):
+            return None
+        try:
+            if not w.winfo_exists():
+                return "break"
+            self._clamp_text_selection_before_eof(w)
+            sel_ranges = w.tag_ranges("sel")
+            if not sel_ranges:
+                return "break"
+            selected = w.get(sel_ranges[0], sel_ranges[1])
+            self.safe_clipboard_set(selected)
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _on_text_cut(self, event: tk.Event) -> Optional[str]:
+        """Clamp EOF sentinel selection and cut via eager safe_clipboard_set (BUG-NEW-03/04)."""
+        w = getattr(event, "widget", None)
+        if not isinstance(w, tk.Text):
+            return None
+        try:
+            if not w.winfo_exists():
+                return "break"
+            if str(w.cget("state")) == "disabled":
+                return "break"
+            self._clamp_text_selection_before_eof(w)
+            sel_ranges = w.tag_ranges("sel")
+            if not sel_ranges:
+                return "break"
+            selected = w.get(sel_ranges[0], sel_ranges[1])
+            if self.safe_clipboard_set(selected) is not False:
+                w.delete(sel_ranges[0], sel_ranges[1])
+                w.see(tk.INSERT)
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _on_entry_select_all(self, event: tk.Event) -> Optional[str]:
+        """Select all text in tk.Entry widgets on Ctrl+A (AltGr-safe, overrides Emacs line-start)."""
+        if is_alt_modifier(getattr(event, "state", 0)):
+            return None
+        w = getattr(event, "widget", None)
+        if not isinstance(w, tk.Entry):
+            return None
+        try:
+            if not w.winfo_exists():
+                return "break"
+            w.selection_range(0, tk.END)
+            w.icursor(tk.END)
+        except tk.TclError:
+            pass
+        return "break"
+
+    def _bind_shortcuts(self) -> None:
+        self.bind_class("MisoraShortcuts", "<KeyPress>", self._on_misora_shortcut)
+        self.bind_class("Text", "<<SelectAll>>", self._on_text_select_all)
+        self.bind_class("Text", "<<Copy>>", self._on_text_copy)
+        self.bind_class("Text", "<<Cut>>", self._on_text_cut)
+        self.bind_class("Entry", "<Control-a>", self._on_entry_select_all)
+        self.bind_class("Entry", "<Control-A>", self._on_entry_select_all)
+        dual = getattr(self, "_dual_view_controller", None)
+        for w in (
+            getattr(self, "txt_dialogue", None),
+            getattr(self, "entry_speaker", None),
+            getattr(self, "txt_continuous", None),
+            getattr(self, "txt_box0_summary", None),
+            getattr(self, "entry_box0_title", None),
+            getattr(self, "entry_box0_subtitle", None),
+            getattr(self, "txt_results", None),
+            getattr(self, "txt_opened_files", None),
+            getattr(self, "txt_raw", None),
+            getattr(self, "txt_raw_text", None),
+            getattr(self, "txt_glossary", None),
+            getattr(self, "txt_dialogue_preview", None),
+            getattr(getattr(self, "raw_text_ruby_view", None), "canvas", None),
+            getattr(getattr(self, "debug_console_view", None), "text", None),
+            getattr(self, "search_entry", None),
+            getattr(self, "replace_entry", None),
+            getattr(self, "folder_path_entry", None),
+            getattr(dual, "source_text", None) if dual is not None else None,
+            getattr(getattr(dual, "source_ruby_view", None), "canvas", None) if dual is not None else None,
+        ):
+            if w is not None:
+                self._install_shortcuts_bindtag(w)
+
+        if getattr(self, "txt_dialogue", None) is not None:
+            self.txt_dialogue.bind(
+                "<Button-1>",
+                lambda e: box_edit_kernel.ensure_dialogue_workspace_ready(self, e),
+                add="+",
+            )
+            self.txt_dialogue.bind(
+                "<FocusIn>",
+                lambda e: box_edit_kernel.ensure_dialogue_workspace_ready(self, e),
+                add="+",
+            )
+        if getattr(self, "txt_box0_summary", None) is not None:
+            self.txt_box0_summary.bind(
+                "<<Cut>>",
+                lambda _e: self.after_idle(lambda: self._commit_widget_edit(self.txt_box0_summary)),
+                add="+",
+            )
+            self.txt_box0_summary.bind(
+                "<<Paste>>",
+                lambda _e: self.after_idle(lambda: self._commit_widget_edit(self.txt_box0_summary)),
+                add="+",
+            )
+
+        def _on_ctrl_o(e: tk.Event) -> Optional[str]:
+            is_shift = bool(int(getattr(e, "state", 0) or 0) & 0x0001)
+            return self._guard_root_shortcut(
+                e,
+                self.on_open_folder if is_shift else self.on_open_file,
+                return_break=True,
+            )
+
+        self.bind("<Control-o>", _on_ctrl_o)
+        self.bind("<Control-O>", _on_ctrl_o)
+        self.bind("<Control-s>", lambda e: self._guard_root_shortcut(e, self.on_save_project, return_break=True))
+        self.bind("<Control-Shift-S>", lambda e: self._guard_root_shortcut(e, self.on_inject, return_break=True))
+        self.bind("<Control-Shift-s>", lambda e: self._guard_root_shortcut(e, self.on_inject, return_break=True))
+        self.bind("<Control-Alt-s>", lambda e: self._guard_root_shortcut(e, self.on_save, allow_alt=True, return_break=True))
+        self.bind("<Control-Alt-S>", lambda e: self._guard_root_shortcut(e, self.on_save, allow_alt=True, return_break=True))
+        self.bind("<Control-q>", lambda e: self._guard_root_shortcut(e, self._on_app_exit, return_break=True))
+        self.bind("<Control-r>", lambda e: self._guard_root_shortcut(e, self.on_insert_ruby, block_auxiliary=True, return_break=True))
+        self.bind("<Control-R>", lambda e: self._guard_root_shortcut(e, self.on_insert_ruby, block_auxiliary=True, return_break=True))
+        self.bind("<Control-p>", lambda e: self._guard_root_shortcut(e, self.on_insert_playername, block_auxiliary=True, return_break=True))
+        self.bind("<Control-P>", lambda e: self._guard_root_shortcut(e, self.on_insert_playername, block_auxiliary=True, return_break=True))
+        self.bind_all("<Control-f>", self._on_ctrl_f)
+        self.bind_all("<Control-F>", self._on_ctrl_shift_f)
+        self.bind_all("<Control-h>", self._on_ctrl_h)
+        self.bind_all("<Control-H>", self._on_ctrl_h)
+        self.bind("<Control-z>", lambda e: self._guard_root_shortcut(e, self.on_undo, block_auxiliary=True, return_break=True))
+        self.bind("<Control-Z>", lambda e: self._guard_root_shortcut(e, self.on_undo, block_auxiliary=True, return_break=True))
+        self.bind("<Control-y>", lambda e: self._guard_root_shortcut(e, self.on_redo, block_auxiliary=True, return_break=True))
+        self.bind("<Control-Y>", lambda e: self._guard_root_shortcut(e, self.on_redo, block_auxiliary=True, return_break=True))
+        self.bind("<Control-Shift-Z>", lambda e: self._guard_root_shortcut(e, self.on_redo, block_auxiliary=True, return_break=True))
+        self.bind("<Control-Shift-z>", lambda e: self._guard_root_shortcut(e, self.on_redo, block_auxiliary=True, return_break=True))
+        self.bind("<Control-comma>", lambda e: self._guard_root_shortcut(e, lambda: self._open_options_dialog("appearance"), return_break=True))
+        self.bind("<F1>", lambda e: self._guard_root_shortcut(e, lambda: None if vars(self).get("subtitle_session") else self._toggle_side_drawer("glossary"), return_break=True))
+        self.bind("<F5>", lambda e: self._guard_root_shortcut(e, self.on_reload))
+        self.bind("<F9>", lambda e: self._guard_root_shortcut(e, self.on_launch_datamine))
+        self.bind("<Alt-Left>", lambda e: self._guard_root_shortcut(e, self.on_prev_box, allow_alt=True))
+        self.bind("<Alt-Right>", lambda e: self._guard_root_shortcut(e, self.on_next_box, allow_alt=True))
+        self.bind("<Alt-Up>", lambda e: self._guard_root_shortcut(e, self.on_prev_box, allow_alt=True))
+        self.bind("<Alt-Down>", lambda e: self._guard_root_shortcut(e, self.on_next_box, allow_alt=True))
+        self.bind("<Control-t>", lambda e: self._guard_root_shortcut(e, self.on_open_translator_assistant, block_auxiliary=True))
+        self.bind("<Control-Shift-T>", lambda e: self._guard_root_shortcut(e, self.on_copy_ai_prompt))
+        self.bind("<Control-Shift-t>", lambda e: self._guard_root_shortcut(e, self.on_copy_ai_prompt))
+        self.bind("<Control-Shift-C>", lambda e: self._guard_root_shortcut(e, self.on_copy_script))
+        self.bind("<Control-Shift-c>", lambda e: self._guard_root_shortcut(e, self.on_copy_script))
+        self.bind("<Control-Shift-V>", lambda e: self._guard_root_shortcut(e, self.on_paste_cross_box, block_auxiliary=True))
+        self.bind("<Control-Shift-v>", lambda e: self._guard_root_shortcut(e, self.on_paste_cross_box, block_auxiliary=True))
+        self.bind("<Control-Shift-I>", lambda e: self._guard_root_shortcut(e, self.on_import_script))
+        self.bind("<Control-Shift-i>", lambda e: self._guard_root_shortcut(e, self.on_import_script))
+        self.bind("<Control-Shift-E>", lambda e: self._guard_root_shortcut(e, self.on_export_script))
+        self.bind("<Control-Shift-e>", lambda e: self._guard_root_shortcut(e, self.on_export_script))
+        self.bind("<Control-l>", lambda e: self._guard_root_shortcut(e, self.on_toggle_lock_current_box, block_auxiliary=True))
+        self.bind("<Control-L>", lambda e: self._guard_root_shortcut(e, self.on_toggle_lock_current_box, block_auxiliary=True))
+        self.bind("<Control-Alt-x>", lambda e: self._guard_root_shortcut(e, self.on_box_cut, allow_alt=True, block_auxiliary=True))
+        self.bind("<Control-Alt-X>", lambda e: self._guard_root_shortcut(e, self.on_box_cut, allow_alt=True, block_auxiliary=True))
+        self.bind("<Control-Alt-c>", lambda e: self._guard_root_shortcut(e, self.on_box_copy, allow_alt=True, block_auxiliary=True))
+        self.bind("<Control-Alt-C>", lambda e: self._guard_root_shortcut(e, self.on_box_copy, allow_alt=True, block_auxiliary=True))
+        self.bind("<Control-Alt-v>", lambda e: self._guard_root_shortcut(e, self.on_box_paste, allow_alt=True, block_auxiliary=True))
+        self.bind("<Control-Alt-V>", lambda e: self._guard_root_shortcut(e, self.on_box_paste, allow_alt=True, block_auxiliary=True))
+        self.bind("<Control-Alt-a>", lambda e: self._guard_root_shortcut(e, self.on_select_whole_story, allow_alt=True, block_auxiliary=True))
+        self.bind("<Control-Alt-A>", lambda e: self._guard_root_shortcut(e, self.on_select_whole_story, allow_alt=True, block_auxiliary=True))
+        self.bind("<Control-Alt-BackSpace>", lambda e: self._guard_root_shortcut(e, self.on_delete_artificial_box, allow_alt=True, block_auxiliary=True, return_break=True))
+        self.bind("<F8>", lambda e: self._guard_root_shortcut(e, lambda: None if vars(self).get("subtitle_session") else self.on_translate_current_box(), return_break=True))
+        self.bind_class("Toplevel", "<Map>", self._on_toplevel_map_win_chrome, add="+")
+
+    def _on_ctrl_h(self, _e: Optional[tk.Event] = None) -> Optional[str]:
+        """Bind_all handler for Ctrl+H (Find & Replace bar) returning 'break' (HYG-07)."""
+        current_grab = self.grab_current()
+        if current_grab is not None and current_grab != self:
+            return None
+        if _e is not None and is_alt_modifier(getattr(_e, "state", 0)):
+            return None
+        self.on_show_replace()
+        return "break"
+
+    def _on_ctrl_f(self, _e: Optional[tk.Event] = None) -> Optional[str]:
+        """Bind_all handler for Ctrl+F / Ctrl+Shift+F (CapsLock-safe) returning 'break'."""
+        current_grab = self.grab_current()
+        if current_grab is not None and current_grab != self:
+            return None
+        if _e is not None and is_alt_modifier(getattr(_e, "state", 0)):
+            return None
+        is_shift = bool(int(getattr(_e, "state", 0) or 0) & 0x0001) if _e is not None else False
+        if is_shift:
+            self.on_show_find_in_files()
+        else:
+            self.on_show_find()
+        return "break"
+
+    def _on_ctrl_shift_f(self, _e: Optional[tk.Event] = None) -> Optional[str]:
+        """Bind_all handler for Ctrl+Shift+F (CapsLock-safe) returning 'break'."""
+        current_grab = self.grab_current()
+        if current_grab is not None and current_grab != self:
+            return None
+        if _e is not None and is_alt_modifier(getattr(_e, "state", 0)):
+            return None
+        is_shift = bool(int(getattr(_e, "state", 0) or 0) & 0x0001) if _e is not None else True
+        if is_shift:
+            self.on_show_find_in_files()
+        else:
+            self.on_show_find()
+        return "break"
+
+    # -------------------------------------------------------------------------
+    # Document Loading & Box Display (Page Mode + Continuous Stream Mode)
+    # -------------------------------------------------------------------------
+    def _clear_hidden_box0_widgets(self) -> None:
+        return persistence_kernel._clear_hidden_box0_widgets(self)
+
+    def _expected_widget_owner(self, kind: str) -> Optional[Tuple[Any, Any, str]]:
+        return persistence_kernel._expected_widget_owner(self, kind)
+
+    def _stamp_widget_owner(self, kind: str, owner: Optional[Tuple[Any, Any, str]]) -> None:
+        return persistence_kernel._stamp_widget_owner(self, kind, owner)
+
+    def _clear_widget_owners(self, *kinds: str) -> None:
+        return persistence_kernel._clear_widget_owners(self, *kinds)
+
+    def _widget_owner_matches(self, kind: str) -> bool:
+        return persistence_kernel._widget_owner_matches(self, kind)
+
+    def on_restore_original_source(self) -> None:
+        from ui.tier2_restore_dialog import show_restore
+        show_restore(self)
+
+    def on_xuat_backup(self) -> None:
+        from ui.tier2_restore_dialog import show_xuat_backup
+        show_xuat_backup(self)
+
+    def _tier2_original(self, index: int) -> Optional[BoxSnapshot]:
+        from ui.kernels.tier2_kernel import original_for_index
+        return original_for_index(self, index)
+
+    def _flush_active_widget(self) -> bool:
+        return persistence_kernel._flush_active_widget(self)
+
+    @staticmethod
+    def _norm_meta_path_key(fp: Optional[Union[str, Path]]) -> str:
+        return document_io_kernel._norm_meta_path_key(fp)
+
+    def _extract_or_compute_bundle_fingerprint(
+        self, doc: Any, file_path: Path
+    ) -> Optional[FileFingerprint]:
+        return document_io_kernel._extract_or_compute_bundle_fingerprint(self, doc, file_path)
+
+    @staticmethod
+    def _is_lipsync_doc(doc: Any) -> bool:
+        return document_io_kernel._is_lipsync_doc(doc)
+
+    @classmethod
+    def _lipsync_context_tag(cls, doc: Any) -> str:
+        return document_io_kernel._lipsync_context_tag(cls, doc)
+
+    @staticmethod
+    def _snapshot_box(box: Any) -> BoxSnapshot:
+        """Return a BoxSnapshot for either ADV Box or LipSyncBox."""
+        snap_fn = getattr(box, "snapshot", None)
+        if callable(snap_fn):
+            return snap_fn()
+        return BoxSnapshot.from_box(box)
+
+    @staticmethod
+    def _doc_checkpoint_content(doc: Any, plain_text: str = "") -> str:
+        return persistence_kernel._doc_checkpoint_content(doc, plain_text)
+
+    @classmethod
+    def _load_supported_bundle(
+        cls, file_path: Path
+    ) -> Tuple[Any, Any, Any, str, str]:
+        return document_io_kernel._load_supported_bundle(cls, file_path)
+
+    def _save_bundle_for_doc(self, env: Any, obj: Any, doc: Any, out_path: Union[str, Path], *,
+            backup_dir: Optional[Path] = None, expected_source_sha256: Optional[str] = None) -> int:
+        return persistence_kernel._save_bundle_for_doc(
+            self, env, obj, doc, out_path, backup_dir=backup_dir, expected_source_sha256=expected_source_sha256)
+
+    def _sync_speaker_controls_for_doc(self, doc: Any, box: Any) -> None:
+        return document_io_kernel._sync_speaker_controls_for_doc(self, doc, box)
+

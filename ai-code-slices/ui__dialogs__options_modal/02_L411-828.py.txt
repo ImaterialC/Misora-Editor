@@ -1,0 +1,418 @@
+    def _section_title(self, parent: tk.Widget, title: str, description: str = "") -> None:
+        app = self.app
+        if app is None:
+            return
+        theme = app.theme
+        self._role(
+            tk.Label(
+                parent, text=title, bg=theme["bg_panel"], fg=theme["fg_text"],
+                font=("Segoe UI", 13, "bold"), anchor="w",
+            ),
+            "fg_text",
+        ).pack(fill="x", pady=(4, 2))
+        if description:
+            self._role(
+                tk.Label(
+                    parent, text=description, bg=theme["bg_panel"], fg=theme["fg_muted"],
+                    font=("Segoe UI", 9), anchor="w", justify="left", wraplength=610,
+                ),
+                "fg_muted",
+            ).pack(fill="x", pady=(0, 10))
+
+    def _build_appearance(self, parent: tk.Frame) -> None:
+        return appearance_tab._build_appearance(self, parent)
+
+    def _display_font_name(self, family: str) -> str:
+        return appearance_tab._display_font_name(self, family)
+
+    def _normalized_font_name(self) -> str:
+        return appearance_tab._normalized_font_name(self)
+
+    def _active_preset(self) -> str:
+        return appearance_tab._active_preset(self)
+
+    def _apply_preset_to_vars(self) -> None:
+        return appearance_tab._apply_preset_to_vars(self)
+
+    def _normalize_color(self, key: str) -> None:
+        return appearance_tab._normalize_color(self, key)
+
+    def _active_preset_for_values(self) -> str:
+        return appearance_tab._active_preset_for_values(self)
+
+    def _choose_color(self, key: str) -> None:
+        return appearance_tab._choose_color(self, key)
+
+    def _sync_swatch(self, key: str) -> None:
+        return appearance_tab._sync_swatch(self, key)
+
+    def _on_live_preview_toggled(self) -> None:
+        return appearance_tab._on_live_preview_toggled(self)
+
+    def _on_appearance_changed(self, *_args: Any) -> None:
+        return appearance_tab._on_appearance_changed(self, *_args)
+
+    def _resolve_preview_font_tuple(self) -> tuple[Any, ...]:
+        return appearance_tab._resolve_preview_font_tuple(self)
+
+    def _update_preview_sample(self) -> None:
+        return appearance_tab._update_preview_sample(self)
+
+    def _collect_appearance(self) -> tuple[dict[str, Any], dict[str, str]]:
+        return appearance_tab._collect_appearance(self)
+
+    def _apply_appearance(self, *, save: bool) -> None:
+        return appearance_tab._apply_appearance(self, save=save)
+
+    def _restore_original_appearance(self) -> None:
+        return appearance_tab._restore_original_appearance(self)
+
+    def reset_defaults(self) -> None:
+        return appearance_tab.reset_defaults(self)
+
+    def apply_and_save(self) -> None:
+        app = self.app
+        if self._closing or getattr(self, "_adv_saving", False) or self._adv_var is None:
+            return
+        self._adv_saving = True
+        candidate = self._adv_var.get()
+        previous_scope = getattr(app, "adv_default_edit_scope", "local")
+        try:
+            self._apply_appearance(save=False)
+            app.adv_default_edit_scope = self._adv_scope.get()
+            saved = app._save_user_prefs(silent=True, adv_command_editing_override=candidate)
+        except Exception:
+            saved = False
+        if not saved:
+            app.adv_default_edit_scope = previous_scope
+            state = "enabled" if getattr(app, "adv_command_editing", False) is True else "locked"
+            self._adv_error.configure(text=f"Could not save. Native ADV editing remains {state}.")
+            self._adv_saving = False
+            self._restore_original_appearance()
+            return
+        app.adv_command_editing = candidate
+        self._live_preview_started = False
+        try:
+            if getattr(app, "adv_inspector", None):
+                app.adv_inspector.cancel_edit()
+                app._update_char_overflow_indicator()
+            if hasattr(app, "show_toast"):
+                app.show_toast("Appearance and ADV settings saved.")
+        finally:
+            self.close(commit=True)
+
+    def open_fonts_folder(self) -> None:
+        return appearance_tab.open_fonts_folder(self)
+
+    def _button_grid(
+        self,
+        parent: tk.Widget,
+        heading: str,
+        specs: tuple[tuple[str, Any], ...],
+        *,
+        columns: int = 2,
+        pady_top: int = 10,
+    ) -> tk.Frame:
+        return paths_tab._button_grid(self, parent, heading, specs, columns=columns, pady_top=pady_top)
+
+    def _build_paths(self, parent: tk.Frame) -> None:
+        return paths_tab._build_paths(self, parent)
+
+    def _sync_external_editor_row(self) -> None:
+        return paths_tab._sync_external_editor_row(self)
+
+    def _on_browse_external_editor(self) -> None:
+        return paths_tab._on_browse_external_editor(self)
+
+    def _on_clear_external_editor(self) -> None:
+        return paths_tab._on_clear_external_editor(self)
+
+    def _sync_inject_dest_row(self) -> None:
+        return paths_tab._sync_inject_dest_row(self)
+
+    def _on_auto_inject_dest(self) -> None:
+        return paths_tab._on_auto_inject_dest(self)
+
+    def _on_browse_inject_dest(self) -> None:
+        return paths_tab._on_browse_inject_dest(self)
+
+    def _on_clear_inject_dest(self) -> None:
+        return paths_tab._on_clear_inject_dest(self)
+
+    def _sync_cdn_folder_row(self) -> None:
+        return paths_tab._sync_cdn_folder_row(self)
+
+    def _on_browse_cdn_folder(self) -> None:
+        return paths_tab._on_browse_cdn_folder(self)
+
+    def _on_clear_cdn_folder(self) -> None:
+        return paths_tab._on_clear_cdn_folder(self)
+
+    def _sync_story_workflow_section(self) -> None:
+        return paths_tab._sync_story_workflow_section(self)
+
+    def _on_save_story_workflow(self) -> None:
+        return paths_tab._on_save_story_workflow(self)
+
+    def _on_browse_story_folder(self, key: str, title: str) -> None:
+        return paths_tab._on_browse_story_folder(self, key, title)
+
+    def _on_clear_story_folder(self, key: str) -> None:
+        return paths_tab._on_clear_story_folder(self, key)
+
+    def _on_run_setup_wizard(self) -> None:
+        return paths_tab._on_run_setup_wizard(self)
+
+    def _path_row(self, parent: tk.Widget, label: str, value: Any) -> None:
+        return paths_tab._path_row(self, parent, label, value)
+
+    def _bind_scoped_mousewheel(self, canvas: tk.Canvas, root_widget: tk.Widget) -> None:
+        """Bind vertical scrolling locally without mutating Combobox/Spinbox values."""
+        def _on_wheel(event: tk.Event) -> str:
+            try:
+                if canvas.winfo_exists():
+                    delta = int(-1 * (event.delta / 120)) if getattr(event, "delta", 0) else 0
+                    if delta:
+                        canvas.yview_scroll(delta, "units")
+            except tk.TclError:
+                pass
+            return "break"
+
+        def _ignore_wheel(_event: tk.Event) -> str:
+            return "break"
+
+        def _walk(w: tk.Misc) -> None:
+            cls = w.winfo_class()
+            if cls in ("TCombobox", "Combobox", "TSpinbox", "Spinbox"):
+                w.bind("<MouseWheel>", _ignore_wheel)
+            else:
+                w.bind("<MouseWheel>", _on_wheel)
+            for child in w.winfo_children():
+                _walk(child)
+
+        canvas.bind("<MouseWheel>", _on_wheel)
+        _walk(root_widget)
+
+    def _cancel_mtl_background_tasks(self) -> None:
+        return mtl_xuat_tab._cancel_mtl_background_tasks(self)
+
+    def _reset_mtl_page_refs(self) -> None:
+        return mtl_xuat_tab._reset_mtl_page_refs(self)
+
+    def select_mtl_engine(self, engine_name: str) -> None:
+        return mtl_xuat_tab.select_mtl_engine(self, engine_name)
+
+    def _current_mtl_tab_engine_id(self) -> str:
+        return mtl_xuat_tab._current_mtl_tab_engine_id(self)
+
+    def _build_mtl_xuat(self, parent: tk.Frame) -> None:
+        return mtl_xuat_tab._build_mtl_xuat(self, parent)
+
+    def _build_mtl_providers_section(self, body: tk.Frame) -> None:
+        return mtl_xuat_tab._build_mtl_providers_section(self, body)
+
+    def _on_mtl_tab_changed(self) -> None:
+        return mtl_xuat_tab._on_mtl_tab_changed(self)
+
+    def _on_edit_mtl_llm_prompt(self) -> None:
+        return mtl_xuat_tab._on_edit_mtl_llm_prompt(self)
+
+    def _on_mtl_browse_atlas_py(self) -> None:
+        return mtl_xuat_tab._on_mtl_browse_atlas_py(self)
+
+    def _on_mtl_browse_atlas_dir(self) -> None:
+        return mtl_xuat_tab._on_mtl_browse_atlas_dir(self)
+
+    def _schedule_mtl_atlas_validation(self) -> None:
+        return mtl_xuat_tab._schedule_mtl_atlas_validation(self)
+
+    def _normalize_and_validate_mtl_atlas(self, *, apply_norm: bool = True) -> tuple[bool, bool]:
+        return mtl_xuat_tab._normalize_and_validate_mtl_atlas(self, apply_norm=apply_norm)
+
+    def _on_mtl_atlas_auto_detect(self) -> None:
+        return mtl_xuat_tab._on_mtl_atlas_auto_detect(self)
+
+    def _build_mtl_draft_config(self) -> MTLConfig:
+        return mtl_xuat_tab._build_mtl_draft_config(self)
+
+    def _mtl_has_unsaved_edits(self) -> bool:
+        return mtl_xuat_tab._mtl_has_unsaved_edits(self)
+
+    def _mtl_tab_test_gate_reason(self, tab_engine_id: str) -> Optional[str]:
+        return mtl_xuat_tab._mtl_tab_test_gate_reason(self, tab_engine_id)
+
+    def _set_mtl_status(self, text: str, *, role: str = "fg_muted") -> None:
+        return mtl_xuat_tab._set_mtl_status(self, text, role=role)
+
+    def _sync_mtl_action_bar(self) -> None:
+        return mtl_xuat_tab._sync_mtl_action_bar(self)
+
+    def _save_mtl_settings(self) -> bool:
+        return mtl_xuat_tab._save_mtl_settings(self)
+
+    def _on_mtl_save_or_test(self) -> None:
+        return mtl_xuat_tab._on_mtl_save_or_test(self)
+
+    def _build_mecab_section(self, body: tk.Frame) -> None:
+        return mecab_glossary_tab._build_mecab_section(self, body)
+
+    def _set_mecab_spawn_hold(self, held: bool, *, refresh_on_release: bool = True) -> None:
+        return mecab_glossary_tab._set_mecab_spawn_hold(
+            self, held, refresh_on_release=refresh_on_release,
+        )
+
+    def _refresh_mecab_surfaces_after_hold_release(self) -> None:
+        return mecab_glossary_tab._refresh_mecab_surfaces_after_hold_release(self)
+
+    def _set_mecab_status(self, text: str, *, role: str = "fg_muted") -> None:
+        return mecab_glossary_tab._set_mecab_status(self, text, role=role)
+
+    def _build_mecab_candidate_config(self) -> MecabConfig:
+        return mecab_glossary_tab._build_mecab_candidate_config(self)
+
+    def _mecab_draft_matches_committed(self) -> bool:
+        return mecab_glossary_tab._mecab_draft_matches_committed(self)
+
+    def _sync_mecab_controls_state(self) -> None:
+        return mecab_glossary_tab._sync_mecab_controls_state(self)
+
+    def _on_mecab_path_draft_edited(self, *_args: Any) -> None:
+        return mecab_glossary_tab._on_mecab_path_draft_edited(self, *_args)
+
+    def _on_mecab_option_draft_changed(self, *_args: Any) -> None:
+        return mecab_glossary_tab._on_mecab_option_draft_changed(self, *_args)
+
+    def _on_browse_mecab_exe(self) -> None:
+        return mecab_glossary_tab._on_browse_mecab_exe(self)
+
+    def _on_browse_mecab_dic(self) -> None:
+        return mecab_glossary_tab._on_browse_mecab_dic(self)
+
+    def _cancel_mecab_test(self) -> None:
+        return mecab_glossary_tab._cancel_mecab_test(self)
+
+    def _save_mecab_settings(self) -> bool:
+        return mecab_glossary_tab._save_mecab_settings(self)
+
+    def _test_mecab_settings(self) -> None:
+        return mecab_glossary_tab._test_mecab_settings(self)
+
+    def _build_glossary_section(self, body: tk.Frame) -> None:
+        return mecab_glossary_tab._build_glossary_section(self, body)
+
+    def _on_browse_glossary_dir(self) -> None:
+        return mecab_glossary_tab._on_browse_glossary_dir(self)
+
+    def refresh_glossary_status(self) -> None:
+        return mecab_glossary_tab.refresh_glossary_status(self)
+
+    def _save_glossary_settings(self) -> bool:
+        return mecab_glossary_tab._save_glossary_settings(self)
+
+    def _build_ai_quick_launch(self, parent: tk.Frame) -> None:
+        return ai_log_tab._build_ai_quick_launch(self, parent)
+
+    def _set_ql_feedback(self, text: str, *, role: str) -> None:
+        return ai_log_tab._set_ql_feedback(self, text, role=role)
+
+    def _validate_quick_launch_row(self, target: str) -> tuple[bool, str, str]:
+        return ai_log_tab._validate_quick_launch_row(self, target)
+
+    def _validate_all_quick_launch_rows(
+        self,
+        *,
+        update_feedback: bool = False,
+        single_target: Optional[str] = None,
+    ) -> tuple[bool, dict[str, str], str]:
+        return ai_log_tab._validate_all_quick_launch_rows(
+            self, update_feedback=update_feedback, single_target=single_target,
+        )
+
+    def _reset_quick_launch_defaults(self) -> None:
+        return ai_log_tab._reset_quick_launch_defaults(self)
+
+    def _save_quick_launch_urls(self) -> bool:
+        return ai_log_tab._save_quick_launch_urls(self)
+
+    def _build_debug(self, parent: tk.Frame) -> None:
+        return ai_log_tab._build_debug(self, parent)
+
+    def _popout_debug_console(self) -> Any:
+        return ai_log_tab._popout_debug_console(self)
+
+    def close(self, commit: bool = False, from_app: bool = False) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        self._mecab_closing_from_app = bool(from_app)
+        app = self.app
+        if not commit and self._live_preview_started and app is not None:
+            self._restore_original_appearance()
+        for variable, trace_id in self._trace_ids:
+            try:
+                variable.trace_remove("write", trace_id)
+            except Exception:
+                pass
+        self._trace_ids.clear()
+        self._clear_page()
+        for tooltip in self._tooltips:
+            try:
+                tooltip.on_destroy()
+            except Exception:
+                pass
+        self._tooltips.clear()
+        window = self.window
+        self.window = None
+        self.shell = None
+        self.sidebar = None
+        self.content_wrap = None
+        self._category_buttons.clear()
+        self._color_buttons.clear()
+        self._color_vars.clear()
+        self._appearance_vars.clear()
+        self._ql_vars.clear()
+        self._ql_entries.clear()
+        self._ql_target_labels.clear()
+        self._ql_status_labels.clear()
+        self._pa03_icon_refs.clear()
+        self._ql_feedback_label = None
+        self._ql_save_btn = None
+        self._ql_reset_btn = None
+        self._mtl_scroll_canvas = None
+        self._paths_scroll_canvas = None
+        self._cdn_folder_var = None
+        self._cdn_folder_entry = None
+        self._cdn_folder_browse_btn = None
+        self._cdn_folder_clear_btn = None
+        self._cdn_folder_tooltip = None
+        self._cdn_folder_status_lbl = None
+        _sv = getattr(self, "_story_vars", None)
+        if isinstance(_sv, dict):
+            _sv.clear()
+        self._story_status_lbl = None
+        self._story_save_btn = None
+        reset_mtl = getattr(self, "_reset_mtl_page_refs", None)
+        if callable(reset_mtl):
+            reset_mtl()
+        self._mecab_vars.clear()
+        self._mecab_test_btn = None
+        self._mecab_save_btn = None
+        self._mecab_trust_cb = None
+        self._mecab_status_label = None
+        self._glossary_vars.clear()
+        self._glossary_status_label = None
+        self._glossary_save_btn = None
+        self.preview_label = None
+        self.app = None
+        if app is not None and getattr(app, "_options_modal", None) is self:
+            app._options_modal = None
+        if window is not None:
+            try:
+                window.grab_release()
+            except Exception:
+                pass
+            try:
+                if window.winfo_exists():
+                    window.destroy()
+            except Exception:
+                pass
