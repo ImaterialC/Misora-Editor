@@ -237,6 +237,9 @@ class DualViewController:
             border_col=theme["border"],
             base_font_spec=("Segoe UI", 11),
         )
+        if callable(getattr(app, "_install_shortcuts_bindtag", None)):
+            app._install_shortcuts_bindtag(self.source_text)
+            app._install_shortcuts_bindtag(self.source_ruby_view.canvas)
 
         for target_w in (
             getattr(app, "ruler_clean", None),
@@ -768,15 +771,16 @@ class DualViewController:
             if not ruby.winfo_exists():
                 return
             theme = app.theme
+            from ui.theme_utils import get_text_selection_palette
             bg, fg, font = self._resolve_source_palette()
-            sel_bg = theme["highlight_bg"]
-            sel_fg = best_contrast_fg(sel_bg, theme["fg_text"], "#ffffff")
+            sel_pal = get_text_selection_palette(theme)
             ruby.apply_theme(
                 bg=bg,
                 fg=fg,
                 ruby_fg=theme["fg_muted"],
-                select_bg=sel_bg,
-                select_fg=sel_fg,
+                select_bg=sel_pal["bg"],
+                select_fg=sel_pal["fg"],
+                inactive_select_bg=sel_pal["inactive_bg"],
                 border_col=theme["border"],
                 base_font_spec=font,
             )
@@ -1045,12 +1049,15 @@ class DualViewController:
             target_header = getattr(app, "lbl_dual_target", None)
             if target_header is not None:
                 target_header.configure(bg=panel_bg, fg=theme["fg_text"])
+            from ui.theme_utils import get_text_selection_palette
+            sel_pal = get_text_selection_palette(theme)
             self.source_text.configure(
                 bg=bg,
                 fg=fg,
                 insertbackground=theme["misora_pink"],
-                selectbackground=theme["highlight_bg"],
-                selectforeground=best_contrast_fg(theme["highlight_bg"], theme["fg_text"], "#ffffff"),
+                selectbackground=sel_pal["bg"],
+                selectforeground=sel_pal["fg"],
+                inactiveselectbackground=sel_pal["inactive_bg"],
                 highlightbackground=border_col,
                 highlightcolor=border_col,
                 font=font,
@@ -1186,14 +1193,16 @@ class DualViewController:
         )
         try:
             theme = app.theme
+            from ui.theme_utils import get_text_selection_palette
             source_bg, source_fg, source_font = self._resolve_source_palette()
-            border_col = theme["border"]
+            sel_pal = get_text_selection_palette(theme)
             source.configure(
                 state="normal",
                 bg=source_bg,
                 fg=source_fg,
-                highlightbackground=border_col,
-                highlightcolor=border_col,
+                selectbackground=sel_pal["bg"],
+                selectforeground=sel_pal["fg"],
+                inactiveselectbackground=sel_pal["inactive_bg"],
                 font=source_font,
                 wrap="none",
             )
@@ -1399,15 +1408,16 @@ class DualViewController:
                 theme,
                 ("Segoe UI", max(8, d_sz - 2), "bold"),
             )
+            from ui.theme_utils import get_text_selection_palette
+            sel_pal = get_text_selection_palette(theme)
             src_txt.configure(
                 state="normal",
                 font=source_font,
                 bg=source_bg,
                 fg=source_fg,
-                selectbackground=theme["highlight_bg"],
-                selectforeground=theme["misora_pink"],
-                highlightbackground=border_col,
-                highlightcolor=border_col,
+                selectbackground=sel_pal["bg"],
+                selectforeground=sel_pal["fg"],
+                inactiveselectbackground=sel_pal["inactive_bg"],
                 wrap="word",
             )
             src_txt.delete("1.0", "end")

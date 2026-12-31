@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Tuple
 
 from ui.legacy_seam import legacy_host as legacy
+from ui.theme_utils import get_text_selection_palette
 
 
 def _apply_windows_title_bar_theme(self, window: Any = None) -> None:
@@ -149,6 +150,7 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
         except Exception:
             pass
 
+    sel_pal = get_text_selection_palette(t)
     def walk(w: legacy.tk.Widget) -> None:
         role = getattr(w, "_misora_role", None)
         try:
@@ -277,20 +279,25 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
                     font=("Segoe UI", max(8, u_sz - 1), "bold"),
                 )
             elif role == "entry_editor":
-                w.configure(
-                    bg=t["bg_editor"],
-                    fg=editor_fg,
-                    insertbackground=t["misora_pink"],
-                    highlightbackground=t["border"],
-                    highlightcolor=t["misora_pink"],
-                )
+                cfg = {
+                    "bg": t["bg_editor"],
+                    "fg": editor_fg,
+                    "insertbackground": t["misora_pink"],
+                    "selectbackground": sel_pal["bg"],
+                    "selectforeground": sel_pal["fg"],
+                    "highlightbackground": t["border"],
+                    "highlightcolor": t["misora_pink"],
+                }
+                if isinstance(w, legacy.tk.Text):
+                    cfg["inactiveselectbackground"] = sel_pal["inactive_bg"]
+                w.configure(**cfg)
             elif role == "entry_speaker":
                 w.configure(
                     bg=t["bg_editor"],
                     fg=editor_fg,
                     insertbackground=t["misora_pink"],
-                    selectbackground=t["highlight_bg"],
-                    selectforeground=hl_fg,
+                    selectbackground=sel_pal["bg"],
+                    selectforeground=sel_pal["fg"],
                     font=(d_fam, max(9, d_sz - 1), "bold"),
                 )
         except Exception:
@@ -370,8 +377,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
         bg=t["bg_editor"],
         fg=editor_fg,
         insertbackground=t["misora_pink"],
-        selectbackground=t["highlight_bg"],
-        selectforeground=hl_fg,
+        selectbackground=sel_pal["bg"],
+        selectforeground=sel_pal["fg"],
+        inactiveselectbackground=sel_pal["inactive_bg"],
         highlightthickness=0,
         bd=1,
         relief="solid",
@@ -387,8 +395,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
         bg=t["bg_editor"],
         fg=editor_fg,
         insertbackground=t["misora_pink"],
-        selectbackground=t["highlight_bg"],
-        selectforeground=hl_fg,
+        selectbackground=sel_pal["bg"],
+        selectforeground=sel_pal["fg"],
+        inactiveselectbackground=sel_pal["inactive_bg"],
         highlightthickness=0,
         bd=1,
         relief="solid",
@@ -400,8 +409,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
             font=d_font_tuple,
             bg=t["bg_panel"],
             fg=editor_fg,
-            selectbackground=t["highlight_bg"],
-            selectforeground=hl_fg,
+            selectbackground=sel_pal["bg"],
+            selectforeground=sel_pal["fg"],
+            inactiveselectbackground=sel_pal["inactive_bg"],
         )
         self._configure_editor_rich_tags(self.txt_all_script, d_fam, d_sz)
     if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get() and self.current_doc:
@@ -432,8 +442,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
             bg=t["bg_editor"],
             fg=editor_fg,
             insertbackground=t["misora_pink"],
-            selectbackground=t["highlight_bg"],
-            selectforeground=hl_fg,
+            selectbackground=sel_pal["bg"],
+            selectforeground=sel_pal["fg"],
+            inactiveselectbackground=sel_pal["inactive_bg"],
         )
     if hasattr(self, "_qe_seg_widgets"):
         for qw in self._qe_seg_widgets:
@@ -444,8 +455,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
                         bg=t["bg_editor"],
                         fg=editor_fg,
                         insertbackground=t["misora_pink"],
-                        selectbackground=t["highlight_bg"],
-                        selectforeground=hl_fg,
+                        selectbackground=sel_pal["bg"],
+                        selectforeground=sel_pal["fg"],
+                        inactiveselectbackground=sel_pal["inactive_bg"],
                     )
             except Exception:
                 pass
@@ -455,8 +467,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
             bg=t["bg_editor"],
             fg=editor_fg,
             insertbackground=t["misora_pink"],
-            selectbackground=t["highlight_bg"],
-            selectforeground=hl_fg,
+            selectbackground=sel_pal["bg"],
+            selectforeground=sel_pal["fg"],
+            inactiveselectbackground=sel_pal["inactive_bg"],
             highlightthickness=0,
             bd=1,
             relief="solid",
@@ -468,6 +481,8 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
             bg=t["bg_editor"],
             fg=editor_fg,
             insertbackground=t["misora_pink"],
+            selectbackground=sel_pal["bg"],
+            selectforeground=sel_pal["fg"],
         )
     if hasattr(self, "entry_box0_subtitle"):
         self.entry_box0_subtitle.configure(
@@ -475,6 +490,8 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
             bg=t["bg_editor"],
             fg=editor_fg,
             insertbackground=t["misora_pink"],
+            selectbackground=sel_pal["bg"],
+            selectforeground=sel_pal["fg"],
         )
 
     if hasattr(self, "txt_raw"):
@@ -498,6 +515,9 @@ def _apply_theme_and_fonts_live(self, save: bool = True) -> None:
         bg=raw_bg,
         fg=t["fg_muted"],
         insertbackground=t["misora_pink"],
+        selectbackground=sel_pal["bg"],
+        selectforeground=sel_pal["fg"],
+        inactiveselectbackground=sel_pal["inactive_bg"],
     )
 
     if hasattr(self, "txt_console"):
@@ -1376,13 +1396,15 @@ def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:
     txt_x = frame_x + pad_x
     txt_y = frame_y + pad_y
     txt_w._preview_px = preview_px
+    prev_sel = get_text_selection_palette(t)
     txt_w.configure(
         state="normal", wrap="none", padx=0, pady=0, bd=0, highlightthickness=0,
         spacing1=0, spacing2=0, spacing3=0, font=(d_fam, -preview_px),
         bg=cream_bg,
         fg=text_fg,
-        selectbackground=t["highlight_bg"],
-        selectforeground=t["misora_pink"],
+        selectbackground=prev_sel["bg"],
+        selectforeground=prev_sel["fg"],
+        inactiveselectbackground=prev_sel["inactive_bg"],
     )
     txt_w.delete("1.0", legacy.tk.END)
     self._configure_editor_rich_tags(txt_w, d_fam, d_sz)
@@ -1749,7 +1771,10 @@ def _highlight_ngui_tags_for_widget(self, w: legacy.tk.Text) -> None:
     if w is self.txt_dialogue:
         self._raise_dialogue_tags(w)
     else:
-        w.tag_raise("ngui_tag")
+        available = w.tag_names()
+        for tag in ("ngui_tag", "search_hit", "sel"):
+            if tag in available:
+                w.tag_raise(tag)
 
 
 def _get_dialogue_measure_font(self) -> legacy.tkfont.Font:

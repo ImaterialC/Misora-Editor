@@ -36,6 +36,7 @@ def _readonly(widget, content):
 def _scroll_text(parent, **kwargs):
     holder = ttk.Frame(parent)
     holder.pack(fill="both", expand=True)
+    kwargs.setdefault("exportselection", False)
     text = tk.Text(holder, wrap="word", relief="flat", padx=8, pady=5, undo=False, **kwargs)
     scroll = ttk.Scrollbar(holder, command=text.yview)
     text.configure(yscrollcommand=scroll.set)
@@ -120,7 +121,7 @@ class SubtitleWorkspaceController:
         self.repeat = _button(nav, "Apply to repeats", self.apply_repeats)
         self.metrics = ttk.Label(lower, anchor="w")
         self.metrics.pack(fill="x", pady=3)
-        self.original = tk.Text(lower, wrap="word", height=2, width=12, relief="flat", padx=6, pady=2)
+        self.original = tk.Text(lower, wrap="word", height=2, width=12, relief="flat", padx=6, pady=2, exportselection=False)
         self.original.pack(fill="x", pady=(0, 3))
         self.text = _scroll_text(lower, height=3, width=15)
         self.text.bind("<<Modified>>", self.edited)
@@ -152,9 +153,18 @@ class SubtitleWorkspaceController:
         fg, bg = t["fg_text"], t["bg_editor"]
         font = self.app._get_dialogue_font_tuple()
         self.panes.configure(bg=t["border"])
+        from ui.theme_utils import get_search_hit_palette, get_text_selection_palette
+        sel_pal = get_text_selection_palette(t)
         for w in (self.text, self.original):
-            w.configure(font=font, fg=fg, bg=bg if w is self.text else t["bg_panel"], insertbackground=fg)
-        from ui.theme_utils import get_search_hit_palette
+            w.configure(
+                font=font,
+                fg=fg,
+                bg=bg if w is self.text else t["bg_panel"],
+                insertbackground=fg,
+                selectbackground=sel_pal["bg"],
+                selectforeground=sel_pal["fg"],
+                inactiveselectbackground=sel_pal["inactive_bg"],
+            )
         hit = get_search_hit_palette(t)
         self.text.tag_configure("search_hit", background=hit["bg"], foreground=hit["fg"], underline=True)
         self.text.tag_raise("search_hit")
@@ -586,6 +596,8 @@ class SubtitleWorkspaceController:
         self.session.query, self.session.filter = "", "All"
         self.refresh()
         self.text.tag_add("search_hit", f"1.0+{result.start_pos}c", f"1.0+{result.end_pos}c")
+        self.text.tag_raise("search_hit")
+        self.text.tag_raise("sel")
         self.text.see(f"1.0+{result.start_pos}c")
         self.last_replace = (self.search_key(), self.row.uid, self.row.text, result.start_pos)
 

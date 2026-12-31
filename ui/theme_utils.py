@@ -86,6 +86,35 @@ def get_search_hit_palette(theme: Dict[str, str]) -> Dict[str, str]:
     fg = _ensure_wcag_fg(fg_pref, bg, "#1a1a1a", "#ffffff", min_ratio=4.5)
     return {"bg": bg, "fg": fg}
 
+
+def get_text_selection_palette(theme: Dict[str, str]) -> Dict[str, str]:
+    """Return WCAG >= 4.5 selection tokens (`bg`, `fg`, `inactive_bg`) distinct from editor/highlight."""
+    t = theme if isinstance(theme, dict) else {}
+    bg_editor = str(t.get("bg_editor", t.get("bg_panel", "#ffffff")) or "#ffffff")
+    bg_panel = str(t.get("bg_panel", bg_editor) or bg_editor)
+    hl_bg = str(t.get("highlight_bg", "") or "")
+    is_light = wcag_relative_luminance(bg_editor) >= 0.179
+
+    if is_light:
+        bg = "#b9d5ff"
+        inactive_bg = "#dde7f5"
+        preferred_fg = "#111827"
+        fallback_bgs = ("#9ec5fe", "#a5d8ff", "#c4b5fd")
+    else:
+        bg = "#2b5b9e"
+        inactive_bg = "#2a3447"
+        preferred_fg = "#ffffff"
+        fallback_bgs = ("#2563eb", "#3b5998", "#3d5a80")
+
+    avoid = {bg_editor.lower(), bg_panel.lower(), hl_bg.lower()}
+    if bg.lower() in avoid:
+        for cand in fallback_bgs:
+            if cand.lower() not in avoid:
+                bg = cand
+                break
+    fg = _ensure_wcag_fg(preferred_fg, bg, "#111827", "#ffffff", min_ratio=4.5)
+    return {"bg": bg, "fg": fg, "inactive_bg": inactive_bg}
+
 # -----------------------------------------------------------------------------
 # WCAG 2.1 Contrast-Safe Color Utilities (#13)
 # -----------------------------------------------------------------------------

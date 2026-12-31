@@ -287,10 +287,18 @@ def on_text_cut(self) -> None:
 
 
 def on_text_copy(self) -> None:
-    """Copy text in active editor to clipboard."""
-    target = self._get_active_text_widget() or self.txt_dialogue
-    if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
-        target = self._get_card_text_widget(self.current_box_idx)
+    """Copy text from focused Text selection (including read-only viewers) or active editor."""
+    target = None
+    try:
+        focused = self.focus_get()
+        if isinstance(focused, host.tk.Text) and focused.winfo_exists() and focused.tag_ranges("sel"):
+            target = focused
+    except Exception:
+        target = None
+    if target is None:
+        target = self._get_active_text_widget() or self.txt_dialogue
+        if self.var_continuous_view.get() and hasattr(self, "_card_widgets") and self.current_box_idx in self._card_widgets:
+            target = self._get_card_text_widget(self.current_box_idx)
     try:
         target.event_generate("<<Copy>>")
     except Exception:

@@ -38,6 +38,7 @@ class RubyCanvasView(tk.Frame):
         ruby_fg: str = "#6b5a88",
         select_bg: str = "#e8dbfa",
         select_fg: str = "#221833",
+        inactive_select_bg: Optional[str] = None,
         border_col: str = "#d4c4ec",
         base_font_spec: Any = ("Segoe UI", 11),
     ) -> None:
@@ -52,7 +53,10 @@ class RubyCanvasView(tk.Frame):
         self._fg = fg
         self._ruby_fg = ruby_fg
         self._select_bg = select_bg
+        self._inactive_select_bg = inactive_select_bg or select_bg
         self._select_fg = select_fg
+        self._inactive_select_fg = fg
+        self._has_focus: bool = False
         self._border_col = border_col
 
         self._base_font: Optional[tkfont.Font] = None
@@ -104,6 +108,8 @@ class RubyCanvasView(tk.Frame):
         self.canvas.bind("<Control-A>", self._on_select_all)
         self.canvas.bind("<Control-c>", self._on_copy_shortcut)
         self.canvas.bind("<Control-C>", self._on_copy_shortcut)
+        self.canvas.bind("<FocusIn>", self._on_focus_in)
+        self.canvas.bind("<FocusOut>", self._on_focus_out)
 
         self.apply_theme(
             bg=bg,
@@ -111,6 +117,7 @@ class RubyCanvasView(tk.Frame):
             ruby_fg=ruby_fg,
             select_bg=select_bg,
             select_fg=select_fg,
+            inactive_select_bg=inactive_select_bg,
             border_col=border_col,
             base_font_spec=base_font_spec,
         )
@@ -125,12 +132,14 @@ class RubyCanvasView(tk.Frame):
         select_fg: str,
         border_col: str,
         base_font_spec: Any,
+        inactive_select_bg: Optional[str] = None,
     ) -> None:
         """Apply palette and font (accepting both Python tuples and Tcl font strings); O(1) memoized."""
         if self._destroyed:
             return
+        eff_inactive_bg = inactive_select_bg or select_bg
         font_key = tuple(base_font_spec) if isinstance(base_font_spec, list) else base_font_spec
-        key = (bg, fg, ruby_fg, select_bg, select_fg, border_col, font_key)
+        key = (bg, fg, ruby_fg, select_bg, select_fg, eff_inactive_bg, border_col, font_key)
         if key == self._theme_key:
             return
         self._theme_key = key
@@ -138,12 +147,15 @@ class RubyCanvasView(tk.Frame):
         safe_fg = _ensure_wcag_fg(str(fg or "#221833"), str(bg or "#faf8fe"), min_ratio=4.5)
         safe_ruby_fg = _ensure_wcag_fg(str(ruby_fg or safe_fg), str(bg or "#faf8fe"), min_ratio=4.5)
         safe_sel_fg = best_contrast_fg(str(select_bg or bg), safe_fg, "#ffffff")
+        safe_inactive_fg = best_contrast_fg(str(eff_inactive_bg or bg), safe_fg, "#ffffff")
 
         self._bg = bg
         self._fg = safe_fg
         self._ruby_fg = safe_ruby_fg
         self._select_bg = select_bg
+        self._inactive_select_bg = eff_inactive_bg
         self._select_fg = safe_sel_fg
+        self._inactive_select_fg = safe_inactive_fg
         self._border_col = border_col
 
         try:
@@ -292,6 +304,9 @@ class RubyCanvasView(tk.Frame):
         base_font = self._base_font
         ruby_font = self._ruby_font
 
+        sel_bg_col = self._select_bg if self._has_focus else self._inactive_select_bg
+        sel_fg_col = self._select_fg if self._has_focus else self._inactive_select_fg
+
         for item in layout.items:
             selected = lo is not None and hi is not None and (lo <= item.index <= hi)
             if selected:
@@ -300,12 +315,12 @@ class RubyCanvasView(tk.Frame):
                     item.y,
                     item.x + item.cell_w,
                     item.y + item.cell_h,
-                    fill=self._select_bg,
+                    fill=sel_bg_col,
                     outline="",
                     tags=("sel_bg",),
                 )
-            text_fg = self._select_fg if selected else self._fg
-            ruby_col = self._select_fg if selected else self._ruby_fg
+            text_fg = sel_fg_col if selected else self._fg
+            ruby_col = sel_fg_col if selected else self._ruby_fg
 
             if item.token.has_ruby and item.token.reading:
                 canvas.create_text(
@@ -375,9 +390,26 @@ class RubyCanvasView(tk.Frame):
         cy = float(self.canvas.canvasy(getattr(event, "y", 0)))
         return hit_test_token(self._layout, cx, cy)
 
+    def _on_focus_in(self, _event: Optional[tk.Event] = None) -> None:
+        if self._destroyed:
+            return
+        if not self._has_focus:
+            self._has_focus = True
+            if self._sel_start is not None and self._sel_end is not None:
+                self._draw_layout()
+
+    def _on_focus_out(self, _event: Optional[tk.Event] = None) -> None:
+        if self._destroyed:
+            return
+        if self._has_focus:
+            self._has_focus = False
+            if self._sel_start is not None and self._sel_end is not None:
+                self._draw_layout()
+
     def _on_button1(self, event: tk.Event) -> None:
         if self._destroyed:
             return
+        self._has_focus = True
         try:
             self.canvas.focus_set()
         except tk.TclError:

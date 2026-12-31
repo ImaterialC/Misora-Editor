@@ -323,7 +323,38 @@ def hide_story_preview(app) -> None:
     _ensure_txt_dialogue_editable(app, stamp_owner=(prev_eff == "legacy"))
     if prev_eff == "legacy" or getattr(app, "_preview_saved_editor_state", None) is not None:
         _restore_editor_state(app)
+    if prev_eff == "legacy":
+        _restore_focus_after_legacy_exit(app)
     _sync_preview_tooltip(app, "off", None)
+
+
+def _restore_focus_after_legacy_exit(app) -> None:
+    """Restore keyboard focus to txt_dialogue after exiting Legacy Full preview if focus is lost/trapped."""
+    def _do_focus():
+        if vars(app).get("_destroyed") or get_effective_mode(app) == "legacy":
+            return
+        txt = getattr(app, "txt_dialogue", None)
+        if txt is None:
+            return
+        try:
+            if not txt.winfo_exists() or str(txt.cget("state")) == "disabled":
+                return
+            cur = app.focus_get()
+            trapped = (
+                None,
+                app,
+                getattr(app, "preview_dock_frame", None),
+                getattr(app, "dialogue_preview_canvas", None),
+                getattr(app, "txt_dialogue_preview", None),
+            )
+            if cur in trapped:
+                txt.focus_set()
+        except Exception:
+            pass
+    try:
+        app.after_idle(_do_focus)
+    except Exception:
+        pass
 
 
 def sync_split(app, *, render: bool = True) -> Tuple[str, Optional[str]]:
@@ -371,10 +402,14 @@ def sync_split(app, *, render: bool = True) -> Tuple[str, Optional[str]]:
         _ensure_txt_dialogue_editable(app, stamp_owner=(prev_eff == "legacy"))
         if prev_eff == "legacy" or getattr(app, "_preview_saved_editor_state", None) is not None:
             _restore_editor_state(app)
+        if prev_eff == "legacy":
+            _restore_focus_after_legacy_exit(app)
     elif eff_mode == "split":
         _ensure_txt_dialogue_editable(app, stamp_owner=(prev_eff == "legacy"))
         if prev_eff == "legacy" or getattr(app, "_preview_saved_editor_state", None) is not None:
             _restore_editor_state(app)
+        if prev_eff == "legacy":
+            _restore_focus_after_legacy_exit(app)
 
         if sep is not None and sep.winfo_exists() and not sep.winfo_manager():
             sep.pack(side="top", fill="x", before=canvas)
@@ -490,6 +525,13 @@ def on_dialogue_content_changed(app, *, immediate: bool = False) -> None:
         sync_split(app, render=True)
     else:
         prev_eff = get_effective_mode(app)
+        if prev_eff == "split":
+            try:
+                if app.focus_get() is getattr(app, "txt_dialogue", None):
+                    render_now(app)
+                    return
+            except Exception:
+                pass
         next_eff, _ = evaluate_effective_mode(app, get_user_mode(app))
         if next_eff != prev_eff:
             sync_split(app, render=True)
@@ -569,6 +611,11 @@ def install_box_wheel(app):
 
     def navigate(event):
         nonlocal remainder
+        try:
+            if app.grab_current() not in (None, app):
+                return None
+        except Exception:
+            pass
         if not app.current_doc or vars(app).get("subtitle_session"):
             return "break"
         delta = 120 if event.num == 4 else -120 if event.num == 5 else event.delta

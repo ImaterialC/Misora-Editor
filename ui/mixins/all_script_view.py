@@ -482,6 +482,8 @@ class _AllScriptBox0Card(tk.Frame):
         )
         self.lbl_src_meta.pack(fill="x")
         self.lbl_src_meta.bind("<Configure>", lambda e: _sync_box0_meta_widget_height(e.widget))
+        for _seq in ("<B1-Motion>", "<Shift-B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
+            self.lbl_src_meta.bind(_seq, lambda _e: "break")
         self.txt_source_summary = tk.Text(
             self.src_col,
             width=1,
@@ -520,6 +522,8 @@ class _AllScriptBox0Card(tk.Frame):
         )
         self.lbl_meta.pack(fill="x")
         self.lbl_meta.bind("<Configure>", lambda e: _sync_box0_meta_widget_height(e.widget))
+        for _seq in ("<B1-Motion>", "<Shift-B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
+            self.lbl_meta.bind(_seq, lambda _e: "break")
 
         self.txt_summary = tk.Text(
             self.tgt_col,
@@ -668,6 +672,19 @@ class AllScriptViewMixin:
                 target_w.mark_set("insert", f"1.0 + {max(0, char_offset)}c")
                 target_w.see("insert")
                 target_w.focus_set()
+
+                def _ensure_return_focus(w=target_w):
+                    if getattr(self, "_destroyed", False):
+                        return
+                    if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+                        return
+                    try:
+                        if w.winfo_exists() and str(w.cget("state")) != "disabled":
+                            w.focus_set()
+                    except Exception:
+                        pass
+
+                self.after_idle(_ensure_return_focus)
             except Exception:
                 pass
 
@@ -1100,13 +1117,16 @@ class AllScriptViewMixin:
             t,
             meta_font,
         )
+        from ui.theme_utils import get_text_selection_palette
+        sel_pal = get_text_selection_palette(t)
         box0.txt_summary.configure(
             state="normal",
             font=d_font_tuple,
             bg=t["bg_editor"],
             fg=editor_fg,
-            selectbackground=t["highlight_bg"],
-            selectforeground=hl_fg,
+            selectbackground=sel_pal["bg"],
+            selectforeground=sel_pal["fg"],
+            inactiveselectbackground=sel_pal["inactive_bg"],
             highlightbackground=body_border,
             highlightcolor=body_border,
         )
@@ -1272,6 +1292,8 @@ class AllScriptViewMixin:
         hl_fallback = _legacy_best_contrast_fg(t["highlight_bg"], "#14141a", "#ffffff")
         hl_fg = _wcag_muted_fg(t["misora_pink"], t["highlight_bg"], hl_fallback, min_ratio=4.5)
 
+        from ui.theme_utils import get_text_selection_palette
+        sel_pal = get_text_selection_palette(t)
         card.body_wrap.configure(width=self._as_body_w, height=self._as_body_h)
         txt = card.txt_body
         txt.config(
@@ -1281,10 +1303,9 @@ class AllScriptViewMixin:
             font=d_font_tuple,
             bg=t["bg_editor"],
             fg=editor_fg,
-            selectbackground=t["highlight_bg"],
-            selectforeground=hl_fg,
-            highlightbackground=t["border"],
-            highlightcolor=t["border"],
+            selectbackground=sel_pal["bg"],
+            selectforeground=sel_pal["fg"],
+            inactiveselectbackground=sel_pal["inactive_bg"],
         )
         self._configure_editor_rich_tags(txt, d_fam, d_sz)
         txt.delete("1.0", tk.END)
@@ -1310,6 +1331,10 @@ class AllScriptViewMixin:
                         txt.tag_add("search_hit", f"1.0 + {s}c", f"1.0 + {e}c")
             except Exception:
                 pass
+        try:
+            txt.tag_raise("sel")
+        except Exception:
+            pass
         txt.config(state="disabled")
 
     def _bind_as_pool_card(self, card: _AllScriptPoolCard, box_idx: int) -> None:
@@ -1324,11 +1349,11 @@ class AllScriptViewMixin:
 
         card.bound_box_idx = box_idx
         card.bound_box_uid = new_uid
-        self._patch_as_card_header(card, box_idx)
         self._populate_as_card_body(card, box_idx)
         dual = getattr(self, "_dual_view_controller", None)
         if dual is not None and hasattr(card, "txt_source"):
             dual.populate_pool_card_source(card, box_idx)
+        self._patch_as_card_header(card, box_idx)
 
         if prev_idx != box_idx or prev_uid != new_uid:
             try:
@@ -1671,6 +1696,14 @@ class AllScriptViewMixin:
         self._as_selection_anchor = -1
         self._as_shift_range = None
         self._as_shift_cursor = None
+        for _c in getattr(self, "_as_visible_cards", {}).values():
+            for _tw in (getattr(_c, "txt_body", None), getattr(_c, "txt_source", None)):
+                if _tw is not None:
+                    try:
+                        if _tw.winfo_exists():
+                            _tw.tag_remove("sel", "1.0", tk.END)
+                    except Exception:
+                        pass
         self._set_as_active_card(old_idx, -1)
         self._sync_header_controls_for_card(-1)
         self._update_raw_view()
@@ -1701,6 +1734,25 @@ class AllScriptViewMixin:
         self._as_selection_anchor = box_idx
         self._as_shift_range = None
         self._as_shift_cursor = None
+        for _idx, _c in getattr(self, "_as_visible_cards", {}).items():
+            if _c is card:
+                continue
+            for _tw in (getattr(_c, "txt_body", None), getattr(_c, "txt_source", None)):
+                if _tw is not None:
+                    try:
+                        if _tw.winfo_exists():
+                            _tw.tag_remove("sel", "1.0", tk.END)
+                    except Exception:
+                        pass
+        _box0 = getattr(self, "_as_box0_card", None)
+        if _box0 is not None:
+            for _tw in (getattr(_box0, "txt_summary", None), getattr(_box0, "txt_source_summary", None)):
+                if _tw is not None:
+                    try:
+                        if _tw.winfo_exists():
+                            _tw.tag_remove("sel", "1.0", tk.END)
+                    except Exception:
+                        pass
         self._set_as_active_card(old_idx, box_idx)
         self._sync_header_controls_for_card(box_idx)
         self._update_raw_view()
@@ -1868,6 +1920,7 @@ class AllScriptViewMixin:
                     try:
                         card.txt_body.tag_remove("search_hit", "1.0", tk.END)
                         card.txt_body.tag_add("search_hit", f"1.0 + {s}c", f"1.0 + {e}c")
+                        card.txt_body.tag_raise("sel")
                         card.txt_body.see(f"1.0 + {s}c")
                     except Exception:
                         pass

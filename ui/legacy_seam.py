@@ -64,6 +64,18 @@ class _LegacyHost:
         return value
 
 
+def is_alt_modifier(state: Any) -> bool:
+    """Return True iff the Tk event state mask has Alt held (platform-safe).
+
+    On Windows Tcl/Tk, 0x0008 is NumLock and 0x0020 is ScrollLock, while Alt is
+    0x20000. On non-Windows (X11/macOS), Alt is 0x0008 (Mod1) or 0x20000.
+    """
+    mask = int(state or 0)
+    if sys.platform == "win32":
+        return bool(mask & 0x20000)
+    return bool(mask & (0x0008 | 0x20000))
+
+
 legacy_host = _LegacyHost()
 
-__all__ = ["resolve_legacy_symbol", "resolve_legacy_callable", "legacy_host"]
+__all__ = ["resolve_legacy_symbol", "resolve_legacy_callable", "is_alt_modifier", "legacy_host"]
