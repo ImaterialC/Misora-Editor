@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import AbstractSet, Any, Callable, Mapping, Sequence
 
 from . import continuation_box, installed_bundles, story_worker as worker, translation_inspector
 from .glossary_v4.masking import PROTECTED_SPAN_RE
@@ -352,6 +352,8 @@ def check_compiled_bundle_health(
     expected_binary: bytes | None = None,
     expected_texts: Mapping[int, str] | None = None,
     expected_timings: Sequence[tuple[float, float]] | None = None,
+    artificial_rec_indices: Sequence[int] | AbstractSet[int] | None = None,
+    synth_breaker_indices: Sequence[int] | AbstractSet[int] | None = None,
 ) -> tuple[list[QCFinding], list[QCFinding]]:
     """Check 1 (Compiled Bundle Health) + Check 2b (Post-Compile Linebreak Compliance).
 
@@ -399,17 +401,59 @@ def check_compiled_bundle_health(
                     if actual_layout != list(expected_layout):
                         errors.append(QCFinding("health", "error", "def01_layout_mismatch", "DEF-01 reopen box layout mismatch"))
 
+                # Build exact pre-insertion -> post-insertion record index map so PA-04
+                # insertions never shift address checks or leave continuations unverified.
+                art_set: set[int] = set(artificial_rec_indices or ())
+                brk_set: set[int] = set(synth_breaker_indices or ())
+                inserted_set = art_set | brk_set
+                orig_to_post = [i for i in range(len(doc.records)) if i not in inserted_set]
+
                 # Verify PA-04 continuation boxes are non-empty and clean.
-                for idx, rec in enumerate(doc.records):
-                    if continuation_box.is_continuation_record(rec):
+                if art_set:
+                    for art_idx in sorted(art_set):
+                        if not (0 <= art_idx < len(doc.records)):
+                            errors.append(QCFinding(
+                                "health", "error", "missing_record",
+                                f"compiled ADV missing PA-04 continuation record #{art_idx}",
+                            ))
+                            continue
+                        rec = doc.records[art_idx]
                         text_arg = rec.args[1] if rec.cmd_name == "print" and len(rec.args) >= 2 else (
                             rec.args[0] if rec.args else ""
                         )
                         if not text_arg.strip():
                             errors.append(QCFinding(
                                 "health", "error", "empty_continuation_box",
-                                f"compiled PA-04 continuation record #{idx} is empty",
+                                f"compiled PA-04 continuation record #{art_idx} is empty",
                             ))
+                            continue
+                        if translation_inspector.japanese(text_arg):
+                            errors.append(QCFinding(
+                                "health", "error", "compiled_japanese_remains",
+                                f"continuation record #{art_idx}: untranslated Japanese remains in compiled bundle",
+                            ))
+                        hz = tuple(installed_bundles.hazards(text_arg))
+                        if hz:
+                            errors.append(QCFinding(
+                                "health", "error", "compiled_markup_hazard",
+                                f"continuation record #{art_idx}: compiled markup hazard: {', '.join(hz)}",
+                            ))
+                        if _ILLEGAL_BREAK_HACK_RE.search(text_arg):
+                            errors.append(QCFinding(
+                                "qc", "error", "compiled_illegal_break",
+                                f"continuation record #{art_idx}: illegal <br> or /n in compiled bundle",
+                            ))
+                elif artificial_rec_indices is None:
+                    for idx, rec in enumerate(doc.records):
+                        if continuation_box.is_continuation_record(rec):
+                            text_arg = rec.args[1] if rec.cmd_name == "print" and len(rec.args) >= 2 else (
+                                rec.args[0] if rec.args else ""
+                            )
+                            if not text_arg.strip():
+                                errors.append(QCFinding(
+                                    "health", "error", "empty_continuation_box",
+                                    f"compiled PA-04 continuation record #{idx} is empty",
+                                ))
 
                 # Check every modified dialogue/narration/label/meta field in compiled doc.
                 measure_fn, safe_width = _measure_px_54d() if wrap_enabled else (None, None)
@@ -420,34 +464,42 @@ def check_compiled_bundle_health(
                     orig_breaks = len(BREAK.findall(orig_raw))
                     arg_idx = field["arg"]
                     for row_idx in field["rows"]:
-                        if row_idx >= len(doc.records):
+                        if row_idx < 0 or row_idx >= len(orig_to_post):
                             errors.append(QCFinding(
                                 "health", "error", "missing_record",
                                 f"compiled ADV missing record index {row_idx}",
                             ))
                             continue
-                        compiled_text = doc.records[row_idx].args[arg_idx]
+                        post_idx = orig_to_post[row_idx]
+                        rec = doc.records[post_idx]
+                        if arg_idx >= len(rec.args):
+                            errors.append(QCFinding(
+                                "health", "error", "missing_record",
+                                f"compiled ADV record #{post_idx} missing arg {arg_idx}",
+                            ))
+                            continue
+                        compiled_text = rec.args[arg_idx]
                         if not compiled_text.strip() and orig_raw.strip():
                             errors.append(QCFinding(
                                 "health", "error", "blank_compiled_slot",
-                                f"record #{row_idx} ({role}): compiled text became blank",
+                                f"record #{post_idx} ({role}): compiled text became blank",
                             ))
                             continue
                         if role != "label" and translation_inspector.japanese(compiled_text):
                             errors.append(QCFinding(
                                 "health", "error", "compiled_japanese_remains",
-                                f"record #{row_idx} ({role}): untranslated Japanese remains in compiled bundle",
+                                f"record #{post_idx} ({role}): untranslated Japanese remains in compiled bundle",
                             ))
                         hz = tuple(installed_bundles.hazards(compiled_text))
                         if hz:
                             errors.append(QCFinding(
                                 "health", "error", "compiled_markup_hazard",
-                                f"record #{row_idx} ({role}): compiled markup hazard: {', '.join(hz)}",
+                                f"record #{post_idx} ({role}): compiled markup hazard: {', '.join(hz)}",
                             ))
                         if _ILLEGAL_BREAK_HACK_RE.search(compiled_text) and not _ILLEGAL_BREAK_HACK_RE.search(orig_raw):
                             errors.append(QCFinding(
                                 "qc", "error", "compiled_illegal_break",
-                                f"record #{row_idx} ({role}): illegal <br> or /n in compiled bundle",
+                                f"record #{post_idx} ({role}): illegal <br> or /n in compiled bundle",
                             ))
 
                         # Post-compile linebreak preservation check (Check 2b):
@@ -455,25 +507,35 @@ def check_compiled_bundle_health(
                         # the split boxes so only enforce orig_breaks directly when box wasn't split.
                         norm = _normalize_breaks(compiled_text, doc.break_char)
                         compiled_breaks = norm.count("\n")
-                        was_split = (
-                            auto_insert_box
-                            and row_idx + 1 < len(doc.records)
-                            and any(
-                                continuation_box.is_continuation_record(r)
-                                for r in doc.records[row_idx + 1:min(len(doc.records), row_idx + 8)]
+                        if art_set:
+                            next_orig_post = (
+                                orig_to_post[row_idx + 1]
+                                if (row_idx + 1) < len(orig_to_post)
+                                else len(doc.records)
                             )
-                        )
+                            was_split = any(post_idx < a < next_orig_post for a in art_set)
+                        elif artificial_rec_indices is None:
+                            was_split = (
+                                auto_insert_box
+                                and post_idx + 1 < len(doc.records)
+                                and any(
+                                    continuation_box.is_continuation_record(r)
+                                    for r in doc.records[post_idx + 1:min(len(doc.records), post_idx + 8)]
+                                )
+                            )
+                        else:
+                            was_split = False
                         if role in ("dialogue", "narration") and orig_breaks >= 1 and compiled_breaks < orig_breaks and not was_split:
                             errors.append(QCFinding(
                                 "qc", "error", "stripped_native_linebreaks",
-                                f"record #{row_idx}: compiled breaks ({compiled_breaks}) < original ({orig_breaks})",
+                                f"record #{post_idx}: compiled breaks ({compiled_breaks}) < original ({orig_breaks})",
                             ))
 
                         # When word_wrap is ON, verify long dialogue lines actually received linebreaks
                         # (catches stripped/bypassed wrapping without false positives on unbreakable tokens).
                         if (wrap_enabled and role in ("dialogue", "narration")
-                                and row_idx not in seen_boxes):
-                            seen_boxes.add(row_idx)
+                                and post_idx not in seen_boxes):
+                            seen_boxes.add(post_idx)
                             for line_part in norm.split("\n"):
                                 if not _has_wrappable_space(line_part):
                                     continue
@@ -482,20 +544,20 @@ def check_compiled_bundle_health(
                                     if measure_fn(plain_line) > int(safe_width * 1.25):
                                         errors.append(QCFinding(
                                             "qc", "error", "unwrapped_overflow_line",
-                                            f"record #{row_idx}: compiled line exceeds 54d wrap width without break "
+                                            f"record #{post_idx}: compiled line exceeds 54d wrap width without break "
                                             f"({len(plain_line)} chars)",
                                         ))
                                         break
                                 elif len(plain_line) > 80:
                                     errors.append(QCFinding(
                                         "qc", "error", "unwrapped_overflow_line",
-                                        f"record #{row_idx}: compiled line exceeds safe length ({len(plain_line)} chars) without break",
+                                        f"record #{post_idx}: compiled line exceeds safe length ({len(plain_line)} chars) without break",
                                     ))
                                     break
                             if len(norm.split("\n")) > 3:
                                 warnings.append(QCFinding(
                                     "qc", "warning", "over_3_lines_box",
-                                    f"record #{row_idx}: compiled box has {len(norm.split(chr(10)))} lines (>3)",
+                                    f"record #{post_idx}: compiled box has {len(norm.split(chr(10)))} lines (>3)",
                                 ))
 
             elif family is LIPSYNC:

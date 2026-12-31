@@ -102,8 +102,14 @@ class DarkMenuBar(tk.Frame):
 
     def show(self, menu, x, y, header=None):
         self.dismiss()
-        self.previous_focus = self.app.focus_get()
-        self.previous_grab = self.app.grab_current()
+        try:
+            self.previous_focus = self.app.focus_get()
+        except (tk.TclError, KeyError):
+            self.previous_focus = None
+        try:
+            self.previous_grab = self.app.grab_current()
+        except (tk.TclError, KeyError):
+            self.previous_grab = None
         self.stack = []
         self.current = header
         self.repaint()
@@ -112,6 +118,20 @@ class DarkMenuBar(tk.Frame):
         win.withdraw()
         win.overrideredirect(True)
         win.transient(self.app)
+
+        def _on_destroy(event, target=win):
+            if event.widget is target and self.window is target:
+                self.window = self.current = None
+                try:
+                    target.grab_release()
+                except tk.TclError:
+                    pass
+                try:
+                    self.repaint()
+                except tk.TclError:
+                    pass
+
+        win.bind("<Destroy>", _on_destroy, add="+")
         self.listing = tk.Listbox(win, highlightthickness=0, bd=0, activestyle="none",
                                   exportselection=False, font=("Consolas", self.app.prefs["ui_font_size"]),
                                   bg=t["bg_panel"], fg=t["fg_text"], selectborderwidth=0,
@@ -133,6 +153,10 @@ class DarkMenuBar(tk.Frame):
             win.grab_set()
             self.listing.focus_set()
         except Exception:
+            try:
+                win.grab_release()
+            except tk.TclError:
+                pass
             self.dismiss()
             raise
 
@@ -242,7 +266,12 @@ class DarkMenuBar(tk.Frame):
         return "break"
 
     def check_focus(self):
-        if self.window and str(self.tk.call("focus")) != str(self.listing):
+        if not self.window:
+            return
+        try:
+            if str(self.tk.call("focus")) != str(self.listing):
+                self.dismiss(restore=False)
+        except tk.TclError:
             self.dismiss(restore=False)
 
     def dismiss(self, restore=True):
@@ -250,10 +279,32 @@ class DarkMenuBar(tk.Frame):
         if not win:
             return
         self.window = self.current = None
-        win.grab_release()
-        win.destroy()
-        self.repaint()
-        if self.previous_grab and self.previous_grab.winfo_exists():
-            self.previous_grab.grab_set()
-        if restore and self.previous_focus and self.previous_focus.winfo_exists():
-            self.previous_focus.focus_set()
+        try:
+            win.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            if win.winfo_exists():
+                win.destroy()
+        except tk.TclError:
+            pass
+        try:
+            self.repaint()
+        except tk.TclError:
+            pass
+        prev_grab = getattr(self, "previous_grab", None)
+        self.previous_grab = None
+        if prev_grab:
+            try:
+                if prev_grab.winfo_exists():
+                    prev_grab.grab_set()
+            except tk.TclError:
+                pass
+        prev_focus = getattr(self, "previous_focus", None)
+        self.previous_focus = None
+        if restore and prev_focus:
+            try:
+                if prev_focus.winfo_exists():
+                    prev_focus.focus_set()
+            except tk.TclError:
+                pass

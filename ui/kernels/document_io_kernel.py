@@ -625,6 +625,16 @@ def open_file(self, file_path: Union[str, legacy.Path], reload_from_disk: bool =
 
 def _update_views(self) -> None:
     """Update Game Display View (Page or Continuous, Raw or Compiled Preview) and Raw AST View."""
+    if vars(self).get("adv_inspector") is not None:
+        try:
+            self.adv_inspector.cancel_edit()
+        except Exception:
+            pass
+    if callable(getattr(self, "_close_speaker_autocomplete", None)):
+        try:
+            self._close_speaker_autocomplete()
+        except Exception:
+            pass
     if getattr(self, "_adv_projection", None) and self._adv_projection[0] is not self.current_doc:
         self._adv_projection = None
     if self._current_adv_state() is None:
@@ -654,14 +664,10 @@ def _update_views(self) -> None:
         if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
             self.panel_box0_metadata.pack_forget()
         self._clear_hidden_box0_widgets()
+        from ui.kernels.adv_host_kernel import ensure_clean_editor_and_ruler_packed
         from ui.live_preview import hide_story_preview
         hide_story_preview(self)
-        if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
-            if self.show_column_ruler and hasattr(self, "ruler_clean"):
-                if self._is_widget_packed(self.ruler_clean):
-                    self.ruler_clean.pack_forget()
-                self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
-            self.clean_editor_row.pack(fill="both", expand=True)
+        ensure_clean_editor_and_ruler_packed(self)
         self._clear_card_registry()  # S4: prune stale card refs on plain-text / empty state
         self.speaker_var.set("")
         legacy.sync_pa01_nav_capsule(self, 0, 0, False)
@@ -709,14 +715,10 @@ def _update_views(self) -> None:
         if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
             self.panel_box0_metadata.pack_forget()
         self._clear_hidden_box0_widgets()
+        from ui.kernels.adv_host_kernel import ensure_clean_editor_and_ruler_packed
         from ui.live_preview import hide_story_preview
         hide_story_preview(self)
-        if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
-            if self.show_column_ruler and hasattr(self, "ruler_clean"):
-                if self._is_widget_packed(self.ruler_clean):
-                    self.ruler_clean.pack_forget()
-                self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
-            self.clean_editor_row.pack(fill="both", expand=True)
+        ensure_clean_editor_and_ruler_packed(self)
         self.speaker_var.set("")
         legacy.update_voice_cue_badge(self, "", 0)
         self.txt_dialogue.config(state="normal")
@@ -808,12 +810,8 @@ def _update_views(self) -> None:
     if hasattr(self, "panel_box0_metadata") and self._is_widget_packed(self.panel_box0_metadata):
         self.panel_box0_metadata.pack_forget()
     self._clear_hidden_box0_widgets()
-    if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
-        if self.show_column_ruler and hasattr(self, "ruler_clean"):
-            if self._is_widget_packed(self.ruler_clean):
-                self.ruler_clean.pack_forget()
-            self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
-        self.clean_editor_row.pack(fill="both", expand=True)
+    from ui.kernels.adv_host_kernel import ensure_clean_editor_and_ruler_packed
+    ensure_clean_editor_and_ruler_packed(self)
 
     total_boxes = len(self.current_doc.boxes)
     self.current_box_idx = max(0, min(self.current_box_idx, total_boxes - 1))
@@ -860,17 +858,31 @@ def _update_views(self) -> None:
         if dual is not None and getattr(dual, "active", False):
             dual._sync_pool_cards()
     else:
-        self.txt_dialogue.config(state="normal")
-        self.txt_dialogue.delete("1.0", legacy.tk.END)
-        self.txt_dialogue.insert("1.0", box.clean_text)
-        self.txt_dialogue.edit_modified(False)
-        self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
-        self._highlight_ngui_tags()
-        self._highlight_dialogue_matches()
-        self._highlight_secret_whitespace(self.txt_dialogue)
-        self._update_gutter_clean()
-        self.gd_canvas.yview_moveto(0.0)
-        self._auto_resize_dialogue_box()
+        prev_sup = getattr(self, "_suppress_continuous_events", False)
+        self._suppress_continuous_events = True
+        try:
+            self.txt_dialogue.config(state="normal")
+            self.txt_dialogue.delete("1.0", legacy.tk.END)
+            self.txt_dialogue.insert("1.0", box.clean_text)
+            self.txt_dialogue.edit_modified(False)
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            self._highlight_ngui_tags()
+            self._highlight_dialogue_matches()
+            self._highlight_secret_whitespace(self.txt_dialogue)
+            self._update_gutter_clean()
+            self.gd_canvas.yview_moveto(0.0)
+            self._auto_resize_dialogue_box()
+        except Exception as exc:
+            if vars(self).get("logger"):
+                self.logger.warning("Views", f"Dialogue render warning: {exc}")
+            try:
+                if hasattr(self, "txt_dialogue") and self.txt_dialogue.winfo_exists():
+                    self.txt_dialogue.config(state="normal")
+                    self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+            except Exception:
+                pass
+        finally:
+            self._suppress_continuous_events = prev_sup
 
     if not self.var_continuous_view.get():
         legacy.sync_select_box_placement(self)

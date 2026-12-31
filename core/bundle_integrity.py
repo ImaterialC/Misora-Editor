@@ -9,10 +9,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 from . import bundle_io, continuation_box, lipsync_others, story_config as config
-from . import story_packet, story_worker as worker, subtitle_io
-from .installed_bundles import Audit, Candidate, describe, inspect_file, opened, read
+from . import story_packet, story_qc, story_worker as worker, subtitle_io, word_wrap
+from .installed_bundles import Audit, Candidate, _adv, describe, inspect_file, opened, read
 from .story_ast import game_to_xuat, xuat_to_game
 from .story_family import ADV, MOVIE, installed_identity
 from .story_files import ensure_safe_directory, publish_file_atomic, write_bytes_atomic
@@ -38,10 +39,143 @@ class Health:
     cdn_sha: str | None
     cdn_warning: str
     backups: tuple[Backup, ...] = ()
+    wrapped_slots: int = 0
+    overflow_boxes: int = 0
+    continuation_boxes: int = 0
+    illegal_break_slots: int = 0
+    stripped_break_slots: int = 0
+    empty_continuations: int = 0
 
     @property
     def cdn_missing(self):
         return self.cdn_sha is None
+
+    @property
+    def has_health_issues(self) -> bool:
+        return any((
+            self.wrapped_slots,
+            self.overflow_boxes,
+            self.continuation_boxes,
+            self.illegal_break_slots,
+            self.stripped_break_slots,
+            self.empty_continuations,
+        ))
+
+    @property
+    def can_revert_wrap(self) -> bool:
+        return (
+            self.item.family is ADV
+            and not self.item.duplicate
+            and not self.item.misnamed
+            and self.status not in ("CORRUPT", "REPAIRABLE", "DUPLICATE_CONFLICT", "MISNAMED")
+            and (
+                self.wrapped_slots > 0
+                or self.continuation_boxes > 0
+                or self.overflow_boxes > 0
+                or self.illegal_break_slots > 0
+            )
+        )
+
+
+def _norm_break_count(text: str) -> int:
+    if not text:
+        return 0
+    return len(story_packet.BREAK.findall(text))
+
+
+def _clean_illegal_breaks_only(text: str) -> str:
+    """Remove illegal `<br>`/`/n` hacks while preserving native breaks."""
+    if not text or not story_qc._ILLEGAL_BREAK_HACK_RE.search(text):
+        return text
+    parts = story_packet.BREAK.split(text)
+    changed = False
+    for idx in range(0, len(parts), 2):
+        seg = parts[idx]
+        if story_qc._ILLEGAL_BREAK_HACK_RE.search(seg):
+            pieces = [p for p in story_qc._ILLEGAL_BREAK_HACK_RE.split(seg) if p]
+            parts[idx] = word_wrap._join_unwrap_lines(pieces) if pieces else ""
+            changed = True
+    return "".join(parts) if changed else text
+
+
+def _adv_health_metrics(view, original) -> tuple[int, int, int, int, int, int]:
+    """Compute ADV formatting health counters (wrapped, overflow, cont, illegal, stripped, empty_cont)."""
+    orig_by_key = {s.key: s for s in original.slots} if original is not None else {}
+    dialogue_slots = [s for s in view.slots if s.role in ("dialogue", "narration")]
+
+    continuation_boxes = sum(1 for s in dialogue_slots if s.continuation)
+    empty_continuations = sum(1 for s in dialogue_slots if s.continuation and s.blank)
+
+    illegal_break_slots = 0
+    for s in dialogue_slots:
+        if story_qc._ILLEGAL_BREAK_HACK_RE.search(s.text):
+            orig_slot = orig_by_key.get(s.key)
+            if orig_slot is None or not story_qc._ILLEGAL_BREAK_HACK_RE.search(orig_slot.text):
+                illegal_break_slots += 1
+
+    # C4a: group multi-segment dialogue/narration boxes by box id before counting >3 lines.
+    boxes: dict[int, list] = defaultdict(list)
+    for s in dialogue_slots:
+        if s.box is not None:
+            boxes[s.box].append(s)
+    overflow_boxes = 0
+    for segs in boxes.values():
+        segs.sort(key=lambda s: (s.segment, s.index))
+        combined = "".join(s.text for s in segs)
+        if combined and (_norm_break_count(combined) + 1) > 3:
+            overflow_boxes += 1
+
+    wrapped_slots = 0
+    stripped_break_slots = 0
+    if original is not None:
+        cont_box_nums = {s.box for s in dialogue_slots if s.continuation and s.box is not None}
+        split_boxes = {b - 1 for b in cont_box_nums if b > 1}
+        for s in dialogue_slots:
+            if s.continuation:
+                continue
+            orig_slot = orig_by_key.get(s.key)
+            if orig_slot is None:
+                continue
+            cur_breaks = _norm_break_count(s.text)
+            orig_breaks = _norm_break_count(orig_slot.text)
+            is_split_slot = s.box is not None and s.box in split_boxes
+            if cur_breaks > orig_breaks:
+                wrapped_slots += 1
+            elif orig_breaks >= 1 and cur_breaks < orig_breaks and not is_split_slot:
+                stripped_break_slots += 1
+
+    return (
+        wrapped_slots,
+        overflow_boxes,
+        continuation_boxes,
+        illegal_break_slots,
+        stripped_break_slots,
+        empty_continuations,
+    )
+
+
+def _health_issue_reason(
+    wrapped_slots: int,
+    overflow_boxes: int,
+    continuation_boxes: int,
+    illegal_break_slots: int,
+    stripped_break_slots: int,
+    empty_continuations: int,
+) -> str:
+    parts: list[str] = []
+    if wrapped_slots:
+        parts.append(f"Auto-wrapped ({wrapped_slots} slot{'s' if wrapped_slots != 1 else ''})")
+    if continuation_boxes:
+        parts.append(f"PA-04 splits ({continuation_boxes})")
+    if overflow_boxes:
+        parts.append(f">3L boxes ({overflow_boxes})")
+    if illegal_break_slots:
+        parts.append(f"Illegal breaks ({illegal_break_slots})")
+    if stripped_break_slots:
+        parts.append(f"Stripped breaks ({stripped_break_slots})")
+    if empty_continuations:
+        parts.append(f"Empty PA-04 ({empty_continuations})")
+    return " | ".join(parts)
 
 
 def _backup_index(audit):
@@ -143,6 +277,8 @@ def check_integrity(audit: Audit, **selection):
             reason = ", ".join(view.hazards)
         if drift:
             reason += (" · " if reason else "") + "CDN mismatch: " + ", ".join(drift)
+        wrapped_slots = overflow_boxes = continuation_boxes = 0
+        illegal_break_slots = stripped_break_slots = empty_continuations = 0
         if item.duplicate:
             status = "DUPLICATE_CONFLICT"
         elif not view or view.hazards or set(drift) - {"others"}:
@@ -153,9 +289,49 @@ def check_integrity(audit: Audit, **selection):
             status = "REPAIRABLE"
         else:
             status = "OK"
+        if item.family is ADV and view and not view.hazards and not (set(drift) - {"others"}):
+            (
+                wrapped_slots,
+                overflow_boxes,
+                continuation_boxes,
+                illegal_break_slots,
+                stripped_break_slots,
+                empty_continuations,
+            ) = _adv_health_metrics(view, original)
+            if status == "OK" and any((
+                wrapped_slots,
+                overflow_boxes,
+                continuation_boxes,
+                illegal_break_slots,
+                stripped_break_slots,
+                empty_continuations,
+            )):
+                status = "HEALTH_ISSUE"
+                reason = _health_issue_reason(
+                    wrapped_slots,
+                    overflow_boxes,
+                    continuation_boxes,
+                    illegal_break_slots,
+                    stripped_break_slots,
+                    empty_continuations,
+                )
         backups = () if status == "OK" else tuple(_verified(audit, item, index, original, sha))
-        return Health(item, status, sha, size, reason, original.sha if original else None,
-                      warning, backups)
+        return Health(
+            item,
+            status,
+            sha,
+            size,
+            reason,
+            original.sha if original else None,
+            warning,
+            backups,
+            wrapped_slots=wrapped_slots,
+            overflow_boxes=overflow_boxes,
+            continuation_boxes=continuation_boxes,
+            illegal_break_slots=illegal_break_slots,
+            stripped_break_slots=stripped_break_slots,
+            empty_continuations=empty_continuations,
+        )
 
     def on_timeout(item, exc):
         return Health(item, "CORRUPT", "", 0, str(exc), None, "", ())
@@ -446,3 +622,203 @@ def recover(audit, result, *, backup=None, fill=False, preview=None):
             publish_file_atomic(scratch, item.path, overwrite=True, forbidden_samefile_path=rollback)
             _retire(claim, rollback)
             return rollback, inspected
+
+
+def revert_autowrap(
+    audit,
+    result,
+    *,
+    merge_continuations: bool = True,
+    flatten_all: bool = False,
+    fix_illegal_breaks: bool = True,
+) -> tuple[Path, dict[str, Any]]:
+    """Deterministically revert Auto Word Wrap and verified PA-04 continuation splits on an installed ADV bundle."""
+    item = result.item
+    if audit.read_only:
+        raise ValueError("Revert Auto-Wrap requires an installed bundle")
+    if item.family is not ADV:
+        raise ValueError("Revert Auto-Wrap only applies to ADV story bundles")
+    if (
+        item.duplicate
+        or item.misnamed
+        or result.status in ("CORRUPT", "REPAIRABLE", "DUPLICATE_CONFLICT", "MISNAMED")
+    ):
+        raise ValueError("Resolve structural, naming, or identity issues before reverting Auto-Wrap")
+
+    with config.lock(ensure_safe_directory(audit.state)):
+        raw = _guard(audit, result)
+        original = None
+        if result.cdn_sha:
+            original = audit.pristine(item)
+            if original.sha != result.cdn_sha:
+                raise ValueError("CDN TruthVersion or source changed. Scan again.")
+        elif item.source and item.source.stat:
+            try:
+                original = audit.pristine(item)
+            except Exception:
+                original = None
+
+        with tempfile.TemporaryDirectory(prefix=".misora-", dir=item.path.parent) as directory:
+            scratch = Path(directory) / item.canonical.name
+            write_bytes_atomic(scratch, raw, overwrite=False)
+
+            merged_continuations = 0
+            unwrapped_slots = 0
+            fixed_illegal_breaks = 0
+            skipped_multibreak = 0
+            continuation_doc = None
+            scratch_reg = scratch.parent / "registry.json"
+
+            with opened(scratch, ADV, item.sid) as loaded:
+                if loaded.fingerprint.sha256 != result.sha:
+                    raise ValueError("Staged bundle changed during load")
+                doc = loaded.doc
+                continuation_box.restore_artificial_box_tags(
+                    config.checked(audit.registry),
+                    result.sha,
+                    doc,
+                    is_bundle=True,
+                )
+
+                # Step 1 (C4b): merge verified PA-04 continuation boxes first.
+                if merge_continuations:
+                    merged_continuations, _ = continuation_box.merge_artificial_continuation_boxes(doc)
+
+                # Step 2 (C4b): rebuild ordinal slot view so surviving slots align with CDN keys.
+                _, slots = _adv(doc)
+                orig_by_key = {s.key: s for s in original.slots} if original is not None else {}
+                brk = doc.break_char or "\n"
+
+                for s in slots:
+                    if s.role not in ("dialogue", "narration"):
+                        continue
+                    cur_text = doc.records[s.index].args[s.arg]
+                    orig_slot = orig_by_key.get(s.key) if not s.continuation else None
+                    has_illegal = bool(story_qc._ILLEGAL_BREAK_HACK_RE.search(cur_text)) and (
+                        orig_slot is None or not story_qc._ILLEGAL_BREAK_HACK_RE.search(orig_slot.text)
+                    )
+                    cur_breaks = _norm_break_count(cur_text)
+
+                    if s.continuation:
+                        if cur_breaks > 0 or (has_illegal and fix_illegal_breaks):
+                            res = word_wrap.unwrap_text(
+                                cur_text,
+                                break_char=brk,
+                                preserve_blank_paragraphs=not flatten_all,
+                                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+                            )
+                            if res.changed:
+                                doc.records[s.index].args[s.arg] = res.unwrapped_text
+                                if cur_breaks > 0:
+                                    unwrapped_slots += 1
+                                if has_illegal and fix_illegal_breaks:
+                                    fixed_illegal_breaks += 1
+                    elif original is not None and orig_slot is not None:
+                        orig_breaks = _norm_break_count(orig_slot.text)
+                        if orig_breaks == 0 and (cur_breaks > 0 or (has_illegal and fix_illegal_breaks)):
+                            res = word_wrap.unwrap_text(
+                                cur_text,
+                                break_char=brk,
+                                preserve_blank_paragraphs=False,
+                                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+                            )
+                            if res.changed:
+                                doc.records[s.index].args[s.arg] = res.unwrapped_text
+                                if cur_breaks > 0:
+                                    unwrapped_slots += 1
+                                if has_illegal and fix_illegal_breaks:
+                                    fixed_illegal_breaks += 1
+                        elif orig_breaks > 0 and cur_breaks > orig_breaks:
+                            if flatten_all:
+                                res = word_wrap.unwrap_text(
+                                    cur_text,
+                                    break_char=brk,
+                                    preserve_blank_paragraphs=False,
+                                    clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+                                )
+                                if res.changed:
+                                    doc.records[s.index].args[s.arg] = res.unwrapped_text
+                                    unwrapped_slots += 1
+                                    if has_illegal and fix_illegal_breaks:
+                                        fixed_illegal_breaks += 1
+                            else:
+                                skipped_multibreak += 1
+                                if has_illegal and fix_illegal_breaks:
+                                    cleaned = _clean_illegal_breaks_only(cur_text)
+                                    if cleaned != cur_text:
+                                        doc.records[s.index].args[s.arg] = cleaned
+                                        fixed_illegal_breaks += 1
+                        elif has_illegal and fix_illegal_breaks:
+                            cleaned = _clean_illegal_breaks_only(cur_text)
+                            if cleaned != cur_text:
+                                doc.records[s.index].args[s.arg] = cleaned
+                                fixed_illegal_breaks += 1
+                    else:
+                        if cur_breaks > 0 or (has_illegal and fix_illegal_breaks):
+                            res = word_wrap.unwrap_text(
+                                cur_text,
+                                break_char=brk,
+                                preserve_blank_paragraphs=not flatten_all,
+                                clean_illegal_breaks=bool(has_illegal and fix_illegal_breaks),
+                            )
+                            if res.changed:
+                                doc.records[s.index].args[s.arg] = res.unwrapped_text
+                                if cur_breaks > 0:
+                                    unwrapped_slots += 1
+                                if has_illegal and fix_illegal_breaks:
+                                    fixed_illegal_breaks += 1
+
+                if merged_continuations == 0 and unwrapped_slots == 0 and fixed_illegal_breaks == 0:
+                    raise ValueError("No auto-wrap breaks or PA-04 continuation boxes found to revert")
+
+                bundle_io.save_bundle_story(
+                    loaded.env,
+                    loaded.text_asset_obj,
+                    doc,
+                    scratch,
+                    expected_source_sha256=result.sha,
+                )
+
+                # C3: sync surviving PA-04 boxes into temp registry keyed by staged SHA.
+                if any(continuation_box.is_continuation_record(r) for r in doc.records):
+                    continuation_doc = doc
+                    staged_sha_pre = read(scratch)[1]
+                    continuation_box.save_artificial_box_registry_entry(
+                        scratch_reg,
+                        staged_sha_pre,
+                        doc,
+                        source_path=str(item.path),
+                        is_bundle=True,
+                    )
+
+            staged = inspect_file(
+                item,
+                scratch,
+                scratch_reg if continuation_doc is not None else None,
+            )
+            if staged.hazards or (original and staged.differences(original)):
+                raise ValueError("Reverted bundle failed final integrity checks")
+
+            # Transaction commit: keep prior result.sha in audit.registry so .bak rollback remains PA-04-valid.
+            rollback = _backup(audit, result, raw)
+            claim = _owned_receipt(audit, result, rollback)
+            read(scratch, staged.sha)
+            Ledger(audit).invalidate(item.relative)
+            _guard(audit, result, original)
+            if continuation_doc is not None:
+                continuation_box.save_artificial_box_registry_entry(
+                    config.checked(audit.registry),
+                    staged.sha,
+                    continuation_doc,
+                    source_path=str(item.path),
+                    is_bundle=True,
+                )
+            publish_file_atomic(scratch, item.path, overwrite=True, forbidden_samefile_path=rollback)
+            _retire(claim, rollback)
+            return rollback, {
+                "unwrapped_slots": unwrapped_slots,
+                "merged_continuations": merged_continuations,
+                "fixed_illegal_breaks": fixed_illegal_breaks,
+                "skipped_multibreak": skipped_multibreak,
+                "sha": staged.sha,
+            }

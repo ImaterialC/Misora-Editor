@@ -189,11 +189,17 @@ def save(path, obj):
             temp.unlink(missing_ok=True)
 
 
-def auto_fix(text):
+def auto_fix(text, *, fixes=None):
     parts = TOKEN.split(text)
+    if "・" in text:
+        for i in range(0, len(parts), 2):
+            parts[i] = _LATIN_MIDDOT_RE.sub("·", parts[i])
+        if fixes is not None:
+            converted = "".join(parts)
+            if converted != text:
+                fixes.append({"kind": "latin_middot", "before": text, "after": converted})
     for i in range(0, len(parts), 2):
-        plain = _LATIN_MIDDOT_RE.sub("·", parts[i])
-        plain = re.sub(r"(?<=[A-Za-z]) +(?=[,!?])", "", plain)
+        plain = re.sub(r"(?<=[A-Za-z]) +(?=[,!?])", "", parts[i])
         # House style: ASCII ellipsis (matches host punctuation auto-resolve).
         plain = re.sub(r"\u2026+", "...", plain)
         parts[i] = re.sub(r"(?<=[A-Za-z])。(?=$|\n)", ".", plain)
@@ -395,15 +401,30 @@ def _avoid(packet, line, text):
                 raise ValueError(f"forbidden {bad!r}, expected {canonical!r}")
 
 
+def _prepare_value(line, value, *, fixes=None):
+    """Guard the raw wire first. Check prose only after deterministic repairs."""
+    _validate_value(line, value)
+    fixed = auto_fix(value, fixes=fixes)
+    bracketed = _auto_fix_brackets(line["text"], fixed)
+    if bracketed != fixed:
+        if fixes is not None:
+            fixes.append({"kind": "bracket_restore", "before": fixed, "after": bracketed})
+        # ASCII brackets shielded their contents from the first punctuation pass.
+        fixed = auto_fix(bracketed, fixes=fixes)
+    if fixed != value:
+        _validate_value(line, fixed)
+    return fixed
+
+
 def _preview(packet, line, value):
     """Check the wire value without writing a restored token to results."""
-    _validate_value(line, value)
+    fixed = _prepare_value(line, value)
     src = line["text"]
-    if line.get("role", "dialogue") not in SPOKEN and Counter(MASK.findall(value)) != Counter(MASK.findall(src)):
+    if line.get("role", "dialogue") not in SPOKEN and Counter(MASK.findall(fixed)) != Counter(MASK.findall(src)):
         raise ValueError("structured token count changed")
     # Dialogue count changes can be licensed or flagged. Only the host has
     # the full occurrence ledger and can make that distinction.
-    fixed = _auto_fix_avoid(packet, line, _auto_fix_brackets(src, auto_fix(value)))
+    fixed = _auto_fix_avoid(packet, line, fixed)
     text = fixed
     for token in set(MASK.findall(src)):
         suffix = packet.get("suffixes", {}).get(token)
@@ -446,20 +467,20 @@ def _collapse(lines, translations):
 
 
 def _audit_line_detailed(key, line, value, assignment, sources):
-    _validate_value(line, value)
-    pre = _auto_fix_brackets(line["text"], auto_fix(value))
+    auto_fixes = []
+    pre = _prepare_value(line, value, fixes=auto_fixes)
     source = protect_equals(sources[key]) if "role" in line else sources[key]
     result = assignment.finish(key, source, protect_equals(pre))
     if "hold" in result:
         raise ValueError(result["hold"])
-    text = auto_fix(expose_equals(result["value"]))
+    auto_fixes.extend(result.get("auto_fixes") or ())
+    text = expose_equals(result["value"])
+    if text != pre:
+        text = auto_fix(text, fixes=auto_fixes)
     error = check_line(sources[key], text)
     if error:
         raise ValueError(error)
     check_ruby(text)
-    auto_fixes = list(result.get("auto_fixes") or ())
-    if pre != auto_fix(value):
-        auto_fixes.append({"kind": "bracket_restore", "before": value, "after": pre})
     return text, result["flags"], list(result.get("advisories") or ()), auto_fixes
 
 

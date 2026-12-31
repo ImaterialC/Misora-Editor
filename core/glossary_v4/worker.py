@@ -319,9 +319,12 @@ class Assignment:
         if len(matches) != 1:
             return dict(result, flag="ambiguous or unknown name")
         row = matches[0]
-        if value == row["en"]:
-            return result
         if row.get("enforce") == "advisory":
+            return result
+        spelling = row.get("en")
+        if not isinstance(spelling, str) or not spelling.strip() or " / " in spelling:
+            return dict(result, flag="review name in context")
+        if value == spelling:
             return result
         # Only literal avatar fields with a mandatory, unambiguous spelling.
         competing = any(other["en"].casefold() == value.casefold() or
@@ -331,9 +334,6 @@ class Assignment:
         if (row["category"] == "character" and row.get("subtype") == "avatar_name"
                 and row.get("mode") == "auto" and row.get("enforce") == "error"
                 and "entity_id" not in row
-                and source in (row["jp"], *row.get("aliases_jp", []))
                 and not competing):
-            checked = self.fix_name(line_id, source, row["en"])
-            if "flag" not in checked:
-                return dict(checked, before=value)
+            return dict(result, value=spelling, before=value)
         return dict(result, flag="review name in context")

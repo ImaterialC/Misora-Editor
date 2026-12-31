@@ -428,11 +428,13 @@ def rebuild_episode_worker(
             continuation_doc = story_apply.rebuild(
                 Path(source_str), scratch, binding, addresses, restored, wrap_fn,
                 sid=sid, auto_insert_box=True, return_continuation_doc=True,
+                wrap_enabled=bool(wrap_enabled),
             )
             diagnostics = None
         else:
             diagnostics = story_apply.rebuild(
-                Path(source_str), scratch, binding, addresses, restored, wrap_fn, sid=sid,
+                Path(source_str), scratch, binding, addresses, restored, wrap_fn,
+                sid=sid, wrap_enabled=bool(wrap_enabled),
             )
             continuation_doc = None
         final_sha = worker.digest(scratch.read_bytes())

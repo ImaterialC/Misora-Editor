@@ -410,14 +410,9 @@ class Library:
                         if self.busy.get(sid) != "conflict_blocked":
                             self.busy[sid] = state
                         continue
-                    if sid in self.installed or not record["active"]:
-                        continue
-                    if record.get("errors", {}).get(sid, {}).get("isolated"):
-                        # Release just this run's reservation. An active retry still owns its SID.
+                    if not _dispatch._reserves_episode(self, record, sid):
                         continue
                     if binding and "hold" in binding:
-                        if sid in self.proven or record["manifest"][sid] != self.manifest.get(sid):
-                            continue
                         status = "held"
                     else:
                         # Fast directory-cached lookup before touching per-episode reply/checkpoint paths.
@@ -1404,6 +1399,13 @@ class Library:
             record.update(active=True, phase="sent")
         self.persist(record)
         self.installed, self.empty = _scan_redirected_resources(self.resources, family=self.family)
+        # Release completed and durably isolated slots just as a fresh scan would.
+        for sid in record["bindings"].keys() & self.busy.keys():
+            if self.busy[sid] in _RECEIPT_ALERTS:
+                continue
+            if sid in self.installed or (errors.get(sid, {}).get("isolated")
+                                         and not _dispatch._reserved_elsewhere(self, run, sid)):
+                self.busy.pop(sid)
         _dispatch.sync_collected_episodes(self, run)
         self.handoff(run, present=False)
         summary = [f"{k} {counts[k]}" for k in
@@ -1416,7 +1418,8 @@ class Library:
             summary.append("Auto Insert Box: ON" if self.auto_insert_box else "Auto Insert Box: OFF")
         print(run, " | ".join(summary))
         if counts["isolated"]:
-            print(f"Run 'story.bat retry-isolated --type {self.family.name}' or choose Option 6 to retry.")
+            print(f"If isolations remain after recovery, run 'story.bat retry-isolated --type {self.family.name}' "
+                  "or choose Option 6.")
         return 1 if counts["failed"] else 2 if counts["held"] or counts["isolated"] or counts["queued"] else 0
 
     def web(self, *, write=True):
@@ -1437,11 +1440,11 @@ class Library:
         return repo, slug
 
     def retry_isolated(self, ids=None, *, via="agent", no_db=False, batch_size=None, batch_tokens=None,
-                       web_publish=False, no_web_publish=False):
+                       web_publish=False, no_web_publish=False, _remaining=None):
         """Reserve a fresh run under the same lock as scan and dispatch."""
         return _dispatch.retry_isolated(self, ids, via=via, no_db=no_db, batch_size=batch_size,
                                         batch_tokens=batch_tokens, web_publish=web_publish,
-                                        no_web_publish=no_web_publish)
+                                         no_web_publish=no_web_publish, _remaining=_remaining)
 
     def _retry_seed(self, run, sid, glossary):
         return _dispatch._retry_seed(self, run, sid, glossary)
@@ -1599,6 +1602,14 @@ def main(argv=None):
     parser.add_argument("--sync-cdn", action="store_true", help="fetch missing pristine originals only")
     parser.add_argument("--redownload", action="store_true", help="replace suspect held CDN files via Kyouka")
     parser.add_argument("--fix-names", action="store_true", help="rename verified bare installed bundles")
+    parser.add_argument("--revert-wrap", action="store_true",
+                        help="revert Auto Word Wrap and merge verified PA-04 boxes on eligible ADV bundles")
+    parser.add_argument("--keep-boxes", action="store_true",
+                        help="keep PA-04 continuation boxes when reverting Auto Word Wrap")
+    parser.add_argument("--flatten-all", action="store_true",
+                        help="also unwrap multi-break dialogue slots when reverting Auto Word Wrap")
+    parser.add_argument("--repair-all", action="store_true",
+                        help="batch auto-rename, repair vs CDN, and revert Auto Word Wrap")
     parser.add_argument("--deep", action="store_true", help="bypass both inspection caches")
     parser.add_argument("--clear-cache", action="store_true", help="reset the inspection ledger before scanning")
     parser.add_argument("--interactive", action="store_true", help="offer installed bundle recovery actions")
@@ -1674,6 +1685,10 @@ def main(argv=None):
         raise ValueError("--fix-names requires check-integrity")
     if (args.deep or args.clear_cache) and args.action != "inspect-translations":
         raise ValueError("--deep and --clear-cache require inspect-translations")
+    if (args.revert_wrap or args.repair_all) and args.action != "check-integrity":
+        raise ValueError("--revert-wrap and --repair-all require check-integrity")
+    if (args.keep_boxes or args.flatten_all) and not (args.revert_wrap or args.repair_all):
+        raise ValueError("--keep-boxes and --flatten-all require --revert-wrap or --repair-all")
     if audit and (args.run or args.arc is not None):
         raise ValueError("Use --ids to select installed episodes")
     if args.action != "sync" and (args.check_only or args.update_master_db or args.version is not None):

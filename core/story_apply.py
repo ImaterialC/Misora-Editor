@@ -187,6 +187,8 @@ def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None,
     family = family_for(sid) if sid is not None else ADV
     expected_texts: dict[int, str] | None = None
     expected_timings: list[tuple[float, float]] | None = None
+    artificial_rec_indices: frozenset[int] | None = None
+    synth_breaker_indices: frozenset[int] | None = None
     with opened(scratch, family, sid, asset_name=binding["asset"]) as loaded:
         if any(binding[k] != v for k, v in identity(loaded).items()):
             raise ValueError("source or asset changed")
@@ -208,6 +210,10 @@ def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None,
             inserted_boxes = 0
             if auto_insert_box:
                 inserted_boxes = apply_auto_insert_boxes(doc, modified_uids, max_lines=3)
+            if inserted_boxes > 0:
+                art_descs, synth_brks = continuation_box.build_artificial_box_descriptors(doc, is_bundle=True)
+                artificial_rec_indices = frozenset(d["record_idx"] for d in art_descs)
+                synth_breaker_indices = frozenset(b["record_idx"] for b in synth_brks)
             expected_layout = [(b.kind, len(b.segs)) for b in doc.boxes] if inserted_boxes else layout
             binary = doc.to_binary()
             save_bundle_story(loaded.env, loaded.text_asset_obj, doc, scratch, backup_dir=None,
@@ -231,6 +237,8 @@ def rebuild(source, scratch, binding, addresses, restored, wrap, *, sid=None,
         expected_binary=binary if family is ADV else None,
         expected_texts=expected_texts,
         expected_timings=expected_timings,
+        artificial_rec_indices=artificial_rec_indices if family is ADV else None,
+        synth_breaker_indices=synth_breaker_indices if family is ADV else None,
     )
     if qc_errors:
         summary = "; ".join(f"[{e.code}] {e.message}" for e in qc_errors[:3])
@@ -248,17 +256,21 @@ def default_artificial_box_registry() -> Path:
 
 def install(sid, source, output, binding, addresses, restored, wrap, journal, occupied,
             *, report_movie=None, run_id=None, auto_insert_box: bool = False,
-            registry_path: Path | None = None):
-    dest = output / family_for(sid).filename(sid)
+            registry_path: Path | None = None, wrap_enabled: bool | None = None):
+    family = family_for(sid)
+    dest = output / family.filename(sid)
     ensure_safe_directory(output)
     with tempfile.TemporaryDirectory(dir=output, prefix=".stage-") as tmp:
         scratch = Path(tmp) / source.name
-        if auto_insert_box and family_for(sid) is ADV:
+        rebuild_kw = {"wrap_enabled": bool(wrap_enabled)} if wrap_enabled is not None else {}
+        if auto_insert_box and family is ADV:
             result = rebuild(source, scratch, binding, addresses, restored, wrap, sid=sid,
-                             auto_insert_box=True, return_continuation_doc=True)
+                             auto_insert_box=True, return_continuation_doc=True,
+                             **rebuild_kw)
             diagnostics, continuation_doc = None, result
         else:
-            diagnostics = rebuild(source, scratch, binding, addresses, restored, wrap, sid=sid)
+            diagnostics = rebuild(source, scratch, binding, addresses, restored, wrap, sid=sid,
+                                  **rebuild_kw)
             continuation_doc = None
         if report_movie is not None:
             report_movie(diagnostics)

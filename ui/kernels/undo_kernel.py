@@ -305,6 +305,15 @@ def on_undo(self) -> None:
         self._update_views()
         if self._should_sync_clean_view_after_history():
             self._sync_clean_view_to_current_box()
+        elif (
+            getattr(self, "current_doc", None)
+            and getattr(self.current_doc, "boxes", None)
+            and not getattr(self, "is_box0_active", False)
+            and not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+            and callable(getattr(self, "_widget_owner_matches", None))
+            and not self._widget_owner_matches("dialogue")
+        ):
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
         self._dirty_state_changed()
         self._sync_edit_menu_states()
         if rollback_ok:
@@ -409,6 +418,15 @@ def on_redo(self) -> None:
         self._update_views()
         if self._should_sync_clean_view_after_history():
             self._sync_clean_view_to_current_box()
+        elif (
+            getattr(self, "current_doc", None)
+            and getattr(self.current_doc, "boxes", None)
+            and not getattr(self, "is_box0_active", False)
+            and not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+            and callable(getattr(self, "_widget_owner_matches", None))
+            and not self._widget_owner_matches("dialogue")
+        ):
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
         self._dirty_state_changed()
         self._sync_edit_menu_states()
         if rollback_ok:
@@ -659,6 +677,7 @@ def _apply_document_records_delta(self, delta, reverse, refresh_ui) -> bool:
     self._exit_raw_edit_mode(refresh=False)
     if not self.current_doc:
         return False
+    prev_owners = dict(getattr(self, "_widget_owners", {}) or {})
     self._clear_widget_owners()
     prev_box_uids = {host._get_box_uid(b) for b in (self.current_doc.boxes or ()) if host._get_box_uid(b) is not None}
     prev_jp_uids = set(getattr(self, "_original_jp_by_uid", {}) or ())
@@ -684,6 +703,7 @@ def _apply_document_records_delta(self, delta, reverse, refresh_ui) -> bool:
             self.current_doc._rebuild_boxes()
         except Exception:
             pass
+        self._widget_owners = dict(prev_owners)
         raise
 
     self._locked_box_uids = set(delta.old_locked_uids if reverse else delta.new_locked_uids)
@@ -908,6 +928,15 @@ def _apply_box_structural_delta(self, delta, reverse, refresh_ui) -> bool:
         self._update_views()
         if self._should_sync_clean_view_after_history():
             self._sync_clean_view_to_current_box()
+        elif (
+            getattr(self, "current_doc", None)
+            and getattr(self.current_doc, "boxes", None)
+            and not getattr(self, "is_box0_active", False)
+            and not (getattr(self, "var_continuous_view", None) and self.var_continuous_view.get())
+            and callable(getattr(self, "_widget_owner_matches", None))
+            and not self._widget_owner_matches("dialogue")
+        ):
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
         self._dirty_state_changed()
     return True
 

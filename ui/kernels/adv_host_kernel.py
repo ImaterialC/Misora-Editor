@@ -847,6 +847,11 @@ def on_prev_box(self) -> None:
     self._flush_quick_edit_session()
     self._commit_widget_edit()
     self._close_speaker_autocomplete()
+    if vars(self).get("adv_inspector") is not None:
+        try:
+            self.adv_inspector.cancel_edit()
+        except Exception:
+            pass
     if hasattr(self, "_cancel_mtl_box_requests"):
         self._cancel_mtl_box_requests()
     if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
@@ -884,6 +889,11 @@ def on_next_box(self) -> None:
     self._flush_quick_edit_session()
     self._commit_widget_edit()
     self._close_speaker_autocomplete()
+    if vars(self).get("adv_inspector") is not None:
+        try:
+            self.adv_inspector.cancel_edit()
+        except Exception:
+            pass
     if hasattr(self, "_cancel_mtl_box_requests"):
         self._cancel_mtl_box_requests()
     if getattr(self, "_is_speaker_pinned", False) and self._pinned_speaker_name is not None:
@@ -1144,6 +1154,8 @@ def _measure_clean_dialogue(self, text: str, state: host.BoxAdvState) -> Dict[st
     cache = getattr(self, "_clean_metrics", None)
     if (cache and cache["adv_state"] is state and cache["key"] == key
             and cache["resize_result"].range_status != "unavailable"):
+        if getattr(self, "_ruler_clean_needs_paint", False) and not getattr(self, "_in_ruler_draw", False):
+            self._schedule_pixel_ruler_redraw()
         return cache
     try:
         metrics = self._measure_dialogue_lines(text, font, widths, state)
@@ -1151,7 +1163,11 @@ def _measure_clean_dialogue(self, text: str, state: host.BoxAdvState) -> Dict[st
         metrics = self._measure_dialogue_lines(text, font, {}, state)
     metrics["key"] = key
     metrics["paint_key"] = (metrics["resize_result"], key[1:])
-    if not cache or cache["paint_key"] != metrics["paint_key"]:
+    if not getattr(self, "_in_ruler_draw", False) and (
+        getattr(self, "_ruler_clean_needs_paint", False)
+        or not cache
+        or cache["paint_key"] != metrics["paint_key"]
+    ):
         self._schedule_pixel_ruler_redraw()
     self._clean_metrics = metrics
     return metrics
@@ -1415,6 +1431,136 @@ def _apply_gutter_overflow_tag(self, gutter_widget: Optional[host.tk.Text]) -> N
         pass
 
 
+_RULER_MAX_RETRIES: int = 5
+_RULER_RETRY_DELAY_MS: int = 20
+
+
+def _cancel_ruler_retry(app) -> None:
+    prev = getattr(app, "_pixel_ruler_retry_job", None)
+    if prev is not None:
+        try:
+            app.after_cancel(prev)
+        except Exception:
+            pass
+        app._pixel_ruler_retry_job = None
+
+
+def _schedule_ruler_retry(app) -> None:
+    """Schedule a bounded delayed redraw when ruler_clean is momentarily unmapped/unsized."""
+    if getattr(app, "_is_closing", False) or getattr(app, "_destroyed", False):
+        return
+    try:
+        if not app.winfo_exists():
+            return
+    except Exception:
+        return
+    attempts = int(getattr(app, "_ruler_retry_count", 0) or 0)
+    if attempts >= _RULER_MAX_RETRIES:
+        return
+    _cancel_ruler_retry(app)
+    app._ruler_retry_count = attempts + 1
+
+    def _retry() -> None:
+        app._pixel_ruler_retry_job = None
+        if getattr(app, "_is_closing", False) or getattr(app, "_destroyed", False):
+            return
+        try:
+            if not app.winfo_exists():
+                return
+        except Exception:
+            return
+        if getattr(app, "_ruler_clean_needs_paint", False):
+            app._redraw_pixel_rulers()
+
+    try:
+        app._pixel_ruler_retry_job = app.after(_RULER_RETRY_DELAY_MS, _retry)
+    except Exception:
+        app._pixel_ruler_retry_job = None
+
+
+def _ensure_ruler_map_hook(app, ruler) -> None:
+    """Lazily attach a <Map> redraw hook on ruler_clean without touching ui/mixins/panels.py."""
+    if ruler is None or getattr(app, "_ruler_clean_map_bound", False):
+        return
+    try:
+        if not ruler.winfo_exists():
+            return
+
+        def _on_map(_event=None) -> None:
+            if getattr(app, "_ruler_clean_needs_paint", False):
+                app._schedule_pixel_ruler_redraw()
+
+        ruler.bind("<Map>", _on_map, add="+")
+        app._ruler_clean_map_bound = True
+    except Exception:
+        pass
+
+
+def ensure_clean_editor_and_ruler_packed(app) -> bool:
+    """Idempotently ensure clean_editor_row and ruler_clean are packed in exact top-to-bottom order.
+
+    Returns True when ruler_clean was newly packed or re-ordered.
+    """
+    if getattr(app, "is_box0_active", False):
+        return False
+    clean_row = getattr(app, "clean_editor_row", None)
+    if clean_row is None:
+        return False
+    try:
+        if not clean_row.winfo_exists():
+            return False
+    except Exception:
+        return False
+
+    try:
+        if not clean_row.winfo_manager():
+            clean_row.pack(fill="both", expand=True)
+    except Exception:
+        return False
+
+    ruler_changed = False
+    ruler = getattr(app, "ruler_clean", None)
+    want_ruler = bool(getattr(app, "show_column_ruler", True))
+    if ruler is not None:
+        try:
+            if ruler.winfo_exists():
+                _ensure_ruler_map_hook(app, ruler)
+                if want_ruler:
+                    parent = getattr(app, "dual_target_frame", None) or clean_row.master
+                    slaves = (
+                        list(parent.pack_slaves())
+                        if parent is not None and parent.winfo_exists()
+                        else []
+                    )
+                    need_pack = (
+                        not ruler.winfo_manager()
+                        or ruler not in slaves
+                        or clean_row not in slaves
+                        or slaves.index(ruler) > slaves.index(clean_row)
+                    )
+                    if need_pack:
+                        if ruler.winfo_manager():
+                            ruler.pack_forget()
+                        ruler.pack(before=clean_row, side="top", fill="x", pady=(0, 2))
+                        ruler_changed = True
+                elif ruler.winfo_manager():
+                    ruler.pack_forget()
+                    ruler_changed = True
+        except Exception:
+            pass
+
+    if ruler_changed and want_ruler:
+        app._ruler_clean_needs_paint = True
+        if callable(getattr(app, "_schedule_pixel_ruler_redraw", None)):
+            app._schedule_pixel_ruler_redraw()
+        try:
+            from ui.pa01_layout import sync_select_box_placement
+            sync_select_box_placement(app)
+        except Exception:
+            pass
+    return ruler_changed
+
+
 def _draw_single_pixel_ruler(
     self,
     canvas: host.tk.Canvas,
@@ -1435,20 +1581,55 @@ def _draw_single_pixel_ruler(
     gutter_fg = palette[1]["tick"]
     marker_fg = t["misora_pink"]
 
-    canvas.configure(bg=gutter_bg)
     clean = canvas is getattr(self, "ruler_clean", None)
     keep_item = getattr(self, "_pa01_select_box_canvas_item", None) if clean else None
+    state = self._current_adv_state() if clean else None
+
+    if state is not None:
+        # Check canvas mapping & geometry BEFORE wiping existing items so rapid box switches
+        # or repacks never leave ruler_clean stuck as a blank strip.
+        try:
+            c_mapped = bool(canvas.winfo_ismapped())
+            c_w = int(canvas.winfo_width() or 0)
+            c_h = int(canvas.winfo_height() or 0)
+        except Exception:
+            c_mapped, c_w, c_h = False, 0, 0
+        if not c_mapped or c_w <= x0 + 2 or c_h < 6:
+            self._ruler_clean_needs_paint = True
+            _schedule_ruler_retry(self)
+            return
+
+        self._in_ruler_draw = True
+        try:
+            metrics = self._measure_clean_dialogue(self.txt_dialogue.get("1.0", "end-1c"), state)
+        finally:
+            self._in_ruler_draw = False
+        for item_id in canvas.find_all():
+            if item_id != keep_item:
+                canvas.delete(item_id)
+        canvas.configure(bg=t["bg_panel"])
+        painted = host.draw_calibrated_ruler(
+            canvas,
+            x0,
+            metrics["tier_widths_px"],
+            metrics["resize_result"],
+            palette,
+            self._get_ruler_measure_font(),
+            keep_item,
+        )
+        if painted is False:
+            self._ruler_clean_needs_paint = True
+            _schedule_ruler_retry(self)
+        else:
+            self._ruler_clean_needs_paint = False
+            self._ruler_retry_count = 0
+            _cancel_ruler_retry(self)
+        return
+
+    canvas.configure(bg=gutter_bg)
     for item_id in canvas.find_all():
         if item_id != keep_item:
             canvas.delete(item_id)
-
-    state = self._current_adv_state() if clean else None
-    if state is not None:
-        metrics = self._measure_clean_dialogue(self.txt_dialogue.get("1.0", "end-1c"), state)
-        canvas.configure(bg=t["bg_panel"])
-        host.draw_calibrated_ruler(canvas, x0, metrics["tier_widths_px"], metrics["resize_result"],
-                              palette, self._get_ruler_measure_font(), keep_item)
-        return
 
     tier_widths = self._get_tier_reference_widths()
     safe_w = tier_widths[host.DIALOGUE_MAX_DIGITS]
@@ -1542,6 +1723,10 @@ def _draw_single_pixel_ruler(
             canvas.tag_raise(keep_item)
         except Exception:
             pass
+    if clean:
+        self._ruler_clean_needs_paint = False
+        self._ruler_retry_count = 0
+        _cancel_ruler_retry(self)
 
 
 def _schedule_pixel_ruler_redraw(self) -> None:
@@ -1553,6 +1738,8 @@ def _schedule_pixel_ruler_redraw(self) -> None:
             return
     except Exception:
         return
+    _cancel_ruler_retry(self)
+    self._ruler_retry_count = 0
     prev = getattr(self, "_pixel_ruler_redraw_job", None)
     if prev is not None:
         try:
@@ -1581,6 +1768,7 @@ def _schedule_pixel_ruler_redraw(self) -> None:
 def _redraw_pixel_rulers(self) -> None:
     """Redraw both Clean and All Script Canvas rulers aligned to editor text origins."""
     if hasattr(self, "ruler_clean") and self.ruler_clean.winfo_exists():
+        _ensure_ruler_map_hook(self, self.ruler_clean)
         x0_clean = (self.gutter_clean.winfo_reqwidth() + 2 if getattr(self, "show_line_numbers", True) and hasattr(self, "gutter_clean") else 0) + 11
         try:
             if self.txt_dialogue.winfo_ismapped() and self.ruler_clean.winfo_ismapped():

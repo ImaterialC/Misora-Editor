@@ -21,8 +21,15 @@ from ui.theme_utils import _ensure_wcag_fg
 FAMILIES_UI = ("All", "ADV", "LipSync", "Movie")
 CLEAN = {"OK", "CLEAN", "CLEAN_CACHED"}
 PAGE = 200
-ACTIONS = {"rename": "Auto-Rename", "repair": "Repair vs CDN", "restore": "Restore Backup",
-           "fill": "Auto-Fill from XUAT / Backup", "quarantine": "Quarantine & Re-translate"}
+ACTIONS = {
+    "rename": "Auto-Rename",
+    "repair": "Repair vs CDN",
+    "revert_wrap": "Revert Auto-Wrap",
+    "revert_wrap_all": "Revert All Auto-Wrap…",
+    "restore": "Restore Backup",
+    "fill": "Auto-Fill from XUAT / Backup",
+    "quarantine": "Quarantine & Re-translate",
+}
 
 
 def _execute(job, selection, row, option, cancel, progress):
@@ -48,6 +55,39 @@ def _execute(job, selection, row, option, cancel, progress):
     if job in ("fill", "restore", "repair"):
         return integrity.recover(audit, row, backup=option if job == "restore" else None,
                                  fill=job == "fill", preview=option if job == "fill" else None)
+    if job in ("revert_wrap", "revert_wrap_all"):
+        if job == "revert_wrap" and not isinstance(row, tuple):
+            return integrity.revert_autowrap(audit, row)
+        targets = row if isinstance(row, tuple) else (row,)
+        total = len(targets)
+        reverted = []
+        failed = []
+        unwrapped_slots = merged_continuations = fixed_illegal_breaks = skipped_multibreak = 0
+        cancelled = False
+        for i, target in enumerate(targets, 1):
+            if cancel.is_set():
+                cancelled = True
+                break
+            progress(f"{i}/{total} {target.item.relative} Reverting…")
+            try:
+                rollback, info = integrity.revert_autowrap(audit, target)
+                reverted.append((target.item.path, rollback, info))
+                unwrapped_slots += int(info.get("unwrapped_slots", 0))
+                merged_continuations += int(info.get("merged_continuations", 0))
+                fixed_illegal_breaks += int(info.get("fixed_illegal_breaks", 0))
+                skipped_multibreak += int(info.get("skipped_multibreak", 0))
+            except Exception as exc:
+                failed.append((str(target.item.relative), str(exc) or type(exc).__name__))
+        return {
+            "total": total,
+            "reverted": reverted,
+            "failed": failed,
+            "unwrapped_slots": unwrapped_slots,
+            "merged_continuations": merged_continuations,
+            "fixed_illegal_breaks": fixed_illegal_breaks,
+            "skipped_multibreak": skipped_multibreak,
+            "cancelled": cancelled,
+        }
     raise ValueError("Unknown recovery action")
 
 
@@ -80,6 +120,8 @@ def _backup_label(i, backup):
 
 
 class BundleAuditDialog:
+    multi_select = False
+
     def __init__(self, app):
         self.app = app
         self.window = win = tk.Toplevel(app)
@@ -89,7 +131,7 @@ class BundleAuditDialog:
         win.protocol("WM_DELETE_WINDOW", self.close)
         win.bind("<Destroy>", self._destroyed, add="+")
         self.closed = False
-        self.job = self.timer = self.reservation = self.cancel = None
+        self.job = self.pending = self.timer = self.reservation = self.cancel = None
         self._scan_gen = 0
         self.events = queue.Queue()
         self.folder = self.linked_file = None
@@ -177,7 +219,9 @@ class BundleAuditDialog:
         top, below = ttk.Frame(panes), ttk.Frame(panes)
         panes.add(top, weight=2)
         panes.add(below, weight=1)
-        self.tree = tree = ttk.Treeview(top, show="headings", selectmode="browse", height=3,
+        self.tree = tree = ttk.Treeview(top, show="headings",
+                                        selectmode="extended" if self.multi_select else "browse",
+                                        height=3,
                                         columns=tuple(k for k, _ in self.columns))
         for key, size in self.columns:
             tree.heading(key, text=key, anchor="w")
@@ -308,15 +352,35 @@ class BundleAuditDialog:
             self.tree.see(str(start))
         self._selected()
 
+    def _selected_rows(self):
+        return tuple(self.filtered[int(k)] for k in self.tree.selection())
+
     def _row(self):
-        keys = self.tree.selection()
-        return self.filtered[int(keys[0])] if keys else None
+        selected = self._selected_rows()
+        return selected[0] if len(selected) == 1 else None
 
     def _selected(self):
-        row = self._row()
+        selected = self._selected_rows()
         lines = []
         labels = []
-        if row:
+        if len(selected) > 1:
+            eligible = [
+                r for r in selected
+                if "revert_wrap" in self.allowed(r) and r.sha and not r.item.duplicate
+            ]
+            lines.append(f"{len(selected):,} bundles selected   ·   {len(eligible):,} eligible for Revert Auto-Wrap")
+            if eligible:
+                w = sum(getattr(r, "wrapped_slots", 0) for r in eligible)
+                c = sum(getattr(r, "continuation_boxes", 0) for r in eligible)
+                o = sum(getattr(r, "overflow_boxes", 0) for r in eligible)
+                il = sum(getattr(r, "illegal_break_slots", 0) for r in eligible)
+                lines.append(f"Wrapped slots: {w}   ·   PA-04 splits: {c}   ·   >3L boxes: {o}   ·   Illegal breaks: {il}")
+            for r in selected[:12]:
+                lines.append(f"  {r.item.relative}   [{r.status}]")
+            if len(selected) > 12:
+                lines.append(f"  … and {len(selected) - 12:,} more")
+        elif len(selected) == 1:
+            row = selected[0]
             item = row.item
             lines = [str(item.path), f"{item.family.name.upper()}   ·   {item.sid}   ·   {row.status}",
                      row.reason, f"Installed SHA-256   {row.sha or 'Unavailable'}"]
@@ -345,13 +409,24 @@ class BundleAuditDialog:
     def _controls(self):
         busy = bool(self.job)
         s = self.selection
-        row = self._row()
-        allowed = self.allowed(row) if row and s else set()
-        if not s or not s.installed or not row or not row.sha or row.item.duplicate:
-            allowed.difference_update(ACTIONS)
-        if row and s and s.installed and row.sha and not row.item.duplicate and not row.item.misnamed:
-            if self._backups(row):
-                allowed.add("restore")
+        selected = self._selected_rows()
+        row = selected[0] if len(selected) == 1 else None
+        if len(selected) > 1:
+            allowed = set()
+            if s and s.installed and any(
+                "revert_wrap" in self.allowed(r) and r.sha and not r.item.duplicate
+                for r in selected
+            ):
+                allowed.add("revert_wrap")
+        else:
+            allowed = self.allowed(row) if row and s else set()
+            if not s or not s.installed or not row or not row.sha or row.item.duplicate:
+                allowed.difference_update(ACTIONS)
+            if row and s and s.installed and row.sha and not row.item.duplicate and not row.item.misnamed:
+                if self._backups(row):
+                    allowed.add("restore")
+        if s and s.installed and any(getattr(r, "can_revert_wrap", False) for r in self.rows):
+            allowed.add("revert_wrap_all")
         for k in ("close", "browse", "cross"):
             allowed.add(k)
         if s and s.installed:
@@ -360,13 +435,17 @@ class BundleAuditDialog:
             allowed.add("prev")
         if (self.page + 1) * PAGE < len(self.filtered):
             allowed.add("next")
+        cancellable_job = (
+            self.job in ("scan", "preview", "revert_wrap_all")
+            or (self.job == "revert_wrap" and isinstance(self.pending, tuple))
+        )
         if busy:
             allowed = {"close"}
-        if self.job in (None, "scan", "preview"):
+        if self.job is None or cancellable_job:
             allowed.add("scan")
         for key, button in self.buttons.items():
             button.configure(state="normal" if key in allowed else "disabled")
-        self.buttons["scan"].configure(text="Cancel" if self.job in ("scan", "preview") else
+        self.buttons["scan"].configure(text="Cancel" if cancellable_job else
                                        "Re-scan" if self.rows else "Scan")
         for combo in (self.mode, self.family, self.filter):
             combo.configure(state="disabled" if busy else "readonly")
@@ -405,8 +484,55 @@ class BundleAuditDialog:
             self._start("clear", option=answer)
 
     def _request(self, action):
+        if self.job or self.buttons[action].instate(["disabled"]):
+            return
+        if action == "revert_wrap_all":
+            targets = tuple(r for r in self.rows if getattr(r, "can_revert_wrap", False))
+            if not targets:
+                return
+            w = sum(getattr(r, "wrapped_slots", 0) for r in targets)
+            c = sum(getattr(r, "continuation_boxes", 0) for r in targets)
+            o = sum(getattr(r, "overflow_boxes", 0) for r in targets)
+            il = sum(getattr(r, "illegal_break_slots", 0) for r in targets)
+            if not messagebox.askyesno(
+                ACTIONS[action],
+                f"Revert Auto Word Wrap across {len(targets):,} eligible ADV bundle(s)?\n\n"
+                f"Wrapped slots: {w}  ·  PA-04 splits: {c}  ·  >3L boxes: {o}  ·  Illegal breaks: {il}\n\n"
+                "Each file receives a verified .bak rollback before writing.\n"
+                "Clean open tabs will close. Unsaved edits block recovery.\nContinue?",
+                parent=self.window,
+                default="no",
+            ):
+                return
+            self._start("revert_wrap_all", targets)
+            return
+        if action == "revert_wrap":
+            selected = self._selected_rows()
+            targets = tuple(
+                r for r in selected
+                if "revert_wrap" in self.allowed(r) and r.sha and not r.item.duplicate
+            )
+            if not targets:
+                return
+            if len(targets) == 1:
+                self._confirm(targets[0], "revert_wrap", None)
+                return
+            w = sum(getattr(r, "wrapped_slots", 0) for r in targets)
+            c = sum(getattr(r, "continuation_boxes", 0) for r in targets)
+            if not messagebox.askyesno(
+                ACTIONS[action],
+                f"Revert Auto Word Wrap on {len(targets):,} selected ADV bundle(s)?\n\n"
+                f"Detected wrapped slots: {w}  ·  PA-04 splits: {c}\n\n"
+                "Each file receives a verified .bak rollback before writing.\n"
+                "Clean open tabs will close. Unsaved edits block recovery.\nContinue?",
+                parent=self.window,
+                default="no",
+            ):
+                return
+            self._start("revert_wrap", targets)
+            return
         row = self._row()
-        if self.job or not row or self.buttons[action].instate(["disabled"]):
+        if not row:
             return
         if action == "fill":
             self._start("preview", row)
@@ -422,7 +548,8 @@ class BundleAuditDialog:
     def _confirm(self, row, action, option):
         note = {"rename": f"Rename to {row.item.canonical.name}",
                 "quarantine": "Move this installed file into quarantine. A copy will be preserved.",
-                "repair": "Rebuild the container from CDN and preserve the aligned script."}.get(action)
+                "repair": "Rebuild the container from CDN and preserve the aligned script.",
+                "revert_wrap": "Deterministically unwrap soft breaks and merge verified PA-04 continuation boxes."}.get(action)
         if action == "restore":
             note = f"Replace with verified backup\n{option.path}"
         if action == "fill":
@@ -440,7 +567,8 @@ class BundleAuditDialog:
             self.status.configure(text="Another bundle tool is busy. Wait for it to finish.")
             return
         if job != "scan":
-            if not self.selection or (row is not None and not any(r is row for r in self.rows)):
+            check_rows = (row if isinstance(row, tuple) else (row,)) if row is not None else ()
+            if not self.selection or (check_rows and not all(any(r is existing for existing in self.rows) for r in check_rows)):
                 self.status.configure(text="Results changed. Scan again.")
                 return
             try:
@@ -456,7 +584,10 @@ class BundleAuditDialog:
                 return
         if job in ACTIONS:
             try:
-                self.reservation = host.reserve(self.app, row, job)
+                if isinstance(row, tuple):
+                    self.reservation = ("many", host.reserve_many(self.app, row, job))
+                else:
+                    self.reservation = ("one", host.reserve(self.app, row, job))
             except Exception as exc:
                 messagebox.showwarning(ACTIONS[job], str(exc), parent=self.window)
                 return
@@ -466,7 +597,9 @@ class BundleAuditDialog:
         self._scan_gen += 1
         self._controls()
         self.status.configure(text={"scan": "Scanning…", "clear": "Clearing cache…",
-                                    "preview": "Matching XUAT and backup literals…"}.get(job, "Recovering…"))
+                                    "preview": "Matching XUAT and backup literals…",
+                                    "revert_wrap": "Reverting Auto Word Wrap…",
+                                    "revert_wrap_all": "Reverting Auto Word Wrap…"}.get(job, "Recovering…"))
         self.progress.configure(mode="indeterminate")
         self.progress.start()
         thread = threading.Thread(target=_worker, name="Misora installed bundles", daemon=job not in ACTIONS,
@@ -506,8 +639,17 @@ class BundleAuditDialog:
         self.progress.stop()
         self.progress.configure(value=0, maximum=100)
         if self.reservation:
-            reservation, self.reservation = self.reservation, None
-            host.finish(self.app, reservation, job, not error)
+            kind, reservation = self.reservation
+            self.reservation = None
+            if kind == "many":
+                success_paths = (
+                    tuple(p for p, _rb, _info in payload[0]["reverted"])
+                    if (not error and payload and isinstance(payload[0], dict) and "reverted" in payload[0])
+                    else None
+                )
+                host.finish_many(self.app, reservation, job, success_paths)
+            else:
+                host.finish(self.app, reservation, job, not error)
             if self.closed:
                 return
         self._controls()
@@ -534,6 +676,43 @@ class BundleAuditDialog:
             self._confirm(row, "fill", result)
         elif job == "quarantine":
             host.handoff_retranslate(self.app, self.window, row.item, *result)
+        elif job in ("revert_wrap", "revert_wrap_all"):
+            if isinstance(result, dict):
+                reverted_n = len(result["reverted"])
+                total_n = result["total"]
+                failed = result["failed"]
+                header = (
+                    f"Cancelled after reverting {reverted_n} of {total_n} bundle(s). "
+                    "Already-written files remain on disk with .bak rollbacks."
+                    if result["cancelled"]
+                    else f"Reverted {reverted_n} of {total_n} bundle(s)."
+                )
+                lines = [
+                    header,
+                    f"Unwrapped slots: {result['unwrapped_slots']}   ·   "
+                    f"Merged PA-04 boxes: {result['merged_continuations']}   ·   "
+                    f"Fixed illegal breaks: {result['fixed_illegal_breaks']}",
+                ]
+                if result["skipped_multibreak"]:
+                    lines.append(f"Skipped multi-break slots (preserved): {result['skipped_multibreak']}")
+                if failed:
+                    lines.append(f"\nSkipped / Failed ({len(failed)}):")
+                    for rel, msg in failed[:8]:
+                        lines.append(f"  {rel}: {msg}")
+                    if len(failed) > 8:
+                        lines.append(f"  … and {len(failed) - 8} more")
+                self.status.configure(text=header)
+                messagebox.showinfo(ACTIONS[job], "\n".join(lines), parent=self.window)
+            else:
+                rollback, info = result
+                note = (
+                    f"Unwrapped slots: {info['unwrapped_slots']}   ·   "
+                    f"Merged PA-04 boxes: {info['merged_continuations']}   ·   "
+                    f"Fixed illegal breaks: {info['fixed_illegal_breaks']}\n"
+                    f"Skipped multi-break slots: {info['skipped_multibreak']}\n"
+                    f"Rollback file\n{rollback}"
+                )
+                messagebox.showinfo(ACTIONS[job], note, parent=self.window)
         else:
             if job == "rename":
                 note = f"Renamed to {result}"
@@ -562,6 +741,10 @@ class BundleAuditDialog:
             self.timer = None
         if self.reservation:
             self.app._bundle_mutating = ()
+            self.reservation = None
+        self.pending = None
+        self.rows = self.filtered = ()
+        self.backup_map.clear()
         setattr(self.app, host.DIALOGS[self.inspector], None)
         if not destroyed:
             with suppress(tk.TclError):

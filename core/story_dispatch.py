@@ -668,6 +668,22 @@ def _collect_stage0_candidates(lib, orig_run, sid, case, packet):
     return cand
 
 
+def _reserves_episode(lib, record, sid):
+    """Match scan's live reservations, including queued bindings not yet populated."""
+    if (not record.get("active") or sid not in record["bindings"] or sid in lib.installed
+            or record.get("errors", {}).get(sid, {}).get("isolated")):
+        return False
+    binding = record["bindings"][sid]
+    if binding and "hold" in binding:
+        return sid not in lib.proven and record["manifest"][sid] == lib.manifest.get(sid)
+    return True
+
+
+def _reserved_elsewhere(lib, run, sid):
+    return any(other != run and record.get("version") == 4 and _reserves_episode(lib, record, sid)
+               for other, record in lib.runs.items())
+
+
 def recover_isolations_stage0(lib, ids=None, *, dry_run: bool = False) -> dict[str, Any]:
     """Zero-token Stage-0 recovery: re-validate stored attempts under current host rules before LLM retry."""
     cases = lib.isolations
@@ -675,7 +691,7 @@ def recover_isolations_stage0(lib, ids=None, *, dry_run: bool = False) -> dict[s
         return {"resolved": [], "improved": [], "remaining": []}
     selected = select_targets(ids, cases, lib.family) if ids is not None else sorted(cases)
     glossary_cache: dict[str, Any] = {}
-    wrap = story_apply.wrapper(lib.wrap and lib.family is ADV) if not dry_run else None
+    wrap = None
     resolved: list[str] = []
     improved: list[str] = []
     remaining: list[str] = []
@@ -689,8 +705,8 @@ def recover_isolations_stage0(lib, ids=None, *, dry_run: bool = False) -> dict[s
         binding = (record or {}).get("bindings", {}).get(sid)
         if (not record or not binding or "hold" in binding
                 or lib.busy.get(sid) in _RECEIPT_ALERTS
-                or sid in lib.empty or sid in lib.installed
-                or sid in lib.busy or sid not in lib.available):
+                or sid in lib.empty or sid in lib.installed or sid not in lib.available
+                or _reserved_elsewhere(lib, orig_run, sid)):
             remaining.append(sid)
             continue
         original = record.get("manifest", {})
@@ -723,6 +739,8 @@ def recover_isolations_stage0(lib, ids=None, *, dry_run: bool = False) -> dict[s
                 if dry_run:
                     resolved.append(sid)
                     continue
+                if wrap is None:
+                    wrap = story_apply.wrapper(lib.wrap and lib.family is ADV)
                 try:
                     flags_by_id = record.setdefault("flags", {})
                     flags_by_id[sid] = (sum(map(len, report["flags"].values()))
@@ -751,6 +769,8 @@ def recover_isolations_stage0(lib, ids=None, *, dry_run: bool = False) -> dict[s
                     )
                     lib._resolve_case(sid, orig_run)
                     record.get("errors", {}).pop(sid, None)
+                    # Only the origin could own this reservation under the caller's lock.
+                    lib.busy.pop(sid, None)
                     touched_runs.add(orig_run)
                     resolved.append(sid)
                     continue
@@ -798,13 +818,15 @@ def recover_isolations_stage0(lib, ids=None, *, dry_run: bool = False) -> dict[s
 
 
 def retry_isolated(lib, ids=None, *, via="agent", no_db=False, batch_size=None, batch_tokens=None,
-                   web_publish=False, no_web_publish=False):
+                   web_publish=False, no_web_publish=False, _remaining=None):
     """Reserve a fresh run under the same lock as scan and dispatch."""
     _dispatch_options(via, batch_size, batch_tokens, web_publish, no_web_publish)
-    # Stage-0 zero-token recovery before dispatching any LLM retry job.
-    recover_isolations_stage0(lib, ids=ids)
+    # The launcher may have already recovered this selection under the same lock.
+    selected = (_remaining if _remaining is not None
+                else recover_isolations_stage0(lib, ids=ids)["remaining"])
+    if not selected:
+        return 0
     cases = lib.isolations
-    selected = select_targets(ids, cases, lib.family) if ids is not None else sorted(cases)
     chosen = {}
     with _progress.ProgressBar(len(selected), f"Checking {lib.family.name} isolations") as bar:
         for sid in selected:
@@ -820,8 +842,8 @@ def retry_isolated(lib, ids=None, *, via="agent", no_db=False, batch_size=None, 
                 if not lib.installed[sid].duplicates:
                     lib._resolve_case(sid, case["run"])
                 print(sid, lib.status(sid))
-            elif sid in lib.busy:
-                print(sid, "busy/" + lib.busy[sid])
+            elif sid in lib.busy or _reserved_elsewhere(lib, case["run"], sid):
+                print(sid, "busy/" + lib.busy.get(sid, "queued"))
             elif sid not in lib.available:
                 print(sid, "source unavailable")
             elif ((sid in original and original[sid] != lib.manifest[sid])
@@ -1407,7 +1429,6 @@ def collect(lib, run, archive=None, *, dry_run: bool = False):
     rejected = {}
     failed = False
     accepted = []
-    lib.accepted_archive = False
     inbox = checked(lib.root / "inbox")
     automatic = (archive is None and bool(record.get("batches"))
                  and record.get("via") in ("zip", "hybrid"))
@@ -1419,6 +1440,7 @@ def collect(lib, run, archive=None, *, dry_run: bool = False):
         archives = list(archive or ())
     if dry_run:
         return _collect_dry_run(lib, run, glossary, record, names, archives, automatic, archive)
+    lib.accepted_archive = False
     if archives:
         with _progress.ProgressBar(len(archives), f"Scanning returned ZIPs ({run})") as bar:
             for path in archives:

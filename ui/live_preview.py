@@ -254,23 +254,33 @@ def _sync_preview_tooltip(app, eff_mode: str, reason: Optional[str]) -> None:
 
 
 def _ensure_clean_editor_packed(app) -> None:
-    if getattr(app, "is_box0_active", False):
+    from ui.kernels.adv_host_kernel import ensure_clean_editor_and_ruler_packed
+    ensure_clean_editor_and_ruler_packed(app)
+
+
+def _ensure_txt_dialogue_editable(app, *, stamp_owner: bool = False) -> None:
+    """Unconditionally restore txt_dialogue state='normal' for editable story Dialogue."""
+    if getattr(app, "current_doc", None) is None or getattr(app, "is_box0_active", False):
         return
-    clean_row = getattr(app, "clean_editor_row", None)
-    if clean_row is None:
-        return
-    try:
-        if not clean_row.winfo_exists():
-            return
-        if not clean_row.winfo_manager():
-            ruler = getattr(app, "ruler_clean", None)
-            if getattr(app, "show_column_ruler", True) and ruler is not None and ruler.winfo_exists():
-                if ruler.winfo_manager():
-                    ruler.pack_forget()
-                ruler.pack(side="top", fill="x", pady=(0, 2))
-            clean_row.pack(fill="both", expand=True)
-    except Exception:
-        pass
+    txt = getattr(app, "txt_dialogue", None)
+    if txt is not None:
+        try:
+            if txt.winfo_exists() and str(txt.cget("state")) != "normal":
+                txt.config(state="normal")
+        except Exception:
+            pass
+    if (
+        stamp_owner
+        and not getattr(getattr(app, "var_continuous_view", None), "get", lambda: False)()
+        and callable(getattr(app, "_widget_owner_matches", None))
+        and callable(getattr(app, "_stamp_widget_owner", None))
+        and callable(getattr(app, "_expected_widget_owner", None))
+    ):
+        try:
+            if not app._widget_owner_matches("dialogue"):
+                app._stamp_widget_owner("dialogue", app._expected_widget_owner("dialogue"))
+        except Exception:
+            pass
 
 
 def render_now(app) -> None:
@@ -309,14 +319,9 @@ def hide_story_preview(app) -> None:
             editor_vp.pack(side="top", fill="both", expand=True)
     except Exception:
         pass
-    if prev_eff == "legacy":
-        txt = getattr(app, "txt_dialogue", None)
-        if txt is not None:
-            try:
-                if txt.winfo_exists():
-                    txt.config(state="normal")
-            except Exception:
-                pass
+    _ensure_clean_editor_packed(app)
+    _ensure_txt_dialogue_editable(app, stamp_owner=(prev_eff == "legacy"))
+    if prev_eff == "legacy" or getattr(app, "_preview_saved_editor_state", None) is not None:
         _restore_editor_state(app)
     _sync_preview_tooltip(app, "off", None)
 
@@ -363,17 +368,13 @@ def sync_split(app, *, render: bool = True) -> Tuple[str, Optional[str]]:
         if not editor_vp.winfo_manager():
             editor_vp.pack(side="top", fill="both", expand=True)
         _ensure_clean_editor_packed(app)
-        if prev_eff == "legacy":
-            if txt is not None and txt.winfo_exists():
-                txt.config(state="normal")
+        _ensure_txt_dialogue_editable(app, stamp_owner=(prev_eff == "legacy"))
+        if prev_eff == "legacy" or getattr(app, "_preview_saved_editor_state", None) is not None:
             _restore_editor_state(app)
     elif eff_mode == "split":
-        if prev_eff == "legacy":
-            if txt is not None and txt.winfo_exists():
-                txt.config(state="normal")
+        _ensure_txt_dialogue_editable(app, stamp_owner=(prev_eff == "legacy"))
+        if prev_eff == "legacy" or getattr(app, "_preview_saved_editor_state", None) is not None:
             _restore_editor_state(app)
-        elif txt is not None and txt.winfo_exists() and str(txt.cget("state")) != "normal":
-            txt.config(state="normal")
 
         if sep is not None and sep.winfo_exists() and not sep.winfo_manager():
             sep.pack(side="top", fill="x", before=canvas)
@@ -460,8 +461,13 @@ def schedule(app) -> None:
 
     def _run():
         vars(app).pop("_live_preview_timer", None)
-        if not vars(app).get("_destroyed"):
-            sync_split(app, render=True)
+        if vars(app).get("_destroyed"):
+            return
+        if get_user_mode(app) == "off" or not _story_eligible(app):
+            if get_effective_mode(app) != "off":
+                sync_split(app, render=False)
+            return
+        sync_split(app, render=True)
 
     try:
         app._live_preview_timer = app.after(35, _run)

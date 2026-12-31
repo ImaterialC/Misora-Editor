@@ -170,13 +170,35 @@ class AdvInspector(tk.Frame):
         self.app._adv_epoch = vars(self.app).get("_adv_epoch", 0) + 1
         self.app._adv_pending = self.app._adv_consent = None
 
+    @staticmethod
+    def _dispose_picker(picker):
+        try:
+            if not picker.winfo_exists():
+                return
+            try:
+                picker.tk.call("ttk::combobox::Unpost", str(picker))
+            except tk.TclError:
+                pass
+            for target in (str(picker), f"{picker}.popdown"):
+                try:
+                    if str(picker.tk.call("grab", "current", target)) == target:
+                        picker.tk.call("grab", "release", target)
+                except tk.TclError:
+                    pass
+            try:
+                picker.grab_release()
+            except tk.TclError:
+                pass
+            picker.destroy()
+        except tk.TclError:
+            pass
+
     def cancel_edit(self):
         self._invalidate()
         self.editing = None
         if self.picker is not None:
             picker, self.picker = self.picker, None
-            if picker.winfo_exists():
-                picker.destroy()
+            self._dispose_picker(picker)
 
     def _cancel(self, event=None):
         command = self.editing
@@ -230,7 +252,15 @@ class AdvInspector(tk.Frame):
             picker.bind(sequence, lambda e: "break")
 
         def post():
-            if self.picker is picker:
+            if (
+                self.picker is not picker
+                or self.state is None
+                or self.app._current_adv_state() is not self.state
+            ):
+                return
+            try:
+                if not picker.winfo_exists():
+                    return
                 picker.tk.call("ttk::combobox::Post", str(picker))
                 if size:
                     # Let the first typed digit replace the preset even while
@@ -241,19 +271,34 @@ class AdvInspector(tk.Frame):
                         for digit in "0123456789":
                             picker.tk.call("bind", listing, f"<KeyPress-{digit}>",
                                            f"{first_digit} {digit}; break")
+            except tk.TclError:
+                self.cancel_edit()
 
         def start_typing(digit):
-            if self.picker is picker:
+            if self.picker is not picker:
+                return
+            try:
+                if not picker.winfo_exists():
+                    return
                 picker.tk.call("ttk::combobox::Unpost", str(picker))
                 picker.focus_set()
                 picker.set(digit)
                 picker.icursor("end")
+            except tk.TclError:
+                self.cancel_edit()
 
         def leave():
-            if self.picker is picker:
+            if self.picker is not picker:
+                return
+            try:
+                if not picker.winfo_exists():
+                    self.cancel_edit()
+                    return
                 focus = str(self.tk.call("focus"))
                 if not focus.startswith(str(picker)):
                     self.cancel_edit()
+            except tk.TclError:
+                self.cancel_edit()
 
         picker.bind("<FocusOut>", lambda e: self.after_idle(leave))
         self.after_idle(post)
@@ -320,7 +365,7 @@ class AdvInspector(tk.Frame):
         if value is None or value == info.target.value:
             return self._cancel()
         picker, self.picker = self.picker, None
-        picker.destroy()
+        self._dispose_picker(picker)
         if info.reach:
             scope = self._ask_scope(info, value)
             if scope is None:

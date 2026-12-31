@@ -29,17 +29,17 @@ def bind_zone_help(canvas, origin, font, clean):
 
 
 
-def draw_calibrated_ruler(canvas, origin, widths, result, palette, font, selector):
+def draw_calibrated_ruler(canvas, origin, widths, result, palette, font, selector) -> bool:
     if getattr(result, "profile_id", None) != PROFILE_CALIBRATED_S23_NORMAL.profile_id:
-        return
+        return False
     width, height = canvas.winfo_width(), canvas.winfo_height()
     if not canvas.winfo_ismapped() or width <= origin + 2 or height < 6 or not widths:
-        return
+        return False
     steps = PROFILE_CALIBRATED_S23_NORMAL.steps
     positions = {s.digits: origin + widths[s.digits] for s in steps if s.digits in widths}
     cap = result.effective_limit_digits
-    if cap not in positions or len(positions) != len(steps):
-        return
+    if (cap is not None and cap not in positions) or len(positions) != len(steps):
+        return False
     lane = height - 2
     bounds = []
     if selector is not None and canvas.itemcget(selector, "state") != "hidden":
@@ -54,7 +54,7 @@ def draw_calibrated_ruler(canvas, origin, widths, result, palette, font, selecto
             canvas.create_rectangle(left, 0, right, height, outline="",
                                     fill=palette[step.tier]["band"], tags="reference_band")
         left = right
-    if cap and positions[57] < min(positions[cap], width):
+    if cap is not None and positions[57] < min(positions[cap], width):
         canvas.create_rectangle(positions[57], lane, min(width, positions[cap]), height,
                                 outline="", fill=palette[tiers[cap]]["hl_fg"], tags="extension")
 
@@ -62,7 +62,7 @@ def draw_calibrated_ruler(canvas, origin, widths, result, palette, font, selecto
     for digits, x in positions.items():
         if x >= width:
             continue
-        active = digits == cap
+        active = cap is not None and digits == cap
         color = palette[tiers[digits]]["hl_fg"]
         canvas.create_rectangle(max(origin, x - int(active)), 0 if active else lane - 5,
                                 x + 1, lane, fill=color, outline="", tags="boundary")
@@ -84,7 +84,8 @@ def draw_calibrated_ruler(canvas, origin, widths, result, palette, font, selecto
             tiers[digits] = tier
             positions[digits] = x
 
-    for digits in dict.fromkeys([57, 60, cap, *widths, *decades]):
+    label_digits = [57, 60, *((cap,) if cap is not None else ()), *widths, *decades]
+    for digits in dict.fromkeys(label_digits):
         x = positions.get(digits)
         tier = tiers.get(digits)
         if x is None or tier is None or x >= width:
@@ -103,3 +104,4 @@ def draw_calibrated_ruler(canvas, origin, widths, result, palette, font, selecto
             bounds.append(box)
     if selector is not None:
         canvas.tag_raise(selector)
+    return True

@@ -12,7 +12,7 @@ import hashlib
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from core.story_ast import (
     DEFAULT_BREAKER_IDS,
@@ -599,6 +599,113 @@ def restore_artificial_box_tags(
     return len(verified_box_records)
 
 
+def _normalize_merge_breaks(text: str, break_char: str) -> str:
+    if not text:
+        return ""
+    out = text
+    if break_char and break_char != "\n":
+        out = out.replace(break_char, "\n")
+    return out.replace("\r\n", "\n").replace("\r", "\n").replace("\\n", "\n")
+
+
+def merge_artificial_continuation_boxes(
+    doc: StoryDocument,
+    *,
+    target_box_indices: Optional[Set[int]] = None,
+    locked_box_indices: Optional[Set[int]] = None,
+) -> Tuple[int, Set[int]]:
+    """Merge verified PA-04 artificial continuation boxes back into their preceding box.
+
+    Fail-closed: only boxes where ``is_artificial_box(doc, idx)`` is True are ever
+    merged/deleted. Original story boxes are never deleted.
+
+    Returns ``(merged_count, touched_parent_uids)``.
+    """
+    if not isinstance(doc, StoryDocument) or len(doc.boxes) < 2:
+        return 0, set()
+
+    from .word_wrap import _join_unwrap_lines, strip_carryover_tag_seam
+
+    locked: Set[int] = set(locked_box_indices or ())
+
+    # Pre-compute root original ancestor for each artificial chain so targeting
+    # either a parent box or any of its continuations merges the chain cleanly.
+    root_of: Dict[int, int] = {}
+    for idx in range(len(doc.boxes)):
+        if is_artificial_box(doc, idx) and idx > 0:
+            root_of[idx] = root_of[idx - 1]
+        else:
+            root_of[idx] = idx
+
+    targeted_roots: Optional[Set[int]] = None
+    if target_box_indices is not None:
+        targeted_roots = {
+            root_of[i]
+            for i in target_box_indices
+            if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(doc.boxes)
+        }
+
+    merged_count = 0
+    touched_parent_uids: Set[int] = set()
+    brk = doc.break_char or "\n"
+
+    for idx in range(len(doc.boxes) - 1, 0, -1):
+        if not is_artificial_box(doc, idx):
+            continue
+        if targeted_roots is not None and root_of.get(idx) not in targeted_roots:
+            continue
+        if idx in locked or (idx - 1) in locked:
+            continue
+
+        cur = doc.boxes[idx]
+        parent = doc.boxes[idx - 1]
+        if len(cur.segs) != 1 or len(parent.segs) != 1:
+            continue
+        if parent.kind != cur.kind or parent.speaker != cur.speaker:
+            continue
+
+        parent_rec = parent.segs[0].record
+        cur_rec = cur.segs[0].record
+        if parent_rec.cmd_name == "print" and len(parent_rec.args) >= 2:
+            parent_arg_idx = 1
+        elif parent_rec.cmd_name == "tag" and len(parent_rec.args) >= 1:
+            parent_arg_idx = 0
+        else:
+            continue
+
+        if cur_rec.cmd_name == "print" and len(cur_rec.args) >= 2:
+            cur_arg_idx = 1
+        elif cur_rec.cmd_name == "tag" and len(cur_rec.args) >= 1:
+            cur_arg_idx = 0
+        else:
+            continue
+
+        orig_records = list(doc.records)
+        orig_removed = set(doc.removed_records)
+        orig_parent_args = list(parent_rec.args)
+        try:
+            parent_norm = _normalize_merge_breaks(parent_rec.args[parent_arg_idx], brk)
+            cont_norm = _normalize_merge_breaks(cur_rec.args[cur_arg_idx], brk)
+            left, right = strip_carryover_tag_seam(parent_norm, cont_norm)
+            if not right.strip():
+                merged_norm = left
+            else:
+                merged_norm = _join_unwrap_lines([left, right])
+            merged_text = merged_norm.replace("\n", brk) if brk != "\n" else merged_norm
+            parent_rec.args[parent_arg_idx] = merged_text
+            delete_artificial_box(doc, idx)
+            touched_parent_uids.discard(cur_rec.uid)
+            touched_parent_uids.add(parent_rec.uid)
+            merged_count += 1
+        except (ValueError, IndexError, RuntimeError):
+            parent_rec.args[:] = orig_parent_args
+            doc.records = orig_records
+            doc.removed_records = orig_removed
+            doc._rebuild_boxes()
+
+    return merged_count, touched_parent_uids
+
+
 __all__ = [
     "CONTINUATION_HAZARD_CMDS",
     "ARTIFICIAL_BOX_REGISTRY_SCHEMA",
@@ -608,6 +715,7 @@ __all__ = [
     "scan_continuation_hazards",
     "insert_continuation_box",
     "delete_artificial_box",
+    "merge_artificial_continuation_boxes",
     "build_artificial_box_descriptors",
     "save_artificial_box_registry_entry",
     "restore_artificial_box_tags",

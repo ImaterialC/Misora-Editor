@@ -278,6 +278,7 @@ def on_insert_continuation_box(self) -> bool:
         if isinstance(i, int) and 0 <= i < len(doc.boxes) and host._get_box_uid(doc.boxes[i]) is not None
     }
 
+    prev_owners = dict(getattr(self, "_widget_owners", {}) or {})
     self._clear_widget_owners()
     try:
         ins_idx = host.insert_continuation_box(doc, source_idx)
@@ -285,6 +286,7 @@ def on_insert_continuation_box(self) -> bool:
         doc.records = old_records
         doc.removed_records = old_removed
         doc._rebuild_boxes()
+        self._widget_owners = dict(prev_owners)
         self.logger.error("AST", f"Failed to insert continuation box after #{source_idx + 1}: {exc}")
         self.show_toast(f"Failed to insert continuation box: {exc}", is_error=True)
         return False
@@ -323,6 +325,7 @@ def on_insert_continuation_box(self) -> bool:
         doc._rebuild_boxes()
         self._modified_box_uids = old_modified_uids
         self._selected_boxes = old_selected_boxes
+        self._widget_owners = dict(prev_owners)
         self._resync_box_indices_from_uids()
         self.logger.error("AST", f"Failed to record continuation box undo delta: {exc}")
         self.show_toast(f"Failed to record continuation box undo state: {exc}", is_error=True)
@@ -486,6 +489,7 @@ def on_delete_artificial_box(self) -> bool:
         else None
     )
 
+    prev_owners = dict(getattr(self, "_widget_owners", {}) or {})
     self._clear_widget_owners()
     next_idx = 0
     try:
@@ -495,6 +499,7 @@ def on_delete_artificial_box(self) -> bool:
         doc.records = old_records
         doc.removed_records = old_removed
         doc._rebuild_boxes()
+        self._widget_owners = dict(prev_owners)
         if getattr(self, "logger", None):
             self.logger.error("AST", f"Failed to delete inserted box(es): {exc}")
         self.show_toast(f"Failed to delete inserted box(es): {exc}", is_error=True)
@@ -554,6 +559,7 @@ def on_delete_artificial_box(self) -> bool:
         self._modified_box_uids = old_modified_uids
         self._original_jp_by_uid = old_jp_by_uid
         self._selected_boxes = old_selected_boxes
+        self._widget_owners = dict(prev_owners)
         self._resync_box_indices_from_uids()
         if getattr(self, "logger", None):
             self.logger.error("AST", f"Failed to record inserted box deletion undo delta: {exc}")

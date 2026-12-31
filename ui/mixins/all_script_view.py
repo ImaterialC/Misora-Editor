@@ -1721,6 +1721,7 @@ class AllScriptViewMixin:
     def _render_continuous_view(self) -> None:
         """Render All Script via Virtualized Read-Only Card Pool or plain-text fallback (S10)."""
         _legacy_best_contrast_fg = resolve_legacy_callable("best_contrast_fg", best_contrast_fg)
+        prev_sup = getattr(self, "_suppress_continuous_events", False)
         self._suppress_continuous_events = True
         t = self.theme
         d_fam = getattr(self, "dialogue_font_family", self.prefs.get("dialogue_font_family", "Consolas"))
@@ -1805,7 +1806,7 @@ class AllScriptViewMixin:
             else:
                 self._redraw_pixel_rulers()
         finally:
-            self._suppress_continuous_events = False
+            self._suppress_continuous_events = prev_sup
 
     def _focus_continuous_box(
         self,

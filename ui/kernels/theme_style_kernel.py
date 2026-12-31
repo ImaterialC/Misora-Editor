@@ -1160,11 +1160,9 @@ def _on_toggle_column_ruler(self) -> None:
     self.show_column_ruler = visible
     if hasattr(self, "ruler_clean"):
         if visible:
-            if hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.ruler_clean):
-                try:
-                    self.ruler_clean.pack(before=self.clean_editor_row, side="top", fill="x", pady=(0, 2))
-                except Exception:
-                    self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
+            if not getattr(self, "is_box0_active", False):
+                from ui.kernels.adv_host_kernel import ensure_clean_editor_and_ruler_packed
+                ensure_clean_editor_and_ruler_packed(self)
         else:
             if self._is_widget_packed(self.ruler_clean):
                 self.ruler_clean.pack_forget()
@@ -1218,14 +1216,11 @@ def _highlight_secret_whitespace(self, text_widget: legacy.tk.Text) -> None:
 
 def _hide_dialogue_preview_and_restore_editor(self) -> None:
     """Restore the editor cleanly and synchronize the active preview layout."""
+    from ui.kernels.adv_host_kernel import ensure_clean_editor_and_ruler_packed
     from ui.live_preview import is_legacy_mode, sync_split
     sync_split(self)
-    if not is_legacy_mode(self) and hasattr(self, "clean_editor_row") and not self._is_widget_packed(self.clean_editor_row):
-        if self.show_column_ruler and hasattr(self, "ruler_clean"):
-            if self._is_widget_packed(self.ruler_clean):
-                self.ruler_clean.pack_forget()
-            self.ruler_clean.pack(side="top", fill="x", pady=(0, 2))
-        self.clean_editor_row.pack(fill="both", expand=True)
+    if not is_legacy_mode(self):
+        ensure_clean_editor_and_ruler_packed(self)
 
 
 def _render_dialogue_preview_frame(self, speaker: str, raw_text: str) -> None:

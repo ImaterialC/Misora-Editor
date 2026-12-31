@@ -28,6 +28,7 @@ from .story_config import (
     resolve_workflow_paths, select_targets, lock, checked, _workflow_module,
     _read_kyouka_inventory, _scan_redirected_resources_all, is_path_within,
 )
+from . import story_dispatch as _dispatch
 from .story_dispatch import (
     _batch_prompts, FAMILY_LABEL, _check_batch_size, _transport, _archive_return,
     estimate_episode_tokens,
@@ -545,8 +546,7 @@ def _select_runs(libraries, groups, choice, no_db):
     if not lib:
         return []
     if lib == "resume":
-        _resume(no_db, active)
-        return []
+        return _resume(no_db, active) or []
     print(examples[lib.family.name])
     print("Enter a selector, 'all' for all untranslated or 'new' for new only.")
     query = input("Selection (blank to cancel) > ").strip()
@@ -689,6 +689,8 @@ def _start(lib, no_db, run=None, *, libraries=None, server_url=None, cfg=None, s
     if choice in ("", "0"):
         return
     plans = _select_runs(libraries, groups, choice, no_db)
+    if plans in ("watch", "watch_auto"):
+        return plans
     if not plans:
         return
     total = sum(len(ids) for _, ids in plans)
@@ -1245,13 +1247,26 @@ def _show_runs(libraries, *, paths=None, sources=None, no_db=False, config_path=
 
 
 def _collect_all(libraries):
-    """Collect and apply all active runs across all story types in one pass."""
-    active_pairs = [(lib, r["run"]) for lib in libraries for r in _active(lib)]
+    """Collect all families under the menu's shared state lock."""
+    exit_code = 0
+    active_pairs = []
+    for lib in libraries:
+        runs = _active(lib)
+        if runs:
+            active_pairs.extend((lib, r) for r in runs)
+        elif lib.isolations:
+            # Active families already run Stage 0 at the end of collect/apply.
+            try:
+                _dispatch.recover_isolations_stage0(lib)
+            except _ERRORS as exc:
+                print(f"  {_TYPES[lib.family.name]} recovery failed: {exc}")
+                exit_code = 1
     if not active_pairs:
         print("No active runs.")
-        return 0
-    exit_code = 0
-    for idx, (lib, run) in enumerate(active_pairs, 1):
+    for idx, (lib, record) in enumerate(active_pairs, 1):
+        if not record["active"]:  # An earlier collect may have recovered this run.
+            continue
+        run = record["run"]
         print(f"\n[{idx}/{len(active_pairs)}] Collecting {_TYPES[lib.family.name]} · {run}")
         try:
             code = _collect_now(lib, run)
@@ -1317,13 +1332,16 @@ def watch_active_runs(paths, wrap, no_db, *, auto_apply: bool = False, interval:
 
 def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
     if not active:
+        if collect and libraries:
+            return _collect_all(libraries)
         print("No active runs.")
         return
     if collect:
         choices = {}
-        if len(active) > 1:
+        offer_all = len(active) > 1 or any(item.isolations and not _active(item) for item in libraries or ())
+        if offer_all:
             choices[(f"Collect & Apply ALL active runs ({len(active)})",
-                     "Validate (Check 1+2) and install verified work across all active runs.")] = "all"
+                     "Validate and install verified work and recover open isolations across all story types.")] = "all"
         else:
             only_lib, only_run = next(iter(active.values()))
             choices[(f"Collect & Apply {_TYPES[only_lib.family.name]} · {only_run}",
@@ -1332,7 +1350,7 @@ def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
                  "Poll active runs in-place without opening extra browser tabs. Ctrl+C stops.")] = "watch"
         choices[("Watch Live + Auto-Apply",
                  "Monitor active runs and automatically install verified episodes as they finish.")] = "watch_auto"
-        if len(active) > 1:
+        if offer_all:
             choices.update(active)
         selected = _workflow_module().choose("Collect & Apply", choices)
         if not selected:
@@ -1341,9 +1359,7 @@ def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
             _collect_all(libraries or list({lib for lib, _ in active.values()}))
             return
         if selected in ("watch", "watch_auto"):
-            any_lib = next(iter(active.values()))[0]
-            watch_active_runs(any_lib.paths, any_lib.wrap, no_db, auto_apply=selected == "watch_auto")
-            return
+            return selected
     else:
         selected = next(iter(active.values())) if len(active) == 1 else _workflow_module().choose("Active run", active)
     if not selected:
@@ -1393,7 +1409,7 @@ def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
     elif action == "collect":
         _collect_now(lib, run)
     elif action in ("watch", "watch_auto"):
-        watch_active_runs(lib.paths, lib.wrap, no_db, auto_apply=action == "watch_auto")
+        return action
     elif action == "resend":
         _start(lib, no_db, run)
     elif action == "cancel" and input(f"Cancel {run}? [y/N] ").strip().lower() in ("y", "yes"):
@@ -1403,9 +1419,9 @@ def _resume(no_db, active, *, collect=False, libraries=None, server_url=None):
 def _menu(lib, no_db, active, command, *, libraries=None, server_url=None, cfg=None, sources=None):
     libraries = libraries or [lib]
     if command == "1":
-        _start(lib, no_db, libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
+        return _start(lib, no_db, libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
     elif command in ("2", "9"):
-        _resume(no_db, active, collect=command == "2", libraries=libraries, server_url=server_url)
+        return _resume(no_db, active, collect=command == "2", libraries=libraries, server_url=server_url)
     elif command == "3":
         _undo_latest(libraries)
     elif command == "4":
@@ -1415,16 +1431,32 @@ def _menu(lib, no_db, active, command, *, libraries=None, server_url=None, cfg=N
         if item:
             _browse(item)
     elif command == "6":
-        pending = [item for item in libraries if item.isolations]
+        # The launcher holds the same lock from scan through dispatch. Recover
+        # every family before asking for a mode or touching GitHub.
+        pending = []
+        for item in libraries:
+            if not item.isolations:
+                continue
+            try:
+                stage0 = _dispatch.recover_isolations_stage0(item)
+            except _ERRORS as exc:
+                print(f"{_TYPES[item.family.name]} recovery failed: {exc}")
+                continue
+            if item.isolations:
+                pending.append((item, stage0["remaining"]))
         if not pending:
-            print("No open isolations.")
+            if not any(item.isolations for item in libraries):
+                print("No open isolations.")
             return
         options = _choose_dispatch(lib, ask_github=True)
         if options:
             _preflight_github_if_needed(lib, options)
-            for item in pending:
+            for item, remaining in pending:
                 try:
-                    item.retry_isolated(no_db=no_db, **options)
+                    retry = dict(options)
+                    if remaining:
+                        retry["_remaining"] = remaining
+                    item.retry_isolated(no_db=no_db, **retry)
                 except _ERRORS as exc:
                     print(f"{_TYPES[item.family.name]} retry failed: {exc}")
 
@@ -1601,8 +1633,11 @@ def _launcher(args, cfg, overrides, family):
                             # avoid redundant LipSync re-inspection on Option 1 when just scanned.
                             if command in ("2", "3", "6", "9"):
                                 libraries = _scan_libraries(lib, inspect=False, sha_cache=sha_cache, show_progress=False)
-                            _menu(libraries[0], no_db, _run_choices(libraries), command,
-                                  libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
+                            action = _menu(libraries[0], no_db, _run_choices(libraries), command,
+                                           libraries=libraries, server_url=server_url, cfg=cfg, sources=sources)
+                        # Watch acquires the state lock independently for each poll.
+                        if action in ("watch", "watch_auto"):
+                            watch_active_runs(paths, wrap, no_db, auto_apply=action == "watch_auto")
                     except KeyboardInterrupt:
                         print("\nCancelled. Returning to Main Menu.")
                     except _ERRORS as exc:
@@ -1702,6 +1737,22 @@ def _report_installed(rows):
         print(label, row.reason)
         if hasattr(row, "size"):
             print(" ", row.size, "bytes", row.sha, "verified backups", len(row.backups))
+        if getattr(row, "has_health_issues", False):
+            metrics = []
+            if getattr(row, "wrapped_slots", 0):
+                metrics.append(f"wrapped={row.wrapped_slots}")
+            if getattr(row, "continuation_boxes", 0):
+                metrics.append(f"pa04={row.continuation_boxes}")
+            if getattr(row, "overflow_boxes", 0):
+                metrics.append(f"over3L={row.overflow_boxes}")
+            if getattr(row, "illegal_break_slots", 0):
+                metrics.append(f"illegal={row.illegal_break_slots}")
+            if getattr(row, "stripped_break_slots", 0):
+                metrics.append(f"stripped={row.stripped_break_slots}")
+            if getattr(row, "empty_continuations", 0):
+                metrics.append(f"empty_pa04={row.empty_continuations}")
+            if metrics:
+                print("  health:", " ".join(metrics))
         for finding in getattr(row, "findings", ()):
             slot = finding.slot
             print(" ", finding.status, slot.key, "box", slot.box, "segment", slot.segment,
@@ -1761,6 +1812,20 @@ def _installed_action(audit, row, wrap, no_db, launch):
     if row.status == "MISNAMED":
         actions[(f"Auto-Rename to {row.item.canonical.name}", "Correct the installed filename without editing text.")] = "rename"
     elif not row.item.misnamed:
+        if (
+            integrity
+            and row.item.family is ADV
+            and row.status not in ("CORRUPT", "REPAIRABLE", "MISNAMED", "DUPLICATE_CONFLICT")
+        ):
+            actions[(
+                "Revert Auto Word Wrap (unwrap & merge PA-04 boxes)",
+                "Deterministically unwrap soft breaks and merge verified PA-04 continuation boxes.",
+            )] = "revert_wrap"
+            if getattr(row, "continuation_boxes", 0) > 0:
+                actions[(
+                    "Revert Auto Word Wrap (keep PA-04 boxes)",
+                    "Unwrap soft breaks while keeping PA-04 continuation boxes and updating the registry.",
+                )] = "revert_wrap_keep"
         if row.status == "REPAIRABLE":
             actions[("Repair vs CDN", "Rebuild from the original while keeping the aligned script.")] = "repair"
         if integrity and row.status == "CORRUPT" and row.cdn_sha:
@@ -1801,6 +1866,18 @@ def _installed_action(audit, row, wrap, no_db, launch):
     elif action == "rename":
         print("Renamed", health.auto_rename(audit, row))
         return "check-integrity"
+    elif action in ("revert_wrap", "revert_wrap_keep"):
+        rollback, info = health.revert_autowrap(
+            audit,
+            row,
+            merge_continuations=(action == "revert_wrap"),
+        )
+        print(
+            f"Reverted {row.item.relative}: unwrapped={info['unwrapped_slots']} "
+            f"merged_pa04={info['merged_continuations']} fixed_illegal={info['fixed_illegal_breaks']} "
+            f"skipped_multibreak={info['skipped_multibreak']} | Rollback: {rollback}"
+        )
+        return "check-integrity"
     else:
         rollback, inspection = health.recover(audit, row, backup=backup, fill=action == "fill")
         print("Rollback", rollback, "·", inspection.status)
@@ -1823,6 +1900,90 @@ def _make_audit_progress(action: str):
     return bar, callback
 
 
+def _confirm_batch(title: str, lines: list[str], *, yes: bool, interactive: bool) -> bool:
+    print(f"\n{title}")
+    for line in lines:
+        print(" ", line)
+    if yes:
+        return True
+    if not interactive:
+        print("Dry-run preview only. Re-run with --yes to apply.")
+        return False
+    return input("Proceed with batch operation [y/N] > ").strip().lower() == "y"
+
+
+def _run_batch_revert(
+    audit,
+    eligible,
+    *,
+    merge_continuations: bool = True,
+    flatten_all: bool = False,
+) -> int:
+    from .bundle_integrity import revert_autowrap
+
+    reverted = failed = 0
+    total_unwrapped = total_merged = total_illegal = 0
+    with _progress.ProgressBar(len(eligible), "Reverting Auto Word Wrap") as bar:
+        for row in eligible:
+            try:
+                _rb, info = revert_autowrap(
+                    audit,
+                    row,
+                    merge_continuations=merge_continuations,
+                    flatten_all=flatten_all,
+                )
+                reverted += 1
+                total_unwrapped += int(info.get("unwrapped_slots", 0))
+                total_merged += int(info.get("merged_continuations", 0))
+                total_illegal += int(info.get("fixed_illegal_breaks", 0))
+            except _ERRORS as exc:
+                failed += 1
+                print(f"Revert skipped/failed for {row.item.relative}: {exc}")
+            bar.advance(1, detail=str(row.item.relative))
+    print(
+        f"Batch Revert Auto-Wrap: reverted={reverted}/{len(eligible)} "
+        f"unwrapped={total_unwrapped} merged_pa04={total_merged} "
+        f"fixed_illegal={total_illegal} failed={failed}"
+    )
+    return reverted
+
+
+def _run_batch_rename(audit, misnamed) -> int:
+    from .bundle_integrity import auto_rename
+
+    renamed = failed = 0
+    with _progress.ProgressBar(len(misnamed), "Auto-Renaming misnamed bundles") as bar:
+        for row in misnamed:
+            try:
+                dest = auto_rename(audit, row)
+                renamed += 1
+                print("Renamed", dest)
+            except _ERRORS as exc:
+                failed += 1
+                print(f"Rename failed for {row.item.relative}: {exc}")
+            bar.advance(1, detail=str(row.item.relative))
+    print(f"Batch Auto-Rename: renamed={renamed}/{len(misnamed)} failed={failed}")
+    return renamed
+
+
+def _run_batch_repair(audit, repairable) -> int:
+    from .bundle_integrity import recover
+
+    repaired = failed = 0
+    with _progress.ProgressBar(len(repairable), "Repairing bundles vs CDN") as bar:
+        for row in repairable:
+            try:
+                rollback, inspection = recover(audit, row)
+                repaired += 1
+                print(f"Repaired {row.item.relative} ({inspection.status}) | Rollback: {rollback}")
+            except _ERRORS as exc:
+                failed += 1
+                print(f"Repair failed for {row.item.relative}: {exc}")
+            bar.advance(1, detail=str(row.item.relative))
+    print(f"Batch Repair vs CDN: repaired={repaired}/{len(repairable)} failed={failed}")
+    return repaired
+
+
 def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
     from .bundle_integrity import Audit, auto_rename, check_integrity
     from .story_family import family_for
@@ -1835,7 +1996,16 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
         if any(family_for(sid) not in families for sid in ids):
             raise ValueError("ID does not match --type")
     backup_dir = load_misora_config(cfg).get("backup_folder")
-    sync, deep, clear, fix = args.sync_cdn, args.deep, args.clear_cache, args.fix_names
+    sync = bool(getattr(args, "sync_cdn", False))
+    deep = bool(getattr(args, "deep", False))
+    clear = bool(getattr(args, "clear_cache", False))
+    fix = bool(getattr(args, "fix_names", False))
+    revert_wrap = bool(getattr(args, "revert_wrap", False))
+    keep_boxes = bool(getattr(args, "keep_boxes", False))
+    flatten_all = bool(getattr(args, "flatten_all", False))
+    repair_all = bool(getattr(args, "repair_all", False))
+    yes_flag = bool(getattr(args, "yes", False))
+    interactive = bool(launcher or getattr(args, "interactive", False))
     if launcher:
         title = "Check Installed Integrity" if action == "check-integrity" else "Inspect Installed Translations"
         families = _scope(title, "Scan installed files for")
@@ -1851,6 +2021,14 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
             if not mode:
                 return 0
             deep, clear = mode == "deep", mode == "clear"
+    def _rescan_integrity():
+        rbar, rprog = _make_audit_progress("check-integrity")
+        raudit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=rprog)
+        try:
+            return raudit, check_integrity(raudit, families=families, ids=ids)
+        finally:
+            rbar.close(clear=True)
+
     while True:
         bar, prog_cb = _make_audit_progress(action)
         audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=prog_cb)
@@ -1858,7 +2036,7 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
         try:
             if action == "check-integrity":
                 rows = check_integrity(audit, **selection)
-                if fix:
+                if fix and not repair_all:
                     for row in rows:
                         if row.status == "MISNAMED":
                             print("Renamed", auto_rename(audit, row))
@@ -1867,13 +2045,113 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
                 rows = inspect_translations(audit, deep=deep, clear_cache=clear, **selection)
         finally:
             bar.close(clear=True)
+        audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=lambda _m: None)
+
+        if action == "check-integrity" and repair_all:
+            misnamed = [r for r in rows if r.status == "MISNAMED"]
+            repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha]
+            revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
+            if not (misnamed or repairable or revertable):
+                print("Repair-All: no misnamed, repairable, or auto-wrapped bundles found.")
+            else:
+                mode_desc = "keep PA-04 boxes" if keep_boxes else "merge PA-04 boxes"
+                if flatten_all:
+                    mode_desc += ", flatten-all"
+                preview = [
+                    f"Phase 1 (Auto-Rename): {len(misnamed)} misnamed bundle(s)",
+                    f"Phase 2 (Repair vs CDN): {len(repairable)} repairable bundle(s)",
+                    f"Phase 3 (Revert Auto-Wrap, {mode_desc}): {len(revertable)} eligible ADV bundle(s) (+ any unlocked after rename/repair)",
+                ]
+                if _confirm_batch("Batch Repair-All Preview", preview, yes=yes_flag, interactive=interactive):
+                    if misnamed and _run_batch_rename(audit, misnamed):
+                        audit, rows = _rescan_integrity()
+                    repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha]
+                    if repairable and _run_batch_repair(audit, repairable):
+                        audit, rows = _rescan_integrity()
+                    revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
+                    if revertable and _run_batch_revert(
+                        audit,
+                        revertable,
+                        merge_continuations=not keep_boxes,
+                        flatten_all=flatten_all,
+                    ):
+                        audit, rows = _rescan_integrity()
+        elif action == "check-integrity" and revert_wrap:
+            revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
+            if not revertable:
+                print("Revert Auto-Wrap: no eligible ADV bundles with wrap/PA-04 health issues found.")
+            else:
+                mode_desc = "keep PA-04 boxes" if keep_boxes else "merge PA-04 boxes"
+                if flatten_all:
+                    mode_desc += ", flatten-all"
+                preview = [
+                    f"Target bundles: {len(revertable)} ADV bundle(s) ({mode_desc})",
+                    f"Wrapped slots: {sum(r.wrapped_slots for r in revertable)} | "
+                    f"PA-04 splits: {sum(r.continuation_boxes for r in revertable)} | "
+                    f">3L boxes: {sum(r.overflow_boxes for r in revertable)} | "
+                    f"Illegal breaks: {sum(r.illegal_break_slots for r in revertable)}",
+                ]
+                if _confirm_batch("Batch Revert Auto-Wrap Preview", preview, yes=yes_flag, interactive=interactive):
+                    if _run_batch_revert(
+                        audit,
+                        revertable,
+                        merge_continuations=not keep_boxes,
+                        flatten_all=flatten_all,
+                    ):
+                        audit, rows = _rescan_integrity()
+
         affected = _report_installed(rows)
-        sync = clear = fix = False
-        if not (launcher or args.interactive) or not affected:
+        sync = clear = fix = revert_wrap = repair_all = False
+        if not interactive or not affected:
             return int(bool(affected) and not launcher)
-        row = choose("Recover or inspect one installed file", affected)
-        if not row:
+
+        menu_options = {}
+        if action == "check-integrity":
+            revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
+            misnamed = [r for r in rows if r.status == "MISNAMED"]
+            repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha]
+            if revertable:
+                menu_options[(
+                    f"[BATCH] Revert Auto-Wrap for ALL {len(revertable)} health-issue ADV bundles",
+                    "Unwrap soft breaks and merge verified PA-04 continuation boxes.",
+                )] = ("__batch_revert__", revertable)
+            if misnamed:
+                menu_options[(
+                    f"[BATCH] Auto-Rename ALL {len(misnamed)} misnamed bundles",
+                    "Rename verified bare bundles to their canonical filenames.",
+                )] = ("__batch_rename__", misnamed)
+            if repairable:
+                menu_options[(
+                    f"[BATCH] Repair vs CDN ALL {len(repairable)} repairable bundles",
+                    "Rebuild mismatched containers from CDN while preserving aligned scripts.",
+                )] = ("__batch_repair__", repairable)
+        menu_options.update(affected)
+
+        picked = choose("Recover or inspect one installed file", menu_options)
+        if not picked:
             return 0
+        if isinstance(picked, tuple) and len(picked) == 2 and isinstance(picked[0], str) and picked[0].startswith("__batch_"):
+            kind, targets = picked
+            label = {
+                "__batch_revert__": f"Revert Auto-Wrap for {len(targets)} ADV bundle(s)",
+                "__batch_rename__": f"Auto-Rename {len(targets)} misnamed bundle(s)",
+                "__batch_repair__": f"Repair vs CDN for {len(targets)} repairable bundle(s)",
+            }[kind]
+            if input(f"Confirm {label} [y/N] > ").strip().lower() != "y":
+                continue
+            try:
+                if kind == "__batch_revert__":
+                    _run_batch_revert(audit, targets, merge_continuations=True, flatten_all=False)
+                elif kind == "__batch_rename__":
+                    _run_batch_rename(audit, targets)
+                elif kind == "__batch_repair__":
+                    _run_batch_repair(audit, targets)
+            except _ERRORS as exc:
+                print("Batch recovery stopped:", exc)
+            deep, clear, fix = True, False, False
+            continue
+
+        row = picked
         try:
             next_action = _installed_action(audit, row, wrap, no_db, not args.no_open)
         except _ERRORS as exc:

@@ -894,6 +894,8 @@ class AutoWordWrapDialog(tk.Toplevel):
         supports_structural = bool(getattr(doc, "supports_structural_edits", True)) if doc is not None else False
 
         default_scope = "selected" if sel_count > 0 else ("all" if is_box0 else "current")
+        self._supports_structural = supports_structural
+        self.var_action = tk.StringVar(master=self, value="wrap")
         self.var_scope = tk.StringVar(master=self, value=default_scope)
         self.var_preserve_breaks = tk.BooleanVar(master=self, value=True)
         self.var_tier2_tolerance = tk.BooleanVar(
@@ -904,8 +906,12 @@ class AutoWordWrapDialog(tk.Toplevel):
             master=self,
             value=bool(getattr(parent, "_ww_auto_insert_boxes", False)) if supports_structural else False,
         )
+        self.var_revert_merge_boxes = tk.BooleanVar(master=self, value=supports_structural)
+        self.var_revert_preserve_paragraphs = tk.BooleanVar(master=self, value=True)
 
         self._build_ui(t, sel_count, is_box0, total_boxes, supports_structural)
+        self.var_action.trace_add("write", lambda *_args: self._sync_action_state())
+        self._sync_action_state()
 
         self.update_idletasks()
         try:
@@ -942,11 +948,38 @@ class AutoWordWrapDialog(tk.Toplevel):
 
         tk.Label(
             container,
-            text="Wraps overflowing lines losslessly while skipping 🔒 locked boxes.",
+            text="Wrap overflowing lines losslessly or revert Auto Word Wrap while skipping 🔒 locked boxes.",
             font=("Segoe UI", 8),
             bg=t["bg_panel"],
             fg=t["fg_muted"],
-        ).pack(anchor="w", pady=(2, 10))
+        ).pack(anchor="w", pady=(2, 8))
+
+        action_box = tk.LabelFrame(
+            container,
+            text="Action",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            pady=6,
+        )
+        action_box.pack(fill="x", pady=(0, 8))
+
+        ttk.Radiobutton(
+            action_box,
+            text=f"Wrap Lines ({DIALOGUE_MAX_DIGITS}d × {DIALOGUE_MAX_LINES})",
+            variable=self.var_action,
+            value="wrap",
+            style="Panel.TRadiobutton",
+        ).pack(anchor="w", pady=1)
+
+        ttk.Radiobutton(
+            action_box,
+            text="Revert Auto-Wrap (Unwrap)",
+            variable=self.var_action,
+            value="revert",
+            style="Panel.TRadiobutton",
+        ).pack(anchor="w", pady=1)
 
         scope_box = tk.LabelFrame(
             container,
@@ -1000,21 +1033,23 @@ class AutoWordWrapDialog(tk.Toplevel):
         )
         opt_box.pack(fill="x", pady=(0, 10))
 
-        ttk.Radiobutton(
+        rb_preserve = ttk.Radiobutton(
             opt_box,
             text="Preserve existing line breaks (wrap long lines only)",
             variable=self.var_preserve_breaks,
             value=True,
             style="Panel.TRadiobutton",
-        ).pack(anchor="w", pady=1)
+        )
+        rb_preserve.pack(anchor="w", pady=1)
 
-        ttk.Radiobutton(
+        rb_reflow = ttk.Radiobutton(
             opt_box,
             text="Reflow all paragraphs",
             variable=self.var_preserve_breaks,
             value=False,
             style="Panel.TRadiobutton",
-        ).pack(anchor="w", pady=1)
+        )
+        rb_reflow.pack(anchor="w", pady=1)
 
         smart_box = tk.LabelFrame(
             container,
@@ -1025,14 +1060,15 @@ class AutoWordWrapDialog(tk.Toplevel):
             padx=10,
             pady=6,
         )
-        smart_box.pack(fill="x", pady=(0, 10))
+        smart_box.pack(fill="x", pady=(0, 8))
 
-        ttk.Checkbutton(
+        chk_tol = ttk.Checkbutton(
             smart_box,
             text="Allow wrap tolerance (55–59d, up to 3 lines)",
             variable=self.var_tier2_tolerance,
             style="Panel.TCheckbutton",
-        ).pack(anchor="w", pady=1)
+        )
+        chk_tol.pack(anchor="w", pady=1)
         tk.Label(
             smart_box,
             text="Leave lines up to 59d (≤3L) unwrapped; wrap ≥60d or ≥4L strictly to 54d.",
@@ -1066,14 +1102,71 @@ class AutoWordWrapDialog(tk.Toplevel):
             justify="left",
         ).pack(anchor="w", padx=(20, 0), pady=(0, 1))
 
+        revert_box = tk.LabelFrame(
+            container,
+            text="Revert Options",
+            bg=t["bg_panel"],
+            fg=fg_panel,
+            font=("Segoe UI", 9, "bold"),
+            padx=10,
+            pady=6,
+        )
+        revert_box.pack(fill="x", pady=(0, 10))
+
+        chk_revert_merge = ttk.Checkbutton(
+            revert_box,
+            text="Merge verified PA-04 continuation boxes",
+            variable=self.var_revert_merge_boxes,
+            style="Panel.TCheckbutton",
+            state="disabled",
+        )
+        chk_revert_merge.pack(anchor="w", pady=1)
+
+        chk_revert_para = ttk.Checkbutton(
+            revert_box,
+            text="Preserve blank-line paragraphs when unwrapping",
+            variable=self.var_revert_preserve_paragraphs,
+            style="Panel.TCheckbutton",
+            state="disabled",
+        )
+        chk_revert_para.pack(anchor="w", pady=1)
+
+        self._wrap_option_widgets = (rb_preserve, rb_reflow, chk_tol)
+        self._chk_auto_ins = chk_auto_ins
+        self._chk_revert_merge = chk_revert_merge
+        self._chk_revert_para = chk_revert_para
+
         btn_row = tk.Frame(container, bg=t["bg_panel"])
         btn_row.pack(fill="x", side="bottom")
 
         ttk.Button(btn_row, text="Cancel", style="TButton", command=self._on_close).pack(side="right", padx=(6, 0))
-        ttk.Button(btn_row, text="Apply Wrap", style="Pink.TButton", command=self._on_apply).pack(side="right")
+        self._btn_apply = ttk.Button(btn_row, text="Apply Wrap", style="Pink.TButton", command=self._on_apply)
+        self._btn_apply.pack(side="right")
+
+    def _sync_action_state(self) -> None:
+        is_revert = self.var_action.get() == "revert"
+        wrap_state = "disabled" if is_revert else "normal"
+        for widget in self._wrap_option_widgets:
+            widget.configure(state=wrap_state)
+        self._chk_auto_ins.configure(
+            state="normal" if (not is_revert and self._supports_structural) else "disabled"
+        )
+        self._chk_revert_merge.configure(
+            state="normal" if (is_revert and self._supports_structural) else "disabled"
+        )
+        self._chk_revert_para.configure(state="normal" if is_revert else "disabled")
+        self._btn_apply.configure(text="Apply Revert" if is_revert else "Apply Wrap")
 
     def _on_apply(self) -> None:
         scope = self.var_scope.get()
+        if self.var_action.get() == "revert":
+            self.applied_stats = self.app.revert_auto_word_wrap(
+                scope=scope,
+                merge_continuations=bool(self.var_revert_merge_boxes.get()),
+                preserve_blank_paragraphs=bool(self.var_revert_preserve_paragraphs.get()),
+            )
+            self._on_close()
+            return
         reflow = not bool(self.var_preserve_breaks.get())
         allow_tol = bool(self.var_tier2_tolerance.get())
         auto_ins = bool(self.var_auto_insert_boxes.get())

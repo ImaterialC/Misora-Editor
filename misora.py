@@ -138,7 +138,7 @@ try:
         classify_cleanup_candidates, execute_cleanup, delete_empty_xuat_files,
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
         TIER_BOUNDARY_DIGITS, compute_dialogue_tier, compute_tier_reference_widths, get_tier_palette,
-        game_to_xuat, WrapResult, split_wrapped_lines_into_boxes, wrap_text,
+        game_to_xuat, UnwrapResult, WrapResult, split_wrapped_lines_into_boxes, strip_carryover_tag_seam, unwrap_text, wrap_text,
     )
     from misora.core.ai_prompt_presets import (
         DEFAULT_QUICK_LAUNCH_TARGETS,
@@ -153,6 +153,7 @@ try:
         insert_continuation_box,
         is_artificial_box,
         is_continuation_record,
+        merge_artificial_continuation_boxes,
         restore_artificial_box_tags,
         save_artificial_box_registry_entry,
         scan_continuation_hazards,
@@ -243,7 +244,7 @@ except ImportError:
         classify_cleanup_candidates, execute_cleanup, delete_empty_xuat_files,
         FontManager, PRESET_GLOBAL, PRESET_JP, BUILTIN_FONT_PRESETS,
         TIER_BOUNDARY_DIGITS, compute_dialogue_tier, compute_tier_reference_widths, get_tier_palette,
-        game_to_xuat, WrapResult, split_wrapped_lines_into_boxes, wrap_text,
+        game_to_xuat, UnwrapResult, WrapResult, split_wrapped_lines_into_boxes, strip_carryover_tag_seam, unwrap_text, wrap_text,
     )
     from core.ai_prompt_presets import (
         DEFAULT_QUICK_LAUNCH_TARGETS,
@@ -264,6 +265,7 @@ except ImportError:
         insert_continuation_box,
         is_artificial_box,
         is_continuation_record,
+        merge_artificial_continuation_boxes,
         restore_artificial_box_tags,
         save_artificial_box_registry_entry,
         scan_continuation_hazards,
@@ -3026,6 +3028,11 @@ class MisoraApp(ChromeMixin, PanelsMixin, BottomDockMixin, SideDrawerMixin, Spea
             allow_tier2_tolerance: bool = False, auto_insert_boxes: bool = False) -> Dict[str, int]:
         return word_wrap_kernel.apply_auto_word_wrap(self, scope, reflow_existing_breaks,
             allow_tier2_tolerance=allow_tier2_tolerance, auto_insert_boxes=auto_insert_boxes)
+
+    def revert_auto_word_wrap(self, scope: str = "all", *, merge_continuations: bool = True,
+            preserve_blank_paragraphs: bool = True) -> Dict[str, int]:
+        return word_wrap_kernel.revert_auto_word_wrap(self, scope,
+            merge_continuations=merge_continuations, preserve_blank_paragraphs=preserve_blank_paragraphs)
 
     def on_open_auto_word_wrap(self) -> Optional["AutoWordWrapDialog"]:
         return word_wrap_kernel.on_open_auto_word_wrap(self)

@@ -1,13 +1,15 @@
 """Installed bundle structure, identity and recovery actions."""
+from core.story_family import ADV
 from ui.dialogs.bundle_audit_common import BundleAuditDialog
 
 
 class BundleIntegrityDialog(BundleAuditDialog):
     title = "Bundle Integrity Checker"
     inspector = False
+    multi_select = True
     cross_label = "Inspect Translations…"
     open_label = "Open in Editor"
-    actions = ("rename", "repair")
+    actions = ("rename", "repair", "revert_wrap", "revert_wrap_all")
     columns = (("Bundle", 230), ("Status", 230), ("CDN", 115), ("Bytes", 106), ("Backups", 90))
     errors = {"CORRUPT", "DUPLICATE_CONFLICT"}
 
@@ -19,14 +21,26 @@ class BundleIntegrityDialog(BundleAuditDialog):
             allowed.add("rename")
         if row.status == "REPAIRABLE" and row.cdn_sha:
             allowed.add("repair")
-        if row.status in {"CORRUPT", "REPAIRABLE"}:
+        if (
+            row.item.family is ADV
+            and not row.item.duplicate
+            and not row.item.misnamed
+            and row.status not in ("CORRUPT", "REPAIRABLE", "DUPLICATE_CONFLICT", "MISNAMED")
+        ):
+            allowed.add("revert_wrap")
+        if row.status in {"CORRUPT", "REPAIRABLE", "HEALTH_ISSUE"}:
             allowed.add("quarantine")
         return allowed
 
     def counts(self, rows):
         bad = sum(r.status != "OK" for r in rows)
+        health = sum(r.status == "HEALTH_ISSUE" for r in rows)
         offline = sum(r.cdn_missing for r in rows)
-        return f"{len(rows):,} scanned   ·   {bad:,} problems   ·   {offline:,} without CDN"
+        parts = [f"{len(rows):,} scanned", f"{bad:,} problems"]
+        if health:
+            parts.append(f"{health:,} health issue{'s' if health != 1 else ''}")
+        parts.append(f"{offline:,} without CDN")
+        return "   ·   ".join(parts)
 
     def values(self, row):
         return (str(row.item.relative), row.status, "Unavailable" if row.cdn_missing else "Checked",
@@ -37,6 +51,18 @@ class BundleIntegrityDialog(BundleAuditDialog):
             yield f"Local checks only. CDN comparison unavailable. {row.cdn_warning}"
         if row.item.misnamed:
             yield f"Expected filename   {row.item.canonical.name}"
+        if row.wrapped_slots:
+            yield f"Wrapped slots   {row.wrapped_slots}"
+        if row.overflow_boxes:
+            yield f">3L boxes   {row.overflow_boxes}"
+        if row.continuation_boxes:
+            yield f"PA-04 splits   {row.continuation_boxes}"
+        if row.illegal_break_slots:
+            yield f"Illegal breaks   {row.illegal_break_slots}"
+        if row.stripped_break_slots:
+            yield f"Stripped breaks   {row.stripped_break_slots}"
+        if row.empty_continuations:
+            yield f"Empty PA-04   {row.empty_continuations}"
         if row.item.duplicate:
             yield "Multiple files share this ID. Resolve the conflict manually before recovery."
         elif row.status == "CORRUPT":
@@ -45,3 +71,5 @@ class BundleIntegrityDialog(BundleAuditDialog):
             yield "Repair replaces mismatched container data and keeps the aligned script."
         elif row.status == "MISNAMED":
             yield "Rename to the canonical filename, then scan again to check for other problems."
+        elif row.status == "HEALTH_ISSUE":
+            yield "Formatting/wrap anomalies detected. Use Revert Auto-Wrap to unwrap soft breaks and merge verified PA-04 boxes."

@@ -163,6 +163,86 @@ def finish(app, reservation, action, success):
         app.open_file(previous)
 
 
+def reserve_many(app, rows, action):
+    """Validate all targeted open tabs upfront, lock all paths, and close clean open tabs."""
+    if vars(app).get("_bundle_mutating"):
+        raise ValueError("Another recovery is running.")
+    paths = []
+    seen = set()
+    for row in rows:
+        p = row.item.path
+        key = canonical_path_key(p.resolve())
+        if key not in seen:
+            seen.add(key)
+            paths.append(p)
+    if not paths:
+        raise ValueError("No eligible bundles selected.")
+
+    # Validate ALL targeted open tabs before closing ANY tab.
+    previous = app.current_file_path
+    active_key = canonical_path_key(Path(previous).resolve()) if previous else None
+    if active_key in seen:
+        if _editing(app):
+            raise ValueError("Finish the pending raw, speaker or ADV edit before recovery.")
+        if not app._flush_active_widget() or (vars(app).get("_qe_session") or {}).get("dirty"):
+            raise ValueError("Finish editing the active document before recovery.")
+        if app.is_dirty:
+            raise ValueError("One or more targeted files have unsaved edits. Save or discard them before recovery.")
+        if _open_key(app, previous) is None:
+            raise ValueError("The active document is not registered. Close it before recovery.")
+
+    for p in paths:
+        open_k = _open_key(app, p)
+        if open_k is not None and app.open_documents[open_k].get("dirty"):
+            raise ValueError(f"'{p.name}' has unsaved edits. Save or discard them before recovery.")
+
+    app._bundle_mutating = frozenset(seen)
+    closed_paths = []
+    active_closed = None
+    try:
+        for p in paths:
+            open_k = _open_key(app, p)
+            if open_k is None:
+                continue
+            was_active = bool(active_key is not None and canonical_path_key(p.resolve()) == active_key)
+            if not app.close_file(open_k) or _open_key(app, p) is not None:
+                raise ValueError(f"The document '{p.name}' could not be closed. Recovery cancelled.")
+            closed_paths.append(p)
+            if was_active:
+                active_closed = p
+        return tuple(paths), tuple(closed_paths), active_closed, app.current_file_path
+    except Exception:
+        app._bundle_mutating = ()
+        for p in closed_paths:
+            if p.is_file():
+                app.open_file(p)
+        if active_closed and active_closed.is_file():
+            app.open_file(active_closed)
+        raise
+
+
+def finish_many(app, reservation, action, success_paths=None):
+    """Release multi-file mutation lock, invalidate caches, and reopen clean tabs."""
+    all_paths, closed_paths, active_closed, expected_current = reservation
+    app._bundle_mutating = ()
+    mutated = tuple(dict.fromkeys(success_paths)) if success_paths else all_paths
+    invalidate_after_bundle_mutation(app, mutated, renamed=False)
+    if not closed_paths:
+        return
+    if app.current_file_path != expected_current or _editing(app):
+        return
+    if expected_current and (not app._flush_active_widget() or app.is_dirty
+                             or (vars(app).get("_qe_session") or {}).get("dirty")):
+        return
+    for p in closed_paths:
+        if p.is_file():
+            app.open_file(p)
+    if active_closed and active_closed.is_file():
+        app.open_file(active_closed)
+    elif expected_current and Path(expected_current).is_file():
+        app.open_file(expected_current)
+
+
 def open_bundle_and_jump(app, path, *, target=None, sha=None):
     if _editing(app):
         app.set_status("Finish the pending raw, speaker or ADV edit before opening a bundle.", is_error=True)

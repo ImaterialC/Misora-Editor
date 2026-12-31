@@ -720,26 +720,23 @@ class GlossaryPlaceholderEngine:
 
         # Deterministic host-side auto-fix for unambiguous context-proven error/warning avoid hits,
         # with automatic rollback if re-check fails.
-        pre_autofix = restored
+        norm_restored = re.sub(r"\\n|\r\n|\r|\n", " ", restored)
         fixed_en, applied_fixes = self._auto_fix_avoid_restored(restored, audit_ids)
         if applied_fixes:
             norm_fixed = re.sub(r"\\n|\r\n|\r|\n", " ", fixed_en)
-            pre_spans = [m.group(0) for m in STRUCTURAL_PROTECTED_RE.finditer(pre_autofix)]
+            pre_spans = [m.group(0) for m in STRUCTURAL_PROTECTED_RE.finditer(restored)]
             fix_spans = [m.group(0) for m in STRUCTURAL_PROTECTED_RE.finditer(fixed_en)]
-            has_new_eq = ("=" in fixed_en and "=" not in pre_autofix)
             if (
                 len(fixed_en) <= MAX_TRANSLATION
-                and not has_new_eq
+                and not ("=" in fixed_en and "=" not in restored)
                 and not LEAK_RE.search(fixed_en)
                 and pre_spans == fix_spans
                 and not any(pat_re.search(norm_fixed) for _, pat_re, _ in self.forbidden_rhs)
+                and not self._has_avoid_error(norm_fixed, audit_ids)
             ):
                 restored = fixed_en
+                norm_restored = norm_fixed
                 auto_fixes = applied_fixes
-            else:
-                restored = pre_autofix
-
-        norm_restored = re.sub(r"\\n|\r\n|\r|\n", " ", restored)
 
         for pat_id, pat_re, reason in self.forbidden_rhs:
             if pat_re.search(norm_restored):
@@ -788,6 +785,17 @@ class GlossaryPlaceholderEngine:
             advisories=advisories,
             auto_fixes=auto_fixes,
         )
+
+    def _has_avoid_error(self, normalized: str, audit_ids: Sequence[int]) -> bool:
+        """Only commit a clean candidate. Audit the original on rollback."""
+        for eid in audit_ids:
+            entry = self.entries_by_id.get(eid)
+            if not entry or entry.get("enforce") != "error":
+                continue
+            for bad in entry.get("avoid", ()):
+                if _avoid_pattern_for_entry(bad, entry).search(normalized):
+                    return True
+        return False
 
     def _auto_fix_avoid_restored(
         self, restored: str, audit_ids: Sequence[int]
