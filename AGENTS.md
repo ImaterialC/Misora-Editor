@@ -60,4 +60,6 @@ This contract applies to every coding agent (web, desktop, IDE, or local PC). Do
 ## Delivery
 Report the branch/PR, changed paths, checks actually run, limitations, and rollback. Keep code changes out of a documentation-only scope.
 
+Store plans, reports, reviews, handovers, references, and temp docs in `https://github.com/ImaterialC/A` (`D:\A\Misora\`). **`main` only:** commit/push directly to `main`; no branches, PRs, extra clones, or worktrees for `A`.
+
 After every merge, immediately remove the worktrees, local branches, build outputs, and temporary files or environments you created for that task. Preserve pre-existing and unrelated files and branches. Verify the cleanup before reporting the merge as complete.
