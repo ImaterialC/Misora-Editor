@@ -14,9 +14,15 @@ from core.raw_text_snapshot import (
     transform_raw_text,
 )
 from core.undo_journal import BoxSnapshotReplaceDelta
-from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.legacy_seam import is_alt_modifier, resolve_legacy_callable, resolve_legacy_symbol
 from ui.ruby_view import RubyCanvasView
-from ui.theme_utils import HEX_COLOR_RE, _ensure_wcag_fg, best_contrast_fg, wcag_relative_luminance
+from ui.theme_utils import (
+    HEX_COLOR_RE,
+    _ensure_wcag_fg,
+    best_contrast_fg,
+    get_text_selection_palette,
+    wcag_relative_luminance,
+)
 
 
 def _compute_readonly_tint(bg_hex: str) -> str:
@@ -122,7 +128,7 @@ class BottomDockMixin:
             self.qe_body_wrap,
             wrap="none",
             undo=False,
-            exportselection=True,
+            exportselection=False,
             font=d_font_tuple,
             bg=t["bg_editor"],
             fg=qe_editor_fg,
@@ -156,10 +162,10 @@ class BottomDockMixin:
         self.txt_quick_edit.bind("<<Paste>>", lambda _e: self.after_idle(self._on_quick_edit_changed))
         self.txt_quick_edit.bind("<<Cut>>", lambda _e: self.after_idle(self._on_quick_edit_changed))
         self.txt_quick_edit.bind("<FocusOut>", self._on_quick_edit_focus_out)
-        self.txt_quick_edit.bind("<Control-z>", lambda e: self._shortcut_undo())
-        self.txt_quick_edit.bind("<Control-y>", lambda e: self._shortcut_redo())
-        self.txt_quick_edit.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
-        self.txt_quick_edit.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
+        self.txt_quick_edit.bind("<Control-z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_undo())
+        self.txt_quick_edit.bind("<Control-y>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
+        self.txt_quick_edit.bind("<Control-Shift-Z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
+        self.txt_quick_edit.bind("<Control-Shift-z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
         self._qe_seg_widgets: list[tk.Text] = []
 
         # Raw Commands Tab Body (preserves lbl_raw_title == "Raw Commands" & S19 Edit Raw v2)
@@ -235,6 +241,7 @@ class BottomDockMixin:
             raw_container,
             wrap="none",
             state="disabled",
+            exportselection=False,
             font=("Consolas", r_sz),
             bg=self._shift_hex(t["bg_editor"], -6),
             fg=t["fg_muted"],
@@ -546,6 +553,7 @@ class BottomDockMixin:
                         widget.configure(**kwargs)
                 except Exception:
                     pass
+        sel_pal = get_text_selection_palette(theme)
         widget = getattr(self, "txt_quick_edit", None)
         if widget is not None:
             try:
@@ -556,10 +564,9 @@ class BottomDockMixin:
                             theme["fg_text"], theme["bg_editor"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
                         ),
                         insertbackground=theme["misora_pink"],
-                        selectbackground=theme["highlight_bg"],
-                        selectforeground=_ensure_wcag_fg(
-                            theme["fg_text"], theme["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
-                        ),
+                        selectbackground=sel_pal["bg"],
+                        selectforeground=sel_pal["fg"],
+                        inactiveselectbackground=sel_pal["inactive_bg"],
                     )
             except Exception:
                 pass
@@ -575,15 +582,13 @@ class BottomDockMixin:
                     raw_fg = _ensure_wcag_fg(
                         theme["fg_text"], readonly_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
                     )
-                    raw_sel_fg = _ensure_wcag_fg(
-                        theme["fg_text"], theme["highlight_bg"], "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
-                    )
                     raw_text.configure(
                         bg=readonly_bg,
                         fg=raw_fg,
                         insertbackground=theme["misora_pink"],
-                        selectbackground=theme["highlight_bg"],
-                        selectforeground=raw_sel_fg,
+                        selectbackground=sel_pal["bg"],
+                        selectforeground=sel_pal["fg"],
+                        inactiveselectbackground=sel_pal["inactive_bg"],
                     )
                     get_font = getattr(self, "_get_dialogue_font_tuple", None)
                     font_spec = get_font(getattr(self, "dialogue_font_size", 10)) if callable(get_font) else raw_text.cget("font")
@@ -595,8 +600,9 @@ class BottomDockMixin:
                             bg=readonly_bg,
                             fg=raw_fg,
                             ruby_fg=theme["fg_muted"],
-                            select_bg=theme["highlight_bg"],
-                            select_fg=raw_sel_fg,
+                            select_bg=sel_pal["bg"],
+                            select_fg=sel_pal["fg"],
+                            inactive_select_bg=sel_pal["inactive_bg"],
                             border_col=theme["border"],
                             base_font_spec=font_spec,
                         )
@@ -807,10 +813,7 @@ class BottomDockMixin:
             fg = _ensure_wcag_fg(
                 theme.get("fg_text", "#221833"), readonly_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
             )
-            sel_bg = theme.get("highlight_bg", "#e8dbfa")
-            sel_fg = _ensure_wcag_fg(
-                theme.get("fg_text", "#221833"), sel_bg, "#14141a", "#ffffff", min_ratio=4.5, fallback_fn=legacy_best
-            )
+            sel_pal = get_text_selection_palette(theme)
             raw_txt = getattr(self, "txt_raw_text", None)
             get_font = getattr(self, "_get_dialogue_font_tuple", None)
             if callable(get_font):
@@ -823,8 +826,9 @@ class BottomDockMixin:
                 bg=readonly_bg,
                 fg=fg,
                 ruby_fg=theme.get("fg_muted", fg),
-                select_bg=sel_bg,
-                select_fg=sel_fg,
+                select_bg=sel_pal["bg"],
+                select_fg=sel_pal["fg"],
+                inactive_select_bg=sel_pal["inactive_bg"],
                 border_col=theme.get("border", "#d4c4ec"),
                 base_font_spec=font_spec,
             )

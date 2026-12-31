@@ -92,6 +92,12 @@ class DarkMenuBar(tk.Frame):
                              fg=t["fg_text"], font=("Segoe UI", self.app.prefs["ui_font_size"]))
 
     def mnemonic(self, header):
+        try:
+            grab = self.app.grab_current()
+            if grab not in (None, self.app):
+                return None
+        except Exception:
+            pass
         if self.winfo_ismapped():
             self.open_header(header)
             return "break"
@@ -230,7 +236,27 @@ class DarkMenuBar(tk.Frame):
         elif widget in dict(self.headers) and widget != self.current:
             self.open_header(widget)
         else:
-            self.dismiss()
+            self.dismiss(restore=False)
+            if widget is not None and widget is not self.app:
+                def _focus_clicked(w=widget):
+                    if getattr(self.app, "_destroyed", False):
+                        return
+                    try:
+                        if not w.winfo_exists():
+                            return
+                        if str(w.cget("takefocus")) == "0":
+                            return
+                    except Exception:
+                        pass
+                    try:
+                        if w.winfo_exists():
+                            w.focus_set()
+                    except Exception:
+                        pass
+                try:
+                    self.app.after_idle(_focus_clicked)
+                except Exception:
+                    pass
 
     def activate(self):
         if self.selected is None:
@@ -303,8 +329,21 @@ class DarkMenuBar(tk.Frame):
         prev_focus = getattr(self, "previous_focus", None)
         self.previous_focus = None
         if restore and prev_focus:
+            def _restore_focus(target=prev_focus):
+                if getattr(self.app, "_destroyed", False):
+                    return
+                try:
+                    cur = self.app.focus_get()
+                except Exception:
+                    cur = None
+                if cur is not None and cur is not self.app and cur is not target:
+                    return
+                try:
+                    if target.winfo_exists():
+                        target.focus_set()
+                except tk.TclError:
+                    pass
             try:
-                if prev_focus.winfo_exists():
-                    prev_focus.focus_set()
-            except tk.TclError:
+                self.app.after_idle(_restore_focus)
+            except Exception:
                 pass

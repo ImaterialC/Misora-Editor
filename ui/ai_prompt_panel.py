@@ -6,6 +6,7 @@ Zero module-scope `import misora`; uses `ui/legacy_seam.py` for host lookups.
 """
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from tkinter import ttk
 from typing import Any, Dict, List, Optional, Tuple
@@ -23,7 +24,7 @@ from core.ai_prompt_presets import (
     set_preset_slot_text,
     validate_quick_launch_url,
 )
-from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.legacy_seam import is_alt_modifier, resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import (
     HEX_COLOR_RE,
     _ensure_wcag_fg,
@@ -34,10 +35,10 @@ from ui.theme_utils import (
 from ui.widgets import create_tooltip
 
 _AUTOSAVE_DELAY_MS: int = 400
-_ALT_MASK: int = 0x20000 | 0x0008 | 0x0020
+_ALT_MASK: int = 0x20000 if sys.platform == "win32" else (0x20000 | 0x0008)
 _SHIFT_MASK: int = 0x0001
 _BLOCKED_STORY_CTRL_KEYS: Tuple[str, ...] = (
-    "b", "i", "u", "r", "p", "h", "k", "d", "n", "f",
+    "b", "i", "u", "r", "p", "k", "d", "n",
 )
 _QUICK_LAUNCH_ICON_KEYS: Dict[str, str] = {
     "ChatGPT": "chatgpt",
@@ -440,8 +441,7 @@ class AIPromptPanel:
     # ------------------------------------------------------------------
     @staticmethod
     def _is_alt_event(event: Any) -> bool:
-        state = int(getattr(event, "state", 0) or 0)
-        return bool(state & _ALT_MASK)
+        return is_alt_modifier(getattr(event, "state", 0))
 
     def _bind_local_shortcuts(self) -> None:
         w = self.txt_ai_prompt
@@ -1007,12 +1007,15 @@ class AIPromptPanel:
         if self.txt_ai_prompt is not None:
             try:
                 if self.txt_ai_prompt.winfo_exists():
+                    from ui.theme_utils import get_text_selection_palette
+                    sel_pal = get_text_selection_palette(t)
                     self.txt_ai_prompt.configure(
                         bg=editor_bg,
                         fg=editor_fg,
                         insertbackground=t["misora_pink"],
-                        selectbackground=t["highlight_bg"],
-                        selectforeground=hl_fg,
+                        selectbackground=sel_pal["bg"],
+                        selectforeground=sel_pal["fg"],
+                        inactiveselectbackground=sel_pal["inactive_bg"],
                         font=("Segoe UI", u_sz),
                     )
             except Exception:

@@ -297,6 +297,8 @@ class SearchReplaceMixin:
         self.active_search_options = opts
         self._search_highlights_active = True
         self._reset_search_results_state()
+        if getattr(self, "_dock_collapsed", False) and hasattr(self, "_set_left_panel_visible"):
+            self._set_left_panel_visible(True)
         self._switch_dock_tab("search")
         self.lbl_results_title.config(text="Searching...")
         self.btn_find.config(state="disabled")
@@ -792,7 +794,11 @@ class SearchReplaceMixin:
             clear(silent=True)
         self._search_highlights_active = True
         self._flush_quick_edit_session()
-        if getattr(res, "file_type", "") != "subtitle_bundle" and self.var_preview_compiled.get():
+        if getattr(res, "file_type", "") != "subtitle_bundle" and (
+            self.var_preview_compiled.get() or getattr(self, "_preview_user_mode", "off") != "off"
+        ):
+            from ui.live_preview import set_preview_mode
+            set_preview_mode(self, "off", render=False)
             self.var_preview_compiled.set(False)
 
         if (

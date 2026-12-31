@@ -365,6 +365,7 @@ class DebugConsoleView(tk.Frame):
         self.text = tk.Text(
             self.body, wrap="none", state="disabled",
             font=("Consolas", 9), undo=False, bd=0, relief="flat",
+            exportselection=False,
         )
         ybar = ttk.Scrollbar(self.body, orient="vertical", command=self.text.yview)
         xbar = ttk.Scrollbar(self.body, orient="horizontal", command=self.text.xview)
@@ -426,12 +427,12 @@ class DebugConsoleView(tk.Frame):
         yellow = t.get("accent_yellow", muted)
 
         try:
-            from ui.theme_utils import best_contrast_fg
+            from ui.theme_utils import best_contrast_fg, get_text_selection_palette
             accent_fg = best_contrast_fg(accent)
-            highlight_fg = best_contrast_fg(highlight, fg, "#ffffff")
+            sel_pal = get_text_selection_palette(t)
         except Exception:
             accent_fg = "#ffffff"
-            highlight_fg = "#ffffff"
+            sel_pal = {"bg": highlight, "fg": "#ffffff", "inactive_bg": highlight}
 
         self.configure(bg=panel)
         if self.is_popout:
@@ -447,7 +448,7 @@ class DebugConsoleView(tk.Frame):
         self._level_label.configure(bg=panel, fg=muted)
         self._search_entry.configure(
             bg=editor, fg=fg, insertbackground=accent,
-            selectbackground=highlight, selectforeground=highlight_fg,
+            selectbackground=sel_pal["bg"], selectforeground=sel_pal["fg"],
         )
         self._apply_level_button_styles(t)
         for button in (
@@ -464,7 +465,8 @@ class DebugConsoleView(tk.Frame):
                 )
         self.text.configure(
             bg=editor, fg=fg, insertbackground=accent,
-            selectbackground=highlight, selectforeground=highlight_fg,
+            selectbackground=sel_pal["bg"], selectforeground=sel_pal["fg"],
+            inactiveselectbackground=sel_pal["inactive_bg"],
         )
         self.text.tag_configure("INFO", foreground=blue)
         self.text.tag_configure("WARN", foreground=yellow)

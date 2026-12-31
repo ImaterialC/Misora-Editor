@@ -369,6 +369,7 @@ class SpeakerAutocompleteMixin:
             # Set suppress flag NOW (before the deferred callback) to prevent _on_speaker_focus_in
             # from reopening the popup when focus returns to entry_speaker.
             self._suppress_speaker_popup = True
+            self._speaker_focus_restore_cancelled = False
             self.after_idle(self._restore_speaker_entry_focus)
         return "break"
 
@@ -380,10 +381,24 @@ class SpeakerAutocompleteMixin:
         Uses focus_force() (not focus_set()) for reliable OS-level focus acquisition
         on Windows after an overrideredirect popup was destroyed mid-click.
         """
-        if getattr(self, "_destroyed", False):
+        if getattr(self, "_destroyed", False) or getattr(self, "_speaker_focus_restore_cancelled", False):
             self._suppress_speaker_popup = False
             return
         try:
+            focus_get_fn = getattr(self, "focus_get", None)
+            try:
+                cur_focus = focus_get_fn() if callable(focus_get_fn) else None
+            except Exception:
+                cur_focus = None
+            active_editors = (
+                getattr(self, "txt_dialogue", None),
+                getattr(self, "txt_quick_edit", None),
+                getattr(self, "search_entry", None),
+                getattr(self, "replace_entry", None),
+                getattr(self, "txt_box0_summary", None),
+            )
+            if cur_focus is not None and cur_focus in active_editors:
+                return
             if not hasattr(self, "entry_speaker") or not self.entry_speaker.winfo_exists():
                 return
             if str(self.entry_speaker.cget("state")) == "disabled":

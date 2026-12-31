@@ -6,7 +6,7 @@ from typing import List, Optional
 
 from ui.adv_inspector import AdvInspector
 from ui.dialogs.common import DIALOGUE_MAX_DIGITS, DIALOGUE_MAX_LINES
-from ui.legacy_seam import resolve_legacy_callable, resolve_legacy_symbol
+from ui.legacy_seam import is_alt_modifier, resolve_legacy_callable, resolve_legacy_symbol
 from ui.theme_utils import (
     HEX_COLOR_RE, _wcag_muted_fg, best_contrast_fg, contrast_safe_accent_fg, wcag_relative_luminance,
 )
@@ -196,6 +196,8 @@ class PanelsMixin:
         self.txt_results.tag_raise("match_hl")
 
         self.txt_results.bind("<Button-1>", self._on_results_click)
+        for _seq in ("<B1-Motion>", "<Shift-B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
+            self.txt_results.bind(_seq, lambda _e: "break")
         self.txt_results.bind("<Button-3>", self._on_results_right_click)
         self.txt_results.bind("<Up>", lambda e: self._on_results_step(-1))
         self.txt_results.bind("<Down>", lambda e: self._on_results_step(1))
@@ -260,6 +262,8 @@ class PanelsMixin:
         self.txt_opened_files.tag_configure("file_close", font=("Consolas", max(8, u_sz - 1), "bold"), foreground=t["misora_pink"])
 
         self.txt_opened_files.bind("<Button-1>", self._on_opened_files_click)
+        for _seq in ("<B1-Motion>", "<Shift-B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
+            self.txt_opened_files.bind(_seq, lambda _e: "break")
         self.txt_opened_files.bind("<Button-3>", self._on_opened_files_right_click)
         self.txt_opened_files.bind("<Up>", lambda _e: self._on_opened_files_step(-1))
         self.txt_opened_files.bind("<Down>", lambda _e: self._on_opened_files_step(1))
@@ -563,6 +567,7 @@ class PanelsMixin:
                 insertbackground=t["misora_pink"],
                 selectbackground=t["highlight_bg"],
                 selectforeground=t["misora_pink"],
+                exportselection=False,
                 bd=1,
                 relief="solid",
                 width=13
@@ -1509,6 +1514,7 @@ class PanelsMixin:
             self.clean_editor_row,
             wrap="none",
             height=7,
+            exportselection=False,
             font=d_font_tuple,
             bg=t["bg_editor"],
             fg=t["fg_text"],
@@ -1534,15 +1540,15 @@ class PanelsMixin:
         self.txt_dialogue.bind("<MouseWheel>", self._on_gd_mousewheel)
         self.txt_dialogue.bind("<Up>", self._on_dialogue_key_up)
         self.txt_dialogue.bind("<Down>", self._on_dialogue_key_down)
-        self.txt_dialogue.bind("<Control-z>", lambda e: self._shortcut_undo())
-        self.txt_dialogue.bind("<Control-y>", lambda e: self._shortcut_redo())
-        self.txt_dialogue.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
-        self.txt_dialogue.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
-        self.txt_dialogue.bind("<Control-b>", lambda e: self._shortcut_wrap("[b]", "[/b]"))
-        self.txt_dialogue.bind("<Control-i>", lambda e: self._shortcut_wrap("[i]", "[/i]"))
-        self.txt_dialogue.bind("<Control-u>", lambda e: self._shortcut_wrap("[u]", "[/u]"))
-        self.txt_dialogue.bind("<Control-Shift-V>", lambda e: (self.on_paste_cross_box(), "break")[1])
-        self.txt_dialogue.bind("<Control-Shift-v>", lambda e: (self.on_paste_cross_box(), "break")[1])
+        self.txt_dialogue.bind("<Control-z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_undo())
+        self.txt_dialogue.bind("<Control-y>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
+        self.txt_dialogue.bind("<Control-Shift-Z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
+        self.txt_dialogue.bind("<Control-Shift-z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
+        self.txt_dialogue.bind("<Control-b>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_wrap("[b]", "[/b]"))
+        self.txt_dialogue.bind("<Control-i>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_wrap("[i]", "[/i]"))
+        self.txt_dialogue.bind("<Control-u>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_wrap("[u]", "[/u]"))
+        self.txt_dialogue.bind("<Control-Shift-V>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else (self.on_paste_cross_box(), "break")[1])
+        self.txt_dialogue.bind("<Control-Shift-v>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else (self.on_paste_cross_box(), "break")[1])
 
         # Code-Drawn Game-Style Dialogue Preview (Bottom-Anchored Split / Legacy Full, NO-02)
         self.preview_dock_frame = self._tag_role(tk.Frame(self.gd_scroll_wrap, bg=t["bg_panel"]), "panel")
@@ -1567,6 +1573,7 @@ class PanelsMixin:
             self.dialogue_preview_canvas,
             wrap="none",
             height=3,
+            exportselection=False,
             font=d_font_tuple,
             bg="#F7F6F7",
             fg="#2F363E",
@@ -1690,6 +1697,7 @@ class PanelsMixin:
             self.panel_box0_metadata,
             wrap="word",
             height=6,
+            exportselection=False,
             font=(d_fam, d_sz),
             bg=t["bg_editor"],
             fg=t["fg_text"],
@@ -1711,8 +1719,8 @@ class PanelsMixin:
             "<KeyRelease>",
             lambda e: self._on_box0_metadata_edited() if getattr(self, "is_box0_active", False) else False,
         )
-        self.txt_box0_summary.bind("<Control-z>", lambda e: self._shortcut_undo())
-        self.txt_box0_summary.bind("<Control-y>", lambda e: self._shortcut_redo())
+        self.txt_box0_summary.bind("<Control-z>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_undo())
+        self.txt_box0_summary.bind("<Control-y>", lambda e: None if is_alt_modifier(getattr(e, "state", 0)) else self._shortcut_redo())
         self.txt_box0_summary.bind("<Control-Shift-Z>", lambda e: self._shortcut_redo())
         self.txt_box0_summary.bind("<Control-Shift-z>", lambda e: self._shortcut_redo())
         self.txt_box0_summary.bind("<Control-b>", lambda e: self._shortcut_wrap("[b]", "[/b]"))
@@ -1784,6 +1792,7 @@ class PanelsMixin:
             self.cont_editor_row,
             wrap="word",
             undo=False,
+            exportselection=False,
             font=(d_fam, d_sz),
             bg=t["bg_editor"],
             fg=t["fg_text"],
@@ -1804,6 +1813,7 @@ class PanelsMixin:
             self.cont_editor_row,
             wrap="word",
             undo=False,
+            exportselection=False,
             state="disabled",
             cursor="arrow",
             font=(d_fam, d_sz),

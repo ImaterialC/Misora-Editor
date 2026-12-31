@@ -204,6 +204,8 @@ def on_replace_next(self) -> None:
             if self.is_box_locked(next_idx):
                 continue
             if matcher(self.current_doc.boxes[next_idx].clean_text):
+                self.active_search_options = opts
+                self._search_highlights_active = True
                 self.current_box_idx = next_idx
                 self._update_views()
                 self.lbl_status.config(text=f"Found match in Box #{next_idx + 1}. Press Replace again to replace.")

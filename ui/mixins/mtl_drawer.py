@@ -385,6 +385,7 @@ class MtlDrawerMixin:
                 list_wrap,
                 wrap="word",
                 state="disabled",
+                exportselection=False,
                 font=("Segoe UI", 9),
                 bg=t["bg_editor"],
                 fg=editor_fg,
@@ -400,6 +401,8 @@ class MtlDrawerMixin:
         self.txt_mtl_all_list.pack(side="left", fill="both", expand=True)
         self.txt_mtl_all_list.configure(yscrollcommand=list_scroll.set)
         self.txt_mtl_all_list.bind("<Button-1>", self._on_mtl_all_list_click)
+        for _seq in ("<B1-Motion>", "<Shift-B1-Motion>", "<Double-Button-1>", "<Triple-Button-1>"):
+            self.txt_mtl_all_list.bind(_seq, lambda _e: "break")
 
         # Widget 2: ONE shared bottom editable tk.Text scratchpad synced to clicked box
         self.lbl_mtl_all_scratch_hdr = self._tag_role(
@@ -414,6 +417,7 @@ class MtlDrawerMixin:
                 wrap="word",
                 height=4,
                 undo=True,
+                exportselection=False,
                 font=("Segoe UI", 9),
                 bg=t["bg_editor"],
                 fg=editor_fg,
@@ -459,7 +463,15 @@ class MtlDrawerMixin:
         editor_fg = _legacy_best_contrast_fg(t["bg_editor"], t["fg_text"], "#ffffff")
         hl_fg = _legacy_best_contrast_fg(t["highlight_bg"], t["fg_text"], "#ffffff")
 
-        self.txt_mtl_all_list.configure(bg=t["bg_editor"], fg=editor_fg)
+        from ui.theme_utils import get_text_selection_palette
+        sel_pal = get_text_selection_palette(t)
+        self.txt_mtl_all_list.configure(
+            bg=t["bg_editor"],
+            fg=editor_fg,
+            selectbackground=sel_pal["bg"],
+            selectforeground=sel_pal["fg"],
+            inactiveselectbackground=sel_pal["inactive_bg"],
+        )
         self.txt_mtl_all_list.tag_configure("mtl_status_ready", foreground=t.get("accent_green", t["misora_pink"]), font=("Segoe UI", 9, "bold"))
         self.txt_mtl_all_list.tag_configure("mtl_status_translating", foreground=t.get("accent_blue", t["misora_pink"]), font=("Segoe UI", 9, "bold"))
         self.txt_mtl_all_list.tag_configure("mtl_status_error", foreground=t.get("accent_red", t["accent_yellow"]), font=("Segoe UI", 9, "bold"))
@@ -472,7 +484,14 @@ class MtlDrawerMixin:
         self.txt_mtl_all_list.tag_configure("mtl_block_selected", background=t["highlight_bg"], foreground=hl_fg)
 
         if hasattr(self, "txt_mtl_all_scratchpad") and self.txt_mtl_all_scratchpad.winfo_exists():
-            self.txt_mtl_all_scratchpad.configure(bg=t["bg_editor"], fg=editor_fg, insertbackground=t["misora_pink"])
+            self.txt_mtl_all_scratchpad.configure(
+                bg=t["bg_editor"],
+                fg=editor_fg,
+                insertbackground=t["misora_pink"],
+                selectbackground=sel_pal["bg"],
+                selectforeground=sel_pal["fg"],
+                inactiveselectbackground=sel_pal["inactive_bg"],
+            )
 
     def _set_mtl_drawer_mode(self, mode: str) -> None:
         if mode == "all_script":
@@ -671,16 +690,22 @@ class MtlDrawerMixin:
             lbl_error.pack(side="left", fill="x", expand=True)
             _legacy_create_tooltip(lbl_error, "", delay_ms=350)
 
+            from ui.theme_utils import get_text_selection_palette
+            card_sel_pal = get_text_selection_palette(t)
             scratch = self._tag_role(
                 tk.Text(
                     card,
                     wrap="word",
                     height=3,
                     undo=True,
+                    exportselection=False,
                     font=("Segoe UI", 9),
                     bg=t["bg_editor"],
                     fg=editor_fg,
                     insertbackground=t["misora_pink"],
+                    selectbackground=card_sel_pal["bg"],
+                    selectforeground=card_sel_pal["fg"],
+                    inactiveselectbackground=card_sel_pal["inactive_bg"],
                     bd=1,
                     relief="solid",
                     padx=5,

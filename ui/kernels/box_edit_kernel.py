@@ -1004,6 +1004,85 @@ def _commit_widget_edit(self, widget: Optional[host.tk.Widget] = None) -> None:
         return
 
 
+def ensure_dialogue_workspace_ready(self, event: Optional[Any] = None) -> None:
+    """Recover txt_dialogue editability, owner stamp, and focus on click/focus-in (F-04)."""
+    if getattr(self, "_destroyed", False) or vars(self).get("subtitle_session"):
+        return
+    if getattr(self, "is_box0_active", False):
+        return
+    if getattr(self, "var_continuous_view", None) and self.var_continuous_view.get():
+        return
+    if not self.current_doc and getattr(self, "var_preview_compiled", None) and self.var_preview_compiled.get():
+        return
+    from ui.live_preview import is_legacy_mode
+    if is_legacy_mode(self):
+        return
+    txt = getattr(self, "txt_dialogue", None)
+    if txt is None:
+        return
+    try:
+        if not txt.winfo_exists():
+            return
+    except Exception:
+        return
+
+    # Dismiss lingering overlays and cancel pending speaker focus_force steals.
+    self._speaker_focus_restore_cancelled = True
+    dm = getattr(self, "_dark_menubar", None)
+    if dm is not None and getattr(dm, "window", None) is not None:
+        try:
+            dm.dismiss(restore=False)
+        except Exception:
+            pass
+    if callable(getattr(self, "_close_speaker_autocomplete", None)):
+        try:
+            self._close_speaker_autocomplete()
+        except Exception:
+            pass
+
+    try:
+        grab = self.grab_current()
+        if grab not in (None, self):
+            return
+    except Exception:
+        pass
+
+    if self.current_doc and self.current_doc.boxes:
+        idx = getattr(self, "current_box_idx", 0)
+        if 0 <= idx < len(self.current_doc.boxes) and not self.is_box_locked(idx):
+            try:
+                if str(txt.cget("state")) == "disabled":
+                    txt.config(state="normal")
+            except Exception:
+                pass
+            if not self._widget_owner_matches("dialogue"):
+                expected_text = self.current_doc.boxes[idx].clean_text
+                try:
+                    cur_text = txt.get("1.0", "end-1c")
+                    if cur_text != expected_text:
+                        txt.delete("1.0", host.tk.END)
+                        txt.insert("1.0", expected_text)
+                        txt.edit_modified(False)
+                except Exception:
+                    pass
+                self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+    elif not self.current_doc:
+        try:
+            if str(txt.cget("state")) == "disabled":
+                txt.config(state="normal")
+        except Exception:
+            pass
+        if not self._widget_owner_matches("dialogue"):
+            self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
+
+    ev_type = str(getattr(event, "type", "")) if event is not None else ""
+    if ev_type in ("4", "ButtonPress"):
+        try:
+            txt.focus_set()
+        except Exception:
+            pass
+
+
 def _on_dialogue_edited(self) -> bool:
     """Triggered on every keystroke in the single-box Game Display dialogue editor.
 
@@ -1029,11 +1108,8 @@ def _on_dialogue_edited(self) -> bool:
         old_sp = box.speaker
         old_tx = box.clean_text
         new_tx = self.txt_dialogue.get("1.0", "end-1c")
-        # S2: guard no-op — dirty/undo only on actual change
+        # S2: guard no-op — dirty/undo/resize/re-tag only on actual change
         if old_tx == new_tx:
-            self._auto_resize_dialogue_box()
-            self._highlight_ngui_tags()
-            self._highlight_dialogue_matches()
             return False
         if not _commit_box_edit(self, idx, box, old_sp, old_tx, new_tx, origin="dialogue"):
             return False
@@ -1044,7 +1120,7 @@ def _on_dialogue_edited(self) -> bool:
                 self.logger.warning("Dialogue", f"Could not refresh raw view: {exc}")
         self._auto_resize_dialogue_box()
         self._highlight_ngui_tags()
-        self._highlight_dialogue_matches()
+        self._highlight_dialogue_matches(scroll_to_first=False)
         self._update_gutter_clean()
         self._update_char_overflow_indicator(new_tx)
         self._refresh_quick_edit_pane()
@@ -1055,7 +1131,6 @@ def _on_dialogue_edited(self) -> bool:
         new_content = self.txt_dialogue.get("1.0", "end-1c")
         # S2: guard no-op
         if old_content == new_content:
-            self._auto_resize_dialogue_box()
             return False
         self.undo_journal.record(
             host.PlainTextDelta(
@@ -1071,7 +1146,7 @@ def _on_dialogue_edited(self) -> bool:
         self._mark_document_dirty(self.current_file_path)
         self._auto_resize_dialogue_box()
         self._highlight_ngui_tags()
-        self._highlight_dialogue_matches()
+        self._highlight_dialogue_matches(scroll_to_first=False)
         self._update_gutter_clean()
         self._update_char_overflow_indicator(new_content)
         return True

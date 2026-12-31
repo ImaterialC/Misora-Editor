@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from ui.legacy_seam import legacy_host as host
+from ui.legacy_seam import is_alt_modifier, legacy_host as host
 
 
 def _commit_adv_change(app, delta, *, label=None, reverse=False):
@@ -353,11 +353,25 @@ def on_clear_search_highlights(self, *, silent: bool = False) -> None:
                         body.tag_remove("search_hit", "1.0", host.tk.END)
                 except Exception:
                     pass
+    box0_card = getattr(self, "_as_box0_card", None)
+    if box0_card is not None:
+        summary = getattr(box0_card, "txt_summary", None)
+        if summary is not None:
+            try:
+                if not hasattr(summary, "winfo_exists") or summary.winfo_exists():
+                    summary.tag_remove("search_hit", "1.0", host.tk.END)
+            except Exception:
+                pass
     if not silent and hasattr(self, "show_toast"):
         self.show_toast("Cleared search highlights (results preserved)")
 
 
-def _highlight_dialogue_matches(self, explicit_span: Optional[Tuple[int, int]] = None) -> None:
+def _highlight_dialogue_matches(
+    self,
+    explicit_span: Optional[Tuple[int, int]] = None,
+    *,
+    scroll_to_first: bool = True,
+) -> None:
     """Highlight active search keyword spans inside the single-box dialogue editor."""
     if not self.current_doc and self.var_preview_compiled.get():
         return
@@ -370,7 +384,11 @@ def _highlight_dialogue_matches(self, explicit_span: Optional[Tuple[int, int]] =
             start_idx = f"1.0 + {s}c"
             end_idx = f"1.0 + {e}c"
             self.txt_dialogue.tag_add("search_hit", start_idx, end_idx)
-            self.txt_dialogue.see(start_idx)
+            raise_tags = getattr(self, "_raise_dialogue_tags", None)
+            if callable(raise_tags):
+                raise_tags(self.txt_dialogue)
+            if scroll_to_first:
+                self.txt_dialogue.see(start_idx)
             return
 
     if not getattr(self, "_search_highlights_active", True):
@@ -390,7 +408,11 @@ def _highlight_dialogue_matches(self, explicit_span: Optional[Tuple[int, int]] =
             if e > s:
                 self.txt_dialogue.tag_add("search_hit", f"1.0 + {s}c", f"1.0 + {e}c")
         if matches:
-            self.txt_dialogue.see(f"1.0 + {matches[0][0]}c")
+            raise_tags = getattr(self, "_raise_dialogue_tags", None)
+            if callable(raise_tags):
+                raise_tags(self.txt_dialogue)
+            if scroll_to_first:
+                self.txt_dialogue.see(f"1.0 + {matches[0][0]}c")
     except Exception:
         pass
 
@@ -668,7 +690,7 @@ def _on_quick_edit_changed(self) -> bool:
                 self.txt_dialogue.edit_modified(False)
                 self._stamp_widget_owner("dialogue", self._expected_widget_owner("dialogue"))
                 self._highlight_ngui_tags()
-                self._highlight_dialogue_matches()
+                self._highlight_dialogue_matches(scroll_to_first=False)
                 self._update_gutter_clean()
                 self._auto_resize_dialogue_box()
             finally:
@@ -770,7 +792,10 @@ def _refresh_continuous_box_header(self, box_idx: int) -> None:
 
 
 def _on_dialogue_key_up(self, _event: host.tk.Event) -> Optional[str]:
-    """Navigate to previous box when pressing Up at top line of Clean Dialogue View."""
+    """Navigate to previous box when pressing plain Up at top line of Clean Dialogue View."""
+    state = int(getattr(_event, "state", 0) or 0) if _event is not None else 0
+    if (state & 0x0001) or (state & 0x0004) or is_alt_modifier(state):
+        return None
     if self.txt_dialogue.compare("insert linestart", "==", "1.0"):
         if self.current_box_idx > 0:
             self.on_prev_box()
@@ -781,7 +806,10 @@ def _on_dialogue_key_up(self, _event: host.tk.Event) -> Optional[str]:
 
 
 def _on_dialogue_key_down(self, _event: host.tk.Event) -> Optional[str]:
-    """Navigate to next box when pressing Down at bottom line of Clean Dialogue View."""
+    """Navigate to next box when pressing plain Down at bottom line of Clean Dialogue View."""
+    state = int(getattr(_event, "state", 0) or 0) if _event is not None else 0
+    if (state & 0x0001) or (state & 0x0004) or is_alt_modifier(state):
+        return None
     if self.txt_dialogue.compare("insert lineend", ">=", "end-1c"):
         if self.current_doc and self.current_box_idx < len(self.current_doc.boxes) - 1:
             self.on_next_box()
