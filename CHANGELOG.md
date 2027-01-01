@@ -14,6 +14,7 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 - Corrected MeCab, search, injection and dependency routing. The symbol index now covers nested core packages.
 - Release tools recognize historical and prerelease tags. Announcements retry rate limits at most twice. Build outputs are ignored while project INI files remain visible.
 - Waves 0–5 complete the v1.6.10 hardening and UX work; the `8f558366` follow-up fixes W0 CI hygiene and regenerates the nested-package symbol index.
+- W0f closes `D2` (`S03-B03`/`S03-B06`) at `abcfe9a7`. The session pin keeps the side drawer open while the editor has room, restores the active tab after automatic collapse, and respects explicit closure.
 - Verification at `8f558366`: Windows Python 3.12.10 Tier 2 ran 697 tests (690 PASS / 7 SKIP / 0 FAIL / 0 ERROR); real UnityPy 1.25.0 gate passed 4/4. G2 remains partial with the DarkMenuBar outside-click focus and native 125% DPI visual checks open.
 
 ## [1.6.5] — 2026-12-30
