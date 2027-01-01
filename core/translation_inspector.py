@@ -6,6 +6,8 @@ from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
+from . import global_reference
+from .regional_integrity import Comparison, align, compare
 from . import story_config as config, story_worker as worker
 from .glossary_v4.masking import PROTECTED_SPAN_RE
 from .installed_bundles import Audit, Candidate, Slot, inspect_file, read, stamp
@@ -41,6 +43,8 @@ class Inspection:
     jp_labels: int = 0
     reason: str = ""
     cdn_sha: str | None = None
+    protected: bool = False
+    comparison: Comparison | None = None
 
     @property
     def affected(self):
@@ -52,25 +56,34 @@ class Inspection:
 
 
 def classify(item, view, original=None, proven=(), reason=""):
-    """Match real record/field ordinals, independent of speaker regrouping and PA-04 taps."""
-    if original:
-        drift = view.differences(original)
-        if drift:
-            return Inspection(item, "NEEDS_INTEGRITY_CHECK", view.sha,
-                              reason="CDN mismatch: " + ", ".join(drift))
-    source = {s.key: s for s in original.slots} if original else {}
+    """Always inspect local fields, using only aligned slots for JP evidence."""
+    source = align(item.family, view, original) if original else {}
+    drift = view.differences(original) if original else ()
+    reasons = [reason, item.catalog_error, *view.hazards, *view.warnings]
+    if drift:
+        reasons.append("JP differences: " + ", ".join(drift))
+    if item.duplicate:
+        reasons.append("DUPLICATE_CONFLICT")
+    if item.misnamed:
+        reasons.append("MISNAMED")
+    protected = (global_reference.protect(item, view.sha, original.sha if original else None)
+                 or bool(view.hazards or view.warnings or set(drift) - {"others"}))
+    if protected:
+        reasons.append("Protected · compare before editing")
     findings = []
     legit = labels = 0
     for slot in view.slots:
         if slot.role == "label":
             labels += japanese(slot.text)
+        elif slot.placeholder is not None and slot.placeholder.strip():
+            continue
         elif slot.blank:
             jp = source.get(slot.key)
             if slot.continuation:
                 continue
-            if slot.key in proven or (jp and jp.blank):
+            if slot.key in proven or (jp and jp.blank and not (jp.placeholder or "").strip()):
                 legit += 1
-            elif jp:
+            elif jp and not jp.blank:
                 findings.append(Finding("MISSING_EMPTY", slot, jp.text))
             else:
                 findings.append(Finding("UNVERIFIED_EMPTY_NO_CDN", slot))
@@ -79,8 +92,10 @@ def classify(item, view, original=None, proven=(), reason=""):
             findings.append(Finding("UNTRANSLATED_JP", slot, jp.text if jp else ""))
     kinds = {f.status for f in findings}
     status = "MIXED_INCOMPLETE" if len(kinds) > 1 else next(iter(kinds), "CLEAN")
-    return Inspection(item, status, view.sha, tuple(findings), legit, labels, reason,
-                      original.sha if original else None)
+    if status == "CLEAN" and (view.hazards or view.warnings or item.duplicate or item.misnamed or drift):
+        status = "REVIEW"
+    return Inspection(item, status, view.sha, tuple(findings), legit, labels,
+                      " · ".join(filter(None, reasons)), original.sha if original else None, protected)
 
 
 def _empty():
@@ -169,9 +184,6 @@ def _content_signature(path):
 
 
 def _inspect(audit, item, data, registry, deep, include_original=False):
-    if item.duplicate or item.misnamed:
-        return Inspection(item, "NEEDS_INTEGRITY_CHECK",
-                          reason="DUPLICATE_CONFLICT" if item.duplicate else "MISNAMED"), None, None
     rel = item.relative.as_posix()
     src = item.source
     signature = src.signature if src else None
@@ -179,15 +191,17 @@ def _inspect(audit, item, data, registry, deep, include_original=False):
     _, sha = read(item.path)
     if before != stamp(item.path) or (src and stamp(src.path) != src.stat):
         raise ValueError("file changed before cache lookup")
-    binding = worker.digest(worker.encode([str(item.path), before, sha, signature, registry]))
+    # Never reuse a JP-only clean result for a regional, conflicting or renamed file.
+    regional = global_reference.protect(item, sha) or item.misnamed
+    deep = deep or regional
+    binding = worker.digest(worker.encode(["regional-v1", item.global_sha, str(item.path),
+                                           before, sha, signature, registry]))
     cached = data["verified_bundles"].get(rel)
     if not deep and cached and cached["binding"] == binding and cached["sha256"] == sha:
         return Inspection(item, "CLEAN_CACHED", sha, legit_empty_count=cached["legit_empty_count"],
                           jp_labels=cached["jp_labels"], cdn_sha=cached["cdn_sha256"]), cached, None
 
     view = inspect_file(item, item.path, audit.registry, expected=sha)
-    if view.hazards:
-        return Inspection(item, "NEEDS_INTEGRITY_CHECK", sha, reason=", ".join(view.hazards)), None, None
     blanks = {s.key for s in view.slots if s.blank and s.role != "label" and not s.continuation}
     proof_binding = worker.digest(worker.encode([item.sid, signature, view.asset, view.path_id,
                                                  view.layout, view.others]))
@@ -197,8 +211,8 @@ def _inspect(audit, item, data, registry, deep, include_original=False):
     proven = set(proof["empty_slots"]) if proof else set()
     original = None
     reason = ""
-    if blanks - proven or (include_original and any(
-            s.role != "label" and japanese(s.text) for s in view.slots)):
+    if regional or blanks - proven or any(
+            s.role != "label" and japanese(s.text) for s in view.slots):
         try:
             original = audit.pristine(item)
         except Exception as exc:  # UnityPy can surface backend-specific decode errors.
@@ -207,12 +221,19 @@ def _inspect(audit, item, data, registry, deep, include_original=False):
             proof = dict(binding=proof_binding, cdn_sha256=original.sha,
                          empty_slots=[s.key for s in original.slots if s.blank and s.role != "label"])
     result = classify(item, view, original, proven if not original else (), reason)
+    if regional:
+        comparison = compare(audit, item, view, original, result)
+        status = "REVIEW" if result.status == "CLEAN" and comparison.review else result.status
+        result = replace(result, status=status, comparison=comparison,
+                         reason=" · ".join(filter(None, (comparison.summary, result.reason, *comparison.details))))
     if proof and not original and not reason:
         result = replace(result, cdn_sha=proof["cdn_sha256"])
     clean = None
     if stamp(item.path) != before or (src and stamp(src.path) != src.stat):
         raise ValueError("file changed while inspecting")
-    if result.status == "CLEAN":
+    if not original and result.confirmed:
+        result = replace(result, protected=True, reason=result.reason + " · Unverified JP source")
+    if result.status == "CLEAN" and not regional:
         clean = dict(binding=binding, sha256=sha, size=before[0], mtime_ns=before[1],
                      status="CLEAN", verified_at=datetime.now(timezone.utc).isoformat(),
                      cdn_sha256=proof["cdn_sha256"] if proof else None,

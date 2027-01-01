@@ -11,9 +11,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from . import global_reference, regional_integrity
 from . import bundle_io, continuation_box, lipsync_others, story_config as config
 from . import story_packet, story_qc, story_worker as worker, subtitle_io, word_wrap
-from .installed_bundles import Audit, Candidate, _adv, describe, inspect_file, opened, read
+from .installed_bundles import Audit, Candidate, InvalidContainer, _adv, describe, inspect_file, opened, read
 from .story_ast import game_to_xuat, xuat_to_game
 from .story_family import ADV, MOVIE, installed_identity
 from .story_files import ensure_safe_directory, publish_file_atomic, write_bytes_atomic
@@ -46,6 +47,9 @@ class Health:
     stripped_break_slots: int = 0
     empty_continuations: int = 0
     glued_multiseg_boxes: int = 0
+    protected: bool = False
+    comparison: regional_integrity.Comparison | None = None
+    findings: tuple = ()
 
     @property
     def cdn_missing(self):
@@ -67,6 +71,7 @@ class Health:
     def can_revert_wrap(self) -> bool:
         return (
             self.item.family is ADV
+            and not self.protected
             and not self.item.duplicate
             and not self.item.misnamed
             and self.status not in ("CORRUPT", "REPAIRABLE", "DUPLICATE_CONFLICT", "MISNAMED")
@@ -260,7 +265,7 @@ def verified_backups(audit, result):
 
 def inspection_backups(audit, results):
     """Index backup roots once per desktop scan, never for a clean-only result."""
-    eligible = [r for r in results if r.confirmed and r.cdn_sha]
+    eligible = [r for r in results if r.confirmed and r.cdn_sha and not r.protected]
     if not eligible or audit.read_only or audit.cancelled:
         return
     audit.progress("Verifying backup candidates…")
@@ -288,6 +293,7 @@ def check_integrity(audit: Audit, **selection):
         original = view = None
         sha = warning = reason = ""
         size = 0
+        invalid_container = False
         try:
             original = audit.pristine(item)
         except Exception as exc:
@@ -297,6 +303,7 @@ def check_integrity(audit: Audit, **selection):
             size = len(raw)
             view = inspect_file(item, item.path, audit.registry, expected=sha)
         except Exception as exc:
+            invalid_container = isinstance(exc, InvalidContainer)
             reason = f"PARSE_ERROR: {exc}"
         drift = view.differences(original) if view and original else ()
         if view and view.hazards:
@@ -305,12 +312,24 @@ def check_integrity(audit: Audit, **selection):
             reason += (" · " if reason else "") + "CDN mismatch: " + ", ".join(drift)
         wrapped_slots = overflow_boxes = continuation_boxes = 0
         illegal_break_slots = stripped_break_slots = empty_continuations = glued_multiseg_boxes = 0
+        protected = global_reference.protect(item, sha, original.sha if original else None)
+        comparison = inspection = None
+        if view:
+            inspection = classify(item, view, original)
+            comparison = regional_integrity.compare(audit, item, view, original, inspection)
+            protected |= bool(not original or view.warnings or set(drift) - {"others"})
+        elif not original or not invalid_container:
+            protected = True
         if item.duplicate:
             status = "DUPLICATE_CONFLICT"
-        elif not view or view.hazards or set(drift) - {"others"}:
-            status = "CORRUPT"
+        elif not view:
+            status = "CORRUPT" if invalid_container else "UNVERIFIED"
+        elif view.hazards:
+            status = "CONTENT_WARNING" if protected else "CORRUPT"
         elif item.misnamed:
             status = "MISNAMED"
+        elif protected:
+            status = "REVIEW" if comparison.review or not original else "OK"
         elif drift:
             status = "REPAIRABLE"
         else:
@@ -329,7 +348,13 @@ def check_integrity(audit: Audit, **selection):
             if status == "OK" and any(metrics):
                 status = "HEALTH_ISSUE"
                 reason = _health_issue_reason(*metrics)
-        backups = () if status == "OK" else tuple(_verified(audit, item, index, original, sha))
+        if comparison:
+            if protected:
+                reason = reason.replace("CDN mismatch:", "JP differences:")
+            if status == "OK" and comparison.review:
+                status = "REVIEW"
+            reason = " · ".join(filter(None, (comparison.summary, reason, *comparison.details)))
+        backups = () if status == "OK" or protected else tuple(_verified(audit, item, index, original, sha))
         return Health(
             item,
             status,
@@ -346,10 +371,13 @@ def check_integrity(audit: Audit, **selection):
             stripped_break_slots=stripped_break_slots,
             empty_continuations=empty_continuations,
             glued_multiseg_boxes=glued_multiseg_boxes,
+            protected=protected,
+            comparison=comparison,
+            findings=inspection.findings if inspection else (),
         )
 
     def on_timeout(item, exc):
-        return Health(item, "CORRUPT", "", 0, str(exc), None, "", ())
+        return Health(item, "UNVERIFIED", "", 0, str(exc), None, "", (), protected=True)
 
     return list(audit.parallel(items, inspect, timeout_factory=on_timeout))
 
@@ -365,10 +393,24 @@ def _guard(audit, result, original=None):
         raise ValueError("Installed path changed or duplicate ID. Scan again.")
     if current[0].source != item.source:
         raise ValueError("CDN TruthVersion or source changed. Scan again.")
+    fresh = current[0]
+    if getattr(result, "protected", False):
+        raise ValueError("Protected Global or unresolved variant. Use reviewed merge instead.")
+    if original is None and (fresh.global_sha or isinstance(result, Inspection)):
+        original = audit.pristine(fresh)
+    if isinstance(result, Inspection):
+        installed = inspect_file(fresh, fresh.path, audit.registry, expected=result.sha)
+        if classify(fresh, installed, original).protected:
+            raise ValueError("Unsafe or changed translation. Check integrity first.")
+    if global_reference.protect(fresh, result.sha,
+                                original.sha if original and fresh.source and fresh.source.md5 else None):
+        raise ValueError("Protected Global or unresolved variant. Use reviewed merge instead.")
     if original:
         if result.cdn_sha and original.sha != result.cdn_sha:
             raise ValueError("CDN TruthVersion or source changed. Scan again.")
         read(item.source.path, original.sha)
+    if audit.cancelled:
+        raise ValueError("Cancelled")
     if config.checked(item.path).stat().st_nlink != 1:
         raise ValueError("Installed path has a hard-link alias")
     return read(item.path, result.sha)[0]

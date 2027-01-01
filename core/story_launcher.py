@@ -1723,7 +1723,12 @@ def _launcher(args, cfg, overrides, family):
 
 def _report_installed(rows):
     counts = Counter(r.status for r in rows)
-    print("Installed", len(rows), *(f"{key}={n}" for key, n in sorted(counts.items())))
+    groups = {(r.item.family.name, r.item.sid) for r in rows}
+    print("Installed", len(rows), "paths in", len(groups), "groups",
+          *(f"{key}={n}" for key, n in sorted(counts.items())))
+    origins = Counter(r.comparison.origin for r in rows if getattr(r, "comparison", None))
+    if origins:
+        print("Origins", dict(origins), "protected", sum(r.protected for r in rows))
     affected = {}
     for row in rows:
         if getattr(row, "cdn_missing", False):
@@ -1756,7 +1761,7 @@ def _report_installed(rows):
         for finding in getattr(row, "findings", ()):
             slot = finding.slot
             print(" ", finding.status, slot.key, "box", slot.box, "segment", slot.segment,
-                  repr(finding.original or slot.text[:160]))
+                  "voice", slot.cues, "current", repr(slot.text[:160]), "JP", repr(finding.original[:160]))
     return affected
 
 
@@ -1800,6 +1805,50 @@ def _installed_action(audit, row, wrap, no_db, launch):
 
     integrity = isinstance(row, health.Health)
     actions = {}
+    if getattr(row, "protected", False) and not row.sha:
+        print(row.reason or "No stable bundle fingerprint. Scan again.")
+        return
+    if getattr(row, "protected", False):
+        from . import regional_merge as merge
+
+        if merge.PREVIEW_ENABLED and row.item.global_sha and row.cdn_sha and not row.item.misnamed:
+            actions[("Preview merge with JP", "Compare Global and all local variants.")] = "preview"
+            actions[("Load review.json", "Review mappings and missing translations.")] = "load"
+        if merge.INSTALL_ENABLED and not row.item.duplicate:
+            actions[("Undo merge", "Restore only a matching receipt.")] = "undo"
+        if not row.cdn_sha:
+            actions[("Sync CDN", "Retry this ID via Kyouka.")] = "sync"
+        actions[("Keep installed", "Leave all variants untouched.")] = "keep"
+        action = choose("Protected bundle", actions)
+        if action == "sync":
+            return action
+        if action == "undo" and input("Restore verified backup [y/N] > ").lower() == "y":
+            print("Restored", merge.undo_merge(audit, row))
+            return "check-integrity"
+        if action not in ("load", "preview"):
+            return
+        review = None
+        if action == "load":
+            path = input("review.json path > ").strip().strip('"')
+            if not path:
+                return
+            review = merge.load_review(path)
+        preview = merge.preview_merge(audit, row, review)
+        print(preview.display())
+        label = "Export findings" if preview.blocked else "Export verified draft"
+        options = {(label, "Includes missing lines and review.json outside the installation."): "export",
+                   ("Keep installed", "Exit without writing."): "keep"}
+        if merge.INSTALL_ENABLED and not row.item.duplicate and not preview.blocked and not preview.audio:
+            options[("Install reviewed merge", "One path with rollback.")] = "apply"
+        decision = choose("Review merge", options)
+        if decision == "export":
+            print("Exported", merge.export_merge(audit, row, preview))
+        elif decision == "apply":
+            prompt = f"Replace {row.item.relative} and accept {len(preview.remaining)} JP fields [y/N] > "
+            if input(prompt).lower() == "y":
+                print("Receipt", merge.apply_merge(audit, row, preview, accept_untranslated=True))
+                return "check-integrity"
+        return
     if row.status == "NEEDS_INTEGRITY_CHECK":
         return "check-integrity"
     if row.status == "DUPLICATE_CONFLICT":
@@ -2038,7 +2087,7 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
                 rows = check_integrity(audit, **selection)
                 if fix and not repair_all:
                     for row in rows:
-                        if row.status == "MISNAMED":
+                        if row.status == "MISNAMED" and not getattr(row, "protected", False):
                             print("Renamed", auto_rename(audit, row))
                     rows = check_integrity(audit, families=families, ids=ids)
             else:
@@ -2048,8 +2097,8 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
         audit = Audit(paths, config_path=cfg.absolute(), backup_dir=backup_dir, progress=lambda _m: None)
 
         if action == "check-integrity" and repair_all:
-            misnamed = [r for r in rows if r.status == "MISNAMED"]
-            repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha]
+            misnamed = [r for r in rows if r.status == "MISNAMED" and not getattr(r, "protected", False)]
+            repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha and not getattr(r, "protected", False)]
             revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
             if not (misnamed or repairable or revertable):
                 print("Repair-All: no misnamed, repairable, or auto-wrapped bundles found.")
@@ -2065,7 +2114,7 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
                 if _confirm_batch("Batch Repair-All Preview", preview, yes=yes_flag, interactive=interactive):
                     if misnamed and _run_batch_rename(audit, misnamed):
                         audit, rows = _rescan_integrity()
-                    repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha]
+                    repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha and not getattr(r, "protected", False)]
                     if repairable and _run_batch_repair(audit, repairable):
                         audit, rows = _rescan_integrity()
                     revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
@@ -2108,8 +2157,8 @@ def installed_tools(args, cfg, paths, wrap, no_db, action, *, launcher=False):
         menu_options = {}
         if action == "check-integrity":
             revertable = [r for r in rows if getattr(r, "can_revert_wrap", False)]
-            misnamed = [r for r in rows if r.status == "MISNAMED"]
-            repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha]
+            misnamed = [r for r in rows if r.status == "MISNAMED" and not getattr(r, "protected", False)]
+            repairable = [r for r in rows if r.status == "REPAIRABLE" and r.cdn_sha and not getattr(r, "protected", False)]
             if revertable:
                 menu_options[(
                     f"[BATCH] Revert Auto-Wrap for ALL {len(revertable)} health-issue ADV bundles",

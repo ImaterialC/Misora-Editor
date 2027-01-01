@@ -11,6 +11,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from assets.icon import apply_window_icon
 from core import bundle_integrity as integrity
+from core import regional_merge
 from core import story_config as config
 from core import translation_inspector as translations
 from core.story_family import FAMILIES
@@ -22,6 +23,8 @@ FAMILIES_UI = ("All", "ADV", "LipSync", "Movie")
 CLEAN = {"OK", "CLEAN", "CLEAN_CACHED"}
 PAGE = 200
 ACTIONS = {
+    "apply_merge": "Install reviewed merge",
+    "undo_merge": "Undo reviewed merge",
     "rename": "Auto-Rename",
     "repair": "Repair vs CDN",
     "revert_wrap": "Revert Auto-Wrap",
@@ -44,6 +47,15 @@ def _execute(job, selection, row, option, cancel, progress):
             rows = translations.inspect_translations(audit, deep=deep, include_original=True, **args)
             return tuple(rows), tuple(integrity.inspection_backups(audit, rows))
         return tuple(integrity.check_integrity(audit, **args)), ()
+    if job == "merge":
+        review = regional_merge.load_review(option) if option else None
+        return regional_merge.preview_merge(audit, row, review)
+    if job == "export_merge":
+        return regional_merge.export_merge(audit, row, option)
+    if job == "apply_merge":
+        return regional_merge.apply_merge(audit, row, option, accept_untranslated=bool(option.remaining))
+    if job == "undo_merge":
+        return regional_merge.undo_merge(audit, row)
     if job == "preview":
         return integrity.preview_fill(audit, row)
     if job == "rename":
@@ -214,6 +226,10 @@ class BundleAuditDialog:
         recover = bar("bottom")
         self.backups = ttk.Combobox(recover, state="disabled", width=23)
         self.backups.pack(side="left", padx=3)
+        if regional_merge.PREVIEW_ENABLED:
+            button(recover, "merge", "Compare / Merge…", lambda: self._start("merge", self._row()))
+        if regional_merge.INSTALL_ENABLED:
+            button(recover, "undo_merge", "Undo Merge", self._undo_merge)
         button(recover, "restore", ACTIONS["restore"], lambda: self._request("restore"))
         button(recover, "quarantine", ACTIONS["quarantine"], lambda: self._request("quarantine"), "right")
 
@@ -427,8 +443,13 @@ class BundleAuditDialog:
             if not s or not s.installed or not row or not row.sha or row.item.duplicate:
                 allowed.difference_update(ACTIONS)
             if row and s and s.installed and row.sha and not row.item.duplicate and not row.item.misnamed:
-                if self._backups(row):
+                if not row.protected and self._backups(row):
                     allowed.add("restore")
+            if row and s and s.installed and row.sha and row.item.global_sha and not row.item.misnamed:
+                if regional_merge.PREVIEW_ENABLED and row.cdn_sha:
+                    allowed.add("merge")
+                if regional_merge.INSTALL_ENABLED and not row.item.duplicate:
+                    allowed.add("undo_merge")
         if s and s.installed and any(getattr(r, "can_revert_wrap", False) for r in self.rows):
             allowed.add("revert_wrap_all")
         for k in ("close", "browse", "cross"):
@@ -440,7 +461,7 @@ class BundleAuditDialog:
         if (self.page + 1) * PAGE < len(self.filtered):
             allowed.add("next")
         cancellable_job = (
-            self.job in ("scan", "preview", "revert_wrap_all")
+            self.job in ("scan", "preview", "merge", "export_merge", "revert_wrap_all")
             or (self.job == "revert_wrap" and isinstance(self.pending, tuple))
         )
         if busy:
@@ -568,6 +589,48 @@ class BundleAuditDialog:
             return
         self._start(action, row, option)
 
+    def _undo_merge(self):
+        row = self._row()
+        if row and messagebox.askyesno("Undo Merge", f"Restore the exact pre-merge backup for "
+                                      f"{row.item.relative}?", parent=self.window):
+            self._start("undo_merge", row)
+
+    def _review_merge(self, row, preview):
+        from tkinter.scrolledtext import ScrolledText
+
+        dialog = tk.Toplevel(self.window)
+        dialog.title(f"Compare / Merge · {row.item.relative}")
+        dialog.transient(self.window)
+        bar = ttk.Frame(dialog)
+        bar.pack(side="bottom", fill="x", padx=8, pady=8)
+        text = ScrolledText(dialog, width=105, height=30, wrap="word")
+        text.insert("1.0", preview.display())
+        text.configure(state="disabled")
+        text.pack(fill="both", expand=True)
+
+        def submit(job, option):
+            dialog.destroy()
+            self._start(job, row, option)
+
+        def load_review():
+            path = filedialog.askopenfilename(parent=dialog, filetypes=[("Review", "*.json")])
+            if path:
+                submit("merge", path)
+
+        def install():
+            prompt = (f"Replace only {row.item.relative} with the reviewed draft?\n"
+                      f"Accept {len(preview.remaining)} remaining Japanese fields?")
+            if messagebox.askyesno("Install reviewed merge", prompt, parent=dialog, default="no"):
+                submit("apply_merge", preview)
+
+        ttk.Button(bar, text="Keep installed", command=dialog.destroy).pack(side="left")
+        ttk.Button(bar, text="Load review.json…", command=load_review).pack(side="left")
+        label = "Export findings & missing lines" if preview.blocked else "Export draft & missing lines"
+        ttk.Button(bar, text=label, command=lambda: submit("export_merge", preview)).pack(side="left")
+        if (regional_merge.INSTALL_ENABLED and not row.item.duplicate
+                and not preview.blocked and not preview.audio):
+            ttk.Button(bar, text="Install…", command=install).pack(side="right")
+
     def _start(self, job, row=None, option=None):
         if self.closed or self.job:
             return
@@ -605,6 +668,8 @@ class BundleAuditDialog:
         self._scan_gen += 1
         self._controls()
         self.status.configure(text={"scan": "Scanning…", "clear": "Clearing cache…",
+                                    "merge": "Comparing installed variants with Global and JP…",
+                                    "export_merge": "Verifying private draft…",
                                     "preview": "Matching XUAT and backup literals…",
                                     "revert_wrap": "Reverting Auto Word Wrap…",
                                     "revert_wrap_all": "Reverting Auto Word Wrap…"}.get(job, "Recovering…"))
@@ -662,7 +727,7 @@ class BundleAuditDialog:
             if self.closed:
                 return
         self._controls()
-        if self.cancel.is_set() and job in ("scan", "preview"):
+        if self.cancel.is_set() and job in ("scan", "preview", "merge"):
             self.status.configure(text="Cancelled. Partial results were discarded.")
             return
         if error:
@@ -680,6 +745,13 @@ class BundleAuditDialog:
             self.status.configure(text=" · ".join(warnings) or message)
         elif job == "clear":
             self.invalidate("Cache cleared. Scan again to rebuild it.")
+        elif job == "merge":
+            self.status.configure(text=f"{len(result.blocked)} blockers · {len(result.remaining)} JP fields")
+            self._review_merge(row, result)
+        elif job in ("export_merge", "apply_merge", "undo_merge"):
+            note = f"Saved to {result}"
+            self.status.configure(text=note)
+            messagebox.showinfo("Regional merge", note, parent=self.window)
         elif job == "preview":
             self.status.configure(text=f"{len(result[1])} verified matches.")
             self._confirm(row, "fill", result)

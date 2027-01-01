@@ -17,6 +17,8 @@ class BundleIntegrityDialog(BundleAuditDialog):
         allowed = set()
         if row.status != "CORRUPT" and not row.reason.startswith("PARSE_ERROR"):
             allowed.add("open")
+        if row.protected:
+            return allowed
         if row.status == "MISNAMED":
             allowed.add("rename")
         if row.status == "REPAIRABLE" and row.cdn_sha:
@@ -36,7 +38,9 @@ class BundleIntegrityDialog(BundleAuditDialog):
         bad = sum(r.status != "OK" for r in rows)
         health = sum(r.status == "HEALTH_ISSUE" for r in rows)
         offline = sum(r.cdn_missing for r in rows)
-        parts = [f"{len(rows):,} scanned", f"{bad:,} problems"]
+        groups = {(r.item.family.name, r.item.sid) for r in rows}
+        parts = [f"{len(rows):,} paths in {len(groups):,} groups", f"{bad:,} for review",
+                 f"{sum(r.protected for r in rows):,} protected"]
         if health:
             parts.append(f"{health:,} health issue{'s' if health != 1 else ''}")
         glued = sum(getattr(r, "glued_multiseg_boxes", 0) for r in rows)
@@ -46,7 +50,8 @@ class BundleIntegrityDialog(BundleAuditDialog):
         return "   ·   ".join(parts)
 
     def values(self, row):
-        return (str(row.item.relative), row.status, "Unavailable" if row.cdn_missing else "Checked",
+        status = f"{row.status} · {row.comparison.origin}" if row.comparison else row.status
+        return (str(row.item.relative), status, "Unavailable" if row.cdn_missing else "Checked",
                 f"{row.size:,}" if row.sha else "Unknown", len(row.backups))
 
     def details(self, row):
@@ -68,6 +73,13 @@ class BundleIntegrityDialog(BundleAuditDialog):
             yield f"Stripped breaks   {row.stripped_break_slots}"
         if row.empty_continuations:
             yield f"Empty PA-04   {row.empty_continuations}"
+        for finding in row.findings:
+            slot = finding.slot
+            yield (f"{finding.status} · {slot.key} · box {slot.box} · segment {slot.segment + 1} "
+                   f"· {', '.join(slot.cues)} · {slot.text!r} · JP {finding.original!r}")
+        if row.protected:
+            yield "Protected. Keep installed files or review the regional comparison."
+            return
         if row.item.duplicate:
             yield "Multiple files share this ID. Resolve the conflict manually before recovery."
         elif row.status == "CORRUPT":

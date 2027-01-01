@@ -650,8 +650,14 @@ class TestTranslationInspectorTool2(unittest.TestCase):
 
             with mock.patch.object(env.audit, "candidates", return_value=[item]), \
                  mock.patch.object(env.audit, "pristine", return_value=orig), \
+                 mock.patch.object(integrity, "inspect_file",
+                                   return_value=_make_view(inst_sha, (slot_jp,))) as inspect_installed, \
                  mock.patch.object(integrity, "_literals", return_value={"おはよう": "Good morning"}):
                 preview = integrity.preview_fill(env.audit, res)
+                inspect_installed.assert_called_once_with(item, inst_path, env.audit.registry, expected=inst_sha)
+                inspect_installed.return_value = _make_view(inst_sha, (slot_jp,), hazards=("unsafe layout",))
+                with self.assertRaisesRegex(ValueError, "Unsafe or changed translation"):
+                    integrity.preview_fill(env.audit, res)
             self.assertEqual(preview[0], cdn_sha)
             self.assertEqual(preview[1], (("0:1:dialogue", "Good morning"),))
 

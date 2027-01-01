@@ -6,13 +6,15 @@ import os
 import re
 import time
 import unicodedata
-from collections import Counter
+from collections import defaultdict
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import global_reference
+from .adv_commands import BRANCH_COMMANDS, OFFICIAL_COMMAND_NAMES
 from . import bundle_io, continuation_box, lipsync_others, story_config as config
 from . import story_packet, story_parallel as _parallel, story_resilience as _resilience, story_worker as worker, subtitle_io
 from .monobehaviour_io import validate_finite_typetree
@@ -58,6 +60,9 @@ class Candidate:
     sid: str
     duplicate: bool
     source: Source | None
+    siblings: tuple[Path, ...] = ()
+    global_sha: str = ""
+    catalog_error: str = ""
 
     @property
     def canonical(self):
@@ -78,6 +83,11 @@ class Slot:
     box: int | None = None
     segment: int = 0
     continuation: bool = False
+    cues: tuple[str, ...] = ()
+    context: str = ""
+    metadata: str = ""
+    placeholder: str | None = None
+    control: str = ""
 
     @property
     def blank(self):
@@ -93,6 +103,10 @@ class View:
     others: str
     slots: tuple[Slot, ...]
     hazards: tuple[str, ...]
+    voices: tuple[str, ...] = ()
+    physical: int = 0
+    warnings: tuple[str, ...] = ()
+    inactive: tuple[str, ...] = ()
 
     def differences(self, other):
         return tuple(k for k in ("asset", "path_id", "layout", "others")
@@ -116,13 +130,12 @@ def _adv(doc):
         args = list(rec.args)
         box, segment = locations.get(rec.uid, (None, 0))
         fields = {}
-        if rec.cmd_name == "print":
+        if rec.cmd_id == 6:
             if len(args) < 2:
                 raise ValueError(f"Malformed PRINT at record {i}")
             fields = {0: "label", 1: "dialogue"}
-        elif rec.cmd_name == "tag":
-            if not args:
-                raise ValueError(f"Malformed TAG at record {i}")
+        elif rec.cmd_id == 35 and args and not _number(args[0]):
+            # Legacy narration is inspected, but an uncertain dialect cannot be transferred.
             fields = {0: "narration"}
         elif args and rec.cmd_id in story_packet.META and not _number(args[0]):
             box = 0
@@ -140,6 +153,58 @@ def _adv(doc):
     return layout, slots
 
 
+def _project_adv(doc, slots):
+    # Capture every numeric VO occurrence. Editor grouping may treat BGM as a cue.
+    by_index = defaultdict(list)
+    for slot in slots:
+        by_index[slot.index].append(slot)
+    pending, voices, projected, warnings = [], [], [], []
+    branch = ""
+    controls = []
+    last_speaker = None
+    for i, rec in enumerate(doc.records):
+        cmd, args = rec.cmd_id, rec.args
+        if getattr(rec, "_pa04_owner_uid", None) is not None:
+            continue
+        if cmd not in OFFICIAL_COMMAND_NAMES:
+            warnings.append(f"Unknown command {cmd} at {i}")
+        if cmd == 35 and args and not continuation_box.is_continuation_record(rec):
+            warnings.append(f"Uncertain legacy narration / SHAKE_TEXT at {i}")
+        if cmd == 12:
+            if args and args[0].strip():
+                voices.append(args[0])
+                pending.append(args[0])
+            else:
+                warnings.append(f"Malformed VO at {i}")
+        if cmd in BRANCH_COMMANDS or cmd in (5, 10, 22, 31, 43, 46, 47):
+            if pending:
+                warnings.append(f"Unbound VO before {i}: {pending!r}")
+                pending.clear()
+            if cmd in BRANCH_COMMANDS or cmd in (5, 22, 31, 46, 47):
+                branch = worker.digest(worker.encode([branch, cmd, args[1:] if cmd == 11 else args]))
+        fields = by_index.get(i, ())
+        if fields and cmd == 6 and len(pending) > 1:
+            warnings.append(f"Multiple VO at PRINT {i}: {pending!r}")
+        masked = list(args)
+        for slot in fields:
+            masked[slot.arg] = None
+        controls.append((cmd, masked))
+        control = ""
+        if fields and cmd == 6 and not fields[0].continuation:
+            speaker = args[0]
+            control = worker.digest(worker.encode([controls, bool(speaker), speaker == last_speaker]))
+            last_speaker = speaker
+            controls.clear()
+        for slot in fields:
+            projected.append(replace(slot, context=branch, control=control,
+                                     cues=tuple(pending) if cmd == 6 and not slot.continuation else ()))
+        if fields and cmd == 6 and not fields[0].continuation:
+            pending.clear()
+    if pending:
+        warnings.append(f"Unbound trailing VO: {pending!r}")
+    return projected, tuple(voices), tuple(warnings)
+
+
 def _mono(doc, family):
     tree = doc.to_typetree()
     validate_finite_typetree(tree)
@@ -153,10 +218,17 @@ def _mono(doc, family):
             continue
         field = "text" if family is MOVIE else "lines"
         text = row[field]
-        if family is LIPSYNC and lipsync_others.is_placeholder_lines(text):
-            text = ""
-        slots.append(Slot(f"{i}:{field}", family.name, text, i, box=i + 1))
+        placeholder = None
+        cues = ()
+        if family is LIPSYNC:
+            if lipsync_others.is_placeholder_lines(text):
+                placeholder, text = text, ""
+            if row.get("voice_id") is not None and str(row["voice_id"]).strip():
+                cues = (str(row["voice_id"]),)
         row[field] = None
+        metadata = worker.digest(worker.encode(sorted(row.items())))
+        slots.append(Slot(f"{i}:{field}", family.name, text, i, box=i + 1,
+                          metadata=metadata, cues=cues, placeholder=placeholder))
     return tree, slots
 
 
@@ -238,25 +310,39 @@ def describe(loaded, family, sid, registry=None):
     if target_key not in seen:
         raise ValueError("Missing Unity target")
     doc = loaded.doc
+    inactive = warnings = ()
     if family is ADV:
         if registry:
             continuation_box.restore_artificial_box_tags(
                 config.checked(registry), sha, doc, is_bundle=True)
         layout, slots = _adv(doc)
+        slots, voices, warnings = _project_adv(doc, slots)
+        physical = len(doc.boxes)
         texts = (arg for r in doc.records for arg in r.args)
     else:
         layout, slots = _mono(doc, family)
+        voices = tuple(c for s in slots for c in s.cues)
+        physical = len(layout["recordList"])
+        if family is LIPSYNC:
+            inactive = tuple(worker.digest(worker.encode(row)) for row in layout["recordList"]
+                             if lipsync_others._is_disabled(row.get("is_enable")))
+            warnings = tuple(f"Missing voice ID at row {s.index + 1}" for s in slots if not s.cues)
         field = "text" if family is MOVIE else "lines"
         texts = (row[field] for row in doc._raw_typetree["recordList"])
     issues = tuple(sorted({issue for text in texts for issue in hazards(text)}))
     return View(sha, loaded.asset_name, pid, worker.digest(worker.encode(layout)),
-                worker.digest(worker.encode(sorted(others.items()))), tuple(slots), issues)
+                worker.digest(worker.encode(sorted(others.items()))), tuple(slots), issues,
+                voices, physical, warnings, inactive)
+
+
+class InvalidContainer(ValueError):
+    """Missing the Unity container signature, distinct from a decoder limitation."""
 
 
 def inspect_file(item, path, registry=None, *, source=None, expected=None):
     data, sha = read(path, expected)
     if not data.startswith((b"UnityFS\0", b"UnityRaw\0", b"UnityWeb\0")):
-        raise ValueError("Empty or invalid Unity container")
+        raise InvalidContainer("Empty or invalid Unity container")
     if source:
         current = stamp(path)
         # Keep ctime in cache keys. Accept ctime-only churn during a scan
@@ -344,6 +430,8 @@ class Audit:
             raise ValueError("cdn_missing")
         if not src.listed:
             raise ValueError(f"{item.sid} absent from TruthVersion {src.version}")
+        if not src.version or not src.md5:
+            raise ValueError("JP coverage unverified: missing pinned manifest digest")
         original = inspect_file(item, src.path, source=src)
         if original.hazards:
             raise ValueError("Unsafe CDN content: " + ", ".join(original.hazards))
@@ -363,7 +451,16 @@ class Audit:
             identity = installed_identity(path)
             if identity and identity[0] in families and (ids is None or identity[1] in ids):
                 rows.append((path, rel, *identity))
-        counts = Counter(row[3] for row in rows)
+        groups = defaultdict(list)
+        for path, _, family, sid in sorted(rows):
+            groups[family, sid].append(path)
+        error = ""
+        try:
+            catalog = global_reference.load_catalog()
+        except (OSError, ValueError, config.StoryError) as exc:
+            error = f"Global reference unavailable: {exc}"
+            self.progress(error)
+            catalog = {}
         inventories = {}
         result = []
         sorted_rows = sorted(rows)
@@ -384,7 +481,9 @@ class Audit:
             except (OSError, ValueError, KeyError, config.StoryError) as exc:
                 self.progress(f"CDN unavailable for {family.name}: {exc}")
                 inventories[family] = src = None
-            result.append(Candidate(path, rel, family, sid, counts[sid] > 1, src))
+            siblings = tuple(p for p in groups[family, sid] if p != path)
+            result.append(Candidate(path, rel, family, sid, bool(siblings), src, siblings,
+                                    catalog.get(family.filename(sid), ""), error))
         missing = [c for c in result if c.source and not c.source.stat]
         if sync_cdn and not self.cancelled:
             if not self.paths.cdn_root:

@@ -27,6 +27,8 @@ class TranslationInspectorDialog(BundleAuditDialog):
         if row.status == "NEEDS_INTEGRITY_CHECK":
             return set()
         allowed = {"open"}
+        if row.protected:
+            return allowed
         if row.confirmed:
             allowed.add("quarantine")
             if row.cdn_sha:
@@ -63,6 +65,8 @@ class TranslationInspectorDialog(BundleAuditDialog):
             slot = finding.slot
             location = _location(slot, row.item.family.name)
             yield f"\n{location} · {slot.role} · segment {slot.segment + 1} · {finding.status}"
+            if slot.cues:
+                yield "Voice   " + ", ".join(slot.cues)
             original = finding.original or ("[empty]" if row.cdn_sha else "[unavailable]")
             yield f"Original   {original}"
             yield f"Current   {slot.text if not slot.blank else '[empty]'}"
