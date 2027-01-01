@@ -13,6 +13,8 @@ Post-`v1.5.0`, code merges use compact three-part `+1` versions per `DEC-31`; do
 - Version changes and manual releases now select Tier 2. CI enforces byte limits for AGENTS.md (8,192) and PROJECT_STATE.md (15,360), compiles workflow scripts and prepares test directories on both runners.
 - Corrected MeCab, search, injection and dependency routing. The symbol index now covers nested core packages.
 - Release tools recognize historical and prerelease tags. Announcements retry rate limits at most twice. Build outputs are ignored while project INI files remain visible.
+- Waves 0–5 complete the v1.6.10 hardening and UX work; the `8f558366` follow-up fixes W0 CI hygiene and regenerates the nested-package symbol index.
+- Verification at `8f558366`: Windows Python 3.12.10 Tier 2 ran 697 tests (690 PASS / 7 SKIP / 0 FAIL / 0 ERROR); real UnityPy 1.25.0 gate passed 4/4. G2 remains partial with the DarkMenuBar outside-click focus and native 125% DPI visual checks open.
 
 ## [1.6.5] — 2026-12-30
 
