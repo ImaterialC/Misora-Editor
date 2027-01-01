@@ -15,6 +15,10 @@ from ui.theme_utils import HEX_COLOR_RE, action_colors, best_contrast_fg, wcag_r
 
 PA01_NARROW_WIDTH = 1000
 PA01_COMPACT_TOOLBAR_WIDTH = 760
+PA01_DRAWER_WIDTH = 330
+# Keep the right_frame minimum available to the editor even with the left rail.
+PA01_MIN_EDITOR_WIDTH = 420
+_NARROW_CHROME_WIDTH = 2 * 8 + 2 + 6 + 30  # outer padding, borders, sash, padded rail
 BOX0_SUMMARY_MAX_DIGITS = 57
 BOX0_SUMMARY_MAX_LINES = 5
 _PLAIN_NGUI_TAG_RE = re.compile(r"\[/?[^\]]+\]")
@@ -764,6 +768,27 @@ def sync_right_rail_visibility(app: Any) -> None:
             right_rail.pack(side="right", fill="y", padx=(0, 2), pady=(2, 2))
 
 
+def drawer_pin_icon(app: Any) -> str:
+    return "📌" if getattr(app, "_side_drawer_pinned", False) else "📍"
+
+
+def cancel_drawer_restore(app: Any) -> None:
+    """An explicit open or close supersedes any earlier snap decision."""
+    app._pa01_restore_right_on_wide = False
+    app._pa01_restore_right_tab = None
+    app._pa01_restore_drawer_width = PA01_DRAWER_WIDTH
+
+
+def _drawer_width(app: Any) -> int:
+    # Use the sash-adjusted pane request, not the previous frame's editor width.
+    if not getattr(app, "_side_drawer_visible", False):
+        return getattr(app, "_pa01_restore_drawer_width", PA01_DRAWER_WIDTH)
+    try:
+        return int(str(app.h_paned.panecget(app.side_drawer, "width")))
+    except (tk.TclError, AttributeError, ValueError):
+        return PA01_DRAWER_WIDTH
+
+
 def apply_pa01_responsive_panels(app: Any, width: Optional[int] = None) -> bool:
     """Collapse docked navigation into side rails below the PA-01 snap threshold."""
     try:
@@ -774,30 +799,44 @@ def apply_pa01_responsive_panels(app: Any, width: Optional[int] = None) -> bool:
         return bool(getattr(app, "_pa01_narrow_mode", False))
     narrow = measured < PA01_NARROW_WIDTH
     previous = getattr(app, "_pa01_narrow_mode", None)
-    if previous is narrow:
-        sync_right_rail_visibility(app)
-        return narrow
-
     app._pa01_narrow_mode = narrow
-    if narrow:
+    if narrow and not previous:
         app._pa01_restore_left_on_wide = not bool(getattr(app, "_dock_collapsed", False))
-        app._pa01_restore_right_on_wide = bool(getattr(app, "_side_drawer_visible", False))
-        app._pa01_restore_right_tab = getattr(app, "_side_drawer_tab", "mtl")
+        cancel_drawer_restore(app)
         if app._pa01_restore_left_on_wide and hasattr(app, "_set_left_panel_visible"):
             app._set_left_panel_visible(False)
-        if app._pa01_restore_right_on_wide and hasattr(app, "_close_side_drawer"):
-            app._close_side_drawer()
-    else:
+    elif not narrow and previous is not False:
         if getattr(app, "_pa01_restore_left_on_wide", False) and bool(getattr(app, "_dock_collapsed", False)):
             if hasattr(app, "_set_left_panel_visible"):
                 app._set_left_panel_visible(True)
-        if getattr(app, "_pa01_restore_right_on_wide", False):
+        app._pa01_restore_left_on_wide = False
+
+    # Unpinned drawers only snap on entry. A pin has a second breakpoint
+    # within narrow mode, so keep checking it as the window shrinks or grows.
+    pinned = bool(getattr(app, "_side_drawer_pinned", False))
+    drawer_width = _drawer_width(app) if narrow and pinned else PA01_DRAWER_WIDTH
+    keep_pinned = pinned and measured - drawer_width - _NARROW_CHROME_WIDTH >= PA01_MIN_EDITOR_WIDTH
+    visible = bool(getattr(app, "_side_drawer_visible", False))
+    if narrow and visible and (pinned or not previous) and not keep_pinned:
+        if hasattr(app, "_close_side_drawer"):
+            tab = getattr(app, "_side_drawer_tab", "mtl")
+            app._close_side_drawer()
+            # Only an automatic close earns a restore, after close clears it.
+            app._pa01_restore_right_tab = tab
+            app._pa01_restore_right_on_wide = True
+            # Re-add uses the default. Don't reopen a widened drawer on the
+            # next Configure at the same width, or a smaller one too early.
+            app._pa01_restore_drawer_width = max(drawer_width, PA01_DRAWER_WIDTH)
+    elif getattr(app, "_pa01_restore_right_on_wide", False) and (
+        not narrow or (keep_pinned and getattr(app, "_dock_collapsed", True))
+    ):
+        tab = getattr(app, "_pa01_restore_right_tab", None) or "mtl"
+        cancel_drawer_restore(app)
+        if not visible:
             try:
-                app._open_side_drawer(getattr(app, "_pa01_restore_right_tab", "mtl"))
+                app._open_side_drawer(tab)
             except Exception:
                 pass
-        app._pa01_restore_left_on_wide = False
-        app._pa01_restore_right_on_wide = False
 
     sync_right_rail_visibility(app)
     return narrow

@@ -12,8 +12,10 @@ from ui.pa01_layout import (
     apply_pa01_adaptive_controls,
     apply_pa01_responsive_panels,
     box_action_state,
-    delete_artificial_action_state,
+    cancel_drawer_restore,
     collapse_left_panel_if_narrow,
+    delete_artificial_action_state,
+    drawer_pin_icon,
     format_box_counter_text,
     get_pa01_box_cluster_palette,
     get_pa01_select_state,
@@ -361,6 +363,75 @@ class TestPA01LayoutHelpers(unittest.TestCase):
         self.assertEqual(right.winfo_manager(), "")
         self.assertFalse(app._pa01_restore_left_on_wide)
         self.assertFalse(app._pa01_restore_right_on_wide)
+
+    def test_session_pin_keeps_drawer_until_editor_would_drop_below_420(self):
+        restored = []
+        app = SimpleNamespace(
+            _side_drawer_visible=True, _side_drawer_tab="mtl", _dock_collapsed=False,
+            _set_left_panel_visible=lambda visible: setattr(app, "_dock_collapsed", not visible),
+            _close_side_drawer=lambda: setattr(app, "_side_drawer_visible", False),
+            _open_side_drawer=lambda tab: (restored.append(tab), setattr(app, "_side_drawer_visible", True)),
+        )
+        app._side_drawer_pinned = False
+        self.assertEqual(drawer_pin_icon(app), "📍")
+        app._side_drawer_pinned = True
+        self.assertEqual(drawer_pin_icon(app), "📌")
+        apply_pa01_responsive_panels(app, 1280)
+        apply_pa01_responsive_panels(app, 946)
+        self.assertTrue(app._dock_collapsed)
+        self.assertTrue(app._side_drawer_visible)
+        app._side_drawer_tab = "ai_prompt"
+        # 420 editor + 330 drawer + 54 padding, rail, borders and sash.
+        apply_pa01_responsive_panels(app, 804)
+        self.assertTrue(app._side_drawer_visible)
+        apply_pa01_responsive_panels(app, 803)
+        self.assertFalse(app._side_drawer_visible)
+        app._side_drawer_tab = "mtl"
+        apply_pa01_responsive_panels(app, 804)
+        self.assertEqual(restored, ["ai_prompt"])
+        apply_pa01_responsive_panels(app, 1280)
+        self.assertFalse(app._dock_collapsed)
+        self.assertEqual(restored, ["ai_prompt"])
+
+    def test_widened_drawer_does_not_reopen_on_repeated_configure(self):
+        restored = []
+        app = SimpleNamespace(
+            _side_drawer_pinned=True, _side_drawer_visible=True, _dock_collapsed=True,
+            _side_drawer_tab="glossary", side_drawer=object(),
+            h_paned=SimpleNamespace(panecget=lambda pane, option: "480"),
+            _close_side_drawer=lambda: setattr(app, "_side_drawer_visible", False),
+            _open_side_drawer=restored.append,
+        )
+        apply_pa01_responsive_panels(app, 946)
+        self.assertFalse(app._side_drawer_visible)
+        apply_pa01_responsive_panels(app, 946)
+        self.assertEqual(restored, [])
+        apply_pa01_responsive_panels(app, 1280)
+        self.assertEqual(restored, ["glossary"])
+
+    def test_manual_close_cancels_snap_restore_even_when_pinned(self):
+        class Drawer(SimpleNamespace):
+            def _open_side_drawer(self, tab):
+                self._side_drawer_visible = True
+
+            def _close_side_drawer(self):
+                cancel_drawer_restore(self)
+                self._side_drawer_visible = False
+
+        for pinned in (False, True):
+            with self.subTest(pinned=pinned):
+                app = Drawer(
+                    _side_drawer_pinned=pinned, _side_drawer_visible=True,
+                    _side_drawer_tab="glossary", _dock_collapsed=True,
+                )
+                apply_pa01_responsive_panels(app, 740)
+                self.assertTrue(app._pa01_restore_right_on_wide)
+                app._close_side_drawer()
+                self.assertFalse(app._pa01_restore_right_on_wide)
+                self.assertIsNone(app._pa01_restore_right_tab)
+                apply_pa01_responsive_panels(app, 946)
+                apply_pa01_responsive_panels(app, 1280)
+                self.assertFalse(app._side_drawer_visible)
 
     def test_right_rail_stays_visible_when_drawer_closed_across_wide_and_narrow(self):
         left = FakeWidget()
